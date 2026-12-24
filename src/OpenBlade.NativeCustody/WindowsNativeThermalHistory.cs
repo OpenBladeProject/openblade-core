@@ -25,8 +25,10 @@ internal sealed class WindowsNativeThermalHistory
         return n;
     }
     private static IOException Denied() => new("Thermal history is incomplete, unsettled, unsupported or differs from its original producer.");
+    private static IOException RollDenied() => new("Thermal history holds files of a roll that its journal does not explain.");
     // exited is the terminal owner whose process exit was proven under custody.
-    // Only its own unsettled tail and never-renamed staging are handed back.
+    // Only its own unsettled tail and never-renamed staging are handed back, and
+    // only it can have left a roll unfinished.
     internal static WindowsNativeThermalHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, NativeOwnerCustody.OwnerReference? exited = null)
     {
         var result = new WindowsNativeThermalHistory();
@@ -42,13 +44,16 @@ internal sealed class WindowsNativeThermalHistory
             return mayBeEmpty && held.Length == 0 ? [] : WindowsNativeEpochFiles.ReadBounded(held, max);
         }
         // journal_replace renames .pending before its caller submits, so staging
-        // is never-submitted evidence. Rollover recovery remains unsupported.
-        // Only this file may hold no bytes: a process that ends between creating
+        // is never-submitted evidence.
+        // Only this file, and the last one of an unfinished roll, may hold no bytes: a process that ends between creating
         // and writing it, or a full disk, leaves it empty, and nothing reads its
         // content, so any cut of it is handed back alike. Every other file here
         // counts under its own name, where no bytes means damage.
         byte[]? staged = Read("thermal-mutation.journal.pending", SegmentBytes + 2048, mayBeEmpty: true);
-        if (staged is not null && exited is null || Read("thermal-mutation.journal.rollover", SegmentBytes + 2048) is not null) { throw Denied(); }
+        if (staged is not null && exited is null) { throw Denied(); }
+        const string rollover = "thermal-mutation.journal.rollover";
+        // Which files of the next roll are there, in the order the Service writes them.
+        bool[] unfinished = [false, false, false, Read(rollover, SegmentBytes + 2048, mayBeEmpty: true) is not null];
         byte[]? physical = Read("thermal-mutation.journal", SegmentBytes + 2048);
         byte[] tail = physical ?? [];
         ulong sequence = 0;
@@ -82,7 +87,7 @@ internal sealed class WindowsNativeThermalHistory
             previous = NativeCanonical.Digest(descriptor);
         }
         if (head != previous) { throw Denied(); }
-        _ = result.Rows(tail, byNonce, requireSettled: exited is null);
+        ulong tailRows = result.Rows(tail, byNonce, requireSettled: exited is null);
         if (exited is not null) { result.Handback = result.Classify(exited, staged is null ? null : NativeCanonical.Digest(staged)); }
         if (hasDirectory)
         {
@@ -93,16 +98,45 @@ internal sealed class WindowsNativeThermalHistory
                 int split = name.IndexOf('-');
                 if (split < 0 || name.Length != split + 25 || !name.EndsWith(".bin", StringComparison.Ordinal)) { throw Denied(); }
                 string kind = name[..split];
-                if (kind is not ("segment" or "checkpoint" or "roll") || !ulong.TryParse(name.AsSpan(split + 1, 20), NumberStyles.None, CultureInfo.InvariantCulture, out ulong n)
-                    || n == 0 || n > sequence || name != Name(kind, n)) { throw Denied(); }
-                count = checked(count + 1);
+                int part = Array.IndexOf(RollFiles, kind);
+                if (part < 0 || !ulong.TryParse(name.AsSpan(split + 1, 20), NumberStyles.None, CultureInfo.InvariantCulture, out ulong n)
+                    || n == 0 || name != Name(kind, n)) { throw Denied(); }
+                if (n <= sequence) { count = checked(count + 1); }
+                else if (n - sequence == 1) { unfinished[part] = true; }
+                else { throw RollDenied(); }
             }
             if (count != checked(sequence * 3)) { throw Denied(); }
         }
-        result.Commitment = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalHistory.v1", sequence.ToString(CultureInfo.InvariantCulture), head,
-            physical is null ? "known-empty" : NativeCanonical.Digest(physical)));
+        string[] committed = [sequence.ToString(CultureInfo.InvariantCulture), head, physical is null ? "known-empty" : NativeCanonical.Digest(physical)];
+        // As thermal_history.rs Roll::unfinished judges it. The journal stays the
+        // authority until the roll's last rename, so the files of a cut roll repeat
+        // its rows and change nothing. The Service starts a file only once the one
+        // before it is flushed and read back: every file but the last must hold
+        // exactly what follows from the journal, and the last anything a cut write of
+        // that length leaves. No roll starts over an unsettled row, owned fans or a
+        // staged row. Setup changes none of these files and commits to their bytes.
+        int left = Array.IndexOf(unfinished, false) is >= 0 and var end ? end : unfinished.Length;
+        if (unfinished.AsSpan(left).Contains(true)) { throw RollDenied(); }
+        if (left > 0)
+        {
+            if (exited is null || staged is not null || tail.Length == 0 || result.ownedFan is not null || result.frontier is not { Progress: 5 or 6 or 50 or 51 or 62 or 63 or 72 or 73 }) { throw RollDenied(); }
+            ulong n = checked(sequence + 1);
+            byte[] checkpoint = NativeCanonical.Lines("OpenBlade.ThermalCheckpoint.v1", n.ToString(CultureInfo.InvariantCulture), head, NativeCanonical.Digest(tail),
+                tail.Length.ToString(CultureInfo.InvariantCulture), tailRows.ToString(CultureInfo.InvariantCulture), Contract);
+            byte[] active = Envelope(n, NativeCanonical.Digest(checkpoint), []);
+            byte[] roll = NativeCanonical.Lines("OpenBlade.ThermalRoll.v1", NativeCanonical.Digest(physical!), NativeCanonical.Digest(active), NativeCanonical.Digest(checkpoint), Contract);
+            byte[][] whole = [tail, checkpoint, roll, active];
+            for (int i = 0; i < left; i++)
+            {
+                byte[] found = Read(i < RollFiles.Length ? Path.Combine("thermal-history", Name(RollFiles[i], n)) : rollover, whole[i].Length, mayBeEmpty: true) ?? throw RollDenied();
+                if (i + 1 < left && !found.AsSpan().SequenceEqual(whole[i])) { throw RollDenied(); }
+                committed = [.. committed, NativeCanonical.Digest(found)];
+            }
+        }
+        result.Commitment = NativeCanonical.Digest(NativeCanonical.Lines(left == 0 ? "OpenBlade.ThermalHistory.v1" : "OpenBlade.ThermalHistory.v2", committed));
         return result;
     }
+    private static readonly string[] RollFiles = ["segment", "checkpoint", "roll"];
     private Row? frontier;
     private Row? ownedFan;
     private Row? liveTemporary;

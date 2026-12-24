@@ -176,8 +176,10 @@ mod drain_plan {
     /// the read run's and the drain's. The first two come after the laptop's
     /// steps above, the drain's after the cooling pad's wait too. They share
     /// whatever those left of the drain, which is most of it unless the
-    /// hardware was slow. This is all that is left after a full drain, enough
-    /// for the records while nobody holds one and the disk keeps up.
+    /// hardware was slow. A roll of the journal that failed earlier is finished
+    /// in that time too, or not at all (`owner_retirement`). This is all that
+    /// is left after a full drain, enough for the records while nobody holds
+    /// one and the disk keeps up.
     pub(super) const STOP_RECORDS: Duration = Duration::from_millis(100);
     /// Whether `shares` fit within `bound`.
     pub(super) const fn fits(shares: &[Duration], bound: Duration) -> bool {

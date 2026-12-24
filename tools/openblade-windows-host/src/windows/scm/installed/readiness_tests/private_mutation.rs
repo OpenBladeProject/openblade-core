@@ -791,7 +791,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
 
 #[test]
 #[ignore = "needs prepared private fixture roots; see the note above PrivateRoot"]
-fn history_protected_publication_cuts_recover_only_matched_metadata_and_preserve_every_byte() {
+fn history_protected_publication_cuts_leave_the_old_rows_to_a_process_without_a_run() {
     let vector: Value = serde_json::from_str(include_str!(
         "../../../../../tests/data/thermal-history-v1.json"
     ))
@@ -839,12 +839,14 @@ fn history_protected_publication_cuts_recover_only_matched_metadata_and_preserve
         );
         assert!(triggered.load(std::sync::atomic::Ordering::Acquire));
         drop(owner);
+        // The rename is what makes the roll the journal. Before it, the next
+        // process reads the old rows, and it finishes nothing.
+        let renamed = index >= 16;
         let owner = machine.owner().unwrap();
-        let recovered = owner.journal_read(false);
-        let recoverable = matches!(index,9..=11|13..=17);
-        assert_eq!(recovered.is_ok(), recoverable, "{boundary}");
-        if recoverable {
-            assert!(recovered.unwrap().unwrap().is_empty());
+        for _ in 0..2 {
+            let read = owner.journal_read(false).unwrap().unwrap();
+            assert_eq!(read.is_empty(), renamed, "{boundary}");
+            assert!(renamed || read == original, "{boundary}");
         }
         drop(owner);
         let active = std::fs::read(machine.path.join("thermal-mutation.journal")).unwrap();
@@ -862,7 +864,7 @@ fn history_protected_publication_cuts_recover_only_matched_metadata_and_preserve
                 .exists()
         );
         println!(
-            "THERMAL_METADATA_CUT {boundary} recovered={recoverable} original_sha256={}",
+            "THERMAL_METADATA_CUT {boundary} renamed={renamed} original_sha256={}",
             crate::native_owner_record::digest(&original)
         );
     }

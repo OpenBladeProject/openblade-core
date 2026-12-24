@@ -18,24 +18,52 @@
 //! journal and puts it back only where it succeeded, so an error, an
 //! unconfirmed write or a panic on the way drops it, and the next read
 //! authenticates everything again or refuses.
+//!
+//! A roll that was cut off leaves the first of its files beside the journal it
+//! was sealing, which stays the authority (`thermal_history::Roll`). Only the
+//! process that began it finishes it, and at the latest at its Stop
+//! (`finish_roll`): `Storage` gives the journal up when a roll fails, so no
+//! later request reads it. A later process reads the old journal, where the run
+//! that rolled is still open, and changes nothing. Setup reads the same after
+//! that run's process is proven to have ended.
 use super::*;
 use crate::thermal_history::{
-    self as history, ACTIVE, Backend, Entry, SEGMENT, STAGING, Sealed, View,
+    self as history, ACTIVE, Backend, Entry, PENDING, Roll, SEGMENT, STAGING, Sealed, View,
 };
-use std::{cell::RefCell, time::Instant};
+use std::{
+    cell::RefCell,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
 use windows_sys::{
     Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
     Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
 };
 pub(super) struct History<'a> {
     store: &'a Store,
-    /// The sealed files this operation read, still open.
-    held: RefCell<Vec<File>>,
+    /// The sealed files this operation read or wrote, still open.
+    held: RefCell<Vec<(String, File)>>,
+    /// When a Stop's operation has to end: it opens and writes no file later.
+    until: Option<Instant>,
 }
 /// The authenticated segments and their files, each held without sharing.
 pub(super) struct Kept {
     pub(super) sealed: Sealed,
     files: Vec<File>,
+}
+/// The sealed segments of the last history a process read, for its exported
+/// diagnostics: reading it waits for no roll or row.
+#[derive(Clone, Default)]
+pub(in crate::installed) struct SegmentCount(Arc<AtomicU64>);
+impl SegmentCount {
+    // One more than the count, so nothing read yet stays apart from none.
+    pub(in crate::installed) fn record(&self, sequence: u64) {
+        self.0.store(sequence.saturating_add(1), Ordering::Relaxed);
+    }
+    #[cfg(any(test, feature = "service-diagnostics-export-v1"))]
+    pub(in crate::installed) fn get(&self) -> Option<u64> {
+        self.0.load(Ordering::Relaxed).checked_sub(1)
+    }
 }
 // Inspection cannot publish recovered metadata or mutate a journal. Ordinary
 // read/recovery and write paths retain their existing error semantics.
@@ -44,13 +72,13 @@ impl Backend for ReleaseHistory<'_> {
     fn read(&self, name: &str, max: usize) -> io::Result<Option<Vec<u8>>> {
         self.0.read_checked(name, max, true)
     }
-    fn once(&self, _: &str, _: &[u8]) -> io::Result<()> {
+    fn once(&self, _: &str, _: &[u8], _: bool) -> io::Result<()> {
         Err(deny())
     }
-    fn publish_active(&self, _: Option<&[u8]>, _: &[u8]) -> io::Result<()> {
+    fn publish_active(&self, _: Option<&[u8]>, _: &[u8], _: bool) -> io::Result<()> {
         Err(deny())
     }
-    fn namespace(&self, sequence: u64) -> io::Result<()> {
+    fn namespace(&self, sequence: u64) -> io::Result<usize> {
         self.0.namespace_checked(sequence, true)
     }
 }
@@ -59,7 +87,12 @@ impl<'a> History<'a> {
         Self {
             store,
             held: RefCell::default(),
+            until: None,
         }
+    }
+    fn in_time(&self) -> io::Result<()> {
+        self.until
+            .map_or(Ok(()), |until| crate::held_file::left(until).map(drop))
     }
     fn boundary(&self, name: &str, stage: &str) -> io::Result<()> {
         self.store
@@ -118,9 +151,10 @@ impl<'a> History<'a> {
         Ok(f)
     }
     fn read_checked(&self, name: &str, max: usize, release: bool) -> io::Result<Option<Vec<u8>>> {
+        self.in_time()?;
         self.store.verify_journal_custody()?;
         let dir;
-        let sealed = !matches!(name, ACTIVE | STAGING | "thermal-mutation.journal.pending");
+        let sealed = !matches!(name, ACTIVE | STAGING | PENDING);
         let parent = if !sealed {
             &self.store.root
         } else {
@@ -151,93 +185,104 @@ impl<'a> History<'a> {
             return Err(deny());
         }
         if sealed {
-            self.held.borrow_mut().push(f);
+            self.held.borrow_mut().push((name.to_owned(), f));
         }
         Ok(Some(b))
     }
-    /// That no roll is unfinished and the directory holds exactly the three
-    /// files of each segment up to `sequence`.
-    fn namespace_checked(&self, sequence: u64, release: bool) -> io::Result<()> {
-        if self
-            .read_checked(STAGING, SEGMENT + 2048, release)?
-            .is_some()
-        {
+    /// Writes and flushes `bytes` as the whole of `f`, and reads them back
+    /// through the same handle. Nothing else can open the file until that
+    /// handle closes, so no other program can come between a file this roll
+    /// made and its readback.
+    fn write(&self, mut f: File, name: &str, bytes: &[u8]) -> io::Result<File> {
+        self.boundary(name, "created")?;
+        f.rewind()?;
+        f.write_all(bytes)?;
+        self.boundary(name, "written")?;
+        f.sync_all()?;
+        self.boundary(name, "flushed")?;
+        f.rewind()?;
+        let mut check = Vec::with_capacity(bytes.len());
+        f.read_to_end(&mut check)?;
+        if check != bytes {
             return Err(deny());
         }
+        self.boundary(name, "readback")?;
+        Ok(f)
+    }
+    /// That the directory holds the three files of each segment up to
+    /// `sequence`, and how many files an unfinished roll left after them.
+    fn namespace_checked(&self, sequence: u64, release: bool) -> io::Result<usize> {
+        let stage = self.read_checked(STAGING, SEGMENT + 2048, release)?;
+        let mut next = [false, false, false, stage.is_some()];
         let Some(_dir) = self.directory(false)? else {
-            return if sequence == 0 { Ok(()) } else { Err(deny()) };
+            return if sequence == 0 {
+                history::roll_files(next)
+            } else {
+                Err(deny())
+            };
         };
         let mut count = 0u64;
         for entry in std::fs::read_dir(self.store.path.join("thermal-history"))? {
             let name = entry?.file_name();
             let name = name.to_str().ok_or_else(deny)?;
             let (kind, rest) = name.split_once('-').ok_or_else(deny)?;
-            if !matches!(kind, "segment" | "checkpoint" | "roll")
-                || rest.len() != 24
-                || !rest.ends_with(".bin")
-            {
+            let kinds = ["segment", "checkpoint", "roll"];
+            let index = kinds.iter().position(|k| *k == kind).ok_or_else(deny)?;
+            if rest.len() != 24 || !rest.ends_with(".bin") {
                 return Err(deny());
             }
             let n: u64 = rest[..20].parse().map_err(|_| deny())?;
-            if n == 0 || n > sequence || name != history::name(kind, n) {
+            if n == 0 || name != history::name(kind, n) {
                 return Err(deny());
             }
-            count = count.checked_add(1).ok_or_else(deny)?;
+            if n <= sequence {
+                count = count.checked_add(1).ok_or_else(deny)?;
+            } else if n - sequence == 1 {
+                next[index] = true;
+            } else {
+                return Err(history::deny_roll());
+            }
         }
         if count != sequence.checked_mul(3).ok_or_else(deny)? {
             return Err(deny());
         }
-        Ok(())
+        history::roll_files(next)
     }
 }
 impl Backend for History<'_> {
     fn read(&self, name: &str, max: usize) -> io::Result<Option<Vec<u8>>> {
         self.read_checked(name, max, false)
     }
-    fn once(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+    fn once(&self, name: &str, bytes: &[u8], cut: bool) -> io::Result<()> {
+        self.in_time()?;
         self.store.verify_journal_custody()?;
-        let dir = self.directory(true)?.ok_or_else(deny)?;
-        let mut f = self.open(&dir, name, true, false)?;
-        self.boundary(name, "created")?;
-        f.write_all(bytes)?;
-        self.boundary(name, "written")?;
-        f.sync_all()?;
-        self.boundary(name, "flushed")?;
-        drop(f);
-        if self.read(name, bytes.len())?.as_deref() != Some(bytes) {
-            return Err(deny());
-        }
-        self.boundary(name, "readback")?;
+        let f = if cut {
+            // `Roll::unfinished` read it, and it stayed open since.
+            let mut held = self.held.borrow_mut();
+            let index = held.iter().position(|(held, _)| held == name);
+            held.remove(index.ok_or_else(deny)?).1
+        } else {
+            let dir = self.directory(true)?.ok_or_else(deny)?;
+            let f = self.open(&dir, name, true, false)?;
+            self.store.rolling.set(true);
+            f
+        };
+        let f = self.write(f, name, bytes)?;
+        self.held.borrow_mut().push((name.to_owned(), f));
         Ok(())
     }
-    fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+    fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8], cut: bool) -> io::Result<()> {
         self.store.verify_journal_custody()?;
-        if self
-            .read("thermal-mutation.journal.pending", SEGMENT + 2048)?
-            .is_some()
+        if self.read(PENDING, SEGMENT + 2048)?.is_some()
             || self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected
         {
             return Err(deny());
         }
-        match self.read(STAGING, SEGMENT + 2048)? {
-            Some(old) if old == bytes => (),
-            Some(_) => return Err(deny()),
-            None => {
-                let mut f = self.open(&self.store.root, STAGING, true, false)?;
-                self.boundary("active", "created")?;
-                f.write_all(bytes)?;
-                self.boundary("active", "written")?;
-                f.sync_all()?;
-                self.boundary("active", "flushed")?;
-            }
-        }
-        if self.read(STAGING, SEGMENT + 2048)?.as_deref() != Some(bytes)
-            || self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected
-        {
+        let f = self.open(&self.store.root, STAGING, !cut, true)?;
+        let f = self.write(f, "active", bytes)?;
+        if self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected {
             return Err(deny());
         }
-        self.boundary("active", "readback")?;
-        let f = self.open(&self.store.root, STAGING, false, true)?;
         paths::rename_same_directory(&f, ACTIVE, true)?;
         self.boundary("active", "renamed")?;
         f.sync_all()?;
@@ -248,7 +293,7 @@ impl Backend for History<'_> {
         self.boundary("active", "verified")?;
         Ok(())
     }
-    fn namespace(&self, sequence: u64) -> io::Result<()> {
+    fn namespace(&self, sequence: u64) -> io::Result<usize> {
         self.namespace_checked(sequence, false)
     }
 }
@@ -267,24 +312,64 @@ impl Store {
     ) -> io::Result<Option<Vec<u8>>> {
         let b = ReleaseHistory(History::new(self));
         if pending {
-            return b.read("thermal-mutation.journal.pending", SEGMENT + 2048);
+            return b.read(PENDING, SEGMENT + 2048);
         }
-        let kept = self.kept.take();
-        let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
-        // Authenticate all existing evidence without invoking recover/publish.
-        let kept = match kept {
-            Some(kept) => kept,
-            None => Kept {
-                sealed: Sealed::authenticate(&b, view.sequence, |e, r| self.join_row(e, r))?,
-                files: Vec::new(),
-            },
-        };
-        kept.sealed.precedes(&view)?;
-        kept.sealed
-            .continues(&view.tail, |e, r| self.join_row(e, r))?;
-        b.namespace(view.sequence)?;
-        self.keep(kept, b.0);
+        let (view, kept) = self.journal_observed(&b)?;
+        if let Some(kept) = kept {
+            self.keep(kept, b.0);
+        }
         Ok(view.physical.map(|_| view.tail))
+    }
+    /// The active journal, authenticated without changing a file, and the
+    /// segments before it for the process to keep. Beside an unfinished roll
+    /// it is the old journal, and nothing is kept.
+    pub(super) fn journal_observed(&self, b: &impl Backend) -> io::Result<(View, Option<Kept>)> {
+        let (view, kept) = self.journal_sealed(b)?;
+        let left = b.namespace(view.sequence)?;
+        if left == 0 {
+            kept.sealed
+                .continues(&view.tail, |e, r| self.join_row(e, r))?;
+            return Ok((view, Some(kept)));
+        }
+        // The process that rolls holds a run, which a later one finds open.
+        // With no open run, or beside this process's own, the files have no
+        // such origin: a roll it began itself is for `journal_head`.
+        let last = self.last.as_ref().map(|last| &last.phase);
+        if self.activated_here || !matches!(last, Some(Phase::Active | Phase::Retiring)) {
+            return Err(history::deny_roll());
+        }
+        Roll::unfinished(b, &view, &kept.sealed, left, |e, r| self.join_row(e, r))?;
+        self.segments.record(view.sequence);
+        Ok((view, None))
+    }
+    /// Finishes the roll this process began and did not finish, if there is
+    /// one, for the end of its run. It starts nothing after `until`, and
+    /// tries again until then while another program has a file open. What it
+    /// could not finish is a cut roll as before.
+    ///
+    /// It authenticates the whole history again, since the roll that failed
+    /// dropped the head. No other Stop pays for that.
+    pub(super) fn finish_roll(&self, until: Instant) -> io::Result<()> {
+        let mut held = None;
+        while self.may_finish_roll() {
+            let b = History {
+                until: Some(until),
+                ..History::new(self)
+            };
+            match self.journal_view(&b) {
+                Ok((_, kept)) => self.keep(kept, b),
+                Err(error) if crate::held_file::left(until).is_ok() && held_elsewhere(&error) => {
+                    held = Some(error);
+                    std::thread::sleep(crate::sealed_files::HELD_RETRY);
+                }
+                // Whoever held the file is why the time ran out.
+                Err(error) => {
+                    let late = crate::held_file::outlasted(&error);
+                    return Err(held.filter(|_| late).unwrap_or(error));
+                }
+            }
+        }
+        Ok(())
     }
     /// The rows after the last roll, for an end that has no time to
     /// authenticate the history. It publishes nothing and refuses a stage or
@@ -305,13 +390,13 @@ impl Store {
     }
     fn look_at_tail(&self) -> io::Result<Vec<u8>> {
         let b = ReleaseHistory(History::new(self));
-        if b.read("thermal-mutation.journal.pending", SEGMENT + 2048)?
-            .is_some()
-        {
+        if b.read(PENDING, SEGMENT + 2048)?.is_some() {
             return Err(deny());
         }
         let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
-        b.namespace(view.sequence)?;
+        if b.namespace(view.sequence)? != 0 {
+            return Err(history::deny_roll());
+        }
         Ok(view.tail)
     }
     pub(super) fn join_row(&self, entry: &Entry, _raw: &[u8]) -> io::Result<()> {
@@ -360,29 +445,46 @@ impl Store {
     }
     /// Keeps what an operation proved, once all of it succeeded.
     pub(super) fn keep(&self, mut kept: Kept, files: History<'_>) {
-        kept.files.append(&mut files.held.into_inner());
+        let files = files.held.into_inner().into_iter().map(|(_, file)| file);
+        kept.files.extend(files);
+        self.segments.record(kept.sealed.sequence());
         self.kept.set(Some(kept));
     }
-    /// The active journal, and the segments it names as sealed before it. It
-    /// finishes an interrupted roll, which only a process that keeps no
-    /// segments yet can find. The rows of the tail are the caller's to check.
-    pub(super) fn journal_head(&self, b: &History<'_>) -> io::Result<(View, Kept)> {
+    /// The active journal, and the segments it names as sealed before it.
+    fn journal_sealed(&self, b: &impl Backend) -> io::Result<(View, Kept)> {
         let kept = self.kept.take();
         let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
-        let (view, kept) = match kept {
-            Some(kept) => {
-                kept.sealed.precedes(&view)?;
-                (view, kept)
-            }
-            None => {
-                let sealed = Sealed::authenticate(b, view.sequence, |e, r| self.join_row(e, r))?;
-                sealed.precedes(&view)?;
-                let (view, sealed) = history::recover(b, view, sealed, |e, r| self.join_row(e, r))?;
-                let files = Vec::new();
-                (view, Kept { sealed, files })
-            }
+        let kept = match kept {
+            Some(kept) => kept,
+            None => Kept {
+                sealed: Sealed::authenticate(b, view.sequence, |e, r| self.join_row(e, r))?,
+                files: Vec::new(),
+            },
         };
-        b.namespace(kept.sealed.sequence())?;
+        kept.sealed.precedes(&view)?;
+        Ok((view, kept))
+    }
+    /// `journal_sealed` for the operations that write. A roll that this
+    /// process began and did not finish is finished first; any other refuses.
+    /// The rows of the tail are the caller's to check.
+    pub(super) fn journal_head(&self, b: &History<'_>) -> io::Result<(View, Kept)> {
+        let (view, mut kept) = self.journal_sealed(b)?;
+        let left = b.namespace(view.sequence)?;
+        if left == 0 {
+            self.rolling.set(false);
+            return Ok((view, kept));
+        }
+        if !self.may_finish_roll() {
+            return Err(history::deny_roll());
+        }
+        kept.sealed = Roll::unfinished(b, &view, &kept.sealed, left, |e, r| self.join_row(e, r))?
+            .finish(b, &view, left)?;
+        self.rolling.set(false);
+        let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
+        kept.sealed.precedes(&view)?;
+        if b.namespace(view.sequence)? != 0 {
+            return Err(history::deny_roll());
+        }
         Ok((view, kept))
     }
     /// `journal_head` with the tail's rows checked.
@@ -406,7 +508,10 @@ impl Store {
         let tail = match rolled {
             Ok(None) => view.physical.map(|_| view.tail),
             Ok(Some(sealed)) => {
-                b.namespace(sealed.sequence())?;
+                if b.namespace(sealed.sequence())? != 0 {
+                    return Err(history::deny_roll());
+                }
+                self.rolling.set(false);
                 kept.sealed = sealed;
                 Some(Vec::new())
             }

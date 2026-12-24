@@ -1575,7 +1575,9 @@ blocks. A failed read is not kept and is read again at the next status. All of
 these but the owned HyperBoost entry are also unclean ends, which block for
 the life of the process
 ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
-An interrupted rollover is one too, so no capture recovers it.
+Files of a roll that the journal does not explain are one too. An unfinished
+roll that it explains reads as the old journal, and the open run it was cut in
+blocks.
 The per-user markers (`manual-overrides.json.pending`,
 `battery-configuration.commit.json.recovery-required`) cannot be read before a
 user is known, so they are not part of the pre-capture answer.
@@ -6244,8 +6246,9 @@ Setup records each unsettled or owned obligation of a crashed generation, and th
 managed Service resolves it by fresh reads without replay. The handback is
 one-way: no later native generation can own firmware state after it. Transport
 retirement alone is not firmware reconciliation. Inherited manual-fan ownership
-is reported, not adopted, and an interrupted journal rollover still refuses
-retirement.
+is reported, not adopted. An unfinished roll of the journal is retired over, as
+[thermal history](windows-rust-thermal-history.md#publication-and-metadata-recovery)
+says.
 
 The read-parity gap for observed HyperBoost is closed in the status: every
 confirmed state carries the identified [capability record](windows-rust-development-service.md#capability-record),

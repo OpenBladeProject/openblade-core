@@ -43,6 +43,8 @@ mod seal;
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "thermal_history_store.rs"]
 mod thermal_history_store;
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(in crate::installed) use thermal_history_store::SegmentCount;
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "owner_continuity.rs"]
@@ -96,6 +98,11 @@ pub(in crate::installed) struct Store {
     /// another process can take the owner writer and open them.
     #[cfg(feature = "service-thermal-mutation-v1")]
     kept: std::cell::Cell<Option<thermal_history_store::Kept>>,
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    segments: SegmentCount,
+    /// This process created files of a roll and has not finished it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    rolling: std::cell::Cell<bool>,
     root: File,
     _ancestors: Vec<File>,
     lock: File,
@@ -153,6 +160,10 @@ impl Store {
         let mut result = Self {
             #[cfg(feature = "service-thermal-mutation-v1")]
             kept: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            segments: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            rolling: Default::default(),
             root,
             _ancestors: ancestors,
             lock,
@@ -199,6 +210,10 @@ impl Store {
         let mut store = Self {
             #[cfg(feature = "service-thermal-mutation-v1")]
             kept: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            segments: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            rolling: Default::default(),
             root,
             _ancestors: vec![],
             lock,
@@ -367,15 +382,36 @@ impl Store {
     pub(in crate::installed) fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
         use crate::thermal_history::Backend;
         let files = thermal_history_store::History::new(self);
-        if !pending {
-            let (view, kept) = self.journal_view(&files)?;
-            self.keep(kept, files);
-            return Ok(view.physical.map(|_| view.tail));
+        if pending {
+            return files.read(
+                crate::thermal_history::PENDING,
+                crate::thermal_history::SEGMENT + 2048,
+            );
         }
-        files.read(
-            "thermal-mutation.journal.pending",
-            crate::thermal_history::SEGMENT + 2048,
-        )
+        // Only the process that began a roll finishes it.
+        let (view, kept) = if self.may_finish_roll() {
+            let (view, kept) = self.journal_view(&files)?;
+            (view, Some(kept))
+        } else {
+            self.journal_observed(&files)?
+        };
+        if let Some(kept) = kept {
+            self.keep(kept, files);
+        }
+        Ok(view.physical.map(|_| view.tail))
+    }
+    /// Whether an unfinished roll is this process's own. A run whose
+    /// retirement may have been published writes nothing any more.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn may_finish_roll(&self) -> bool {
+        self.rolling.get() && self.in_doubt.is_none()
+    }
+    #[cfg(all(
+        feature = "service-thermal-mutation-v1",
+        feature = "service-diagnostics-export-v1"
+    ))]
+    pub(in crate::installed) fn segments(&self) -> SegmentCount {
+        self.segments.clone()
     }
     /// Appends rows: `bytes` is the whole new tail, over the `expected` one.
     ///
@@ -391,7 +427,7 @@ impl Store {
         expected: Option<&[u8]>,
         bytes: &[u8],
     ) -> io::Result<()> {
-        use crate::thermal_history::{ACTIVE, Backend, SEGMENT};
+        use crate::thermal_history::{ACTIVE, Backend, PENDING, SEGMENT};
         self.verify_journal_custody()?;
         self.validate_journal_owners(bytes).map_err(|_| {
             crate::installed::readiness::thermal_mutation::fatal_admission(
@@ -414,7 +450,7 @@ impl Store {
         let physical = kept.sealed.active(bytes);
         self.replace_staged(
             Staged {
-                stage: "thermal-mutation.journal.pending",
+                stage: PENDING,
                 target: ACTIVE,
                 boundary: "journal",
                 protection: "Thermal settlement staging protection is invalid.",
