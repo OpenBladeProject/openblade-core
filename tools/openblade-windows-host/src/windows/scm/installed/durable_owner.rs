@@ -429,10 +429,10 @@ impl Store {
     /// Publishes `physical` as `names.target` through its same-directory
     /// stage: created new (a stage left behind refuses), its identity and
     /// protection checked, written, flushed and read back, then renamed over
-    /// the target only while `unchanged` still holds, and flushed again. It
-    /// succeeds only when `published` then confirms the result. A failure at
-    /// any point leaves the stage, or the renamed target, as evidence:
-    /// nothing is cleaned up.
+    /// the target only while `unchanged` still holds, waiting for a holder no
+    /// longer than `held_file` allows, and flushed again. It succeeds only when
+    /// `published` then confirms the result. A failure at any point leaves the
+    /// stage, or the renamed target, as evidence: nothing is cleaned up.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn replace_staged(
         &self,
@@ -468,7 +468,7 @@ impl Store {
             return Err(deny());
         }
         self.boundary(names.boundary, "readback")?;
-        paths::rename_same_directory(&file, names.target, true)?;
+        crate::held_file::rename_over(&self.root, &file, names.target, record_end())?;
         self.boundary(names.boundary, "renamed")?;
         file.sync_all()?;
         drop(file);
