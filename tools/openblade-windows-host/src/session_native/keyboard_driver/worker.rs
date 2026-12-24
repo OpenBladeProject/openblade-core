@@ -46,14 +46,14 @@ use openblade_platform_windows::snap_tap::{
         },
         transport::{Checks, Error, Fault, Io, Transport},
     },
-    pair_released,
     profile::Profile,
-    repeat_cadence, virtual_keys_released,
+    repeat_cadence,
 };
 
 use super::admission::{Endpoint, Failure as AdmissionFailure};
 use crate::session_native::{
     driver_journal::Features,
+    input_release::{all_released, layout_released},
     snap_tap::status::{Failure, State, WORKER},
 };
 
@@ -353,18 +353,6 @@ pub(crate) fn loop_state(
     }
 }
 
-/// Managed `AllReleased`: the first aggregate enable can run RzCommon's
-/// pressed-key hand-off, so it needs an idle keyboard and this desktop.
-/// Another desktop reports every key up, so the desktop is read before and
-/// after the scan.
-pub(crate) fn all_released(
-    key_state: impl Fn(i32) -> i16,
-    input_desktop: impl Fn() -> bool,
-    ad_released: impl FnOnce() -> bool,
-) -> bool {
-    input_desktop() && virtual_keys_released(key_state) && input_desktop() && ad_released()
-}
-
 /// Managed `FunctionRowDriverContext.Ready`, whose last clause requires the
 /// admitted device: the worker enforces that clause itself, so a changed or
 /// lost device reads as not ready whatever the context reports. Without a
@@ -389,48 +377,6 @@ fn ad_released(machine: &impl Machine) -> bool {
         || machine.thread_layout(),
         |scan, layout| machine.map_scan(scan, layout),
         |key| machine.key_state(key),
-    )
-}
-
-/// A/D are up under the focused window's layout, or this thread's.
-fn layout_released(
-    window_layout: usize,
-    thread_layout: impl FnOnce() -> usize,
-    map_scan: impl Fn(u32, usize) -> u32,
-    key_state: impl Fn(i32) -> i16,
-) -> bool {
-    let layout = if window_layout == 0 {
-        thread_layout()
-    } else {
-        window_layout
-    };
-    layout != 0 && pair_released(|scan| map_scan(scan, layout), key_state)
-}
-
-/// The desktop reads `all_released` needs outside a worker run.
-pub(crate) trait Desktop {
-    fn foreground(&self) -> usize;
-    fn window_layout(&self, window: usize) -> usize;
-    fn thread_layout(&self) -> usize;
-    fn map_scan(&self, scan: u32, layout: usize) -> u32;
-    fn key_state(&self, key: i32) -> i16;
-    fn receives_input(&self) -> bool;
-}
-
-/// Managed `SnapTapDriverLoop.AllReleased` as the supervisor's rearm
-/// reads it: the same reads a worker makes, this desktop before and after.
-pub(crate) fn desktop_released(desktop: &impl Desktop) -> bool {
-    all_released(
-        |key| desktop.key_state(key),
-        || desktop.receives_input(),
-        || {
-            layout_released(
-                desktop.window_layout(desktop.foreground()),
-                || desktop.thread_layout(),
-                |scan, layout| desktop.map_scan(scan, layout),
-                |key| desktop.key_state(key),
-            )
-        },
     )
 }
 

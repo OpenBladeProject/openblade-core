@@ -169,7 +169,7 @@ pub(super) fn release_bytes_error(error: io::Error) -> io::Error {
         error
     }
 }
-fn is_release_read_unavailable(error: &io::Error) -> bool {
+pub(super) fn is_release_read_unavailable(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|e| e.is::<ReleaseReadUnavailable>())
@@ -759,6 +759,9 @@ struct State {
     quarantined: bool,
     configuration_failed: bool,
     configuration_changed: bool,
+    // The saved configuration could not be read after a change was confirmed
+    // and its last row stored (`Storage::hold_unread_settings`).
+    configuration_unread: bool,
     preparation_failed: bool,
     intent_append_failed: bool,
     bytes: Option<Vec<u8>>,
@@ -857,6 +860,8 @@ fn pending_reason_locked(s: &State) -> &'static str {
         "Saved configuration changed unexpectedly; storage reconciliation is required. No thermal submission is established by this change."
     } else if s.configuration_failed {
         "Saved configuration replacement failed; storage reconciliation is required. No thermal submission is established."
+    } else if s.configuration_unread {
+        "A change was made, but OpenBlade couldn’t read your saved settings afterwards. Laptop controls are off. Restart the laptop."
     } else {
         "An earlier thermal submission requires read-only reconciliation."
     }
@@ -929,6 +934,7 @@ impl Storage {
                 quarantined: false,
                 configuration_failed: false,
                 configuration_changed: false,
+                configuration_unread: false,
                 preparation_failed: false,
                 intent_append_failed: false,
                 bytes,
@@ -1057,11 +1063,22 @@ impl Storage {
             s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress))
         })
     }
+    /// Whether the journal's last row is not settled and nothing in this
+    /// process will settle it, so the controls stay off and the next start
+    /// finds the same doubt (`continuity::rows_in_doubt`). Such a row refuses
+    /// every later request's row (`append`), and only its own running job adds
+    /// to it. A reading that can still close the row this process left open
+    /// must be left out here while it is due; no such reading exists yet.
+    pub(super) fn row_left_open(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.last.as_ref().is_some_and(|e| !settled(e.progress)))
+    }
     /// The subsystem whose write may have been submitted and is not settled
     /// (`observation::subsystem`): the last row's, and every journaled one
     /// while an intent row's publication or the row itself is unknown. A
-    /// configuration or preparation failure reached no submission
-    /// (`pending_reason_locked`).
+    /// configuration or preparation failure reached no submission, or came after
+    /// a settled one (`pending_reason_locked`).
     pub(super) fn unconfirmed(&self) -> u8 {
         use crate::service_status::observation::subsystem::JOURNALED;
         self.state.lock().map_or(JOURNALED, |s| {
@@ -1073,6 +1090,7 @@ impl Storage {
                 || s.quarantined
                     && !(s.configuration_failed
                         || s.configuration_changed
+                        || s.configuration_unread
                         || s.preparation_failed
                         || s.last.as_ref().is_some_and(|entry| entry.progress == 0));
             if row != 0 || !unknown { row } else { JOURNALED }
@@ -1574,6 +1592,34 @@ impl Storage {
             })?
             .quarantined = true;
         Ok(())
+    }
+    /// Holds every write, as `quarantine_settlement` does, because the saved
+    /// configuration could not be read once a confirmed change had its last
+    /// row: the change is recorded, and only the settings are unknown.
+    pub(super) fn hold_unread_settings(&self) -> io::Result<()> {
+        self.quarantine_settlement()?;
+        if let Ok(mut s) = self.state.lock() {
+            s.configuration_unread = true;
+        }
+        Ok(())
+    }
+    /// Whether this store failed to read or replace the saved configuration or
+    /// saw it change. Nothing releases this store, and every write waits (`pending`).
+    /// Another store reads the files afresh: the next start's, and the one a
+    /// request opens after another user's took this one's place.
+    pub(super) fn configuration_held(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.configuration_failed || s.configuration_changed || s.configuration_unread
+        })
+    }
+    /// Whether this store gave its journal up, because a record of a change was
+    /// not stored or settled. `row_left_open` or `configuration_held` says more
+    /// where it holds as well; alone, this leaves nothing known behind.
+    /// Nothing releases this store either, as `configuration_held` says. Another
+    /// one opens only over a whole journal without a stage, and holds writes
+    /// again when its last row is not settled.
+    pub(super) fn journal_held(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.quarantined)
     }
     pub(super) fn configuration_failed(&self) -> bool {
         self.state.lock().map_or(true, |s| s.configuration_failed)

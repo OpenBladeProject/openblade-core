@@ -65,7 +65,7 @@ async fn owned_without_pad() -> (Rig, Handle) {
 /// The pad's own backend finds it in `connection`.
 async fn report_pad(rig: &Rig, pad: &Handle, connection: Connection) {
     pad.pad().connection = connection;
-    rig.request(json!({"operation":"readCoolingPadStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-0000000000aa"}))
+    rig.request(json!({"operation":"readCoolingPadStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-0000000000aa"}))
         .await;
     let shared = rig.runtime.cooling_pad().unwrap().shared().status();
     assert_eq!(shared.connection, connection);
@@ -202,6 +202,37 @@ async fn a_pad_that_left_ends_the_session_it_was_needed_for() {
     assert_eq!(owed(&rig), None);
     assert_done(&rig, "applied").await;
     rig.stop().await;
+}
+
+/// The exit to Balanced names no console user, so the fans are returned as the
+/// preset is: by the same tick's reconciliation, saved manual fans included.
+#[tokio::test]
+async fn a_pad_that_left_returns_the_saved_manual_fans() {
+    let (rig, pad) = owned_with_pad().await;
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["fans"] = json!(1);
+    let saved = rig.request(update(4, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+    pad_leaves(&rig, &pad).await;
+    let (rows, from) = (journal(&rig).len(), sent(&rig));
+    retried(&rig).await;
+    assert_eq!(
+        mode_setters(&rig, from),
+        [
+            BALANCED_PAIR.map(|p| p.to_vec()).to_vec(),
+            vec![vec![1, 1, 2, 0], vec![1, 2, 2, 0]],
+            vec![vec![1, 1, 2, 1], vec![1, 2, 2, 1]],
+        ]
+        .concat()
+    );
+    assert_eq!(rows_after(&rig, rows)[..6], EXIT_ROWS);
+    assert_eq!(journal(&rig).last().unwrap()["progress"], 30);
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
+    assert!(!owns(&rig) && !pending(&rig));
+    assert_eq!(owed(&rig), None);
+    rig.origin.stop();
+    let _ = rig.source.lock().await.drain().await;
 }
 
 /// Managed's exit reads no console session, so a locked one exits too, where

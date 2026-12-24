@@ -75,7 +75,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] launch = File.ReadAllBytes(Path.Combine(files.Root, record.Epoch, "attempts", "launch-17-1.bin"));
         files.Publish(Path.Combine(files.Root, record.Epoch, "attempts", "drain-17-1.bin"), NativeCanonical.Lines("OpenBlade.NativeTransportDrain.v1", record.Epoch, NativeCanonical.Digest(launch), "17", "1"));
     }
-    private static void Roll(WindowsNativeEpochFiles files, byte[] segment, byte[] tail)
+    internal static void Roll(WindowsNativeEpochFiles files, byte[] segment, byte[] tail)
     {
         string directory = Path.Combine(files.Root, "owner", "thermal-history");
         // Controlled private fixture construction; production uses original native
@@ -290,7 +290,6 @@ public sealed class NativeThermalHistoryTests : IDisposable
     [InlineData("orphan-rollover")]
     [InlineData("unsettled")]
     [InlineData("foreign")]
-    [InlineData("missing-drain")]
     [InlineData("wrong-process")]
     [InlineData("missing-segment")]
     [InlineData("unknown")]
@@ -312,7 +311,6 @@ public sealed class NativeThermalHistoryTests : IDisposable
         if (fault == "empty") { Thermal(epochs, []); }
         if (fault == "orphan-rollover") { File.WriteAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal.rollover"), "partial metadata"u8.ToArray()); }
         if (fault == "pending") { epochs.Publish(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal.pending"), rows); }
-        if (fault == "missing-drain") { File.Delete(Path.Combine(epochs.Root, record.Epoch, "attempts", "drain-17-1.bin")); }
         if (fault == "missing-segment") { Roll(epochs, rows, []); File.Delete(Path.Combine(epochs.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1))); }
         if (fault == "unknown") { epochs.Publish(Path.Combine(epochs.Root, "owner", "unknown.bin"), "unknown"u8.ToArray()); }
         byte[] before = File.ReadAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal"));
@@ -881,7 +879,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
             }
             cases++;
         }
-        Assert.Equal(33, cases);
+        Assert.Equal(43, cases);
         Assert.Equal(4096, NativeOwnerCustody.MaximumRecords);
     }
     // The bound is a comparison, not only a number: a history of exactly

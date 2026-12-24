@@ -138,8 +138,8 @@ async fn a_disabled_stop_is_not_armed_by_a_boundary_and_an_enable_arms_it() {
 /// caller outside the control session.
 #[tokio::test]
 async fn another_pair_s_request_of_any_kind_pauses_the_owner_s_armed_stop() {
-    let get = json!({"operation": "getStatus", "version": 94, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000098"});
-    let observe = json!({"operation": "observeState", "version": 94, "requestId": "eeeeeeee-bbbb-cccc-dddd-000000000003", "includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0});
+    let get = json!({"operation": "getStatus", "version": 95, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000098"});
+    let observe = json!({"operation": "observeState", "version": 95, "requestId": "eeeeeeee-bbbb-cccc-dddd-000000000003", "includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0});
     for (kind, request) in [
         ("status", get),
         ("observation", observe),
@@ -356,7 +356,7 @@ async fn a_status_outside_an_admitted_capture_shows_a_paused_automation() {
 /// settings and automation belong to the user whose capture retained them.
 #[tokio::test]
 async fn another_pair_s_status_outside_an_admitted_capture_stays_redacted() {
-    let get = json!({"operation": "getStatus", "version": 94, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000097"});
+    let get = json!({"operation": "getStatus", "version": 95, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000097"});
     for refused in every_refusal() {
         let rig = armed(Rig::new(files())).await;
         refused.enter(&rig);
@@ -418,7 +418,7 @@ async fn a_fatal_storage_capture_failure_in_a_low_power_status_read_fails_the_ex
         publications,
         Rc::new(Subscriptions::new(2)),
     );
-    let get = json!({"operation": "getStatus", "version": 94, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000096"});
+    let get = json!({"operation": "getStatus", "version": 95, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000096"});
     let exchange = async {
         crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&get).unwrap())
             .await
@@ -450,7 +450,7 @@ async fn a_gpu_tuning_request_does_not_pause_an_armed_stop() {
     );
     let reply = rig
         .request(json!({
-            "operation":"setGpuClockTuning","version":94,
+            "operation":"setGpuClockTuning","version":95,
             "requestId":"aaaaaaaa-bbbb-cccc-eeee-000000000001",
             "value":{"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}},
             "lifetime":1

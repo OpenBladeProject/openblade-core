@@ -34,8 +34,8 @@ use std::{
 use openblade_platform_windows::snap_tap::driver::progress::{Region, SIZE};
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ACCESS_DENIED, FILETIME, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-        SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        FILETIME, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     System::{
         JobObjects::{
@@ -59,12 +59,9 @@ use windows_sys::Win32::{
 };
 
 use super::arguments::RAZER_DRIVER;
-use crate::session_native::time::Ticks;
 
 /// Managed `StartWorker`'s wait for a child it could not contain.
 const UNCONTAINED_WAIT: Duration = Duration::from_millis(1_500);
-/// `GetExitCodeProcess`'s running value.
-const STILL_ACTIVE: u32 = 259;
 
 /// Managed `SnapTapInputProcess.StopEventName(owner)`: the Agent names its
 /// helper's stop, the supervisor its worker's.
@@ -546,68 +543,6 @@ impl Parent for Process {
             .ok()
             .map(|identity| identity.sid)
     }
-}
-
-/// Managed `IsLiveSince`: a running process with this id that started no
-/// later than `not_after`. A process that cannot be opened for lack of
-/// access, or whose times cannot be read, cannot be ruled out.
-pub(crate) fn is_live_since(id: i32, not_after: Ticks) -> bool {
-    live_since(observe(id), not_after)
-}
-
-/// What `is_live_since` could read of a process.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Observed {
-    /// No process can have this id.
-    InvalidId,
-    /// It could not be opened, with this Win32 error.
-    Unopened(Option<i32>),
-    /// Its exit code or times could not be read.
-    Unreadable,
-    Exited,
-    /// Running, created at this FILETIME.
-    Running(u64),
-}
-
-/// Managed `IsLiveSince`'s decision.
-pub(crate) fn live_since(observed: Observed, not_after: Ticks) -> bool {
-    match observed {
-        Observed::InvalidId | Observed::Exited => false,
-        Observed::Unopened(error) => error == Some(ERROR_ACCESS_DENIED as i32),
-        Observed::Unreadable => true,
-        Observed::Running(created) => {
-            Ticks::from_filetime(created).is_none_or(|created| created <= not_after)
-        }
-    }
-}
-
-fn observe(id: i32) -> Observed {
-    let Ok(id) = u32::try_from(id) else {
-        return Observed::InvalidId;
-    };
-    // SAFETY: no handle inheritance; query access only.
-    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
-    let process = match owned(raw) {
-        Ok(process) => process,
-        Err(error) => return Observed::Unopened(error.raw_os_error()),
-    };
-    let mut code = 0u32;
-    // SAFETY: an owned handle and a writable slot.
-    if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
-        return Observed::Unreadable;
-    }
-    if code != STILL_ACTIVE {
-        return Observed::Exited;
-    }
-    let mut times = [FILETIME::default(); 4];
-    let [created, exited, kernel, user] = &mut times;
-    // SAFETY: an owned handle and four writable FILETIMEs.
-    if unsafe { GetProcessTimes(process.as_raw_handle(), created, exited, kernel, user) } == 0 {
-        return Observed::Unreadable;
-    }
-    Observed::Running(
-        (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime),
-    )
 }
 
 /// A named mutex this thread owns; released and closed on drop.

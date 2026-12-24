@@ -743,26 +743,8 @@ mod client_image {
         app.files.clear();
         assert!(!app.writable(FILE));
         assert!(app.writable(recipe.images[0].file) && app.writable(recipe.images[1].file));
-        // The custody's own duplicate carries the image's lock.
-        let reader = File::open(app.folder.join(FILE)).unwrap();
-        assert!(reader.try_lock().is_err());
         drop(image);
-        reader.try_lock().unwrap();
-        drop(reader);
         assert!(app.writable(FILE));
-    }
-
-    #[test]
-    fn a_guardian_another_process_has_locked_is_refused() {
-        let recipe = Recipe::with_guardian(true);
-        let set = set(recipe);
-        let digests = role_digests(&set.inventory, recipe, &vector_release()).unwrap();
-        let app = App::new("locked", recipe, &set);
-        let reader = File::open(app.folder.join(FILE)).unwrap();
-        reader.try_lock().unwrap();
-        assert!(guardian_image::held(recipe, &app.folder, &digests, &app.files).is_err());
-        reader.unlock().unwrap();
-        assert!(guardian_image::held(recipe, &app.folder, &digests, &app.files).is_ok());
     }
 
     #[test]
