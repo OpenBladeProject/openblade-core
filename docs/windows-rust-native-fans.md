@@ -369,7 +369,7 @@ Deviations from managed:
   nothing behind. A stop after it leaves the row unsettled: the fans stay as
   the last setter left them, and later thermal writes, Stop's hand-back and a
   restart write nothing. Nothing in the native Service settles such a row yet.
-  This is a known gap, on external power too.
+  This is a known gap, on external power too. Stage P53 covers it.
 - New targets over manual fans under Custom are refused; managed writes the
   target pair.
 - An explicit battery preset over fans that an earlier Service process left
@@ -403,21 +403,61 @@ manual flag set. On battery and on a charger OpenBlade can read, native returns
 those fans to Automatic under the selector they hold, or through a saved
 destination ([Apply on fan handback](windows-native-thermal-mutation.md#apply-on-fan-handback)).
 
-On unclassified external power (an unread or rejected charger) it returns them
-only through a saved destination, which no battery preset is there. Without one
-it writes nothing, the fans stay manual, and an owner keeps its record, also at
-Stop. The reply asks to unplug the charger and choose Automatic again
-(`BATTERY_SELECTOR_RETURN_UNCLASSIFIED`). A request for Fixed or Maximum fans
-gets managed's own refusal.
+On unclassified external power (an unread or rejected charger) nothing may
+select a battery preset, so a saved one is not applied there and a request for
+Fixed or Maximum fans gets managed's refusal
+(`BATTERY_SELECTOR_MANUAL_UNCLASSIFIED`). A return to Automatic repeats the
+selector firmware reports, as managed does since #1109
+(`ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`,
+`unclassifiedBatteryHandback`). It serves an Automatic request, a clear of fans
+OpenBlade owns and owned Stop:
 
-Managed does return them there. It keeps the reported selector, clears its fan
-flag with one `0D/02` on each of the two zones, reads both zones again before
-each write, and restores no saved performance
-(`ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`). It always writes both
-zones: a second zone that firmware already returned to Automatic passes the
-read and is written all the same. Native needs reserved transactions for those
-reads, and both journal readers must admit selector 3 or 6 on that power class.
-Until then `fan_recipe`'s replay test names these returns as its one exception.
+1. The adapter query and Windows AC presence admit each setter, as for every
+   fan command there. The class stays the first reading's; managed skips that
+   check before its first command.
+2. Both channels are read again (`0D/82`) right before the setter. Both must
+   keep the selector, a channel already written must read Automatic, and one
+   not written yet manual. Firmware can keep one manual flag for both channels,
+   so after the first setter the second channel may read Automatic too. Its
+   setter is sent all the same (`fan_recipe::return_stage_holds`, managed
+   `RequireOwnedStopReleaseStageAsync`).
+3. One `0D/02` `[1, ch, 3|6, 0]` is sent. After both, the final pair must read
+   the selector with Automatic fans.
+
+A stage that moved before the first setter sends nothing. The row closes as
+known not submitted (6), and the reply says that the performance mode or the
+fans changed and asks for Automatic again. After the first setter the row stays
+unsettled, as for every stop there; stage P53 covers settling such rows. An
+owned Stop that finds another selector writes nothing and keeps the owner's
+record.
+
+One difference is kept on purpose. When another program left the manual fans
+and an ordinary override such as Silent is saved, managed's Automatic request
+writes that override's preset, because it goes by the fan mode it observed.
+Native applies a saved preset only when the request leaves manual fans saved in
+OpenBlade. It returns these fans under the selector firmware reports, and the
+reply names the performance setting it did not apply.
+
+The reads and the setter are separate HID exchanges, so a selector that another
+program writes between them is still overwritten.
+
+The rereads take four transaction IDs, reserved before the first row. A pool
+without them writes nothing. The journal does not name them, as it names no
+other read-only observation (see the notes in `transaction_seed.rs`). The row
+has mode 0, selector 3 or 6, source 3 and no `cleanup` or `custom`. Both
+readers admit it, `fan-history-v3-battery-source.json` pins it, and a Service
+from before this grammar refuses it without deleting it.
+
+RZ09-0581 rereads only here. Managed also rereads before a return under a
+battery selector on every power source, but only on source-reviewed laptops
+without fan ranges for each preset
+(`ExperimentalBladePort.RequirePresetRangedFanStateAsync`). Native has no fan
+backend for those laptops. Managed's Battery Saver Fan Stop release rereads on
+every source too; native Fan Stop hands back through its guardian instead.
+
+`fan-recipe-vectors.json` records managed's setters, refusals and rereads, and
+`fan_recipe`'s tests replay every row. The return has not been physically
+validated through the native Service.
 
 ## Manual fan curve (`service-fan-curve-v1`)
 

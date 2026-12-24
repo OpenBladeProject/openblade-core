@@ -161,7 +161,8 @@ mode, with Automatic and with manual fans, and publishes `null` levels; it
 never carries earlier levels into that result. RPM, targets,
 GPU offsets and live sensors remain unobserved. The same feature compiles the
 [functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
-of the source-reviewed models, which nothing calls yet.
+of the source-reviewed models, which only the installed read source calls
+(`service-mailbox-observation-v1`).
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed
@@ -2982,7 +2983,7 @@ What the native side does with each managed change:
 | 15 more models, shared product numbers and Windows names (#1102) | mirrored in the model contracts, the default Fn catalog, the evidence inventory and discovery ([Which model a laptop is](windows-native-model-contracts.md#which-model-a-laptop-is)). No backend is added for them |
 | Raw selectors 3 and 6 read as Battery Saver and Battery Balanced on every source-reviewed model (#1108) | mirrored in the contracts. RZ09-0581 already read them |
 | Custom levels a model does not offer (#1110) | mirrored for RZ09-0581, see below |
-| Automatic fans from a battery selector on an unread or rejected charger (#1109) | gap: refused, see [Manual fans under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector) |
+| Automatic fans from a battery selector on an unread or rejected charger (#1109) | ported for RZ09-0581, see [Manual fans under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector) |
 | Custom GPU Boost, profile schema 29, override schema 11, export schema 20 (#1103, #1105, #1106) | the stores, validators and migration are ported. Schema 28 and override schema 10 documents that hold GPU Boost are refused. RZ09-0581 does not offer it |
 | Undecodable member names end no server loop (#1101) | already refused as a malformed frame, now pinned by a test |
 | GPU mode and panel mode readouts (#1100) | in the contracts and the diagnostic export. RZ09-0581 has neither, so the Service publishes neither and sends no `0D/89` or `0D/8A` query |

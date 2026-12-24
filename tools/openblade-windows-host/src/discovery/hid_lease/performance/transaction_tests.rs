@@ -1023,3 +1023,51 @@ async fn thermal_reads_canceled_at_the_deadline_still_count() {
         assert_eq!(*ended.lock().unwrap(), expected, "{left:?}");
     }
 }
+
+// A return to Automatic that rereads its stage names none of its reread IDs
+// in the journal, so a restarted pool can issue one again while its late
+// reply waits in the mailbox. That reply is a 0D/82 reading: it acknowledges
+// no setter, whatever ID the setter bears, and it covers one channel, so it
+// forms no pair with a state firmware does not report.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[tokio::test(start_paused = true)]
+async fn a_late_reread_reply_confirms_neither_a_setter_nor_a_changed_state() {
+    for step in [1, 2] {
+        // The reread before a setter read selector 3; its channel `step`
+        // getter is abandoned and answered after the process has gone.
+        let earlier = Device::new(3);
+        earlier.then((1..step).map(|_| Firmware::Answer).chain([Firmware::Stall]));
+        assert_eq!(read(&earlier).await, None);
+        let late = u8::try_from(step).unwrap();
+        earlier.late(late);
+        let stale = *earlier.mailbox.lock().unwrap();
+        // The selector another program chose meanwhile.
+        let restart = || {
+            let device = Device::new(0);
+            *device.mailbox.lock().unwrap() = stale;
+            device
+        };
+        for id in 1..=254 {
+            for (channel, manual) in [(1, 0), (1, 1), (2, 0), (2, 1)] {
+                let setter =
+                    RazerReport::create(id, CLASS, SET_THERMAL, &[1, channel, 3, manual]).unwrap();
+                assert!(setter.validate_response(&stale[1..], None).is_err());
+            }
+        }
+        let device = restart();
+        device.then([Firmware::Ignore]);
+        assert_eq!(set(&device).await, (1, false), "{step}");
+        // The getter with the same ID and channel does not take effect. A
+        // late channel 1 reply passes for its reading, but channel 2 reports
+        // the selector firmware holds; a late channel 2 reply is gone, as
+        // channel 1's answer replaced it.
+        let device = restart();
+        device.then(
+            (1..step)
+                .map(|_| Firmware::Answer)
+                .chain([Firmware::Ignore]),
+        );
+        assert_eq!(read(&device).await, None, "{step}");
+        assert!(read(&device).await.is_some(), "{step}");
+    }
+}

@@ -8431,7 +8431,7 @@ async fn fan_settle_stop_rechecks_admission_during_the_read() {
             let deadline = std::time::Instant::now() + HANG_GUARD;
             while r.port.state.lock().unwrap().sent.len() == sent {
                 assert!(std::time::Instant::now() < deadline, "{name}");
-                tokio::time::sleep(Duration::from_millis(1)).await;
+                tokio::task::yield_now().await;
             }
             let c = &r.custody;
             match name {
@@ -8451,7 +8451,9 @@ async fn fan_settle_stop_rechecks_admission_during_the_read() {
             r.port.state.lock().unwrap().held_read = None;
             release.store(true, Ordering::Release);
         };
-        let (drained, ()) = tokio::join!(drain, change);
+        // Frozen: the Service's clock stands while the read is held, so a
+        // loaded host spends none of the drain's deadline on it.
+        let (drained, ()) = frozen(&r.port, async { tokio::join!(drain, change) }).await;
         if name == "none" {
             drained.unwrap();
             assert_eq!(*fan_rows(&r).last().unwrap(), closed);

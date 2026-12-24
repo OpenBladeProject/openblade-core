@@ -780,6 +780,40 @@ async fn fan_recipes_count_their_intermediate_pair_and_custom_levels() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_return_that_rereads_its_stage_counts_a_pair_per_setter() {
+    // Manual fans under Battery Saver return with two setters, their power
+    // readings and the final pair after the baseline's three exchanges: nine
+    // exchanges of 230 ms, 2070 ms. On a charger the adapter query rejects,
+    // each setter also has its own pair of getters: 13 exchanges, 2990 ms.
+    // The check refuses a recipe that would end exactly at the deadline.
+    for (status, refused) in [(0, 2070), (3, 2990)] {
+        for (budget, confirmed) in [(refused, false), (refused + 5, true)] {
+            let fixture = Fixture::new();
+            {
+                let mut s = fixture.state.lock().unwrap();
+                s.selectors = [3, 3];
+                s.fans = [1, 1];
+                s.power_status = status;
+                s.latency = Some(LATENCY);
+            }
+            let permit = Paced {
+                fan: FanIntent::checked(0, 3700),
+                ..Paced::default()
+            };
+            let observed = apply(&fixture, &permit, Duration::from_millis(budget)).await;
+            let case = format!("status {status} at {budget} ms");
+            assert_eq!(observed.is_some(), confirmed, "{case}");
+            let writes = fixture.state.lock().unwrap().writes;
+            assert_eq!(writes, if confirmed { 2 } else { 0 }, "{case}");
+            if !confirmed {
+                assert_eq!(*permit.refusals.lock().unwrap(), [Refusal::Deadline]);
+                assert_eq!(*permit.fan_rows.lock().unwrap(), [0], "{case}");
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_fan_return_charges_the_prepared_append_once_with_slow_checkpoints() {
     // Automatic from manual fans under Performance, at 5 ms transfers, 60 ms
     // checkpoints (two 30 ms authorizations) and 60 ms journal appends: the

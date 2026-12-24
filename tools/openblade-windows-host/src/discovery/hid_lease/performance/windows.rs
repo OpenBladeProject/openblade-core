@@ -97,21 +97,31 @@ struct MatrixLease {
 
 use super::worker::{Job, Reading, Worker};
 
+// The collection found on a laptop without a reviewed usage pair. It outlives
+// a worker: the read source builds a new one after every stop.
+static KEPT: super::functional::Kept = super::functional::Kept::new();
+
 pub(crate) fn native_worker(
     authorize: impl Fn() -> Option<Admission> + Send + Sync + 'static,
 ) -> Worker {
-    Worker::new(move |job| run(&authorize, job), Some(&OCCUPIED))
+    Worker::new(move |job| run(&authorize, job, None), Some(&OCCUPIED))
 }
 
+/// The installed Service's reader. On a laptop without a reviewed usage pair
+/// its job only finds the control collection (`functional::locate`).
 pub(crate) fn native_read_worker(
     authorize: impl Fn() -> Option<ReadAdmission> + Send + Sync + 'static,
 ) -> Worker<ReadAdmission> {
-    Worker::new(move |job| run(&authorize, job), Some(&OCCUPIED))
+    Worker::new(
+        move |job| run(&authorize, job, Some(&KEPT)),
+        Some(&OCCUPIED),
+    )
 }
 
 fn run<A: ObservationProof>(
     authorize: &impl Fn() -> Option<A>,
     job: Job,
+    kept: Option<&super::functional::Kept>,
 ) -> io::Result<Option<Reading<A>>> {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -125,6 +135,13 @@ fn run<A: ObservationProof>(
         return Ok(None);
     };
     let Ok((port, selection)) = NativePort::open(&mut authorize, admission, limit) else {
+        // Nothing was opened. A laptop whose usage pair is reviewed is refused
+        // again here, before a HID scan.
+        if let Some(kept) = kept {
+            let locate =
+                super::functional::locate(&WindowsMetadata, kept, &mut authorize, admission, &job);
+            runtime.block_on(locate)?;
+        }
         return Ok(None);
     };
     let mut reader = Reader::new(port, admission);
@@ -466,4 +483,31 @@ fn only_the_control_lease_falls_back_to_zero_access() {
             .count(),
         1
     );
+}
+
+/// Only the installed Service's reader looks for a collection, and only once
+/// the reviewed one could not be opened. Neither the observer nor a writer
+/// does. `run` needs a live collection, so this pins the source.
+#[cfg(test)]
+#[test]
+fn only_the_installed_reader_looks_for_a_collection() {
+    let source = include_str!("windows.rs");
+    let code = &source[..source.find("fn native_firmware_observation_links").unwrap()];
+    assert_eq!(code.matches("KEPT").count(), 2);
+    let worker = |name: &str| {
+        let body = &code[code.find(&format!("pub(crate) fn {name}(")).unwrap()..];
+        &body[..body.find("\n}\n").unwrap()]
+    };
+    assert!(worker("native_read_worker").contains("run(&authorize, job, Some(&KEPT))"));
+    assert!(worker("native_worker").contains("run(&authorize, job, None)"));
+    let run = &code[code.find("\nfn run<A: ObservationProof>(").unwrap()..];
+    let refused = run
+        .find("let Ok((port, selection)) = NativePort::open(")
+        .unwrap();
+    let locate = run.find("functional::locate(").unwrap();
+    let opened = run.find("Reader::new(port, admission)").unwrap();
+    assert!(refused < locate && locate < opened);
+    assert_eq!(code.matches("functional::locate(").count(), 1);
+    // An unconfirmed retirement must fail the job, which keeps `OCCUPIED`.
+    assert!(run.contains("\n            runtime.block_on(locate)?;"));
 }
