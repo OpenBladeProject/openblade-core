@@ -4078,6 +4078,53 @@ mod tests {
         assert_eq!(stop(true), (true, true, vec!["drain"]));
     }
 
+    /// The end that a Stop gives its origin is the end of the lease's records.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_lease_ends_its_runs_within_the_end_its_origin_was_given() {
+        use super::super::{ownership::durable::fixture::OwnerRoot, status_source::StatusOrigin};
+        use std::{os::windows::fs::OpenOptionsExt, time::Instant};
+        let root = OwnerRoot::new("lease-end");
+        let directory = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS)
+                .open(root.path(""))
+                .unwrap()
+        };
+        let package = crate::native_package::InstalledPackage::unproven(directory());
+        let origin = Origin::unproven(package).unwrap();
+        let lease = ReadLease {
+            origin: origin.clone(),
+            resources: Mutex::new(Some(Resources {
+                root: directory(),
+                _ancestors: vec![],
+                _exclusion: directory(),
+                _owner: root.active('4'),
+                _records: vec![],
+                _build: directory(),
+            })),
+            proof: ReadAdmission {
+                lifecycle: 1,
+                generation: [0; 32],
+            },
+            retirement_name: "read-retired-test.bin".into(),
+            clean_end: Err(Unclean::ThermalHistory),
+            fold_failures: vec![],
+            state: AtomicU8::new(0),
+        };
+        let recorded = |sequence| root.path(&format!("owner-{sequence:020}.bin")).exists();
+        let stop: &dyn StatusOrigin = &*origin;
+        stop.end_records_by(Instant::now());
+        let late = lease.retire().unwrap_err();
+        assert!(crate::held_file::outlasted(&late), "{late:?}");
+        assert!(!recorded(3));
+        // The read run's own record needs a protected directory.
+        stop.end_records_by(Instant::now() + Duration::from_secs(60));
+        let _ = lease.retire();
+        assert!(recorded(4));
+    }
+
     /// An ObserveState that finds one of the Service's own reads on the lane
     /// waits, is released when that read ends, and then holds the lane itself.
     /// An own read that finds the lane held is refused at once.

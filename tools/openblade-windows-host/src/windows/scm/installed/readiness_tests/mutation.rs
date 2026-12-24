@@ -1322,6 +1322,7 @@ impl StatusOrigin for Origin {
         self.1.origin_revoked.store(true, Ordering::Release);
         self.0.lose_trust();
     }
+    fn end_records_by(&self, _: std::time::Instant) {}
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())
     }
