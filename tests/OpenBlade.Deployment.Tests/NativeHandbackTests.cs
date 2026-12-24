@@ -207,6 +207,34 @@ public sealed partial class NativeHandbackTests : IDisposable
         }
     }
 
+    // The commitment names every file that a cut roll left, not only the first.
+    [Fact]
+    public void EveryFileOfAnUnfinishedRollIsCommittedTo()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        var vector = Vector("thermal-history-v1.json");
+        byte[][] whole = [.. new[] { "segment", "checkpoint", "roll", "active" }.Select(name => Bytes(vector.GetProperty(name).GetString()!))];
+        var owner = Original with { Nonce = new string('4', 64) };
+        Thermal(files, whole[0]);
+        string root = Path.Combine(files.Root, "owner");
+        string history = Path.Combine(root, "thermal-history");
+        Directory.CreateDirectory(history);
+        string[] paths = [.. new[] { "segment", "checkpoint", "roll" }.Select(kind => Path.Combine(history, WindowsNativeThermalHistory.Name(kind, 1))),
+            Path.Combine(root, "thermal-mutation.journal.rollover")];
+        var commitments = new HashSet<string>();
+        for (int last = 0; last < paths.Length; last++)
+        {
+            foreach (byte[] left in new[] { [], whole[last][..5], whole[last] })
+            {
+                File.WriteAllBytes(paths[last], left);
+                string commitment = WindowsNativeThermalHistory.Read(files, [owner], owner).Commitment;
+                Assert.Equal(NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalHistory.v2",
+                    ["0", new string('0', 64), NativeCanonical.Digest(whole[0]), .. whole[..last].Append(left).Select(bytes => NativeCanonical.Digest(bytes))])), commitment);
+                Assert.True(commitments.Add(commitment));
+            }
+        }
+    }
+
     // A battery row can settle while the fans stay owned. No roll seals that
     // journal, so files of one are refused and the fan change stays handed back.
     [Fact]

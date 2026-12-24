@@ -1139,6 +1139,23 @@ mod tests {
             None => view.tail,
         })
     }
+    /// The last sealed row is settled, so only the tail itself says that there
+    /// is nothing to seal.
+    #[test]
+    fn a_roll_of_no_rows_is_refused() {
+        let vector = vector();
+        let rows = vector["segment"].as_str().unwrap().as_bytes();
+        let empty = |sealed: &Sealed| Roll::new(sealed, &[], |_, _| Ok(())).is_err();
+        let first = Sealed {
+            sequence: 0,
+            head: "0".repeat(64),
+            last: None,
+        };
+        assert!(empty(&first));
+        let sealed = Roll::new(&first, rows, |_, _| Ok(())).unwrap().next;
+        assert!(sealed.last.is_some());
+        assert!(empty(&sealed));
+    }
     fn vector() -> serde_json::Value {
         serde_json::from_str(include_str!(
             "../../../../tools/openblade-windows-host/tests/data/thermal-history-v1.json"
