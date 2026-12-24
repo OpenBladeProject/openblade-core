@@ -9,7 +9,8 @@
 //! An attempt that chose nothing may have spent IDs whose replies can still
 //! arrive. The same candidates are then asked again only after a pause that
 //! doubles with each failure in a row, as after the installed read source's
-//! other unconfirmed queries (`query_backoff`).
+//! other unconfirmed queries (`query_backoff`). An attempt that this host ended
+//! itself, by a lost admission or a stopped worker, is no failure of theirs.
 use super::*;
 use crate::discovery::hid_lease::performance::worker::Job;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -106,6 +107,7 @@ pub(in super::super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
     admission: A,
     job: &Job,
 ) -> io::Result<Result<Found<'s, S, A>, Refusal>> {
+    let time = job.limit().deadline;
     let candidates = Candidates::admitted(source, &mut *authorize, admission, job.limit());
     let recalled = candidates.and_then(|candidates| {
         let chosen = kept.recall(&candidates)?;
@@ -120,9 +122,22 @@ pub(in super::super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
         None => job.discovery(needed(candidates.hints.len())),
     };
     let asked = Arc::clone(&candidates);
-    let result = discover(source, asked, chosen.as_ref(), authorize, admission, limit).await?;
+    let result = discover(
+        source,
+        asked,
+        chosen.as_ref(),
+        &mut *authorize,
+        admission,
+        limit,
+    )
+    .await?;
     match &result {
         Ok(found) => kept.found(candidates, found.choice()),
+        // A session or power notice, a stop or a mutation says nothing about
+        // the device. A caller that leaves at its own deadline cancels too,
+        // and then a silent collection used up its time.
+        Err(Refusal::Canceled) if chosen.is_none() || Instant::now() < time => {}
+        Err(_) if verify_admission(authorize, admission).is_err() => {}
         Err(refusal) => kept.refused(candidates, *refusal),
     }
     Ok(result)

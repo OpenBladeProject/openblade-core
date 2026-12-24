@@ -26,7 +26,20 @@ impl Laptop {
             }
             self.admitted.get().then_some(ADMITTED)
         };
-        match find(self, kept, authorize, ADMITTED, &job).await.unwrap() {
+        // A stop also reaches a job that waits for a reply.
+        let stopped = async {
+            loop {
+                tokio::time::sleep(POLL).await;
+                if self.cancelled.load(Ordering::Relaxed) {
+                    job.stop_for_tests();
+                }
+            }
+        };
+        let found = tokio::select! {
+            found = find(self, kept, authorize, ADMITTED, &job) => found,
+            () = stopped => unreachable!(),
+        };
+        match found.unwrap() {
             Ok(found) => {
                 assert!(std::ptr::eq(found.contract(), self.contract));
                 found.retire().await.unwrap();
@@ -51,6 +64,16 @@ impl Laptop {
             &self.answered(index),
             &line(&format!("c{index} release")),
         ])
+    }
+
+    /// Runs `end` once, right after the log line `at`.
+    fn end_at(&self, at: &'static str, end: fn(&Self)) {
+        let ran = Cell::new(false);
+        self.hook.replace(Some(Box::new(move |laptop: &Self, line| {
+            if line == at && !ran.replace(true) {
+                end(laptop);
+            }
+        })));
     }
 
     fn quarantined(&self) -> usize {
@@ -206,9 +229,98 @@ async fn a_silent_kept_collection_keeps_its_place_and_the_ordinary_limit() {
     assert!(started.elapsed() <= MAX_OBSERVATION + POLL);
     let only = |log: &[String]| log[0] == "c0 open" && !log.iter().any(|l| l.starts_with("c1"));
     assert!(only(&log));
-    tokio::time::sleep(Duration::from_secs(15)).await;
+    // It waits like a failed discovery.
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    assert_eq!(laptop.job(&kept).await, (Err(Refusal::Paused), vec![]));
+    tokio::time::sleep(Duration::from_secs(1)).await;
     laptop.collections[0].answer.set(COHERENT);
     assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(0)));
+}
+
+/// What this host ends itself is not the device's failure: a session or power
+/// notice, and a stop for a mutation or a suspend, leave the next job free to
+/// ask at once, and an earlier pause as long as it was.
+#[tokio::test(start_paused = true)]
+async fn an_attempt_this_host_ends_starts_no_pause() {
+    type End = fn(&Laptop);
+    let contract = row("RZ09-0508");
+    let lost = "c0 G 0D/82 01010000 > lost";
+    let answered = "c0 G 0D/82 01010000 > 01010000";
+    let ends: [(End, Refusal); 2] = [
+        (|laptop| laptop.admitted.set(false), Refusal::Changed),
+        (
+            |laptop| laptop.cancelled.store(true, Ordering::Relaxed),
+            Refusal::Canceled,
+        ),
+    ];
+    for (end, refusal) in ends {
+        for (at, answer) in [(answered, COHERENT), (lost, Answer::Silence)] {
+            for known in [false, true] {
+                let laptop = Rc::new(Laptop::new(contract, &[COHERENT]));
+                let kept = Kept::new();
+                if known {
+                    assert_eq!(laptop.found(&kept).await, Ok(()));
+                }
+                laptop.collections[0].answer.set(answer);
+                laptop.end_at(at, end);
+                let outcome = laptop.found(&kept).await;
+                assert!(outcome.is_err(), "{refusal:?} {at} {known}");
+                laptop.admitted.set(true);
+                laptop.cancelled.store(false, Ordering::Relaxed);
+                laptop.collections[0].answer.set(COHERENT);
+                assert_eq!(
+                    laptop.found(&kept).await,
+                    Ok(()),
+                    "{refusal:?} {at} {known}"
+                );
+            }
+        }
+    }
+}
+
+/// A discovery has no caller to wait in vain, so a stop is no failure of its
+/// candidates however late it comes.
+#[tokio::test(start_paused = true)]
+async fn a_discovery_stopped_after_its_caller_left_starts_no_pause() {
+    let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[Answer::Silence, COHERENT]));
+    let kept = Kept::new();
+    let started = Instant::now();
+    laptop.end_at("c1 G 0D/82 01010000 > 01010000", |laptop| {
+        laptop.cancelled.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Canceled));
+    assert!(started.elapsed() >= MAX_OBSERVATION);
+    laptop.cancelled.store(false, Ordering::Relaxed);
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+}
+
+/// A caller cancels its job when it leaves at its deadline, before the job may
+/// have seen that deadline. The kept collection's silence still counts, and so
+/// does a candidate set that changes while it is asked.
+#[tokio::test(start_paused = true)]
+async fn a_caller_that_waited_in_vain_and_a_changed_set_start_the_pause() {
+    let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT, COHERENT]));
+    laptop.listed.replace(vec![0]);
+    let kept = Kept::new();
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    laptop.collections[0].answer.set(Answer::Silence);
+    let job = Job::for_tests(Instant::now() + MAX_OBSERVATION);
+    let authorize = &mut || Some(ADMITTED);
+    let (read, ()) = tokio::join!(find(&laptop, &kept, authorize, ADMITTED, &job), async {
+        tokio::time::sleep_until(job.limit().deadline).await;
+        job.cancel_for_tests();
+    });
+    assert_eq!(read.unwrap().err(), Some(Refusal::Canceled));
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
+
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    laptop.collections[0].answer.set(COHERENT);
+    laptop.end_at("c0 G 0D/82 01010000 > 01010000", |laptop| {
+        laptop.listed.replace(vec![0, 1]);
+    });
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Changed));
+    laptop.listed.replace(vec![0]);
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
 }
 
 /// The limit a discovery gets lets every candidate but the last stay silent

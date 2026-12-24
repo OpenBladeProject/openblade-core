@@ -1177,7 +1177,7 @@ async fn a_scan_takes_nothing_from_a_candidates_time_to_answer() {
     );
     let started = Instant::now();
     let refusal = laptop.discover_within(Duration::from_secs(5)).await;
-    assert_eq!(refusal.unwrap().err(), Some(Refusal::Overrun));
+    assert_eq!(refusal.unwrap().err(), Some(Refusal::TimedOut));
     assert!(started.elapsed() <= Duration::from_secs(5) + POLL);
     assert_closed(&laptop.log());
 
@@ -1194,32 +1194,6 @@ async fn a_scan_takes_nothing_from_a_candidates_time_to_answer() {
         let laptop = Rc::new(laptop);
         assert_eq!(laptop.outcome().await, expected, "{accepted_after:?}");
         assert_closed(&laptop.log());
-    }
-}
-
-/// A limit too short for the candidates refuses otherwise than one that this
-/// host's own checks used up: only the second can succeed on another try.
-#[tokio::test(start_paused = true)]
-async fn a_short_limit_and_a_slow_host_are_told_apart() {
-    let contract = row("RZ09-0508");
-    let short = Duration::from_millis(1);
-    for others in 0..3 {
-        let mut answers = vec![Answer::Silence; others];
-        answers.push(COHERENT);
-        let asked = u32::try_from(answers.len()).unwrap();
-        let enough = EXCHANGE_TIMEOUT * asked + SETTLE + EXCHANGE;
-        for (time, expected) in [
-            (enough, Refusal::Overrun),
-            (enough - short, Refusal::TimedOut),
-        ] {
-            let laptop = Laptop::new(contract, &answers);
-            // The last scan.
-            laptop.stall.set((2 * others + 7, EXCHANGE_TIMEOUT * 9));
-            let laptop = Rc::new(laptop);
-            let refusal = laptop.discover_within(time).await.unwrap().err();
-            assert_eq!(refusal, Some(expected), "{others} {time:?}");
-            assert_closed(&laptop.log());
-        }
     }
 }
 

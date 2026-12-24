@@ -119,6 +119,12 @@ impl Job {
         }
     }
 
+    /// Ends the job as a caller that leaves does.
+    #[cfg(test)]
+    pub(super) fn cancel_for_tests(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
     /// Ends the job as `Worker::stop` does.
     #[cfg(test)]
     pub(super) fn stop_for_tests(&self) {
