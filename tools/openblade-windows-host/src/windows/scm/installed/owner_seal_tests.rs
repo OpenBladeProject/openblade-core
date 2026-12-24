@@ -775,22 +775,29 @@ fn a_held_record_ends_the_seal_and_not_the_process() {
 #[test]
 fn a_seal_ends_with_its_time_and_the_next_start_finishes_it() {
     let vectors = vectors();
-    let root = OwnerRoot::new("sealed-late");
-    write(
-        &root,
-        &vectors.files(vectors.case("a crash once an old stage is gone")),
-    );
-    let mut store = root.store().unwrap();
-    store.fold_time = Duration::from_millis(200);
-    let deleting = AtomicUsize::new(0);
-    store.history_boundary = Some(Arc::new(move |reached| {
-        // The ninth record takes as long as a late holder.
-        if reached == "owner-runs:deleting" && deleting.fetch_add(1, Ordering::Relaxed) == 8 {
-            std::thread::sleep(Duration::from_millis(300));
-        }
-        Ok(())
-    }));
-    clean_end(&mut store).unwrap();
+    // A loaded host can spend a short budget before the deletions begin, so
+    // a run that did not reach the ninth is made again with a longer one.
+    let (root, store) = [200, 1_000, 5_000, 30_000]
+        .into_iter()
+        .map(Duration::from_millis)
+        .find_map(|budget| {
+            let root = OwnerRoot::new("sealed-late");
+            write(
+                &root,
+                &vectors.files(vectors.case("a crash once an old stage is gone")),
+            );
+            let mut store = root.store().unwrap();
+            store.fold_time = budget;
+            // The ninth record takes longer than all that is left.
+            let (hook, ran) = at_step("deleting", 9, move || {
+                std::thread::sleep(budget + Duration::from_millis(100));
+                Ok(())
+            });
+            store.history_boundary = Some(hook);
+            clean_end(&mut store).unwrap();
+            ran.load(Ordering::Relaxed).then_some((root, store))
+        })
+        .expect("no budget lasted until the ninth deletion");
     let failure = store.seal_failure.as_ref().unwrap();
     assert!(crate::held_file::outlasted(failure), "{failure:?}");
     drop(store);

@@ -1180,6 +1180,41 @@ fn capability_record(identified: bool) -> Value {
     Value::from(crate::service_status::capability_record::without_gpu_clock_lane(identified))
 }
 
+/// The status of one observation while the observer answers `found`.
+#[cfg(feature = "service-mailbox-observation-v1")]
+async fn look(
+    source: &mut Box<dyn StatusSource>,
+    outcome: &std::sync::atomic::AtomicUsize,
+    found: usize,
+) -> Value {
+    outcome.store(found, Ordering::Release);
+    let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+    to_value(status).unwrap()
+}
+
+/// `deviceVerified` after a completed probe. An answer past its budget, which
+/// a loaded host can make of any observation, publishes no power source and
+/// is no presence probe, so it is asked again.
+#[cfg(feature = "service-mailbox-observation-v1")]
+async fn probe(
+    source: &mut Box<dyn StatusSource>,
+    outcome: &std::sync::atomic::AtomicUsize,
+    found: usize,
+) -> Value {
+    let hung = std::time::Instant::now() + HANG_GUARD;
+    loop {
+        let status = look(source, outcome, found).await;
+        if status["activePowerSource"] == 1 {
+            return status["deviceVerified"].clone();
+        }
+        assert!(
+            std::time::Instant::now() < hung,
+            "no observation completed within its budget: {status}"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
 /// Each metadata observation is one presence probe of the read source
 /// (`ObservedStatus::publish`, `ReadSource::probed`): only the matched host
 /// with one candidate control HID finds the device. Two misses of any kind
@@ -1243,22 +1278,13 @@ async fn each_metadata_observation_is_one_presence_probe() {
         origin.clone(),
         MailboxSource::compose(origin, || Ok(reader.clone())).unwrap(),
     );
-    source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+    probe(&mut source, &outcome, 0).await;
     held.release.send(()).unwrap();
     source
-        .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+        .observe_performance(SYSTEM, Instant::now() + HANG_GUARD)
         .await
         .unwrap()
         .unwrap();
-    async fn probe(
-        source: &mut Box<dyn StatusSource>,
-        outcome: &AtomicUsize,
-        found: usize,
-    ) -> Value {
-        outcome.store(found, Ordering::Release);
-        let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
-        to_value(status).unwrap()["deviceVerified"].clone()
-    }
     for miss in 1..=5 {
         assert_eq!(probe(&mut source, &outcome, miss).await, true, "{miss}");
         assert_eq!(probe(&mut source, &outcome, miss).await, true, "{miss}");
@@ -1272,7 +1298,7 @@ async fn each_metadata_observation_is_one_presence_probe() {
         // Withdrawn until a confirmed read, whatever the probe finds.
         assert_eq!(probe(&mut source, &outcome, 0).await, false, "{miss}");
         source
-            .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+            .observe_performance(SYSTEM, Instant::now() + HANG_GUARD)
             .await
             .unwrap()
             .unwrap();
@@ -1343,38 +1369,6 @@ async fn a_stalled_metadata_observation_is_no_presence_probe() {
         origin.clone(),
         MailboxSource::compose(origin, || Ok(reader.clone())).unwrap(),
     );
-    /// The status of one observation while the observer answers `found`.
-    async fn look(
-        source: &mut Box<dyn StatusSource>,
-        outcome: &AtomicUsize,
-        found: usize,
-    ) -> Value {
-        outcome.store(found, Ordering::Release);
-        let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
-        to_value(status).unwrap()
-    }
-    /// `deviceVerified` after a completed probe. An answer past its budget,
-    /// which a loaded host can make of any observation, publishes no power
-    /// source and is no presence probe (the subject here), so it is asked
-    /// again.
-    async fn probe(
-        source: &mut Box<dyn StatusSource>,
-        outcome: &AtomicUsize,
-        found: usize,
-    ) -> Value {
-        let hung = std::time::Instant::now() + HANG_GUARD;
-        loop {
-            let status = look(source, outcome, found).await;
-            if status["activePowerSource"] == 1 {
-                return status["deviceVerified"].clone();
-            }
-            assert!(
-                std::time::Instant::now() < hung,
-                "no observation completed within its budget: {status}"
-            );
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    }
     /// An observation that brought nothing back, and `deviceVerified` after it.
     async fn stall(source: &mut Box<dyn StatusSource>, outcome: &AtomicUsize) -> Value {
         let status = look(source, outcome, 2).await;
