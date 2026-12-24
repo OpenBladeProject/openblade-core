@@ -2073,8 +2073,7 @@ impl Runtime {
                     store.desired_fan(query, profile.as_ref())?,
                     power,
                     "Saved fan intent; target RPM remains unreadable.",
-                )
-                .bind_private_user(&policy_sid);
+                );
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             #[cfg(feature = "service-cooling-pad-v1")]
@@ -2453,18 +2452,16 @@ impl Runtime {
                 Some(_) => permit.storage.current_fan_override(power)?,
                 None => permit.value.clone(),
             };
-            let projected = base
-                .fan_intent(
-                    fan_override.as_ref(),
-                    if settings.is_null() {
-                        None
-                    } else {
-                        Some(settings)
-                    },
-                    power,
-                    &outcome.message,
-                )
-                .bind_private_user(&sid);
+            let projected = base.fan_intent(
+                fan_override.as_ref(),
+                if settings.is_null() {
+                    None
+                } else {
+                    Some(settings)
+                },
+                power,
+                &outcome.message,
+            );
             // The saved members every projection carries (Fan Stop settings,
             // lighting, the firmware override), which `rebase_thermal_mutation`
             // keeps for the publication.

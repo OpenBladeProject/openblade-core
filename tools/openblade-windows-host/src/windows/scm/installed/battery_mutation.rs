@@ -634,7 +634,7 @@ impl Runtime {
             let public = base.battery_projection(None,observation,&message);
             super::super::mailbox_read::project_private_policy(public,crate::service_status::PrivatePolicyFamily::Battery, |base| {
                 let (desired, limit, protection) = retained.storage.battery_intent(source)?;
-                Ok(base.battery_projection(Some(desired),None,"").with_battery_overrides(limit, protection).bind_private_user(&retained.sid))
+                Ok(base.battery_projection_of(&retained.sid,Some(desired),None,"").with_battery_overrides(limit, protection))
             })
         }));
     }
@@ -1350,13 +1350,14 @@ impl BatteryUpdate {
         } else {
             latest
         };
-        let public = latest.without_battery_observation().battery_projection(
-            self.desired,
-            self.observation,
-            &self.public_message,
-        );
-        public
-            .bind_private_user(&self.sid)
+        latest
+            .without_battery_observation()
+            .battery_projection_of(
+                &self.sid,
+                self.desired,
+                self.observation,
+                &self.public_message,
+            )
             .battery_request_outcome(&self.sid, &self.message)
     }
 }
@@ -1604,6 +1605,24 @@ mod observation_tests {
                 "{wire}"
             );
         }
+    }
+    /// A battery result published over a status of another user carries its own
+    /// user's settings and none of theirs.
+    #[test]
+    fn battery_boundary_drops_the_members_of_another_owner() {
+        let sid = "S-1-5-21-111-222-333-1001";
+        let other = "S-1-5-21-111-222-333-1002";
+        let theirs = boundary_base()
+            .with_battery_overrides(Some(60), None)
+            .bind_private_user(other);
+        let published = boundary_update("").apply(theirs);
+        let wire = boundary_wire(&published.project_private(Some(sid)));
+        assert!(wire["batteryPolicyOverride"].is_null(), "{wire}");
+        let battery = &wire["desiredState"]["battery"];
+        assert_eq!(battery["protectionEnabled"], false, "{wire}");
+        let wire = boundary_wire(&published.project_private(Some(other)));
+        assert!(wire["batteryPolicyOverride"].is_null(), "{wire}");
+        assert_eq!(wire["desiredState"]["battery"]["protectionEnabled"], true);
     }
     #[test]
     fn battery_boundary_storage_reconciliation_is_not_caller_denial() {

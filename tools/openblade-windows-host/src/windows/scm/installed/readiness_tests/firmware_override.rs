@@ -96,8 +96,8 @@ async fn managed_replies_and_the_saved_value() {
     let rig = Rig::new(files.clone());
     rig.get().await;
     assert!(!stored(&files));
-    // The member is the user's: it shows once the user's projection exists.
-    assert_eq!(published(&rig).await, Value::Null);
+    // The member is the user's: the default until their projection exists.
+    assert_eq!(published(&rig).await, false);
 
     // Each value is stored, then repeated: the same reply and no write.
     for (n, enabled, message) in [(1, true, ENABLED), (3, false, DISABLED)] {

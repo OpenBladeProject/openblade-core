@@ -128,7 +128,6 @@ impl Runtime {
                 query,
                 "Saved settings are shown. Changes to the laptop are paused.",
             )
-            .bind_private_user(sid)
             .showing_saved_settings();
         #[cfg(feature = "service-profile-triggers-v1")]
         let projected = projected.with_thermal_convergence(convergence);
@@ -143,14 +142,16 @@ impl Runtime {
         let projected = projected.with_allow_untested_firmware(|| {
             Ok(store.saved_preferences()?.allow_untested_firmware)
         })?;
-        self.project_saved_battery(projected, store)?
+        Ok(self
+            .project_saved_battery(projected, store)?
             .waiting_fan_override(store.waiting_curve(query)?)
             .with_active_application(
                 layer.active_application(),
                 profile
                     .map(|profile| profile.laptop_behavior)
                     .unwrap_or_default(),
-            )
+            )?
+            .bind_private_user(sid))
     }
 
     /// The saved charge limit and protection, and the temporary ones, at the

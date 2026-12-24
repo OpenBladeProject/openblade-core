@@ -411,6 +411,13 @@ place, `Runtime::project_saved` (`saved_view.rs`).
   an admitted request where Windows names none. The status is bound to that
   user, so anyone else is shown the defaults. A store that fails a check is
   shown as the defaults too.
+- Saved members reach a caller only through `Snapshot::project_private`, which
+  shows them to the user the status is bound to. A status bound to nobody shows
+  the defaults, and binding it to another user drops the previous user's
+  members, so a projection that forgets its owner publishes nothing.
+- A charge to full can outlive a profile saved without battery protection. No
+  managed status can carry both, so this status shows protection off without
+  the charge, beside every other saved member.
 - It ends no temporary override. One saved for another power class is left out
   and stays stored until a power reading ends it.
 - Thermal convergence is always Paused: for the competing controller when the

@@ -1914,8 +1914,7 @@ impl Runtime {
                     store.desired_fan(query, profile.as_ref())?,
                     power,
                     "Saved thermal policy; firmware mode is reported independently.",
-                )
-                .bind_private_user(&policy_sid);
+                );
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             #[cfg(feature = "service-cooling-pad-v1")]
@@ -1937,7 +1936,8 @@ impl Runtime {
     /// managed's Fan Stop automation, a fan curve that waits at `query`
     /// (`Storage::waiting_curve`), the lighting override there, the
     /// committed lighting preferences, the firmware compatibility override,
-    /// and the active application and laptop behaviour of `layer`. The caller
+    /// and the active application and laptop behaviour of `layer`. It binds
+    /// them all to `sid` last. The caller
     /// has compared the override document with `store`'s bytes
     /// (`Storage::current_override`), so the lighting member is the typed
     /// value the store holds. The saved preferences are read once, and only
@@ -1993,8 +1993,9 @@ impl Runtime {
         } else {
             projected.naming_unapplied_battery_settings()
         };
-        let _ = (fresh, sid, session);
-        self.project_saved_battery(projected, store)?
+        let _ = (fresh, session);
+        Ok(self
+            .project_saved_battery(projected, store)?
             .waiting_fan_override(store.waiting_curve(query)?)
             .with_active_application(
                 layer.active_application(),
@@ -2002,7 +2003,8 @@ impl Runtime {
                     .at(query)?
                     .map(|profile| profile.laptop_behavior)
                     .unwrap_or_default(),
-            )
+            )?
+            .bind_private_user(sid))
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
     #[allow(clippy::too_many_arguments)]

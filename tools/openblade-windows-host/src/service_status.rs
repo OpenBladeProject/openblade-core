@@ -1785,6 +1785,11 @@ struct Diagnostics {
     saved_shown: bool,
 }
 
+#[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+fn replayed() -> bool {
+    true
+}
+
 #[derive(Deserialize, Serialize)]
 #[cfg_attr(feature = "installed-service-candidate", derive(Clone))]
 #[serde(rename_all = "camelCase")]
@@ -1794,6 +1799,11 @@ pub(crate) struct Snapshot {
     // Private projection authority is local evidence, never supplied by wire JSON.
     #[serde(skip)]
     private_user_sid: Option<String>,
+    /// A managed frame a test decoded to replay it unchanged. The Service
+    /// publishes no decoded status.
+    #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+    #[serde(skip, default = "replayed")]
+    replayed: bool,
     #[serde(skip)]
     diagnostics: Diagnostics,
     // Local evidence that decides `writes_blocked` (`with_derived_writes_blocked`),
@@ -2023,6 +2033,8 @@ impl Snapshot {
         Self {
             read_confirmation: None,
             private_user_sid: None,
+            #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+            replayed: false,
             diagnostics: Diagnostics {
                 public: message.clone(),
                 ..Diagnostics::default()
@@ -2987,12 +2999,25 @@ pub(crate) use openblade_domain::thermal_history::validate_gpu_tuning;
 #[cfg(feature = "service-thermal-mutation-v1")]
 impl Snapshot {
     /// The saved battery settings alone, in a status that confirms no device
-    /// reading.
+    /// reading. Managed cannot carry a charge to full beside protection off,
+    /// so a charge still held over a profile saved without protection is left
+    /// out, and every other saved member stays.
     pub(crate) fn saved_battery_settings(
-        self,
+        mut self,
         saved: openblade_domain::battery_history::Desired,
     ) -> Self {
-        self.battery_projection(Some(saved), None, "")
+        self.desire_battery(openblade_domain::battery_history::Desired {
+            temporary: saved.temporary && saved.protection,
+            ..saved
+        });
+        self
+    }
+    fn desire_battery(&mut self, desired: openblade_domain::battery_history::Desired) {
+        let battery = &mut self.desired_state.battery;
+        battery.configured_policy.charge_limit_percent = desired.limit as i32;
+        battery.protection_enabled = desired.protection;
+        battery.temporary_full_charge = desired.temporary;
+        self.full_charge_override = desired.temporary;
     }
     pub(crate) fn battery_projection(
         mut self,
@@ -3005,13 +3030,7 @@ impl Snapshot {
         // unavailable projection; never turn it into firmware-confirmed false.
         let incompatible = desired.is_some_and(|d| d.temporary && !d.protection);
         if let Some(d) = desired.filter(|_| !incompatible) {
-            self.desired_state
-                .battery
-                .configured_policy
-                .charge_limit_percent = d.limit as i32;
-            self.desired_state.battery.protection_enabled = d.protection;
-            self.desired_state.battery.temporary_full_charge = d.temporary;
-            self.full_charge_override = d.temporary;
+            self.desire_battery(d);
         }
         if let Some((raw, temporary)) = observation {
             // Managed ConfirmedDeviceState admits nullable thermal members.
@@ -3046,6 +3065,20 @@ impl Snapshot {
         } else {
             self
         }
+    }
+    /// `battery_projection` of the settings `sid` owns: neither another
+    /// user's members nor a setting it cannot show leaves it without them as
+    /// its owner.
+    pub(crate) fn battery_projection_of(
+        self,
+        sid: &str,
+        desired: Option<openblade_domain::battery_history::Desired>,
+        observation: Option<(u8, Option<bool>)>,
+        message: &str,
+    ) -> Self {
+        self.bind_private_user(sid)
+            .battery_projection(desired, observation, message)
+            .bind_private_user(sid)
     }
     pub(crate) fn without_battery_observation(mut self) -> Self {
         if let Some(state) = &mut self.confirmed_state {
@@ -3085,7 +3118,18 @@ impl Snapshot {
         self.render_message();
         self
     }
+    /// Makes `sid` the owner of the saved members this status carries, and the
+    /// only user they are shown to (`project_private`). Members another user
+    /// owns are dropped first, so a projection that may start from such a
+    /// status binds before it adds its own.
     pub(crate) fn bind_private_user(mut self, sid: &str) -> Self {
+        if self
+            .private_user_sid
+            .as_deref()
+            .is_some_and(|owner| owner != sid)
+        {
+            self = self.without_private_policy();
+        }
         // An independently owned request diagnostic must never become the next
         // private-data owner's text, or revive after a later binding back.
         if let Some(battery) = &mut self.diagnostics.battery
@@ -3101,15 +3145,17 @@ impl Snapshot {
         self.render_message();
         self
     }
+    /// This status as the caller `sid` may see it. Every status leaves the
+    /// Service through here. Saved members are shown to their owner alone:
+    /// without an owner they are nobody's, so no projection that forgets to
+    /// bind them can publish them.
     pub(crate) fn project_private(&self, sid: Option<&str>) -> Self {
-        if self
-            .private_user_sid
-            .as_deref()
-            .is_some_and(|owner| sid != Some(owner))
-        {
-            self.redact_private()
-        } else {
-            self.clone()
+        match self.private_user_sid.as_deref() {
+            Some(owner) if sid == Some(owner) => self.clone(),
+            Some(_) => self.redact_private(),
+            #[cfg(test)]
+            None if self.replayed => self.clone(),
+            None => self.without_private_policy(),
         }
     }
     pub(crate) fn redact_private(&self) -> Self {
