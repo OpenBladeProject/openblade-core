@@ -282,7 +282,10 @@ before them, which is tried again while another program has the journal, the
 `thermal-history` directory or the last owner record open. They come after the keyboard release and the fan
 handback and get what those left of the source drain's 2.9 seconds, or of its
 2 seconds without the keyboard, and 0.1 seconds more
-(`drain_plan::STOP_RECORDS`). Without a holder they take a few
+(`drain_plan::STOP_RECORDS`). In a build with the cooling pad, the drain's
+record also comes after the wait for the pad, which ends 2 seconds after the
+drain began and so leaves that record a second unless the steps before it
+took longer (`drain_plan::PAD_HANDBACK`). Without a holder they take a few
 hundredths of a second. A stage that is held costs a second for each record
 that meets the holder, so somebody who keeps the owner stage costs a Stop two
 seconds. A Stop whose time ends first fails without its drain. If its run is
