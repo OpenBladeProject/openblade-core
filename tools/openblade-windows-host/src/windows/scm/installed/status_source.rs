@@ -969,6 +969,7 @@ fn lighting_input_handle(
 }
 /// Sends `status` with the revision after the latest publication's.
 #[cfg(any(
+    feature = "service-fan-mutation-v2",
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
