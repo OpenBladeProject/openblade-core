@@ -214,9 +214,9 @@ judge those files the same way, from the journal alone:
 A roll that fails also fails the request that needed the room, before its first
 row. The process then takes no other change until it ends (`Storage` gives the
 journal up), so no later request reads the journal. Its Stop is the point that
-always comes. A user who signs in later opens the journal afresh, and that read
-finishes the roll sooner. The Stop has the time that its other last records
-have (`Store::finish_roll`). It authenticates the whole history again, begins no
+always comes. Only a request of another Windows user opens the journal afresh
+before that, and that read finishes the roll. The Stop has the time that its
+other last records have (`Store::finish_roll`). It authenticates the whole history again, begins no
 file after that time, and tries again while another program has a file open. If
 it finishes the roll, the run ends as Retired and the next start may write. If
 it cannot, the run stays open as before, and the error that ends the Stop names
