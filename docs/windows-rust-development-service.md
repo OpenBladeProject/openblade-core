@@ -376,7 +376,15 @@ within the interval, every 15 s brings one `00/84` exchange, with a reader
 stop and restart and their fresh admissions, when the keyboard is already in
 Driver mode. With no ObserveState in the last 5 s the device is unverified and
 a due step starts no job. A step failure continues the
-loop, and only fatal admission evidence stops the Service. A tick that finds a
+loop, and only fatal admission evidence stops the Service. After a step whose
+read or write got no reply, the next ones read and write nothing for 15 s, then
+30 s, doubling up to 5 minutes, since each unanswered request spends a
+transaction ID until the Service restarts (`step_spacing`). The status is
+already unknown by then. The wait ends when any read confirms the mode, when a
+thermal read is answered after one that was not, and at a session, power or
+suspend notice; the next step then runs at its usual time. The release to
+Normal at a suspend and at Stop does not wait. Managed's step runs every 15 s
+all the same, because its IDs start again with each session. A tick that finds a
 request holding the mutation gate tries again at the next tick. A
 recovery-only read lease never activates a write, so the step does not run
 there at all.
@@ -2074,6 +2082,18 @@ two: the [fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back) and
 While a request of theirs gets no reply, they wait 1, 2, 4, 8 and then 15 s
 between tries, the exit at least its usual 2 s (`step_spacing`). With an active
 curve the 254 IDs then last 62 minutes instead of a few.
+
+The keyboard Driver-mode owner reads `00/84` twice in 15 s with the special
+keys composed, so alone it would use the 254 IDs in about half an hour. After a
+step the device did not answer, its next one waits 15, 30, 60, 120, 240 and
+then 300 s. The IDs then last over 20 hours beside nothing else, 10 hours
+beside a client that polls, and 57 minutes beside that client and an active
+curve. See [the owner's step](#keyboard-driver-mode-ownership).
+
+One case has no wait of its own: automatic Fan Stop tries to enter once the
+laptop has been cool for its set time, 30 s by default and 1 s at the least,
+and only while the last adapter reading is under 15 s old, so a device that
+stops answering costs it one try, or up to 15 at the 1 s setting.
 
 - These read at once, and count when they are not answered: an ObserveState
   that asks for no live reading (the tray's "Check current state", and the

@@ -37,6 +37,14 @@
 //!   one recovery per failure streak: a fresh capture and read-before-write.
 //!   A step refused before any exchange records nothing and spends no
 //!   recovery. Success or a lost device resets the latch.
+//! - Each request the device does not answer spends a transaction ID, so after
+//!   a step it did not answer the next ones wait ([`WAITS`],
+//!   `step_spacing`): they read, write and record nothing, as the status is
+//!   unknown already. A mode confirmed by any read, an answered thermal read
+//!   after an unanswered one, and a new read admission each end the wait, and
+//!   the next step runs at its usual time. A release does not wait. Managed's
+//!   step runs every 15 s all the same, since its IDs start again with each
+//!   session.
 //! - Ownership is durable (`ledger`, `owner\keyboard-driver-mode.bin`),
 //!   where managed keeps it in memory. Each job that may write claims
 //!   before its setter can be sent: an acquire's `AcquireIntent` under the
@@ -67,7 +75,7 @@
 //!   the step reads and writes nothing until Windows reports the system
 //!   active again, so the 15 s cadence reacquires then. With the special-key
 //!   capability a step `REQUERY_LEAD` earlier only refreshes the held read.
-use super::super::mailbox_read::ReadSource;
+use super::super::mailbox_read::{ReadSource, step_spacing::Spacing};
 use super::*;
 use crate::discovery::performance::{DeviceModeJob, DeviceModeRead, DeviceModeStep};
 use ledger::{Ledger, Standing, Writer};
@@ -89,6 +97,17 @@ pub(super) use ledger::REPLACE_FLOOR;
 /// job's own 00/84 cadence.
 pub(in super::super) use super::super::mailbox_read::DRIVER_MODE_INTERVAL as INTERVAL;
 use super::super::mailbox_read::DRIVER_MODE_REQUERY_LEAD as REQUERY_LEAD;
+/// How long the next steps wait after a step the device did not answer, after
+/// two in a row and so on: `thermal_pause`'s waits, each a multiple of
+/// `INTERVAL`.
+pub(in super::super) const WAITS: &[Duration] = &[
+    INTERVAL,
+    INTERVAL.saturating_mul(2),
+    INTERVAL.saturating_mul(4),
+    INTERVAL.saturating_mul(8),
+    INTERVAL.saturating_mul(16),
+    INTERVAL.saturating_mul(20),
+];
 /// One acquire job from its start: three exchanges with their settles and
 /// checkpoints.
 const JOB_BUDGET: Duration = Duration::from_secs(2);
@@ -227,6 +246,8 @@ pub(super) struct Keyboard {
     /// before it, in the `REQUERY_LEAD` window, only refreshes the held read
     /// (`refresh_driver_mode`) and never writes. `None` until the first step.
     acquire_due: Cell<Option<Instant>>,
+    /// The wait after a step the device did not answer.
+    spacing: Spacing,
     /// The shutdown release job started.
     shut_down: Cell<bool>,
     /// The suspend generation whose release job last started.
@@ -536,23 +557,52 @@ impl Runtime {
             keyboard.recovered.set(false);
             return Ok(());
         }
+        // A mode any read confirmed is an answer too.
+        if reader.driver_mode_confirmed().is_some() {
+            keyboard.spacing.answered();
+        }
+        let before = reader.answers();
+        let waits = keyboard.spacing.waits(before, now);
         // Inside the requery lead window (`REQUERY_LEAD` before the acquire is
         // due) the step only refreshes the held read, so the write cadence
         // stays managed's `INTERVAL`. A lead of zero never takes this path.
         if keyboard.acquire_due.get().is_some_and(|due| now < due) {
             keyboard.due.set(keyboard.acquire_due.get());
-            if !resolve {
+            if !resolve && !waits {
                 return self.refresh_driver_mode(reader, now).await;
             }
         } else {
             keyboard.acquire_due.set(Some(now + INTERVAL));
             keyboard.due.set(Some(now + INTERVAL - REQUERY_LEAD));
         }
+        if waits {
+            return Ok(());
+        }
         // A step that resolves an intent only reads.
         if resolve {
-            return self.resolve_indeterminate(reader, &ledger, now).await;
+            self.resolve_indeterminate(reader, &ledger, now).await?;
+        } else {
+            self.acquire_step(reader, &ledger, now).await?;
         }
-        let Some(first) = self.acquire_once(reader, &ledger, now).await? else {
+        // Dated from the step, so the wait ends at a later step's due time.
+        keyboard
+            .spacing
+            .failed(WAITS, before, reader.answers(), now);
+        if reader.driver_mode_confirmed().is_some() {
+            keyboard.spacing.answered();
+        }
+        Ok(())
+    }
+
+    /// The acquire of one due step, and its recovery.
+    async fn acquire_step(
+        &self,
+        reader: &ReadSource,
+        ledger: &Arc<Ledger>,
+        now: Instant,
+    ) -> io::Result<()> {
+        let keyboard = &self.keyboard;
+        let Some(first) = self.acquire_once(reader, ledger, now).await? else {
             return Ok(());
         };
         // One recovery per failure streak: a fresh capture and
@@ -562,7 +612,7 @@ impl Runtime {
             && ledger.standing() != Standing::Closed
             && !keyboard.recovered.replace(true)
         {
-            self.acquire_once(reader, &ledger, now)
+            self.acquire_once(reader, ledger, now)
                 .await?
                 .unwrap_or(Acquired::Failed)
         } else {
@@ -1096,6 +1146,7 @@ impl Runtime {
     pub(in super::super) fn driver_mode_due_for_tests(&self) {
         self.keyboard.due.set(None);
         self.keyboard.acquire_due.set(None);
+        self.keyboard.spacing.answered();
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         self.neutralize_age_for_tests(None);
     }
@@ -1106,6 +1157,7 @@ impl Runtime {
         self.keyboard.due.set(due.map(|due| due - by));
         let acquire = self.keyboard.acquire_due.get();
         self.keyboard.acquire_due.set(acquire.map(|due| due - by));
+        self.keyboard.spacing.age_for_tests(by);
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         self.neutralize_age_for_tests(Some(by));
     }

@@ -1,17 +1,19 @@
-//! The wait between two tries of a loop that would otherwise repeat a write
-//! every second or two while the device answers none of its prereads: the
-//! ManualCurve loop's step and the exit after the cooling pad left.
+//! The wait between two tries of a mutation job the Service repeats by itself
+//! while the device answers none of its reads.
 //!
 //! Each unanswered request spends a transaction ID for the life of the process
-//! (`transactions`), so a loop that tries every second would leave none within
-//! minutes, and with them no fail-safe write and no Stop handback. These loops
-//! guard a device that may answer again at any moment, so their waits stay
-//! far below `thermal_pause`'s: 1, 2, 4, 8 and then 15 s.
+//! (`transactions`), so a job tried every second would leave none within
+//! minutes, and with them no fail-safe write and no Stop handback. Its users:
+//!
+//! - the ManualCurve loop's step and the exit after the cooling pad left. They
+//!   guard a device that may answer again at any moment, so their waits
+//!   ([`LOOP`]) stay far below `thermal_pause`'s;
+//! - the keyboard Driver-mode owner's 15 s step (`driver_mode_owner::WAITS`).
 //!
 //! What ends a wait at once:
 //!
-//! - an answered thermal read, the Service's or a client's, if it was the
-//!   thermal read that got no reply;
+//! - an answered thermal read, the Service's or a client's, if the last
+//!   thermal read before the wait got no reply either;
 //! - a session, power or suspend notice, which changes the read admission.
 //!
 //! A try that applies starts the waits over. A user's request and Stop's
@@ -21,9 +23,14 @@ use crate::discovery::performance::ReadAdmission;
 use std::{cell::Cell, time::Duration};
 use tokio::time::Instant;
 
-/// The wait after one unanswered try in a row, two and so on. The last one
-/// repeats.
-const WAITS: [Duration; 5] = [
+/// The wait of a loop that tries every second or two after one unanswered try
+/// in a row, two and so on. The last one repeats.
+#[cfg(any(
+    test,
+    feature = "service-fan-curve-v1",
+    all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+))]
+pub(in super::super) const LOOP: &[Duration] = &[
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(4),
@@ -85,15 +92,22 @@ impl Spacing {
     }
 
     /// A try ended at `now` and applied nothing. It counts if a request of its
-    /// job got no reply; one refused for another reason changes nothing.
-    pub(in super::super) fn failed(&self, before: Answers, after: Answers, now: Instant) {
+    /// job got no reply; one refused for another reason changes nothing. The
+    /// next wait is the one `waits` has for the unanswered tries in a row.
+    pub(in super::super) fn failed(
+        &self,
+        waits: &[Duration],
+        before: Answers,
+        after: Answers,
+        now: Instant,
+    ) {
         if before.unanswered_jobs == after.unanswered_jobs {
             return;
         }
         let tries = self.0.get().map_or(0, |waiting| waiting.tries);
         self.0.set(Some(Waiting {
             tries: tries.saturating_add(1),
-            until: now + WAITS[tries.min(WAITS.len() - 1)],
+            until: now + waits[tries.min(waits.len() - 1)],
             admission: after.admission,
             thermal: after.thermal_unanswered,
         }));
@@ -102,6 +116,15 @@ impl Spacing {
     /// The device answered a whole try.
     pub(in super::super) fn answered(&self) {
         self.0.set(None);
+    }
+
+    /// Ends the wait `by` earlier, as if that much time had passed.
+    #[cfg(all(test, feature = "service-keyboard-driver-mode-v1"))]
+    pub(in super::super) fn age_for_tests(&self, by: Duration) {
+        self.0.set(self.0.get().map(|waiting| Waiting {
+            until: waiting.until - by,
+            ..waiting
+        }));
     }
 }
 
@@ -126,7 +149,7 @@ mod tests {
         let before = answers(pause, lifecycle);
         pause.ended(!thermal, now);
         pause.count_unanswered_job_for_tests();
-        spacing.failed(before, answers(pause, lifecycle), now);
+        spacing.failed(LOOP, before, answers(pause, lifecycle), now);
     }
 
     /// 1, 2, 4, 8 and then every 15 s, whichever preread got no reply.
@@ -189,7 +212,7 @@ mod tests {
     fn a_refused_try_starts_no_wait() {
         let (spacing, pause) = (Spacing::default(), ThermalPause::default());
         let seen = answers(&pause, 1);
-        spacing.failed(seen, answers(&pause, 1), Instant::now());
+        spacing.failed(LOOP, seen, answers(&pause, 1), Instant::now());
         assert!(!spacing.waits(seen, Instant::now()));
     }
 
@@ -214,5 +237,46 @@ mod tests {
         // The curve's own tries keep the poll's pause running, so the client
         // spends the first ID only.
         assert_eq!((now - start).as_secs(), 15 + 248 * 15 + 1);
+    }
+    /// The life of the 254 IDs on a device that answers nothing, with the
+    /// Driver-mode owner's early refresh and first two tries, then one read
+    /// each time its wait ends at a 15 s step: beside nothing, a client that
+    /// polls every 2 s, and that client and an active curve.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    #[test]
+    fn a_silent_driver_mode_owner_leaves_ids_for_hours() {
+        use crate::installed::readiness::thermal_mutation::DRIVER_MODE_WAITS;
+        let life = |curve: bool, polls: bool| {
+            let (steps, keyboard) = (Spacing::default(), Spacing::default());
+            let pause = ThermalPause::default();
+            let owner = |now| {
+                let before = answers(&pause, 1);
+                pause.count_unanswered_job_for_tests();
+                keyboard.failed(DRIVER_MODE_WAITS, before, answers(&pause, 1), now);
+            };
+            let start = Instant::now();
+            owner(start);
+            let (mut now, mut spent) = (start, 3);
+            while spent < 254 {
+                let second = (now - start).as_secs();
+                if polls && second.is_multiple_of(2) && !pause.holds(now) {
+                    pause.ended(false, now);
+                    spent += 1;
+                }
+                if curve && !steps.waits(answers(&pause, 1), now) {
+                    tried(&steps, &pause, 1, true, now);
+                    spent += 1;
+                }
+                if second.is_multiple_of(15) && !keyboard.waits(answers(&pause, 1), now) {
+                    owner(now);
+                    spent += 1;
+                }
+                now += Duration::from_secs(1);
+            }
+            (now - start).as_secs() / 60
+        };
+        assert_eq!(life(false, false), 20 * 60 + 37);
+        assert_eq!(life(false, true), 10 * 60 + 7);
+        assert_eq!(life(true, true), 57);
     }
 }

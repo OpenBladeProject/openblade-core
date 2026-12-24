@@ -30,7 +30,8 @@
 //! model's other admitted path, until one of the ordinary exits.
 use super::{cleanup::CleanupExit, *};
 use crate::{
-    cooling_pad::runtime::Connection, installed::readiness::mailbox_read::step_spacing::Spacing,
+    cooling_pad::runtime::Connection,
+    installed::readiness::mailbox_read::step_spacing::{self, Spacing},
 };
 use std::time::Duration;
 
@@ -148,7 +149,10 @@ impl Runtime {
             if let Some(session) = self.pad_session.borrow_mut().as_mut() {
                 let now = Instant::now();
                 session.due = now + RETRY;
-                session.spacing.failed(before, reader.answers(), now);
+                let after = reader.answers();
+                session
+                    .spacing
+                    .failed(step_spacing::LOOP, before, after, now);
             }
         } else {
             self.pad_session.replace(None);

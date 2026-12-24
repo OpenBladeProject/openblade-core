@@ -383,7 +383,9 @@ fn the_cadence_binds_each_result_to_its_admission_and_interval() {
         let edge = now + INTERVAL - Duration::from_millis(1);
         assert_eq!(cadence.active(admission(1), edge), active);
         assert!(!cadence.due(admission(1), now + QUERY - Duration::from_millis(1)));
-        assert_eq!(cadence.due(admission(1), edge), !REQUERY_LEAD.is_zero());
+        // Only a confirmed mode is read again early, to keep it published.
+        let early = !REQUERY_LEAD.is_zero() && active.is_some();
+        assert_eq!(cadence.due(admission(1), edge), early);
         assert_eq!(cadence.active(admission(1), now + INTERVAL), None);
         assert!(cadence.due(admission(1), now + INTERVAL));
     }

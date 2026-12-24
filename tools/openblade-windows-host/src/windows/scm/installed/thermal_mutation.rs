@@ -286,6 +286,8 @@ pub(super) fn hyperboost_ownership() -> crate::diagnostic_export::Ownership {
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "driver_mode_owner.rs"]
 mod keyboard;
+#[cfg(all(test, feature = "service-keyboard-driver-mode-v1"))]
+pub(super) use keyboard::WAITS as DRIVER_MODE_WAITS;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_mutation.rs"]
 mod lighting;

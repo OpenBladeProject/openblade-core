@@ -35,7 +35,8 @@ pub(in super::super) const INTERVAL: Duration = Duration::from_secs(15);
 /// the 2 s status refresh, the 500 ms origin tick that runs the step and a
 /// read job's own time. Validity is unchanged (`current`), so an admission
 /// change, a Normal or failed read and a real lapse still withdraw at once.
-/// Other compositions have no lead.
+/// Other compositions have no lead, and neither does an unconfirmed result: it
+/// publishes nothing the refresh could keep.
 pub(in super::super) const REQUERY_LEAD: Duration =
     if cfg!(feature = "service-special-key-bindings-v1") {
         Duration::from_secs(5)
@@ -58,7 +59,8 @@ impl Cadence {
     /// query 00/84.
     pub(super) fn due(&self, admission: ReadAdmission, now: Instant) -> bool {
         self.current(admission, now).is_none_or(|observed| {
-            now.saturating_duration_since(observed.at) >= INTERVAL - REQUERY_LEAD
+            observed.active.is_some()
+                && now.saturating_duration_since(observed.at) >= INTERVAL - REQUERY_LEAD
         })
     }
 

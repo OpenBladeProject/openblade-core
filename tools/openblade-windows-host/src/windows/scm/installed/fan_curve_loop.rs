@@ -67,7 +67,10 @@
 //!   store's fence settled first.
 use super::super::fan::{CurveOwner, CurveSample, curve_targets};
 use super::*;
-use crate::installed::readiness::mailbox_read::{ReadSource, step_spacing::Spacing};
+use crate::installed::readiness::mailbox_read::{
+    ReadSource,
+    step_spacing::{self, Spacing},
+};
 use openblade_domain::fan_curve::{Filter, Temperatures};
 use std::{
     cell::{Cell, RefCell},
@@ -469,7 +472,7 @@ impl Runtime {
         }
         loop_
             .spacing
-            .failed(before, reader.answers(), Instant::now());
+            .failed(step_spacing::LOOP, before, reader.answers(), Instant::now());
         loop_.reset();
         Ok(Curved {
             snapshot: stepped.and_then(|stepped| stepped.snapshot),

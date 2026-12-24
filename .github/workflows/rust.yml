@@ -1558,7 +1558,13 @@ jobs:
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'thermal_pause'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'thermal_reads'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'mutation::installed_later'),
-              ($liveReadingsDriverMode + 'thermal_pause'))) {
+              ($liveReadingsDriverMode + 'thermal_pause'),
+              # The waits of the loops that repeat a job a silent device does
+              # not answer, and how long the transaction IDs then last.
+              ($driverModeOwner + 'step_spacing'),
+              ($fanCurve + 'step_spacing'),
+              # The early Driver-mode refresh runs beside the special keys only.
+              ($specialKeys + 'driver_mode'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

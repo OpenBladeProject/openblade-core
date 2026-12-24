@@ -65,6 +65,7 @@ impl Backoff {
     /// Whether the last query that counted was unconfirmed.
     #[cfg(any(
         feature = "service-fan-curve-v1",
+        feature = "service-keyboard-driver-mode-v1",
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn failing(self) -> bool {

@@ -83,7 +83,8 @@ every 15 s as managed's is: a keyboard that goes back to Normal is rewritten at
 15 s, not 10 s. Validity is unchanged, so an admission change, a Normal or
 failed read and a real lapse still withdraw at once. The lead exceeds the 2 s
 status refresh, the 500 ms origin tick that runs the step and a read job's own
-time. Other compositions have no lead.
+time. Other compositions have no lead, and after an unconfirmed read there is
+no early one: nothing is published that it could keep.
 
 The pair is withdrawn from the next publication when the admission changes (low
 power, a session change, a new device proof, a revoked reader or the shutdown
