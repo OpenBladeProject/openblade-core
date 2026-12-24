@@ -56,7 +56,7 @@ impl ReadCustody for Custody {
     fn authorize(&self) -> Option<ReadAdmission> {
         let admits = self
             .admits
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
                 left.checked_sub(1)
             })
             .is_ok();
