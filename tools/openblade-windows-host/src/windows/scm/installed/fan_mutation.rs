@@ -172,6 +172,7 @@ pub(super) struct FanPermit {
     owned: AtomicBool,
     // This owner's request was cut before its last setter (`settlement`): it
     // owns the manual fans, but its speeds are not known to run.
+    #[cfg(feature = "service-fan-mutation-v2")]
     partial: AtomicBool,
     release: AtomicBool,
     prepared: AtomicBool,
@@ -2012,6 +2013,7 @@ impl Runtime {
             settled: self.settled_pins.clone(),
             accepted: AtomicBool::new(false),
             owned: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
             partial: AtomicBool::new(false),
             release: AtomicBool::new(false),
             prepared: AtomicBool::new(false),
