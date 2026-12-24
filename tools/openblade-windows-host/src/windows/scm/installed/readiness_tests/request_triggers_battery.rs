@@ -519,6 +519,128 @@ async fn an_unconfirmed_policy_setter_fences_and_is_never_replayed() {
     assert!(rig.source.lock().await.drain().await.is_err());
 }
 
+/// What a test does inside the setter, told whether Windows is on battery.
+type During = fn(&Custody, bool);
+/// The policy an automatic step writes while `during` runs inside its setter,
+/// and the rows it leaves: by a save, as the setter is sent (after row 60);
+/// by an unplug, at the first confirmation reading (after row 61). Captures
+/// pin the lifecycle epoch, as the Service's do.
+async fn written_with(save: bool, during: During) -> (Rig, u8) {
+    let rig = running(80, true, false).await;
+    rig.custody.pinned_fresh.store(true, Ordering::Release);
+    let custody = rig.custody.clone();
+    if save {
+        let setter = writes(&rig) + 1;
+        rig.port.state.lock().unwrap().before_write = Some(Arc::new(move |number| {
+            if number == setter {
+                during(&custody, false);
+            }
+        }));
+        rig.request(update(2, &protected(saved_profiles(&rig), 70, true, false)))
+            .await;
+        rig.port.state.lock().unwrap().before_write = None;
+    } else {
+        let readings = AtomicUsize::new(0);
+        rig.port.state.lock().unwrap().battery_getter_hook = Some(Arc::new(move |command, _| {
+            if command == 0x92 && readings.fetch_add(1, Ordering::AcqRel) == 1 {
+                during(&custody, true);
+            }
+        }));
+        unplug(&rig);
+        tick(&rig).await;
+        rig.port.state.lock().unwrap().battery_getter_hook = None;
+    }
+    (rig, if save { AT_70 } else { OFF })
+}
+/// A power notice as native ingress delivers it: Windows' power source is
+/// sampled first.
+fn power_notice_on(custody: &Custody, battery: bool, event: u32) {
+    let kind = if battery { 1 } else { 2 };
+    custody.lifecycle.observe_power_kind(Some(kind));
+    custody.lifecycle.ingress(POWER, event);
+}
+
+/// A battery percentage or a lock notice inside the automatic setter changes
+/// nothing it depends on: the readback confirms it, nothing is fenced and the
+/// next trigger still writes.
+#[tokio::test]
+async fn a_notice_that_changes_nothing_does_not_fence_the_setter() {
+    let notices: [(&str, During); 2] = [
+        ("percentage", |custody, battery| {
+            power_notice_on(custody, battery, POWER_STATUS)
+        }),
+        // WTS_SESSION_LOCK.
+        ("lock", |custody, _| {
+            custody.lifecycle.ingress(SESSION_CHANGE, 7)
+        }),
+    ];
+    for (name, during) in notices {
+        for save in [false, true] {
+            let case = format!("{name}, save {save}");
+            let (rig, expected) = written_with(save, during).await;
+            assert_eq!(progress(&rig), [0, 60, 61, 62], "{case}");
+            assert_eq!((policy(&rig), setters(&rig)), (expected, (1, 0)), "{case}");
+            assert!(!rig.storage.pending(), "{case}");
+            assert_eq!(owed(&rig), None, "{case}");
+            if save {
+                unplug(&rig);
+            } else {
+                replug(&rig, 15);
+            }
+            age(&rig, pace());
+            tick(&rig).await;
+            assert_eq!(setters(&rig), (2, 0), "{case}");
+            rig.stop().await;
+        }
+    }
+}
+
+/// An unplug or replug, a suspend, another user and a refused Service
+/// admission inside the setter still leave it unsettled: the store is fenced
+/// and no later trigger sends a policy again.
+#[tokio::test]
+async fn a_change_during_the_setter_still_fences_it() {
+    let changes: [(&str, During); 4] = [
+        ("another source", |custody, battery| {
+            power_notice_on(custody, !battery, POWER_STATUS)
+        }),
+        ("a suspend", |custody, battery| {
+            power_notice_on(custody, battery, SUSPEND)
+        }),
+        // WTS_SESSION_LOGON; the capture's own session and user checks refuse.
+        ("another user", |custody, _| {
+            custody.lifecycle.ingress(SESSION_CHANGE, 5);
+            custody.fresh_refuse.store(true, Ordering::Release);
+        }),
+        ("a controller", |custody, battery| {
+            power_notice_on(custody, battery, POWER_STATUS);
+            custody.controller.store(true, Ordering::Release);
+        }),
+    ];
+    for (name, during) in changes {
+        for save in [false, true] {
+            let case = format!("{name}, save {save}");
+            let (rig, _) = written_with(save, during).await;
+            let rows: &[u64] = if save { &[0, 60] } else { &[0, 60, 61] };
+            assert_eq!(progress(&rig), rows, "{case}");
+            assert!(rig.storage.pending(), "{case}");
+            rig.custody.fresh_refuse.store(false, Ordering::Release);
+            rig.custody.controller.store(false, Ordering::Release);
+            resume(&rig);
+            let before = writes(&rig);
+            for n in 2..=3 {
+                age(&rig, pace());
+                tick(&rig).await;
+                report(&rig, n, alternating(n)).await;
+            }
+            assert_eq!((writes(&rig), setters(&rig)), (before, (1, 0)), "{case}");
+            // The drain reports the submission it cannot settle.
+            rig.origin.stop();
+            assert!(rig.source.lock().await.drain().await.is_err(), "{case}");
+        }
+    }
+}
+
 /// A step that could not finish its setter and every confirmation read
 /// before the shared deadline is refused before the setter. Its intent row is
 /// settled as not submitted, the change stays owed, and the next report
