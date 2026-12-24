@@ -73,10 +73,30 @@ impl Kept {
     }
 
     fn found(&self, candidates: Arc<Candidates>, choice: Choice) {
-        *self.state() = State {
-            chosen: Some((candidates, choice)),
-            failed: None,
-        };
+        self.state().chosen = Some((candidates, choice));
+    }
+
+    /// The whole attempt was answered, so no failure is left to pause for.
+    pub(super) fn answered(&self) {
+        self.state().failed = None;
+    }
+
+    /// An attempt that got no whole answer. A session or power notice, a stop
+    /// or a mutation says nothing about the device. A caller that leaves at its
+    /// own deadline (`time`; a discovery has none) cancels too, and then a
+    /// silent collection used up its time.
+    pub(super) fn ended<A: ObservationProof>(
+        &self,
+        candidates: Arc<Candidates>,
+        refusal: Refusal,
+        time: Option<Instant>,
+        authorize: Authorize<'_, A>,
+        admission: A,
+    ) {
+        let stopped = refusal == Refusal::Canceled && time.is_none_or(|time| Instant::now() < time);
+        if !stopped && verify_admission(authorize, admission).is_ok() {
+            self.refused(candidates, refusal);
+        }
     }
 
     fn refused(&self, candidates: Arc<Candidates>, refusal: Refusal) {
@@ -99,15 +119,15 @@ impl Kept {
 
 /// Opens the control collection for one job: the kept one, or the one a new
 /// discovery chooses. Only a discovery outlasts the job's own limit
-/// (`Job::discovery`). Errors and custody are `discover`'s.
-pub(in super::super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
+/// (`Job::discovery`). Errors and custody are `discover`'s. The caller tells
+/// `kept` how the rest of its attempt ended.
+pub(super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
     source: &'s S,
     kept: &Kept,
     authorize: Authorize<'_, A>,
     admission: A,
     job: &Job,
 ) -> io::Result<Result<Found<'s, S, A>, Refusal>> {
-    let time = job.limit().deadline;
     let candidates = Candidates::admitted(source, &mut *authorize, admission, job.limit());
     let recalled = candidates.and_then(|candidates| {
         let chosen = kept.recall(&candidates)?;
@@ -133,28 +153,10 @@ pub(in super::super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
     .await?;
     match &result {
         Ok(found) => kept.found(candidates, found.choice()),
-        // A session or power notice, a stop or a mutation says nothing about
-        // the device. A caller that leaves at its own deadline cancels too,
-        // and then a silent collection used up its time.
-        Err(Refusal::Canceled) if chosen.is_none() || Instant::now() < time => {}
-        Err(_) if verify_admission(authorize, admission).is_err() => {}
-        Err(refusal) => kept.refused(candidates, *refusal),
+        Err(refusal) => {
+            let time = chosen.is_some().then_some(job.limit().deadline);
+            kept.ended(candidates, *refusal, time, authorize, admission);
+        }
     }
     Ok(result)
-}
-
-/// One whole job on a laptop without a reviewed usage pair: it finds the
-/// collection and closes it again. It reads nothing else from it, because no
-/// such model is served, so the job has no reading to return.
-pub(in super::super) async fn locate<S: ProbeSource, A: ObservationProof>(
-    source: &S,
-    kept: &Kept,
-    authorize: Authorize<'_, A>,
-    admission: A,
-    job: &Job,
-) -> io::Result<()> {
-    match find(source, kept, authorize, admission, job).await? {
-        Ok(found) => found.retire().await,
-        Err(_) => Ok(()),
-    }
 }

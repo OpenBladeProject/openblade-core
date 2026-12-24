@@ -33,6 +33,8 @@ const ALLOWED: &[&str] = &[
     "service_status/microphone_mute.rs",
     "service_status/one_shot.rs",
     "service_status/performance_shortcut.rs",
+    // Another model's status is always published writes-blocked.
+    "service_status/reviewed.rs",
     "service_status/thx_audio.rs",
     "session_native/lighting/input/status.rs",
     "session_native/lighting/microphone/status.rs",

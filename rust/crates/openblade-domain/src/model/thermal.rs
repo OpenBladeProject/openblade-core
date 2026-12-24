@@ -62,6 +62,17 @@ pub struct CustomLevels {
 const HIGHEST_STORED_CPU_LEVEL: u8 = 4;
 
 impl CustomLevels {
+    /// Whether the model offers a pair 0D/87 holds, or none when managed rejects
+    /// the read: the pair is neither offered nor one `reads_unoffered` admits.
+    #[must_use]
+    pub fn offers_stored(&self, cpu: u8, gpu: u8) -> Option<bool> {
+        let offered = self
+            .readable
+            .iter()
+            .any(|(own_cpu, own_gpu)| (*own_cpu as u8, *own_gpu as u8) == (cpu, gpu));
+        (offered || self.reads_unoffered(cpu, gpu)).then_some(offered)
+    }
+
     /// Whether 0D/87 holds a pair that firmware can store and the model does not
     /// offer. Synapse can leave one behind. It reads as Custom with unreported
     /// levels, and grants no write of the pair. The GPU level never exceeds the

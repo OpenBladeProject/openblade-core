@@ -45,6 +45,15 @@ enum HidMetadata {
     Unavailable,
 }
 
+/// Whether this model has no reviewed usage pair (`discovery::hid_lease`'s
+/// `functional`), so several HID collections are ordinary on it. Two laptops
+/// that share a number share this too.
+fn is_probed(model: &str) -> bool {
+    use openblade_domain::model::{ALL, ControlCollection};
+    ALL.iter()
+        .any(|row| row.model == model && row.control == ControlCollection::FunctionalProbe)
+}
+
 /// Whether managed's production factory would publish reviewed Fan Stop
 /// evidence for this host: only the exact model it admits
 /// (`FAN_STOP_EVIDENCE_MODEL`), whatever its HID metadata says.
@@ -94,17 +103,19 @@ enum Power {
 
 impl Evidence {
     /// The presence probe's finding (`device_verification`): the matched
-    /// host with one candidate control HID. It enumerates only; managed's
+    /// host with one candidate control HID, or with several on a laptop whose
+    /// control collection only its answers tell apart. It enumerates only; managed's
     /// `TryGetVerifiedDevice` also opens and verifies the device, and every
     /// native write takes its own fresh exact-device admission.
     fn present(&self) -> bool {
-        matches!(
-            self.device,
-            DeviceMetadata::MatchedHost {
-                hid: HidMetadata::Candidate,
-                ..
-            }
-        )
+        match &self.device {
+            DeviceMetadata::MatchedHost { model, hid, .. } => match hid {
+                HidMetadata::Candidate => true,
+                HidMetadata::Ambiguous => is_probed(model),
+                HidMetadata::NoCandidate | HidMetadata::Unavailable => false,
+            },
+            DeviceMetadata::Unsupported | DeviceMetadata::Unavailable => false,
+        }
     }
 }
 
@@ -310,6 +321,9 @@ impl ObservedStatus {
                 let detail = match hid {
                     HidMetadata::NoCandidate => "no matching control HID metadata",
                     HidMetadata::Candidate => "matching control HID metadata",
+                    HidMetadata::Ambiguous if is_probed(model) => {
+                        "several HID collections, as this model has"
+                    }
                     HidMetadata::Ambiguous => "ambiguous control HID metadata",
                     HidMetadata::Unavailable => "control HID metadata unavailable",
                 };
@@ -2391,6 +2405,13 @@ impl StatusSource for GuardedStatus {
             result
         })
     }
+}
+
+/// Whether Windows runs on battery now, for a source-reviewed laptop's
+/// reading. As in managed, an unknown power source is not battery.
+#[cfg(all(not(test), feature = "service-mailbox-observation-v1"))]
+pub(super) fn windows_on_battery() -> bool {
+    lifecycle::native::observe().power == lifecycle::PowerSource::Battery
 }
 
 #[cfg(not(test))]

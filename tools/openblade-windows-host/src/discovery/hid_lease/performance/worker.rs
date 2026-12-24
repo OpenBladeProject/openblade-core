@@ -14,6 +14,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 
 #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
 use super::DeviceModeRead;
+use super::functional::ReviewedQuery;
 use super::{
     Admission, Limit, MAX_OBSERVATION, ObservationProof, ObservedPerformance, POLL, blocked,
 };
@@ -64,6 +65,9 @@ impl<A> Reading<A> {
 /// field order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Queries {
+    /// The ordinary read of a laptop without a reviewed usage pair, in place
+    /// of the thermal observation. Only the installed mailbox reader asks.
+    pub(crate) reviewed: Option<ReviewedQuery>,
     #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
     pub(crate) device_mode: bool,
     /// The fan speed pair, counted where it is sent.
@@ -235,11 +239,6 @@ impl<A: ObservationProof> Worker<A> {
             .await
     }
     /// A thermal observation that also sends each asked query once.
-    #[cfg(any(
-        feature = "service-keyboard-driver-mode-read-v1",
-        feature = "service-live-readings-v1",
-        feature = "service-fan-stop-guardian-client-v1"
-    ))]
     pub(crate) async fn observe_with_queries(
         &self,
         deadline: Instant,

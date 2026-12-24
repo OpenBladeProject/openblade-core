@@ -393,11 +393,13 @@ impl Snapshot {
 
     /// The confirmed performance preset of a status that still carries its
     /// last thermal read: managed `ConfirmedState.Performance`. A status
-    /// whose read expired carries none.
+    /// whose read expired carries none, and neither does one that carries a
+    /// reviewed laptop's read (`reviewed_model`).
     pub(crate) fn confirmed_preset(&self) -> Option<i32> {
         let preset = self
             .confirmed_state
-            .as_ref()?
+            .as_ref()
+            .filter(|_| self.reviewed_model().is_none())?
             .get("performance")?
             .as_i64()?;
         i32::try_from(preset).ok()

@@ -276,8 +276,9 @@ fn a_service_without_the_driver_mode_read_writes_no_driver_mode_member() {
 
 /// The premise of native's typed refusal of `setExperimentalFeatures` and
 /// `resumeExperimentalWrites` (`unserved::tests::RETIRED_PARITY`): native has
-/// no experimental backend, so its status never reports an experimental
-/// device or paused experimental writes, and the Tray never offers a resume.
+/// no experimental writer, so its status never reports paused experimental
+/// writes, and the Tray never offers a resume. Only a source-reviewed laptop's
+/// own read reports an experimental device (`reviewed`); no other status does.
 /// An absent member decodes as false, so absence holds.
 #[cfg(feature = "installed-service-candidate")]
 #[test]

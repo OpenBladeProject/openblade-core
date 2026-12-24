@@ -14,6 +14,7 @@ use crate::{
 };
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 use openblade_domain::driver_mode_history::Record as DriverModeRecord;
+use openblade_domain::model::ModelContract;
 use sha2::{Digest, Sha256};
 use std::{cell::RefCell, rc::Rc};
 use std::{
@@ -71,6 +72,9 @@ mod gpu_temperature;
 #[cfg(feature = "service-live-readings-v1")]
 #[path = "live_readings.rs"]
 mod live_readings;
+#[cfg(test)]
+#[path = "reviewed_model_tests.rs"]
+mod reviewed_model_tests;
 // The adapter class the Fan Stop `canStop` projects, read on this source's
 // observation job.
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -1815,6 +1819,9 @@ pub(super) struct ReadSource {
     /// The device verification: the last confirmed read's admission, the
     /// presence probe's misses and the read owed (`device_verification`).
     verification: Rc<device_verification::Cadence>,
+    /// The source-reviewed laptop the last stored reading is of, or none when
+    /// it is the exact RZ09-0581's (`project_device`).
+    reviewed: Rc<std::cell::Cell<Option<&'static ModelContract>>>,
     // Confirmed thermal drift (`thermal_drift`), shared with the runtime's
     // permits, which decide on the worker thread.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1992,6 +1999,7 @@ impl ReadSource {
             fan_stop_startup: Default::default(),
             last: Rc::default(),
             verification: Rc::default(),
+            reviewed: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: Arc::default(),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -2270,7 +2278,7 @@ impl ReadSource {
     ///
     /// - `deviceVerified` (`Snapshot::with_device_verification`): the
     ///   status's own fresh verified read, or the source's verification
-    ///   (`retained_verified`). A metadata base never read the device, so
+    ///   (`holds_verification`). A metadata base never read the device, so
     ///   only this step can verify it, and a status that was verified when
     ///   another publisher copied it is withdrawn once the source's is not.
     /// - The special-key capability, which follows that verification and the
@@ -2278,12 +2286,15 @@ impl ReadSource {
     /// - The cooling pad's own status, once composed.
     /// - The Windows Dynamic Lighting advisory of the verified model
     ///   (`with_advisory`).
+    /// - A source-reviewed laptop's own capability record and support basis
+    ///   (`Snapshot::with_reviewed_model`), over every member another step
+    ///   took from the exact RZ09-0581.
     ///
     /// A publication that derives `writesBlocked` derives it before this
     /// step, which can only add a block.
     pub(super) fn project_device(&self, value: Snapshot) -> Snapshot {
         let value = value
-            .with_device_verification(self.retained_verified())
+            .with_device_verification(self.holds_verification())
             .with_observation(self.verification.transient());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
@@ -2291,7 +2302,7 @@ impl ReadSource {
         let value = with_cooling_pad(&self.cooling_pad, value);
         #[cfg(feature = "service-dynamic-lighting-v1")]
         let value = self.with_advisory(value);
-        value
+        value.with_reviewed_model(self.reviewed.get())
     }
     /// `value` with the advisory its verified model has now, Unknown without
     /// one or for an unverified laptop.
@@ -2303,13 +2314,20 @@ impl ReadSource {
             .and_then(|advisory| advisory(value.verified_model_number()));
         value.with_dynamic_lighting_advisory(advisory)
     }
-    /// Whether this source's confirmed read verifies the exact device now
+    /// Whether the exact RZ09-0581 is verified now (`holds_verification`).
+    /// Every consumer but the published `deviceVerified` asks this: a
+    /// source-reviewed laptop has no native writer, owner or loop, so for them
+    /// it stays unverified.
+    fn retained_verified(&self) -> bool {
+        self.reviewed.get().is_none() && self.holds_verification()
+    }
+    /// Whether this source's confirmed read verifies the device it read now
     /// (`device_verification`): reads are admitted, under the device proof
     /// that read was confirmed under (fixed for the process in production),
     /// and the presence probe has not withdrawn it. Low power and lost
     /// custody admit no read; a session, power or suspend notice alone
     /// carries it over. It does not age, and a failed read changes nothing.
-    fn retained_verified(&self) -> bool {
+    fn holds_verification(&self) -> bool {
         self.lease
             .authorize()
             .is_some_and(|current| self.verification.holds(current))
@@ -2619,12 +2637,6 @@ impl ReadSource {
             if let Some(admission) = admitted {
                 source.verification.started(admission, started);
             }
-            #[cfg(not(any(
-                feature = "service-keyboard-driver-mode-read-v1",
-                feature = "service-live-readings-v1",
-                feature = "service-fan-stop-guardian-client-v1"
-            )))]
-            let result = worker.observe(deadline, None).await;
             // The 00/84 query rides this serialized job at the managed
             // observation cadence; it adds no HID traffic between those reads.
             // The job instant decides the query, records its result and
@@ -2634,15 +2646,12 @@ impl ReadSource {
                 .lease
                 .authorize()
                 .filter(|admission| source.driver_mode.due(*admission, job));
-            #[cfg(any(
-                feature = "service-keyboard-driver-mode-read-v1",
-                feature = "service-live-readings-v1",
-                feature = "service-fan-stop-guardian-client-v1"
-            ))]
+            let reviewed = crate::discovery::performance::ReviewedQuery::new(windows_on_battery);
             let result = worker
                 .observe_with_queries(
                     deadline,
                     crate::discovery::performance::Queries {
+                        reviewed: Some(reviewed.clone()),
                         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
                         device_mode: asked.is_some(),
                         #[cfg(feature = "service-live-readings-v1")]
@@ -2733,7 +2742,17 @@ impl ReadSource {
                     return Ok(None);
                 }
             };
-            let Some(reading) = reading else {
+            // The job of a source-reviewed laptop brings back its own reading
+            // instead, under the admission this job started with.
+            let reviewed = match (&reading, admitted) {
+                (None, Some(_)) => reviewed.take(),
+                _ => None,
+            };
+            let proof = match (&reading, admitted) {
+                (Some(reading), _) => Some(reading.admission),
+                (None, admitted) => admitted.filter(|_| reviewed.is_some()),
+            };
+            let Some(proof) = proof else {
                 // Managed `PublishObservationReadFailure`: a started job that
                 // brought back nothing is a read failure. One whose admission
                 // is gone is not, as managed's canceled observation is none.
@@ -2765,7 +2784,7 @@ impl ReadSource {
             let admission = source.lease.authorize();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
-            if admission != Some(reading.admission) || Instant::now() >= deadline {
+            if admission != Some(proof) || Instant::now() >= deadline {
                 return Ok(None);
             }
             // A reading taken after this one is never replaced by it.
@@ -2774,14 +2793,10 @@ impl ReadSource {
             }
             #[cfg(feature = "service-live-readings-v1")]
             let fans = fan_speeds
-                .then(|| {
-                    source
-                        .live
-                        .fans(reading.admission, reading.fan_rpm, Instant::now())
-                })
-                .flatten();
+                .then_some(reading.as_ref())
+                .flatten()
+                .and_then(|reading| source.live.fans(proof, reading.fan_rpm, Instant::now()));
             let lease = source.lease.clone();
-            let proof = reading.admission;
             // Metadata may refresh while the native worker runs outside the
             // source mutex. Never assign its newer revision to an old snapshot.
             let current = publisher.borrow().active.clone();
@@ -2789,22 +2804,30 @@ impl ReadSource {
             // a resume hold (managed periodic `ObserveAutomaticState`, then
             // `ReconcileResumePerformanceDrift`).
             #[cfg(feature = "service-profile-triggers-v1")]
-            if let Ok(mut drift) = source.drift.lock() {
+            if let Some(reading) = &reading
+                && let Ok(mut drift) = source.drift.lock()
+            {
                 drift.observe_published(reading.performance);
                 drift.settle(reading.performance, Instant::now());
             }
-            // The status's capability record is exact-model data and the
-            // reading carries no model; its Reader is the one producer.
-            debug_assert_eq!(
-                crate::discovery::performance::OBSERVED_IDENTITY,
-                crate::service_status::OBSERVED_CAPABILITIES_MODEL
-            );
-            let mut observed = current.with_mailbox_read(
-                reading.performance,
+            let confirmation =
                 crate::service_status::ReadConfirmation::new(started, deadline, move || {
                     lease.authorize() == Some(proof)
-                }),
-            );
+                });
+            let mut observed = match (&reading, &reviewed) {
+                (Some(reading), _) => {
+                    // The status's capability record is exact-model data and
+                    // this reading carries no model; its Reader is the one
+                    // producer.
+                    debug_assert_eq!(
+                        crate::discovery::performance::OBSERVED_IDENTITY,
+                        crate::service_status::OBSERVED_CAPABILITIES_MODEL
+                    );
+                    current.with_mailbox_read(reading.performance, confirmation)
+                }
+                (None, Some(reviewed)) => current.with_reviewed_read(reviewed, confirmation),
+                (None, None) => return Ok(None),
+            };
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             {
                 observed =
@@ -2815,7 +2838,9 @@ impl ReadSource {
                 source.live.verified();
                 // Only an accepted reading's version is kept; the next
                 // publication carries it.
-                source.firmware.mcu_read(reading.mcu_version);
+                if let Some(reading) = &reading {
+                    source.firmware.mcu_read(reading.mcu_version);
+                }
                 observed = observed
                     .with_live_readings(live, battery_power, fans, cpu, gpu)
                     .with_battery_health(source.live.battery_health());
@@ -2876,6 +2901,7 @@ impl ReadSource {
     }
     /// Stores the reading `snapshot` carries as the last one.
     fn retain(&self, snapshot: &Snapshot) {
+        self.reviewed.set(snapshot.reviewed_model());
         *self.last.borrow_mut() = Some((snapshot.clone(), Instant::now()));
         // Every caller checked that the reading's admission is current.
         if let Some(admission) = self.lease.authorize() {
@@ -2892,6 +2918,15 @@ impl ReadSource {
             .and_then(|(last, _)| last.mailbox_read_taken())
             .is_some_and(|last| last > taken)
     }
+}
+
+#[cfg(not(test))]
+use super::status_source::windows_on_battery;
+// Test builds exclude the native power observation. Their scripted workers
+// never ask for it.
+#[cfg(test)]
+fn windows_on_battery() -> bool {
+    false
 }
 
 #[cfg(feature = "service-thermal-mutation-v1")]

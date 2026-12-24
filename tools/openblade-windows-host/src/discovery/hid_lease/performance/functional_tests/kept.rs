@@ -3,9 +3,10 @@
 pub(super) use super::super::functional::Kept;
 use super::*;
 use crate::discovery::hid_lease::performance::{
-    functional::find,
+    functional::read,
     worker::{Job, Worker},
 };
+use openblade_domain::model::observation::ModelObservation;
 use std::sync::{Mutex, mpsc};
 use tokio::{sync::oneshot, time::timeout};
 
@@ -13,8 +14,21 @@ use tokio::{sync::oneshot, time::timeout};
 const PAUSES: [u64; 7] = [15, 30, 60, 120, 240, 300, 300];
 
 impl Laptop {
-    /// One installed job: it finds the collection and closes it.
+    /// One installed job, and whether it got the collection's whole answer.
     pub(super) async fn found(self: &Rc<Self>, kept: &Kept) -> Result<(), Refusal> {
+        match self.read(kept, || false).await {
+            // A state that the model does not define is an answer too.
+            Ok(_) | Err(Refusal::Rejected) => Ok(()),
+            Err(refusal) => Err(refusal),
+        }
+    }
+
+    /// One installed job: it finds the collection, reads it and closes it.
+    pub(super) async fn read(
+        self: &Rc<Self>,
+        kept: &Kept,
+        on_battery: fn() -> bool,
+    ) -> Result<ModelObservation, Refusal> {
         let job = Job::for_tests(Instant::now() + MAX_OBSERVATION);
         if self.cancelled.load(Ordering::Relaxed) {
             job.stop_for_tests();
@@ -35,18 +49,14 @@ impl Laptop {
                 }
             }
         };
-        let found = tokio::select! {
-            found = find(self, kept, authorize, ADMITTED, &job) => found,
+        let read = tokio::select! {
+            read = read(self, kept, on_battery, authorize, ADMITTED, &job) => read.unwrap(),
             () = stopped => unreachable!(),
         };
-        match found.unwrap() {
-            Ok(found) => {
-                assert!(std::ptr::eq(found.contract(), self.contract));
-                found.retire().await.unwrap();
-                Ok(())
-            }
-            Err(refusal) => Err(refusal),
+        if let Ok(observation) = &read {
+            assert!(std::ptr::eq(observation.contract, self.contract));
         }
+        read
     }
 
     /// The job's outcome and what it alone logged.
@@ -89,7 +99,8 @@ async fn the_same_candidates_are_asked_once_and_then_only_the_chosen_one() {
         let laptop = Rc::new(Laptop::new(contract, &answers));
         let kept = Kept::new();
         let (outcome, log) = laptop.job(&kept).await;
-        assert_eq!(outcome, Ok(()));
+        // The silent one took the caller's whole time, not the discovery's.
+        assert_eq!(outcome, Err(Refusal::TimedOut));
         assert!(log.contains(&"c0 open".into()) && log.contains(&"c2 open".into()));
         assert_eq!(laptop.quarantined(), 1);
         // On one model the round passes its last ID.
@@ -217,9 +228,9 @@ async fn a_failed_attempt_is_repeated_after_a_growing_pause() {
 async fn a_silent_kept_collection_keeps_its_place_and_the_ordinary_limit() {
     let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT, Answer::Silence]));
     let kept = Kept::new();
-    // The discovery needs more than one ordinary job.
+    // The discovery needs more than one ordinary job, so its caller leaves.
     let started = Instant::now();
-    assert_eq!(laptop.found(&kept).await, Ok(()));
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut));
     assert!(started.elapsed() > MAX_OBSERVATION);
     laptop.collections[0].answer.set(Answer::Silence);
     laptop.collections[1].answer.set(COHERENT);
@@ -291,7 +302,8 @@ async fn a_discovery_stopped_after_its_caller_left_starts_no_pause() {
     assert_eq!(laptop.found(&kept).await, Err(Refusal::Canceled));
     assert!(started.elapsed() >= MAX_OBSERVATION);
     laptop.cancelled.store(false, Ordering::Relaxed);
-    assert_eq!(laptop.found(&kept).await, Ok(()));
+    // The next discovery outlasts its caller too.
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut));
 }
 
 /// A caller cancels its job when it leaves at its deadline, before the job may
@@ -306,10 +318,13 @@ async fn a_caller_that_waited_in_vain_and_a_changed_set_start_the_pause() {
     laptop.collections[0].answer.set(Answer::Silence);
     let job = Job::for_tests(Instant::now() + MAX_OBSERVATION);
     let authorize = &mut || Some(ADMITTED);
-    let (read, ()) = tokio::join!(find(&laptop, &kept, authorize, ADMITTED, &job), async {
-        tokio::time::sleep_until(job.limit().deadline).await;
-        job.cancel_for_tests();
-    });
+    let (read, ()) = tokio::join!(
+        read(&laptop, &kept, || false, authorize, ADMITTED, &job),
+        async {
+            tokio::time::sleep_until(job.limit().deadline).await;
+            job.cancel_for_tests();
+        }
+    );
     assert_eq!(read.unwrap().err(), Some(Refusal::Canceled));
     assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
 
@@ -332,11 +347,13 @@ async fn a_discovery_gets_the_time_its_candidates_need() {
         answers.push(COHERENT);
         let laptop = Laptop::new(row("RZ09-0508"), &answers);
         laptop.stall.set((0, Duration::from_millis(375)));
-        assert_eq!(
-            Rc::new(laptop).found(&Kept::new()).await,
-            Ok(()),
-            "{silent}"
-        );
+        let (laptop, kept) = (Rc::new(laptop), Kept::new());
+        // Its caller has left by then. The next job asks what it chose, at
+        // once and alone.
+        let _ = laptop.found(&kept).await;
+        laptop.stall.set((usize::MAX, Duration::ZERO));
+        let next = laptop.job(&kept).await;
+        assert_eq!(next, (Ok(()), laptop.alone(silent)), "{silent}");
     }
 }
 
@@ -393,10 +410,10 @@ fn installed(at: &'static str, fence: &'static AtomicBool) -> Installed {
                         }
                     })));
                     let laptop = Rc::new(laptop);
-                    let result =
-                        locate(&laptop, &kept, &mut || Some(ADMITTED), ADMITTED, &job).await;
+                    let authorize = &mut || Some(ADMITTED);
+                    let result = read(&laptop, &kept, || false, authorize, ADMITTED, &job).await;
                     log.lock().unwrap().send(laptop.log()).unwrap();
-                    result.map(|()| None)
+                    result.map(|_| None)
                 })
         },
         Some(fence),

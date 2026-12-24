@@ -525,6 +525,7 @@ fn the_shared_job_sends_the_pair_only_when_asked() {
         let io = FanIo::new([0x20, 0]);
         let worker = fan_io_worker(io.clone(), || Some(ADMISSION));
         let queries = Queries {
+            reviewed: None,
             fan_rpm: fan_rpm.then(FanPairSends::default),
             mcu_version: None,
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
