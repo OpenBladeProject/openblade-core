@@ -785,11 +785,12 @@ pub(crate) async fn release_owed(
     Some(outcome)
 }
 
-/// Puts back the state a press replaced when the press never started. An
-/// owed release queued meanwhile stays owed: it still runs.
+/// Puts back the state a press replaced when the press never started, with
+/// the owed release still on the lane: one queued meanwhile, else the one the
+/// press found.
 fn restore(held: &RefCell<Held>, prior: Held) {
     let mut held = held.borrow_mut();
-    let owed = held.owed;
+    let owed = held.owed.or(prior.owed);
     *held = Held { owed, ..prior };
 }
 
@@ -878,6 +879,9 @@ pub(crate) async fn set_usage<A: Fn() -> bool>(
         let mut held = held.borrow_mut();
         held.asserted = usage;
         held.release_required = true;
+        // An owed release still queued runs before this press, so its answer
+        // settles nothing of it.
+        held.owed = None;
     }
     let outcome = submit(
         lane,

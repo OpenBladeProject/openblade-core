@@ -905,6 +905,85 @@ async fn an_owed_release_with_no_share_stays_owed_until_it_answers() {
     }
 }
 
+/// A boundary's release queued for a press that then never started is still
+/// on the lane when the next press goes. Its answer does not settle that
+/// press: the press's own release is still owed. If the next press never
+/// starts either, the queued release is owed as before.
+#[tokio::test]
+async fn an_owed_release_queued_before_a_press_never_settles_it() {
+    for starts in [true, false] {
+        let (lane, script) = fake::lane();
+        let lane_ref = Some(&*lane);
+        let held = RefCell::new(Held::RELEASED);
+        let unblock = fake::hold(&script);
+        tokio::select! {
+            _ = release(&held, lane_ref, later()) => panic!("it is held on the lane"),
+            () = taken(&script, 1) => {}
+        }
+        tokio::select! {
+            _ = set_usage(&held, lane_ref, Usage::Increment, later(), may_write, verified) => {
+                panic!("the press waits behind the busy lane");
+            }
+            () = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let until = Instant::now() + Duration::from_millis(20);
+                release_owed(&held, lane_ref, until, |held| held.release_required).await;
+            } => {}
+        }
+        // The first call ends and the lane drops the withdrawn press, so the
+        // next press has a place behind the owed release.
+        let first = unblock;
+        let unblock = fake::hold(&script);
+        first();
+        taken(&script, 2).await;
+        let queued = *held.borrow();
+        assert!(!queued.release_required && queued.owed.is_some());
+        let deadline = if starts {
+            later()
+        } else {
+            Instant::now() + ANSWER_MARGIN + Duration::from_millis(20)
+        };
+        let press = set_usage(
+            &held,
+            lane_ref,
+            Usage::Decrement,
+            deadline,
+            may_write,
+            verified,
+        );
+        if !starts {
+            assert_eq!(press.await.unwrap(), Outcome::blocked(PATH_UNAVAILABLE));
+            assert_eq!(*held.borrow(), queued);
+            unblock();
+            settled(&held, lane_ref).await;
+            assert_eq!(*held.borrow(), Held::RELEASED);
+            continue;
+        }
+        let (pressed, ()) = tokio::join!(press, async { unblock() });
+        assert_eq!(pressed.unwrap(), applied(SUBMITTED));
+        // Owed by that press, so it goes whatever this process may write now.
+        let may_not = || false;
+        let up = set_usage(
+            &held,
+            lane_ref,
+            Usage::Released,
+            later(),
+            may_not,
+            unverified,
+        );
+        assert_eq!(up.await.unwrap(), applied(SUBMITTED));
+        assert_eq!(
+            usages(&script),
+            [
+                Usage::Released,
+                Usage::Released,
+                Usage::Decrement,
+                Usage::Released
+            ]
+        );
+    }
+}
+
 /// A boundary's release keeps all its share; a request's keeps back the
 /// answer margin. Both stop at the longest one call may take.
 #[test]
