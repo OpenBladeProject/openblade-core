@@ -441,7 +441,7 @@ mod low_power {
     /// The exits a clear gate admits compare their own gate generation, in
     /// flight or not, which `InFlight` never replaces: a user's return more
     /// than two seconds after the resume opens a new one and ends them, while
-    /// a power status or a lock does not.
+    /// a power status or a lock does not. The guard refuses them by itself.
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-lighting-policy-v1",
@@ -449,10 +449,35 @@ mod low_power {
     ))]
     #[test]
     fn a_late_user_return_ends_an_exit_in_flight_at_a_clear_gate() {
+        /// Admits every cleanup at the fence it was pinned at, so only the
+        /// guard's own checks can refuse.
+        struct Admitting(ReadAdmission);
+        impl ReadCustody for Admitting {
+            fn unclean_end(
+                &self,
+            ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean>
+            {
+                None
+            }
+            fn authorize(&self) -> Option<ReadAdmission> {
+                None
+            }
+            fn authorize_cleanup(&self, _: CleanupScope) -> Option<ReadAdmission> {
+                Some(self.0)
+            }
+            fn revoke(&self) {}
+            fn retire(&self) -> io::Result<()> {
+                Ok(())
+            }
+            fn confirm_drained(&self) -> io::Result<()> {
+                Ok(())
+            }
+        }
         const SECOND: i64 = 10_000_000;
         for (custody, scope) in live().into_iter().skip(1) {
             let evidence = Evidence::intact(custody.clone());
-            let guard = capture(evidence, custody.clone(), scope).unwrap();
+            let admitting = Admitting(ReadCustody::authorize_cleanup(&*custody, scope).unwrap());
+            let guard = capture(evidence, Arc::new(admitting), scope).unwrap();
             guard.enter_flight();
             custody.lifecycle.ingress(POWER, 10);
             custody.lifecycle.ingress(14, 7);

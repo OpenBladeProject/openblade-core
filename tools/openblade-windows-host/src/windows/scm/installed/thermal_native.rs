@@ -617,7 +617,8 @@ impl SettleGuard {
 /// other check of the console admission stays and runs fresh on each
 /// `authorize`: origin and package trust for the scope (owned-stop trust for
 /// Stop and shutdown, ordinary trust for the others), the lifecycle fence the
-/// scope pinned, a known AC line status, fresh competing-controller absence,
+/// scope pinned, whose epoch only an owned Stop in flight outlasts
+/// (`InFlight`), a known AC line status, fresh competing-controller absence,
 /// and the exact original mailbox custody and generation through
 /// `ReadCustody::authorize_cleanup`, which names the admitted device. Tests
 /// capture this same guard over their own origin evidence and suppliers.
@@ -643,7 +644,7 @@ impl CleanupGuard {
     ///
     /// A Stop or shutdown cleanup in flight passes the notices a request does
     /// (`InFlight`), such as the logoff of a system shutdown. The generation
-    /// scopes have no epoch to pass: the custody compares their fence itself.
+    /// scopes have no epoch to pass: every check compares their own fence.
     #[cfg_attr(test, allow(dead_code))] // Test composition injects its own suppliers; only the native factory calls this.
     pub(super) fn capture(
         origin: Arc<Origin>,
@@ -725,7 +726,8 @@ impl CleanupGuard {
             || self.origin.committed_as(trust).ok(),
             || {
                 scope.fence(self.origin.lifecycle()) == Some(self.lifecycle)
-                    || self.in_flight.carries(self.origin.lifecycle())
+                    || (scope == CleanupScope::OwnedStop
+                        && self.in_flight.carries(self.origin.lifecycle()))
             },
             || power_and_controllers(self.suppliers.as_ref()),
             || self.custody.authorize_cleanup(scope),
@@ -760,12 +762,12 @@ pub(super) fn in_flight_proof(
     }
 }
 /// The Service's cleanup admission over its suppliers, in order
-/// (`CleanupGuard::admit`): origin trust, the scope's pinned lifecycle fence
-/// and origin commitment (`None` when unreadable), a known AC line status and
-/// fresh competing-controller absence, origin trust and the fence again, and
-/// last the exact original custody's admission of the scope, which names the
-/// admitted device. Each refusal stops the checks after it. Only a competing
-/// controller is a typed refusal.
+/// (`CleanupGuard::admit`): origin trust, the scope's pinned lifecycle fence,
+/// or an owned Stop in flight, and origin commitment (`None` when unreadable),
+/// a known AC line status and fresh competing-controller absence, origin trust
+/// and the fence again, and last the exact original custody's admission of the
+/// scope, which names the admitted device. Each refusal stops the checks after
+/// it. Only a competing controller is a typed refusal.
 #[cfg(feature = "service-fan-mutation-v2")]
 pub(super) fn admit_cleanup(
     verify: impl Fn() -> bool,
