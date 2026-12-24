@@ -15,6 +15,10 @@ mod application;
 // The production supplier is built only by the non-test installed monitor.
 mod battery;
 #[cfg(openblade_agent_endpoint)]
+#[cfg_attr(test, allow(dead_code))]
+// Only the non-test installed entry installs the hook for the user's folder.
+pub(crate) mod crash_report;
+#[cfg(openblade_agent_endpoint)]
 pub(crate) mod diagnostics;
 #[cfg(feature = "agent-display-query-v1")]
 #[cfg_attr(test, allow(dead_code))]
@@ -116,7 +120,7 @@ mod special_keys;
 pub(crate) mod thx_audio;
 #[cfg(openblade_agent_endpoint)]
 // The ownership journals' boot identity and times, and the times of the status
-// files and the log's own record.
+// files, the log's own record and the crash files.
 #[cfg_attr(not(feature = "agent-snap-tap-windows-v1"), allow(dead_code))]
 mod time;
 mod token;
@@ -145,8 +149,9 @@ mod ui_preferences;
     ),
     allow(dead_code)
 )]
-// The log's record, the special keys, SnapTap and THX audio read only the known
-// folder; the session queries serve the display writes and the function row.
+// The log's record, the crash files, the special keys, SnapTap and THX audio
+// read only the known folder; the session queries serve the display writes and
+// the function row.
 // Only the non-test installed monitor resolves the user environment.
 mod user_environment;
 

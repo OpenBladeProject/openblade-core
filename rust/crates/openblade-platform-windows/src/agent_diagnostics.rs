@@ -592,7 +592,10 @@ fn fallback(event: Event, stored: Option<io::Result<()>>, stderr: &mut impl Writ
         let _ = stderr.write_all(&buffer[..count]);
     }
 }
-fn ordinary_session() -> bool {
+
+/// Whether this process may write the signed-in user's files: not elevated, and
+/// not in the services' session.
+pub fn ordinary_session() -> bool {
     let mut raw = null_mut();
     // SAFETY: read only the current process token. Windows returns an owned handle.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) } == 0 {
