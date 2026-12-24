@@ -2332,7 +2332,6 @@ impl Runtime {
             gpu_half: Mutex::new(None),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu_seen: Mutex::new(None),
-            #[cfg(feature = "service-gpu-clock-tuning-v1")]
             deadline,
             gpu_fence: self.gpu_fence(),
             #[cfg(feature = "service-hyperboost-v1")]
@@ -2837,8 +2836,8 @@ struct RequestPermit {
     // for its own read (`observe_gpu`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu_seen: Mutex<Option<GpuObserved>>,
-    // The request's deadline, which bounds both GPU halves.
-    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    // The request's deadline, which bounds the second try of its reservation
+    // (`Storage::reserve_rows`) and both GPU halves.
     deadline: Instant,
     gpu_fence: GpuFence,
     // An owned HyperBoost request (`hyperboost::Step`), which stores nothing.
@@ -4113,6 +4112,7 @@ impl RequestPermit {
                 self.caller_pid,
                 self.session,
                 progress,
+                self.deadline,
             )
             .inspect_err(|error| self.remember_failure(error))
     }

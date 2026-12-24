@@ -206,14 +206,32 @@ judge those files the same way, from the journal alone:
 
 | Who finds them | What it does |
 | --- | --- |
-| The process whose roll failed | Finishes the roll at its Stop, before it retires its run: it writes the last file again and the ones after it, then renames. A cut there leaves the same kind of files. |
+| The process whose roll failed | Finishes the roll for the same request, or else at its Stop, before it retires its run: it writes the last file again and the ones after it, then renames. A cut there leaves the same kind of files. |
 | A later Service process | Reads the old journal and changes nothing. The run that rolled is still open, so the process is recovery-only. |
 | Setup, with the proven exit of the process that rolled | Reads the old journal, commits to the digests of the files, retires the generation and changes none of them. |
 | Anything else, such as a reader without that proof, or a run that is Retired | Refuses. |
 
-A roll that fails also fails the request that needed the room, before its first
-row. The process then takes no other change until it ends (`Storage` gives the
-journal up), so no later request reads the journal. Its Stop is the point that
+A request makes the room for all its rows before its first one. When that fails,
+it reads the journal once more, for a preset, fan or battery change alike
+(`Storage::reserve_rows`): that read finishes the roll, and the request goes on.
+So a file that is held for a moment, or one failed write, costs the user
+nothing. If another program holds
+the journal, the request first waits 25 ms. The second try needs a new
+authorization, so none follows a suspend or a Stop. It finishes only a roll that
+this process began, of exactly the rows that the request saw. A lack of room
+that is known, or lost custody, is not tried again.
+
+The second try authenticates the whole history again, about 14 ms of CPU time
+for each sealed segment. It has at most half a second, and never more than is
+left until the request's deadline, because a Stop that arrives meanwhile waits
+for it. It does not begin if the last authentication took longer than that,
+which is at about 35 segments. The request's rows are timed only after it, so a
+request that is left with too little time for them still ends as too slow,
+before its first setter, and the next one works.
+
+If the second try fails too, or has no time, the request fails with the first
+error. The process then takes no other change until it ends (`Storage` gives
+the journal up), so no later request reads the journal. Its Stop is the point that
 always comes. Only a request of another Windows user opens the journal afresh
 before that, and that read finishes the roll. The Stop has the time that its
 other last records have (`Store::finish_roll`). It authenticates the whole history again, begins no

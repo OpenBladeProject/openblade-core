@@ -315,7 +315,11 @@ impl Storage {
             .map(crate::thermal_history::battery_fan_binding)
             .transpose()
     }
-    pub(in super::super) fn record_battery(&self, mut entry: Entry) -> io::Result<()> {
+    pub(in super::super) fn record_battery(
+        &self,
+        mut entry: Entry,
+        until: tokio::time::Instant,
+    ) -> io::Result<()> {
         entry.user_sid = self.user_sid.clone();
         #[cfg(test)]
         if entry.battery.is_some()
@@ -389,15 +393,7 @@ impl Storage {
             {
                 return Err(crate::thermal_history::capacity_refusal());
             }
-            match self.files.reserve(s.journal.as_deref(), needed) {
-                Ok(v) => s.journal = v,
-                Err(e) if crate::thermal_history::known_capacity_refusal(&e) => return Err(e),
-                Err(e) => {
-                    s.quarantined = true;
-                    s.preparation_failed = true;
-                    return Err(e);
-                }
-            }
+            self.reserve_rows(&mut s, needed, until)?;
         }
         let mut bytes = s.journal.clone().unwrap_or_default();
         bytes.extend(serde_json::to_vec(&entry)?);

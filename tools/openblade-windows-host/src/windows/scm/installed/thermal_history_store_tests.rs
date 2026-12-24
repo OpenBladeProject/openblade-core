@@ -3,7 +3,7 @@
 //! `Store` is a new process. Only the security verifier is injected.
 use super::super::fixture::OwnerRoot;
 use super::*;
-use crate::installed::readiness::thermal_storage::Storage;
+use crate::installed::readiness::thermal_storage::{Files, Storage};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -315,11 +315,20 @@ const ROLL: [&str; 18] = [
 
 /// Fails `store` at `boundary`, once.
 fn cut(store: &mut Store, boundary: &'static str) -> Arc<AtomicUsize> {
+    cuts(store, boundary, 1)
+}
+/// Fails `store` at `boundary`, the first `times` it gets there: the first of
+/// them as a full disk, the others as an unreachable one.
+fn cuts(store: &mut Store, boundary: &'static str, times: usize) -> Arc<AtomicUsize> {
     let hits = Arc::new(AtomicUsize::new(0));
     let seen = hits.clone();
     store.history_boundary = Some(Arc::new(move |point| {
-        if point == boundary && seen.fetch_add(1, Ordering::Relaxed) == 0 {
-            return Err(io::ErrorKind::StorageFull.into());
+        if point == boundary {
+            match seen.fetch_add(1, Ordering::Relaxed) {
+                0 => return Err(io::ErrorKind::StorageFull.into()),
+                n if n < times => return Err(io::ErrorKind::NotConnected.into()),
+                _ => {}
+            }
         }
         Ok(())
     }));
@@ -565,8 +574,25 @@ fn a_run_that_may_have_ended_does_not_finish_its_roll() {
     assert_eq!(files(&root), rolled("history-roll-ending-whole"));
 }
 
-/// Preset request `id` of owner 7 through the Service's own `Storage`.
+/// Preset request `id` of owner 7 through the Service's own `Storage`, as long
+/// before its deadline as a request arrives.
 fn prepare(storage: &Storage, id: u64) -> io::Result<()> {
+    use openblade_domain::thermal_mutation::Progress;
+    record(storage, id, Progress::Prepared)
+}
+fn record(
+    storage: &Storage,
+    id: u64,
+    progress: openblade_domain::thermal_mutation::Progress,
+) -> io::Result<()> {
+    record_by(storage, id, progress, std::time::Duration::from_secs(6))
+}
+fn record_by(
+    storage: &Storage,
+    id: u64,
+    progress: openblade_domain::thermal_mutation::Progress,
+    left: std::time::Duration,
+) -> io::Result<()> {
     let destination = openblade_domain::thermal_mutation::Preset::from_wire(1).unwrap();
     storage.record(
         &format!("bbbbbbbb-cccc-dddd-eeee-{id:012}"),
@@ -576,16 +602,12 @@ fn prepare(storage: &Storage, id: u64) -> io::Result<()> {
         &None,
         42,
         7,
-        openblade_domain::thermal_mutation::Progress::Prepared,
+        progress,
+        tokio::time::Instant::now() + left,
     )
 }
-
-/// A roll that fails in a request makes `Storage` give the journal up, so
-/// nothing reads it again before the Stop. The Stop finishes the roll, retires
-/// the run, and the next process may write.
-#[test]
-fn a_stop_finishes_the_roll_that_a_request_could_not() {
-    // As many settled requests as fit, so that the next one has to roll.
+/// As many settled requests as fit, so that the next one has to roll.
+fn full() -> Vec<u8> {
     let (mut rows, mut number) = (Vec::new(), 1);
     for steps in [CONFIRMED, &[0, 6]] {
         loop {
@@ -597,12 +619,21 @@ fn a_stop_finishes_the_roll_that_a_request_could_not() {
             number += 1;
         }
     }
+    rows
+}
+
+/// A roll that fails in both tries of a request makes `Storage` give the journal
+/// up, so nothing reads it again before the Stop. The Stop finishes the roll, retires
+/// the run, and the next process may write.
+#[test]
+fn a_stop_finishes_the_roll_that_a_request_could_not() {
+    let rows = full();
     for held in [false, true] {
         let root = OwnerRoot::new(&format!("history-roll-request-{held}"));
         let mut store = root.active('7');
         store.journal_replace(None, &rows).unwrap();
         // Another program opens the journal while the roll writes its files,
-        // or a write fails once.
+        // or a write fails in both tries.
         let holder: Arc<Mutex<Option<File>>> = Arc::default();
         let hits = if held {
             let hits = Arc::new(AtomicUsize::new(0));
@@ -615,14 +646,13 @@ fn a_stop_finishes_the_roll_that_a_request_could_not() {
             }));
             hits
         } else {
-            cut(&mut store, "checkpoint:written")
+            cuts(&mut store, "checkpoint:written", 2)
         };
         let store = Arc::new(Mutex::new(store));
         let user = "S-1-5-21-111-222-333-1002";
-        let storage =
-            Storage::open(Box::new(super::cost_tests::Journal(store.clone())), user).unwrap();
+        let storage = Storage::open(Box::new(tried(store.clone())), user).unwrap();
         let error = prepare(&storage, 1).unwrap_err();
-        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!(hits.load(Ordering::Relaxed), if held { 1 } else { 2 });
         assert_eq!(
             error.raw_os_error(),
             held.then_some(ERROR_SHARING_VIOLATION)
@@ -667,6 +697,261 @@ fn a_stop_finishes_the_roll_that_a_request_could_not() {
         let undrained = crate::native_package::Undrained::of(&[]);
         assert!(continuity::clean_end(&undrained, &mut next).is_ok());
     }
+}
+
+/// The Service's files over a store, with what happens between the two tries of
+/// a reservation.
+struct Tried {
+    files: super::cost_tests::Journal,
+    first: Mutex<Option<io::Error>>,
+    second: Mutex<Option<io::Error>>,
+    between: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// When the first try failed, and when each second one began.
+    times: Arc<Mutex<Vec<Instant>>>,
+}
+impl Files for Tried {
+    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        self.files.read(name)
+    }
+    fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
+        let first = self.first.lock().unwrap().take();
+        let tried = first.map_or_else(|| self.files.reserve(expected, needed), Err);
+        if tried.is_err() {
+            *self.times.lock().unwrap() = vec![Instant::now()];
+        }
+        tried
+    }
+    fn reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.times.lock().unwrap().push(Instant::now());
+        if let Some(between) = self.between.lock().unwrap().take() {
+            between();
+        }
+        // The Stop that waits for this has 2 s for its whole drain.
+        assert!(until <= Instant::now() + std::time::Duration::from_millis(500));
+        let second = self.second.lock().unwrap().take();
+        // A debug build on a loaded host is slower than a request may be. A
+        // time that is over stays over.
+        let slow = if until > Instant::now() { 60 } else { 0 };
+        let until = until + std::time::Duration::from_secs(slow);
+        second.map_or_else(|| self.files.reserve_again(expected, needed, until), Err)
+    }
+    fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        self.files.replace(name, expected, bytes)
+    }
+}
+fn tried(store: Arc<Mutex<Store>>) -> Tried {
+    Tried {
+        files: super::cost_tests::Journal(store),
+        first: Mutex::default(),
+        second: Mutex::default(),
+        between: Mutex::default(),
+        times: Arc::default(),
+    }
+}
+const USER: &str = "S-1-5-21-111-222-333-1002";
+
+/// A roll that a write failed once, anywhere in it, costs its request nothing:
+/// the request finishes it as an uncut one ends, and the next one works too.
+#[test]
+fn a_request_goes_on_after_a_roll_that_failed_once() {
+    use openblade_domain::thermal_mutation::Progress;
+    let rows = full();
+    let mut whole = None;
+    for boundary in std::iter::once("").chain(ROLL) {
+        let root = OwnerRoot::new("history-roll-again");
+        let mut store = root.active('7');
+        store.journal_replace(None, &rows).unwrap();
+        let hits = cut(&mut store, boundary);
+        let files_ = tried(Arc::new(Mutex::new(store)));
+        let times = files_.times.clone();
+        let storage = Storage::open(Box::new(files_), USER).unwrap();
+        prepare(&storage, 1).unwrap();
+        let failed = usize::from(!boundary.is_empty());
+        assert!(hits.load(Ordering::Relaxed) >= failed, "{boundary}");
+        assert_eq!(times.lock().unwrap().len(), failed * 2, "{boundary}");
+        record(&storage, 1, Progress::KnownNotSubmitted).unwrap();
+        prepare(&storage, 2).unwrap();
+        drop(storage);
+        let left = files(&root);
+        assert_eq!(left[&file("segment", 1)], rows, "{boundary}");
+        assert_eq!(
+            &left,
+            whole.get_or_insert_with(|| left.clone()),
+            "{boundary}"
+        );
+    }
+}
+
+/// Another program that holds the journal for a moment, before a request reads
+/// it or while its roll runs, costs the request nothing. One that keeps it
+/// fails the request with its own error, and the store as before.
+#[test]
+fn a_request_waits_for_another_program_once() {
+    let (rows, settled) = (full(), request(1, CONFIRMED));
+    for (rolls, lets_go) in [(false, true), (true, true), (true, false)] {
+        let root = OwnerRoot::new("history-reserve-held");
+        let mut store = root.active('7');
+        let holder: Arc<Mutex<Option<File>>> = Arc::default();
+        let (slot, journal) = (holder.clone(), root.path(ACTIVE));
+        let hold = move || *slot.lock().unwrap() = Some(File::open(&journal).unwrap());
+        store
+            .journal_replace(None, if rolls { &rows } else { &settled })
+            .unwrap();
+        let held = Arc::new(AtomicUsize::new(0));
+        if rolls {
+            let (seen, hold) = (held.clone(), hold.clone());
+            store.history_boundary = Some(Arc::new(move |point| {
+                if point == "roll:readback" && seen.fetch_add(1, Ordering::Relaxed) == 0 {
+                    hold();
+                }
+                Ok(())
+            }));
+        }
+        let files_ = tried(Arc::new(Mutex::new(store)));
+        let (times, slot) = (files_.times.clone(), holder.clone());
+        *files_.between.lock().unwrap() = Some(Box::new(move || {
+            if lets_go {
+                slot.lock().unwrap().take();
+            }
+        }));
+        let storage = Storage::open(Box::new(files_), USER).unwrap();
+        if !rolls {
+            hold();
+        }
+        let first = prepare(&storage, 1);
+        let tries = times.lock().unwrap().clone();
+        assert_eq!(tries.len(), 2);
+        assert!(tries[1] - tries[0] >= crate::sealed_files::HELD_RETRY);
+        if lets_go {
+            first.unwrap();
+            assert_eq!(root.path(&file("segment", 1)).exists(), rolls);
+        } else {
+            let error = first.unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(ERROR_SHARING_VIOLATION));
+            holder.lock().unwrap().take();
+            assert!(prepare(&storage, 2).is_err());
+            assert_eq!(times.lock().unwrap().len(), 2, "tried after it gave up");
+            assert_eq!(active(&root), rows);
+        }
+    }
+}
+
+/// What the second try cannot settle ends the request with the failure it had
+/// first. A refusal for capacity is known in either try, and only it leaves
+/// the store usable. Neither it nor lost custody is tried again.
+#[test]
+fn a_reservation_that_fails_twice_ends_as_its_first_try() {
+    use crate::installed::readiness::thermal_mutation::{fatal_admission, is_fatal_admission};
+    use openblade_domain::thermal_mutation::Progress;
+    let capacity = crate::thermal_history::capacity_refusal;
+    let known = crate::thermal_history::known_capacity_refusal;
+    let mut roots = 0;
+    let mut open_with = |first, second, left| {
+        roots += 1;
+        let root = OwnerRoot::new(&format!("history-reserve-twice-{roots}"));
+        let files_ = tried(Arc::new(Mutex::new(root.active('7'))));
+        *files_.first.lock().unwrap() = Some(first);
+        *files_.second.lock().unwrap() = second;
+        let times = files_.times.clone();
+        let storage = Storage::open(Box::new(files_), USER).unwrap();
+        let error = record_by(&storage, 1, Progress::Prepared, left).unwrap_err();
+        let tries = times.lock().unwrap().len();
+        (root, storage, error, tries)
+    };
+    // The second try would work, but the request's time is over.
+    let (_root, storage, error, tries) = open_with(
+        io::ErrorKind::StorageFull.into(),
+        None,
+        std::time::Duration::ZERO,
+    );
+    assert_eq!((error.kind(), tries), (io::ErrorKind::StorageFull, 2));
+    assert!(storage.pending() && prepare(&storage, 2).is_err());
+
+    let mut open = |first, second| open_with(first, second, std::time::Duration::from_secs(6));
+    let (_root, storage, error, tries) = open(
+        io::ErrorKind::StorageFull.into(),
+        Some(io::ErrorKind::NotConnected.into()),
+    );
+    assert_eq!((error.kind(), tries), (io::ErrorKind::StorageFull, 2));
+    assert!(storage.pending() && prepare(&storage, 2).is_err());
+
+    let (_root, storage, error, tries) = open(capacity(), None);
+    assert!(known(&error) && tries == 1);
+    prepare(&storage, 2).unwrap();
+    record(&storage, 2, Progress::KnownNotSubmitted).unwrap();
+
+    let (_root, storage, error, tries) = open(io::ErrorKind::StorageFull.into(), Some(capacity()));
+    assert!(known(&error) && tries == 2);
+    prepare(&storage, 2).unwrap();
+
+    let (_root, storage, error, tries) = open(fatal_admission("lost"), None);
+    assert!(is_fatal_admission(&error) && tries == 1);
+    assert!(prepare(&storage, 2).is_err());
+
+    let (_root, storage, error, tries) = open(
+        io::ErrorKind::StorageFull.into(),
+        Some(fatal_admission("lost")),
+    );
+    assert!(is_fatal_admission(&error) && tries == 2);
+    assert!(prepare(&storage, 2).is_err());
+}
+
+/// The second try begins only when the last authentication of the history
+/// would still fit, and it finishes only this process's roll of the very rows
+/// that the request saw.
+#[test]
+fn a_second_try_keeps_to_its_time_and_to_its_own_roll() {
+    let time = std::time::Duration::from_secs(60);
+    let later = || Instant::now() + time;
+    let interrupted = |tag, boundary| {
+        let (root, mut store) = sealed(tag, 1);
+        assert!(store.authenticated.get() > std::time::Duration::ZERO);
+        let tail = request(2, CONFIRMED);
+        append(&store, &tail).unwrap();
+        cut(&mut store, boundary);
+        assert!(store.journal_reserve(Some(&tail), SEGMENT).is_err());
+        (root, store, tail)
+    };
+    let (root, store, tail) = interrupted("history-again-time", "segment:created");
+    let before = files(&root);
+    let again = |until| store.journal_reserve_again(Some(&tail), SEGMENT, until);
+    assert!(again(Instant::now()).is_err());
+    let took = store.authenticated.replace(time * 2);
+    assert!(again(later()).is_err());
+    assert_eq!(store.authenticated.get(), time * 2, "it read the history");
+    store.authenticated.set(took);
+
+    // The roll is another process's as soon as this one did not begin it.
+    store.rolling.set(false);
+    assert!(again(later()).is_err());
+    store.rolling.set(true);
+    assert_eq!(files(&root), before);
+    assert_eq!(again(later()).unwrap(), Some(vec![]));
+    drop(store);
+    assert_eq!(files(&root), rolled("history-again-whole"));
+
+    // Another program wrote the journal between the tries. The leftover holds
+    // no row yet, so only the request's own rows can tell.
+    let (root, store, tail) = interrupted("history-again-rows", "segment:created");
+    let changed = [active(&root), request(3, CONFIRMED)].concat();
+    std::fs::write(root.path(ACTIVE), &changed).unwrap();
+    let before = files(&root);
+    let again = store.journal_reserve_again(Some(&tail), SEGMENT, later());
+    assert!(again.is_err());
+    assert_eq!(files(&root), before);
+
+    // Nor does it take rows that this process did not seal for a new journal.
+    let (root, store, tail) = interrupted("history-again-renamed", "active:renamed");
+    let changed = [active(&root), request(3, CONFIRMED)].concat();
+    std::fs::write(root.path(ACTIVE), &changed).unwrap();
+    let again = store.journal_reserve_again(Some(&tail), SEGMENT, later());
+    assert!(again.is_err());
+    assert_eq!(active(&root), changed);
 }
 
 /// A Stop that cannot finish the roll leaves the run open, names the cause,

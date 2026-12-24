@@ -56,6 +56,8 @@ mod profile_layer_lighting;
 mod read_lane;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "reserve_again.rs"]
+mod reserve_again;
 #[path = "saved_automation.rs"]
 mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -140,6 +142,11 @@ struct MemoryFiles {
     capacity_refuse: Arc<AtomicBool>,
     last_reservation: Arc<AtomicUsize>,
     reserve_uncertain: Arc<AtomicBool>,
+    /// Runs once in the next reservation, which another program's open file
+    /// then refuses.
+    reserve_held: Arc<StdMutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// The second tries of a reservation that the custody admitted.
+    reserved_again: Arc<AtomicUsize>,
     roll_settled: Arc<AtomicBool>,
     fail_quota_read: Arc<AtomicBool>,
     // Fails the next read of the saved preferences once: 1 with an
@@ -272,6 +279,11 @@ impl Files for MemoryFiles {
     }
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         self.last_reservation.store(needed, Ordering::Release);
+        let held = self.reserve_held.lock().unwrap().take();
+        if let Some(then) = held {
+            then();
+            return Err(io::Error::from_raw_os_error(32));
+        }
         if self.reserve_uncertain.load(Ordering::Acquire) {
             return Err(io::Error::other("injected uncertain reservation I/O"));
         }
@@ -564,6 +576,16 @@ impl Files for CustodialMemory {
     }
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+        self.files.reserve(expected, needed)
+    }
+    fn reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        _: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+        self.files.reserved_again.fetch_add(1, Ordering::AcqRel);
         self.files.reserve(expected, needed)
     }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
@@ -1997,33 +2019,7 @@ impl Rig {
         caller: Caller,
         sid: &str,
     ) -> Vec<u8> {
-        let (client, server) = duplex(65536);
-        let source = self.source.clone();
-        let publications = source.lock().await.publications();
-        let server = serve_connection(
-            Box::new(SidStream {
-                inner: test_stream(server, caller, Fault::None),
-                sid: sid.to_owned(),
-            }),
-            source,
-            publications,
-            Rc::new(Subscriptions::new(2)),
-        );
-        let client = async move {
-            let mut client = client;
-            crate::service_frame::write_payload(&mut client, &payload)
-                .await
-                .unwrap();
-            crate::service_frame::read_payload(&mut client).await
-        };
-        // Boxed: the debug build keeps every nested future on the stack, and
-        // the isolated cases run on small thread stacks.
-        let (server, bytes) = self
-            .held(
-                HeldClock::CatchUp,
-                Box::pin(async { tokio::join!(server, client) }),
-            )
-            .await;
+        let (server, bytes) = self.exchange(payload, caller, sid).await;
         // The server's error explains a missing reply.
         assert!(server.is_ok(), "{operation}: {:?}", server.err());
         let bytes = bytes.unwrap();
@@ -2049,6 +2045,41 @@ impl Rig {
             std::str::from_utf8(&bytes).unwrap()
         );
         bytes
+    }
+    /// One request on a connection of its own: how the connection ended, and the
+    /// reply frame.
+    async fn exchange(
+        &self,
+        payload: Vec<u8>,
+        caller: Caller,
+        sid: &str,
+    ) -> (Result<(), ExchangeError>, io::Result<Vec<u8>>) {
+        let (client, server) = duplex(65536);
+        let source = self.source.clone();
+        let publications = source.lock().await.publications();
+        let server = serve_connection(
+            Box::new(SidStream {
+                inner: test_stream(server, caller, Fault::None),
+                sid: sid.to_owned(),
+            }),
+            source,
+            publications,
+            Rc::new(Subscriptions::new(2)),
+        );
+        let client = async move {
+            let mut client = client;
+            crate::service_frame::write_payload(&mut client, &payload)
+                .await
+                .unwrap();
+            crate::service_frame::read_payload(&mut client).await
+        };
+        // Boxed: the debug build keeps every nested future on the stack, and
+        // the isolated cases run on small thread stacks.
+        self.held(
+            HeldClock::CatchUp,
+            Box::pin(async { tokio::join!(server, client) }),
+        )
+        .await
     }
     /// Asks whether the test has made a job thread wait for something other
     /// than the clock: a held transfer it has not released, or a deliberate
@@ -7859,6 +7890,7 @@ async fn a_performance_row_is_refused_while_an_owned_fan_change_is_outstanding()
         1,
         1,
         Progress::Prepared,
+        tokio::time::Instant::now(),
     );
     assert_eq!(
         recorded.unwrap_err().kind(),

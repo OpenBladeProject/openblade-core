@@ -290,6 +290,14 @@ impl crate::installed::readiness::mailbox_read::ReadCustody for NoCustody {
     fn authorize(&self) -> Option<crate::discovery::performance::ReadAdmission> {
         None
     }
+    fn journal_reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        _: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        Ok(expected.map(|rows| rows.repeat(needed)))
+    }
     fn revoke(&self) {}
     fn retire(&self) -> io::Result<()> {
         Ok(())
@@ -297,6 +305,23 @@ impl crate::installed::readiness::mailbox_read::ReadCustody for NoCustody {
     fn confirm_drained(&self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// A second try of a reservation goes to the machine's journal, not to the
+/// user's files.
+#[test]
+fn the_installed_store_passes_a_second_try_to_its_custody() {
+    use crate::installed::readiness::thermal_native::CustodialFiles;
+    let root = Root::new("custody-again");
+    let files = CustodialFiles {
+        user: root.files(),
+        custody: Arc::new(NoCustody),
+    };
+    let until = std::time::Instant::now();
+    assert_eq!(
+        Files::reserve_again(&files, Some(b"rows"), 7, until).unwrap(),
+        Some(b"rows".repeat(7))
+    );
 }
 
 #[test]

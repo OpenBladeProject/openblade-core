@@ -394,6 +394,17 @@ pub(super) trait ReadCustody: Send + Sync {
     fn journal_reserve(&self, _: Option<&[u8]>, _: usize) -> io::Result<Option<Vec<u8>>> {
         Err(deny())
     }
+    /// `journal_reserve` once more after it failed, under a fresh admission
+    /// (`Store::journal_reserve_again`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn journal_reserve_again(
+        &self,
+        _: Option<&[u8]>,
+        _: usize,
+        _: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        Err(deny())
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_replace(&self, _: Option<&[u8]>, _: &[u8]) -> io::Result<()> {
         Err(deny())
@@ -548,6 +559,15 @@ impl ReadCustody for GuardedReadCustody {
     ) -> io::Result<Option<Vec<u8>>> {
         self.verify_integrity()?;
         self.original.journal_reserve(expected, needed)
+    }
+    fn journal_reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.verify_integrity()?;
+        self.original.journal_reserve_again(expected, needed, until)
     }
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.verify_integrity()?;
@@ -892,6 +912,17 @@ fn record(root: &File, name: &str, held: &mut Vec<File>) -> io::Result<Vec<u8>> 
     Ok(bytes)
 }
 impl ReadLease {
+    /// What `run` does to the owner's journal, under a full authorization of
+    /// its own.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn admitted_owner<T>(
+        &self,
+        run: impl FnOnce(&super::ownership::durable::Store) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.authorize().ok_or_else(deny)?;
+        let resources = self.resources.lock().map_err(|_| deny())?;
+        run(&resources.as_ref().ok_or_else(deny)?._owner)
+    }
     fn acquire(origin: Arc<Origin>) -> io::Result<Arc<Self>> {
         origin.verify()?;
         let mapping = origin.mailbox_mapping()?;
@@ -1262,25 +1293,20 @@ impl ReadCustody for ReadLease {
         expected: Option<&[u8]>,
         needed: usize,
     ) -> io::Result<Option<Vec<u8>>> {
-        self.authorize().ok_or_else(deny)?;
-        self.resources
-            .lock()
-            .map_err(|_| deny())?
-            .as_ref()
-            .ok_or_else(deny)?
-            ._owner
-            .journal_reserve(expected, needed)
+        self.admitted_owner(|owner| owner.journal_reserve(expected, needed))
+    }
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn journal_reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.admitted_owner(|owner| owner.journal_reserve_again(expected, needed, until))
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
-        self.authorize().ok_or_else(deny)?;
-        self.resources
-            .lock()
-            .map_err(|_| deny())?
-            .as_ref()
-            .ok_or_else(deny)?
-            ._owner
-            .journal_replace(expected, bytes)
+        self.admitted_owner(|owner| owner.journal_replace(expected, bytes))
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn unclean_end(&self) -> Option<Unclean> {
@@ -4708,6 +4734,56 @@ mod tests {
         assert_eq!(custody.releases.load(Ordering::Acquire), 1);
         source.confirm_drained().unwrap();
         assert!(publisher.borrow().active.metadata_only());
+    }
+
+    /// The second try of a reservation proves the original custody once more:
+    /// one that was lost since the first try refuses it and is retained.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_second_try_of_a_reservation_proves_the_custody_again() {
+        struct Again(AtomicBool);
+        impl ReadCustody for Again {
+            fn unclean_end(&self) -> Option<Unclean> {
+                None
+            }
+            fn verify_integrity(&self) -> io::Result<()> {
+                if self.0.load(Ordering::Acquire) {
+                    return Err(super::super::thermal_mutation::fatal_admission("lost"));
+                }
+                Ok(())
+            }
+            fn journal_reserve_again(
+                &self,
+                expected: Option<&[u8]>,
+                needed: usize,
+                _: std::time::Instant,
+            ) -> io::Result<Option<Vec<u8>>> {
+                Ok(expected.map(|rows| rows.repeat(needed)))
+            }
+            fn authorize(&self) -> Option<ReadAdmission> {
+                None
+            }
+            fn revoke(&self) {}
+            fn retire(&self) -> io::Result<()> {
+                Ok(())
+            }
+            fn confirm_drained(&self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let original = Arc::new(Again(AtomicBool::new(false)));
+        let fatal = Arc::new(Mutex::new(None));
+        let guarded = GuardedReadCustody {
+            original: original.clone(),
+            fatal: fatal.clone(),
+        };
+        let again = || guarded.journal_reserve_again(Some(b"rows"), 2, std::time::Instant::now());
+        assert_eq!(again().unwrap(), Some(b"rowsrows".to_vec()));
+        original.0.store(true, Ordering::Release);
+        assert!(again().is_err());
+        assert!(fatal.lock().unwrap().is_some());
+        original.0.store(false, Ordering::Release);
+        assert!(again().is_err());
     }
 
     /// A stream frame's custody admission runs none of the origin tick's

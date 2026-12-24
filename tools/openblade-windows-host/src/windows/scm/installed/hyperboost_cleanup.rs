@@ -585,6 +585,7 @@ impl Runtime {
             permit.caller_pid,
             permit.session,
             Some(permit.cleanup.scope()),
+            deadline,
         ) {
             Ok(()) => Ok(CleanupExit::Settled),
             Err(error) if is_fatal_admission(&error) => Err(error),

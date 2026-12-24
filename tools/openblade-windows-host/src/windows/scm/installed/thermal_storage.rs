@@ -196,6 +196,16 @@ pub(super) trait Files: Send + Sync {
         }
         Ok(expected.map(<[u8]>::to_vec))
     }
+    /// `reserve` once more after it failed, which ends by `until`. A store
+    /// that cannot read its journal afresh refuses it.
+    fn reserve_again(
+        &self,
+        _expected: Option<&[u8]>,
+        _needed: usize,
+        _until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        Err(denied())
+    }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()>;
     /// A cleanup row under `scope`, which only a custodial store checks.
     fn replace_cleanup(
@@ -717,6 +727,10 @@ impl ProfileLayer {
     }
 }
 use crate::thermal_history::Entry;
+/// The most that the second try of a reservation may take
+/// (`Storage::reserve_rows`), which holds the journal meanwhile: a Stop that
+/// arrives then has 2 s for its whole drain.
+const RESERVE_AGAIN: Duration = Duration::from_millis(500);
 /// What the store's last journaled rows took, of any family, each from its
 /// request to its confirmed publication.
 #[derive(Default)]
@@ -1017,6 +1031,7 @@ impl Storage {
         caller_pid: u32,
         session: u32,
         cleanup: Option<CleanupScope>,
+        until: Instant,
     ) -> io::Result<()> {
         use sha2::{Digest, Sha256};
         let intent = format!(
@@ -1036,6 +1051,7 @@ impl Storage {
                 },
                 progress,
                 cleanup,
+                until,
             )?;
         }
         Ok(())
@@ -1758,10 +1774,49 @@ impl Storage {
         let saved = live(&s.temporary_fan, power).unwrap_or(&s.document["overrides"]["fanControl"]);
         Ok(curve_waits(saved["mode"].as_i64(), power).then(|| saved.clone()))
     }
+    /// Makes room for `needed` bytes of a request's rows before its first
+    /// one, for every family. A known capacity refusal changed nothing.
+    ///
+    /// After any other failure the journal is read once more, by the request's
+    /// deadline `until` (`Store::journal_reserve_again`), so what went wrong
+    /// only for a moment costs neither the request nor the store. Whatever
+    /// that cannot settle quarantines the store for the failure it had first.
+    fn reserve_rows(&self, s: &mut State, needed: usize, until: Instant) -> io::Result<()> {
+        use super::thermal_mutation::is_fatal_admission;
+        use crate::{held_file::is_held, thermal_history::known_capacity_refusal};
+        let journal = s.journal.as_deref();
+        let reserved = self.files.reserve(journal, needed).or_else(|error| {
+            if known_capacity_refusal(&error) || is_fatal_admission(&error) {
+                return Err(error);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let until = std::time::Instant::now() + left.min(RESERVE_AGAIN);
+            if is_held(&error) {
+                std::thread::sleep(crate::sealed_files::HELD_RETRY);
+            }
+            self.files
+                .reserve_again(journal, needed, until)
+                .map_err(|again| {
+                    let known = known_capacity_refusal(&again) || is_fatal_admission(&again);
+                    if known { again } else { error }
+                })
+        });
+        match reserved {
+            Ok(journal) => s.journal = journal,
+            Err(error) if known_capacity_refusal(&error) => return Err(error),
+            Err(error) => {
+                s.quarantined = true;
+                s.preparation_failed = true;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
     pub(super) fn record_fan(
         &self,
         mut entry: Entry,
         cleanup: Option<CleanupScope>,
+        until: Instant,
     ) -> io::Result<()> {
         let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
@@ -1832,20 +1887,10 @@ impl Storage {
             {
                 return Err(crate::thermal_history::capacity_refusal());
             }
-            match self.files.reserve(
-                s.journal.as_deref(),
-                needed
-                    .checked_add(s.temporary_capacity)
-                    .ok_or_else(denied)?,
-            ) {
-                Ok(j) => s.journal = j,
-                Err(e) if crate::thermal_history::known_capacity_refusal(&e) => return Err(e),
-                Err(e) => {
-                    s.quarantined = true;
-                    s.preparation_failed = true;
-                    return Err(e);
-                }
-            }
+            let needed = needed
+                .checked_add(s.temporary_capacity)
+                .ok_or_else(denied)?;
+            self.reserve_rows(&mut s, needed, until)?;
         }
         let mut bytes = s.journal.clone().unwrap_or_default();
         bytes.extend(serde_json::to_vec(&entry)?);
@@ -2067,6 +2112,7 @@ impl Storage {
         caller_pid: u32,
         session: u32,
         progress: Progress,
+        until: Instant,
     ) -> io::Result<()> {
         self.append(
             Row {
@@ -2080,6 +2126,7 @@ impl Storage {
             },
             progress,
             None,
+            until,
         )
     }
     /// `record` for a row of the Service's own cleanup under `scope`
@@ -2104,13 +2151,15 @@ impl Storage {
         row: Row<'_>,
         progress: Progress,
     ) -> io::Result<()> {
-        self.append(row, progress, Some(scope))
+        // A cleanup reserves nothing, so no time bounds that.
+        self.append(row, progress, Some(scope), Instant::now())
     }
     fn append(
         &self,
         row: Row<'_>,
         progress: Progress,
         cleanup: Option<CleanupScope>,
+        until: Instant,
     ) -> io::Result<()> {
         let Row {
             request,
@@ -2223,17 +2272,7 @@ impl Storage {
                     return Err(crate::thermal_history::capacity_refusal());
                 }
             } else {
-                match self.files.reserve(s.journal.as_deref(), needed) {
-                    Ok(journal) => s.journal = journal,
-                    Err(error) if crate::thermal_history::known_capacity_refusal(&error) => {
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        s.quarantined = true;
-                        s.preparation_failed = true;
-                        return Err(error);
-                    }
-                }
+                self.reserve_rows(&mut s, needed, until)?;
             }
         }
         let mut bytes = s.journal.clone().unwrap_or_default();

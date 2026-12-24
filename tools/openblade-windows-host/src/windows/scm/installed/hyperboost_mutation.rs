@@ -743,7 +743,7 @@ impl Runtime {
         // external and is neither exited nor adopted. Only the journal is
         // settled, at this first admitted write since.
         if self.left_hyperboost() {
-            self.settle_ownership(mailbox, caller, sid, &id)?;
+            self.settle_ownership(mailbox, caller, sid, &id, bound)?;
             return Ok(None);
         }
         let (step, exited) = Step::lifecycle(probes);
@@ -796,7 +796,7 @@ impl Runtime {
             // and its own steps name whatever refuses them.
             (1, Some(reading)) => {
                 stepped.unchanged = true;
-                self.settle_exited(mailbox, caller, sid, &id, reading)?;
+                self.settle_exited(mailbox, caller, sid, &id, reading, bound)?;
                 true
             }
             (status, _) => status == 1,
@@ -823,12 +823,13 @@ impl Runtime {
         sid: &str,
         id: &str,
         reading: ObservedPerformance,
+        until: Instant,
     ) -> io::Result<bool> {
         self.drift
             .lock()
             .map_err(|_| io::ErrorKind::Other)?
             .own_reading(reading);
-        self.settle_ownership(mailbox, caller, sid, id)
+        self.settle_ownership(mailbox, caller, sid, id, until)
     }
 
     /// Whether a reading since the last confirmed entry showed firmware out
@@ -862,6 +863,7 @@ impl Runtime {
         caller: Caller,
         sid: &str,
         id: &str,
+        until: Instant,
     ) -> io::Result<bool> {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(false);
@@ -881,7 +883,7 @@ impl Runtime {
             return Ok(false);
         };
         let owner = format!("{:x}", Sha256::digest(proof.generation));
-        match storage.settle_hyperboost(id, &owner, pid, caller.session, None) {
+        match storage.settle_hyperboost(id, &owner, pid, caller.session, None, until) {
             Ok(()) => Ok(true),
             Err(error) if is_fatal_admission(&error) => Err(error),
             Err(_) => Ok(false),
@@ -955,7 +957,7 @@ impl Runtime {
                 .leave_hyperboost();
             let (mailbox, sid, request) = settle;
             let id = triggers::step_id(&request, EXIT_STEP);
-            self.settle_ownership(&mailbox, caller, &sid, &id)?;
+            self.settle_ownership(&mailbox, caller, &sid, &id, deadline)?;
         }
         Ok(stepped.reply())
     }

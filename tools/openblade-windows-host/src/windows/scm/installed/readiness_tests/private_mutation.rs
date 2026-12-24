@@ -155,6 +155,15 @@ impl crate::installed::readiness::mailbox_read::ReadCustody for JournalCustody {
     ) -> io::Result<Option<Vec<u8>>> {
         self.0.lock().unwrap().journal_reserve(expected, needed)
     }
+    fn journal_reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let store = self.0.lock().unwrap();
+        store.journal_reserve_again(expected, needed, until)
+    }
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.0.lock().unwrap().journal_replace(expected, bytes)
     }
@@ -256,6 +265,7 @@ fn private_protected_override_and_submission_journal_survive_restart_and_share_c
                 42,
                 7,
                 progress,
+                tokio::time::Instant::now(),
             )
             .unwrap();
     }
@@ -288,6 +298,7 @@ fn private_protected_override_and_submission_journal_survive_restart_and_share_c
                 42,
                 7,
                 progress,
+                tokio::time::Instant::now(),
             )
             .unwrap();
     }
@@ -430,6 +441,7 @@ fn private_prepared_settlement_authenticates_owner_prefix_and_reopens_terminal_h
             42,
             7,
             Progress::Prepared,
+            tokio::time::Instant::now(),
         )
         .unwrap();
     let prepared = custody
@@ -450,6 +462,7 @@ fn private_prepared_settlement_authenticates_owner_prefix_and_reopens_terminal_h
             42,
             7,
             Progress::KnownNotSubmitted,
+            tokio::time::Instant::now(),
         )
         .unwrap();
     let settled = custody
@@ -557,6 +570,7 @@ fn private_pending_terminal_file_preserves_intact_original_owner_custody() {
             42,
             7,
             Progress::Prepared,
+            tokio::time::Instant::now(),
         )
         .unwrap();
     let prepared = custody
@@ -589,6 +603,7 @@ fn private_pending_terminal_file_preserves_intact_original_owner_custody() {
             42,
             7,
             Progress::KnownNotSubmitted,
+            tokio::time::Instant::now(),
         )
         .unwrap_err();
     assert!(!crate::installed::readiness::thermal_mutation::is_fatal_admission(&error));
@@ -685,6 +700,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
             42,
             7,
             Progress::Prepared,
+            tokio::time::Instant::now(),
         )
         .unwrap();
     assert!(
@@ -716,6 +732,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
                 42,
                 7,
                 p,
+                tokio::time::Instant::now(),
             )
             .unwrap();
     }
@@ -757,6 +774,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
             42,
             7,
             Progress::Prepared,
+            tokio::time::Instant::now(),
         )
         .unwrap();
     storage
@@ -769,6 +787,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
             42,
             7,
             Progress::KnownNotSubmitted,
+            tokio::time::Instant::now(),
         )
         .unwrap();
     let tail = custody

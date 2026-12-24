@@ -103,6 +103,9 @@ pub(in crate::installed) struct Store {
     /// This process created files of a roll and has not finished it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     rolling: std::cell::Cell<bool>,
+    /// How long this process last took to authenticate every sealed segment.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    authenticated: std::cell::Cell<std::time::Duration>,
     root: File,
     _ancestors: Vec<File>,
     lock: File,
@@ -164,6 +167,8 @@ impl Store {
             segments: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             rolling: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            authenticated: Default::default(),
             root,
             _ancestors: ancestors,
             lock,
@@ -214,6 +219,8 @@ impl Store {
             segments: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             rolling: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            authenticated: Default::default(),
             root,
             _ancestors: vec![],
             lock,
