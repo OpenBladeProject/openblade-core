@@ -2276,7 +2276,8 @@ unknown. The Service then holds two views of one publication:
   observation showed, as managed's published status does.
 
 `ClientStatus` can only be built from a status and serialized, so a retained
-value cannot reach a decision. `client_view_guard_tests` keeps it that way.
+value cannot reach a decision. `client_view_guard_tests` keeps it that way: it
+names each function that may add to the view or send a status to a client.
 
 | Member | Shown while a refresh is late |
 |---|---|
