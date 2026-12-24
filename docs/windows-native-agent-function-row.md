@@ -138,15 +138,8 @@ A preference change or stop retires the hook. The admission drops the backend
 first, so no new press is admitted. Then the hook drains held keys for at most
 250 ms, which stays below the 300 ms `LowLevelHooksTimeout`, unhooks, and the
 worker resets. Another hook is installed only after the previous run retired
-cleanly (`HookControl::retired_cleanly`). A run that ends uncleanly or with a
-native failure leaves ownership uncertain, and the role installs no other hook
-while it runs (see [Known limits](#known-limits)). The exceptions are runs
-that retired cleanly because Windows kept removing their hook (`HookLost`), a
-replacement could not be installed (`Replace`), or the first install failed
-(`Install`, `WakeEvent`), which installed nothing and so passed every key
-through. As managed re-creates its failed source, the supervisor starts a
-fresh run after one second. A persistent install failure is retried at most
-three times in ten seconds, the bound a run's reinstalls keep. A stop waits at
+cleanly (`HookControl::retired_cleanly`) or was settled (see
+[After a run that failed](#after-a-run-that-failed)). A stop waits at
 most 8.5 seconds for the threads, and a Service that never answers does not
 lengthen that.
 
@@ -158,6 +151,43 @@ and ends sooner when the worker is ready. The hook reads its startup admission
 after the wait, so nothing is suppressed before the Fn state and the admission
 are known. The supervisor is not blocked by the wait: a stop or a preference
 change during it cancels the install.
+
+### After a run that failed
+
+Managed re-creates its keyboard source one second after any fault, without a
+bound. It keeps the row blocked only when the hook may still be installed or a
+swallowed key was held at the end (`WindowsFunctionRowOwnershipTracker`). A
+failed action never ends managed's hook. Its `FunctionRowHookRecovery` handles
+one other case, an edge the hook missed, which the native hook ports (see
+[Default Fn layer](#default-fn-layer)). The native supervisor follows the same
+rules, with bounded retries:
+
+| The run ended with | What follows |
+| --- | --- |
+| Nothing left, and no fault, a refused start or a lost hook (`HookLost`, `Replace`) | A fresh run after one second. |
+| Nothing left, and a failed install or a failed message loop | A fresh run after one second, at most three in ten seconds. |
+| Its hook gone and no swallowed key held, but output it could not confirm | The row stays off until the backoff ended and Windows reports every key and mouse button up on the user's desktop. Then it is settled and a fresh run starts, at most three in ten seconds. |
+| An unhook Windows did not confirm, a swallowed key still held, a hook thread that panicked, or another hook in the slot | No other hook until the Agent restarts. |
+
+Settling frees the in-process slot and the row's registration
+(`HookControl::settle_released`). It sends nothing, and the fresh run knows
+nothing of the old request, so an uncertain request is never repeated. The
+released inputs show that no injected key was left down. They do not show a
+display brightness usage whose release was lost: the Service may still hold it.
+Its state is absolute, so the next press and release of a brightness key replace
+it, as in managed, whose hook goes on after the same failure.
+
+A run that must retire because of uncertain output, and was not asked to stop,
+waits for every key it swallowed that the user still holds. This covers the Fn
+layer's F-row keys as well. Its action worker ends at once and releases what it
+still holds down. Every new press passes meanwhile, so the Tray's status reads
+`Paused`; managed's hook runs on and stays `Armed`.
+
+The hook sees no release on the secure desktop or in a disconnected session, so
+such a key stays latched. As in managed, whose hook also keeps the latch, it
+ends when the user presses and releases that key once more; that press is
+swallowed. A stop, a lost hook or a lost worker ends the wait within 250 ms, and
+a key still held then keeps the row off until the Agent restarts.
 
 ## Fn
 
@@ -307,8 +337,8 @@ Native differs from managed here:
   reinstalls without a bound. A failed install is retried within the same
   bound; managed retries it every second.
 - **Lost hook with a held row key.** A run that loses its hook (`HookLost`)
-  while it still owes a swallowed row key's release retires uncleanly, so
-  the supervisor installs no other hook until the role restarts rather than
+  while it still owes a swallowed row key's release ends with that key held, so
+  the supervisor installs no other hook until the Agent restarts rather than
   guess what became of the release. The key's own release reaches Windows
   without the hook, so no key stays down. Managed, which reinstalls without
   a bound, has no such boundary.
@@ -463,8 +493,8 @@ first: while its worker holds the row, or its uncertain exit left the row in
 recovery, the hook waits (managed `CanTransferFunctionRowOwnership`); the
 coordinator is built with `agent-snap-tap-driver-v1`. A run that may own
 the row registers in `RowHooks` before it reads those flags, and counts
-until it retired cleanly, so the coordinator never takes a row the hook
-holds; the coordinator's ownership changes end the backoff of an ownership
+until it retired cleanly or was settled, so the coordinator never takes a row
+the hook holds; the coordinator's ownership changes end the backoff of an ownership
 refusal and note the next refusal again
 ([SnapTap](windows-native-agent-snap-tap.md#deviations-from-managed)).
 Then the shared reader reads
@@ -480,7 +510,7 @@ bounded by:
 - the [sign-in lease](windows-native-agent-sign-in-lease.md), which admits one
   Agent per sign-in, managed or native, so no managed hook runs beside this one;
 - the in-process hook slot, which refuses a second hook with `AlreadyOwned`;
-- the clean-retirement proof before any reinstall.
+- the clean retirement or the settlement before any reinstall.
 
 The display brightness keys cannot double-post. Their WMI route exists only while
 the native Display endpoint serves the managed Display pipe
@@ -522,12 +552,13 @@ and encoding, the backend `WindowsHook` and the Agent's process id:
   written beside the target and replaced, so a reader never sees half of it.
 
 The states tell what the native hook does, which differs from managed in
-three places. No hook is installed while the session is not the active console,
-without an admitted status or after an uncertain retirement, so the status is
-`Paused` there. A status without a primary mode reads `Paused` on the row's own
-models, where managed keeps the last mode. And between a layer-only run and the
-run that takes the row over after a driver owner released it, the file may read
-`Paused` for the one-second backoff. Nothing is written before the preference
+four places. No hook is installed while the session is not the active console,
+without an admitted status, or after an unclean retirement that is not settled,
+so the status is `Paused` there. So is a run that waits for a held key after a
+failure ([After a run that failed](#after-a-run-that-failed)). A status without a
+primary mode reads `Paused` on the row's own models, where managed keeps the last
+mode. And between a layer-only run and the run that takes the row over after a
+driver owner released it, the file may read `Paused` for the one-second backoff. Nothing is written before the preference
 was read once; managed starts from its default. An unreadable journal's
 exception text is not in the file, only its reason. When the worker's recovery
 and a journal both hold the row, the failure names the worker's.
@@ -544,8 +575,8 @@ action that did not take effect reports `Unsupported` and records one
 retried or replayed.
 
 Only output this hook run is left owning and cannot resolve retires the run
-uncleanly (`PossiblySubmitted`), so that no hook is installed again in this
-Agent:
+uncleanly (`PossiblySubmitted`). The next run waits until every input is
+released ([After a run that failed](#after-a-run-that-failed)):
 
 - a sequence `SendInput` inserted only in part, which may have left a key down
   with no release;
@@ -840,17 +871,21 @@ data directory and run the managed test.
 
 ## Known limits
 
-- A run that owned the row and retired uncleanly keeps it from the Razer
-  driver until the Agent restarts (`RowHooks`).
-- No permanent retirement latch. A run that retires uncleanly blocks further
-  installs only for that supervisor. A stop withdraws every request not yet
+- A run whose unhook Windows did not confirm, or that ended with a swallowed
+  key held, keeps the row off, and from the Razer driver (`RowHooks`), until the
+  Agent restarts, as in managed. A backend change while a function key is held
+  longer than 250 ms ends a run that way.
+- After uncertain output the row stays off while any key or mouse button reads
+  as down. A key an incomplete `SendInput` left down clears when the user
+  presses and releases it.
+- No permanent retirement latch. A run that blocks further installs does so
+  only for that supervisor. A stop withdraws every request not yet
   written except a release, and waits at most a quarter of a second for the
   reply to a written one: that request ends uncertain and is never sent again,
   and the hook's cleanup and the Up neutralization still run. A preference
   change retires the hook the same way, so a slow reply then also ends
-  uncertain and the supervisor stays blocked until the role restarts. Its
-  bound, 8.5
-  seconds, covers the worst wait: a written press cut short, its neutralizing
+  uncertain, and the row is freed once every input is released. The stop's
+  bound, 8.5 seconds, covers the worst wait: a written press cut short, its neutralizing
   and key releases failing to connect, and the reset's written release cut
   short (three two-second connections and two quarter-second waits), plus two
   seconds for the drain, the unhook and the reset. That is under the ten

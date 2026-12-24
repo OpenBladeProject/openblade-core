@@ -1,0 +1,65 @@
+using OpenBlade.Contracts;
+
+namespace OpenBlade.Tray;
+
+internal static class ControlsOffPresentation
+{
+    // What is off, why, and what the laptop's owner can do. A restart is
+    // suggested only where the next start can find the cause gone.
+    public static string Message(ControlsOffReason reason) => reason switch
+    {
+        ControlsOffReason.None => string.Empty,
+        ControlsOffReason.SessionInterrupted => TrayText.Get(
+            "Laptop controls are off because OpenBlade didn’t shut down properly earlier. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.SessionRecordUnreadable => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t read its record of earlier changes. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.SessionRecordFull => TrayText.Get(
+            "Laptop controls are off because OpenBlade’s record of earlier sessions is full. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.ChangeUnconfirmed => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t confirm an earlier change. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.FansNotReturned => TrayText.Get(
+            "Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.LaptopReadUnavailable => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t read the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.SavedSettingsUnreadable => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t read or save your settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.InstallationUnverified => TrayText.Get(
+            "Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation."),
+        ControlsOffReason.ChangeNotRecorded => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.ChangesNotSupported => TrayText.Get(
+            "Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on."),
+        _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null),
+    };
+}
+
+public sealed partial class MainViewModel
+{
+    public bool HasControlsOffMessage => ControlsOffMessage.Length > 0;
+
+    // Check current state cannot turn the controls back on, so a reason hides it.
+    // A laptop the service only reads is the exception: there the check still reads
+    // the laptop again, and nothing is wrong.
+    private bool ControlsOffHidesStateCheck => HasControlsOffMessage
+        && latestStatus?.ControlsOffReason != ControlsOffReason.ChangesNotSupported;
+
+    // Every page that offers a laptop control shows this text, by itself or through
+    // that page's own unavailable message. It stays while a reading is repeated.
+    public string ControlsOffMessage => IsConnected && latestStatus is { } status
+        ? ControlsOffPresentation.Message(EffectiveControlsOffReason(status))
+        : string.Empty;
+
+    // The typed member alone decides. Message carries the same reasons as English text
+    // for logs and must not be interpreted.
+    private ControlsOffReason EffectiveControlsOffReason(ServiceStatusSnapshot status) =>
+        status is { WritesBlocked: true, ControlAccess: SessionControlAccess.Active }
+            and not { DeviceVerified: false, UnsupportedLaptop: true }
+            ? status.ControlsOffReason
+            : ControlsOffReason.None;
+
+    private void NotifyControlsOffPresentation()
+    {
+        NotifyComputed(nameof(ControlsOffMessage), ControlsOffMessage);
+        NotifyComputed(nameof(HasControlsOffMessage), HasControlsOffMessage);
+    }
+}

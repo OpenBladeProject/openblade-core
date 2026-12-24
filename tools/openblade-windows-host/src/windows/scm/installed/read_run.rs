@@ -430,7 +430,7 @@ mod tests {
         handoff
             .begin(&first, &[], &mut owner.store().unwrap())
             .unwrap();
-        owner.active('2').retire_active().unwrap();
+        owner.active('2').retire_unhurried().unwrap();
         // A launch whose run is Retired left nothing in doubt, drained or not.
         let later = run(18, 200);
         let begun = handoff

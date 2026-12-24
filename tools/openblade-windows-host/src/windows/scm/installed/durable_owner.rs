@@ -8,17 +8,21 @@ use crate::native_owner_record::{
 };
 use crate::{
     loaded_origin::Origin,
+    sealed_files::record_end,
     windows_protected_path::{self as paths, Policy},
 };
+#[cfg(feature = "service-thermal-mutation-v1")]
+use std::io::{Seek, Write};
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, Read, Seek, Write},
+    io::{self, Read},
     path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
 use windows_sys::{
     Wdk::Storage::FileSystem::{
@@ -30,12 +34,17 @@ use windows_sys::{
 #[path = "owner_history.rs"]
 mod history;
 #[cfg(feature = "service-thermal-mutation-v1")]
+#[path = "owner_retirement.rs"]
+mod retirement;
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "owner_seal.rs"]
 mod seal;
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "thermal_history_store.rs"]
 mod thermal_history_store;
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(in crate::installed) use thermal_history_store::SegmentCount;
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "owner_continuity.rs"]
@@ -89,6 +98,11 @@ pub(in crate::installed) struct Store {
     /// another process can take the owner writer and open them.
     #[cfg(feature = "service-thermal-mutation-v1")]
     kept: std::cell::Cell<Option<thermal_history_store::Kept>>,
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    segments: SegmentCount,
+    /// This process created files of a roll and has not finished it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    rolling: std::cell::Cell<bool>,
     root: File,
     _ancestors: Vec<File>,
     lock: File,
@@ -104,6 +118,10 @@ pub(in crate::installed) struct Store {
     pub(in crate::installed) fold_time: std::time::Duration,
     activated_here: bool,
     activation_started: bool,
+    /// The owner record later than a reservation that this process tried to
+    /// publish and that may be in place or not, so that the phase of its run
+    /// on disk is not known.
+    in_doubt: Option<Record>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     battery_producers:
         Mutex<std::collections::BTreeMap<String, crate::native_package::HistoricalBatteryProducer>>,
@@ -142,6 +160,10 @@ impl Store {
         let mut result = Self {
             #[cfg(feature = "service-thermal-mutation-v1")]
             kept: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            segments: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            rolling: Default::default(),
             root,
             _ancestors: ancestors,
             lock,
@@ -155,6 +177,7 @@ impl Store {
             fold_time: crate::sealed_files::FOLD_TIME,
             activated_here: false,
             activation_started: false,
+            in_doubt: None,
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
@@ -187,6 +210,10 @@ impl Store {
         let mut store = Self {
             #[cfg(feature = "service-thermal-mutation-v1")]
             kept: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            segments: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            rolling: Default::default(),
             root,
             _ancestors: vec![],
             lock,
@@ -200,6 +227,7 @@ impl Store {
             fold_time: std::time::Duration::from_secs(60),
             activated_here: false,
             activation_started: false,
+            in_doubt: None,
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
@@ -252,9 +280,6 @@ impl Store {
             return Err(deny());
         }
         if let Some(prior) = &self.last {
-            if prior.phase != Phase::Retired {
-                return Err(deny());
-            }
             reservation.sequence = prior.sequence.checked_add(1).ok_or_else(deny)?;
             reservation.predecessor = digest(&prior.bytes());
             // What `publish` would refuse is refused here, before anything
@@ -266,10 +291,22 @@ impl Store {
         }
         Record::parse(&reservation.bytes())?;
         self.activation_started = true;
-        self.publish(reservation)?;
-        self.advance(Phase::Active)?;
+        self.publish(reservation, record_end())?;
+        self.advance(Phase::Active, record_end())?;
         self.activated_here = true;
         Ok(())
+    }
+    /// Ends the runs of this process at Stop, by `until`: its owner run, then
+    /// its read run, whose record `publish` writes. An owner run left in doubt
+    /// therefore keeps the read run open.
+    pub(in crate::installed) fn retire_runs(
+        &mut self,
+        until: Instant,
+        publish: impl FnOnce(Instant) -> io::Result<()>,
+    ) -> io::Result<()> {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        self.retire_active(until)?;
+        publish(until)
     }
     /// Whether the record files of a whole run still fit in their bound. A
     /// run that did not would leave a history neither reader could load or
@@ -283,14 +320,6 @@ impl Store {
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn reserved_before(&self, reservation: &Record) -> bool {
         self.runs.opened(reservation) || self.runs.owner(&reservation.nonce).is_some()
-    }
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(in crate::installed) fn retire_active(&mut self) -> io::Result<()> {
-        if self.activated_here && self.last.as_ref().is_some_and(|r| r.phase == Phase::Active) {
-            self.advance(Phase::Retiring)?;
-            self.advance(Phase::Retired)?;
-        }
-        Ok(())
     }
     fn reserve(&mut self, origin: &Origin, artifact: String, nonce: String) -> io::Result<()> {
         origin.verify()?;
@@ -315,9 +344,9 @@ impl Store {
             process: format!("{}:{}", origin.pid, origin.created),
             nonce,
         };
-        self.publish(next)
+        self.publish(next, record_end())
     }
-    fn advance(&mut self, phase: Phase) -> io::Result<()> {
+    fn advance(&mut self, phase: Phase, until: Instant) -> io::Result<()> {
         let prior = self.last.as_ref().ok_or_else(deny)?;
         let next = Record {
             phase,
@@ -325,41 +354,64 @@ impl Store {
             predecessor: digest(&prior.bytes()),
             ..prior.clone()
         };
-        self.publish(next)
+        self.publish(next, until)
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn verify_journal_custody(&self) -> io::Result<()> {
-        let check = || -> io::Result<()> {
-            self.check(&self.root, Policy::ROOT)?;
-            paths::check_regular_file(&self.lock)?;
-            self.check(&self.lock, Policy::Record)?;
-            if let Some(last) = &self.last {
-                let mut file = self.open_record(&history::record_name(last.sequence), false)?;
-                if bounded(&mut file)? != last.bytes() {
-                    return Err(deny());
-                }
-            }
-            Ok(())
-        };
-        check().map_err(|_| {
-            crate::installed::readiness::thermal_mutation::fatal_admission(
+        self.owner_custody().map_err(|cause| {
+            crate::installed::readiness::thermal_mutation::fatal_admission_over(
                 "Original protected thermal owner custody changed or cannot be authenticated.",
+                cause,
             )
         })
+    }
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn owner_custody(&self) -> io::Result<()> {
+        self.check(&self.root, Policy::ROOT)?;
+        paths::check_regular_file(&self.lock)?;
+        self.check(&self.lock, Policy::Record)?;
+        if let Some(last) = &self.last {
+            let mut file = self.open_record(&history::record_name(last.sequence))?;
+            if bounded(&mut file)? != last.bytes() {
+                return Err(deny());
+            }
+        }
+        Ok(())
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
         use crate::thermal_history::Backend;
         let files = thermal_history_store::History::new(self);
-        if !pending {
-            let (view, kept) = self.journal_view(&files)?;
-            self.keep(kept, files);
-            return Ok(view.physical.map(|_| view.tail));
+        if pending {
+            return files.read(
+                crate::thermal_history::PENDING,
+                crate::thermal_history::SEGMENT + 2048,
+            );
         }
-        files.read(
-            "thermal-mutation.journal.pending",
-            crate::thermal_history::SEGMENT + 2048,
-        )
+        // Only the process that began a roll finishes it.
+        let (view, kept) = if self.may_finish_roll() {
+            let (view, kept) = self.journal_view(&files)?;
+            (view, Some(kept))
+        } else {
+            self.journal_observed(&files)?
+        };
+        if let Some(kept) = kept {
+            self.keep(kept, files);
+        }
+        Ok(view.physical.map(|_| view.tail))
+    }
+    /// Whether an unfinished roll is this process's own. A run whose
+    /// retirement may have been published writes nothing any more.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn may_finish_roll(&self) -> bool {
+        self.rolling.get() && self.in_doubt.is_none()
+    }
+    #[cfg(all(
+        feature = "service-thermal-mutation-v1",
+        feature = "service-diagnostics-export-v1"
+    ))]
+    pub(in crate::installed) fn segments(&self) -> SegmentCount {
+        self.segments.clone()
     }
     /// Appends rows: `bytes` is the whole new tail, over the `expected` one.
     ///
@@ -375,7 +427,7 @@ impl Store {
         expected: Option<&[u8]>,
         bytes: &[u8],
     ) -> io::Result<()> {
-        use crate::thermal_history::{ACTIVE, Backend, SEGMENT};
+        use crate::thermal_history::{ACTIVE, Backend, PENDING, SEGMENT};
         self.verify_journal_custody()?;
         self.validate_journal_owners(bytes).map_err(|_| {
             crate::installed::readiness::thermal_mutation::fatal_admission(
@@ -398,7 +450,7 @@ impl Store {
         let physical = kept.sealed.active(bytes);
         self.replace_staged(
             Staged {
-                stage: "thermal-mutation.journal.pending",
+                stage: PENDING,
                 target: ACTIVE,
                 boundary: "journal",
                 protection: "Thermal settlement staging protection is invalid.",
@@ -413,10 +465,10 @@ impl Store {
     /// Publishes `physical` as `names.target` through its same-directory
     /// stage: created new (a stage left behind refuses), its identity and
     /// protection checked, written, flushed and read back, then renamed over
-    /// the target only while `unchanged` still holds, and flushed again. It
-    /// succeeds only when `published` then confirms the result. A failure at
-    /// any point leaves the stage, or the renamed target, as evidence:
-    /// nothing is cleaned up.
+    /// the target only while `unchanged` still holds, waiting for a holder no
+    /// longer than `held_file` allows, and flushed again. It succeeds only when
+    /// `published` then confirms the result. A failure at any point leaves the
+    /// stage, or the renamed target, as evidence: nothing is cleaned up.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn replace_staged(
         &self,
@@ -452,7 +504,7 @@ impl Store {
             return Err(deny());
         }
         self.boundary(names.boundary, "readback")?;
-        paths::rename_same_directory(&file, names.target, true)?;
+        crate::held_file::rename_over(&self.root, &file, names.target, record_end())?;
         self.boundary(names.boundary, "renamed")?;
         file.sync_all()?;
         drop(file);
@@ -493,27 +545,35 @@ impl Store {
         }
         paths::verify_security(file, policy)
     }
-    fn open_record(&self, name: &str, create: bool) -> io::Result<File> {
+    fn open_record(&self, name: &str) -> io::Result<File> {
         let file = paths::open_relative(
             &self.root,
             OsStr::new(name),
             FILE_GENERIC_READ | FILE_GENERIC_WRITE,
             0,
-            if create { FILE_CREATE } else { FILE_OPEN },
+            FILE_OPEN,
             FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
         )?;
+        self.check_record(&file)?;
+        Ok(file)
+    }
+    fn check_record(&self, file: &File) -> io::Result<()> {
         let protection =
-            paths::check_regular_file(&file).and_then(|_| self.check(&file, Policy::Record));
+            paths::check_regular_file(file).and_then(|_| self.check(file, Policy::Record));
         #[cfg(feature = "service-thermal-mutation-v1")]
         let protection = protection.map_err(|_| {
             crate::installed::readiness::thermal_mutation::fatal_admission(
                 "Protected owner record identity or protection changed.",
             )
         });
-        protection?;
-        Ok(file)
+        protection
     }
-    fn publish(&mut self, next: Record) -> io::Result<()> {
+    fn publish(&mut self, next: Record, until: Instant) -> io::Result<()> {
+        // Nothing follows a record that may be in place or not: the history
+        // is read again first (`retire_active`).
+        if self.in_doubt.is_some() {
+            return Err(deny());
+        }
         // Nothing is written that the loader would then refuse: a nonce of an
         // earlier owner, or a run an earlier reservation opened.
         // `activate_bound` refuses both first, so no caller reaches this today.
@@ -526,18 +586,29 @@ impl Store {
         if let Some(prior) = &self.last {
             require_transition(prior, &next)?;
         }
-        let mut file = self.open_record(&history::record_name(next.sequence), true)?;
-        self.files.records += 1;
-        let bytes = next.bytes();
-        // A partial record is intentionally retained as an unresolved fence.
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        file.rewind()?;
-        if bounded(&mut file)? != bytes {
-            return Err(deny());
+        let published = crate::sealed_files::Folder {
+            directory: &self.root,
+            check: &|file| self.check_record(file),
+            until,
+            boundary: &|stage| self.boundary("owner", stage),
         }
+        .publish_record(
+            history::RECORD_STAGES,
+            &history::record_name(next.sequence),
+            &next.bytes(),
+        );
+        if published.as_ref().is_err_and(|failure| !failure.in_doubt) {
+            // The history is what it was.
+            return published.map_err(Into::into);
+        }
+        // The record may be in place, so it counts, and its phase with it. A
+        // reservation alone opened nothing.
+        self.files.records += 1;
+        self.in_doubt = (next.phase != Phase::Reserved).then(|| next.clone());
+        published?;
         self.runs.admit(&next)?;
         self.last = Some(next);
+        self.in_doubt = None;
         Ok(())
     }
 }
@@ -685,7 +756,7 @@ impl DurableLease {
         {
             return Err(deny());
         }
-        store.advance(Phase::Active)?; // flush+readback before any worker can be reached
+        store.advance(Phase::Active, record_end())?; // flush+readback before any worker can be reached
         Ok(Arc::new(Self {
             origin,
             epoch,
@@ -716,11 +787,11 @@ impl OwnerLease for DurableLease {
         }
         match prior.phase {
             Phase::Active => {
-                store.advance(Phase::Retiring)?;
-                store.advance(Phase::Retired)?;
+                store.advance(Phase::Retiring, record_end())?;
+                store.advance(Phase::Retired, record_end())?;
             }
             Phase::Retiring => {
-                store.advance(Phase::Retired)?;
+                store.advance(Phase::Retired, record_end())?;
             }
             Phase::Retired => (),
             Phase::Reserved => return Err(deny()), // never-started reservation retirement stays private

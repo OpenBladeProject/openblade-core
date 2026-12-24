@@ -174,8 +174,12 @@ public sealed partial class ManagedMailboxCorrectionTests
         private readonly bool pending;
         private bool disposed;
 
-        internal AttributeOnlyOplock(string path, bool readHandle, bool directory = false)
+        internal AttributeOnlyOplock(string path, bool readHandle, bool directory = false) : this(Open(path, directory), readHandle) { }
+
+        // Takes over a handle that somebody else could open.
+        internal AttributeOnlyOplock(SafeFileHandle opened, bool readHandle)
         {
+            handle = opened;
             Marshal.StructureToPtr(new NativeOverlapped { EventHandle = completed.SafeWaitHandle.DangerousGetHandle() }, overlapped, false);
             Marshal.Copy(new byte[InputSize], 0, input, InputSize);
             Marshal.Copy(new byte[OutputSize], 0, output, OutputSize);
@@ -183,14 +187,19 @@ public sealed partial class ManagedMailboxCorrectionTests
             Marshal.WriteInt16(input, 0, 1); Marshal.WriteInt16(input, 2, InputSize);
             Marshal.WriteInt32(input, 4, readAndHandle); Marshal.WriteInt32(input, 8, request);
             Marshal.WriteInt16(output, 0, 1); Marshal.WriteInt16(output, 2, OutputSize);
-            handle = AttributeHandle(path, ReadAttributes | Synchronize, FileShare.ReadWrite | FileShare.Delete, 0, OpenExisting,
-                Overlapped | (directory ? BackupSemantics : 0), 0);
-            Assert.False(handle.IsInvalid);
             pending = !(readHandle
                 ? DeviceIoControl(handle, RequestOplock, input, InputSize, output, OutputSize, 0, overlapped)
                 : DeviceIoControl(handle, RequestBatchOplock, 0, 0, 0, 0, 0, overlapped)) && Marshal.GetLastPInvokeError() == IoPending;
             if (!pending) { Dispose(); }
             Assert.True(pending, "The oplock was not granted.");
+        }
+
+        private static SafeFileHandle Open(string path, bool directory)
+        {
+            var opened = AttributeHandle(path, ReadAttributes | Synchronize, FileShare.ReadWrite | FileShare.Delete, 0, OpenExisting,
+                Overlapped | (directory ? BackupSemantics : 0), 0);
+            Assert.False(opened.IsInvalid);
+            return opened;
         }
 
         public bool BreakRequested => completed.WaitOne(0);

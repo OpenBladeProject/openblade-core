@@ -135,6 +135,29 @@ fn installation_directory_refuses_mutation_by_ordinary_users() {
     }
 }
 
+/// The folder of a generation's attempts, as Setup makes it (`ROOT`, from
+/// WindowsNativeEpochFiles.PrivateDirectorySecurity) and as earlier builds
+/// made it, and a record that this process or Setup writes in either.
+#[test]
+fn an_attempts_folder_of_either_kind_and_its_records_are_accepted() {
+    for (folder, record) in [
+        (ROOT, "O:SYD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)"),
+        (
+            "O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FRFX;;;BU)",
+            "O:BAD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FRFX;;;BU)",
+        ),
+    ] {
+        assert_eq!(
+            accepts_descriptor(&descriptor(folder), Policy::Directory { extra_rights: 0 }),
+            Some(true)
+        );
+        assert_eq!(
+            accepts_descriptor(&descriptor(record), Policy::Record),
+            Some(true)
+        );
+    }
+}
+
 #[test]
 fn malformed_descriptors_fail_closed() {
     let valid = descriptor(ROOT);

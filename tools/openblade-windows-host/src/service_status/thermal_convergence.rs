@@ -1,4 +1,4 @@
-//! Managed `ThermalConvergenceStatus` (ServiceMessages v94): the status
+//! Managed `ThermalConvergenceStatus` (ServiceMessages v95): the status
 //! member that reports the saved thermal control policy and whether saved
 //! thermal intent is being kept.
 //!

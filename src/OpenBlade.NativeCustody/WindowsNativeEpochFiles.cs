@@ -734,7 +734,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     }
 
     internal DirectoryLease RetainDirectory(string path) => PinDirectory(path);
-    internal void CreateDirectoryOnce(string path)
+    // isPrivate gives the folder the private recipe, which its entries inherit.
+    internal void CreateDirectoryOnce(string path, bool isPrivate = false)
     {
         RequireInRoot(path);
         using var parent = PinDirectory(Path.GetDirectoryName(path)!);
@@ -744,22 +745,31 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string claim = path + ".reserved";
         using (var file = new FileStream(claim, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { file.Flush(true); }
         RequireAbsent(path);
-        Directory.CreateDirectory(path);
+        CreateDirectory(path, isPrivate);
         using var check = PinDirectory(path);
+    }
+
+    // The recipe is part of the creation, so nobody can open the folder or an
+    // entry of it in between.
+    private void CreateDirectory(string path, bool isPrivate)
+    {
+        if (isPrivate) { new DirectoryInfo(path).Create(PrivateDirectorySecurity(owner)); }
+        else { Directory.CreateDirectory(path); }
     }
 
     // Finishes a CreateDirectoryOnce this same Setup run could not complete: a
     // claim left without its folder, or neither. A folder without its claim,
-    // or a claim that is not empty, was not left by it and refuses.
-    internal void CompleteDirectoryOnce(string path)
+    // or a claim that is not empty, was not left by it and refuses. A folder
+    // that is there keeps the access it was made with.
+    internal void CompleteDirectoryOnce(string path, bool isPrivate = false)
     {
         RequireInRoot(path);
         string claim = path + ".reserved";
-        if (!Present(claim)) { CreateDirectoryOnce(path); return; }
+        if (!Present(claim)) { CreateDirectoryOnce(path, isPrivate); return; }
         using var held = OpenFile(claim);
         if (held.Length != 0) { throw new IOException("Native permanent reservation differs."); }
         using var parent = PinDirectory(Path.GetDirectoryName(path)!);
-        if (!IsPresentDirectory(path)) { Directory.CreateDirectory(path); }
+        if (!IsPresentDirectory(path)) { CreateDirectory(path, isPrivate); }
         using var check = PinDirectory(path);
     }
 
@@ -776,15 +786,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
         // Native lifecycle authority is not inferred from this filesystem lock.
         var handle = OpenChecked(path, false, this, exclusive: true);
-        return new FileStream(handle, FileAccess.Read);
+        return new NativeEpochStream(handle);
     }
 
     internal FileStream AcquireServiceCustody(string path, bool authenticatedLegacyCleanup = false) =>
-        new(OpenChecked(path, false, this, exclusive: true, privateCustody: true, legacyCustody: authenticatedLegacyCleanup), FileAccess.Read);
+        new NativeEpochStream(OpenChecked(path, false, this, exclusive: true, privateCustody: true, legacyCustody: authenticatedLegacyCleanup));
 
     // SAME lock as native durable Store::open. Recovery never creates it.
     internal FileStream AcquireOwnerWriter() =>
-        new(OpenChecked(Path.Combine(Root, "owner", "writer.lock"), false, this, exclusive: true), FileAccess.Read);
+        new NativeEpochStream(OpenChecked(Path.Combine(Root, "owner", "writer.lock"), false, this, exclusive: true));
 
     internal byte[]? ReadCurrent()
     {
@@ -792,7 +802,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         try { _ = File.GetAttributes(path); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
-        using var file = new FileStream(OpenChecked(path, false, this, mutable: true), FileAccess.Read);
+        using var file = new NativeEpochStream(OpenChecked(path, false, this, mutable: true));
         return ReadBounded(file, 16384);
     }
 
@@ -830,7 +840,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 destination.Flush(true);
                 alongside = OpenChecked(path, directory: false, this, alongsideWriter: true);
             }
-            return new FileStream(OpenChecked(path, directory: false, this), FileAccess.Read);
+            return new NativeEpochStream(OpenChecked(path, directory: false, this));
         }
         catch (Exception failure) when (created)
         {
@@ -921,7 +931,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     internal FileStream OpenFile(string path)
     {
         RequireInRoot(path);
-        return new FileStream(OpenChecked(path, directory: false, this), FileAccess.Read);
+        return new NativeEpochStream(OpenChecked(path, directory: false, this));
     }
 
     internal FileStream RetainFile(string path)
@@ -969,8 +979,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
             UnpublishedForTests?.Invoke(temporary);
 #endif
-            using var retained = new FileStream(OpenChecked(temporary, directory: false, this, delete: true, privateCustody: privateCustody,
-                writeDac: inheritDestination), FileAccess.Read);
+            using var retained = new NativeEpochStream(OpenChecked(temporary, directory: false, this, delete: true, privateCustody: privateCustody,
+                writeDac: inheritDestination));
             RequireExact(retained, bytes);
             AtBoundary(NativeFileBoundary.Verified);
             // A staged file inherited the staging directory's private DACL.

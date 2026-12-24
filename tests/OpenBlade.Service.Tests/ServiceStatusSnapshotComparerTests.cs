@@ -22,6 +22,14 @@ public sealed class ServiceStatusSnapshotComparerTests
     }
 
     [Fact]
+    public void ControlsOffReasonChangesArePublished()
+    {
+        ServiceStatusSnapshot baseline = CreateStatus();
+        Assert.False(ServiceStatusSnapshotComparer.Equivalent(
+            baseline, baseline with { ControlsOffReason = ControlsOffReason.FansNotReturned }));
+    }
+
+    [Fact]
     public void HyperBoostEntryRestrictionChangesArePublished()
     {
         // A SKU reread that declines entry must reach the tray, which then explains it.

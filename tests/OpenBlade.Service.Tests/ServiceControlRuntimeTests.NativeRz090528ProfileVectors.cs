@@ -19,7 +19,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS set to this directory. record is the record "
         + "WindowsVerifiedBladeDeviceProvider.ReadCapabilitiesAsync returns over ports that carry "
         + "CreateWindowsRz090528ProductionBattery (with a power reading, as the Service composes it) and "
-        + "CreateWindowsRz090528ProductionLighting's capabilities, written by the v94 status codec with each set in numeric order; no driver "
+        + "CreateWindowsRz090528ProductionLighting's capabilities, written by the v95 status codec with each set in numeric order; no driver "
         + "answered about GPU clock offsets, so the model's own policy stands. profile projects the "
         + "members profile validation reads. differences lists the profile-set-vectors-v29.json cases "
         + "this model answers differently from RZ09-0581; every other case there is answered alike. "
