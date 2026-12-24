@@ -238,6 +238,37 @@ async fn saved_automatic_fans_are_confirmed_by_the_exit_itself() {
     rig.stop().await;
 }
 
+/// The saved fans are the ones managed's desired intent names: a fan override
+/// before the application rule, and that before the power profile.
+#[tokio::test]
+async fn an_exit_returns_the_fans_of_the_layer_that_decides() {
+    for (profile, saved, manual) in [(0, FIXED, true), (FIXED, 0, false)] {
+        let files = files_with(1, profile);
+        let mut settings = crate::installed::readiness::thermal_storage::legacy_fan(saved);
+        settings["fixedSpeedRpm"] = json!(3700);
+        files.put("manual-overrides.json", json!({"schemaVersion":8,"overrides":{"performance":null,"fans":saved,"fanControl":settings,"lighting":null,"customPerformance":null,"gpuClockTuning":null}}));
+        let rig = in_hyperboost(files, FULL);
+        let reply = hyperboost(&rig, 1, false).await;
+        assert_eq!(reply["result"], restored("Balanced"), "override {saved}");
+        let fans = [pair(0, 1), targets(3700)].concat();
+        let expected = [pair(0, 0), if manual { fans } else { Vec::new() }].concat();
+        assert_eq!(setters(&rig), expected, "override {saved}");
+        rig.origin.stop();
+        rig.stop().await;
+    }
+
+    let rig = owned_with_game_fans(FIXED).await;
+    let sent = setters(&rig).len();
+    let reply = hyperboost(&rig, 5, false).await;
+    assert_eq!(reply["result"], restored("Performance"));
+    assert_eq!(
+        setters(&rig)[sent..],
+        [pair(2, 0), pair(2, 1), targets(3700)].concat()
+    );
+    rig.origin.stop();
+    rig.stop().await;
+}
+
 /// The fan step is a fan recipe like any other to a Windows notice (see
 /// `thermal_notices`): a power status between its setters changes nothing. A
 /// suspend there, resumed or not, ends it before its next setter. Its row stays
@@ -681,6 +712,58 @@ async fn an_exit_dropped_at_its_bound_starts_no_fan_step() {
     assert!(split(&rig).1.is_empty());
     rig.origin.stop();
     let _ = rig.source.lock().await.drain().await;
+}
+
+/// The fan step submits nothing the request's own deadline does not cover. The
+/// second it may run over is for a step already waiting on a transfer.
+#[tokio::test]
+async fn a_fan_step_that_does_not_fit_the_deadline_sends_nothing() {
+    let rig = in_hyperboost(files_with(1, FIXED), FULL);
+    let gate = rig.runtime.operation_gate_for_tests();
+    let held = gate.lock().await;
+    // The fixture gives a request's first job its whole budget and the second
+    // what the request has left: less than the fan entry's exchanges and
+    // spacing take, and with the extra second enough.
+    let left = Duration::from_millis(450);
+    let release = async {
+        tokio::time::sleep(crate::service_frame::RECONCILE_BUDGET - left).await;
+        drop(held);
+    };
+    let (reply, ()) = tokio::join!(hyperboost(&rig, 1, false), release);
+    assert_eq!(setters(&rig), pair(0, 0), "{reply}");
+    // Its row settles as known not submitted; a host slow enough to spend the
+    // rest before the step's job plans it leaves none.
+    let (exit, fans) = split(&rig);
+    assert_eq!(exit, EXIT);
+    if fans == [0, 6] {
+        assert_eq!(reply["result"], not_restored(FAN_DEADLINE));
+    } else {
+        assert!(fans.is_empty(), "{fans:?}");
+        assert_eq!(reply["result"]["status"], 3, "{reply}");
+    }
+    assert!(!pending(&rig));
+    let status = rig.get().await;
+    assert!(hyperboost_off(&status), "{status}");
+    rig.stop().await;
+}
+
+/// An exit has the reconciliation budget and bounds itself. An entry is one
+/// step: it keeps a recipe's 6 s, which the connection holds it to.
+#[test]
+fn only_the_exit_has_the_reconciliation_budget() {
+    use crate::installed::readiness::{RECIPE_BUDGET, mutation_budget, reconciles};
+    let request = |enabled| crate::service_status::StatusRequest::SetHyperBoost {
+        version: 94,
+        request_id: String::new(),
+        enabled,
+    };
+    assert_eq!(mutation_budget(&request(true)), RECIPE_BUDGET);
+    assert!(!reconciles(&request(true)));
+    assert_eq!(
+        mutation_budget(&request(false)),
+        crate::service_frame::RECONCILE_BUDGET
+    );
+    assert!(reconciles(&request(false)));
 }
 
 /// An exit that waited for the gate past its deadline starts nothing.
