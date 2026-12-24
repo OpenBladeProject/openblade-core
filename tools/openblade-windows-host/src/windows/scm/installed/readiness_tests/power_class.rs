@@ -101,7 +101,7 @@ async fn round(rig: &Rig) {
 /// (every publication projects a retained one, whose writes are blocked).
 async fn replied(rig: &Rig) -> Value {
     refreshed(rig).await;
-    let reply = rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let reply = rig.request(json!({"operation":"observeState","version":95,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(reply["success"], true, "{reply}");
     reply["status"].clone()
 }

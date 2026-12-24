@@ -1961,10 +1961,13 @@
   <data name="Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem." xml:space="preserve">
     <value>由于 OpenBlade 关闭时未将风扇恢复为自动控制，笔记本电脑控制已关闭。重新启动后也不会恢复。请在“关于”中选择“导出诊断信息”，然后选择“报告问题”。</value>
   </data>
-  <data name="Laptop controls are off because OpenBlade couldn’t start reading the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
-    <value>由于 OpenBlade 无法开始读取笔记本电脑的设置，笔记本电脑控制已关闭。请重新启动电脑。如果控制仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”。</value>
+  <data name="Laptop controls are off because OpenBlade couldn’t read the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
+    <value>由于 OpenBlade 无法读取笔记本电脑的设置，笔记本电脑控制已关闭。请重新启动电脑。如果控制仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”。</value>
   </data>
-  <data name="Laptop controls are off because OpenBlade couldn’t read your saved settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
-    <value>由于 OpenBlade 无法读取已保存的设置，笔记本电脑控制已关闭。请重新启动电脑。如果控制仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”。</value>
+  <data name="Laptop controls are off because OpenBlade couldn’t read or save your settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
+    <value>由于 OpenBlade 无法读取或保存您的设置，笔记本电脑控制已关闭。请重新启动电脑。如果控制仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”。</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation." xml:space="preserve">
+    <value>由于 OpenBlade 无法再验证其安装文件，笔记本电脑控制已关闭。请重新启动电脑。如果控制仍未恢复，请修复安装。</value>
   </data>
 </root>

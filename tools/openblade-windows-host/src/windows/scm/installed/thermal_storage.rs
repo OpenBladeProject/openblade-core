@@ -1554,6 +1554,14 @@ impl Storage {
             .quarantined = true;
         Ok(())
     }
+    /// Whether this store failed to replace the saved configuration or saw it
+    /// change. Nothing in this process releases that, and every write waits
+    /// (`pending`); the next start reads the files afresh.
+    pub(super) fn configuration_held(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.configuration_failed || s.configuration_changed)
+    }
     pub(super) fn configuration_failed(&self) -> bool {
         self.state.lock().map_or(true, |s| s.configuration_failed)
     }

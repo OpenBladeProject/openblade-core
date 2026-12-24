@@ -5,7 +5,7 @@
 //! asks for the wrong form refuses here, and in every test of an owned Stop.
 use super::*;
 use crate::installed::readiness::{
-    mailbox_read::owned_stop_admission,
+    mailbox_read::{INSTALLATION_LOST, owned_stop_admission},
     thermal_native::{CleanupGuard, CleanupSuppliers, Denial},
 };
 use crate::loaded_origin::{MUTATION_CAPABILITIES, TrustedOrigin};
@@ -253,7 +253,7 @@ fn the_original_custody_admits_an_owned_stop_on_its_own_trust() {
         }
     });
     assert_eq!(admitted(lost), None);
-    assert_eq!(state.load(Ordering::Acquire), 1);
+    assert_eq!(state.load(Ordering::Acquire), INSTALLATION_LOST);
     assert_eq!(admitted(intact()), None);
 }
 

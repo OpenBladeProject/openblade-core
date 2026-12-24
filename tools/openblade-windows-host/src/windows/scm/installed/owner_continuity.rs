@@ -48,7 +48,7 @@
 //! runs, `CleanEnd` for the others, `fold_earlier`), so nothing in doubt is
 //! ever folded.
 use super::*;
-use crate::native_package::Undrained;
+use crate::{native_package::Undrained, service_status::observation::ControlsOff};
 use openblade_domain::thermal_mutation::settled;
 
 /// Why a process may not open the next owner run.
@@ -135,6 +135,51 @@ impl Unclean {
             Self::FanOwned => {
                 controls_off!(lasting "OpenBlade closed without returning the fans to automatic control.")
             }
+        }
+    }
+}
+
+/// What keeps every control off until this process ends, for the typed
+/// `controlsOffReason` beside the message, which the read source projects.
+/// Each field stays as it is once it is set. A refusal that a later request,
+/// read or wake-up can end is not here: the status names it otherwise
+/// (`unconfirmedWrites`, `observationReason`) or not at all.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::installed) struct Lasting {
+    /// The custody lost the package it was admitted by
+    /// (`ReadCustody::installation_lost`).
+    pub(in crate::installed) installation_lost: bool,
+    /// A read job ended in an error and the reader was given up.
+    pub(in crate::installed) reader_lost: bool,
+    /// The process found an unclean end before it.
+    pub(in crate::installed) unclean: Option<Unclean>,
+    /// The saved settings were not stored, or changed outside this process
+    /// (`Storage::configuration_held`).
+    pub(in crate::installed) settings_held: bool,
+}
+impl Lasting {
+    /// The one mapping to the contract's reasons. What went wrong in this
+    /// process comes first: it says what to do now.
+    pub(in crate::installed) fn reason(self) -> Option<ControlsOff> {
+        if self.installation_lost {
+            return Some(ControlsOff::InstallationUnverified);
+        }
+        if self.reader_lost {
+            return Some(ControlsOff::LaptopReadUnavailable);
+        }
+        match self.unclean {
+            Some(Unclean::UndrainedLaunch | Unclean::UnretiredOwner) => {
+                Some(ControlsOff::SessionInterrupted)
+            }
+            Some(Unclean::OwnerSeal | Unclean::ThermalStage | Unclean::ThermalHistory) => {
+                Some(ControlsOff::SessionRecordUnreadable)
+            }
+            Some(Unclean::OwnerBudget) => Some(ControlsOff::SessionRecordFull),
+            Some(Unclean::ThermalUnsettled) => Some(ControlsOff::ChangeUnconfirmed),
+            Some(Unclean::FanOwned) => Some(ControlsOff::FansNotReturned),
+            None => self
+                .settings_held
+                .then_some(ControlsOff::SavedSettingsUnreadable),
         }
     }
 }

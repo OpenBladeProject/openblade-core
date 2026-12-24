@@ -6163,6 +6163,30 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Assert.False(verified.UnsupportedLaptop);
     }
 
+    // Only the native Service has a cause that lasts until its process ends.
+    [Fact]
+    public async Task ControlsOffReason_StaysNoneWhileManagedBlocksWrites()
+    {
+        TestContext context = CreateContext(providerAvailable: true);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.Equal(ControlsOffReason.None, context.Runtime.GetStatus().ControlsOffReason);
+
+        context.Device.ReadStateFailure = new IOException("temporary read failure");
+        for (int read = 0; read < 3; read++)
+        {
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        ServiceStatusSnapshot unread = context.Runtime.GetStatus();
+        Assert.True(unread.WritesBlocked);
+        Assert.Equal(ControlsOffReason.None, unread.ControlsOffReason);
+
+        TestContext missing = CreateContext(providerAvailable: false);
+        await missing.Runtime.ObserveAsync(CancellationToken.None);
+        ServiceStatusSnapshot unverified = missing.Runtime.GetStatus();
+        Assert.True(unverified.WritesBlocked);
+        Assert.Equal(ControlsOffReason.None, unverified.ControlsOffReason);
+    }
+
     [Theory]
     [InlineData("SystemProductName")]
     [InlineData("SystemManufacturer")]

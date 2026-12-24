@@ -1961,10 +1961,13 @@
   <data name="Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem." xml:space="preserve">
     <value>Управление ноутбуком отключено, поскольку при завершении OpenBlade не вернул вентиляторы в автоматический режим. Перезагрузка не поможет. В разделе «О программе» выберите «Экспорт диагностики», затем «Сообщить о проблеме».</value>
   </data>
-  <data name="Laptop controls are off because OpenBlade couldn’t start reading the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
-    <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось начать чтение настроек ноутбука. Перезагрузите ноутбук. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме».</value>
+  <data name="Laptop controls are off because OpenBlade couldn’t read the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
+    <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось прочитать настройки ноутбука. Перезагрузите ноутбук. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме».</value>
   </data>
-  <data name="Laptop controls are off because OpenBlade couldn’t read your saved settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
-    <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось прочитать сохранённые настройки. Перезагрузите ноутбук. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме».</value>
+  <data name="Laptop controls are off because OpenBlade couldn’t read or save your settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem." xml:space="preserve">
+    <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось прочитать или сохранить ваши настройки. Перезагрузите ноутбук. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме».</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation." xml:space="preserve">
+    <value>Управление ноутбуком отключено, поскольку OpenBlade больше не удаётся проверить свои установленные файлы. Перезагрузите ноутбук. Если управление не восстановится, восстановите установку.</value>
   </data>
 </root>

@@ -1853,21 +1853,6 @@ public partial class App
         bool controllerBlocked = state == "controller-blocked";
         bool controlsOff = state == "controls-off";
         bool blocked = state == "read-failure" || controllerBlocked || unsupported;
-        if (controlsOff)
-        {
-            // No service reports this reason yet, so the snapshot supplies it.
-            System.Reflection.PropertyInfo source = typeof(MainViewModel).GetProperty(
-                "ReadControlsOffReason",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("Controls-off reason hook was not found.");
-            Type reason = source.PropertyType.GetGenericArguments()[1];
-            System.Linq.Expressions.ParameterExpression snapshot =
-                System.Linq.Expressions.Expression.Parameter(typeof(ServiceStatusSnapshot));
-            source.SetValue(window.ViewModel, System.Linq.Expressions.Expression.Lambda(
-                source.PropertyType,
-                System.Linq.Expressions.Expression.Constant(Enum.Parse(reason, "FansNotReturned")),
-                snapshot).Compile());
-        }
         ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
         if (hostFunctionRow)
         {
@@ -1940,6 +1925,7 @@ public partial class App
             ExperimentalSupportSource = hostFunctionRow ? "SynapseSourceBacked" : null,
             ObservationReason = state == "one-shot-checking"
                 ? DeviceObservationReason.RefreshingControls : DeviceObservationReason.None,
+            ControlsOffReason = controlsOff ? ControlsOffReason.FansNotReturned : ControlsOffReason.None,
             StartupAnimationEnabled = oneShotConfirmed ? true : null,
             FunctionKeyPrimary = keyboard && !hostFunctionRow && (!oneShot || oneShotConfirmed)
                 ? FunctionKeyPrimaryMode.FunctionKeys : null,

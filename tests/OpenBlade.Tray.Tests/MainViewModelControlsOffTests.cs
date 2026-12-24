@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Text;
+using System.Text.Json.Nodes;
 using OpenBlade.Contracts;
 using OpenBlade.Tray;
 
@@ -8,7 +11,7 @@ public sealed partial class MainViewModelTests
     private const string FansNotReturnedMessage =
         "Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem.";
 
-    // A restart is offered only where the reason can be a read that failed for a moment.
+    // A restart is offered only where the next start can find the cause gone.
     [Theory]
     [InlineData(1, false)]
     [InlineData(2, true)]
@@ -28,21 +31,35 @@ public sealed partial class MainViewModelTests
         Assert.Equal(!restartCanHelp, message.Contains("Restarting won’t turn them back on.", StringComparison.Ordinal));
     }
 
+    // Only here can the owner fix the cause, so the text asks for no report.
+    [Fact]
+    public void ControlsOffMessage_AsksToRepairAnInstallationThatNoLongerVerifies()
+    {
+        using var culture = new CultureScope("en-US");
+        Assert.Equal(
+            "Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation.",
+            ControlsOffPresentation.Message(ControlsOffReason.InstallationUnverified));
+    }
+
     [Theory]
-    [InlineData("zh-CN", "“导出诊断信息”", "“报告问题”")]
-    [InlineData("ru-RU", "«Экспорт диагностики»", "«Сообщить о проблеме»")]
-    public void ControlsOffMessage_IsTranslatedForEveryReason(string culture, string export, string report)
+    [InlineData("zh-CN", "“导出诊断信息”", "“报告问题”", "修复安装")]
+    [InlineData("ru-RU", "«Экспорт диагностики»", "«Сообщить о проблеме»", "восстановите установку")]
+    public void ControlsOffMessage_IsTranslatedForEveryReason(
+        string culture, string export, string report, string repair)
     {
         using var scope = new CultureScope(culture);
         ControlsOffReason[] reasons = [.. Enum.GetValues<ControlsOffReason>().Skip(1)];
         string[] messages = [.. reasons.Select(ControlsOffPresentation.Message)];
 
         Assert.Equal(reasons.Length, messages.Distinct(StringComparer.Ordinal).Count());
-        Assert.All(messages, message =>
+        Assert.All(reasons, reason =>
         {
+            string message = ControlsOffPresentation.Message(reason);
+            bool repairs = reason == ControlsOffReason.InstallationUnverified;
             Assert.DoesNotContain("Laptop controls", message, StringComparison.Ordinal);
-            Assert.Contains(export, message, StringComparison.Ordinal);
-            Assert.Contains(report, message, StringComparison.Ordinal);
+            Assert.Equal(!repairs, message.Contains(export, StringComparison.Ordinal));
+            Assert.Equal(!repairs, message.Contains(report, StringComparison.Ordinal));
+            Assert.Equal(repairs, message.Contains(repair, StringComparison.Ordinal));
         });
         Assert.Empty(ControlsOffPresentation.Message(ControlsOffReason.None));
     }
@@ -53,9 +70,6 @@ public sealed partial class MainViewModelTests
         var client = new FakeServiceClient();
         var dispatcher = new RecordingDispatcher();
         await using var viewModel = new MainViewModel(client, dispatcher);
-        ControlsOffReason reason = ControlsOffReason.None;
-        viewModel.ReadControlsOffReason = status =>
-            status.Revision >= 2 ? reason : ControlsOffReason.None;
         await viewModel.StartAsync();
         ServiceStatusSnapshot blocked = CreatePadlessHyperBoostStatus(
             CreateStatus(verified: true, blocked: true)) with
@@ -73,7 +87,7 @@ public sealed partial class MainViewModelTests
         Assert.NotEqual(FansNotReturnedMessage, viewModel.LightingControlUnavailableMessage);
 
         // Only the reason changes, so nothing else can trigger the notifications.
-        reason = ControlsOffReason.FansNotReturned;
+        blocked = blocked with { ControlsOffReason = ControlsOffReason.FansNotReturned };
         var changed = new List<string?>();
         viewModel.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
         await PushAsync(client, dispatcher, blocked with { Revision = 2 });
@@ -129,6 +143,48 @@ public sealed partial class MainViewModelTests
         Assert.Contains(nameof(MainViewModel.HasControlsOffMessage), changed);
     }
 
+    // One status event per reason, recorded from the native Service
+    // (`writes_blocked_reasons::recorded`), through the strict codec to the page text.
+    [Fact]
+    public async Task NativeControlsOffFrames_ShowTheirReason()
+    {
+        using var culture = new CultureScope("en-US");
+        string path = Path.Combine(AppContext.BaseDirectory, "controls-off-native-frames.json");
+        JsonArray frames = JsonNode.Parse(await File.ReadAllTextAsync(path))!["frames"]!.AsArray();
+        Assert.Equal(
+            Enum.GetValues<ControlsOffReason>(),
+            frames.Select(frame => (ControlsOffReason)(int)frame!["reason"]!));
+
+        foreach (JsonNode? frame in frames)
+        {
+            string name = (string)frame!["name"]!;
+            var reason = (ControlsOffReason)(int)frame["reason"]!;
+            byte[] json = Encoding.UTF8.GetBytes((string)frame["frame"]!);
+            byte[] framed = new byte[json.Length + sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(framed, json.Length);
+            json.CopyTo(framed, sizeof(int));
+            using var stream = new MemoryStream(framed, writable: false);
+            ServiceStatusSnapshot status = Assert.IsType<ServiceStatusEvent>(
+                await IpcMessageCodec.ReadServerFrameAsync(stream, CancellationToken.None)).Status;
+            Assert.Equal(reason, status.ControlsOffReason);
+            Assert.True(status.WritesBlocked == (reason != ControlsOffReason.None), name);
+
+            var client = new FakeServiceClient();
+            var dispatcher = new RecordingDispatcher();
+            await using var viewModel = new MainViewModel(client, dispatcher);
+            await viewModel.StartAsync();
+            await PushAsync(client, dispatcher, status);
+            Assert.Equal(ControlsOffPresentation.Message(reason), viewModel.ControlsOffMessage);
+            Assert.Equal(reason != ControlsOffReason.None, viewModel.HasControlsOffMessage);
+            if (viewModel.HasControlsOffMessage)
+            {
+                Assert.Equal(viewModel.ControlsOffMessage, viewModel.HardwareControlUnavailableMessage);
+                Assert.False(viewModel.CanControlHardware);
+                Assert.False(viewModel.CanCheckCurrentState);
+            }
+        }
+    }
+
     // A service that could not start reading has not verified the laptop either.
     [Fact]
     public async Task ControlsOffReason_ExplainsAnUnverifiedLaptopAndNotifies()
@@ -136,8 +192,6 @@ public sealed partial class MainViewModelTests
         var client = new FakeServiceClient();
         var dispatcher = new RecordingDispatcher();
         await using var viewModel = new MainViewModel(client, dispatcher);
-        viewModel.ReadControlsOffReason = status =>
-            status.Revision == 2 ? ControlsOffReason.LaptopReadUnavailable : ControlsOffReason.None;
         await viewModel.StartAsync();
         ServiceStatusSnapshot unread = CreateStatus(verified: false, blocked: true);
         await PushAsync(client, dispatcher, unread);
@@ -146,9 +200,13 @@ public sealed partial class MainViewModelTests
 
         var changed = new List<string?>();
         viewModel.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        await PushAsync(client, dispatcher, unread with { Revision = 2 });
+        await PushAsync(client, dispatcher, unread with
+        {
+            Revision = 2,
+            ControlsOffReason = ControlsOffReason.LaptopReadUnavailable,
+        });
 
-        Assert.Contains("couldn’t start reading the laptop’s settings", viewModel.HardwareControlUnavailableMessage);
+        Assert.Contains("couldn’t read the laptop’s settings", viewModel.HardwareControlUnavailableMessage);
         Assert.Equal(viewModel.ControlsOffMessage, viewModel.HardwareControlUnavailableMessage);
         Assert.Equal(viewModel.ControlsOffMessage, viewModel.LightingControlUnavailableMessage);
         Assert.Equal("Controls unavailable", viewModel.ProfileStateLabel);
@@ -186,10 +244,10 @@ public sealed partial class MainViewModelTests
         var client = new FakeServiceClient();
         var dispatcher = new RecordingDispatcher();
         await using var viewModel = new MainViewModel(client, dispatcher);
-        viewModel.ReadControlsOffReason = _ => ControlsOffReason.SessionInterrupted;
         await viewModel.StartAsync();
         await PushAsync(client, dispatcher, CreateStatus(verified, blocked) with
         {
+            ControlsOffReason = ControlsOffReason.SessionInterrupted,
             ControlAccess = access,
             UnsupportedLaptop = unsupported,
         });
@@ -204,8 +262,6 @@ public sealed partial class MainViewModelTests
         var client = new FakeServiceClient();
         var dispatcher = new RecordingDispatcher();
         await using var viewModel = new MainViewModel(client, dispatcher);
-        ControlsOffReason reason = ControlsOffReason.None;
-        viewModel.ReadControlsOffReason = _ => reason;
         await viewModel.StartAsync();
         ServiceStatusSnapshot pending = CreatePadlessHyperBoostStatus(
             CreateStatus(verified: true, blocked: true)) with
@@ -218,8 +274,8 @@ public sealed partial class MainViewModelTests
 
         var changed = new List<string?>();
         viewModel.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        reason = ControlsOffReason.ChangeUnconfirmed;
-        await PushAsync(client, dispatcher, pending with { Revision = 2, Message = "Unclean end" });
+        pending = pending with { ControlsOffReason = ControlsOffReason.ChangeUnconfirmed };
+        await PushAsync(client, dispatcher, pending with { Revision = 2 });
         Assert.False(viewModel.CanRecoverHyperBoostRestore);
         Assert.Contains(nameof(MainViewModel.CanRecoverHyperBoostRestore), changed);
         Assert.Contains("couldn’t confirm an earlier change", viewModel.HardwareControlUnavailableMessage);
@@ -271,9 +327,11 @@ public sealed partial class MainViewModelTests
             };
             var dispatcher = new RecordingDispatcher();
             await using var viewModel = new MainViewModel(client, dispatcher, saver);
-            viewModel.ReadControlsOffReason = _ => ControlsOffReason.SessionInterrupted;
             await viewModel.StartAsync();
-            await PushAsync(client, dispatcher, CreateStatus(verified: true, blocked: true));
+            await PushAsync(client, dispatcher, CreateStatus(verified: true, blocked: true) with
+            {
+                ControlsOffReason = ControlsOffReason.SessionInterrupted,
+            });
             Assert.True(viewModel.HasControlsOffMessage);
 
             await Assert.IsType<AsyncRelayCommand>(viewModel.ExportDiagnosticsCommand).ExecuteAsync(null);

@@ -494,6 +494,17 @@ type enum OpenBlade.Contracts.ControlResultStatus
   field const OpenBlade.Contracts.ControlResultStatus Blocked = 2
   field const OpenBlade.Contracts.ControlResultStatus Failed = 3
   field const OpenBlade.Contracts.ControlResultStatus Unchanged = 1
+type enum OpenBlade.Contracts.ControlsOffReason
+  field System.Int32 value__
+  field const OpenBlade.Contracts.ControlsOffReason ChangeUnconfirmed = 4
+  field const OpenBlade.Contracts.ControlsOffReason FansNotReturned = 5
+  field const OpenBlade.Contracts.ControlsOffReason InstallationUnverified = 8
+  field const OpenBlade.Contracts.ControlsOffReason LaptopReadUnavailable = 6
+  field const OpenBlade.Contracts.ControlsOffReason None = 0
+  field const OpenBlade.Contracts.ControlsOffReason SavedSettingsUnreadable = 7
+  field const OpenBlade.Contracts.ControlsOffReason SessionInterrupted = 1
+  field const OpenBlade.Contracts.ControlsOffReason SessionRecordFull = 3
+  field const OpenBlade.Contracts.ControlsOffReason SessionRecordUnreadable = 2
 type enum OpenBlade.Contracts.CoolingPadAutoProfile
   field System.Int32 value__
   field const OpenBlade.Contracts.CoolingPadAutoProfile Balanced = 1
@@ -2551,7 +2562,7 @@ type static class OpenBlade.Contracts.OpenBladeIpc
   field const System.Int32 MaximumDiagnosticArchiveBytes = 16777216
   field const System.Int32 MaximumDiagnosticResponseBytes = 25165824
   field const System.Int32 MaximumMessageBytes = 65536
-  field const System.Int32 ProtocolVersion = 94
+  field const System.Int32 ProtocolVersion = 95
   field const System.Int32 ReadOnlyCompatibilityProtocolVersion = 51
   field const System.String PipeName = "OpenBlade.Service.v2"
 type static class OpenBlade.Contracts.OpenBladeProductVersion
@@ -3284,6 +3295,7 @@ type sealed class OpenBlade.Contracts.ServiceStatusSnapshot
   method OpenBlade.Contracts.BatteryPolicy get_BatteryPolicyOverride()
   method OpenBlade.Contracts.BatterySaverFanStopStatus get_BatterySaverFanStopStatus()
   method OpenBlade.Contracts.ConfirmedDeviceState get_ConfirmedState()
+  method OpenBlade.Contracts.ControlsOffReason get_ControlsOffReason()
   method OpenBlade.Contracts.CoolingPadStatusSnapshot get_CoolingPad()
   method OpenBlade.Contracts.CpuTuningStatus get_CpuTuning()
   method OpenBlade.Contracts.DesiredDeviceState get_DesiredState()
@@ -3353,6 +3365,7 @@ type sealed class OpenBlade.Contracts.ServiceStatusSnapshot
   method System.Void set_ConfirmedState(OpenBlade.Contracts.ConfirmedDeviceState value)
   method System.Void set_ControlAccess(OpenBlade.Contracts.SessionControlAccess value)
   method System.Void set_ControllerDetectionWarning(System.String value)
+  method System.Void set_ControlsOffReason(OpenBlade.Contracts.ControlsOffReason value)
   method System.Void set_CoolingPad(OpenBlade.Contracts.CoolingPadStatusSnapshot value)
   method System.Void set_CpuTuning(OpenBlade.Contracts.CpuTuningStatus value)
   method System.Void set_DesiredState(OpenBlade.Contracts.DesiredDeviceState value)
@@ -3408,6 +3421,7 @@ type sealed class OpenBlade.Contracts.ServiceStatusSnapshot
   property OpenBlade.Contracts.BatteryPolicy BatteryPolicyOverride { get; init; }
   property OpenBlade.Contracts.BatterySaverFanStopStatus BatterySaverFanStopStatus { get; init; }
   property OpenBlade.Contracts.ConfirmedDeviceState ConfirmedState { get; init; }
+  property OpenBlade.Contracts.ControlsOffReason ControlsOffReason { get; init; }
   property OpenBlade.Contracts.CoolingPadStatusSnapshot CoolingPad { get; init; }
   property OpenBlade.Contracts.CpuTuningStatus CpuTuning { get; init; }
   property OpenBlade.Contracts.DesiredDeviceState DesiredState { get; init; }

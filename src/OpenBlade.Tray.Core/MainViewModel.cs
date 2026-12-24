@@ -5768,7 +5768,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             && !performanceHoldReleased
             && !fanControlHoldReleased
             && !lightingHoldReleased
-            && EffectiveControlsOffReason(previousStatus) == EffectiveControlsOffReason(status)
             && StatusMetadataEqual(previousStatus, status))
         {
             ApplyLiveReadings(status);

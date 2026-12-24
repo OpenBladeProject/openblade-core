@@ -1,4 +1,4 @@
-//! The managed v94 `pulseReactiveKey` request. Members are written in managed
+//! The managed v95 `pulseReactiveKey` request. Members are written in managed
 //! order: the operation, the version and request id every request carries,
 //! then the pulse.
 use std::io;
