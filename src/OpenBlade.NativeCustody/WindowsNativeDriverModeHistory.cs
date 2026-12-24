@@ -73,97 +73,65 @@ internal sealed class NativeDriverModeRecord
 // What owner custody holds under the record's two names.
 internal enum NativeDriverModeFinding { Absent, Clear, Owned, AcquireIntent, ReleaseIntent, Unknown, LeftoverStage }
 
-// Setup's reader of owner\keyboard-driver-mode.bin and its .pending stage.
-// It never repairs, renames or removes either name: any refusal keeps the
-// bytes for the native generation that can resolve them.
+// Setup's reader of owner\keyboard-driver-mode.bin and its stage.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeDriverModeHistory
 {
-    internal const string RecordName = "keyboard-driver-mode.bin";
-    internal const string StageName = RecordName + ".pending";
-    private static readonly WindowsNativeDriverModeHistory Absent = new(NativeDriverModeFinding.Absent);
-    // Only Clear and Owned keep their bytes: no admitted lease holds a doubt.
-    private readonly byte[]? settledBytes;
-    private WindowsNativeDriverModeHistory(NativeDriverModeFinding finding, byte[]? settledBytes = null)
-    { Finding = finding; this.settledBytes = settledBytes; }
+    internal static readonly NativeOwnerStagedRecord Record = new("keyboard-driver-mode.bin", "keyboard Driver-mode", NativeDriverModeRecord.MaxBytes);
+    private readonly byte[]? bytes;
+    private WindowsNativeDriverModeHistory(NativeDriverModeFinding finding, byte[]? bytes = null) { Finding = finding; this.bytes = bytes; }
     internal NativeDriverModeFinding Finding { get; }
-    internal static bool IsNamespace(string name) => name is RecordName or StageName;
 
-    // Caller holds the owner writer, so no native Service is replacing the
-    // record. A record that does not parse, or names an owner this history
-    // never made Active, is Unknown, as the native reader refuses it.
+    // What managed must know of: Driver mode may be on. The outcome of an intent is
+    // unknown and nobody guesses it. Managed reads the keyboard mode before any
+    // Driver-mode write of its own.
+    internal NativeDriverModeState? Standing => Finding switch
+    {
+        NativeDriverModeFinding.Owned => NativeDriverModeState.Owned,
+        NativeDriverModeFinding.AcquireIntent => NativeDriverModeState.AcquireIntent,
+        NativeDriverModeFinding.ReleaseIntent => NativeDriverModeState.ReleaseIntent,
+        _ => null,
+    };
+
+    // A record that does not parse, or names an owner this history never made
+    // Active, is Unknown, as the native reader refuses it.
     internal static WindowsNativeDriverModeHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners)
     {
-        string owner = Path.Combine(files.Root, "owner");
-        // A stage, or a directory of that name, may hold a replace that never
-        // finished. It is evidence of doubt whatever the record holds.
-        if (Attributes(Path.Combine(owner, StageName)) is not null) { return new(NativeDriverModeFinding.LeftoverStage); }
-        string path = Path.Combine(owner, RecordName);
-        if (Attributes(path) is not { } attributes) { return Absent; }
-        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) { return new(NativeDriverModeFinding.Unknown); }
-        byte[] bytes;
-        using (var held = files.OpenFile(path))
+        var (presence, bytes) = Record.Read(files);
+        switch (presence)
         {
-            if (held.Length > NativeDriverModeRecord.MaxBytes) { return new(NativeDriverModeFinding.Unknown); }
-            bytes = new byte[held.Length];
-            held.ReadExactly(bytes);
+            case NativeOwnerRecordPresence.Absent: return new(NativeDriverModeFinding.Absent);
+            case NativeOwnerRecordPresence.LeftoverStage: return new(NativeDriverModeFinding.LeftoverStage);
+            case NativeOwnerRecordPresence.Unreadable: return new(NativeDriverModeFinding.Unknown);
         }
         NativeDriverModeRecord record;
         try { record = NativeDriverModeRecord.Parse(bytes); }
         catch (InvalidDataException) { return new(NativeDriverModeFinding.Unknown); }
         if (!owners.Any(o => o.Nonce == record.Owner)) { return new(NativeDriverModeFinding.Unknown); }
-        return record.State switch
+        return new(record.State switch
         {
-            NativeDriverModeState.AcquireIntent => new(NativeDriverModeFinding.AcquireIntent),
-            NativeDriverModeState.ReleaseIntent => new(NativeDriverModeFinding.ReleaseIntent),
-            NativeDriverModeState.Owned => new(NativeDriverModeFinding.Owned, bytes),
-            _ => new(NativeDriverModeFinding.Clear, bytes),
-        };
+            NativeDriverModeState.AcquireIntent => NativeDriverModeFinding.AcquireIntent,
+            NativeDriverModeState.ReleaseIntent => NativeDriverModeFinding.ReleaseIntent,
+            NativeDriverModeState.Owned => NativeDriverModeFinding.Owned,
+            _ => NativeDriverModeFinding.Clear,
+        }, bytes);
     }
 
-    // Retirement, handback and every other owner admission. An intent may have
-    // reached firmware and has no managed handback item yet, so it refuses, as
-    // a record or stage Setup cannot read does. Owned and Clear pass.
-    internal void RequireSettled()
+    // Retirement, handback and every other owner admission. Each state the record
+    // can name passes: Clear leaves nothing and the others are handed back.
+    internal void RequireReadable()
     {
         string? doubt = Finding switch
         {
-            NativeDriverModeFinding.AcquireIntent => "holds an acquire intent that may have set Driver mode",
-            NativeDriverModeFinding.ReleaseIntent => "holds a release intent that may have set Normal mode",
             NativeDriverModeFinding.Unknown => "is unknown, corrupt or names no Active owner",
             NativeDriverModeFinding.LeftoverStage => "has a stage left by an unfinished replace",
             _ => null,
         };
-        if (doubt is not null)
-        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, $"The native keyboard Driver-mode record {doubt}; retirement and handback were refused and the record was preserved."); }
+        if (doubt is not null) { throw Record.Refused(doubt); }
     }
 
-    // A settled record joins the owner commitment, so a retirement proof
-    // attests it. History without the record keeps its exact commitment.
-    internal string Commit(string ownerCommitment) => settledBytes is null ? ownerCommitment
-        : NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerDriverMode.v1", ownerCommitment, NativeCanonical.Digest(settledBytes)));
-
-    // A native build without keyboard Driver-mode ownership refuses to open
-    // owner custody that holds either name (durable_owner.rs load_history).
-    // WindowsNativePackage refuses that feature for packaging, so no incoming
-    // build can open it: refuse before anything is stopped or installed.
-    // Presence only, so a running native Service's replace is never disturbed.
-    // That is sound only while the packaging refusal stands; a test fails if
-    // packaging admits the feature while this gate is presence-only
-    // (NativeHandbackTests.TheIncomingGateIsPresenceOnlyOnlyWhilePackagingRefusesTheOwner).
-    internal static void RequireAbsentForIncoming(WindowsNativeEpochFiles files)
-    {
-        string owner = Path.Combine(files.Root, "owner");
-        string? found = Attributes(Path.Combine(owner, StageName)) is not null ? "record stage"
-            : Attributes(Path.Combine(owner, RecordName)) is not null ? "record" : null;
-        if (found is not null)
-        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, $"Native owner custody holds a keyboard Driver-mode {found}, which the incoming native build cannot open; it was not installed and the {found} was preserved."); }
-    }
-
-    private static FileAttributes? Attributes(string path)
-    {
-        try { return File.GetAttributes(path); }
-        catch (FileNotFoundException) { return null; }
-        catch (DirectoryNotFoundException) { return null; }
-    }
+    // The record joins the owner commitment, so a retirement proof attests it.
+    // History without the record keeps its exact commitment.
+    internal string Commit(string ownerCommitment) => bytes is null ? ownerCommitment
+        : NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerDriverMode.v1", ownerCommitment, NativeCanonical.Digest(bytes)));
 }

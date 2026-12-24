@@ -1,0 +1,51 @@
+{
+  "description": "Known answers for schema 2 of the native handback record, which only a generation that leaves standing state writes; schema 1 keeps native-handback-record-v1.json. Managed custody derives the history commitment again at every start, so any change here blocks every laptop that was handed back; change it only with a new versioned header. afterCrash classifies the native records it lists, afterCleanStop pins the remaining states.",
+  "afterCrash": {
+    "ownerReference": [
+      "11111111111111111111111111111111",
+      "22222222222222222222222222222222",
+      "3333333333333333333333333333333333333333333333333333333333333333-service",
+      "17:1",
+      "7777777777777777777777777777777777777777777777777777777777777777",
+      "8888888888888888888888888888888888888888888888888888888888888888"
+    ],
+    "journal": [
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":3}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":4}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":5}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+      "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}"
+    ],
+    "driverModeRecord": "OpenBlade.NativeDriverMode.v1\nservice-keyboard-driver-mode-v1/rz09-0581-v1\n2\n7777777777777777777777777777777777777777777777777777777777777777\nOwned\nOwned\n11,12,13,14\n",
+    "oneShotRecord": "{\"Version\":1,\"Machine\":\"HOST\",\"Identity\":\"RZ09-0581|1532:02E0\",\"Entries\":[{\"Requested\":{\"Control\":0,\"Enabled\":false,\"FunctionKeyMode\":null},\"ReconciliationRequired\":true},{\"Requested\":{\"Control\":1,\"Enabled\":null,\"FunctionKeyMode\":1},\"ReconciliationRequired\":true},{\"Requested\":{\"Control\":2,\"Enabled\":true,\"FunctionKeyMode\":null},\"ReconciliationRequired\":false},{\"Requested\":{\"Control\":3,\"Enabled\":true,\"FunctionKeyMode\":null},\"ReconciliationRequired\":false}]}",
+    "runLines": "OpenBlade.NativeHandback.v1\n22222222222222222222222222222222\naaaaaaaa-bbbb-cccc-dddd-000000000002,performance,2,S-1-5-21-111-222-333-1002,Balanced,-,-\nnone\nnone\nnone\nno-staged-journal\n",
+    "run": "fe1edc1a8da17d0e3f9cde527e2e94f2c7f75a073de38f6a61a160b737eb9312",
+    "historyLines": "OpenBlade.NativeHandback.v2\nfe1edc1a8da17d0e3f9cde527e2e94f2c7f75a073de38f6a61a160b737eb9312\nRZ09-0581|1532:02E0,False,1,-\nOwned\naaaaaaaa-bbbb-cccc-dddd-000000000001,hyperBoost,5,S-1-5-21-111-222-333-1002,-,-,-\n",
+    "history": "69bec9cb07eb4728125ad3f8d136483ec5a6306f2ef84190e8c59bbadeb69ef5",
+    "pendingOverrides": [
+      {
+        "userSid": "S-1-5-21-111-222-333-1002",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "recordLines": "OpenBlade.NativeHandbackRecord.v2\n69bec9cb07eb4728125ad3f8d136483ec5a6306f2ef84190e8c59bbadeb69ef5\n1\nS-1-5-21-111-222-333-1002,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+    "commitment": "a1743acbe88e1952b7680824d2c2fba5bc2bdd83332474569d71ab2648723e17",
+    "record": "{\"schema\":2,\"epoch\":\"22222222222222222222222222222222\",\"history\":\"69bec9cb07eb4728125ad3f8d136483ec5a6306f2ef84190e8c59bbadeb69ef5\",\"commitment\":\"a1743acbe88e1952b7680824d2c2fba5bc2bdd83332474569d71ab2648723e17\",\"pending\":{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"family\":\"performance\",\"progress\":2,\"userSid\":\"S-1-5-21-111-222-333-1002\",\"performance\":\"Balanced\",\"fanMode\":null,\"battery\":null},\"ownedFan\":null,\"liveTemporaryCharge\":null,\"abandonedPrepared\":null,\"stagedJournal\":null,\"oneShot\":{\"identity\":\"RZ09-0581|1532:02E0\",\"startupAnimation\":false,\"functionKeyPrimary\":1,\"gamingMode\":null},\"driverMode\":\"Owned\",\"ownedHyperBoost\":{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"family\":\"hyperBoost\",\"progress\":5,\"userSid\":\"S-1-5-21-111-222-333-1002\",\"performance\":null,\"fanMode\":null,\"battery\":null},\"pendingOverrides\":[{\"userSid\":\"S-1-5-21-111-222-333-1002\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}",
+    "recordSha256": "86b672a6f601929c24be860c797c663cf6d825ff2722d8a92725f8c86a43d496"
+  },
+  "afterCleanStop": {
+    "runLines": "OpenBlade.NativeHandback.v1\n44444444444444444444444444444444\nnone\nnone\nnone\nnone\nno-staged-journal\n",
+    "run": "4d13eaaee5bb935d825a2f0533f3b01bd0c0abe6c84d118d05641e95c7a919ad",
+    "historyLines": "OpenBlade.NativeHandback.v2\n4d13eaaee5bb935d825a2f0533f3b01bd0c0abe6c84d118d05641e95c7a919ad\nRZ09-0581|1532:02E0,-,-,True\nReleaseIntent\nnone\n",
+    "history": "367bfc1841487f0f7f380570feff1145c86af71e535ba34f8b845d5477c3da23",
+    "pendingOverrides": [],
+    "recordLines": "OpenBlade.NativeHandbackRecord.v2\n367bfc1841487f0f7f380570feff1145c86af71e535ba34f8b845d5477c3da23\n0\n",
+    "commitment": "3929cb22a9959fe8b1c840baf2eaa22b578f3ea88e798bf4080f83e0405601c5",
+    "record": "{\"schema\":2,\"epoch\":\"44444444444444444444444444444444\",\"history\":\"367bfc1841487f0f7f380570feff1145c86af71e535ba34f8b845d5477c3da23\",\"commitment\":\"3929cb22a9959fe8b1c840baf2eaa22b578f3ea88e798bf4080f83e0405601c5\",\"pending\":null,\"ownedFan\":null,\"liveTemporaryCharge\":null,\"abandonedPrepared\":null,\"stagedJournal\":null,\"oneShot\":{\"identity\":\"RZ09-0581|1532:02E0\",\"startupAnimation\":null,\"functionKeyPrimary\":null,\"gamingMode\":true},\"driverMode\":\"ReleaseIntent\",\"ownedHyperBoost\":null,\"pendingOverrides\":[]}",
+    "recordSha256": "af0ae2fb06a6485b085925929b03ac3c3c8965d4ea48373c67397e119d997b72"
+  }
+}

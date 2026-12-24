@@ -571,6 +571,15 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
 
     internal void Restart() { Stop(); Start(); }
 
+    // The native Service leaves one-shot controls unconfirmed and the keyboard in
+    // Driver mode. It is over after every end but "running".
+    internal NativeHandbackStanding LeaveStanding(string end)
+    {
+        var left = NativeHandbackTests.LeaveStanding(epochs, process!.Id, process.Created, end);
+        if (end != "running") { process = null; }
+        return left;
+    }
+
     // The native Service dies after it sent a performance change and before it
     // recorded the result.
     internal void CrashDuringPerformanceChange()

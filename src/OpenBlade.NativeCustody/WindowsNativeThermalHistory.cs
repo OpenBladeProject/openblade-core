@@ -88,6 +88,7 @@ internal sealed class WindowsNativeThermalHistory
         }
         if (head != previous) { throw Denied(); }
         ulong tailRows = result.Rows(tail, byNonce, requireSettled: exited is null);
+        if (result.hyperBoost is { } entered) { result.OwnedHyperBoost = Item(entered); }
         if (exited is not null) { result.Handback = result.Classify(exited, staged is null ? null : NativeCanonical.Digest(staged)); }
         if (hasDirectory)
         {
@@ -139,6 +140,10 @@ internal sealed class WindowsNativeThermalHistory
     private static readonly string[] RollFiles = ["segment", "checkpoint", "roll"];
     private Row? frontier;
     private Row? ownedFan;
+    private Row? hyperBoost;
+    // The confirmed entry that leaves HyperBoost owned, as thermal_history.rs
+    // hyperboost_owner reads it: from the rows after the last sealed segment only.
+    internal NativeHandbackItem? OwnedHyperBoost { get; private set; }
     private Row? liveTemporary;
     internal WindowsNativeHandback? Handback { get; private set; }
     private WindowsNativeHandback Classify(NativeOwnerCustody.OwnerReference exited, string? staged)
@@ -186,6 +191,7 @@ internal sealed class WindowsNativeThermalHistory
         // The automatic cancel that replaced the live enable's reserved IDs; no other
         // automatic cancel of that enable may follow it (thermal_history.rs replaced_by).
         string? replacedBy = null;
+        hyperBoost = null;
         ulong count = 0;
         int position = 0;
         while (position < bytes.Length)
@@ -254,6 +260,9 @@ internal sealed class WindowsNativeThermalHistory
             if (fan is null && battery is null && temporary is null && row.Progress is >= 80 and <= 83) { hyperBoostExitGenerations.Add(key); }
             // Owned HyperBoost's enable rows (thermal_mutation.rs HYPERBOOST).
             if (fan is null && battery is null && temporary is null && row.Destination == HyperBoost) { hyperBoostGenerations.Add(key); }
+            // A confirmed exit ends it, and so does a HyperBoost row that settled unsent.
+            if (fan is null && battery is null && temporary is null && (row.Progress == 5 || row is { Progress: 6, Destination: HyperBoost }))
+            { hyperBoost = row is { Progress: 5, Destination: HyperBoost } ? row : null; }
             if (battery is not null || fan is not null && WindowsNativeFanHistory.Coexists(f.GetProperty("contract").GetString())) { batteryGenerations.Add(key); }
             string prior = generations.GetValueOrDefault(key) ?? Empty(original.Installation, original.Epoch, original.Service);
             generations[key] = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalGenerationRow.v1", prior, NativeCanonical.Digest(raw), original.Active));

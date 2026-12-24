@@ -186,11 +186,13 @@ internal static class WindowsNativeAttemptHistory
             all.Count == 0 ? "no-admitted-metadata-attempt" : abandoned ? "metadata-attempts-classified" : "all-metadata-attempts-drained",
             NativeCanonical.Digest(System.Text.Encoding.ASCII.GetBytes("OpenBlade.NativeAttemptSet.v2\n" + string.Join('\n', commitments) + "\n")), owner.Commitment];
         // v4 exists only when this generation hands unsettled obligations to
-        // managed. Settled history keeps its exact v3 bytes.
-        if (owner.Thermal.Handback is { IsEmpty: false } handback && handback.Epoch == record.Epoch)
+        // managed. Settled history keeps its exact v3 bytes, whatever stands
+        // beside it: a later owner may clear that, and the proof must hold then.
+        if (owner.Handback is { } handback && handback.Epoch == record.Epoch)
         {
             if (!service.ThermalMutation) { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "Native handback history has no thermal producer."); }
-            return new(NativeCanonical.Lines("OpenBlade.NativeRetirementProof.v4", [.. fields, thermal, handback.Commitment]), ended.ToImmutable());
+            if (handback.HasRunItems)
+            { return new(NativeCanonical.Lines("OpenBlade.NativeRetirementProof.v4", [.. fields, thermal, handback.RunCommitment]), ended.ToImmutable()); }
         }
         return new(NativeCanonical.Lines(service.ThermalMutation ? "OpenBlade.NativeRetirementProof.v3" : "OpenBlade.NativeRetirementProof.v2", service.ThermalMutation ? [.. fields, thermal] : fields), ended.ToImmutable());
     }

@@ -27,23 +27,37 @@ internal static class NativeOwnerCustody
             var references = new List<OwnerReference>();
             var runs = new HashSet<(string Epoch, string Process)>();
             (string ownerCommitment, OwnerReference? exited, NativeProcessExit? pending) = RequireOwnerRetiredCore(files, references, runs, exitedUnderCustody);
-            // Before thermal: a Driver-mode doubt refuses even an exited owner.
+            // Before thermal: a record that cannot be read refuses even an exited owner.
             var driverMode = WindowsNativeDriverModeHistory.Read(files, references);
-            driverMode.RequireSettled();
+            driverMode.RequireReadable();
+            var oneShot = WindowsNativeOneShotHistory.Read(files, hadActiveOwner: references.Count != 0);
+            oneShot.RequireReadable();
             var thermal = WindowsNativeThermalHistory.Read(files, references, exited);
             string commitment = thermal.Present ? NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerHistory.v2", ownerCommitment, thermal.Commitment)) : ownerCommitment;
-            return new OwnerLease(directory, writer, driverMode.Commit(commitment), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, driverMode, pending);
+            // The last owner hands back what stands, whichever run left it standing.
+            var handback = thermal.Handback ?? (references.Count == 0 ? null : new(references[^1].Epoch, null, null, null, null, null));
+            if (handback is not null) { handback = handback with { Standing = new(oneShot.Unconfirmed, driverMode.Standing, thermal.OwnedHyperBoost) }; }
+            return new OwnerLease(directory, writer, oneShot.Commit(driverMode.Commit(commitment)), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, handback, driverMode, pending);
         }
         catch (NativeRecoveryException) { writer?.Dispose(); directory?.Dispose(); throw; }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
         { writer?.Dispose(); directory?.Dispose(); throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native firmware ownership history is active, partial or unknown; no drain was inferred.", error); }
     }
+    // Whether an incoming native build can open the owner directory. It cannot yet
+    // over either record that a feature outside packaging leaves there.
+    internal static void RequireOpenableForIncoming(WindowsNativeEpochFiles files)
+    {
+        WindowsNativeDriverModeHistory.Record.RequireAbsentForIncoming(files);
+        WindowsNativeOneShotHistory.Record.RequireAbsentForIncoming(files);
+    }
     internal sealed record OwnerReference(string Installation, string Epoch, string Service, string Process, string Nonce, string Active);
-    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, ImmutableHashSet<string> epochs, WindowsNativeThermalHistory thermal, WindowsNativeDriverModeHistory driverMode, NativeProcessExit? pendingExit = null) : IDisposable
+    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, ImmutableHashSet<string> epochs, WindowsNativeThermalHistory thermal, WindowsNativeHandback? handback, WindowsNativeDriverModeHistory driverMode, NativeProcessExit? pendingExit = null) : IDisposable
     {
         internal string Commitment { get; } = commitment;
         internal WindowsNativeThermalHistory Thermal { get; } = thermal;
-        // Absent, Clear or Owned: an admitted lease never holds a Driver-mode doubt.
+        // What the last owner leaves for managed, or null when it leaves nothing.
+        internal WindowsNativeHandback? Handback { get; } = handback is { IsEmpty: false } ? handback : null;
+        // An admitted lease never holds a record that could not be read.
         internal WindowsNativeDriverModeHistory DriverMode { get; } = driverMode;
         // The runs that became Active. Epochs also names the runs that never did.
         internal ImmutableArray<OwnerReference> References { get; } = references;
@@ -83,7 +97,7 @@ internal static class NativeOwnerCustody
         foreach (string path in Directory.EnumerateFileSystemEntries(owner))
         {
             string name = Path.GetFileName(path);
-            if (name is "writer.lock" or RecordStageName or NativeSealedOwnerRuns.StageName || WindowsNativeThermalHistory.IsNamespace(name) || WindowsNativeDriverModeHistory.IsNamespace(name)) { continue; }
+            if (name is "writer.lock" or RecordStageName or NativeSealedOwnerRuns.StageName || WindowsNativeThermalHistory.IsNamespace(name) || WindowsNativeDriverModeHistory.Record.Owns(name) || WindowsNativeOneShotHistory.Record.Owns(name)) { continue; }
             if (NativeSealedOwnerRuns.Number(name) is { } number) { sealedFiles.Add(number); } else { records.Add(name); }
             if (records.Count > MaximumRecords || sealedFiles.Count > NativeSealedOwnerRuns.MaximumFiles) { throw new IOException("Native owner history exceeds its bound."); }
         }

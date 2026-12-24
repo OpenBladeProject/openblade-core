@@ -272,7 +272,8 @@ processes of every later native generation stay recovery-only too.
 The Driver-mode record and the one-shot pending record are not part of the
 rule. They name no owner run, each pauses its own writer in every process,
 and the process that owns the writer resolves them with its existing
-read-only step.
+read-only step. Setup hands back what they still hold, after a clean Stop too
+([standing state](windows-rust-thermal-history.md#native-to-managed-handback)).
 
 ### How a process ends
 
@@ -313,6 +314,10 @@ custody refuses such a launch.
 | A run that is Retired over an unsettled row or an owned fan change; a drain beside a run that is Active or Retiring; a record that is torn or missing under its own name. The Service leaves none of these. | Recovery-only, or no start | Refuses and changes nothing. |
 | No drain, a run that is still Active or Retiring, and a roll of the journal that was cut off anywhere | Recovery-only. It reads the old journal and leaves the roll as it is. | Records the exit and retires. The old journal still holds every row, so nothing is handed back for the roll, and its files stay as they are. |
 | Files of a roll that the journal does not explain: out of order, not what follows from the journal, beside a journal stage, over an open row or an owned fan change, or beside a run that is Retired | Recovery-only | Refuses and changes nothing. |
+
+Whatever the row, a one-shot control that was never confirmed, the keyboard's
+Driver mode and a HyperBoost that is still on are handed back with it, and a
+record of the first two that cannot be read refuses.
 
 Each row assumes a settled journal. A journal in doubt keeps every later start
 recovery-only, and it is the reason the status gives, before an open run. Both

@@ -403,7 +403,9 @@ proof snapshot, exit marker, retirement. The native launcher refuses the unknown
 marker name, so the marker is published only directly before retirement. A crash
 anywhere in the sequence reruns from the same evidence. A handback record
 already published is reused when it carries the same epoch and history
-commitment; any other existing record refuses. The proof snapshot and exit
+commitment. One that holds only standing state (below) is written anew, because
+the Service may have run again and settled it since; any other existing record
+refuses. The proof snapshot and exit
 marker already published must be byte-identical and are reused. Other readers
 accept only an existing exact marker. Metadata-only producers never publish one,
 and only the custody holder of that epoch receives the exit.
@@ -427,6 +429,22 @@ owned row must belong to the exited owner:
 - liveTemporaryCharge: a temporary full charge the exited owner itself started
   (rows 72 and 73). One started by an earlier owner is not handed back.
 
+These are the items of a run. The owner directory can also hold standing state,
+which outlasts the run that left it, so it is handed back after a clean Stop
+too, for the last generation in the owner history:
+
+- oneShot: the one-shot laptop controls whose change was never confirmed, from
+  the entries of laptop-control-pending.json that block writes, with their
+  requested values and the laptop they belong to;
+- driverMode: the keyboard Driver-mode record when it says AcquireIntent, Owned
+  or ReleaseIntent;
+- ownedHyperBoost: the HyperBoost entry that is still in effect. A confirmed
+  entry ends with a later confirmed performance change. An entry sealed by a
+  journal roll is no longer in the active journal and is not reported.
+
+[Records beside the journal](#keyboard-driver-mode-record-in-setup) says which
+contents of the two files refuse instead.
+
 A staged thermal-mutation.journal.pending is preserved and its SHA-256 committed,
 whatever it holds and also when it holds no bytes.
 The files of an unfinished roll are read as described
@@ -444,33 +462,49 @@ and Administrators, owned by Administrators, rather than the namespace's
 inherited read access for Users. Ordinary reads accept that descriptor.
 Uninstall and purge removes ProgramData\OpenBlade but not the native namespace,
 so a start after purge still finds the record and its resolution together with
-the history that binds them. The record holds schema 1, the
+the history that binds them. The record holds its schema, the
 history commitment, the record commitment, the items with their original request,
 user SID and target, the staged-journal digest, and the SHA-256 of each user's
 preserved manual-overrides.json.pending. The parser admits only the slot, family
 and progress that classification produces, and refuses a temporary charge with
-protection off. An existing record must carry the same history commitment; a
-resolution without its record, or a record path that cannot be published, refuses
-retirement.
+protection off. A resolution without its record, or a record path that cannot be
+published, refuses retirement.
+
+A record without standing state has schema 1, byte for byte as before. Standing
+state gives it schema 2: the three members oneShot, driverMode and
+ownedHyperBoost at the end, one line for each under the same names in the history
+commitment, and the v2 headers of both commitments. A reader that knows only
+schema 1 refuses the unknown members and keeps performance, fan and battery
+writes paused. This reader names a schema it does not know: "Native handback
+record has schema 3, which this version of OpenBlade cannot read."
 
 The history commitment is the SHA-256 of canonical lines headed
-OpenBlade.NativeHandback.v1. NativeRetirementProof.v4 appends it to the eight v3
-fields, only for the generation whose record is non-empty; other generations keep
-byte-identical v3 proofs. Retained and fresh proofs compare every thermal field
+OpenBlade.NativeHandback.v1, or v2 with standing state. NativeRetirementProof.v4
+appends the v1 commitment of the items of the run to the eight v3
+fields, only for a generation that has any; other generations keep
+byte-identical v3 proofs. Standing state stays out of the proof because a later
+native owner may settle it, while a proof never changes; the owner commitment
+in the proof covers both files as they were. Retained and fresh proofs compare every thermal field
 and must have the same version. The only cross-version match is the existing v2
 to v3 empty-thermal case. The record commitment additionally covers the
-pending-override digests (OpenBlade.NativeHandbackRecord.v1). Custody recomputes
+pending-override digests (OpenBlade.NativeHandbackRecord.v1 or v2). Custody recomputes
 the history commitment at every start, so a change to classification, to these
 lines or to the record encoding would block every handed-back machine. The
 known-answer vector tests/Fixtures/Parity/native-handback-record-v1.json pins,
 for a classified journal and for a record using the other slots and a staged
 journal, both sets of commitment lines, their digests and the exact record
 bytes; change that format only with a new versioned header.
+native-handback-record-v2.json does the same for schema 2, after a crash and
+after a clean Stop, from the journal and both records to the record's bytes.
+Setup's reader and the Service's store both read it. No packaged build could
+leave standing state, so no retired generation gained an item.
 
 At every start, the Service's mandatory native custody gate reacquires the
 retired owner and recomputes the handback from native history. Custody refuses
-a handback record or resolution beside any generation it does not hand back,
-and startup admission carries the generations it does hand back, with their
+a handback record or resolution beside any generation it does not hand back.
+The one exception is a readable record of standing state alone beside a
+generation that had a run: once a later native owner has settled that state, the
+record is history. Startup admission carries the generations it does hand back, with their
 fresh history commitments, to the Service through ServiceMailboxHandoff, which
 the hosted ServiceMailboxCustodyStartup opens before Worker. The store reads that
 binding lazily; its first read is unexpected-exit startup in Worker, after every
@@ -485,7 +519,7 @@ Service does not check the v4 proof itself: the custody gate already recomputes
 the same commitment from the same authenticated history, so the proof adds no
 independent evidence.
 
-Unresolved items start the unexpected-exit recovery path. Pending performance,
+Unresolved items of a run start the unexpected-exit recovery path. Pending performance,
 fan and battery writes, and a live temporary charge, become pending write
 confirmations. They block Reapply and convergence until a fresh read resolves
 them. A target comes from the record, not from user configuration, so these
@@ -542,18 +576,26 @@ admission applies the same rule: retirement, a crashed generation's handback,
 managed mailbox custody and Begin.
 
 - Absent: unchanged. Commitments, proofs and handback records keep their bytes.
-- Clear or Owned: admitted. The record's SHA-256 joins the owner commitment
+- Clear: admitted. The record's SHA-256 joins the owner commitment
   under OpenBlade.NativeOwnerDriverMode.v1, so the retirement proof attests it.
-  The handback record is the one the thermal history alone gives. Owned is
-  reported only, as a setup-log warning at retirement: managed reads the
-  keyboard mode before any Driver-mode write of its own.
-- AcquireIntent or ReleaseIntent: refused. The setter may have reached firmware,
-  and the handback has no item for it, so even a proven exit does not retire the
-  generation. The refusal names the intent.
+  The handback record is the one the thermal history alone gives.
+- AcquireIntent, Owned or ReleaseIntent: admitted the same way, and handed back as
+  the driverMode item. Managed reads the keyboard mode before any Driver-mode
+  write of its own, so an intent whose setter may have reached firmware needs no
+  answer from Setup.
 - Unknown: a record that does not parse, is a directory or reparse point,
   exceeds 2048 bytes, or names an owner the chain never made Active. Refused.
 - A leftover stage, file or directory: refused, whatever the record holds. It
   may belong to a replace that never finished.
+
+The one-shot record, owner\laptop-control-pending.json with its .pending stage,
+follows the same rules (WindowsNativeOneShotHistory). Its SHA-256 joins the
+commitment after the Driver-mode record's, under
+OpenBlade.NativeOwnerOneShot.v1. Entries that block writes are handed back; the
+microphone light, which has no reading, and answered requests are not. Unknown is
+anything the Service's own reader (one_shot_mutation.rs) refuses, and anything it
+would not have written itself: an unknown, missing or repeated member, another version, a control that is named twice or has no valid
+value, more than 8192 bytes, or a record without an Active owner.
 
 Each refusal is FirmwareOwnerUnresolved, names the case and leaves every owner,
 attempt and generation byte as it was.
@@ -563,7 +605,11 @@ without service-keyboard-driver-mode-v1 refuses the record names in its owner
 history, and WindowsNativePackage refuses that feature for packaging. An install
 is therefore refused before anything is stopped (OpenForSetupAsync with an
 incoming package), and again under the epoch writer in Begin, after owner
-admission has named any intent or unknown record. The install gate checks
+admission has named any unknown record. The one-shot record has the same gate
+(NativeOwnerCustody.RequireOpenableForIncoming), so a repair or upgrade of the
+native version over either record is refused until a native build can read what
+an earlier one left. Uninstalling or going back to the managed version works.
+The install gate checks
 presence only, so it never holds the record open while a native Service may be
 replacing it. Any record or stage blocks every later native install, a settled
 Clear record included, and nothing in the product removes it. Only uninstall
@@ -572,15 +618,8 @@ incoming package, and the product registers no Repair. On a development
 machine the remedy is by hand: uninstall, confirm that the keyboard reads
 Normal, and, with no native Service running, move owner\keyboard-driver-mode.bin
 and any .pending stage out of %ProgramData%\OpenBlade.NativeEpochs as an
-administrator before the next native install. This applies to a settled
-record only: an intent, an unknown record or a stage also refuses the
-uninstall's retirement and stays until it is resolved, as below.
-
-Still deferred (stage 6a-5 D2 option a): a versioned handback item for the
-record, pending for an intent and reported for Owned, with a managed 00/84 read
-before its first Driver-mode write. Until then an intent fences retirement,
-handback and managed mailbox custody until a native generation with keyboard
-Driver-mode ownership resolves it read-only, and that build cannot be packaged.
+administrator before the next native install. An unknown record or a stage also
+refuses the uninstall's retirement and stays until it is resolved.
 
 ## Verification limits
 

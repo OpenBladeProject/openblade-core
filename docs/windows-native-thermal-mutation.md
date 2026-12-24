@@ -1093,8 +1093,9 @@ Native differs from managed here in these ways:
   - Low power starts no such exit. The suspend's own preparation makes it.
   - An unplug that reaches the laptop and the pad together exits once: the
     exit that runs second finds nothing owned.
-- After a native Stop, managed adopts no native ownership, and the handback
-  record carries no ownership item (option b). Managed's own shutdown exits
+- After a native Stop, managed adopts no native ownership. The handback record
+  names a HyperBoost that is still on (`ownedHyperBoost`), which managed only
+  reports. Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next
   start rather than adopting a session, and the handback already declines
   inherited fan ownership. A native session left active, by a refused Stop

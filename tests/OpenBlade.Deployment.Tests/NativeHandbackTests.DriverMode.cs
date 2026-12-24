@@ -5,9 +5,10 @@ using OpenBlade.NativeCustody;
 namespace OpenBlade.Deployment.Tests;
 
 // The keyboard Driver-mode record beside a crashed generation's history
-// (stage 6a-5 D2 option b). An intent, an unknown record or a leftover stage
-// refuses retirement and handback and keeps every byte. Owned and Clear retire
-// with the exact handback the history alone gives, and are reported only.
+// (stage 6a-5 D2 option b). An unknown record or a leftover stage refuses
+// retirement and handback and keeps every byte. Clear retires with the exact
+// handback the history alone gives; NativeHandbackTests.Standing.cs covers Owned
+// and the intents, which are handed back.
 public sealed partial class NativeHandbackTests
 {
     private const string CrashedOwner = "4444444444444444444444444444444444444444444444444444444444444444";
@@ -22,8 +23,8 @@ public sealed partial class NativeHandbackTests
 
     private static void PlaceDriverMode(Crash crash, string kind)
     {
-        string record = OwnerPath(crash, WindowsNativeDriverModeHistory.RecordName);
-        string stage = OwnerPath(crash, WindowsNativeDriverModeHistory.StageName);
+        string record = OwnerPath(crash, WindowsNativeDriverModeHistory.Record.Name);
+        string stage = OwnerPath(crash, WindowsNativeDriverModeHistory.Record.StageName);
         switch (kind)
         {
             case "acquire-intent": crash.Epochs.Publish(record, DriverMode("AcquireIntent", "Clear", sequence: 1)); break;
@@ -44,10 +45,6 @@ public sealed partial class NativeHandbackTests
     }
 
     [Theory]
-    [InlineData("acquire-intent", 2, "acquire intent")]
-    [InlineData("acquire-intent", 5, "acquire intent")]
-    [InlineData("release-intent", 2, "release intent")]
-    [InlineData("release-intent", 5, "release intent")]
     [InlineData("corrupt", 2, "unknown")]
     [InlineData("next-version", 5, "unknown")]
     [InlineData("oversize", 5, "unknown")]
@@ -81,18 +78,16 @@ public sealed partial class NativeHandbackTests
 
     // The handback is the history's own: the record changes no handback byte.
     // The settled record joins the owner commitment the proof attests.
-    [Theory]
-    [InlineData("owned", "Owned")]
-    [InlineData("clear", "Clear")]
-    public async Task SettledDriverModeRetiresWithTheHistorysExactHandback(string kind, string finding)
+    [Fact]
+    public async Task ClearedDriverModeRetiresWithTheHistorysExactHandback()
     {
         using var plain = await Crashed(2);
         using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, plain.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1, plain.Writer); }
         var expected = WindowsNativeHandback.Parse(File.ReadAllBytes(plain.RecordPath)).Handback;
 
         using var crash = await Crashed(2);
-        PlaceDriverMode(crash, kind);
-        string record = OwnerPath(crash, WindowsNativeDriverModeHistory.RecordName);
+        PlaceDriverMode(crash, "clear");
+        string record = OwnerPath(crash, WindowsNativeDriverModeHistory.Record.Name);
         byte[] bytes = File.ReadAllBytes(record);
         using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default))
         {
@@ -108,7 +103,7 @@ public sealed partial class NativeHandbackTests
         string withRecord;
         using (var owner = NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs))
         {
-            Assert.Equal(Enum.Parse<NativeDriverModeFinding>(finding), owner.DriverMode.Finding);
+            Assert.Equal(NativeDriverModeFinding.Clear, owner.DriverMode.Finding);
             withRecord = owner.Commitment;
         }
         Assert.Equal(withRecord, fields[6]);
@@ -150,18 +145,18 @@ public sealed partial class NativeHandbackTests
     }
 
     // Begin is the authoritative gate under the epoch writer. Owner admission
-    // names a doubt first; a settled record is refused by the build gate.
+    // names a doubt first; a record it can read is refused by the build gate.
     [Theory]
     [InlineData("owned", "keyboard Driver-mode record, which the incoming native build cannot open")]
-    [InlineData("acquire-intent", "acquire intent")]
-    [InlineData("release-intent", "release intent")]
+    [InlineData("acquire-intent", "keyboard Driver-mode record, which the incoming native build cannot open")]
+    [InlineData("release-intent", "keyboard Driver-mode record, which the incoming native build cannot open")]
     [InlineData("corrupt", "unknown")]
     [InlineData("stage", "stage")]
     public async Task BeginRefusesANewGenerationOverTheRecord(string kind, string named)
     {
         using var crash = await Crashed(5);
         if (kind == "owned") { PlaceDriverMode(crash, kind); }
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1, crash.Writer); }
         using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(crash.Managed, native, _ => { }); }
         if (kind != "owned") { PlaceDriverMode(crash, kind); }
         var run = new ManagedMailboxRun(new string('9', 32), "18:101", new string('2', 64), new string('3', 64), new string('4', 32));
@@ -177,33 +172,36 @@ public sealed partial class NativeHandbackTests
         Assert.Equal(entries, RootEntries(crash));
     }
 
-    // The install gate refuses a settled Clear record by its presence alone.
-    // That is sound only while packaging refuses keyboard Driver-mode
-    // ownership, so no incoming build can open owner custody over the record.
-    // A packaging stage that admits the feature fails here until the gate reads
-    // the record instead (WindowsNativeDriverModeHistory.RequireAbsentForIncoming).
-    [Fact]
-    public async Task TheIncomingGateIsPresenceOnlyOnlyWhilePackagingRefusesTheOwner()
+    // The install gate refuses a record that leaves nothing by its presence alone.
+    // That is sound only while packaging refuses the feature that writes it, so no
+    // incoming build can open owner custody over the record. A packaging stage that
+    // admits the feature fails here until the gate reads the record instead
+    // (NativeOwnerCustody.RequireOpenableForIncoming).
+    [Theory]
+    [InlineData("service-keyboard-driver-mode-read-v1,service-keyboard-driver-mode-v1,service-mailbox-observation-v1,", "service-keyboard-driver-mode-read-v1,service-keyboard-driver-mode-v1",
+        "Keyboard Driver-mode ownership is not admitted for packaging.")]
+    [InlineData("service-mailbox-observation-v1,service-one-shot-laptop-controls-v1,", "service-one-shot-laptop-controls-v1", "One-shot laptop controls are not admitted for packaging.")]
+    public async Task TheIncomingGateIsPresenceOnlyOnlyWhilePackagingRefusesTheOwner(string added, string markers, string refusal)
     {
-        // The features and capabilities build.rs gives a Service with keyboard
-        // Driver-mode ownership beside the admitted composition.
+        // The features and capabilities build.rs gives a Service with the feature
+        // beside the admitted composition.
         const string admittedFeatures = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
         const string admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
-        string features = admittedFeatures.Replace("service-mailbox-observation-v1,", "service-keyboard-driver-mode-read-v1,service-keyboard-driver-mode-v1,service-mailbox-observation-v1,", StringComparison.Ordinal);
-        string capabilities = admitted + ",service-keyboard-driver-mode-read-v1,service-keyboard-driver-mode-v1";
+        string features = admittedFeatures.Replace("service-mailbox-observation-v1,", added, StringComparison.Ordinal);
+        string capabilities = admitted + "," + markers;
         string source = new('a', 40);
         // Without the owner the same image is admitted, so a refusal below is the owner's.
         Assert.Equal("service-temporary-charge-v1", NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", schema: 2, features: admittedFeatures, capabilities: admitted)], "service", source).StartupPolicy);
         var packaging = Record.Exception(() => NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", schema: 2, features: features, capabilities: capabilities)], "service", source));
-        if (packaging is not null) { Assert.Equal("Keyboard Driver-mode ownership is not admitted for packaging.", Assert.IsType<InvalidDataException>(packaging).Message); }
+        if (packaging is not null) { Assert.Equal(refusal, Assert.IsType<InvalidDataException>(packaging).Message); }
 
         using var crash = await Crashed(5);
-        PlaceDriverMode(crash, "clear");
+        if (markers.Contains("driver-mode", StringComparison.Ordinal)) { PlaceDriverMode(crash, "clear"); } else { PlaceOneShot(crash.Epochs, "no entries"); }
         var gate = await Record.ExceptionAsync(async () =>
         {
             using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default, incoming: crash.Packages.Native);
         });
         bool presenceOnly = gate is NativeRecoveryException { Reason: NativeRecoveryReason.FirmwareOwnerUnresolved };
-        Assert.False(packaging is null && presenceOnly, "Packaging admits keyboard Driver-mode ownership while the install gate still refuses a settled record by its presence.");
+        Assert.False(packaging is null && presenceOnly, "Packaging admits " + markers + " while the install gate still refuses a settled record by its presence.");
     }
 }
