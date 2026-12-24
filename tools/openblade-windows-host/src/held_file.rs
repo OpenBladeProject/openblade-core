@@ -1,7 +1,7 @@
 //! Renaming and deleting a protected record that someone else may hold, with
 //! a bound on the wait for that holder.
 //!
-//! Both calls break another handle's oplock and wait until its holder
+//! Each call breaks another handle's oplock and waits until its holder
 //! acknowledges. Every user may list some of the folders records live in, and
 //! a handle that asks for attributes alone can take such an oplock past any
 //! share mode, so a holder that never answers would keep the caller waiting
@@ -22,6 +22,9 @@
 //! - A late rename gives a complete, flushed file the name it was meant for,
 //!   and only while that name is free. Whatever the file stands for is still
 //!   there too, since nothing was deleted, and a reader accepts both.
+//! - A late [`rename_over`] replaces what has the name then. The caller opened
+//!   its file sharing nothing, so until that happens the file keeps its old
+//!   name, and nobody can publish through the same stage in between.
 //! - A late delete removes the file that was compared before it, not a later
 //!   file of that name.
 use crate::windows_protected_path::{self as paths, denied, final_path};
@@ -76,6 +79,27 @@ pub(crate) fn rename_new(
     target: &str,
     until: Instant,
 ) -> io::Result<()> {
+    rename(directory, file, target, false, until)
+}
+
+/// [`rename_new`] for a name that may be taken: the file that has it is
+/// replaced, and is untouched by an error that `changed_nothing` names.
+pub(crate) fn rename_over(
+    directory: &File,
+    file: &File,
+    target: &str,
+    until: Instant,
+) -> io::Result<()> {
+    rename(directory, file, target, true, until)
+}
+
+fn rename(
+    directory: &File,
+    file: &File,
+    target: &str,
+    replace: bool,
+    until: Instant,
+) -> io::Result<()> {
     let bounds = Bounds::until(until)?;
     let before = final_path(file)?;
     let mut published = final_path(directory)?;
@@ -83,7 +107,7 @@ pub(crate) fn rename_new(
     published.extend(target.encode_utf16());
     let name = target.to_owned();
     let ended = within(&bounds, file, move |file| {
-        paths::rename_same_directory(file, &name, false)
+        paths::rename_same_directory(file, &name, replace)
     })?;
     let cancelled = match ended {
         Ended::Returned(result) => {

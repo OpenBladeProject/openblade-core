@@ -3042,6 +3042,36 @@ mod guardian_identity {
     }
 }
 
+/// A user's lock on the installer hides no difference from its release.
+#[test]
+fn the_installer_is_checked_past_a_reader_s_lock() {
+    let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let files = crate::windows_protected_path::oplock_tests::Fixture::new();
+    let path = files.0.join("package.exe");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = File::open(&path).unwrap();
+    let mut release = vector_release();
+    for lock in [false, true] {
+        let reader = File::open(&path).unwrap();
+        if lock {
+            reader.try_lock().unwrap();
+        }
+        release.installer_size = 200_000;
+        release.installer_sha256 = digest(&bytes);
+        require_installer(&file, &release).unwrap();
+        release.installer_sha256 = digest(&bytes[1..]);
+        assert!(require_installer(&file, &release).is_err(), "{lock}");
+        for size in [199_999, 200_001] {
+            release.installer_size = size;
+            release.installer_sha256 = digest(&bytes[..bytes.len().min(size as usize)]);
+            assert!(
+                require_installer(&file, &release).is_err(),
+                "{lock}: {size}"
+            );
+        }
+    }
+}
+
 /// Packages that carry the Fan Stop guardian: the readers with the guardian
 /// admitted, and production, which refuses every one of them.
 #[path = "guardian_role_tests.rs"]

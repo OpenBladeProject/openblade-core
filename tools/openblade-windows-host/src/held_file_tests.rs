@@ -47,6 +47,47 @@ fn a_rename_ends_at_its_bound_and_leaves_the_file_where_it_was() {
     assert!(!stage.exists() && fixture.0.join("sealed.bin").exists());
 }
 
+/// The holder may have the file itself or the one it replaces.
+#[test]
+fn a_replacing_rename_ends_at_its_bound_and_replaces_nothing_by_then() {
+    for held in ["stage.pending", "record.bin"] {
+        let fixture = Fixture::new();
+        let stage = fixture.0.join("stage.pending");
+        let record = fixture.0.join("record.bin");
+        std::fs::write(&stage, b"next").unwrap();
+        std::fs::write(&record, b"earlier").unwrap();
+        let file = held_open(&fixture, "stage.pending");
+        let directory = fixture.parent();
+        let holder = Oplock::attributes(&fixture.0.join(held));
+        let started = Instant::now();
+        let error = rename_over(&directory, &file, "record.bin", later()).unwrap_err();
+        assert_held(&error);
+        assert!(started.elapsed() < BOUNDS.holder + BOUNDS.cancel, "{held}");
+        assert!(holder.break_requested(), "{held}");
+        assert!(stage.exists(), "{held}");
+        assert_eq!(std::fs::read(&record).unwrap(), b"earlier", "{held}");
+        drop(holder);
+        rename_over(&directory, &file, "record.bin", later()).unwrap();
+        drop(file);
+        assert!(!stage.exists(), "{held}");
+        assert_eq!(std::fs::read(&record).unwrap(), b"next", "{held}");
+    }
+}
+
+/// The end the caller names holds for it, and so does the check of the place.
+#[test]
+fn a_replacing_rename_starts_in_time_and_in_its_directory() {
+    let fixture = Fixture::new();
+    fixture.file("stage.pending");
+    let file = held_open(&fixture, "stage.pending");
+    let error = rename_over(&fixture.parent(), &file, "record.bin", Instant::now()).unwrap_err();
+    assert!(outlasted(&error) && changed_nothing(&error));
+    assert!(!fixture.0.join("record.bin").exists());
+    let elsewhere = Fixture::new();
+    let error = rename_over(&elsewhere.parent(), &file, "record.bin", later()).unwrap_err();
+    assert!(!changed_nothing(&error), "{error:?}");
+}
+
 #[test]
 fn a_delete_ends_at_its_bound() {
     let fixture = Fixture::new();

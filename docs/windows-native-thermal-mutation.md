@@ -5565,9 +5565,9 @@ records, and the custody's open handle. Managed instead names
   guardian. The client shares the custody's handle until its last run has
   ended.
 - Share modes do not cover byte-range locks, and a user who may read the image
-  could lock it exclusively and so fail the owner's check. The handle
-  therefore also holds a shared lock, which lets everyone read and refuses
-  every exclusive one. An image that is already locked is refused.
+  could lock it exclusively. The check reads past such a lock
+  ([Reading past a user's lock](windows-native-origin-status.md#reading-past-a-users-lock)),
+  so it neither refuses a start nor fails the owner's check.
 - Before a start reserves anything, the client pins the path from the drive
   down, applies managed's protection rule to the file and its folder, and
   requires the path to name the held file and its bytes to have the recorded

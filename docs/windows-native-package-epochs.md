@@ -297,6 +297,12 @@ The journal stage `thermal-mutation.journal.pending` is the exception. It says
 that a row was being published, so it counts as doubt and is handed back. Its
 content is never read, so one without bytes is handed back like any other.
 
+The active journal, the keyboard Driver-mode record and the pending record of
+the laptop controls are replaced through such a stage. That rename also waits
+one second at most for a holder (`held_file::rename_over`). If the holder
+outlasts it, the old file keeps its bytes, the write fails and the stage stays
+behind as doubt. The write is not tried again.
+
 The first process of a generation records its read run as
 `read-acquired-<epoch>.bin` and `read-retired-<epoch>.bin` in
 `ProgramData\OpenBlade\ManagedHandoff`. Each later process requires that first
