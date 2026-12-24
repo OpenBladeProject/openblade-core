@@ -6,7 +6,7 @@
 use std::{
     ffi::c_void,
     fs::{File, OpenOptions},
-    io::{self, Read},
+    io,
     mem::size_of,
     os::windows::{
         fs::{FileExt, MetadataExt, OpenOptionsExt},
@@ -54,9 +54,7 @@ use windows_sys::{
     core::GUID,
 };
 
-use super::package::{
-    MAXIMUM_PACKAGE_FILE, Machine as PackageMachine, Opened, Registry, registry_text,
-};
+use super::package::{Machine as PackageMachine, Opened, Registry, registry_text};
 use super::paths::{self, full_path};
 use super::{
     Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher,
@@ -204,31 +202,11 @@ impl PackageMachine for Machine {
                 & FILE_ATTRIBUTE_REPARSE_POINT
                 != 0)
         })?;
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(&full)?;
-        let length = file.metadata()?.len();
-        if length > MAXIMUM_PACKAGE_FILE {
-            return Err(reject(
-                "PackageFileTooLarge",
-                "The driver package file exceeds the inspection bound.",
-            ));
-        }
-        let mut data = Vec::with_capacity(length as usize);
-        (&mut file)
-            .take(MAXIMUM_PACKAGE_FILE + 1)
-            .read_to_end(&mut data)?;
-        if data.len() as u64 > MAXIMUM_PACKAGE_FILE {
-            return Err(reject(
-                "PackageFileTooLarge",
-                "The driver package file exceeds the inspection bound.",
-            ));
-        }
-        Ok(Opened {
-            data,
-            hold: Some(file),
-        })
+        Opened::read(file)
     }
 
     fn verify_catalog(&self, catalog: &str, members: &[&str]) -> io::Result<()> {

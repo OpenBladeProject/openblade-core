@@ -1,15 +1,21 @@
 //! Managed `WindowsRazerDriverApiDiscovery` and `WindowsDriverApiTrust`
 //! parity for the pure parts and for `package::capture` over a scripted
 //! machine. No Windows call is reached but the lexical path normalization of
-//! `paths::full_path`, which opens nothing.
+//! `paths::full_path`, which opens nothing, and the reads of a test's own
+//! files.
 
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    io,
+    fs::{File, OpenOptions},
+    io::{self, Read},
+    os::windows::fs::OpenOptionsExt,
+    path::Path,
     sync::Mutex,
     time::Instant,
 };
+
+use windows_sys::Win32::{Foundation::ERROR_LOCK_VIOLATION, Storage::FileSystem::FILE_SHARE_READ};
 
 use super::package::{self, Machine, Opened, Package, Registry, TRUST_LIFETIME, TrustCache};
 use super::paths::{
@@ -21,6 +27,7 @@ use super::{
     matches_publisher, matches_publisher_identity, reject, require_signature_from,
     validate_publishers, verify_member_algorithms,
 };
+use crate::windows_protected_path::oplock_tests::Fixture;
 
 const WINDOWS: &str = r"C:\Windows";
 const SERVICE: &str = "RzCommon";
@@ -1393,4 +1400,47 @@ fn registry_text_reads_an_odd_final_byte_as_a_unit() {
     let mut padded = units("VSSrv\0");
     padded.push(0);
     assert_eq!(package::registry_text(&padded), "VSSrv");
+}
+
+fn package_file(path: &Path) -> Result<Opened, Reject> {
+    Opened::read(
+        OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap(),
+    )
+}
+
+/// Any user may lock a driver file, which refuses an ordinary read of it.
+#[test]
+fn a_locked_package_file_is_read_like_any_other() {
+    let fixture = Fixture::new();
+    let path = fixture.file("driver.inf");
+    let holder = File::open(&path).unwrap();
+    holder.try_lock().unwrap();
+    let mut other = File::open(&path).unwrap();
+    assert_eq!(
+        other.read(&mut [0; 1]).unwrap_err().raw_os_error(),
+        Some(ERROR_LOCK_VIOLATION as i32)
+    );
+    let opened = package_file(&path).unwrap();
+    assert_eq!(opened.data, b"record");
+    // The file stays open and denies writers.
+    assert!(OpenOptions::new().write(true).open(&path).is_err());
+    drop(opened);
+    assert!(OpenOptions::new().write(true).open(&path).is_ok());
+}
+
+#[test]
+fn a_package_file_over_the_bound_is_refused_unread() {
+    let fixture = Fixture::new();
+    let path = fixture.file("driver.sys");
+    let file = OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(package::MAXIMUM_PACKAGE_FILE + 1).unwrap();
+    drop(file);
+    assert_eq!(
+        package_file(&path).err().map(|refused| refused.reason),
+        Some("PackageFileTooLarge")
+    );
 }

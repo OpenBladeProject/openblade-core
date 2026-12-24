@@ -3,7 +3,8 @@
 
 use std::{
     collections::HashMap,
-    io,
+    fs::File,
+    io::{self, Read},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -14,14 +15,14 @@ use super::paths::{
     combine, full_path, parent, require_file_name, require_under, resolve_service_image,
 };
 use super::{Reject, inf, reject};
+use crate::windows_protected_path::Unlocked;
 
 /// Managed re-verifies an unchanged package's trust after 60 s and keeps at
 /// most 16 identities.
 pub(crate) const TRUST_LIFETIME: Duration = Duration::from_secs(60);
 const TRUST_ENTRIES: usize = 16;
 /// Managed `OpenProtectedFile`'s bound on one package file.
-#[cfg(not(test))]
-pub(crate) const MAXIMUM_PACKAGE_FILE: u64 = 64 * 1024 * 1024;
+pub(super) const MAXIMUM_PACKAGE_FILE: u64 = 64 * 1024 * 1024;
 
 /// A registry value as managed's `RegistryKey.GetValue` types it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,10 +62,29 @@ pub(crate) fn registry_text(data: &[u8]) -> String {
 pub(crate) struct Opened {
     pub(crate) data: Vec<u8>,
     #[allow(dead_code)] // Held, not read: it denies writers while the package is compared.
-    pub(crate) hold: Option<std::fs::File>,
+    pub(crate) hold: Option<File>,
 }
 
 impl Opened {
+    /// Reads all of `file`, which the caller opened sharing only reads, and
+    /// keeps it. Every user may read a driver package and so lock a range of
+    /// its files, which must not refuse the driver (`Unlocked`).
+    pub(super) fn read(file: File) -> Result<Self, Reject> {
+        let length = file.metadata()?.len();
+        if length > MAXIMUM_PACKAGE_FILE {
+            return Err(reject(
+                "PackageFileTooLarge",
+                "The driver package file exceeds the inspection bound.",
+            ));
+        }
+        let mut data = Vec::with_capacity(length as usize);
+        Unlocked::new(&file).read_to_end(&mut data)?;
+        Ok(Self {
+            data,
+            hold: Some(file),
+        })
+    }
+
     fn hash(&self) -> String {
         hex(&Sha256::digest(&self.data))
     }
