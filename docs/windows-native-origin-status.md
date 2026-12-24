@@ -269,8 +269,8 @@ nothing, and there is no later open that an oplock could hold up.
   file that has the name now, and refuses it unless its bytes are the ones it
   started with or Setup's commit of the same epoch.
 - `managed-handoff.bin` and `Committed.bin` stay open from the first time each
-  was opened and its owner and DACL were accepted. For `Committed.bin` that is
-  when Setup's commit is first seen.
+  was opened and its owner and DACL were accepted. A Service that started on
+  the provisional epoch opens `Committed.bin` when it first sees Setup's commit.
 - Setup's commit of a provisional epoch publishes new records while the Service
   runs. Those have to be opened, and somebody, Setup included, can hold one at
   that moment. The Service then stays on the provisional epoch it verified last.
