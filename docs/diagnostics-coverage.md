@@ -30,6 +30,7 @@ including the common driver and exact model's keyboard filter when both fail.
 | --- | --- |
 | Service and Protocol | Owned ILogger exceptions and Trace events enter diagnostic history; command, transition and firmware observations remain in their existing typed snapshots. |
 | Session Agent | Persistent runtime log plus supervised SnapTap terminal status, display/audio/input-observer/lighting/automation and current-user IPC failures. |
+| Native Session Agent | `OpenBlade.SessionAgent.Native.log`, its `log-writer-health.json` record and a crash file for each panic, below. |
 | Tray and Tray.Core | Persistent runtime and crash logs, presentation/IPC/persistence/update/export failures, SnapTap status and optional THX diagnostics. |
 | Platform and Display | Driver binding, INF/service/driver-store/catalog validation, native access and display mutation failures flow through their hosting process. |
 | Setup | The existing installer log retains exception trees and stack locations alongside its step journal. |
@@ -56,8 +57,23 @@ The cross-process log-writer-health.json entry retains logger initialization,
 append and truncation failures, their source version and process, and missing
 required logging sources. Health survives a healthy helper restart. Its entry
 list describes the payload before the inventory and final manifest are added.
+The native Session Agent writes the same record as the managed one when its log
+opens or cannot be opened, and after each event the log could not keep. It keeps
+the counts and the last failure that are already there, and adds only the
+Windows error code of its own.
 An unavailable supplementary collector does not discard healthy evidence.
 Exact-identity exports continue to preserve their original bytes.
+
+Crash files stay on the PC in `%LOCALAPPDATA%\OpenBlade\Crashes` and are not part
+of an export. The managed Session Agent and the Tray write one per unhandled
+exception. The native Session Agent writes one per panic, with the time, version,
+process, thread and source location, and with the message only when it is fixed
+text. The message of an `expect` is left out too, because Rust formats it and it
+can no longer be told from one with values; the source location names the place.
+Each native file is at most 8 KiB and one Agent writes at most five. Both Agents
+share the folder, and each new file deletes the Agent's oldest beyond 20. The
+native Agent's SnapTap, function-row and THX helper processes write none. The
+Service writes none on either backend.
 
 The service retains up to 2,048 entries and 4 MiB of text, with retention,
 eviction and truncation counters in the ZIP's service-history.json. Diagnostic

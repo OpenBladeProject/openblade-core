@@ -90,10 +90,7 @@ impl Installation {
 }
 /// `None` where another program held a file of the fold (`undisturbed`).
 fn own<T>(store: &Store, outcome: T) -> Option<T> {
-    let failure = store.seal_failure.as_ref();
-    let disturbed = failure
-        .is_some_and(|error| crate::held_file::outlasted(error) || error.raw_os_error().is_some());
-    (!disturbed).then_some(outcome)
+    (!disturbed(store)).then_some(outcome)
 }
 
 /// How a fold ends: done, or failed at one of its steps.
@@ -114,12 +111,14 @@ fn a_fold_or_its_failure_leaves_the_kept_head_for_the_next_run() {
         let (installation, store, row) = undisturbed(|| {
             let installation = Installation::new(&format!("kept-{index}"), 65);
             let mut store = installation.store();
-            store.history_boundary = failure.map(|(step, at)| fail_at(step, at));
             let all = installation.opens(|| drop(store.journal_read_release(false).unwrap()));
             let read = installation.opens(|| drop(store.journal_read_release(false).unwrap()));
             assert!(all >= read + 6);
             let row = installation.opens(|| append(&store, &rows(4, 65, CONFIRMED)));
-            let end = clean_end(&mut store);
+            let end = match failure {
+                Some((step, at)) => end_injecting(&mut store, step, at, interrupted)?,
+                None => clean_end(&mut store),
+            };
             own(&store, end)?.unwrap();
             Some((installation, store, row))
         });
@@ -156,16 +155,10 @@ fn a_refused_reload_drops_the_kept_head() {
             .map(|sequence| installation.root.path(&record_name(sequence)))
             .collect();
         let mut store = installation.store();
-        store.history_boundary = Some(Arc::new(move |reached| {
-            if reached == "owner-runs:verified" {
-                for path in &last {
-                    std::fs::remove_file(path).unwrap();
-                }
-            }
-            Ok(())
-        }));
-        let end = clean_end(&mut store).err();
-        let end = own(&store, end)?;
+        let end = end_injecting(&mut store, "verified", 1, move || {
+            last.iter().try_for_each(std::fs::remove_file)
+        })?;
+        let end = own(&store, end.err())?;
         assert_eq!(end, Some(Unclean::OwnerSeal));
         Some((installation, store))
     });
@@ -185,14 +178,10 @@ fn a_failed_reload_drops_the_kept_head() {
         let installation = Installation::new("unreadable", 65);
         let changed = installation.root.path(&record_name(7));
         let mut store = installation.store();
-        store.history_boundary = Some(Arc::new(move |reached| {
-            if reached == "owner-runs:verified" {
-                std::fs::write(&changed, b"changed").unwrap();
-            }
-            Ok(())
-        }));
-        let end = clean_end(&mut store).err();
-        let end = own(&store, end)?;
+        let end = end_injecting(&mut store, "verified", 1, move || {
+            std::fs::write(&changed, b"changed")
+        })?;
+        let end = own(&store, end.err())?;
         assert_eq!(end, Some(Unclean::OwnerSeal));
         Some((installation, store))
     });
@@ -220,7 +209,12 @@ fn the_rows_of_a_recipe_go_on_over_a_fold_between_them() {
             store.history_boundary = failure.map(|(step, at)| fail_at(step, at));
             store.seal_failure = store.fold(true, Instant::now() + store.fold_time).err();
             own(&store, ())?;
-            assert_eq!(store.seal_failure.is_some(), failure.is_some());
+            // A step that was never reached failed nothing.
+            assert_eq!(
+                store.seal_failure.is_some(),
+                failure.is_some(),
+                "{failure:?} reached"
+            );
             if let Err(error) = store.reload() {
                 assert!(error.raw_os_error().is_some(), "{error}");
                 return None;
