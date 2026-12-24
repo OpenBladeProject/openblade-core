@@ -209,15 +209,20 @@ async fn missing_stale_or_out_of_range_temperatures_force_the_fail_safe_maximum(
     step(&rig, &script, Some(50), Some(50)).await;
     assert_ne!(last_pair(&rig), Some([54, 54]));
     // A late sample writes nothing until it has been missing for the stale
-    // span on the test clock.
-    script.silent();
-    let written = writes(&rig);
-    run(&rig).await;
-    skip(9).await;
-    run(&rig).await;
-    assert_eq!(writes(&rig), written);
-    skip(1).await;
-    run(&rig).await;
+    // span on the test clock, which stands from the last sample on: a loaded
+    // host adds nothing to the span.
+    frozen(&rig.port, async {
+        step(&rig, &script, Some(50), Some(50)).await;
+        script.silent();
+        let written = writes(&rig);
+        run(&rig).await;
+        tokio::time::advance(std::time::Duration::from_secs(9)).await;
+        run(&rig).await;
+        assert_eq!(writes(&rig), written);
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        run(&rig).await;
+    })
+    .await;
     assert_eq!(last_pair(&rig), Some([54, 54]));
     assert_eq!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
     rig.stop().await;

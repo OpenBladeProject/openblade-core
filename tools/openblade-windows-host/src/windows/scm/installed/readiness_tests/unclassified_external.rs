@@ -1391,7 +1391,7 @@ pub(super) mod fans {
             let reads = power_reads(&rig);
             rig.port.state.lock().unwrap().change_power = Some((reads + 3, actual));
             rig.origin.stop();
-            let drained = rig.source.lock().await.drain().await;
+            let drained = rig.drain().await;
             assert_eq!(
                 drained.is_ok(),
                 completes,
