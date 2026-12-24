@@ -3386,6 +3386,20 @@ Differences from managed:
   write. Managed writes the battery policy beside one.
 - A battery policy changed outside OpenBlade is kept, but is not reported in
   `externalChanges`.
+- A battery policy that firmware still shows as OpenBlade last confirmed it is
+  followed at every trigger, a save and the first trigger after a save that
+  was only stored included. Managed reads its own previous value there as a
+  change outside OpenBlade and pauses, as for performance (its source says so;
+  it was not run for the battery policy). Nothing set outside OpenBlade is
+  overwritten by the difference.
+- A battery step refused for a passing reason is retried twice, each time
+  with a fresh capture and its own readings; managed waits for the next
+  transition.
+- A battery setter that may have been submitted and was not confirmed fences
+  every later write until the handback to managed resolves it. Managed reads
+  the policy back and goes on. A battery percentage or a lock notice between
+  the setter and its confirmation does not end it there (`InFlight`); an
+  unplug, a suspend, another user or a lost admission does.
 - The status base reports 3 for any power but battery, and only a step's own
   adapter reading tells the two classified external classes apart. On AC a
   save is compared at both and reconciles at the classes it changed; a step
