@@ -264,6 +264,25 @@ async fn a_return_under_anothers_battery_mode_leaves_it_to_the_pause() {
         rig.stop().await;
     }
 }
+/// The class held for this Windows power lends the return no preset: its
+/// profile's Balanced would be applied on a full adapter, and an unread one
+/// keeps the battery mode firmware reports.
+#[tokio::test]
+async fn a_return_under_a_held_class_applies_none_of_its_profile() {
+    for selector in [3, 6] {
+        let rig = observed().await;
+        let entered = rig.request(fan_request(1, Some(1), 3700)).await;
+        assert_eq!(entered["result"]["status"], 1, "{entered}");
+        adapter(&rig, None);
+        rig.port.state.lock().unwrap().selectors = [selector; 2];
+        let before = writes(&rig);
+        let reply = rig.request(fan_request(2, Some(0), 3700)).await;
+        assert_eq!(fans_held(&rig), ([selector; 2], [0; 2]), "{reply}");
+        assert_eq!(writes(&rig), before + 2);
+        assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+        rig.stop().await;
+    }
+}
 /// OpenBlade's own battery mode, kept on a charger that classifies nothing:
 /// the round that reads its class after the return applies the profile once.
 #[tokio::test]
