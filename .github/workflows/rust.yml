@@ -1541,6 +1541,10 @@ jobs:
               ($complete + 'capability_tests'),
               ($complete + 'writes_blocked'),
               ($complete + 'unserved'),
+              # What clients are shown while a refresh is late, and that no decision
+              # reads it.
+              ($complete + 'client_view'),
+              ($complete + 'late_refresh'),
               # Every fan request, drift and settle test, those under Silent included.
               ($fanCurve + 'mutation::fan_'),
               ($fanCurve + 'a_fan_request'),
