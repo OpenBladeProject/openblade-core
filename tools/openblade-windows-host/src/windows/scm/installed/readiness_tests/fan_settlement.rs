@@ -92,7 +92,7 @@ async fn unacknowledged(n: usize) -> Rig {
 fn cleanup(rig: &Rig) {
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
 fn reading(of: u8, observed: [[u8; 2]; 2]) -> Value {
     json!({"of": of, "observed": observed})

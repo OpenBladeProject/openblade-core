@@ -188,7 +188,7 @@ async fn managed_reply_vectors_replay_through_the_dispatcher() {
 }
 
 /// A fresh exact-device reading (observeState), then the published member.
-async fn observed(rig: &Rig, n: u8) -> Value {
+pub(super) async fn observed(rig: &Rig, n: u8) -> Value {
     let observed = rig
         .request(json!({"operation":"observeState","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
@@ -199,7 +199,7 @@ async fn observed(rig: &Rig, n: u8) -> Value {
 /// The rig on battery, reading `selector` with Automatic fans. Native status
 /// reports every external class as the coarse class 3, which is unsettled
 /// power, so the battery class is the one a status classifies.
-fn on_battery(rig: &Rig, selector: u8) {
+pub(super) fn on_battery(rig: &Rig, selector: u8) {
     let mut state = rig.port.state.lock().unwrap();
     state.actual = 0;
     state.selectors = [selector; 2];
@@ -468,6 +468,22 @@ fn the_member_uses_only_a_class_classified_at_this_generation() {
         assert_eq!(class(3, None, Some(7)), 3, "{observed}");
     }
     storage.observe_power(2, 7).unwrap();
+    // A class the projected base retains is no current one.
+    assert_eq!(class(2, Some(false), Some(8)), 3);
+    #[cfg(feature = "service-power-observation-v1")]
+    {
+        use crate::service_status::observation::PowerClass;
+        for state in [PowerClass::Retained, PowerClass::Conflicting] {
+            storage.retain_power(7, state).unwrap();
+            assert_eq!(class(2, Some(false), Some(7)), 3, "{state:?}");
+            assert_eq!(storage.power_class(7).unwrap(), (Some(2), state));
+            // Neither the class nor its state outlives its generation.
+            let later = (None, PowerClass::Confirmed);
+            assert_eq!(storage.power_class(8).unwrap(), later);
+            storage.observe_power(2, 7).unwrap();
+            assert_eq!(class(3, Some(false), Some(7)), 2);
+        }
+    }
     assert_eq!(class(1, Some(true), Some(7)), 1);
     assert_eq!(class(-1, Some(false), Some(7)), -1);
 }

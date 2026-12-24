@@ -151,27 +151,42 @@ jobs:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: decoders
-            slice: 0/4
+            slice: 0/6
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: decoders
-            slice: 1/4
+            slice: 1/6
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: decoders
-            slice: 2/4
+            slice: 2/6
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: decoders
-            slice: 3/4
+            slice: 3/6
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: decoders
+            slice: 4/6
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: decoders
+            slice: 5/6
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: lint
-            slice: 0/2
+            slice: 0/3
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: lint
-            slice: 1/2
+            slice: 1/3
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: lint
+            slice: 2/3
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: fan-stop
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: macos-15-intel
@@ -308,15 +323,16 @@ jobs:
 
       # The manual fan curve (target selection, interpolation, range clamping and
       # the temperature filter) against the vectors the managed Service tests
-      # record through the real calculator and filter. It is pure.
-      - name: Test and lint the domain fan-curve feature
+      # record through the real calculator and filter, and the cooling pad's
+      # settings and curves against the managed pad's. They are pure.
+      - name: Test and lint the domain fan-curve and cooling-pad features
         if: ${{ !matrix.part }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          foreach ($selection in @(@('--lib', '--', 'fan_curve::'), @('--test', 'fan_curve_vectors'))) {
+          foreach ($selection in @(@('--lib', '--', 'fan_curve::'), @('--test', 'fan_curve_vectors'), @('--test', 'cooling_pad_vectors'))) {
             $PSNativeCommandUseErrorActionPreference = $false
-            $fanCurveOutput = cargo test --locked -p openblade-domain --features fan-curve --target ${{ matrix.target }} @selection
+            $fanCurveOutput = cargo test --locked -p openblade-domain --features fan-curve,cooling-pad --target ${{ matrix.target }} @selection
             $fanCurveExit = $LASTEXITCODE
             $PSNativeCommandUseErrorActionPreference = $true
             $fanCurveOutput
@@ -327,9 +343,29 @@ jobs:
               throw "No $selection tests ran in the domain fan-curve build."
             }
           }
-          foreach ($features in @('fan-curve', 'fan-curve,profile-set', 'fan-curve,thermal-convergence,profile-set')) {
+          foreach ($features in @('fan-curve', 'cooling-pad', 'fan-curve,profile-set', 'fan-curve,thermal-convergence,profile-set')) {
             cargo clippy --locked -p openblade-domain --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
+
+      # The workspace build leaves the cooling pad's codec off. Its tests compare
+      # every report with the managed codec's recorded vectors and are pure.
+      - name: Test and lint the cooling pad codec
+        if: ${{ !matrix.part }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-protocol --features cooling-pad --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-protocol --features cooling-pad --all-targets --target ${{ matrix.target }} -- -D warnings
+
+      # The cooling pad's own controller check over scripted process and service
+      # lists; no test reads the real ones.
+      - name: Test and lint the cooling pad controller check
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features cooling-pad-controllers --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features cooling-pad-controllers --all-targets --target ${{ matrix.target }} -- -D warnings
 
       # The workspace build leaves the production Session GPU close backend
       # off. Its tests drive scripted process seams only; none opens, signals
@@ -594,7 +630,7 @@ jobs:
       # (fan_stop_host::temperature). The binary composes the shell, the
       # owner and the Windows host; clippy --bins checks it and no step runs it.
       - name: Test and lint the Fan Stop guardian
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -626,7 +662,7 @@ jobs:
       # and the overlapped transfer. The package custody gives the client its
       # guardian image in this build only.
       - name: Test and lint the Fan Stop guardian client
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -820,6 +856,8 @@ jobs:
           $exportProfiles = @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-profiles-v1')
           $exportLiveReadings = @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-live-readings-v1')
           $exportTriggers = @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-profile-triggers-v1')
+          # Beside the guardian client, whose transitions the history records.
+          $exportFanStop = @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-fan-stop-guardian-client-v1')
           # Fan Stop served with its guardian unavailable, alone and beside the
           # lifecycle triggers, whose thermal policy projection carries its
           # status. The lanes without it pin the no-evidence status and record.
@@ -945,6 +983,10 @@ jobs:
           # is the one that runs it beside the lighting restore.
           $specialKeys = @('openblade-windows-service-candidate', 'service-special-key-bindings-v1')
           $specialKeysWide = @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-dynamic-lighting-v1')
+          # The same without the Dynamic Lighting advisory: the set the managed
+          # Agent's special-key frames are recorded from, which the advisory's
+          # status field would change.
+          $specialKeysRecorded = @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed
           # request, and beside keyboard lighting, which shares the recipe's
@@ -992,6 +1034,19 @@ jobs:
           # as stored intent with no native recipe.
           $fanCurve = @('openblade-windows-service-candidate', 'service-fan-curve-v1')
           $fanCurveWide = @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1')
+          # The cooling pad alone, and with owned HyperBoost, whose entry and
+          # exit read it, beside the fan curve that shares its temperatures.
+          $coolingPad = @('openblade-windows-service-candidate', 'service-cooling-pad-v1')
+          $coolingPadWide = @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1')
+          # Beside the display-off exit, the other scope that ends only its own
+          # process's HyperBoost entry, and the GPU clock fence.
+          $coolingPadExits = @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-lighting-policy-v1,service-gpu-clock-tuning-v1')
+          # Every feature the finished native Service ships, together; those
+          # not named here are implied. It leaves out the metadata-only
+          # composition, which excludes the hardware one, and the Fan Stop
+          # guardian's own process, which never builds into the Service. Add a
+          # new Service feature here and to the same set in the lint lanes.
+          $complete = @('openblade-windows-service-candidate', 'service-thermal-convergence-v1,service-power-observation-v1,service-gpu-clock-tuning-v1,service-fan-stop-automatic-v1,service-fan-curve-v1,service-hyperboost-v1,service-lighting-restore-v1,service-dynamic-lighting-v1,service-special-key-bindings-v1,service-brightness-hid-usage-v1,service-lifecycle-shutdown-v1,service-session-power-relay-v1,service-firmware-override-v1,service-diagnostics-export-v1,service-cooling-pad-v1')
           # One run per filter, so a filter that matches no test fails the step.
           foreach ($run in @(
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::object_tests'),
@@ -1159,6 +1214,15 @@ jobs:
               # the Service cleanup admission with nobody signed in, and the pacing
               # before row 31.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_v2_owned_stop_cleanup'),
+              # The same pace check on its own.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'a_cleanup_charges'),
+              # Another family's slow rows count toward the same handback.
+              @('openblade-windows-service-candidate', 'service-battery-policy-v1', 'slow_battery_rows'),
+              # The real cleanup guard over scripted origin evidence, in each trust
+              # form: with fan mutation alone, and beside the keyboard's low-power
+              # scope and a HyperBoost exit in flight.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'cleanup_admission'),
+              ($hyperboostKeyboard + 'cleanup_admission'),
               # A composition without Driver-mode ownership refuses to open the
               # owner custody over its record, which it cannot honour.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'driver_mode_record_absent'),
@@ -1217,6 +1281,13 @@ jobs:
               @('openblade-windows-service-candidate', 'service-battery-policy-v1', 'service_status::capability'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::capability'),
               ($lighting + 'service_status::capability'),
+              # The status members that say how much of it is confirmed, and the
+              # saved automation ones.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::observation'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'device_verification'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'unconfirmed_writes'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'saved_automation'),
+              ($lightingRestore + 'unconfirmed_writes'),
               ($hyperboost + 'service_status::capability'),
               ($hyperboostTriggers + 'service_status::capability'),
               ($gpuTuning + 'service_status::capability'),
@@ -1422,12 +1493,23 @@ jobs:
               ($fanCurve + 'capability_tests'),
               ($fanCurve + 'fan_v2'),
               ($fanCurve + 'fan_battery'),
+              ($fanCurveWide + 'fan_battery'),
               # Fans on an unread or rejected charger.
               ($fanCurve + 'unclassified_external'),
               ($fanCurveWide + 'curve_loop'),
               ($fanCurveWide + 'convergence_loop'),
               ($fanCurveWide + 'live_readings::tests'),
               ($fanCurveWide + 'profiles::'),
+              # The pad's transport, state files, control, requests and
+              # lifecycle, over a model pad.
+              ($coolingPad + 'cooling_pad'),
+              ($coolingPad + 'native_package'),
+              ($coolingPad + 'unserved'),
+              ($coolingPad + 'thermal_policy'),
+              ($coolingPad + 'profiles::'),
+              ($coolingPadWide + 'hyperboost'),
+              ($coolingPadWide + 'curve_loop'),
+              ($coolingPadWide + 'cooling_pad'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'capability_tests'),
               # The fold of every `writesBlocked` owner, and that no write reads it.
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'writes_blocked'),
@@ -1439,12 +1521,30 @@ jobs:
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'job_tests'),
               @('openblade-windows-service-candidate', 'service-metadata-only-v1', 'service_status::object_tests'),
               @('openblade-windows-service-candidate', 'service-profiles-v1', 'device_mode'),
-              # Settling a fan change that stopped between its setters, with
-              # and without the lifecycle's epoch.
-              ($fanCurve + 'fan_settlement'),
-              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'),
-              # The battery fans' reapply needs thermal convergence.
-              ($fanCurveWide + 'fan_battery'))) {
+              ($exportFanStop + 'fan_stop_guardian'),
+              ($specialKeysRecorded + 'native_subscription_frames'),
+              ($coolingPadExits + 'hyperboost'),
+              # The status frame limit with the pad's largest status in it.
+              ($coolingPad + 'frame::'),
+              # Where the features meet in the finished Service: the lifecycle
+              # and its reconciliations, owned HyperBoost, the Fan Stop
+              # guardian's hardware delegation, external power without a class,
+              # the export of the projected status, its capability record and
+              # blocked flag, and what the Service still leaves unserved.
+              ($complete + 'mutation::request_triggers'),
+              ($complete + 'hyperboost_owned'),
+              ($complete + 'mutation::fan_stop_guardian'),
+              ($complete + 'unclassified_external'),
+              ($complete + 'readiness::tests::export'),
+              ($complete + 'capability_tests'),
+              ($complete + 'writes_blocked'),
+              ($complete + 'unserved'),
+              # Every fan request, drift and settle test, those under Silent included.
+              ($fanCurve + 'mutation::fan_'),
+              ($fanCurve + 'a_fan_request'),
+              ($fanCurve + 'thermal_drift'),
+              # Settling an interrupted fan change without the lifecycle's epoch.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
@@ -1466,10 +1566,9 @@ jobs:
 
       # The Fan Stop startup fence over every writer it holds. Each fenced
       # test outside the fan_stop module compiles only beside its writer's
-      # feature, so one lane composes them all. The decoders slices are near
-      # their timeout, so it runs in the entry without a part.
+      # feature, so one lane composes them all.
       - name: Test the Fan Stop startup fence beside every writer
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
@@ -1491,7 +1590,7 @@ jobs:
       # beside every writer the delegation refuses. No guardian process, pipe or
       # device is reached.
       - name: Test the Fan Stop guardian backend and its hardware delegation
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
@@ -1521,6 +1620,9 @@ jobs:
           # the monitor's runs and the loop slot that starts them.
           $client = 'service-fan-stop-guardian-client-v1'
           $automatic = 'service-fan-stop-automatic-v1'
+          # The periodic adapter classification sends the client's supply query,
+          # and the marks of unapplied battery settings follow its class.
+          $classified = 'service-power-observation-v1'
           foreach ($lane in @(
               @($client, 'fan_stop'),
               @($client, 'mutation_fixture::fan_stop_entry_tests'),
@@ -1533,6 +1635,11 @@ jobs:
               @("service-live-readings-v1,$client", 'fan_stop'),
               @("service-live-readings-v1,$client", 'mcu_version_tests::an_unread_supply_query'),
               @("service-live-readings-v1,$client", 'fan_stop_temperatures'),
+              @($classified, 'power_observation'),
+              @($classified, 'power_class'),
+              @($classified, 'an_observe_state_waits_until_the_services_own_read_ends'),
+              @($classified, 'fan_battery'),
+              @("service-lighting-restore-v1,$classified", 'power_class'),
               @($automatic, 'fan_stop'),
               @($automatic, 'fan_stop_guardian::automatic::'),
               @($automatic, 'fan_stop_monitor_loop'),
@@ -1677,12 +1784,15 @@ jobs:
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-firmware-override-v1'),
               # The manual fan curve loop alone and beside every writer.
               @('openblade-windows-service-candidate', 'service-fan-curve-v1'),
+              @('openblade-windows-service-candidate', 'service-cooling-pad-v1'),
+              @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1'),
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1'),
               # The Fan Stop startup fence beside every writer it holds.
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'),
               # The Fan Stop guardian backend alone and beside those writers.
               @('openblade-windows-service-candidate', 'service-fan-stop-guardian-client-v1'),
               @('openblade-windows-service-candidate', 'service-live-readings-v1,service-fan-stop-guardian-client-v1'),
+              @('openblade-windows-service-candidate', 'service-power-observation-v1'),
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-stop-guardian-client-v1'),
               # Automatic Stop alone and beside those writers.
               @('openblade-windows-service-candidate', 'service-fan-stop-automatic-v1'),
@@ -1725,7 +1835,13 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1'),
               @('openblade-windows-agent-candidate', 'agent-thx-audio-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1'),
-              @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1'))) {
+              @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1'),
+              @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-fan-stop-guardian-client-v1'),
+              @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1'),
+              @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-lighting-policy-v1,service-gpu-clock-tuning-v1'),
+              # Every feature the finished native Service ships, as in the test
+              # lanes.
+              @('openblade-windows-service-candidate', 'service-thermal-convergence-v1,service-power-observation-v1,service-gpu-clock-tuning-v1,service-fan-stop-automatic-v1,service-fan-curve-v1,service-hyperboost-v1,service-lighting-restore-v1,service-dynamic-lighting-v1,service-special-key-bindings-v1,service-brightness-hid-usage-v1,service-lifecycle-shutdown-v1,service-session-power-relay-v1,service-firmware-override-v1,service-diagnostics-export-v1,service-cooling-pad-v1'))) {
             if ($lanes++ % $slices -ne $slice) { continue }
             $ran++
             cargo clippy --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $lane[0] --features $lane[1] --all-targets -- -D warnings

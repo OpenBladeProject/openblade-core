@@ -124,6 +124,10 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         if (((string[])["service-fan-stop-guardian-v1", GuardianCapabilities]).Any(name =>
             features.Contains(name, StringComparer.Ordinal) || capabilities.Split(',').Contains(name, StringComparer.Ordinal)))
         { throw new InvalidDataException("The Fan Stop guardian is not admitted for packaging."); }
+        // The periodic adapter classification reconciles saved intent when it finds another adapter. No
+        // packaging stage has admitted it. Refuse its feature and its capability marker by name.
+        if (features.Contains("service-power-observation-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-power-observation-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The periodic adapter classification is not admitted for packaging."); }
         // The Service's guardian client launches the guardian process and delegates the control
         // hardware to it for an owned Stop. No packaging stage has admitted it. Refuse its feature
         // and its capability marker by name, before the Fan Stop it extends.
@@ -179,6 +183,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // packaging decision. Refuse the feature and its capability marker by name (docs/windows-rust-native-fans.md).
         if (features.Contains("service-fan-curve-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-curve-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("The manual fan curve is not admitted for packaging."); }
+        // The cooling pad writes a second USB device, the RC21-0230, and keeps its restoration state in its own
+        // machine directory, which no packaged handback has been reviewed with. Admitting it is a separate
+        // packaging decision. Refuse the feature and its capability marker by name (docs/windows-native-cooling-pad.md).
+        if (features.Contains("service-cooling-pad-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-cooling-pad-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The cooling pad is not admitted for packaging."); }
         // Keyboard lighting writes the 03/03, 03/00 and 03/02 setters, which no admitted composition sends,
         // and its attended RZ09-0581 validation is outstanding. Admitting it is a separate packaging decision.
         // Refuse the feature and its capability marker by name (docs/windows-native-lighting.md).

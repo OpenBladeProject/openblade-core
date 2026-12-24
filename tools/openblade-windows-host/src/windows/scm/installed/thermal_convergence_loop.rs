@@ -82,8 +82,6 @@ use std::{
 
 /// D5: how often the loop reads the device itself while Maintain is admitted.
 pub(in super::super) const OBSERVE_INTERVAL: Duration = Duration::from_secs(15);
-/// D5: the deadline of that read.
-pub(in super::super::super) const OBSERVE_BUDGET: Duration = Duration::from_secs(5);
 /// D7: the earliest retry after a refusal before any submission.
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 

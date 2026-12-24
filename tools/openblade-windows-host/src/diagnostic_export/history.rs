@@ -93,7 +93,7 @@ impl Process {
         Self {
             pid: std::process::id(),
             run: format!("{:016x}{:016x}", half(0), half(1)),
-            version: env!("CARGO_PKG_VERSION"),
+            version: env!("OPENBLADE_PRODUCT_VERSION"),
         }
     }
 }
@@ -173,13 +173,18 @@ impl History {
     /// Managed `RecordSummary(status, summary)`: a `Service`/`Reconcile`
     /// result. `status` is the managed `ControlOperationStatus` name.
     pub(crate) fn record_summary(&self, status: &str, summary: &str) {
+        self.record_subsystem("Service", status, summary);
+    }
+
+    /// Managed `RecordSubsystem`: one subsystem's `Reconcile` result.
+    pub(crate) fn record_subsystem(&self, subsystem: &str, status: &str, summary: &str) {
         let timestamp = (self.clock)();
         let mut truncated = 0;
         let detail = self.clamp(summary, &mut truncated);
         self.add(
             CommandResult {
                 timestamp,
-                subsystem: "Service".into(),
+                subsystem: subsystem.into(),
                 action: "Reconcile".into(),
                 status: status.into(),
                 detail: Some(detail),

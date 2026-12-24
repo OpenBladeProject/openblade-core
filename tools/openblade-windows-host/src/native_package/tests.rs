@@ -998,6 +998,29 @@ fn a_fan_curve_service_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_cooling_pad_service_is_not_admitted_by_feature_or_marker() {
+    // The features and marker build.rs gives the admitted temporary-charge
+    // composition built with service-cooling-pad-v1. Packaging has not
+    // admitted the pad, so the reader refuses the image by name, and refuses
+    // the feature or a forged marker alone.
+    const MARKER: &str = "service-cooling-pad-v1";
+    let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", features, admitted).is_ok());
+    let mut built: Vec<&str> = features.split(',').chain([MARKER]).collect();
+    built.sort_unstable();
+    let built = built.join(",");
+    let marked = format!("{admitted},{MARKER}");
+    for claimed in [marked.as_str(), admitted, "none"] {
+        for role in ["service", "agent"] {
+            assert!(capabilities(2, role, &built, claimed).is_err());
+            assert!(capabilities(1, role, &built, claimed).is_err());
+        }
+    }
+    assert!(capabilities(2, "service", features, &marked).is_err());
+}
+
+#[test]
 fn a_lighting_service_is_not_admitted_by_feature_or_marker() {
     // The features and marker build.rs gives the admitted temporary-charge
     // composition built with service-lighting-v1. Packaging has not admitted
@@ -2397,16 +2420,19 @@ fn the_identity_bounds_match_the_managed_and_build_script_bounds() {
     ] {
         assert_eq!(MANAGED_ARTIFACT.matches(&constant).count(), 1, "{constant}");
     }
-    // build.rs mounts the same module once and names the bound only in its
-    // assert, path-qualified. This is a text check: it catches a second module,
-    // import or binding named identity_bound written in build.rs (including
-    // another #[path] mount), another use of the bound, and a changed
-    // condition or message. It cannot see a name brought in by a macro or an
-    // include!, or a cfg-dependent definition inside identity_bound.rs.
+    // build.rs mounts the same module once, beside the product version's,
+    // and names the bound only in its assert, path-qualified. This is a text
+    // check: it catches a second module, import or binding named
+    // identity_bound written in build.rs (including another #[path] mount),
+    // another use of the bound, and a changed condition or message. It cannot
+    // see a name brought in by a macro or an include!, or a cfg-dependent
+    // definition inside identity_bound.rs.
     let build = include_str!("../../build.rs");
     let module = "#[path = \"src/native_package/identity_bound.rs\"]\nmod identity_bound;\n";
     assert_eq!(build.matches(module).count(), 1);
-    assert_eq!(build.matches("#[path").count(), 1);
+    let version = "#[path = \"src/product_version.rs\"]\nmod product_version;\n";
+    assert_eq!(build.matches(version).count(), 1);
+    assert_eq!(build.matches("#[path").count(), 2);
     assert_eq!(build.matches("identity_bound").count(), 4);
     assert_eq!(build.matches("MAX_IDENTITY_BYTES").count(), 2);
     assert_eq!(
@@ -2915,6 +2941,29 @@ fn the_fan_stop_guardian_client_is_never_admitted_by_feature_or_marker() {
         for schema in [1, 2] {
             assert!(capabilities(schema, role, &feature, temporary).is_err());
             assert!(capabilities(schema, role, profiles, &marked).is_err());
+        }
+    }
+}
+
+#[test]
+fn the_power_observation_is_never_admitted_by_feature_or_marker() {
+    // The periodic adapter classification starts reconciliations. No
+    // packaging stage has admitted it: a record that carries its feature or
+    // its marker is refused by name in either role or schema, whatever else
+    // it claims, the features it implies included or left out.
+    const MARKER: &str = "service-power-observation-v1";
+    let admitted = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let temporary = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", admitted, temporary).is_ok());
+    let feature = admitted.replace(
+        "service-temporary-charge-v1,",
+        "service-power-observation-v1,service-temporary-charge-v1,",
+    );
+    let marked = format!("{temporary},{MARKER}");
+    for role in ["service", "agent"] {
+        for schema in [1, 2] {
+            assert!(capabilities(schema, role, &feature, temporary).is_err());
+            assert!(capabilities(schema, role, admitted, &marked).is_err());
         }
     }
 }

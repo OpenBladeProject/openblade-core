@@ -50,7 +50,7 @@ public sealed class NativeFirmwareQueryVectorTests
         payload => BatteryValidationProtocol.TryDecodeQuery(payload.Span, out _)), "D0", "FF");
     private static readonly Getter FirstThermal = Thermal(ThermalChannel.First, "01010200", "01010100");
     private static readonly Getter SecondThermal = Thermal(ThermalChannel.Second, "01020200", "01010200");
-    private static readonly Getter CpuLevel = Level(CustomPerformanceDomain.Cpu, "010102", "010103");
+    private static readonly Getter CpuLevel = Level(CustomPerformanceDomain.Cpu, "010102", "010105");
     private static readonly Getter GpuLevel = Level(CustomPerformanceDomain.Gpu, "010202", "010102");
     private static readonly Getter FirstFan = Fan(FanRpmSelector.First, "010122", "010222");
     private static readonly Getter SecondFan = Fan(FanRpmSelector.Second, "010200", "000200");

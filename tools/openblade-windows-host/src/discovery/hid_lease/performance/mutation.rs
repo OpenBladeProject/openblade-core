@@ -211,8 +211,17 @@ pub(crate) trait Permit: Send + Sync {
     fn admits_setter(&self, _cancelled: &AtomicBool) -> bool {
         true
     }
+    /// How long a row of the journal this permit writes takes to append, by
+    /// its last few, `None` while none was measured. An owned cleanup, which is
+    /// paced before its first row, charges its rows at it
+    /// (`Pace::covers_before_rows`).
+    fn append_pace(&self) -> Option<Duration> {
+        None
+    }
     /// Time the pace must leave after this recipe's setters for work that
-    /// follows them inside the request, such as a paired NVML submission.
+    /// follows them inside the request, such as a paired NVML submission, or
+    /// for a recipe that slows after its last pace check
+    /// (`hyperboost::cleanup`).
     fn reserve(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
@@ -428,16 +437,18 @@ impl Pace {
             limit,
         )
     }
-    /// `covers` before a recipe's first row, for owned fan cleanup, which
-    /// writes no Prepared row before its 31. No append is timed yet, so each
-    /// row left, the 31 included, is charged at the second longest exchange
-    /// so far, as every exchange but one is: one stall is charged once, at
-    /// its own length, and does not refuse a handback with seconds to spare,
-    /// while a device slow throughout has two slow baseline exchanges by now.
+    /// `covers` before a recipe's first row, for owned cleanup, which writes
+    /// no Prepared row before its first. This recipe has timed no append, so
+    /// each row left, that first one included, is charged at what the journal's
+    /// last rows took (`append`, `Permit::append_pace`): the owner's own went
+    /// through the same journal. A journal is slow for its own reasons, so no
+    /// exchange says what a row costs; only a store that has appended nothing
+    /// falls back to the second longest one.
     /// A cleanup that cannot finish by its deadline ends with no row and no
     /// setter, instead of leaving an unsettled 31 or 4x row.
     pub(super) fn covers_before_rows<P: Port, A>(
         reader: &Reader<P, A>,
+        append: Option<Duration>,
         exchanges: u32,
         setters: u32,
         fixed: Duration,
@@ -445,7 +456,8 @@ impl Pace {
     ) -> bool {
         let measured = &reader.exchanges;
         let appends = 1 + APPENDS_PER_SETTER * setters + CLOSING_APPENDS;
-        ends_by(measured, exchanges, appends, measured.second, fixed, limit)
+        let append = append.unwrap_or(measured.second);
+        ends_by(measured, exchanges, appends, append, fixed, limit)
     }
 }
 /// Whether `exchanges` at the measured pace, `appends` rows of `append` each
@@ -662,6 +674,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
         if permit.cleanup()
             && !Pace::covers_before_rows(
                 attempt.reader,
+                permit.append_pace(),
                 remaining,
                 all_setters,
                 permit.reserve(),

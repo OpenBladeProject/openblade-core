@@ -115,9 +115,9 @@ impl<P: Port> Reader<P, ReadAdmission> {
             };
             // Automatic requested and already reported: a true no-op when the
             // plan is unchanged or no native plan exists (Automatic fans under
-            // Silent and Custom, or under a battery selector on unclassified
-            // power). Nothing is written; the reply names any saved destination
-            // left unapplied. A plan that changes the destination applies it.
+            // Custom, or under a battery selector on unclassified power).
+            // Nothing is written; the reply names any saved destination left
+            // unapplied. A plan that changes the destination applies it.
             // The permit refuses HyperBoost here (managed read parity).
             if !intent.manual() && automatic_handback(baseline) && plan.is_none_or(|p| p.unchanged)
             {
@@ -209,7 +209,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
         // owner's reserved IDs, so the owner's one attempt stays spent.
         if cleanup {
             let (remaining, fixed) = pace_of(&plan);
-            if !Pace::covers_before_rows(a.reader, remaining, plan.setters() as u32, fixed, limit) {
+            if !Pace::covers_before_rows(
+                a.reader,
+                permit.append_pace(),
+                remaining,
+                plan.setters() as u32,
+                fixed,
+                limit,
+            ) {
                 a.completed = true;
                 return None;
             }
@@ -247,6 +254,15 @@ impl<P: Port> Reader<P, ReadAdmission> {
         let mut last_state = None;
         let mut last_target = None;
         for (group_index, group) in groups.iter().enumerate() {
+            // An entry's target pair, and the readback before it, wait after its
+            // state pair as managed does: read earlier, the pair could still be
+            // the value just written rather than the one firmware kept.
+            if group_index == 1
+                && let Some(at) = last_state
+            {
+                sleep_until(limit.deadline.min(at + Duration::from_millis(210))).await;
+                limit.check().ok()?;
+            }
             if group_index == 1 && plan.intermediate {
                 let observed = a
                     .read_reserved_pair(&mut authorize, admission, limit, ids[ids.len() - 2], false)
@@ -256,12 +272,6 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 }
             }
             for (index, command) in group.commands().into_iter().enumerate() {
-                if group_index == 1
-                    && let Some(at) = last_state
-                {
-                    sleep_until(limit.deadline.min(at + Duration::from_millis(210))).await;
-                    limit.check().ok()?;
-                }
                 if let Some(at) = last_target {
                     sleep_until(limit.deadline.min(at + Duration::from_millis(65))).await;
                     limit.check().ok()?;
@@ -390,9 +400,9 @@ impl<P: Port> Reader<P, ReadAdmission> {
 /// The exchanges a fan plan has left before its first setter, and its
 /// scheduled spacing. Each setter is one power read and its own exchange; the
 /// intermediate pair, the final pair and any Custom levels follow, and a
-/// return that rereads its stage has a pair before each setter. An entry
-/// waits up to 210 ms before its target pair, and a manual target pair 65 ms
-/// between its commands.
+/// return that rereads its stage has a pair before each setter. An entry waits
+/// up to 210 ms after its state pair, before the intermediate pair, and a
+/// manual target pair 65 ms between its commands.
 fn pace_of(plan: &Plan) -> (u32, Duration) {
     let remaining = 2 * plan.setters() as u32
         + 2 * u32::from(plan.intermediate)

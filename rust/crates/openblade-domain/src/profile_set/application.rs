@@ -148,7 +148,7 @@ impl Resolution<'_> {
 }
 
 /// `GetApplicationOverride` (`ProfileAutomationState.cs:632-641`).
-fn application_override<'a>(
+pub fn application_override<'a>(
     context: &ApplicationContext,
     profiles: &'a ProfileSet,
     source: PowerSource,

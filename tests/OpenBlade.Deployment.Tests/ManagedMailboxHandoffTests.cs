@@ -1,11 +1,15 @@
 using OpenBlade.Deployment;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class ManagedMailboxHandoffTests
+public sealed class ManagedMailboxHandoffTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Fact]
     public void ActualInitializerFaultCutRepairsOnlyTheNeverSelectedEmptyBootstrap()
     {

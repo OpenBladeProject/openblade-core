@@ -85,6 +85,10 @@ struct Staged {
 }
 
 pub(in crate::installed) struct Store {
+    /// Declared before `lock`, so an orderly end closes its files before
+    /// another process can take the owner writer and open them.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    kept: std::cell::Cell<Option<thermal_history_store::Kept>>,
     root: File,
     _ancestors: Vec<File>,
     lock: File,
@@ -136,6 +140,8 @@ impl Store {
         paths::verify_security(&root, Policy::ROOT)?;
         let lock = open(&root, "writer.lock", false)?;
         let mut result = Self {
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            kept: Default::default(),
             root,
             _ancestors: ancestors,
             lock,
@@ -179,6 +185,8 @@ impl Store {
         paths::check_regular_file(&lock)?;
         verify(&lock)?;
         let mut store = Self {
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            kept: Default::default(),
             root,
             _ancestors: vec![],
             lock,
@@ -341,62 +349,66 @@ impl Store {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
+        use crate::thermal_history::Backend;
+        let files = thermal_history_store::History::new(self);
         if !pending {
-            let view = self.journal_view()?;
+            let (view, kept) = self.journal_view(&files)?;
+            self.keep(kept, files);
             return Ok(view.physical.map(|_| view.tail));
         }
-        use crate::thermal_history::Backend;
-        thermal_history_store::History(self).read(
+        files.read(
             "thermal-mutation.journal.pending",
             crate::thermal_history::SEGMENT + 2048,
         )
     }
+    /// Appends rows: `bytes` is the whole new tail, over the `expected` one.
+    ///
+    /// Its reads are the active journal three times, the sealed names once
+    /// (`journal_head`) and the stage it wrote. The first proves that the rows
+    /// extend what is on disk, after the segments this process authenticated;
+    /// the second, right before the rename, that this is still what the rename
+    /// replaces; the third, through a new open, that the name now holds the
+    /// rows. Each first proves the owner custody (`History::read`).
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn journal_replace(
         &self,
         expected: Option<&[u8]>,
         bytes: &[u8],
     ) -> io::Result<()> {
+        use crate::thermal_history::{ACTIVE, Backend, SEGMENT};
         self.verify_journal_custody()?;
         self.validate_journal_owners(bytes).map_err(|_| {
             crate::installed::readiness::thermal_mutation::fatal_admission(
                 "Thermal settlement original owner binding is invalid.",
             )
         })?;
-        let view = self.journal_view()?;
-        if bytes.len() > 1024 * 1024 || view.tail.as_slice() != expected.unwrap_or_default() {
+        let files = thermal_history_store::History::new(self);
+        let (view, kept) = self.journal_head(&files)?;
+        // The rows on disk are validated as the head of the ones that replace
+        // them, so a replacement that is not an append is refused, and so is
+        // one that would complete a torn last row.
+        if bytes.len() > SEGMENT
+            || view.tail.last().is_some_and(|end| *end != b'\n')
+            || view.physical.as_ref().map(|_| view.tail.as_slice()) != expected
+            || !bytes.starts_with(&view.tail)
+        {
             return Err(deny());
         }
-        let proposed = crate::thermal_history::View {
-            physical: None,
-            tail: bytes.to_vec(),
-            sequence: view.sequence,
-            head: view.head.clone(),
-        };
-        crate::thermal_history::inspect_prefix(
-            &thermal_history_store::History(self),
-            &proposed,
-            |e, r| self.join_row(e, r),
-        )?;
-        let physical = if view.sequence == 0 {
-            bytes.to_vec()
-        } else {
-            crate::thermal_history::envelope(view.sequence, &view.head, bytes)
-        };
-        if self.journal_read(false)?.as_deref() != expected {
-            return Err(deny());
-        }
+        kept.sealed.continues(bytes, |e, r| self.join_row(e, r))?;
+        let physical = kept.sealed.active(bytes);
         self.replace_staged(
             Staged {
                 stage: "thermal-mutation.journal.pending",
-                target: "thermal-mutation.journal",
+                target: ACTIVE,
                 boundary: "journal",
                 protection: "Thermal settlement staging protection is invalid.",
             },
             &physical,
-            &|| Ok(self.journal_read(false)?.as_deref() == expected),
-            &|| Ok(self.journal_read(false)?.as_deref() == Some(bytes)),
-        )
+            &|| Ok(files.read(ACTIVE, SEGMENT + 2048)? == view.physical),
+            &|| Ok(files.read(ACTIVE, SEGMENT + 2048)?.as_ref() == Some(&physical)),
+        )?;
+        self.keep(kept, files);
+        Ok(())
     }
     /// Publishes `physical` as `names.target` through its same-directory
     /// stage: created new (a stage left behind refuses), its identity and

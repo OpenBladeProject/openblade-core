@@ -157,7 +157,7 @@ type Frame = [u8; FRAME_LENGTH];
 ))]
 const QUERY_RESERVE: Duration = Duration::from_millis(500);
 /// The time one SET or one GET is allowed when deciding whether to send.
-const TRANSFER: Duration = Duration::from_millis(50);
+pub(crate) const TRANSFER: Duration = Duration::from_millis(50);
 /// What one query exchange needs to complete: its SET, the settle and its
 /// GET. A SET sent without it is likely to time out, which quarantines its
 /// ID for the rest of the process, so no query SET is sent with less.

@@ -24,6 +24,9 @@ mod gpu_tuning_restore;
 #[cfg(feature = "service-hyperboost-v1")]
 #[path = "hyperboost_lifecycle.rs"]
 mod hyperboost_lifecycle;
+#[cfg(feature = "service-power-observation-v1")]
+#[path = "power_class.rs"]
+mod power_class;
 #[path = "power_only_release.rs"]
 mod power_only_release;
 #[path = "request_triggers_startup.rs"]

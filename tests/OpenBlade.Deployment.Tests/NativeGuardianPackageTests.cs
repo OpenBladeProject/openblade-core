@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -9,8 +10,11 @@ namespace OpenBlade.Deployment.Tests;
 // like the other two images. ProductionRefuses... holds the closed constant.
 // Private filesystem only, no image is started.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class NativeGuardianPackageTests
+public sealed class NativeGuardianPackageTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string GuardianFile = "OpenBlade.FanStop.Guardian.exe", GuardianEntry = @"app\" + GuardianFile;
     private const string Closed = "A native package with the Fan Stop guardian is not admitted.";
     private static readonly LocalDevNativePackageTrust Trust = LocalDevNativePackageTrust.Default;

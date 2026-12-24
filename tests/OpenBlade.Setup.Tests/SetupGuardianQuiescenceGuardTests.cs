@@ -90,6 +90,35 @@ public sealed class SetupGuardianQuiescenceGuardTests
         Assert.True(other.Disposed);
     }
 
+    // What Setup asks before it starts the installed Service again. Only a
+    // guardian under an open reservation can still own the fans, and whatever
+    // cannot be read may be one.
+    [Theory]
+    [InlineData("none", "installed", false)]
+    [InlineData("none", "unreadable", false)]
+    [InlineData("open", "none", false)]
+    [InlineData("open", "other", false)]
+    [InlineData("open", "installed", true)]
+    [InlineData("open", "unreadable", true)]
+    [InlineData("unreadable", "none", true)]
+    public void OnlyAGuardianUnderAnOpenReservationMayOwnTheFans(string reservation, string process, bool refused)
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-owner"));
+        const string image = "OpenBlade.FanStop.Guardian.exe";
+        ObservedProcess? guardian = process == "none" ? null : new(() => process == "unreadable" ? throw new Win32Exception(5)
+            : Path.Combine(process == "other" ? Path.GetTempPath() : paths.InstallDirectory, image));
+        var guard = new SetupGuardianQuiescenceGuard(paths, new Processes(guardian is null ? [] : [guardian]), path => reservation switch
+        {
+            "none" => throw new FileNotFoundException(),
+            "unreadable" => throw new UnauthorizedAccessException(),
+            _ => path.EndsWith("pending.json", StringComparison.Ordinal) ? FileAttributes.Normal : FileAttributes.Directory,
+        });
+
+        if (refused) { Assert.Throws<InvalidOperationException>(guard.EnsureNoFanOwner); } else { guard.EnsureNoFanOwner(); }
+
+        Assert.Equal(reservation == "open", guardian?.Disposed ?? reservation == "open");
+    }
+
     // Windows lists it and it ends before Setup looks at it. The path of a
     // process that is gone cannot be read, which would block otherwise.
     [Fact]

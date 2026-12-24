@@ -28,6 +28,67 @@ const HOLDERS: &[&str] = &[
 /// The admission's names, whole.
 const NAMES: [&str; 2] = ["dyn Cleanup", "CleanupGuard"];
 
+/// The names of the seam the tests replace, and the only non-test files that
+/// may name each: what the loaded origin and Windows read, and the capture
+/// over them.
+const SEAM: [(&str, &[&str]); 3] = [
+    (
+        "TrustedOrigin",
+        &[
+            "loaded_origin.rs",
+            "mailbox_read.rs",
+            "origin_trust.rs",
+            "thermal_native.rs",
+        ],
+    ),
+    ("CleanupSuppliers", &["thermal_native.rs"]),
+    ("capture_over", &["thermal_native.rs"]),
+];
+
+/// Production's own side of that seam, which no test runs, whole: each is one
+/// delegation to what the tests do run, in its own trust form.
+const DELEGATIONS: [(&str, &str); 5] = [
+    (
+        "windows/scm/installed/thermal_native.rs",
+        "    pub(super) fn capture(
+        origin: Arc<Origin>,
+        custody: Arc<dyn ReadCustody>,
+        scope: CleanupScope,
+    ) -> io::Result<Arc<Self>> {
+        Self::capture_over(origin, custody, scope, Box::new(WindowsSuppliers::native()))
+    }
+",
+    ),
+    (
+        "windows/scm/installed/mailbox_read.rs",
+        "    fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
+        owned_stop_admission(&self.state, self.origin.as_ref(), self.proof)
+    }
+",
+    ),
+    (
+        "windows/scm/installed/mailbox_read.rs",
+        "    fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
+        cleanup_admission(&self.state, self.origin.as_ref(), scope, self.proof)
+    }
+",
+    ),
+    (
+        "loaded_origin.rs",
+        "    pub(crate) fn verify_owned_stop(&self) -> io::Result<()> {
+        self.verify_as(Trust::OwnedStop)
+    }
+",
+    ),
+    (
+        "loaded_origin.rs",
+        "    pub(crate) fn owned_stop_committed(&self) -> io::Result<bool> {
+        self.committed_as(Trust::OwnedStop)
+    }
+",
+    ),
+];
+
 fn host() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
@@ -64,30 +125,53 @@ fn names(text: &str, ident: &str) -> bool {
     })
 }
 
+/// The non-test files that name any of `idents`, by path.
+fn naming(idents: &[&str]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    sources(&host(), &mut files);
+    files.retain(|file| {
+        let text = fs::read_to_string(file).unwrap();
+        idents.iter().any(|ident| names(&text, ident))
+    });
+    files
+}
+fn file_names(files: &[PathBuf]) -> Vec<&str> {
+    let mut names: Vec<_> = files
+        .iter()
+        .map(|file| file.file_name().unwrap().to_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
 #[test]
 fn only_the_reviewed_permits_hold_the_cleanup_admission() {
     let installed = host().join("windows/scm/installed");
-    let mut files = Vec::new();
-    sources(&host(), &mut files);
-    let mut naming: Vec<String> = files
-        .iter()
-        .filter(|file| {
-            let text = fs::read_to_string(file).unwrap();
-            NAMES.iter().any(|name| names(&text, name))
-        })
-        .map(|file| {
-            assert_eq!(
-                file.parent().unwrap(),
-                installed,
-                "{} names the cleanup admission outside the installed Service",
-                file.display()
-            );
-            file.file_name().unwrap().to_str().unwrap().to_owned()
-        })
-        .collect();
-    naming.sort();
-    assert_eq!(naming, HOLDERS);
+    let holders = naming(&NAMES);
+    for file in &holders {
+        assert_eq!(
+            file.parent().unwrap(),
+            installed,
+            "{} names the cleanup admission outside the installed Service",
+            file.display()
+        );
+    }
+    assert_eq!(file_names(&holders), HOLDERS);
     // The scan reads the permits it pins.
     let lighting = fs::read_to_string(installed.join("lighting_mutation.rs")).unwrap();
     assert!(lighting.contains("struct StandbyPermit {\n    cleanup: Arc<dyn Cleanup>,"));
+}
+
+/// The rigs run the cleanup admission over scripted evidence, so what they
+/// leave out stays this small: a check added to production's side, or
+/// evidence from anywhere but the loaded origin and Windows, needs a review.
+#[test]
+fn production_only_delegates_to_the_cleanup_admission_the_tests_run() {
+    for (ident, users) in SEAM {
+        assert_eq!(file_names(&naming(&[ident])), users, "{ident}");
+    }
+    for (file, delegation) in DELEGATIONS {
+        let text = fs::read_to_string(host().join(file)).unwrap();
+        assert_eq!(text.matches(delegation).count(), 1, "{file}: {delegation}");
+    }
 }

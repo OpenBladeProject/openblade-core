@@ -326,6 +326,11 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
         seen.push(changed(&rig, 4).await);
         assert_eq!(seen, [json!([0, 1]), json!([0]), json!([0, 1])], "{full}");
         assert_eq!(setters(&rig, from), [], "{full}");
+        // Only this feature serves the reapply.
+        if !cfg!(feature = "service-thermal-convergence-v1") {
+            rig.stop().await;
+            continue;
+        }
         let reply = rig
             .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
             .await;
@@ -340,6 +345,47 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
             "{full}"
         );
         assert_eq!(changed(&rig, 5).await, json!([]), "{full}");
+        rig.stop().await;
+    }
+}
+/// The same marks where the adapter is classified periodically: they follow
+/// the class a round settles on, whether the plug-in's own step read limited
+/// USB-C or no class at all. The round that then finds the full adapter clears
+/// them, as managed's reconciliation of that class does, and the next unplug
+/// leaves both settings again.
+#[cfg(feature = "service-power-observation-v1")]
+#[tokio::test]
+async fn the_settings_an_unplug_left_follow_the_classified_adapter() {
+    const USB_C: u8 = 10;
+    for first in [Some(USB_C), None] {
+        let rig = unplugged_under(value(2, 0), 2).await;
+        power_class::compose(&rig);
+        let from = sent(&rig);
+        let mut seen = Vec::new();
+        report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+        seen.push(changed(&rig, 1).await);
+        replug(&rig, USB_C);
+        for (n, actual) in [(2, first), (3, Some(USB_C)), (4, Some(15))] {
+            power_class::adapter(&rig, actual);
+            power_class::round(&rig).await;
+            seen.push(changed(&rig, n).await);
+        }
+        power_class::adapter(&rig, Some(15));
+        unplug(&rig);
+        power_class::round(&rig).await;
+        report(&rig, 3, Some(r"C:\Tools\Third.exe")).await;
+        seen.push(changed(&rig, 5).await);
+        let unread = if first.is_none() {
+            json!([0, 1])
+        } else {
+            json!([0])
+        };
+        assert_eq!(
+            seen,
+            [json!([0, 1]), unread, json!([0]), json!([]), json!([0, 1])],
+            "{first:?}"
+        );
+        assert_eq!(setters(&rig, from), [], "{first:?}");
         rig.stop().await;
     }
 }
@@ -575,8 +621,104 @@ async fn low_power_leaves_battery_fans_and_stop_hands_them_back() {
     assert_eq!(device(&rig), ([0; 2], [1; 2]));
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
     let from = sent(&rig);
+    rig.origin.stop();
     rig.stop().await;
     assert_eq!(setters(&rig, from), pair(0, 0));
+}
+
+/// `plugged_in` with Silent saved, and Fixed fans too where `fixed`, for the
+/// plugged-in profile alone.
+async fn silent_plugged_in(fixed: bool) -> Rig {
+    let files = files_with_profile(0, i32::from(fixed), json!({"pluggedIn":{"performance":2}}));
+    let rig = rig_at(files, 0);
+    report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
+    wired(&rig).await;
+    rig
+}
+
+/// Fans the plugged-in profile alone saves manual, under Silent: the unplug
+/// returns them with the battery preset's own pair and the replug writes
+/// Silent and enters them under it again. An application rule's preset waits
+/// for the return to Automatic, and Stop hands the fans back under Silent.
+#[tokio::test]
+async fn silent_profile_fans_return_on_unplug_and_enter_again_on_replug() {
+    let rig = silent_plugged_in(true).await;
+    let ac = rig.port.state.lock().unwrap().actual;
+    assert_eq!(device(&rig), ([5; 2], [1; 2]));
+    let from = sent(&rig);
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), pair(3, 0));
+    assert_eq!(device(&rig), ([3; 2], [0; 2]));
+    assert!(!rig.storage.outstanding_fan());
+    let from = sent(&rig);
+    replug(&rig, ac);
+    tick(&rig).await;
+    assert_eq!(
+        setters(&rig, from),
+        [pair(5, 0), pair(5, 1), target(37)].concat()
+    );
+    let from = sent(&rig);
+    report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert!(
+        setters(&rig, from).iter().all(|(command, _)| *command == 1),
+        "{:?}",
+        setters(&rig, from)
+    );
+    assert_eq!(device(&rig), ([5; 2], [1; 2]));
+    let from = sent(&rig);
+    rig.stop().await;
+    assert_eq!(setters(&rig, from), pair(5, 0));
+}
+
+/// A saved Fixed override under Silent runs on both sides as targets alone,
+/// since an entry under Silent is refused on battery but manual fans keep
+/// their selector there. The return on battery applies the battery preset.
+#[tokio::test]
+async fn silent_fans_stay_manual_across_an_unplug_and_a_replug() {
+    let rig = silent_plugged_in(false).await;
+    let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let ac = rig.port.state.lock().unwrap().actual;
+    for battery in [true, false, true] {
+        let from = sent(&rig);
+        if battery {
+            unplug(&rig);
+        } else {
+            replug(&rig, ac);
+        }
+        tick(&rig).await;
+        assert_eq!(setters(&rig, from), target(37), "{battery}");
+        assert_eq!(device(&rig), ([5; 2], [1; 2]), "{battery}");
+        assert!(!rig.storage.pending());
+    }
+    let from = sent(&rig);
+    let reply = rig.request(fan_request(3, Some(0), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(setters(&rig, from), pair(3, 0));
+    rig.stop().await;
+}
+
+/// The low-power gate writes nothing to manual fans under Silent, and Stop
+/// after the resume hands them back under it.
+#[tokio::test]
+async fn low_power_leaves_silent_fans_and_stop_hands_them_back() {
+    let rig = silent_plugged_in(true).await;
+    let written = writes(&rig);
+    suspend(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written);
+    assert!(rig.storage.outstanding_fan());
+    resume(&rig);
+    tick(&rig).await;
+    assert_eq!(device(&rig), ([5; 2], [1; 2]));
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
+    let from = sent(&rig);
+    rig.origin.stop();
+    rig.stop().await;
+    assert_eq!(setters(&rig, from), pair(5, 0));
 }

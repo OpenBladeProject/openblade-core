@@ -58,6 +58,7 @@ fn bundle(versions: Json, history: Snapshot, tokens: Vec<String>) -> Bundle {
         tokens,
         firmware_queries: Vec::new(),
         hid_descriptors: None,
+        hyperboost_ownership: None,
     }
 }
 
@@ -218,6 +219,7 @@ fn read_bundle(input: &Value) -> Bundle {
             .get("hidDescriptors")
             .filter(|report| !report.is_null())
             .map(|report| serde_json::from_value(report.clone()).unwrap()),
+        hyperboost_ownership: None,
     }
 }
 
@@ -421,6 +423,7 @@ fn request(status: Value, history: Snapshot) -> Request {
         metadata: metadata(Vec::new()),
         firmware_queries: Vec::new(),
         hid_descriptors: Report::model_not_recognized(),
+        hyperboost_ownership: None,
         live_readings_enabled: false,
     }
 }
@@ -457,6 +460,18 @@ fn an_archive_reads_back_with_the_managed_entry_order() {
             "logs.jsonl",
         ]
     );
+}
+
+#[test]
+fn an_archive_carries_the_ownership_record_it_was_given() {
+    let mut request = request(native_status(), Snapshot::default());
+    request.hyperboost_ownership = Some(Json::str("journal record"));
+    let archive = build(request, &Cancel::default()).unwrap();
+    let entry = read::entries(&archive.bytes)
+        .into_iter()
+        .find(|(name, _)| name == "hyperboost-ownership.json")
+        .unwrap();
+    assert_eq!(entry.1, b"\"journal record\"");
 }
 
 // The archive copies the record beside a history whose tokens occur in it.

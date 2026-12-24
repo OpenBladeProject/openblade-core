@@ -63,16 +63,23 @@
 //! (`Runtime::drop_for_controller`, which a report's refused capture takes
 //! as well).
 use super::*;
+use crate::installed::readiness::mailbox_read::OWN_READ_BUDGET;
 use std::sync::atomic::AtomicU64;
+
+#[cfg(feature = "service-power-observation-v1")]
+#[path = "power_class.rs"]
+pub(in super::super) mod power_class;
 
 /// An inter-tick gap this long is time the Service did not run, such as
 /// Modern Standby without a suspend notice: the reporter could not renew
 /// then either, so the lease is renewed as at a gate boundary. Every tick
 /// stamps its time after its attempt, so an attempt is no gap. A tick that
-/// finds a request holding the mutation gate stamps it too, so a long
-/// request is no gap, unless the gap is already this long: a request that
-/// takes the gate at a wake must not erase the sleep before it.
+/// finds a request holding the mutation gate, samples the adapter or exits
+/// for a cooling pad that left stamps it too (`Runtime::running`), so a long
+/// request is no gap. A read the source makes for itself ends at its deadline
+/// at the latest, which leaves room here for the origin tick's interval.
 const SLEPT: std::time::Duration = std::time::Duration::from_secs(5);
+const _: () = assert!(OWN_READ_BUDGET.as_millis() + 500 < SLEPT.as_millis());
 /// The least time between two attempts of one cause whose steps ran and
 /// left the debt owed. Epoch moves within it only mark the cause due, so a
 /// burst of notices, such as battery-level ones, takes one retry.
@@ -161,7 +168,10 @@ impl Pending {
     /// next tick, whatever its last attempt waited for.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     fn renewed(prior: Option<Self>) -> Self {
         prior.map_or(Self::new(false), |prior| Self {
@@ -306,14 +316,8 @@ impl Runtime {
         #[cfg(feature = "service-fan-stop-v1")]
         self.fan_stop_gate(gate);
         let Ok(_serial) = self.gate.try_lock() else {
-            // The Service is running while a request holds the gate: no gap,
-            // unless the gap before it already is one.
-            if let Some(tick) = self.lifecycle.borrow_mut().as_mut() {
-                let now = Instant::now();
-                if now.saturating_duration_since(tick.at) < SLEPT {
-                    tick.at = now;
-                }
-            }
+            // The Service is running while a request holds the gate.
+            self.running();
             return Ok(None);
         };
         verify_retained_failure(&self.fatal)?;
@@ -337,6 +341,20 @@ impl Runtime {
                 let slept = now.saturating_duration_since(prior.at) >= SLEPT;
                 let expired = self.renew_or_expire_lease(causes.boundary || slept || low);
                 (causes, slept, expired, prior.pending)
+            }
+        };
+        // The adapter classification's own cause: a changed class is a power
+        // change, and one confirmed again makes a parked cause due, as
+        // managed reruns its deferred transition at the next observation.
+        #[cfg(feature = "service-power-observation-v1")]
+        let causes = {
+            let news = self.power_news.take();
+            if let Some(pending) = pending.as_mut().filter(|_| news.recovered) {
+                pending.tried = None;
+            }
+            Causes {
+                power: causes.power || news.changed,
+                ..causes
             }
         };
         // Managed's automatic Fan Stop pauses at the same transitions: a gap
@@ -459,14 +477,29 @@ impl Runtime {
         Ok(snapshot)
     }
 
-    /// A display-off exit of owned HyperBoost left the pair a debt
-    /// (`owe_stored_intent`), and neither the gate nor the power kind moves
-    /// with it: the debt is a cause of its own for the next tick, under the
-    /// held mutation gate. Before the first tick there is nothing to renew,
-    /// since that tick activates the console user, which owes every class.
+    /// The Service runs now: no gap since the last tick, unless it already is
+    /// one. What takes the gate at a wake must not erase the sleep before it.
+    pub(in super::super) fn running(&self) {
+        if let Some(tick) = self.lifecycle.borrow_mut().as_mut() {
+            let now = Instant::now();
+            if now.saturating_duration_since(tick.at) < SLEPT {
+                tick.at = now;
+            }
+        }
+    }
+
+    /// An exit of owned HyperBoost outside low power, at a display-off or for
+    /// a pad that left, left the pair a debt (`owe_stored_intent`), and
+    /// neither the gate nor the power kind moves with it: the debt is a cause
+    /// of its own for the next tick, under the held mutation gate. Before the
+    /// first tick there is nothing to renew, since that tick activates the
+    /// console user, which owes every class.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     pub(in super::super) fn lifecycle_owes(&self) {
         if let Some(tick) = self.lifecycle.borrow_mut().as_mut() {
@@ -663,6 +696,8 @@ impl Runtime {
             )
             .await?;
         let debt = reconciled.after(owed, attempts);
+        #[cfg(feature = "service-power-observation-v1")]
+        self.applied_power(owed, debt, reconciled.unchanged, &storage)?;
         self.owe(key, debt);
         // A debt left owed ran nothing possibly submitted and has retries
         // left, or was deferred (`Reconciled::after`): a step the write epoch
@@ -921,7 +956,10 @@ mod tests {
     /// drift.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     #[test]
     fn a_hyperboost_exit_renews_the_cause_and_keeps_what_it_owed() {
