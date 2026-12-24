@@ -12,6 +12,9 @@ use std::{
 
 const PROVISIONAL: &str = "selection-00000000000000000001-0.bin";
 const COMMITTED: &str = "selection-00000000000000000001-1.bin";
+const UNRESOLVED: &str = "selection-00000000000000000001-2.bin";
+const RETIRED: &str = "selection-00000000000000000001-3.bin";
+const NEXT: &str = "selection-00000000000000000002-0.bin";
 const PHASE: &str = "epoch/Committed.bin";
 const TICK: Duration = Duration::from_millis(1);
 
@@ -41,6 +44,12 @@ fn record_of(phase: &str, package: &str) -> Vec<u8> {
 }
 fn record(phase: &str) -> Vec<u8> {
     record_of(phase, "3")
+}
+/// The provisional record of the epoch after it.
+fn next_record() -> Vec<u8> {
+    let next = String::from_utf8(record("Provisional")).unwrap();
+    let next = next.replace(&"1".repeat(32), &"8".repeat(32));
+    next.replace("\n1\n", "\n2\n").into_bytes()
 }
 
 /// A store's root with one epoch, as a process that loaded it sees it.
@@ -179,9 +188,8 @@ fn a_loaded_selection_cannot_be_held_against_its_process() {
 #[test]
 fn a_changed_selection_is_refused_with_and_without_locks() {
     let other = record_of("Committed", "7");
-    let newer = "selection-00000000000000000002-0.bin";
     type Change<'a> = (&'a str, &'a dyn Fn(&Root));
-    let changes: [Change; 5] = [
+    let changes: [Change; 6] = [
         ("replaced by its own bytes", &|root| {
             root.publish(CURRENT, &record("Committed"))
         }),
@@ -189,12 +197,11 @@ fn a_changed_selection_is_refused_with_and_without_locks() {
         ("missing", &|root| {
             fs::rename(root.path(CURRENT), root.path("aside.bin")).unwrap()
         }),
-        ("newer record", &|root| {
-            root.publish(newer, &record("Committed"))
+        ("newer record", &|root| root.publish(NEXT, &next_record())),
+        ("unresolved", &|root| {
+            root.publish(UNRESOLVED, &record("Unresolved"))
         }),
-        ("retired", &|root| {
-            root.publish("selection-00000000000000000001-3.bin", &record("Committed"))
-        }),
+        ("retired", &|root| root.publish(RETIRED, &record("Retired"))),
     ];
     for (change, apply) in changes {
         for lock in [false, true] {
@@ -305,11 +312,68 @@ fn a_record_of_the_commit_that_is_held_delays_it_for_a_bounded_time() {
 /// A committed epoch has no next record to wait for.
 #[test]
 fn a_new_record_held_against_a_committed_epoch_is_refused_at_once() {
-    for name in [CURRENT, "selection-00000000000000000002-0.bin"] {
+    for (name, bytes) in [
+        (CURRENT, record("Committed")),
+        (UNRESOLVED, record("Unresolved")),
+        (RETIRED, record("Retired")),
+        (NEXT, next_record()),
+    ] {
         let mut root = Root::loaded("Committed");
-        root.publish(name, &record("Committed"));
+        root.publish(name, &bytes);
         let _holder = root.sharing_nothing(name).unwrap();
         assert!(root.verify().is_err(), "{name}");
+    }
+}
+
+#[test]
+fn a_provisional_epoch_refuses_at_once_what_is_not_its_commit() {
+    let committed = record("Committed");
+    let unresolved = record("Unresolved");
+    type Change<'a> = (&'a str, &'a dyn Fn(&Root));
+    let changes: [Change; 7] = [
+        ("unresolved", &|root| root.publish(UNRESOLVED, &unresolved)),
+        ("rolled back", &|root| {
+            root.publish_all(&[UNRESOLVED, CURRENT], &unresolved)
+        }),
+        ("rolled back after its phase record", &|root| {
+            root.publish(PHASE, &committed);
+            root.publish_all(&[UNRESOLVED, CURRENT], &unresolved);
+        }),
+        ("retired", &|root| {
+            root.publish_all(&[RETIRED, CURRENT], &record("Retired"))
+        }),
+        ("next epoch", &|root| {
+            root.publish_all(&[NEXT, CURRENT], &next_record())
+        }),
+        ("another package", &|root| {
+            root.publish_all(&[PHASE, COMMITTED, CURRENT], &record_of("Committed", "7"))
+        }),
+        ("no phase record", &|root| {
+            root.publish_all(&[COMMITTED, CURRENT], &committed)
+        }),
+    ];
+    for (change, apply) in changes {
+        let mut root = Root::loaded("Provisional");
+        apply(&root);
+        assert!(root.verify().is_err(), "{change}");
+        assert_eq!(root.epoch.phase, "Provisional", "{change}");
+    }
+}
+
+/// Whoever hides a rollback delays the refusal and changes nothing else.
+#[test]
+fn a_held_rollback_is_refused_once_it_can_be_read() {
+    for name in [UNRESOLVED, CURRENT, PHASE] {
+        let mut root = Root::loaded("Provisional");
+        root.publish(PHASE, &record("Committed"));
+        root.publish_all(&[UNRESOLVED, CURRENT], &record("Unresolved"));
+        let holder = root.sharing_nothing(name).unwrap();
+        assert_eq!(root.verify().unwrap(), Verified::Held, "{name}");
+        root.now += PROMOTION_BUDGET - TICK;
+        assert_eq!(root.verify().unwrap(), Verified::Held, "{name}");
+        drop(holder);
+        assert!(root.verify().is_err(), "{name}");
+        assert_eq!(root.epoch.phase, "Provisional", "{name}");
     }
 }
 
@@ -343,6 +407,44 @@ fn an_attempt_has_one_wait_for_everything() {
     drop(holder);
     root.now += PROMOTION_BUDGET;
     assert!(root.verify().is_err());
+}
+
+#[test]
+fn a_start_refuses_a_newest_record_under_another_name_than_its_own() {
+    let mut root = Root::new("Committed");
+    root.publish(RETIRED, &record("Committed"));
+    assert!(root.load().is_err());
+}
+
+/// The records a process holds after a commit. Setup replaces `current.bin`
+/// alone, and nobody writes any of them.
+#[test]
+fn held_records_keep_their_bytes_and_have_one_name() {
+    for name in [PHASE, COMMITTED, CURRENT] {
+        let mut root = Root::loaded("Provisional");
+        root.publish_all(&[PHASE, COMMITTED, CURRENT], &record("Committed"));
+        assert_eq!(root.verify().unwrap(), Verified::Committed);
+        let path = root.path(name);
+        assert!(OpenOptions::new().write(true).open(&path).is_err());
+        if name != CURRENT {
+            assert!(fs::remove_file(&path).is_err(), "{name}");
+            let stage = root.files.file("receipt.tmp");
+            assert!(fs::rename(stage, &path).is_err(), "{name}");
+        }
+        assert_eq!(root.verify().unwrap(), Verified::Unchanged, "{name}");
+        fs::hard_link(&path, root.path("epoch/alias.bin")).unwrap();
+        assert!(root.verify().is_err(), "{name}");
+    }
+}
+
+/// Setup replaces `current.bin` while the epoch is provisional, so there an
+/// equal file is followed. `a_changed_selection_is_refused_with_and_without_locks`
+/// has the committed epoch, which refuses it.
+#[test]
+fn a_provisional_epoch_follows_an_equal_current_record() {
+    let mut root = Root::loaded("Provisional");
+    root.publish(CURRENT, &record("Provisional"));
+    assert_eq!(root.verify().unwrap(), Verified::Unchanged);
 }
 
 #[test]
