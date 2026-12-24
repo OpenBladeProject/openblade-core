@@ -162,10 +162,9 @@ holds the live set. The journal format is unchanged.
 The seed reads the journal as release does (`journal_read_release`). That
 authenticates the active tail and, unless this process already did, every
 archived segment, opening the historical package files that prove each battery
-and temporary-charge row's producer, but never recovers. So an interrupted roll
-makes the seed find nothing instead of completing the roll when the source is
-composed. No later mutation completes it either: a process that starts over an
-interrupted roll does not follow a clean end and never writes
+and temporary-charge row's producer, but never finishes a roll. Beside an
+unfinished roll it reads the old journal. No later mutation follows: a process
+that starts over an unfinished roll does not follow a clean end and never writes
 ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
 The seed searches only the active tail, so a request in an archived segment adds
 nothing. A failed read is retried once. A read that fails fatal admission is not retried; the source
@@ -180,21 +179,49 @@ startup.
 
 ## Publication and metadata recovery
 
-Under the same original custody, create-new segment, checkpoint and roll records
-are flushed and independently reopened/read back. The exact old active bytes are
-compared before publication. A separate thermal-mutation.journal.rollover file
-stages the new active envelope; it is flushed/read back before same-directory
-rename, final flush and independent readback. This staging name is never a
-firmware submission pending record.
+A roll creates four files, each only after the one before it is flushed and
+read back: segment-N, checkpoint-N and roll-N, then
+thermal-mutation.journal.rollover with the new journal, which finally takes the
+journal's name. The old journal is compared right before that rename. Until the
+rename it stays the authority, and it still holds every row the segment
+repeats. The rename is flushed, and the new journal is read back under its
+name. The Service writes, flushes and reads back each file through the one
+handle that created it, held without sharing. A virus scanner or another
+program that opens new files at once can therefore not come between a file and
+its readback, which would fail the roll.
 
-A complete matching roll/checkpoint/segment with independently settled old tail
-may finish exactly that metadata publication. Full predecessor evidence is checked
-before recovery. Partial or mismatched metadata remains preserved and denied.
-An archive/checkpoint without a complete roll intent is deliberately denied.
-After active rename, the same immutable chain authenticates the published state.
-thermal-mutation.journal.pending always preserves possible firmware-submission
-ambiguity; rollover never consumes, deletes or reclassifies it. No firmware work,
-Retired record, replay or alternate command sequence is performed by recovery.
+A crash, a power loss or a full disk can cut this anywhere. What is then on disk
+is the old journal and the first one to four of these files, or already the new
+journal. `Roll` (`thermal_history.rs`) and `WindowsNativeThermalHistory.Read`
+judge those files the same way, from the journal alone:
+
+- They are the first files in the order above, numbered right after the
+  journal's sequence, with nothing else beside them.
+- Every file but the last holds exactly the bytes that follow from the journal.
+  The last was being written, so it may hold anything up to its full length, or
+  nothing.
+- The journal has at least one row, ends in a settled row and owns no fan
+  change, and there is no thermal-mutation.journal.pending. A roll never starts
+  otherwise, so an open row or a staged one is never hidden behind it.
+
+| Who finds them | What it does |
+| --- | --- |
+| The process whose roll failed | Finishes the roll at its next read of the journal: it writes the last file again and the ones after it, then renames. A cut there leaves the same kind of files. |
+| A later Service process | Reads the old journal and changes nothing. The run that rolled is still open, so the process is recovery-only. |
+| Setup, with the proven exit of the process that rolled | Reads the old journal, commits to the digests of the files, retires the generation and changes none of them. |
+| Anything else, such as a Stop, a reader without that proof, or a run that is Retired | Refuses. |
+
+Rows are never lost or counted twice: the finished segment holds exactly the
+rows of the old journal, and the generation commitment follows the rows, not
+the files. Files that break any of the rules above refuse everywhere and stay as
+they are, with the reason that they are files of a roll that the journal does
+not explain. A stage named thermal-mutation.journal.pending always preserves
+possible firmware-submission ambiguity; no roll starts beside it, consumes it,
+deletes it or reclassifies it. Finishing a roll sends no firmware command,
+publishes no Retired record and replays nothing.
+
+A stage that admits writes after a crash has to finish the roll before its
+first row. No such stage exists today.
 
 ## The head a process keeps
 
@@ -227,7 +254,7 @@ What finds a sealed file that changed while the process runs:
 
 - Changed, replaced, renamed or removed: Windows refuses it. The files are held
   without sharing, which also stops an administrator's ordinary tools. The files
-  a roll seals are held from their own readback.
+  a roll seals are held from their creation on.
 - Added: the list of names finds it at the next read or row. A row lists them
   before it stages, so a name added between that and its rename lets this one
   row through, with the setter it announces, and refuses the row after it.
@@ -246,8 +273,8 @@ Each operation takes the kept head and its files out of the store before it
 reads the journal, and puts them back only when all of it succeeded. A roll puts
 back the head of the exact bytes it sealed and read back. A failed read, a
 failed or uncertain write at any point of a row or a roll, or a panic drops
-them: the next operation authenticates everything again, finishing a completely
-recorded roll of its own process, or refuses. A capacity refusal is decided
+them: the next operation authenticates everything again, finishing an unfinished
+roll of its own process, or refuses. A capacity refusal is decided
 before anything is written and keeps them. An orderly end closes the files
 before it releases the writer lock. After a kill Windows closes them in any
 order, for some milliseconds, which Setup and the next start do not meet because
@@ -323,7 +350,9 @@ previous generation digest, exact row SHA-256 (including LF), and original Activ
 owner-record SHA-256 extends it. Physical boundaries do not affect this digest.
 
 OpenBlade.ThermalHistory.v1 commits sequence, checkpoint head and exact physical
-active digest (or explicit known-empty). OpenBlade.NativeOwnerHistory.v2 commits
+active digest (or explicit known-empty). Beside an unfinished roll it is
+OpenBlade.ThermalHistory.v2, with the digest of each of the roll's files after
+them. OpenBlade.NativeOwnerHistory.v2 commits
 the legacy owner-chain commitment and fresh thermal commitment. Truly no-thermal
 history keeps its existing v1 owner commitment.
 
@@ -389,7 +418,9 @@ owned row must belong to the exited owner:
 
 A staged thermal-mutation.journal.pending is preserved and its SHA-256 committed,
 whatever it holds and also when it holds no bytes.
-Any .rollover file still refuses retirement.
+The files of an unfinished roll are read as described
+[above](#publication-and-metadata-recovery). They are no handback of their own,
+because the journal still holds their rows.
 
 The record lives in the handed-back generation's own directory of the native
 namespace, ProgramData\OpenBlade.NativeEpochs\EPOCH\handback.json, beside the
@@ -479,8 +510,8 @@ without a managed run marker, arms no manual-fan safety floor, curve recovery or
 shutdown handback, so managed makes no fan write at start, on later ticks or at
 shutdown until the user reapplies a fan setting.
 
-Still deferred: the Rust reader does not accept the exit marker, inherited fan
-ownership is not adopted, and an interrupted rollover is not handed back.
+Still deferred: the Rust reader does not accept the exit marker, and inherited
+fan ownership is not adopted.
 Performance confirmation compares the preset only, not native GPU offsets.
 
 ## Keyboard Driver-mode record in Setup

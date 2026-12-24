@@ -25,7 +25,7 @@ public sealed partial class SetupNativePackageTransactionTests
             data.Add(name, NativeRepair);
             data.Add(name, Uninstall);
             // A managed install retires as a repair does and a purge as an uninstall, so the cuts of the journal are enough.
-            if (cut && files[0][1].GetString()!.StartsWith("thermal-mutation.journal", StringComparison.Ordinal)) { data.Add(name, ManagedInstall); data.Add(name, Purge); }
+            if (cut && files.EnumerateArray().Any(file => file[1].GetString()!.StartsWith("thermal-mutation.journal", StringComparison.Ordinal))) { data.Add(name, ManagedInstall); data.Add(name, Purge); }
         }
         return data;
     }

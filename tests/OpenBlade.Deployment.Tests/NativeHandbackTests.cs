@@ -175,6 +175,50 @@ public sealed partial class NativeHandbackTests : IDisposable
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original], Original));
     }
 
+    // The files a cut roll left repeat rows the journal still holds, so they are
+    // no handback of their own. The commitment names their bytes, which keeps a
+    // later run of Setup from taking a changed file for the one it retired over.
+    [Fact]
+    public void AnUnfinishedRollIsReadOnlyAfterAProvenExitAndIsCommittedTo()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        Thermal(files, Performance(Original.Nonce, 5));
+        string whole = WindowsNativeThermalHistory.Read(files, [Original], Original).Commitment;
+        string segment = Path.Combine(files.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1));
+        Directory.CreateDirectory(Path.GetDirectoryName(segment)!);
+        // A folder that a roll made before its first file is none of its files.
+        Assert.Equal(whole, WindowsNativeThermalHistory.Read(files, [Original], Original).Commitment);
+        var commitments = new HashSet<string> { whole };
+        foreach (byte[] left in new[] { [], "{"u8.ToArray(), Performance(Original.Nonce, 5) })
+        {
+            File.WriteAllBytes(segment, left);
+            var history = WindowsNativeThermalHistory.Read(files, [Original], Original);
+            Assert.True(history.Handback!.IsEmpty);
+            Assert.True(commitments.Add(history.Commitment));
+            Assert.Equal(NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalHistory.v2", "0", new string('0', 64),
+                NativeCanonical.Digest(Performance(Original.Nonce, 5)), NativeCanonical.Digest(left))), history.Commitment);
+            var refused = Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
+            Assert.Contains("a roll that its journal does not explain", refused.Message, StringComparison.Ordinal);
+            Assert.Equal(left, File.ReadAllBytes(segment));
+        }
+    }
+
+    // A battery row can settle while the fans stay owned. No roll seals that
+    // journal, so files of one are refused and the fan change stays handed back.
+    [Fact]
+    public void FilesOfARollBesideOwnedFansBehindASettledRowAreRefused()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        string rows = Vector("battery-history-v1.json").GetProperty("interleaved").GetString()!;
+        Thermal(files, Encoding.UTF8.GetBytes(rows));
+        Assert.NotNull(WindowsNativeThermalHistory.Read(files, [Original], Original).Handback!.OwnedFan);
+        string segment = Path.Combine(files.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1));
+        Directory.CreateDirectory(Path.GetDirectoryName(segment)!);
+        File.WriteAllText(segment, rows);
+        var refused = Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original], Original));
+        Assert.Contains("a roll that its journal does not explain", refused.Message, StringComparison.Ordinal);
+    }
+
     // A source cancel retried with fresh IDs (superseded_ids) is handed back
     // like any other cancel: by its progress and desired state, with no new
     // record field. Rows: the enable (0-3), the reserved attempt's Prepared and

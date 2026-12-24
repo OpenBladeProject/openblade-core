@@ -128,8 +128,10 @@ decision. The end before a process is clean when all of these hold:
 - A whole run, four records, still fits the bound on record files after old
   runs are sealed (Sealed runs below).
 - The thermal journal has no `.pending` stage, authenticates whole, ends in
-  a settled row and holds no fan change that is still owned. An interrupted
-  rollover does not authenticate here, as managed's retirement refuses it.
+  a settled row and holds no fan change that is still owned. A roll that was
+  cut off leaves the journal as it was, but the run that rolled is still open,
+  and that decides
+  ([unfinished rolls](windows-rust-thermal-history.md#publication-and-metadata-recovery)).
 
 A launch without its drain record (`require_launch_budget`) is not an unclean
 end. A process that opened no owner run sent no setter to the laptop's
@@ -147,10 +149,10 @@ journal in doubt is reported before an open run, because it says more.
 A read that fails counts as an unclean end. The rule is the same for the
 first process of a generation and for every later one. The decision writes
 nothing, and only a clean end is followed by sealing. A recovery-only process
-adds its own launch, drain and read-run records. It also finishes a roll of
-the journal whose files are all written, when the first status reads the
-journal (`journal_view`). That is a file operation and sends nothing to the
-laptop. Every status of such a process reports `writesBlocked` and adds to
+adds its own launch, drain and read-run records. It changes no file of the
+journal: beside an unfinished roll it reads the old journal
+(`journal_observed`), so Setup finds the same files before and after it. Every
+status of such a process reports `writesBlocked` and adds to
 `message` that the controls are off, why, and what to do (`Unclean::message`).
 A process that cannot read an owner record gets no reader
 (`MailboxSource::NoReader`). Its status reports `writesBlocked` too and says
@@ -216,7 +218,8 @@ custody refuses such a launch.
 | Several launches without a drain, in any mix of the above | Recovery-only if the last run is still open | As above, with one exit for each. |
 | Any of the above, and a stage beside the records: a cut inside one, or before its first byte | As without the stage | As without the stage. |
 | A run that is Retired over an unsettled row or an owned fan change; a drain beside a run that is Active or Retiring; a record that is torn or missing under its own name. The Service leaves none of these. | Recovery-only, or no start | Refuses and changes nothing. |
-| An interrupted roll of the journal | Recovery-only. Its first status finishes a roll whose files are all written. | Refuses and changes nothing, until a later start has finished the roll. |
+| No drain, a run that is still Active or Retiring, and a roll of the journal that was cut off anywhere | Recovery-only. It reads the old journal and leaves the roll as it is. | Records the exit and retires. The old journal still holds every row, so nothing is handed back for the roll, and its files stay as they are. |
+| Files of a roll that the journal does not explain: out of order, not what follows from the journal, beside a journal stage, over an open row or an owned fan change, or beside a run that is Retired | Recovery-only | Refuses and changes nothing. |
 
 Each row assumes a settled journal. A journal in doubt keeps every later start
 recovery-only, and it is the reason the status gives, before an open run. Both
