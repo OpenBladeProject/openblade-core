@@ -164,6 +164,10 @@ impl Probes {
     /// Whether managed's journal admits a native HyperBoost write now:
     /// absent, or recognized and Relinquished (`journal_safe`). A read that
     /// fails admits nothing.
+    #[cfg(any(
+        feature = "service-profile-triggers-v1",
+        feature = "service-lighting-v1"
+    ))]
     pub(super) fn journal_safe(&self) -> bool {
         (self.journal)().is_ok_and(|bytes| hyperboost_journal::journal_safe(bytes.as_deref()))
     }
