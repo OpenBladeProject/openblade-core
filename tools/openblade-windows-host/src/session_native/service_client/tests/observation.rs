@@ -39,6 +39,50 @@ fn with_response(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
     [(bytes.len() as i32).to_le_bytes().as_slice(), &bytes].concat()
 }
 
+/// The recorded observation as `edit` changes its reply, through the client.
+#[cfg(feature = "agent-performance-shortcut-v1")]
+pub(in crate::session_native) async fn observed_state(
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> io::Result<PerformanceObservation> {
+    replay_observation(&with_response(edit), |_| Ok((PID, 0))).await
+}
+
+/// Reading the package for a new generation and connecting may take longer
+/// than a status read allows; the observation still has managed's five seconds
+/// in all, and its status is fresh from the moment it arrived.
+#[tokio::test(start_paused = true)]
+async fn an_observation_has_five_seconds_in_all() {
+    for (connect, answered) in [(4, true), (6, false)] {
+        let authority = Authority::live();
+        let (client, mut server) = duplex(16_384);
+        let started = Instant::now();
+        let read = observe_on(
+            Some(&authority),
+            pending(),
+            || Ok(REQUEST_ID.into()),
+            async || {
+                sleep(Duration::from_secs(connect)).await;
+                Ok(client)
+            },
+            |_| Ok((PID, 0)),
+        );
+        let serve = async {
+            if read_payload(&mut server).await.is_ok() {
+                server.write_all(observation_frames().1).await.unwrap();
+            }
+        };
+        let (result, ()) = tokio::join!(read, serve);
+        assert_eq!(result.is_ok(), answered);
+        match result {
+            Ok(observation) => assert!(observation.fresh().is_ok()),
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+                assert_eq!(started.elapsed(), Duration::from_secs(5));
+            }
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn in_memory_observe_state_returns_confirmed_managed_readback_until_expiry() {
     let observation = replay_observation(observation_frames().1, |_| Ok((PID, 0)))
@@ -51,9 +95,14 @@ async fn in_memory_observe_state_returns_confirmed_managed_readback_until_expiry
             active_power_source: 0
         })
     );
+    assert!(observation.fresh().is_ok());
     advance(STATUS_BUDGET).await;
     assert_eq!(
         observation.confirmed().unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+    assert_eq!(
+        observation.fresh().err().unwrap().kind(),
         io::ErrorKind::TimedOut
     );
 }
