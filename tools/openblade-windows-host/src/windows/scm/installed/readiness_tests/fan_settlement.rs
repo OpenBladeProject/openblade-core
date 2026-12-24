@@ -104,7 +104,7 @@ fn reading(of: u8, observed: [[u8; 2]; 2]) -> Value {
 #[tokio::test]
 async fn acknowledged_manual_fans_are_owned_and_handed_back() {
     for cut in 1..=3 {
-        for selector in [BALANCED, 2] {
+        for selector in [BALANCED, 2, 5] {
             let rig = interrupted(selector, cut).await;
             let (from, written) = (sent(&rig), writes(&rig));
             look(&rig).await;
