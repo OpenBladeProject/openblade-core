@@ -192,6 +192,27 @@ fn read_frontier(record: &RootRecord) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+impl Selection {
+    /// The selection of `InstalledPackage::unproven`, which is never verified.
+    pub(super) fn unproven(root: &File) -> Self {
+        let record = || RootRecord {
+            name: String::new(),
+            file: root.try_clone().unwrap(),
+            identity: FileIdentity {
+                volume: 0,
+                index: 0,
+            },
+        };
+        Self {
+            current: record(),
+            frontier: record(),
+            committed: KeptRecord::new("Committed.bin"),
+            promotion: Promotion::default(),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "root_selection_tests.rs"]
 mod tests;

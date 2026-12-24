@@ -3089,6 +3089,8 @@ impl InstalledPackage {
     pub(crate) fn unproven(root: File) -> Self {
         let text = String::new;
         Self {
+            root_selection: Selection::unproven(&root),
+            mapping: KeptRecord::new("managed-handoff.bin"),
             root,
             _ancestors: vec![],
             directories: vec![],
@@ -3099,7 +3101,6 @@ impl InstalledPackage {
             agent_path: PathBuf::new(),
             commitment: [0; 32],
             denied: true,
-            promotion: Promotion::default(),
             epoch: Epoch {
                 phase: text(),
                 id: text(),
@@ -3119,9 +3120,9 @@ impl InstalledPackage {
             agent_identity: vec![],
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             guardian_image: None,
-            committed_phase_retained: false,
             service_custody: None,
             service_attempt: None,
+            unprotected: false,
         }
     }
 }
