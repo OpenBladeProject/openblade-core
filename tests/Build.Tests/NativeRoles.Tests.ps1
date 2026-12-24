@@ -361,6 +361,10 @@ try {
         Assert-True ($release.Contains("- '$path'")) "native-roles.yml must watch $path."
     }
     Assert-True ($release.Contains('./build/Build-NativeRoles.ps1 -Output')) 'native-roles.yml must run the role build.'
+    # A run by hand chooses the channel. Its inputs reach the scripts as environment variables, never as script text.
+    Assert-True ($release.Contains('-BuildChannel $env:CHANNEL -BuildRevision $env:REVISION')) 'native-roles.yml must build the chosen channel.'
+    $inputLines = @($release -split '\r?\n' | Where-Object { $_.Contains('inputs.') })
+    Assert-True ($inputLines.Count -ne 0 -and @($inputLines | Where-Object { $_ -cnotmatch '^          (CHANNEL|REVISION): \$\{\{ inputs\.(channel|revision) \|\| ''\w+'' \}\}$' }).Count -eq 0) 'native-roles.yml may use an input only as an environment variable.'
 
     Write-Host 'Native role build contracts passed (reviewed list, clean source, notices, image records, reproduction, CI paths).'
 }

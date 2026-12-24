@@ -26,6 +26,19 @@ on:
       - 'tools/openblade-windows-host/build.rs'
       - 'tools/openblade-windows-host/src/product_version.rs'
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Package channel whose version the images state'
+        type: choice
+        options:
+          - LocalDev
+          - Nightly
+          - Stable
+        default: LocalDev
+      revision:
+        description: 'Nightly number; 0 for the other channels'
+        type: string
+        default: '0'
 
 permissions:
   contents: read
@@ -68,4 +81,36 @@ jobs:
 
       - name: Build and inspect the release role images
         shell: pwsh
-        run: ./build/Build-NativeRoles.ps1 -Output (Join-Path $env:RUNNER_TEMP 'native-roles')
+        env:
+          CHANNEL: ${{ inputs.channel || 'LocalDev' }}
+          REVISION: ${{ inputs.revision || '0' }}
+        run: ./build/Build-NativeRoles.ps1 -Output (Join-Path $env:RUNNER_TEMP 'native-roles') -BuildChannel $env:CHANNEL -BuildRevision $env:REVISION
+
+      # Written out here, not taken from the build scripts, so that a wrong
+      # version there fails. The images are read, not started.
+      - name: Check the version that the record and the images state
+        shell: pwsh
+        env:
+          CHANNEL: ${{ inputs.channel || 'LocalDev' }}
+          REVISION: ${{ inputs.revision || '0' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode('//OpenBladeVersion').InnerText
+          $commit = $env:GITHUB_SHA.Substring(0, 8)
+          $expected = switch -CaseSensitive ($env:CHANNEL) {
+            'Stable' { $base }
+            'Nightly' { "$base-nightly.$([int]$env:REVISION)+$commit" }
+            'LocalDev' { "$base+$commit" }
+          }
+          $output = Join-Path $env:RUNNER_TEMP 'native-roles'
+          $recorded = (Get-Content (Join-Path $output 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json).productVersion
+          if ($recorded -cne $expected) { throw "The provenance states '$recorded', not '$expected'." }
+          $form = "$([regex]::Escape($base))(-nightly\.[0-9]+)?(\+[0-9a-f]{8})?"
+          $images = @(Get-ChildItem $output -Filter *.exe)
+          if ($images.Count -eq 0) { throw 'There is no image to check.' }
+          foreach ($image in $images) {
+            $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($image.FullName))
+            $stated = @([regex]::Matches($text, $form).Value | Sort-Object -Unique)
+            if ($stated.Count -ne 1 -or $stated[0] -cne $expected) { throw "$($image.Name) states '$($stated -join "', '")', not '$expected'." }
+            Write-Host "$($image.Name) states $expected"
+          }

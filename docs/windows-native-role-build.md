@@ -147,6 +147,10 @@ signature.
 inspection included, on every push to `main` and on pull requests that change
 what builds the images. The Rust workflow builds debug candidates only.
 
+Those runs build LocalDev images. To check another channel, start the workflow by
+hand with the channel and, for a Nightly, its number. Every run checks that the
+provenance and both images state the version of its channel.
+
 ## Add the fan guardian
 
 The Fan Stop guardian is not in the list, because both package readers still
