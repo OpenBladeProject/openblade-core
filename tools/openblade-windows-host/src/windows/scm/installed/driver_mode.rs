@@ -12,10 +12,11 @@
 //! (`ServicePeriodicObservationLoop.ObservationInterval`). The native Service
 //! has no hardware loop: each fresh thermal observation is one serialized,
 //! freshly admitted read job, and the query rides the first job once the last
-//! result is 15 s old. Until then, each fresh read under the same admission
-//! publishes the cached result without reading it again. A result is bound to
-//! the read admission it was read under, so any lifecycle, custody or
-//! generation change makes it unknown until a new job reads it.
+//! result is 15 s old. Until then, every status of the verified device
+//! publishes the held result, whether or not it read anything itself
+//! (`ReadSource::project_device`). A result is bound to the read admission it
+//! was read under, so any lifecycle, custody or generation change makes it
+//! unknown until a new job reads it.
 use crate::discovery::performance::{DeviceModeRead, ReadAdmission};
 use openblade_protocol::device_mode::DeviceMode;
 use std::{cell::Cell, time::Duration};
@@ -86,7 +87,7 @@ impl Cadence {
     }
 
     /// Dates the held result `by` earlier, as if that much time had passed.
-    #[cfg(all(test, feature = "service-keyboard-driver-mode-v1"))]
+    #[cfg(test)]
     pub(super) fn age(&self, by: Duration) {
         if let Some(mut observed) = self.0.get() {
             observed.at = observed.at.checked_sub(by).unwrap_or(observed.at);

@@ -355,6 +355,14 @@ async fn battery_hands_the_curve_fans_back_and_external_power_reenters_the_curve
     assert_eq!(status["desiredState"]["fans"]["source"], 1, "{status}");
     assert_eq!(status["fanOverride"]["value"], 2, "{status}");
     assert_eq!(status["fanControlOverride"], curve(), "{status}");
+    // A late refresh keeps showing clients the curve that waits.
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    let late = &late["status"];
+    assert_eq!(late["activePowerSource"], 1, "{late}");
+    assert_eq!(late["desiredState"]["fans"], status["desiredState"]["fans"]);
+    assert_eq!(late["fanControlOverride"], curve(), "{late}");
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
     let (written, samples) = (writes(&rig), script.samples());
     step(&rig, &script, Some(80), Some(70)).await;
     assert_eq!((writes(&rig), script.samples()), (written, samples));

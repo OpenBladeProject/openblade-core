@@ -740,7 +740,13 @@ impl Runtime {
             Some(service) => {
                 let projected = service.project(projected);
                 let can_stop = self.fan_stop_can_stop(&projected, store, fresh);
-                projected.with_fan_stop_can_stop(can_stop)
+                // Managed's status keeps offering the Stop while its
+                // observation is late; the request needs current evidence.
+                projected
+                    .with_fan_stop_can_stop(can_stop)
+                    .with_retained_fan_stop_offer(|status| {
+                        self.fan_stop_would_stop(status, store, fresh)
+                    })
             }
             None => projected,
         };

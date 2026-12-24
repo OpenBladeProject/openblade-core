@@ -1650,9 +1650,7 @@ impl MailboxSource {
                     next.active = source.project_cooling_pad(next.active);
                     next.inactive = source.project_cooling_pad(next.inactive);
                 }
-                if serde_json::to_vec(&next.active)? != serde_json::to_vec(&current.active)?
-                    || serde_json::to_vec(&next.inactive)? != serde_json::to_vec(&current.inactive)?
-                {
+                if !next.publishes_as(&current)? {
                     let revision = current.active.revision().checked_add(1).ok_or_else(deny)?;
                     next.active.set_observation_revision(revision);
                     next.inactive.set_observation_revision(revision);
@@ -2352,9 +2350,7 @@ impl ReadSource {
                 next.inactive = self.with_advisory(next.inactive);
             }
         }
-        if serde_json::to_vec(&next.active)? == serde_json::to_vec(&current.active)?
-            && serde_json::to_vec(&next.inactive)? == serde_json::to_vec(&current.inactive)?
-        {
+        if next.publishes_as(&current)? {
             return Ok(());
         }
         let revision = current.active.revision().checked_add(1).ok_or_else(deny)?;
@@ -2373,6 +2369,11 @@ impl ReadSource {
     ///   (`retained_verified`). A metadata base never read the device, so
     ///   only this step can verify it, and a status that was verified when
     ///   another publisher copied it is withdrawn once the source's is not.
+    /// - `keyboardDriverModeActive` (`Snapshot::with_keyboard_driver_mode`),
+    ///   the mode held now (`driver_mode_confirmed`): managed keeps the last
+    ///   confirmed mode on every status of a verified device, whether or not
+    ///   that status read anything itself. Each cause that makes the held mode
+    ///   unknown makes it unknown here, whatever the status brought with it.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
     /// - The cooling pad's own status, once composed.
@@ -2385,8 +2386,14 @@ impl ReadSource {
         let value = value
             .with_device_verification(self.retained_verified())
             .with_observation(self.verification.transient());
+        // One sample for both: a second could lapse or lose its admission
+        // between them.
+        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+        let driver_mode = self.driver_mode_confirmed();
+        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+        let value = value.with_keyboard_driver_mode(driver_mode);
         #[cfg(feature = "service-special-key-bindings-v1")]
-        let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        let value = value.with_special_keys(driver_mode == Some(true));
         #[cfg(feature = "service-cooling-pad-v1")]
         let value = with_cooling_pad(&self.cooling_pad, value);
         #[cfg(feature = "service-dynamic-lighting-v1")]
@@ -3077,6 +3084,16 @@ impl ReadSource {
     }
 }
 
+#[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+impl ReadSource {
+    /// The mode a read job confirmed under the current read admission within
+    /// the interval, `None` when unknown or stale (`driver_mode::Cadence`).
+    pub(super) fn driver_mode_confirmed(&self) -> Option<bool> {
+        let admission = self.lease.authorize()?;
+        self.driver_mode.active(admission, Instant::now())
+    }
+}
+
 /// The keyboard Driver-mode owner's confirmed result, recorded as the read
 /// job's own 00/84 result is (`driver_mode::Cadence`), so a read job under
 /// the same admission publishes it for the interval instead of querying again.
@@ -3096,12 +3113,6 @@ impl ReadSource {
         self.lease
             .authorize()
             .is_none_or(|admission| self.driver_mode.due(admission, Instant::now()))
-    }
-    /// The mode a read job confirmed under the current read admission within
-    /// the interval, `None` when unknown or stale (`driver_mode::Cadence`).
-    pub(super) fn driver_mode_confirmed(&self) -> Option<bool> {
-        let admission = self.lease.authorize()?;
-        self.driver_mode.active(admission, Instant::now())
     }
     /// `driver_mode_confirmed` for a job that started after `since`.
     pub(super) fn driver_mode_confirmed_since(&self, since: Instant) -> Option<bool> {

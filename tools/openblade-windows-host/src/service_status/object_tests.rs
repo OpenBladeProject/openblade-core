@@ -152,7 +152,7 @@ fn status_response_arrays_are_refused_at_every_object_position() {
         let result = StatusResponse::decode(&frame, &request, None);
         if row["valid"] == true {
             let snapshot = result.unwrap_or_else(|error| panic!("{case}: {error}"));
-            let plain: StatusResponse = serde_json::from_slice(&frame).unwrap();
+            let plain: StatusResponse<Snapshot> = serde_json::from_slice(&frame).unwrap();
             assert_eq!(
                 serde_json::to_value(snapshot).unwrap(),
                 serde_json::to_value(plain.status.unwrap()).unwrap(),

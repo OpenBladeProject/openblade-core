@@ -114,13 +114,41 @@ pub(super) const PRIVATE_AUTOMATION: [&str; 4] = [
     BATTERY_PROTECTION_OVERRIDE,
 ];
 
+/// What a status shows about the observed host and nothing acts on: its
+/// message and `firmwareCompatibility`. A refresh that brings no evidence may
+/// keep it for a while (`status_source::HOST_RETENTION`), so it must reach no
+/// admission. It has no accessor, conversion or `Debug`: all it does is show
+/// itself on a status.
+#[cfg(feature = "installed-service-candidate")]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct HostPresentation {
+    message: String,
+    firmware_compatibility: u8,
+}
+
+#[cfg(feature = "installed-service-candidate")]
+impl HostPresentation {
+    pub(crate) fn new(message: String, firmware_compatibility: u8) -> Self {
+        Self {
+            message,
+            firmware_compatibility,
+        }
+    }
+}
+
 impl Snapshot {
-    /// `firmwareCompatibility`, a public host fact every later projection
-    /// keeps.
+    /// This status showing `host`. `firmwareCompatibility` is a public host
+    /// fact every later projection keeps; the message is the active session's
+    /// alone, and another session keeps its own.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) fn with_firmware_compatibility(mut self, compatibility: u8) -> Self {
-        self.feature_fields
-            .insert("firmwareCompatibility".into(), Value::from(compatibility));
+    pub(crate) fn with_host_presentation(mut self, host: &HostPresentation) -> Self {
+        if self.control_access == 0 {
+            self.set_public_message(&host.message);
+        }
+        self.feature_fields.insert(
+            "firmwareCompatibility".into(),
+            Value::from(host.firmware_compatibility),
+        );
         self
     }
 
@@ -184,6 +212,30 @@ impl Snapshot {
         self.feature_fields
             .insert("externalPowerPresent".into(), Value::from(present));
         self
+    }
+
+    /// Shows clients the Windows AC presence a missed refresh keeps
+    /// (`client_view`), under the conditions `with_observation` set for a
+    /// current one: the member is published, the device is verified, the
+    /// caller holds the controls and no transient reason stands.
+    #[cfg(feature = "installed-service-candidate")]
+    pub(super) fn show_external_power(&mut self) {
+        const CHECKING_CONNECTION: u64 = 1;
+        const REFRESHING_CONTROLS: u64 = 2;
+        let transient = matches!(
+            self.feature_fields
+                .get("observationReason")
+                .and_then(Value::as_u64),
+            Some(CHECKING_CONNECTION | REFRESHING_CONTROLS)
+        );
+        if self.device_verified
+            && self.control_access == 0
+            && !self.diagnostics.caller_denied
+            && !transient
+            && let Some(present) = self.feature_fields.get_mut("externalPowerPresent")
+        {
+            *present = Value::Bool(true);
+        }
     }
 
     /// Whether the published power source is retained

@@ -18,6 +18,8 @@ mod driver_mode_record_model;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 #[path = "gpu_clock_tuning.rs"]
 mod gpu_clock_tuning;
+#[path = "late_refresh.rs"]
+mod late_refresh;
 #[cfg(any(
     feature = "service-lifecycle-shutdown-v1",
     feature = "service-session-power-relay-v1"
@@ -88,7 +90,7 @@ use crate::installed::readiness::thermal_native::in_flight_proof;
 use crate::installed::readiness::thermal_storage::{Files, Storage};
 use crate::installed::readiness::{
     mailbox_read::{CleanupScope, MailboxSource, MutationFactories, ReadCustody, ReadSource},
-    status_source::{StatusOrigin, injected_mutation_source},
+    status_source::{OBSERVER_EXPIRES, StatusOrigin, injected_mutation_source},
     thermal_mutation::{Fresh, Runtime, Settle},
 };
 use crate::origin_lifetime::in_flight::InFlight;
@@ -2134,16 +2136,21 @@ impl Rig {
     }
     /// Asks whether the test has made a job thread wait for something other
     /// than the clock: a held transfer it has not released, or a deliberate
-    /// stall of real time. A request in that state can end only at its own
-    /// bound on the real clock, which these tests exercise, so a held exchange
-    /// does not hold the clock back for it. (A test hook that parks a thread is
+    /// stall of real time, or a status observer that outlasts its refresh
+    /// budget. A request in that state can end only at its own bound on the real
+    /// clock, which these tests exercise, so a held exchange does not hold the
+    /// clock back for it. (A test hook that parks a thread is
     /// seen while it runs: `Fixture::hooked`. A stalled owned-Stop
     /// authorization costs the clock of the runtime it runs on:
     /// `Custody::stall_owned_stop`.)
     fn parks(&self) -> Rc<dyn Fn() -> bool> {
         let state = self.port.state.clone();
+        let metadata = self.metadata.clone();
         let stalled = self.files.stalled_replace.clone();
         Rc::new(move || {
+            if metadata.load(Ordering::Acquire) & OBSERVER_EXPIRES != 0 {
+                return true;
+            }
             let waiting = |release: &Arc<AtomicBool>| !release.load(Ordering::Acquire);
             // A job inside a test hook holds this lock (the fixture calls hooks under
             // it), so it is never waited for: a locked fixture is a parked job.

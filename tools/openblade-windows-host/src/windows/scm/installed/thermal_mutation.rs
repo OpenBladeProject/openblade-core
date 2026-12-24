@@ -1886,7 +1886,32 @@ impl Runtime {
             let (store, fresh) = match runtime.capture(&policy_sid, session, custody.clone()) {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
-                Err(_) => {
+                #[cfg_attr(
+                    not(any(
+                        feature = "service-profile-triggers-v1",
+                        feature = "service-lighting-v1"
+                    )),
+                    allow(unused_variables)
+                )]
+                Err(error) => {
+                    // A refusal that may be a failed Windows power read clears
+                    // a retained AC presence, as managed's own failed capture
+                    // does. A competing controller is checked after the power.
+                    #[cfg(any(
+                        feature = "service-profile-triggers-v1",
+                        feature = "service-lighting-v1"
+                    ))]
+                    let power_known = is_competing_controller(&error);
+                    #[cfg(not(any(
+                        feature = "service-profile-triggers-v1",
+                        feature = "service-lighting-v1"
+                    )))]
+                    let power_known = false;
+                    let base = if power_known {
+                        base
+                    } else {
+                        base.with_retained_power(|| None, true, Ok)?
+                    };
                     let unavailable = base.private_policy_unavailable(
                         crate::service_status::PrivatePolicyFamily::Thermal,
                     );
@@ -1915,6 +1940,7 @@ impl Runtime {
             let admitted = fresh.authorize().is_some();
             fresh.verify_health()?;
             if !admitted {
+                let base = base.with_retained_power(|| fresh.on_battery(), true, Ok)?;
                 // Nothing here reads or writes the device, so a status
                 // outside an admitted capture still shows the saved members.
                 #[cfg(feature = "service-fan-stop-v1")]
@@ -2054,21 +2080,56 @@ impl Runtime {
         // While a submission's outcome is open, the confirmed state is the one
         // before it, and both requests the line advises are refused.
         #[cfg(feature = "service-profile-triggers-v1")]
-        let projected = if store.pending() {
+        let projected = {
+            let mut projected = projected;
+            if !store.pending() {
+                projected.name_unapplied_battery_settings();
+            }
             projected
-        } else {
-            projected.naming_unapplied_battery_settings()
         };
         let _ = (fresh, sid, session);
-        projected
-            .waiting_fan_override(store.waiting_curve(query)?)
-            .with_active_application(
-                layer.active_application(),
-                layer
-                    .at(query)?
-                    .map(|profile| profile.laptop_behavior)
-                    .unwrap_or_default(),
-            )
+        let application = |projected: Snapshot, class| {
+            projected
+                .waiting_fan_override(store.waiting_curve(class)?)
+                .with_active_application(
+                    layer.active_application(),
+                    layer
+                        .at(class)?
+                        .map(|profile| profile.laptop_behavior)
+                        .unwrap_or_default(),
+                )
+        };
+        application(projected, query)?.with_retained_power(
+            || fresh.on_battery(),
+            query != UNKNOWN_POWER,
+            // Managed resolves intent at the class its status shows. The
+            // class here is this status's own Windows reading, and the store
+            // is only read: a retained source selects nothing.
+            |battery| {
+                const BATTERY: i32 = 1;
+                let profile = layer.at(BATTERY)?;
+                let desired = store.desired(BATTERY, profile.as_ref())?;
+                let battery = battery
+                    .with_write_fence(store.pending(), false)
+                    .thermal_intent(
+                        store.current_override(BATTERY)?.as_ref(),
+                        desired.map(|(value, _)| value),
+                        "",
+                        None,
+                    )
+                    .thermal_provenance(desired.map(|(_, source)| source))
+                    .fan_intent(
+                        store.current_fan_override(BATTERY)?.as_ref(),
+                        store.desired_fan(BATTERY, profile.as_ref())?,
+                        BATTERY,
+                        "",
+                    );
+                #[cfg(feature = "service-lighting-v1")]
+                let battery =
+                    battery.lighting_intent(store.verified_lighting_override(BATTERY)?.as_ref());
+                application(battery, BATTERY)
+            },
+        )
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
     #[allow(clippy::too_many_arguments)]

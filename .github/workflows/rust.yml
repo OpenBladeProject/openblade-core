@@ -1288,6 +1288,8 @@ jobs:
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'unconfirmed_writes'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'saved_automation'),
               ($lightingRestore + 'unconfirmed_writes'),
+              # The status source, whose late refresh keeps only the shown host.
+              ($lightingRestore + 'status_source'),
               ($hyperboost + 'service_status::capability'),
               ($hyperboostTriggers + 'service_status::capability'),
               ($gpuTuning + 'service_status::capability'),
@@ -1542,6 +1544,10 @@ jobs:
               ($complete + 'capability_tests'),
               ($complete + 'writes_blocked'),
               ($complete + 'unserved'),
+              # What clients are shown while a refresh is late, and that no decision
+              # reads it.
+              ($complete + 'client_view'),
+              ($complete + 'late_refresh'),
               # Every fan request, drift and settle test, those under Silent included.
               ($fanCurve + 'mutation::fan_'),
               ($fanCurve + 'a_fan_request'),
