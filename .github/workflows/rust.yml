@@ -1540,7 +1540,12 @@ jobs:
               # Every fan request, drift and settle test, those under Silent included.
               ($fanCurve + 'mutation::fan_'),
               ($fanCurve + 'a_fan_request'),
-              ($fanCurve + 'thermal_drift'))) {
+              ($fanCurve + 'thermal_drift'),
+              # The pause after an unanswered thermal read, and what a read reports.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'thermal_pause'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'thermal_reads'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'mutation::installed_later'),
+              ($liveReadingsDriverMode + 'thermal_pause'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

@@ -92,11 +92,12 @@ mod mcu_version;
 pub(crate) use mcu_version::{McuQuerySends, McuVersionRead};
 #[cfg(test)]
 mod mcu_version_tests;
-#[cfg(any(
-    feature = "service-keyboard-driver-mode-read-v1",
-    feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
+#[cfg(feature = "service-mailbox-observation-v1")]
+mod thermal_reads;
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[allow(unused_imports)] // Shared with the standalone discovery binary.
+pub(crate) use thermal_reads::ThermalReads;
+#[cfg(feature = "service-mailbox-observation-v1")]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use worker::Queries;
 #[cfg(test)]
@@ -413,8 +414,12 @@ struct Reader<P: Port, A = Admission> {
     // Pinned IDs of records that have settled (`mutation::Permit::settled_pins`);
     // unpinned on retirement.
     settled: Vec<u8>,
-    // The request whose reply the next GET reads.
+    // The request whose reply the next GET reads, until its correlated
+    // terminal reply was read: while it is held, its ID is quarantined.
     request: Option<Frame>,
+    // Told how each paired thermal read ends.
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    thermal_reads: Option<ThermalReads>,
     // A reservation failed because fewer than two IDs were free.
     exhausted: bool,
     // The diagnostic record of this Reader's getters. It changes no exchange.
@@ -461,6 +466,8 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
             provisional: Vec::new(),
             settled: Vec::new(),
             request: None,
+            #[cfg(feature = "service-mailbox-observation-v1")]
+            thermal_reads: None,
             exhausted: false,
             #[cfg(feature = "service-diagnostics-export-v1")]
             queries: firmware_queries::QueryLog::new(),
@@ -515,9 +522,9 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
     fn replied(&mut self, length: usize, reply: &Frame) {
         if let Some((id, class, command)) = self
             .request
-            .take()
             .and_then(|request| transactions::terminal_reply(&request, length, reply))
         {
+            self.request = None;
             self.port.transactions().answered(id, class, command);
         }
     }
@@ -559,6 +566,10 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
     ) -> io::Result<Option<worker::Reading<A>>> {
         let limit = job.limit();
         let admission = self.admission;
+        #[cfg(feature = "service-mailbox-observation-v1")]
+        {
+            self.thermal_reads = job.queries.thermal_reads.clone();
+        }
         let reading = if !bound {
             None
         } else {
@@ -726,6 +737,23 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
     }
 
     async fn read_reserved(
+        &mut self,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+        transactions: [u8; 2],
+        levels: LevelRead,
+    ) -> Option<ObservedPerformance> {
+        let read = self
+            .exchange_reserved(&mut *authorize, admission, limit, transactions, levels)
+            .await;
+        #[cfg(feature = "service-mailbox-observation-v1")]
+        self.reader
+            .thermal_read_ended(read.is_some(), authorize, admission, limit);
+        read
+    }
+
+    async fn exchange_reserved(
         &mut self,
         authorize: Authorize<'_, A>,
         admission: A,

@@ -39,6 +39,8 @@
 //! that failed, is read again within that interval and never more often. A
 //! verified device owes none in steady state; one whose read failed owes the
 //! next until it succeeds or the third fails, so the transient reason ends.
+//! An owed read that is not the first under its admission also waits for the
+//! thermal reads' pause (`thermal_pause`).
 use crate::discovery::performance::ReadAdmission;
 use std::{cell::Cell, time::Duration};
 use tokio::time::Instant;
@@ -129,6 +131,13 @@ impl Cadence {
                 .confirmed
                 .get()
                 .is_some_and(|confirmed| confirmed.generation == current.generation)
+    }
+
+    /// Whether no read job has started under `admission`.
+    pub(super) fn unread(&self, admission: ReadAdmission) -> bool {
+        self.started
+            .get()
+            .is_none_or(|(started, _)| started != admission)
     }
 
     /// Whether the read source owes its own read under `admission` at `now`:

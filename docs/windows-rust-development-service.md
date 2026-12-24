@@ -1353,8 +1353,9 @@ Known differences from managed:
   withdraws the verification, as managed's `ObservationFailureThreshold`
   does; a stalled enumeration is no probe. The Service owes itself one
   read-only observation under each new read admission, and while the device
-  is unverified and the probe finds it, at most one every 15 s; none in
-  steady state. Native also withdraws it in low power. See
+  is unverified and the probe finds it, at most one every 15 s, and less often
+  while unanswered reads pause; none in steady state. Native also withdraws
+  it in low power. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
 - One observation or write job uses the device at a time (the read lane,
   `ReadSource::enter_observation`). An ObserveState that finds another job on
@@ -2053,9 +2054,30 @@ the only protection. Managed restarts its finite IDs at 1 for every reopened
 session after a poisoned one; native does not, because the mailbox outlives
 the handle and the process.
 
-A read whose exchange keeps failing still spends one ID per job. A thermal,
-battery or temporary-charge request then refuses with its transaction-capacity
-reason, even when the baseline read is the first reservation to fail; read jobs
+A read whose exchange keeps failing still spends one ID per job, so ordinary
+thermal reads pause after one that was sent and not answered: 15 s, doubling
+with each such read in a row up to 5 minutes (`thermal_pause`). A confirmed
+read ends the pause. One pause covers the tray's polls and the Service's own
+reads. With nothing answered, the 254 IDs last over 20 hours, and the 31 that
+34 other models have about 2 hours. Managed has no such pause, since it starts
+its IDs again with each session.
+
+- These read at once, and count when they are not answered: an ObserveState
+  that asks for no live reading (the tray's "Check current state", and the
+  Session Agent's one read after an unclear shortcut); the first read under a
+  new read admission; and a change, with its own preread and readback. The
+  tray's polls always ask for a live reading, which is how the Service tells
+  them apart.
+- A read that sent nothing, got a complete reply that confirms nothing, was
+  canceled before its deadline or lost its admission neither starts nor
+  lengthens the pause. A canceled read may still have spent an ID.
+- A poll during the pause sends nothing and is answered as one whose read
+  failed: with battery power, temperatures and a fan pair still inside its
+  retention, over the last status. It is never shown as a fresh read and is
+  not counted as a read failure.
+
+Once the IDs are used up, a thermal, battery or temporary-charge request
+refuses with its transaction-capacity reason, even when the baseline read is the first reservation to fail; read jobs
 publish no reading. Pinned records no longer exhaust the pool. A fan record's
 pins return once a durable row closes it: its own Automatic proof (50 or 51),
 its known-unsubmitted Prepared row (6), or a newer owner's 30 or 50 row. A
@@ -2242,8 +2264,10 @@ Differences from managed:
   resolves a lighting doubt only at the next lighting request, and a blocked
   status would disable the controls that send one.
 - Managed counts a read failure at its next observation, which the tray or the
-  periodic loop asks for. A verified native device whose read failed owes one
-  read every 15 s until it succeeds or the third fails.
+  periodic loop asks for. A verified native device whose read failed owes the
+  next one when the pause after a failed read ends, until one succeeds or the
+  third fails. With an unanswering device that is about 45 to 55 s, where
+  managed's third failed poll takes a few seconds.
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
 - `serviceVersion` names no package channel. Managed shows `X.Y.Z` for a Stable

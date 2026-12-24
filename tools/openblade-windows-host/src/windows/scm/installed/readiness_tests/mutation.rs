@@ -2935,9 +2935,19 @@ async fn installed_later_submission_readback_and_custody_failures_never_publish_
                 _ => unreachable!(),
             }
         }
+        // A pause does not hold the write, whose confirmed preread ends it.
+        rig.reader.pause_thermal_reads_for_tests();
         let result = rig.set(1, value(1, 1)).await;
         assert_eq!(result["result"]["status"], 2, "cut {cut}");
         assert!(result["status"].is_null());
+        // The write's readback that got no terminal reply spent an ID, so it
+        // pauses ordinary thermal reads; a failed setter or a lost admission
+        // does not (`thermal_pause`).
+        assert_eq!(
+            rig.reader.thermal_pause_holds_for_tests(),
+            matches!(cut, 1 | 2),
+            "cut {cut}"
+        );
         let status = rig.get().await;
         assert_eq!(status["status"]["writesBlocked"], true);
         assert_eq!(status["status"]["writesBlocked"], true);
@@ -6232,7 +6242,11 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
     r.origin.stop();
     let sent = r.port.state.lock().unwrap().sent.len();
     r.port.state.lock().unwrap().exchange_stall = vec![(sent + 1, Duration::from_millis(400))];
+    r.reader.pause_thermal_reads_for_tests();
     assert!(r.drain().await.is_ok());
+    // The thermal reads' pause does not hold a cleanup, whose own confirmed
+    // read ends it.
+    assert!(!r.reader.thermal_pause_holds_for_tests());
     let state = r.port.state.lock().unwrap();
     assert_ne!(state.sent[sent].0, 0, "the stall is a fan exchange");
     assert_eq!(state.fans, [0, 0]);

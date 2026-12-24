@@ -551,6 +551,7 @@ impl Fixture {
                     (paused, arrival)
                 };
                 let mut reader = Reader::new(fixture.port(), admission);
+                reader.thermal_reads = job.queries.thermal_reads.clone();
                 // An observation, a thermal or fan recipe, and any job with a
                 // latency run on paused time unless the job holds a transfer
                 // for another thread to release. The clock starts at the real

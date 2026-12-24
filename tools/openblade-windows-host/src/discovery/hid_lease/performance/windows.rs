@@ -397,6 +397,7 @@ pub(super) fn mutation_worker(
                 return Ok(None);
             };
             let mut reader = Reader::new(port, admission);
+            reader.thermal_reads = job.queries.thermal_reads.clone();
             let observed = runtime.block_on(async {
                 let result = if reader
                     .port

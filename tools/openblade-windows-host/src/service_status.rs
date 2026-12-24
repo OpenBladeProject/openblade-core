@@ -506,19 +506,28 @@ fn all_live_readings() -> u8 {
     ALL_LIVE_READINGS
 }
 
+/// What the read source needs of the ObserveState it serves.
+#[cfg(feature = "service-mailbox-observation-v1")]
+struct ObserveState {
+    /// Its effective live-reading mask.
+    #[cfg(feature = "service-live-readings-v1")]
+    mask: u8,
+    /// Whether it asks for any, whatever this build can read.
+    poll: bool,
+}
+
 #[cfg(feature = "service-mailbox-observation-v1")]
 tokio::task_local! {
     /// Set while the observation for an ObserveState is created
-    /// (`StatusRequest::scope_observe_state`): its effective live-reading
-    /// mask.
-    static OBSERVE_STATE: u8;
+    /// (`StatusRequest::scope_observe_state`).
+    static OBSERVE_STATE: ObserveState;
 }
 
 /// The effective live-reading mask of the ObserveState being served
 /// (`StatusRequest::scope_observe_state`); none for any other read.
 #[cfg(feature = "service-live-readings-v1")]
 pub(crate) fn requested_live_readings() -> u8 {
-    OBSERVE_STATE.try_with(|mask| *mask).unwrap_or(0)
+    OBSERVE_STATE.try_with(|state| state.mask).unwrap_or(0)
 }
 
 /// Whether the observation being created serves an ObserveState
@@ -527,6 +536,15 @@ pub(crate) fn requested_live_readings() -> u8 {
 #[cfg(feature = "service-mailbox-observation-v1")]
 pub(crate) fn serving_observe_state() -> bool {
     OBSERVE_STATE.try_with(|_| ()).is_ok()
+}
+
+/// Whether that ObserveState asks for no live reading: a check someone asked
+/// for (the tray's `CheckCurrentStateAsync`, the Session Agent's
+/// `RefreshConfirmedPerformanceAfterFailureAsync`). A tray poll always asks
+/// for one (`MainViewModel.ObserveStateAsync` sends nothing otherwise).
+#[cfg(feature = "service-mailbox-observation-v1")]
+pub(crate) fn serving_explicit_check() -> bool {
+    OBSERVE_STATE.try_with(|state| !state.poll).unwrap_or(false)
 }
 
 #[cfg(feature = "installed-service-candidate")]
@@ -899,21 +917,21 @@ impl StatusRequest {
         }
     }
 
-    /// Runs `observe` as the observation this ObserveState serves, with its
-    /// effective live-reading mask as the current one
-    /// (`requested_live_readings`, `serving_observe_state`). A read source
-    /// reads both while its observation is created, so the scope need not
+    /// Runs `observe` as the observation this ObserveState serves
+    /// (`requested_live_readings`, `serving_observe_state`,
+    /// `serving_explicit_check`). A read source reads these while its observation is created, so the scope need not
     /// cover the returned future. Any other request, and a build without
     /// the mailbox reader, only runs `observe`.
     #[cfg(feature = "installed-service-candidate")]
     pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
         #[cfg(feature = "service-mailbox-observation-v1")]
         if self.is_observation() {
-            #[cfg(feature = "service-live-readings-v1")]
-            let mask = self.live_reading_mask();
-            #[cfg(not(feature = "service-live-readings-v1"))]
-            let mask = 0;
-            return OBSERVE_STATE.sync_scope(mask, observe);
+            let state = ObserveState {
+                #[cfg(feature = "service-live-readings-v1")]
+                mask: self.live_reading_mask(),
+                poll: self.requests_live_readings(),
+            };
+            return OBSERVE_STATE.sync_scope(state, observe);
         }
         observe()
     }

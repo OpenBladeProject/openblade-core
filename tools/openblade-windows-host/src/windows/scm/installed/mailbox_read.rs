@@ -80,14 +80,12 @@ pub(super) mod fan_stop_supply;
 #[cfg(feature = "service-power-observation-v1")]
 #[path = "power_observation.rs"]
 pub(super) mod power_observation;
-#[cfg(any(
-    feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
 #[path = "query_backoff.rs"]
 mod query_backoff;
 #[path = "read_run.rs"]
 mod read_run;
+#[path = "thermal_pause.rs"]
+mod thermal_pause;
 
 /// Managed `FanStopThermalPolicy.MaximumSampleAge`, the domain's
 /// `thermal::MAXIMUM_SAMPLE_AGE` in 100 ns ticks: how long after its start
@@ -1815,6 +1813,9 @@ pub(super) struct ReadSource {
     /// The device verification: the last confirmed read's admission, the
     /// presence probe's misses and the read owed (`device_verification`).
     verification: Rc<device_verification::Cadence>,
+    /// The pause after an unanswered thermal read, reported by the read and
+    /// mutation workers.
+    thermal_pause: thermal_pause::ThermalPause,
     // Confirmed thermal drift (`thermal_drift`), shared with the runtime's
     // permits, which decide on the worker thread.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1992,6 +1993,7 @@ impl ReadSource {
             fan_stop_startup: Default::default(),
             last: Rc::default(),
             verification: Rc::default(),
+            thermal_pause: Default::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: Arc::default(),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -2341,10 +2343,15 @@ impl ReadSource {
         if self.fan_stop_startup.blocks() {
             return None;
         }
-        if !self.verification.due(admission, now) {
+        if !self.verification.due(admission, now) || self.read_paused(admission, now) {
             return None;
         }
         Some(self.own_read(publisher, now))
+    }
+    /// Whether an ordinary read under `admission` waits at `now` for the pause
+    /// after an unanswered one (`thermal_pause`).
+    fn read_paused(&self, admission: ReadAdmission, now: Instant) -> bool {
+        self.thermal_pause.holds(now) && !self.verification.unread(admission)
     }
     /// One read job the Service makes for itself at `now`, with its deadline.
     /// An ObserveState that finds it on the read lane waits for it
@@ -2364,10 +2371,14 @@ impl ReadSource {
     }
     /// The Windows power generation an adapter sample is owed under at `now`:
     /// only for a verified device whose reads are admitted, and not while the
-    /// Fan Stop guardian blocks them, as `verification_read`.
+    /// Fan Stop guardian blocks them or while thermal reads pause, as
+    /// `verification_read`.
     #[cfg(feature = "service-power-observation-v1")]
     pub(super) fn power_class_due(&self, now: Instant) -> Option<u64> {
         if self.fan_stop_startup.blocks() || !self.retained_verified() {
+            return None;
+        }
+        if self.read_paused(self.lease.authorize()?, now) {
             return None;
         }
         self.power_observer.due(now)
@@ -2537,6 +2548,8 @@ impl ReadSource {
         // Stop maintenance pass's read for it, which asks for no live
         // reading. The convergence loop's own read carries none.
         let observe_state = crate::service_status::serving_observe_state();
+        // An explicit check reads through the pause (`thermal_pause`).
+        let explicit = crate::service_status::serving_explicit_check();
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         let refreshing = fan_stop_supply::refreshing();
         // Set by `power_class_read` for the one job it creates.
@@ -2556,6 +2569,17 @@ impl ReadSource {
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             let refresh_due =
                 refreshing.then(|| source.fan_stop_supply.start_refresh(Instant::now()));
+            // Decided on the lane, so a read that just ended counts. A paused
+            // poll is answered as one whose read failed; a read of the
+            // Service's own is not made.
+            let paused = !explicit
+                && source
+                    .lease
+                    .authorize()
+                    .is_some_and(|admission| source.read_paused(admission, Instant::now()));
+            if paused && !observe_state {
+                return Ok(None);
+            }
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.drain_mutation(true).await?;
             let worker = source.worker.borrow().clone();
@@ -2616,15 +2640,9 @@ impl ReadSource {
             // Any caller's job under this admission settles the read the source
             // owes under it.
             let admitted = source.lease.authorize();
-            if let Some(admission) = admitted {
+            if let Some(admission) = admitted.filter(|_| !paused) {
                 source.verification.started(admission, started);
             }
-            #[cfg(not(any(
-                feature = "service-keyboard-driver-mode-read-v1",
-                feature = "service-live-readings-v1",
-                feature = "service-fan-stop-guardian-client-v1"
-            )))]
-            let result = worker.observe(deadline, None).await;
             // The 00/84 query rides this serialized job at the managed
             // observation cadence; it adds no HID traffic between those reads.
             // The job instant decides the query, records its result and
@@ -2633,37 +2651,37 @@ impl ReadSource {
             let asked = source
                 .lease
                 .authorize()
-                .filter(|admission| source.driver_mode.due(*admission, job));
-            #[cfg(any(
-                feature = "service-keyboard-driver-mode-read-v1",
-                feature = "service-live-readings-v1",
-                feature = "service-fan-stop-guardian-client-v1"
-            ))]
-            let result = worker
-                .observe_with_queries(
-                    deadline,
-                    crate::discovery::performance::Queries {
-                        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
-                        device_mode: asked.is_some(),
-                        #[cfg(feature = "service-live-readings-v1")]
-                        fan_rpm: fan_query,
-                        #[cfg(feature = "service-live-readings-v1")]
-                        mcu_version: mcu_query,
-                        #[cfg(all(
-                            feature = "service-fan-stop-guardian-client-v1",
-                            not(feature = "service-power-observation-v1")
-                        ))]
-                        fan_stop_supply: supply.as_ref().map(fan_stop_supply::Asked::query),
-                        // A classification's job serves no ObserveState and is
-                        // no maintenance read, so it carries no `supply`.
-                        #[cfg(feature = "service-power-observation-v1")]
-                        fan_stop_supply: supply
-                            .as_ref()
-                            .map(fan_stop_supply::Asked::query)
-                            .or(sample),
-                    },
-                )
-                .await;
+                .filter(|admission| !paused && source.driver_mode.due(*admission, job));
+            let result = if paused {
+                Ok(None)
+            } else {
+                worker
+                    .observe_with_queries(
+                        deadline,
+                        crate::discovery::performance::Queries {
+                            thermal_reads: Some(source.thermal_pause.reads()),
+                            #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+                            device_mode: asked.is_some(),
+                            #[cfg(feature = "service-live-readings-v1")]
+                            fan_rpm: fan_query,
+                            #[cfg(feature = "service-live-readings-v1")]
+                            mcu_version: mcu_query,
+                            #[cfg(all(
+                                feature = "service-fan-stop-guardian-client-v1",
+                                not(feature = "service-power-observation-v1")
+                            ))]
+                            fan_stop_supply: supply.as_ref().map(fan_stop_supply::Asked::query),
+                            // A classification's job serves no ObserveState and is
+                            // no maintenance read, so it carries no `supply`.
+                            #[cfg(feature = "service-power-observation-v1")]
+                            fan_stop_supply: supply
+                                .as_ref()
+                                .map(fan_stop_supply::Asked::query)
+                                .or(sample),
+                        },
+                    )
+                    .await
+            };
             // Settled before any admission check, as the fan pair is: a sent
             // query that read nothing backs off and clears the kept class
             // even when this job publishes nothing.
@@ -2761,7 +2779,9 @@ impl ReadSource {
                 if source.lease.authorize() != admitted || admitted.is_none() {
                     return Ok(None);
                 }
-                source.verification.failed();
+                if !paused {
+                    source.verification.failed();
+                }
                 source.decorate(&publisher, None)?;
                 // Managed keeps a partial read's reply and still reads its
                 // live sensors (`ReadObservedStateWithPartialAsync`, then
@@ -3737,13 +3757,12 @@ impl ReadSource {
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
         self.phase.set(MutationPhase::Active);
-        let result = if permit.is_battery() {
-            worker
-                .observe_with_budget(deadline, None, std::time::Duration::from_secs(6))
-                .await
-        } else {
-            worker.observe(deadline, None).await
-        };
+        let budget = permit
+            .is_battery()
+            .then_some(std::time::Duration::from_secs(6));
+        let result = worker
+            .mutate(deadline, budget, self.thermal_pause.reads())
+            .await;
         if let Err(error) = &result {
             permit.failed(error);
         }
@@ -3883,7 +3902,9 @@ impl ReadSource {
         let budget = permit.budget().unwrap_or(super::RECIPE_BUDGET);
         #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
         let budget = super::RECIPE_BUDGET;
-        let result = worker.observe_with_budget(deadline, None, budget).await;
+        let result = worker
+            .mutate(deadline, Some(budget), self.thermal_pause.reads())
+            .await;
         if let Err(error) = &result {
             permit.failed(error);
         }

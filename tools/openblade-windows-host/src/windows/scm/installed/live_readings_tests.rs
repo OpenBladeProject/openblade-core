@@ -483,6 +483,36 @@ async fn a_failed_thermal_read_answers_the_readings_that_succeeded() {
     assert_eq!(observed["confirmedState"]["performance"], Value::Null);
     assert!(rig.snapshot(2).await.is_none());
     assert!(rig.snapshot(0).await.is_none());
+    // Every request was answered, so no ID was spent and no pause started.
+    assert!(!rig.source.thermal_pause_holds_for_tests());
+}
+
+/// A poll that waits for the thermal reads' pause is answered as one whose
+/// read failed: with the readings that need no request and the pair retained by
+/// its rule, over the last published status, never as a fresh read.
+/// Nothing is sent, and the skipped pair is no failed one.
+#[tokio::test]
+async fn a_paused_poll_answers_as_a_failed_read_and_sends_nothing() {
+    let rig = Rig::new();
+    rig.battery.state.set(Some((true, (-25000i32) as u32)));
+    let first = rig.observe(3).await.unwrap();
+    assert_eq!(readings(&first)[1], &json!(3200));
+    assert_eq!(first["confirmedState"]["performance"], 1);
+    let sent = rig.io.sent.lock().unwrap().len();
+    rig.source.pause_thermal_reads_for_tests();
+    let polled = rig.snapshot(3).await.unwrap();
+    assert!(!polled.has_fresh_mailbox_read());
+    let observed = serde_json::to_value(polled).unwrap();
+    assert_eq!(readings(&observed)[0], &json!(-25000));
+    assert_eq!(readings(&observed)[1], &json!(3200));
+    // The last confirmed state, as the subscription presents it.
+    assert_eq!(
+        observed["confirmedState"],
+        rig.published()[0]["confirmedState"]
+    );
+    assert_eq!(rig.io.sent.lock().unwrap().len(), sent);
+    assert!(rig.snapshot(0).await.is_some(), "a check reads");
+    assert!(rig.io.sent.lock().unwrap().len() > sent);
 }
 
 /// A job that asked for fan speeds and brought back no reading without

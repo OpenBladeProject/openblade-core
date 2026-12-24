@@ -1,7 +1,8 @@
 //! The pause after a read-only observation query that was sent and confirmed
 //! nothing, shared by the queries the installed read source schedules on its
-//! job: the 0D/88 fan speed pair (`live_readings`), the 07/8C Fan Stop
-//! supply query (`fan_stop_supply`) and the 07/8C adapter classification
+//! job: the paired thermal read itself (`thermal_pause`), the 0D/88 fan speed
+//! pair (`live_readings`), the 07/8C Fan Stop supply query
+//! (`fan_stop_supply`) and the 07/8C adapter classification
 //! (`power_observation`).
 //!
 //! An unconfirmed query quarantines the transaction ID it sent for the rest
@@ -54,6 +55,11 @@ impl Backoff {
             until: Some(now + pause),
             accounted: sent,
         }
+    }
+
+    /// The state after one more sent query.
+    pub(super) fn after(self, confirmed: bool, now: Instant) -> Self {
+        self.account(self.accounted.wrapping_add(1), confirmed, now)
     }
 
     /// Whether the worker's count `sent` holds a query not yet accounted.

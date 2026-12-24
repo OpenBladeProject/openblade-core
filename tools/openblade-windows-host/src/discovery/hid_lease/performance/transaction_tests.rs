@@ -921,3 +921,105 @@ fn a_restarted_pool_never_issues_the_driver_mode_records_ids() {
         }
     }
 }
+
+/// What one read job reports (`thermal_reads`), with `end` run after `after`
+/// while the read waits: it cancels the job or takes its admission.
+#[cfg(feature = "service-mailbox-observation-v1")]
+async fn thermal_read_reports(
+    selector: u8,
+    steps: impl IntoIterator<Item = Firmware>,
+    after: Duration,
+    end: fn(&AtomicBool, &std::cell::Cell<Option<ReadAdmission>>),
+) -> Vec<bool> {
+    let device = Device::new(selector);
+    device.then(steps);
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let reports = ended.clone();
+    let cancelled = AtomicBool::new(false);
+    let admission = std::cell::Cell::new(Some(PROOF));
+    let mut reader = Reader::new(device.port(), PROOF);
+    reader.thermal_reads = Some(ThermalReads::new(move |confirmed| {
+        reports.lock().unwrap().push(confirmed);
+    }));
+    let mut authorize = || admission.get();
+    let limit = limit(&cancelled);
+    let ending = async {
+        tokio::time::sleep(after).await;
+        end(&cancelled, &admission);
+    };
+    let ((), _) = tokio::join!(ending, reader.observe(&mut authorize, limit));
+    reader.retire(None).await.unwrap();
+    ended.lock().unwrap().clone()
+}
+
+/// A read reports a confirmed pair, and a failure only when a request of its
+/// own went out and got no terminal reply: not when it was canceled before
+/// its deadline or its admission was lost or changed meanwhile, and not when
+/// every request was answered.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[tokio::test(start_paused = true)]
+async fn thermal_reads_report_what_spent_an_id() {
+    use Firmware::{Answer, Busy, Fail, Ignore, Stall};
+    const DEADLINE: Duration = Duration::from_secs(2);
+    let soon = Duration::from_millis(500);
+    let nothing = |_: &AtomicBool, _: &std::cell::Cell<_>| {};
+    assert_eq!(thermal_read_reports(0, [], DEADLINE, nothing).await, [true]);
+    for steps in [
+        vec![Stall],
+        vec![Answer, Stall],
+        vec![Answer, Ignore],
+        vec![Busy],
+        vec![Fail],
+    ] {
+        let name = format!("{steps:?}");
+        let reported = thermal_read_reports(0, steps, DEADLINE, nothing).await;
+        assert_eq!(reported, [false], "{name}");
+    }
+    let cancel = |cancelled: &AtomicBool, _: &std::cell::Cell<_>| {
+        cancelled.store(true, Ordering::Release);
+    };
+    let none: [bool; 0] = [];
+    // Both requests answered, with a mode no Blade has.
+    let answered = thermal_read_reports(0xff, [], DEADLINE, nothing).await;
+    assert_eq!(answered, none);
+    assert_eq!(thermal_read_reports(0, [Stall], soon, cancel).await, none);
+    let lost = |_: &AtomicBool, admission: &std::cell::Cell<Option<ReadAdmission>>| {
+        admission.set(None);
+    };
+    assert_eq!(thermal_read_reports(0, [Stall], soon, lost).await, none);
+    let changed = |_: &AtomicBool, admission: &std::cell::Cell<Option<ReadAdmission>>| {
+        admission.set(Some(ReadAdmission {
+            lifecycle: PROOF.lifecycle + 1,
+            ..PROOF
+        }));
+    };
+    assert_eq!(thermal_read_reports(0, [Stall], soon, changed).await, none);
+}
+
+/// A caller that leaves at the deadline cancels the job too, and the device
+/// had its whole time by then; one that leaves earlier ends it early.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[tokio::test(start_paused = true)]
+async fn thermal_reads_canceled_at_the_deadline_still_count() {
+    for (left, expected) in [
+        (Duration::ZERO, vec![false]),
+        (Duration::from_millis(1), vec![]),
+    ] {
+        let device = Device::new(0);
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let reports = ended.clone();
+        let cancelled = AtomicBool::new(true);
+        let limit = Limit {
+            deadline: Instant::now() + left,
+            cancelled: &cancelled,
+        };
+        let mut reader = Reader::new(device.port(), PROOF);
+        reader.thermal_reads = Some(ThermalReads::new(move |confirmed| {
+            reports.lock().unwrap().push(confirmed);
+        }));
+        // A request that went out and was not answered.
+        reader.request = Some([0; FRAME_LENGTH]);
+        reader.thermal_read_ended(false, &mut || Some(PROOF), PROOF, limit);
+        assert_eq!(*ended.lock().unwrap(), expected, "{left:?}");
+    }
+}
