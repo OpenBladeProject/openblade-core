@@ -431,6 +431,11 @@ fn an_unread_supply_query_costs_only_the_queries_after_it() {
             windows_on_battery: Arc::new(|| Some(false)),
             sends: supply.clone(),
         }),
+        #[cfg(any(
+            feature = "service-battery-policy-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
+        controls: None,
     };
     let reading = tokio::runtime::Builder::new_current_thread()
         .enable_time()

@@ -2299,6 +2299,8 @@ impl ReadSource {
     ///   another publisher copied it is withdrawn once the source's is not.
     /// - The confirmed state's battery (`with_battery_reading`), the reading
     ///   held now whichever read or request took it.
+    /// - The laptop-control members (`with_laptop_controls`), which a device
+    ///   that is not verified has none of.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
     /// - The cooling pad's own status, once composed.
@@ -2313,6 +2315,8 @@ impl ReadSource {
             .with_observation(self.verification.transient());
         #[cfg(feature = "service-battery-policy-v1")]
         let value = self.with_battery_reading(value);
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let value = self.with_laptop_controls(value);
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
         #[cfg(feature = "service-cooling-pad-v1")]
@@ -2653,8 +2657,10 @@ impl ReadSource {
                 feature = "service-battery-policy-v1",
                 feature = "service-one-shot-laptop-controls-v1"
             ))]
-            let controls = admitted
-                .and_then(|admission| source.controls.query(admission, started, observe_state));
+            let controls = admitted.and_then(|admission| {
+                source.forget_unverified_controls();
+                source.controls.query(admission, started, observe_state)
+            });
             #[cfg(not(any(
                 feature = "service-keyboard-driver-mode-read-v1",
                 feature = "service-live-readings-v1",
@@ -3254,13 +3260,6 @@ impl ReadSource {
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
     }
-    /// Managed's laptop-control status members, and its `WritesBlocked`
-    /// while the pending record requires reconciliation (`GetStatus`).
-    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-    fn with_one_shot(&self, value: Snapshot) -> Snapshot {
-        let paused = self.one_shot_control_pause().is_some();
-        value.with_one_shot(&self.one_shot.borrow(), paused)
-    }
     /// Why every native writer pauses: managed `BlocksOrdinaryHardware`
     /// while the guardian reservation read at start is not Clear, with the
     /// published recovery message (`fan_stop_startup`), and then the one-shot
@@ -3587,7 +3586,7 @@ impl ReadSource {
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(self.shortcut_preview.borrow().as_ref());
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-        let value = self.with_one_shot(value);
+        let value = value.with_one_shot_pause(self.one_shot_control_pause().is_some());
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         let value = {
             let lane = self

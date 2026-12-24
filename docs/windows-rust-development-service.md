@@ -317,6 +317,8 @@ new device proof: each one keeps its transaction ID out of the pool. Managed
 retries every ten seconds without an end. Five answered getters take three
 reserved pairs per job and return them, so repeated reads burn no ID.
 
+The laptop-control values belong to the verified device: a device that is no
+longer verified has none, and the read that verifies it again reads them again.
 The battery is published inside `confirmedState` and retired with it. The
 newest value of each battery getter is the published one, whether a request or
 an observation read it, for at most 15 seconds: the interval and the confirmed

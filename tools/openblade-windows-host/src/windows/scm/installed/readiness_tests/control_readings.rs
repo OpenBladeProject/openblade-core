@@ -206,6 +206,31 @@ async fn a_reading_does_not_settle_a_pending_full_charge_cancel() {
     rig.stop().await;
 }
 
+/// A device the presence probe withdrew has no laptop-control values, and the read that
+/// verifies it again reads them all, before their interval ends.
+#[tokio::test]
+async fn a_withdrawn_device_has_no_values_until_it_is_read_again() {
+    let rig = Rig::new(MemoryFiles::default());
+    answering(&rig);
+    started(&rig).await;
+    for _ in 0..3 {
+        rig.reader.probed(false);
+    }
+    let status = refreshed(&rig).await;
+    assert_eq!(status["deviceVerified"], false, "{status}");
+    assert_eq!(controls(&status), [&Value::Null; 3]);
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.battery_raw = 0x80 | 70;
+        s.one_shot = [0, 1, 0, 0];
+    }
+    let status = observed(&rig, Duration::ZERO).await;
+    assert_eq!(status["deviceVerified"], true, "{status}");
+    assert_eq!(battery(&status)["chargeLimitPercent"], 70);
+    assert_eq!(controls(&status), [&json!(true), &json!(1), &json!(false)]);
+    rig.stop().await;
+}
+
 /// The laptop-control record keeps its pause under a reading of the control
 /// it names: only its own reconciliation settles it.
 #[tokio::test]

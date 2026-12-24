@@ -16,6 +16,8 @@
 //! `FAILURES` in a row it is not asked again until a new admission. Another
 //! getter's slot is untouched. A slot moves on only once its reading was
 //! accepted, so one that never reached the status is asked for again.
+//! The job that verifies a withdrawn device again reads every answered getter
+//! again, as managed's full observation of a returned device does.
 use super::{ReadAdmission, ReadSource};
 use crate::discovery::performance::{
     Control, ControlQueries, ControlRead, ControlReads, ControlValue,
@@ -129,6 +131,20 @@ impl Cadence {
             queries: queries.clone(),
         });
         Some(queries)
+    }
+
+    /// Ends every answered slot, so the next job asks for it again, and
+    /// returns whether there was one. A getter that is backing off keeps doing
+    /// so.
+    fn forget_answers(&self) -> bool {
+        let mut any = false;
+        for slot in self.slots.borrow_mut().iter_mut() {
+            if slot.is_some_and(|slot| slot.answered) {
+                *slot = None;
+                any = true;
+            }
+        }
+        any
     }
 
     /// A job whose observation was dropped never settled: what it sent is not
@@ -257,6 +273,31 @@ impl ReadSource {
                 }
             }
         }
+    }
+
+    /// Before a job that finds the device unverified: what was read of it
+    /// before is no longer this device's, as managed publishes null for the
+    /// laptop controls of an unverified device. The battery ages out alone.
+    pub(super) fn forget_unverified_controls(&self) {
+        let stale = !self.retained_verified() && self.controls.forget_answers();
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        if stale {
+            self.one_shot.replace(Default::default());
+        }
+        #[cfg(not(feature = "service-one-shot-laptop-controls-v1"))]
+        let _ = stale;
+    }
+
+    /// `value` with the laptop-control readings held now, for a verified
+    /// device only (managed `StartupAnimationEnabled = deviceVerified ? ... :
+    /// null` and its siblings, ServiceControlRuntime.cs 20076-20084).
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) fn with_laptop_controls(
+        &self,
+        value: crate::service_status::Snapshot,
+    ) -> crate::service_status::Snapshot {
+        let held = self.retained_verified().then(|| *self.one_shot.borrow());
+        value.with_one_shot(held.unwrap_or_default())
     }
 
     /// The runtime's battery observation, installed once as it is composed,

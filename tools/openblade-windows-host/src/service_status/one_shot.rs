@@ -106,12 +106,10 @@ impl OneShotStatus {
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 impl super::Snapshot {
     /// Managed's `StartupAnimationEnabled`, `FunctionKeyPrimary` and
-    /// `GamingModeEnabled` members once a readback confirmed them, and
-    /// `WritesBlocked` while the pending record requires reconciliation
-    /// (`paused`; managed `GetStatus`, ServiceControlRuntime.cs 1252-1272).
-    /// An unread member is absent, which managed decodes as null, also where
-    /// this status was copied from one that had it.
-    pub(crate) fn with_one_shot(mut self, status: &OneShotStatus, paused: bool) -> Self {
+    /// `GamingModeEnabled` members once a readback confirmed them. An unread
+    /// member is absent, which managed decodes as null, also where this status
+    /// was copied from one that had it.
+    pub(crate) fn with_one_shot(mut self, status: OneShotStatus) -> Self {
         use serde_json::Value;
         let mode = status.function_key_primary.map(function_key_wire);
         for (member, value) in [
@@ -127,9 +125,13 @@ impl super::Snapshot {
                 None => self.feature_fields.remove(member),
             };
         }
-        if paused {
-            self.writes_blocked = true;
-        }
+        self
+    }
+
+    /// `WritesBlocked` while the pending record requires reconciliation
+    /// (`paused`; managed `GetStatus`, ServiceControlRuntime.cs 1252-1272).
+    pub(crate) fn with_one_shot_pause(mut self, paused: bool) -> Self {
+        self.writes_blocked |= paused;
         self
     }
 
