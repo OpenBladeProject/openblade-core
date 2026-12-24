@@ -174,6 +174,11 @@ pub(super) struct FanPermit {
     // owns the manual fans, but its speeds are not known to run.
     #[cfg(feature = "service-fan-mutation-v2")]
     partial: AtomicBool,
+    // A competing controller ran while this request's row was open
+    // (`settlement`): manual fans may be that controller's from then on, so
+    // the row closes only on Automatic fans.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    contested: AtomicBool,
     release: AtomicBool,
     prepared: AtomicBool,
     joined: AtomicBool,
@@ -2015,6 +2020,8 @@ impl Runtime {
             owned: AtomicBool::new(false),
             #[cfg(feature = "service-fan-mutation-v2")]
             partial: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            contested: AtomicBool::new(false),
             release: AtomicBool::new(false),
             prepared: AtomicBool::new(false),
             joined: AtomicBool::new(false),

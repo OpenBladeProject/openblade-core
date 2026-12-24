@@ -77,12 +77,16 @@ pub(super) fn is_fatal_admission(error: &io::Error) -> bool {
 /// does not ask for it treats it as any other refusal. It carries whether a
 /// controller was named (managed `HasCompetingLightingController`) or only
 /// detection was incomplete (managed `ControllerDetectionWarning`), which
-/// only the lighting ownership asks (`controller_named`).
+/// the lighting ownership and a look at an interrupted fan change ask
+/// (`controller_named`).
 #[derive(Debug)]
 struct CompetingController {
     #[cfg_attr(
-        not(feature = "service-lighting-restore-v1"),
-        allow(dead_code, reason = "only the lighting ownership asks")
+        not(any(
+            feature = "service-fan-mutation-v2",
+            feature = "service-lighting-restore-v1"
+        )),
+        allow(dead_code, reason = "only two callers ask")
     )]
     named: bool,
 }
@@ -112,7 +116,10 @@ pub(super) fn controller_detection_warning() -> io::Error {
 }
 /// Whether a competing-controller refusal named a controller, rather than
 /// incomplete detection.
-#[cfg(feature = "service-lighting-restore-v1")]
+#[cfg(any(
+    feature = "service-fan-mutation-v2",
+    feature = "service-lighting-restore-v1"
+))]
 pub(super) fn controller_named(error: &io::Error) -> bool {
     error
         .get_ref()

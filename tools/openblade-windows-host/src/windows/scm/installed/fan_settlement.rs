@@ -18,13 +18,21 @@
 //!   reconciliation takes it for the saved setting;
 //! - anything else: the row stays open, and the refusals say what was read.
 //!
+//! A competing controller that a look meets while the row is open may have set
+//! the fans itself, so from then on manual fans prove no owner
+//! (`FanPermit::contested`) and only Automatic closes the row. Detection that
+//! names no controller only delays the look. A controller that comes and goes
+//! between two looks is not seen.
+//!
 //! The look runs under one fresh admission, checked before every exchange
 //! and again before the row. A lifecycle notice in between ends it with
 //! nothing written and nothing said; the next look starts over.
 //!
 //! Only the process that wrote the open row settles it: the permit of that
 //! request holds its record, its pins and the acknowledgements of its
-//! setters. A later process stays with the pending row (`owner_continuity`).
+//! setters. A later process stays with the pending row (`owner_continuity`),
+//! so it needs no record of a controller this one met: it never makes an owner
+//! of the open row.
 use super::*;
 use openblade_domain::fan_history::{RECONCILED, Reconciled};
 
@@ -51,6 +59,9 @@ const DIFFERENT: &str = open!("The two fans report different states.");
 const CHANGED: &str =
     open!("The fans are manual under a performance mode that the change did not use.");
 const UNRETURNED: &str = open!("The fans did not finish returning to Automatic.");
+const CONTESTED: &str = open!(
+    "The fans are manual, but another Razer controller ran before they could be read, so it may have set them."
+);
 const UNCONFIRMED: &str =
     open!("The fans are manual, but the laptop did not confirm the last fan command.");
 
@@ -150,8 +161,14 @@ impl FanReconcilePermit {
         };
         let record = self.fan_record().ok_or(io::ErrorKind::PermissionDenied)?;
         self.looked.store(true, Ordering::Release);
-        let Some(stage) = record.reconciles(&reading) else {
-            target.storage.fan_row_open(left_open(&record, &reading));
+        let stage = record.reconciles(&reading);
+        let contested = stage == Some(30) && target.contested.load(Ordering::Acquire);
+        let Some(stage) = stage.filter(|_| !contested) else {
+            target.storage.fan_row_open(if contested {
+                CONTESTED
+            } else {
+                left_open(&record, &reading)
+            });
             return Ok(());
         };
         let partial = record.partial(&reading);
@@ -313,10 +330,8 @@ impl Runtime {
         };
         let custody = reader.custody();
         custody.verify_integrity()?;
-        let (storage, fresh) = match self.capture(&target.sid, target.session, custody.clone()) {
-            Ok(captured) => captured,
-            Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(_) => return Ok(false),
+        let Some((storage, fresh)) = self.capture_look(&target, &custody)? else {
+            return Ok(false);
         };
         // The user, the store and the device custody the row was written
         // under, as a later write over an owned fan change needs them
@@ -327,13 +342,39 @@ impl Runtime {
         {
             return Ok(false);
         }
-        self.settle_with(
-            reader,
-            target,
-            Admission::User(fresh),
-            deadline - RETIRE_SLACK,
-        )
-        .await
+        let looked = self
+            .settle_with(
+                reader,
+                &target,
+                Admission::User(fresh),
+                deadline - RETIRE_SLACK,
+            )
+            .await?;
+        // A controller that appeared during the look is remembered as one that
+        // was there before it.
+        if target.storage.pending() {
+            self.capture_look(&target, &custody)?;
+        }
+        Ok(looked)
+    }
+
+    /// The fresh admission a look at the open row of `target` runs under.
+    /// A refusal that names a competing controller marks the row.
+    fn capture_look(
+        &self,
+        target: &FanPermit,
+        custody: &Arc<dyn ReadCustody>,
+    ) -> io::Result<Option<(Arc<Storage>, Arc<dyn Fresh>)>> {
+        match self.capture(&target.sid, target.session, custody.clone()) {
+            Ok(captured) => Ok(Some(captured)),
+            Err(error) if is_fatal_admission(&error) => Err(error),
+            Err(error) => {
+                if controller_named(&error) {
+                    target.contested.store(true, Ordering::Release);
+                }
+                Ok(None)
+            }
+        }
     }
 
     /// Owned Stop's look, under the Service's cleanup admission.
@@ -348,7 +389,7 @@ impl Runtime {
         let Some(cleanup) = self.capture_cleanup(reader, CleanupScope::OwnedStop)? else {
             return Ok(());
         };
-        self.settle_with(reader, target, Admission::Stop(cleanup), deadline)
+        self.settle_with(reader, &target, Admission::Stop(cleanup), deadline)
             .await
             .map(drop)
     }
@@ -358,11 +399,11 @@ impl Runtime {
     async fn settle_with(
         &self,
         reader: &super::super::super::mailbox_read::ReadSource,
-        target: Arc<FanPermit>,
+        target: &Arc<FanPermit>,
         admission: Admission,
         deadline: Instant,
     ) -> io::Result<bool> {
-        let Some(permit) = FanReconcilePermit::capture(&target, admission) else {
+        let Some(permit) = FanReconcilePermit::capture(target, admission) else {
             verify_retained_failure(&self.fatal)?;
             return Ok(false);
         };
@@ -387,7 +428,7 @@ impl Runtime {
             return Ok(target.storage.pending_reason()? != before);
         }
         if target.owned.load(Ordering::Acquire) {
-            *self.fan_owner.borrow_mut() = Some(target);
+            *self.fan_owner.borrow_mut() = Some(target.clone());
         } else {
             self.fan_owner.borrow_mut().take();
         }

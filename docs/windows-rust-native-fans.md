@@ -489,6 +489,10 @@ These states need a write, or better evidence, to settle, so the row stays open:
   its first setter included;
 - two fans that differ, as when firmware keeps a flag for each fan;
 - manual fans under a mode the change does not name;
+- manual fans after a look met another Razer controller, which may have set them
+  itself. This holds for the rest of the process, also once that controller has
+  exited. Incomplete controller detection only delays the look, and a controller
+  that comes and goes between two looks is not seen;
 - fans that do not answer, or answer twice differently, and a store whose last
   write is in doubt.
 

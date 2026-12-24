@@ -336,17 +336,81 @@ async fn a_notice_during_a_look_writes_and_says_nothing() {
     assert!(before > 8, "{before} {after}");
 }
 
-/// A competing controller, or a store, user or device custody that is not
-/// the interrupted change's own, gets no look.
+/// A competing controller that a look meets, before it or during it, may have
+/// set the fans: from then on manual fans prove no owner, and the row closes
+/// only on Automatic ones. A later process finds the row open, and settles
+/// none.
+#[tokio::test]
+async fn a_change_a_competing_controller_met_closes_only_as_automatic() {
+    for during in [false, true] {
+        let rig = interrupted(BALANCED, 1).await;
+        let (rows, written) = (fan_rows(&rig), writes(&rig));
+        if during {
+            // The controller appears at the look's fourth admission check.
+            rig.custody.refuse_at.store(4, Ordering::Release);
+            let settle = rig.source.lock().await.settle_fans().unwrap();
+            let appear = std::future::poll_fn(|_| {
+                if rig.custody.fresh_refuse.load(Ordering::Acquire) {
+                    rig.custody.controller.store(true, Ordering::Release);
+                }
+                std::task::Poll::<()>::Pending
+            });
+            tokio::select! {
+                biased;
+                () = appear => unreachable!(),
+                looked = rig.held(HeldClock::Keep, settle) => looked.unwrap(),
+            }
+            rig.custody.fresh_refuse.store(false, Ordering::Release);
+        } else {
+            rig.custody.controller.store(true, Ordering::Release);
+            look(&rig).await;
+        }
+        assert!(rig.custody.controller.load(Ordering::Acquire), "{during}");
+        assert!(reason(&rig).ends_with(DEFAULT), "{during}");
+        // It is gone, and both fans read manual under the change's mode.
+        rig.custody.controller.store(false, Ordering::Release);
+        look_again(&rig).await;
+        assert_eq!(fan_rows(&rig), rows, "{during}");
+        assert!(reason(&rig).contains("another Razer controller"));
+        assert!(reason(&rig).ends_with(HELD));
+        let refused = rig.request(fan_request(2, Some(0), 3700)).await;
+        assert_eq!(refused["result"]["status"], 2, "{refused}");
+        let later = Storage::open(Box::new(rig.files.clone()), SID).unwrap();
+        assert!(later.pending(), "{during}");
+        fans(&rig, [BALANCED; 2], [0; 2]);
+        look_again(&rig).await;
+        assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
+        rig.origin.stop();
+        rig.stop().await;
+        assert_eq!(writes(&rig), written, "{during}");
+    }
+}
+
+/// Controller detection that names no controller delays the look only.
+#[cfg(feature = "service-lighting-restore-v1")]
+#[tokio::test]
+async fn incomplete_controller_detection_only_delays_the_look() {
+    let rig = interrupted(BALANCED, 1).await;
+    rig.custody
+        .controller_warning
+        .store(true, Ordering::Release);
+    rig.custody.controller.store(true, Ordering::Release);
+    let from = sent(&rig);
+    look(&rig).await;
+    assert_eq!(sent(&rig), from);
+    rig.custody.controller.store(false, Ordering::Release);
+    look_again(&rig).await;
+    assert!(!rig.storage.pending() && rig.storage.outstanding_fan());
+}
+
+/// A store, user or device custody that is not the interrupted change's own
+/// gets no look.
 #[tokio::test]
 async fn a_look_needs_the_admission_and_custody_of_the_change() {
     let rig = interrupted(BALANCED, 1).await;
     let (rows, from) = (fan_rows(&rig), sent(&rig));
-    rig.custody.controller.store(true, Ordering::Release);
-    look(&rig).await;
-    rig.custody.controller.store(false, Ordering::Release);
     rig.custody.authentication.store(99, Ordering::Release);
-    look_again(&rig).await;
+    look(&rig).await;
     rig.custody.authentication.store(1, Ordering::Release);
     let generation = rig.custody.generation.load(Ordering::Acquire);
     rig.custody
