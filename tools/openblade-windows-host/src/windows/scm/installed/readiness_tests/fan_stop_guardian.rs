@@ -1608,6 +1608,55 @@ async fn a_write_is_refused_while_the_owner_has_not_handed_back() {
     guarded.rig.stop().await;
 }
 
+/// The automatic battery policy waits for an owned Stop as every other write
+/// does: a save that changes only the charge limit returns the fans to Auto
+/// with one request and then applies it, and sends no setter while the owner
+/// has not handed back, for the cleanup's own reason.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn an_automatic_battery_policy_returns_an_owned_stop_to_auto_first() {
+    for returns in [true, false] {
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let mut document = files.document("profiles.json");
+        let profiles = &mut document["profiles"];
+        profiles["usbC"]["performance"] = json!(1);
+        profiles["usbC"]["batteryProtectionEnabled"] = json!(true);
+        profiles["batteryPolicy"]["chargeLimitPercent"] = json!(80);
+        files.put("profiles.json", document);
+        files.commit_configuration();
+        let guarded = guarded_over(files);
+        let rig = &guarded.rig;
+        fresh_observe(rig).await;
+        let active = rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+        assert_eq!(active["result"]["status"], 1, "{active}");
+        guarded.stop(1).await;
+        assert!(guarded.hold().delegated());
+        guarded.client.complete_on_auto(returns);
+        let policy = |rig: &Rig| rig.port.state.lock().unwrap().battery_raw;
+        assert_eq!(policy(rig), 0xd0);
+        let mut saved = rig.files.document("profiles.json")["profiles"].clone();
+        saved["batteryPolicy"]["chargeLimitPercent"] = json!(70);
+        let reply = rig.request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000002","profiles":saved})).await;
+        assert_eq!(guarded.autos(), 1, "{returns}");
+        if returns {
+            assert_eq!(reply["result"]["status"], 1, "{reply}");
+            assert_eq!(policy(rig), 0xc6);
+            assert!(!guarded.hold().blocks());
+        } else {
+            assert_eq!(
+                reply["result"],
+                json!({"status": 0, "message": format!("Profiles were stored. {EXPIRED}")})
+            );
+            assert_eq!(policy(rig), 0xd0);
+            assert!(guarded.hold().delegated());
+            guarded.client.complete(EndReason::CallerRequest);
+            guarded.maintain().await;
+        }
+        guarded.rig.stop().await;
+    }
+}
+
 /// The maintenance pass keeps the pump's admission fresh while the Stop is
 /// admitted, and requests Auto once when it no longer is.
 #[tokio::test]

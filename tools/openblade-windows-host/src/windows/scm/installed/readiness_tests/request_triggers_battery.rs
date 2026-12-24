@@ -576,6 +576,77 @@ async fn a_suspend_before_the_battery_step_defers_it() {
     rig.stop().await;
 }
 
+/// A save over a policy changed outside OpenBlade keeps it, as every other
+/// automatic trigger does; the saved limit is only stored.
+#[tokio::test]
+async fn a_save_keeps_a_policy_changed_outside_openblade() {
+    let rig = running(80, true, true).await;
+    set_policy(&rig, AT_60);
+    let saved = save_limit(&rig, 2, 70).await;
+    assert_eq!(saved["result"]["status"], 0, "{saved}");
+    assert!(paused(&saved), "{saved}");
+    assert_eq!((policy(&rig), setters(&rig)), (AT_60, (0, 0)));
+    assert_eq!(progress(&rig), [0; 0]);
+    rig.stop().await;
+}
+
+/// A save asks no pause of its own before its steps, so the battery step's is
+/// what holds the setter back while another laptop control's setter is
+/// unresolved: nothing is read or sent for the policy.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_save_the_one_shot_record_paused_sends_no_policy() {
+    use super::super::super::super::one_shot::{PAUSED as RECORD_PAUSED, pend};
+    let rig = running(80, true, true).await;
+    pend(&rig).await;
+    let before = (setters(&rig), sent(&rig));
+    let saved = save_limit(&rig, 2, 70).await;
+    assert_eq!(
+        saved["result"],
+        json!({"status":0,"message":format!("Profiles were stored. {RECORD_PAUSED}")})
+    );
+    assert_eq!(policy(&rig), AT_80);
+    assert_eq!((setters(&rig), sent(&rig)), before);
+    assert_eq!(progress(&rig), [0; 0]);
+    rig.stop().await;
+}
+
+/// A boundary that passes during a step refused for a lasting reason keeps
+/// the change owed, since the refusal may belong to the time before it: one
+/// that moved the low-power gate defers it with no retry spent, and one that
+/// moved only the admission epoch spends one. The next report applies it.
+#[tokio::test]
+async fn a_boundary_during_a_refused_step_keeps_the_change_owed() {
+    let boundaries: [(&[u32], _, _); 2] = [
+        (&[SUSPEND, RESUME], Some(0), LOW_POWER_STEP),
+        (&[POWER_STATUS], Some(1), CHARGE),
+    ];
+    for (events, left, said) in boundaries {
+        let rig = rig_with(70, true, true);
+        rig.port.state.lock().unwrap().temporary_raw = 0x04;
+        report(&rig, 1, alternating(1)).await;
+        wired(&rig).await;
+        assert_eq!(owed(&rig), None);
+        let custody = rig.custody.clone();
+        after_the_battery_step(&rig, move || {
+            for event in events {
+                custody.lifecycle.ingress(POWER, *event);
+            }
+        });
+        let refused = report(&rig, 2, alternating(2)).await;
+        rig.port.state.lock().unwrap().on_mutation_retired = None;
+        let message = refused["result"]["message"].as_str().unwrap();
+        assert!(message.ends_with(said), "{refused}");
+        assert_eq!(owed(&rig), left, "{events:?}");
+        rig.port.state.lock().unwrap().temporary_raw = 0;
+        // The same application: only the owed change runs.
+        report(&rig, 3, alternating(2)).await;
+        assert_eq!((policy(&rig), setters(&rig)), (AT_70, (1, 0)));
+        assert_eq!(owed(&rig), None);
+        rig.stop().await;
+    }
+}
+
 /// The setter needs the admission its reading was taken under: a controller
 /// that appears after the reading stops it before any submission.
 #[tokio::test]
@@ -681,8 +752,9 @@ async fn a_battery_refusal_replays_no_submitted_thermal_step() {
 }
 
 /// Fresh admission lost at any one check up to the step's last: it is not
-/// reported as applied, a setter is never sent twice, and one that was
-/// refused before its intent row is applied by the next report.
+/// reported as applied, a setter is never sent twice, and a stored change
+/// that was refused before its intent row is applied: by the next report
+/// while it is owed, and otherwise by the next changed one.
 #[tokio::test]
 async fn admission_lost_at_any_check_never_replays_a_setter() {
     let (mut unsent, mut sent_once) = (0, 0);
@@ -699,6 +771,7 @@ async fn admission_lost_at_any_check_never_replays_a_setter() {
         let submitted = progress(&rig).contains(&60);
         assert!(setters(&rig).0 <= usize::from(submitted), "{at}");
         if !applied {
+            let left = owed(&rig);
             rig.get().await;
             for sequence in 2..=4 {
                 report(&rig, sequence, Some(r"C:\Games\Game.exe")).await;
@@ -713,6 +786,11 @@ async fn admission_lost_at_any_check_never_replays_a_setter() {
                 sent_once += 1;
             } else {
                 unsent += 1;
+                let stored = saved_profiles(&rig)["batteryPolicy"]["chargeLimitPercent"] == 70;
+                let expected = |applied| if stored && applied { AT_70 } else { AT_80 };
+                assert_eq!(policy(&rig), expected(left.is_some()), "{at}: {saved}");
+                report(&rig, 5, Some(r"C:\Tools\Other.exe")).await;
+                assert_eq!(policy(&rig), expected(true), "{at}: {saved}");
             }
         }
         rig.origin.stop();
