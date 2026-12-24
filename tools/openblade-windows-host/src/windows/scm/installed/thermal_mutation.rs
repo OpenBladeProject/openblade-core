@@ -226,6 +226,8 @@ pub(super) use brightness::{
 #[path = "performance_shortcut.rs"]
 mod shortcut;
 pub(super) use fan::FanRequest;
+#[cfg(all(test, feature = "service-fan-mutation-v2"))]
+pub(super) use fan::settlement::LOOK_PACE as FAN_LOOK_PACE;
 #[cfg(feature = "service-fan-stop-v1")]
 pub(super) use fan_stop::FanStopRequest;
 #[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
@@ -436,11 +438,13 @@ impl Settle for SettleGuard {
 /// controller absence, and the exact original mailbox custody and generation.
 ///
 /// It is not a `Fresh` or a `Settle`, so no request, reconciliation, acquire
-/// or settle permit can hold one. Exactly four permits do, and each fixes
+/// or settle permit can hold one. Exactly five permits do, and each fixes
 /// what it may write: with the keyboard owner, its release (`keyboard::DriverModePermit::release`,
 /// Normal after a fresh read of Driver), the owned fan handback
 /// (`fan::FanHandbackPermit`, the owner's own Automatic cleanup stages after a
-/// fresh read of its manual state), with owned HyperBoost and the
+/// fresh read of its manual state), the look at an interrupted fan change at
+/// owned Stop (`fan::settlement`, which reads and sends no setter), with
+/// owned HyperBoost and the
 /// lifecycle triggers, its exit (`hyperboost::cleanup`, managed's Balanced
 /// restore after a fresh read of HyperBoost the journal says native owns; at
 /// a display-off the only job its scope admits) and, with the keyboard owner and lighting restore, the standby lighting
@@ -771,6 +775,10 @@ pub(super) struct Runtime {
     // admits no cleanup.
     #[cfg(feature = "service-fan-mutation-v2")]
     cleanup: Rc<std::cell::OnceCell<CleanupFactory>>,
+    // The origin tick's last look at an interrupted fan change
+    // (`fan::settlement`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fan_look: Rc<std::cell::Cell<Option<fan::settlement::Look>>>,
     // How long ago a gate transition's QPC timestamp was (`Lifecycle::age`).
     // Unset reads a fresh notice.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1174,6 +1182,8 @@ impl Runtime {
             admission_epoch: Rc::default(),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            fan_look: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1591,6 +1601,8 @@ impl Runtime {
             admission_epoch: Rc::new(admission_epoch.into()),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::new(cleanup.into()),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            fan_look: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::new(notice_age.into()),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]

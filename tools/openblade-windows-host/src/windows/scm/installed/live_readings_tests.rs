@@ -1181,17 +1181,18 @@ fn a_mutation_drops_the_retained_fan_pair() {
 
 /// Each production mutation entry drops the retained pair as it takes the
 /// serial lock, so a speed read before a write is never published after it,
-/// even when the mutation is then refused. Without a mutation the failed
-/// pair below would publish the retained 3200 RPM.
+/// even when the mutation is then refused. Without a mutation, and after a
+/// look at an interrupted fan change, which sends no setter (`changes_pair`),
+/// the failed pair below publishes the retained 3200 RPM.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[tokio::test]
 async fn each_mutation_entry_drops_the_retained_fan_pair() {
-    for cleanup in [false, true] {
+    for (cleanup, looks) in [(false, false), (true, false), (false, true), (true, true)] {
         let rig = Rig::with_mutation();
         let first = rig.observe(2).await.unwrap();
         assert_eq!(readings(&first)[1], &json!(3200), "{cleanup}");
         rig.io.replies.lock().unwrap()[1] = Some((2, vec![1, 1, 0x1e]));
-        let permit: Arc<dyn Permit> = Arc::new(RefusedFanPermit);
+        let permit: Arc<dyn Permit> = Arc::new(RefusedFanPermit { looks });
         let deadline = Instant::now() + Duration::from_secs(2);
         let result = if cleanup {
             rig.source.mutate_cleanup(permit, deadline).await
@@ -1201,14 +1202,18 @@ async fn each_mutation_entry_drops_the_retained_fan_pair() {
         assert!(result.is_err(), "{cleanup}");
         let observed = rig.observe(2).await.unwrap();
         assert_eq!(observed["confirmedState"]["performance"], 1, "{cleanup}");
-        assert_eq!(readings(&observed)[1], &Value::Null, "{cleanup}");
+        let retained = if looks { json!(3200) } else { Value::Null };
+        assert_eq!(readings(&observed)[1], &retained, "{cleanup} {looks}");
         assert_eq!(rig.fan_queries(), 4, "{cleanup}");
     }
 }
 
-/// A fan permit refused at admission: it authorizes nothing.
+/// A fan permit refused at admission: it authorizes nothing. `looks` makes it
+/// the look at an interrupted fan change.
 #[cfg(feature = "service-thermal-mutation-v1")]
-struct RefusedFanPermit;
+struct RefusedFanPermit {
+    looks: bool,
+}
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 impl Permit for RefusedFanPermit {
@@ -1217,6 +1222,9 @@ impl Permit for RefusedFanPermit {
     }
     fn is_fan(&self) -> bool {
         true
+    }
+    fn settles_fans(&self) -> bool {
+        self.looks
     }
     fn cleanup(&self) -> bool {
         true

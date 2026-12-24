@@ -11330,6 +11330,9 @@ mod fan_battery;
 #[cfg(feature = "service-battery-policy-v1")]
 #[path = "fan_publication.rs"]
 mod fan_publication;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_settlement.rs"]
+mod fan_settlement;
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override.rs"]
 mod firmware_override;

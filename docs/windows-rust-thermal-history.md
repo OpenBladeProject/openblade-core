@@ -272,7 +272,8 @@ owned row must belong to the exited owner:
   or Battery Balanced;
 - abandonedPrepared: an open frontier at Prepared (0) or fan release
   preparation (31), neither of which has sent a setter;
-- ownedFan: manual fan control the exited owner held (progress 30);
+- ownedFan: manual fan control the exited owner held (progress 30, or a 90 row
+  that proves manual fans, which is recorded as 30);
 - liveTemporaryCharge: a temporary full charge the exited owner itself started
   (rows 72 and 73). One started by an earlier owner is not handed back.
 

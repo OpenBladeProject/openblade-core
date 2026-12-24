@@ -506,6 +506,57 @@ async fn a_restart_with_saved_manual_curve_reenters_at_maximum_then_steps() {
     rig.stop().await;
 }
 
+/// A curve entry or step that stopped between its setters is a partial
+/// owner once a look settles it: its speeds may not be the record's, so the
+/// loop writes nothing over it. A later request enters the curve again, and
+/// the loop steps it.
+#[tokio::test]
+async fn an_interrupted_curve_change_is_not_stepped_until_a_fresh_entry() {
+    for step_cut in [false, true] {
+        let (rig, script) = entered().await;
+        let ac = {
+            let mut s = rig.port.state.lock().unwrap();
+            s.shared_flag = true;
+            s.actual
+        };
+        if !step_cut {
+            moved(&rig, 0, 0);
+            observe(&rig, 2).await;
+        }
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            s.change_power_past_write = Some((s.writes + 1, 0));
+        }
+        let written = writes(&rig);
+        if step_cut {
+            step(&rig, &script, Some(60), Some(55)).await;
+        } else {
+            let reply = rig.request(fan_override(102, Some(2), curve())).await;
+            assert_eq!(reply["result"]["status"], 2, "{reply}");
+        }
+        assert_eq!(writes(&rig), written + 1, "{step_cut}");
+        assert!(rig.storage.pending());
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            (s.change_power_past_write, s.actual) = (None, ac);
+        }
+        let settle = rig.source.lock().await.settle_fans().unwrap();
+        rig.held(HeldClock::Keep, settle).await.unwrap();
+        assert!(!rig.storage.pending() && rig.storage.outstanding_fan());
+        observe(&rig, 3).await;
+        step(&rig, &script, Some(80), Some(70)).await;
+        assert_eq!(writes(&rig), written + 1, "{step_cut}");
+        let reply = rig.request(fan_override(103, Some(2), curve())).await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        assert_eq!(last_pair(&rig), Some([54, 54]));
+        observe(&rig, 4).await;
+        step(&rig, &script, Some(60), Some(55)).await;
+        assert_eq!(last_pair(&rig), Some([37, 30]));
+        rig.stop().await;
+        assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
+    }
+}
+
 /// Another fan write whose submission is uncertain fences the store: the
 /// loop does not sample or write over it, and Stop refuses for its row.
 #[tokio::test]

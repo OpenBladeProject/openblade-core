@@ -1362,7 +1362,8 @@ Native differs from managed here in these ways:
 - Native checks a pinned fan transition's class at the first setter too.
   Managed skips the pin on its first command, so a class change there gives
   managed one write and an Indeterminate result; native writes nothing, and an
-  owned Stop leaves its 31 row pending for read-only reconciliation.
+  owned Stop leaves its 31 row pending until a reading finds both fans
+  Automatic ([interrupted fan changes](windows-rust-native-fans.md#interrupted-fan-changes)).
 - A fan operation requires the presence a reading was admitted with at every
   later checkpoint of the operation; managed requires it only until that
   command's own SET. A Performance entry admitted on Windows AC whose later

@@ -700,6 +700,9 @@ struct State {
     configuration_changed: bool,
     preparation_failed: bool,
     intent_append_failed: bool,
+    // What the last read-only look at an open fan row found, while it left
+    // that row open (`Storage::fan_row_open`).
+    fan_reading: Option<&'static str>,
     bytes: Option<Vec<u8>>,
     document: Value,
     journal: Option<Vec<u8>>,
@@ -760,6 +763,9 @@ fn pending_reason_locked(s: &State) -> &'static str {
         .as_ref()
         .is_some_and(|entry| entry.progress >= 1 && !settled(entry.progress))
     {
+        if let Some(reading) = s.fan_reading {
+            return reading;
+        }
         "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed."
     } else if s.intent_append_failed {
         "Thermal submission-intent journal publication could not be confirmed. Pending or published journal evidence is retained. Read-only reconciliation is required and no mutation will be replayed."
@@ -845,6 +851,7 @@ impl Storage {
                 configuration_changed: false,
                 preparation_failed: false,
                 intent_append_failed: false,
+                fan_reading: None,
                 bytes,
                 document,
                 journal,
@@ -1415,6 +1422,33 @@ impl Storage {
         Ok(pending_reason_locked(&s))
     }
 
+    /// The request and progress of a fan row left open after a setter's
+    /// intent, which only a look at the fans can close
+    /// (`fan::settlement`). `None` for a quarantined journal.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn open_fan_row(&self) -> Option<(String, u8)> {
+        let s = self.state.lock().ok()?;
+        s.last
+            .as_ref()
+            .filter(|e| !s.quarantined && e.fan.is_some())
+            .filter(|e| e.progress != 0 && !settled(e.progress))
+            .map(|e| (e.request.clone(), e.progress))
+    }
+    /// Whether the last row left the fans in firmware's hands.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fans_ended(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.last.as_ref().is_some_and(Entry::ends_fans))
+    }
+    /// Why a look at the fans left the open row open (`pending_reason`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fan_row_open(&self, reading: &'static str) {
+        if let Ok(mut s) = self.state.lock() {
+            s.fan_reading = Some(reading);
+        }
+    }
+
     pub(super) fn quarantine_settlement(&self) -> io::Result<()> {
         self.state
             .lock()
@@ -1675,9 +1709,7 @@ impl Storage {
             }
             // Full manual operation plus owned Stop release, including two-digit
             // progress values, must fit without rollover while ownership is live.
-            let mut largest = entry.clone();
-            largest.progress = 50;
-            let row = serde_json::to_vec(&largest)?.len() + 1;
+            let row = serde_json::to_vec(&entry.widest_fan_row())?.len() + 1;
             let rows = if record.intent.manual() {
                 8 + 2 * record.setters()
             } else {
@@ -1689,17 +1721,16 @@ impl Storage {
             let mut held = None;
             crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
                 if e.fan.is_some() {
-                    if e.progress == 30 {
+                    if e.owns_fans() {
                         held = Some(e.clone());
-                    } else if matches!(e.progress, 50 | 51) {
+                    } else if e.ends_fans() {
                         held = None;
                     }
                 }
                 Ok(())
             })?;
-            let retained = if let Some(mut old) = held {
-                old.progress = 50;
-                (serde_json::to_vec(&old)?.len() + 1)
+            let retained = if let Some(old) = held {
+                (serde_json::to_vec(&old.widest_fan_row())?.len() + 1)
                     .checked_mul(6)
                     .ok_or_else(denied)?
             } else {
@@ -1754,6 +1785,7 @@ impl Storage {
             s.intent_append_failed = matches!(entry.progress, 10 | 12 | 14 | 16 | 40 | 42);
             return Err(e);
         }
+        s.fan_reading = None;
         s.journal = Some(bytes);
         s.last = Some(entry);
         Ok(())
@@ -2049,6 +2081,7 @@ impl Storage {
             destination: destination.wire(),
             intent: intent.into(),
             progress: progress as u8,
+            reconciled: None,
         };
         if progress == Progress::Prepared {
             // Reserve the exact request's largest legal branch, its whole chain

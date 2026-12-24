@@ -139,6 +139,8 @@ internal sealed class WindowsNativeThermalHistory
     private readonly HashSet<string> hyperBoostExitGenerations = new(StringComparer.Ordinal);
     private readonly HashSet<string> hyperBoostGenerations = new(StringComparer.Ordinal);
     private sealed record Row(string Request, string Owner, string Sid, uint Pid, uint Session, int Destination, string Intent, byte Progress, string? Fan, string? Battery, string? Temporary);
+    // Progress is the stage a row leaves its request at: a Reconciled row stands for the
+    // owned (30) or Automatic (50) row its reading proves, as thermal_history.rs Entry::stage.
     // Each segment ends positively settled; chronology cannot be split by rolling.
     private ulong Rows(byte[] bytes, ILookup<string, NativeOwnerCustody.OwnerReference> owners, bool requireSettled)
     {
@@ -157,13 +159,23 @@ internal sealed class WindowsNativeThermalHistory
             byte[] raw = bytes[position..(position + length)]; position += length;
             using var document = JsonDocument.Parse(raw);
             JsonElement e = document.RootElement;
-            Members(e, ["request", "owner", "user_sid", "caller_pid", "session", "requested", "destination", "intent", "progress", "fan", "battery", "tfc"]);
+            Members(e, ["request", "owner", "user_sid", "caller_pid", "session", "requested", "destination", "intent", "progress", "fan", "battery", "tfc", "reconciled"]);
             string Text(string key) => e.GetProperty(key).GetString() ?? throw Denied();
             byte[]? fan = e.TryGetProperty("fan", out var f) ? WindowsNativeFanHistory.Canonical(f) : null;
             byte[]? battery = e.TryGetProperty("battery", out var b) ? WindowsNativeBatteryHistory.Canonical(b) : null;
             byte[]? temporary = e.TryGetProperty("tfc", out var t) ? WindowsNativeTemporaryChargeHistory.Canonical(t) : null;
             if (temporary is not null && (e.TryGetProperty("fan", out _) || e.TryGetProperty("battery", out _))) { throw Denied(); }
-            var row = new Row(Text("request"), Text("owner"), Text("user_sid"), e.GetProperty("caller_pid").GetUInt32(), e.GetProperty("session").GetUInt32(), e.GetProperty("destination").GetInt32(), Text("intent"), e.GetProperty("progress").GetByte(), fan is null ? null : Encoding.UTF8.GetString(fan), battery is null ? null : Encoding.UTF8.GetString(battery), temporary is null ? null : Encoding.UTF8.GetString(temporary));
+            // Present exactly on a Reconciled row, which only a fan request has.
+            byte progress = e.GetProperty("progress").GetByte();
+            byte? closes = null;
+            if (e.TryGetProperty("reconciled", out var reading) != (progress == WindowsNativeFanHistory.Reconciled)) { throw Denied(); }
+            if (progress == WindowsNativeFanHistory.Reconciled)
+            {
+                if (fan is null) { throw Denied(); }
+                progress = WindowsNativeFanHistory.Reconciles(f, reading);
+                closes = reading.GetProperty("of").GetByte();
+            }
+            var row = new Row(Text("request"), Text("owner"), Text("user_sid"), e.GetProperty("caller_pid").GetUInt32(), e.GetProperty("session").GetUInt32(), e.GetProperty("destination").GetInt32(), Text("intent"), progress, fan is null ? null : Encoding.UTF8.GetString(fan), battery is null ? null : Encoding.UTF8.GetString(battery), temporary is null ? null : Encoding.UTF8.GetString(temporary));
             if (!Guid.TryParseExact(row.Request, "D", out var request) || request == Guid.Empty || !NativeCanonical.IsHex(row.Owner, 64) || !NativeCanonical.IsHex(row.Intent, 64)
                 || !row.Sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) || row.Sid.Any(c => !char.IsAsciiDigit(c) && c is not ('S' or '-'))
                 || row.Pid == 0 || row.Session == 0 || (temporary is not null ? fan is not null || battery is not null || row.Destination != 0 || !WindowsNativeTemporaryChargeHistory.ValidProgress(row.Progress) : battery is not null ? fan is not null || row.Destination != 0 || !WindowsNativeBatteryHistory.ValidProgress(row.Progress) : fan is null ? !ValidPerformanceProgress(row.Destination, row.Progress) : row.Destination != 0 || !WindowsNativeFanHistory.ValidProgress(f, row.Progress))) { throw Denied(); }
@@ -202,7 +214,7 @@ internal sealed class WindowsNativeThermalHistory
             bool resumedRelease = row.Progress is 31 or 51 && ownedFan is not null && ownedFan with { Progress = row.Progress } == row;
             if (last is not null && last.Request == row.Request)
             {
-                if (last with { Progress = row.Progress } != row || !(temporary is not null ? WindowsNativeTemporaryChargeHistory.Follows(t, last.Progress, row.Progress) : battery is not null ? WindowsNativeBatteryHistory.Follows(b, last.Progress, row.Progress) : fan is null ? PerformanceFollows(row.Destination, last.Progress, row.Progress) : WindowsNativeFanHistory.Follows(f, last.Progress, row.Progress))) { throw Denied(); }
+                if (last with { Progress = row.Progress } != row || !(temporary is not null ? WindowsNativeTemporaryChargeHistory.Follows(t, last.Progress, row.Progress) : battery is not null ? WindowsNativeBatteryHistory.Follows(b, last.Progress, row.Progress) : fan is null ? PerformanceFollows(row.Destination, last.Progress, row.Progress) : closes is not null ? last.Progress == closes : WindowsNativeFanHistory.Follows(f, last.Progress, row.Progress))) { throw Denied(); }
             }
             else if (last is not null && last.Progress is not (5 or 6 or 30 or 50 or 51 or 62 or 63 or 72 or 73) || !resumedRelease && (row.Progress != 0 || last?.Progress == 30 && (fan is null && !coupled || row.Owner != last.Owner || row.Sid != last.Sid || row.Session != last.Session))) { throw Denied(); }
             if (fan is not null) { if (row.Progress == 30) { ownedFan = row; } else if (row.Progress is 50 or 51) { ownedFan = null; } }

@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../tools/openblade-windows-host/tests/data/thermal-history-v1.json" Link="thermal-history-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/thermal-reconcile-v1.json" Link="thermal-reconcile-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-owner-chain-v1.json" Link="native-owner-chain-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-owner-runs-v1.json" Link="native-owner-runs-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />

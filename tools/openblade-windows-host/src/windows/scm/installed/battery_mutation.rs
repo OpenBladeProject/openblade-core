@@ -226,6 +226,7 @@ impl BatteryPermit {
                 destination: 0,
                 intent,
                 progress,
+                reconciled: None,
             })
             .inspect_err(|e| remember_failure(&self.fatal, e))
     }

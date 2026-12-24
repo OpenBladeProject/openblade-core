@@ -474,6 +474,22 @@ impl Runtime {
         }
     }
 
+    /// A fan row that refused a waiting cause has closed (`fan::settlement`):
+    /// the cause is due at the next tick, since neither the gate nor the
+    /// epoch moves with it. No cause is added.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(in super::super) fn retry_lifecycle(&self) {
+        if let Some(tick) = self.lifecycle.borrow_mut().as_mut()
+            && let Some(cause) = tick.pending.as_mut()
+        {
+            *cause = Pending {
+                tried: None,
+                stepped: None,
+                ..*cause
+            };
+        }
+    }
+
     /// Records the tick's state, stamped now: after any attempt, so the
     /// attempt's own time is no gap.
     fn stamp(

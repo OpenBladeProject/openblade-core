@@ -2772,7 +2772,7 @@ impl ReadSource {
 /// evidence of a Balanced pair, may outlive it. A 00/04 keyboard write
 /// cannot, and neither can a keyboard lighting job, whose only setters are
 /// 03/03, 03/00 and 03/02 (its keepalive runs every 5 s), nor the Fan Stop
-/// entry reading, which sends none.
+/// entry reading and the look at an interrupted fan change, which send none.
 #[cfg(all(
     any(
         feature = "service-live-readings-v1",
@@ -2793,8 +2793,7 @@ fn changes_pair(permit: &dyn crate::discovery::performance::mutation::Permit) ->
     if permit.fan_stop_entry().is_some() {
         return false;
     }
-    let _ = permit;
-    true
+    !permit.settles_fans()
 }
 
 #[cfg(feature = "service-thermal-mutation-v1")]

@@ -646,6 +646,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
                 destination: 1,
                 intent: intent.clone(),
                 progress,
+                reconciled: None,
             };
             transaction.extend(serde_json::to_vec(&e).unwrap());
             transaction.push(b'\n');
