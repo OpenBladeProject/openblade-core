@@ -50,6 +50,14 @@ mod gpu;
 // The SnapTap coordinators publish their transfer flags; the function row and
 // the other coordinator read them.
 mod input_owner;
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+#[cfg_attr(any(test, not(feature = "agent-snap-tap-driver-v1")), allow(dead_code))]
+// The function row settles what an ended run left only over released inputs,
+// as the Razer-driver backend starts and rearms.
+mod input_release;
 #[cfg(not(test))]
 mod installed_monitor;
 #[cfg(feature = "agent-snap-tap-windows-v1")]
@@ -72,6 +80,10 @@ pub(crate) use keyboard_driver::host as keyboard_driver_host;
 #[cfg_attr(test, allow(dead_code))]
 // The production sources are built only by the non-test installed monitor.
 mod lighting;
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[cfg_attr(test, allow(dead_code))]
+// The Razer-driver helper judges the process an ownership record names.
+mod live_process;
 #[cfg(openblade_agent_endpoint)]
 #[cfg_attr(test, allow(dead_code))]
 // Only the non-test installed entry registers the log.

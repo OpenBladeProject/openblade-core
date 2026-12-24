@@ -25,6 +25,7 @@ use openblade_platform_windows::snap_tap::{
 use super::*;
 use crate::session_native::{
     driver_journal::Features,
+    input_release::{Desktop, desktop_released},
     keyboard_driver::{
         admission::{Endpoint, Failure as AdmissionFailure},
         context::{ActionGuard, Cause, Context, Observer, Outcome, Pump},
