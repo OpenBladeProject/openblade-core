@@ -653,8 +653,15 @@ held usage is released at once, as managed
 release is confirmed. A refresh that may have been applied is neutralized the
 same way, but the usage it refreshed was already held, so that release is owed
 whether or not the refresh took effect. A release that was not sent stays
-owed to the key's release and then the run's reset, and its repeats refresh
-nothing meanwhile.
+owed to the key's release, and its repeats refresh nothing meanwhile.
+If the key's own release is not sent either, or the Service answers Blocked,
+as a Service that has just restarted may, the run keeps the hold and goes on.
+It asks again once a second (`executor::RELEASE_RETRY`) until the Service
+releases the usage. Until then a brightness press asks for the release first
+and does nothing while that is refused. The other keys work. The run's own
+reset asks once more; if that is not sent either, the run ends with
+output it could not confirm. Managed's hook goes on after the same answer but
+does not ask again.
 A possibly sent release is never sent again, and retires the run. A stopping
 run withdraws a press or a keyboard step before its write, but still sends a
 release.

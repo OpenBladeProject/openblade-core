@@ -602,8 +602,11 @@ Remaining:
      not count as done fails the edge after the executor's own recovery,
      so the guard latches on `Uncertain`, `Denied`, `NotSent`, `Refused`, a
      Service answer the edge does not accept and refused input. Nothing is
-     replayed: a release the relay may have written is never sent again,
-     and one it did not send stays owed. What the run leaves, the hook's
+     replayed: a release the relay may have written is never sent again.
+     One it did not send, or that the Service answered Blocked, stays owed
+     without failing the edge, and the pump asks for it again once a second,
+     as the hook's worker does; only the final reset fails on it. What the
+     run leaves, the hook's
      `Recovery::ReleaseLost` (a native usage whose release was not applied)
      and `Recovery::OutputUncertain` (a press, release or key sequence that
      may have been submitted unconfirmed) after the final reset keeps the
@@ -666,6 +669,8 @@ Remaining:
      `Released` again at the key-up and at the reset. The executor also
      neutralizes a refresh of a held press that may have been applied,
      which managed leaves to that key-up or reset.
+   - A key's release that was certainly not submitted stays owed and does
+     not latch the guard, as in the Windows hook; managed latches on it.
    - The keyboard and display brightness keys are performable only while
      the leased status says the Service takes them, or for the display
      keys that the Agent can step the panel; managed sends every request

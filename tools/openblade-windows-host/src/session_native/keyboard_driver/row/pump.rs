@@ -14,9 +14,10 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, sync_channel},
     },
     thread::{self, JoinHandle},
+    time::Instant,
 };
 
-use openblade_domain::function_row::{Actions as ActionSet, Event};
+use openblade_domain::function_row::{Actions as ActionSet, Event, Phase};
 use openblade_platform_windows::{function_row_hook::executor::Leftover, key_input::Inject};
 
 use super::{
@@ -99,15 +100,36 @@ impl<R: Relay + 'static, I: Inject + 'static> ThreadPump<R, I> {
     }
 }
 
+fn unwound(step: impl FnOnce() -> Result<(), Cause>) -> Result<(), Cause> {
+    catch_unwind(AssertUnwindSafe(step)).unwrap_or(Err(PANICKED))
+}
+
+/// What the thread does next.
+enum Step {
+    Execute(Event),
+    /// A reset while the queue still takes edges.
+    Cancel,
+    /// The closed queue's final reset.
+    Reset,
+    /// Asks again for a release that was not submitted.
+    RetryRelease,
+}
+
 /// The thread: each work item through the guard, until the closed queue
-/// ran its final reset.
+/// ran its final reset. While a release is due it is asked for again at its
+/// time, after what is queued.
 fn run<R: Relay, I: Inject>(shared: &Shared, mut actions: Actions<R, I>) -> Actions<R, I> {
+    let mut retry_at = None;
     loop {
-        let work = {
+        retry_at = actions.retry_at(retry_at);
+        let step = {
             let mut queue = shared.queue();
             loop {
-                if let Some(work) = queue.next() {
-                    break work;
+                match queue.next() {
+                    Some(Work::Execute(event)) => break Step::Execute(event),
+                    Some(Work::Reset) if queue.done() => break Step::Reset,
+                    Some(Work::Reset) => break Step::Cancel,
+                    None => {}
                 }
                 if queue.done() {
                     // The final reset ran: what is still held is left.
@@ -118,22 +140,38 @@ fn run<R: Relay, I: Inject>(shared: &Shared, mut actions: Actions<R, I>) -> Acti
                         .unwrap_or_else(PoisonError::into_inner) = actions.leftover();
                     return actions;
                 }
-                queue = shared
-                    .signal
-                    .wait(queue)
-                    .unwrap_or_else(PoisonError::into_inner);
+                queue = match retry_at {
+                    None => shared
+                        .signal
+                        .wait(queue)
+                        .unwrap_or_else(PoisonError::into_inner),
+                    Some(at) => {
+                        let wait = at.saturating_duration_since(Instant::now());
+                        if wait.is_zero() {
+                            break Step::RetryRelease;
+                        }
+                        shared
+                            .signal
+                            .wait_timeout(queue, wait)
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .0
+                    }
+                };
             }
         };
         let guard = &shared.guard;
         // A panic fails its work item, so the guard latches and the queue
         // still runs its final reset.
-        let _ = match work {
-            Work::Execute(event) => guard.execute(event.phase, || {
-                catch_unwind(AssertUnwindSafe(|| actions.execute(event))).unwrap_or(Err(PANICKED))
-            }),
-            Work::Reset => guard.reset(|| {
-                catch_unwind(AssertUnwindSafe(|| actions.reset())).unwrap_or(Err(PANICKED))
-            }),
+        let _ = match step {
+            Step::Execute(event) => {
+                guard.execute(event.phase, || unwound(|| actions.execute(event)))
+            }
+            Step::Cancel => guard.reset(|| unwound(|| actions.cancel())),
+            Step::Reset => guard.reset(|| unwound(|| actions.reset())),
+            Step::RetryRelease => {
+                retry_at = None;
+                guard.execute(Phase::Up, || unwound(|| actions.retry_release()))
+            }
         };
     }
 }

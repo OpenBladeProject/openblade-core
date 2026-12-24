@@ -13,7 +13,7 @@ use std::{
 
 use openblade_domain::function_row::{Action, Device, Event, Phase, PrimaryMode};
 use openblade_platform_windows::{
-    function_row_hook::executor::{Leftover, MediaEffect},
+    function_row_hook::executor::{Leftover, MediaEffect, RELEASE_RETRY},
     key_input::{Inject, Sent, Sequence},
     reactive_input::{Event as InputEvent, Hid, Key, Report, Reset},
     snap_tap::driver::{
@@ -603,13 +603,15 @@ fn a_relay_lost_mid_press_owes_the_release_and_says_so() {
         Ok(())
     );
     relay.lose();
-    // The release never reached the Agent: the guard latches and the hold stays owed.
-    let released = guard.execute(Phase::Up, || actions.execute(display(Phase::Up)));
+    // The release never reached the Agent: the hold stays owed, and only the
+    // final reset, after which nothing asks again, fails.
     assert_eq!(
-        released.map_err(|cause| cause.inner),
-        Err(Some("RelayNotSent"))
+        guard.execute(Phase::Up, || actions.execute(display(Phase::Up))),
+        Ok(())
     );
-    assert!(guard.failed());
+    assert_eq!(guard.reset(|| actions.cancel()), Ok(()));
+    assert!(!guard.failed());
+    assert!(actions.retry_at(None).is_some());
     assert_eq!(
         actions.leftover(),
         Leftover {
@@ -618,7 +620,10 @@ fn a_relay_lost_mid_press_owes_the_release_and_says_so() {
         }
     );
     // The final reset still owes it; nothing was sent, so asking again replays nothing.
-    assert!(guard.reset(|| actions.reset()).is_err());
+    assert_eq!(
+        guard.reset(|| actions.reset()).map_err(|cause| cause.inner),
+        Err(Some("RelayNotSent"))
+    );
     assert!(guard.reset_uncertain());
     assert_eq!(take(&calls), ["u+"]);
     assert!(actions.leftover().release_lost);
@@ -926,6 +931,88 @@ fn the_pump_runs_edges_in_order_and_its_stop_ends_with_the_final_release() {
     // A stopped pump takes nothing more.
     assert!(!pump.try_enqueue(display(Phase::Down)));
     assert_eq!(pump.stop_action_client(), Outcome::Completed);
+}
+
+/// A key's release the Service refused is asked for again once every
+/// `RELEASE_RETRY` until it is taken, and the row stays usable meanwhile.
+#[test]
+fn the_pump_asks_again_for_a_refused_release_and_does_not_latch() {
+    let relayed = Relayed::new(Device::Rz09_0581);
+    let calls = Calls::default();
+    let relay = ScriptRelay::new(&calls);
+    let mut pump = pump(&calls, &relay, &relayed.lease);
+    assert!(pump.try_enqueue(display(Phase::Down)));
+    calls_reach(&calls, 1);
+    relay.answer(Answer::Answered(BLOCKED));
+    relay.answer(Answer::Answered(APPLIED));
+    relay.answer(Answer::Answered(BLOCKED));
+    assert!(pump.try_enqueue(display(Phase::Up)));
+    calls_reach(&calls, 2);
+    let refused = Instant::now();
+    assert!(pump.try_enqueue(keyboard()));
+    calls_reach(&calls, 4);
+    let again = Instant::now();
+    // `refused` was read up to one poll after the release was asked for.
+    let pace = RELEASE_RETRY - Duration::from_millis(200);
+    assert!(again - refused >= pace);
+    calls_reach(&calls, 5);
+    assert!(again.elapsed() >= pace);
+    assert_eq!(pump.stop(), Outcome::Completed);
+    assert_eq!(take(&calls), ["u+", "u0", "k+", "u0", "u0"]);
+    assert!(!pump.guard().failed());
+    assert_eq!(pump.leftover(), Leftover::default());
+}
+
+/// The release asked for again may have been submitted: the guard latches as
+/// at a key's release, and nothing sends it again.
+#[test]
+fn a_retried_release_in_doubt_latches_the_pump_and_is_never_sent_again() {
+    let relayed = Relayed::new(Device::Rz09_0581);
+    let calls = Calls::default();
+    let relay = ScriptRelay::new(&calls);
+    let mut pump = pump(&calls, &relay, &relayed.lease);
+    assert!(pump.try_enqueue(display(Phase::Down)));
+    calls_reach(&calls, 1);
+    relay.answer(Answer::Answered(BLOCKED));
+    relay.answer(Answer::Uncertain);
+    assert!(pump.try_enqueue(display(Phase::Up)));
+    let deadline = Instant::now() + WAIT;
+    while !pump.guard().failed() {
+        assert!(Instant::now() < deadline, "the doubt latches");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        pump.guard().failure().map(|cause| cause.inner),
+        Some(Some("RelayUncertain"))
+    );
+    assert_eq!(pump.stop(), Outcome::Completed);
+    assert_eq!(take(&calls), ["u+", "u0", "u0"]);
+    assert!(pump.leftover().release_lost && pump.leftover().output_uncertain);
+}
+
+/// A stop does not wait for the next ask: its final reset sends the release
+/// that is due, and one refused there is left to recovery.
+#[test]
+fn a_stop_sends_a_release_that_is_due_at_once() {
+    for (answer, taken) in [(APPLIED, true), (BLOCKED, false)] {
+        let relayed = Relayed::new(Device::Rz09_0581);
+        let calls = Calls::default();
+        let relay = ScriptRelay::new(&calls);
+        let mut pump = pump(&calls, &relay, &relayed.lease);
+        assert!(pump.try_enqueue(display(Phase::Down)));
+        calls_reach(&calls, 1);
+        relay.answer(Answer::Answered(BLOCKED));
+        relay.answer(Answer::Answered(answer));
+        // A reset while the pump runs leaves its release due, as a key's
+        // release does.
+        pump.reset();
+        calls_reach(&calls, 2);
+        assert_eq!(pump.stop(), Outcome::Completed);
+        assert_eq!(take(&calls), ["u+", "u0", "u0"]);
+        assert_eq!(pump.guard().failed(), !taken);
+        assert_eq!(pump.guard().reset_uncertain(), !taken);
+        assert_eq!(pump.leftover().release_lost, !taken);
+    }
 }
 
 #[test]
@@ -1378,7 +1465,7 @@ fn a_relay_lost_mid_press_fails_the_row_and_leaves_its_stop_incomplete() {
     let deadline = Instant::now() + WAIT;
     while !row
         .describe_failure()
-        .is_some_and(|failure| failure.contains("ActionFailed"))
+        .is_some_and(|failure| failure.contains("ObservationFaulted"))
     {
         assert!(Instant::now() < deadline, "{:?}", row.describe_failure());
         std::thread::sleep(Duration::from_millis(1));
@@ -1387,9 +1474,11 @@ fn a_relay_lost_mid_press_fails_the_row_and_leaves_its_stop_incomplete() {
     assert!(!row.ready());
     assert_eq!(
         row.describe_failure().unwrap(),
-        "Condition=ActionFailed; ExceptionType=InvalidOperationException; \
-         InnerExceptionType=RelayNotSent"
+        "Condition=ObservationFaulted; ExceptionType=IOException; \
+         InnerExceptionType=None"
     );
+    // The release that was never sent does not fail the row by itself. The
+    // stop's final reset does, since nothing asks for it after that.
     assert!(!row.stop());
     assert!(!row.stop_completed());
     assert_eq!(

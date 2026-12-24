@@ -13,7 +13,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::SeqCst},
-        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
     },
     time::{Duration, Instant},
 };
@@ -514,6 +514,16 @@ impl Drop for Delivery {
     }
 }
 
+/// How one wait for a delivery ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Next {
+    Dispatched,
+    /// Nothing was delivered by the time given.
+    Elapsed,
+    /// The hook closed its sender.
+    Closed,
+}
+
 /// Single consumer. Invoke the executor only here, away from the hook thread.
 pub struct HookActions(Receiver<Delivery>, Arc<Shared>);
 
@@ -541,16 +551,37 @@ impl HookActions {
     /// No event is retried, including when the executor unwinds.
     pub fn dispatch(
         &mut self,
-        mut execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
+        execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
     ) -> bool {
-        let Ok(mut delivery) = self.0.recv() else {
-            return false;
+        self.dispatch_until(None, execute) != Next::Closed
+    }
+
+    /// `dispatch`, waiting no longer than `until`. A delivery that is already
+    /// queued then comes first.
+    fn dispatch_until(
+        &mut self,
+        until: Option<Instant>,
+        mut execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
+    ) -> Next {
+        let received = match until {
+            None => self.0.recv().map_err(|_| Next::Closed),
+            Some(until) => self
+                .0
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .map_err(|error| match error {
+                    RecvTimeoutError::Timeout => Next::Elapsed,
+                    RecvTimeoutError::Disconnected => Next::Closed,
+                }),
+        };
+        let mut delivery = match received {
+            Ok(delivery) => delivery,
+            Err(end) => return end,
         };
         let Some(event) = delivery.event else {
-            return true;
+            return Next::Dispatched;
         };
         if delivery.shared.recovery.load(SeqCst) != 0 {
-            return true;
+            return Next::Dispatched;
         }
         delivery.in_flight = true;
         if let Some(scan_code) = event.scan_code()
@@ -567,7 +598,7 @@ impl HookActions {
         if result.is_ok() {
             delivery.event = None;
         }
-        true
+        Next::Dispatched
     }
 }
 

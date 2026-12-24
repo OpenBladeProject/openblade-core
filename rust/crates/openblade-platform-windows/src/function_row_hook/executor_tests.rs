@@ -1,6 +1,7 @@
 use super::*;
 use crate::function_row_hook::executor::{
-    ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect, WorkerReport,
+    ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect, RELEASE_RETRY,
+    WorkerReport,
 };
 use std::collections::VecDeque;
 
@@ -291,9 +292,8 @@ fn an_unconfirmed_neutralization_keeps_the_release_owed_and_never_replays_the_pr
     assert_eq!(result, CLEAN);
     assert!(control.retired_cleanly());
     assert!(!slot.load(SeqCst));
-    // If that release is not sent either, the run ends and the reset sends
-    // it once more. The failed key release counts as lost, as any failed
-    // release does, so the run still retires.
+    // If that release is not sent either, it stays owed and nothing fails.
+    // The run ends here before it is asked again, and its reset sends it.
     let mut script = Script::new([
         (Native(Held(Decrease)), PossiblySubmitted),
         (Native(Released), NotSubmitted),
@@ -301,15 +301,9 @@ fn an_unconfirmed_neutralization_keeps_the_release_owed_and_never_replays_the_pr
         (Native(Released), Confirmed(0)),
     ]);
     let (result, control, _) = run([(0x42, true, false), (0x42, false, false)], &mut script);
-    assert_eq!(
-        result,
-        WorkerReport {
-            action_failure: Some(ActionFailure::NotSubmitted),
-            reset: Ok(()),
-        }
-    );
-    assert!(!control.needs_recovery(Recovery::OutputUncertain));
-    assert!(control.needs_recovery(Recovery::ReleaseLost));
+    assert_eq!(result, CLEAN);
+    assert!(!control.needs_recovery(Recovery::ReleaseLost));
+    assert!(control.retired_cleanly());
     // A release that may itself have been sent is never sent again: this run
     // is left owning an unresolved hold.
     for unconfirmed in [PossiblySubmitted, Unsupported] {
@@ -404,6 +398,9 @@ fn failed_release_does_not_switch_routes_and_only_proven_non_submission_can_rese
             (Native(Released), outcome),
         ];
         if outcome == NotSubmitted {
+            // Asked again at the key's release and at the end of the run, whose
+            // reset then reports it. The other key pressed nothing.
+            calls.push((Native(Released), NotSubmitted));
             calls.push((Native(Released), NotSubmitted));
         }
         let mut script = Script::new(calls);
@@ -424,7 +421,7 @@ fn failed_release_does_not_switch_routes_and_only_proven_non_submission_can_rese
         assert_eq!(
             result,
             WorkerReport {
-                action_failure: Some(failure),
+                action_failure: (outcome != NotSubmitted).then_some(failure),
                 reset: Err(failure)
             }
         );
@@ -436,6 +433,184 @@ fn failed_release_does_not_switch_routes_and_only_proven_non_submission_can_rese
         assert!(!control.retired_cleanly());
         assert!(slot.load(SeqCst));
     }
+}
+
+/// A run whose worker takes each delivery as it comes. `pump` gets the times
+/// of the effects and drives the hook until the run retires.
+fn live(
+    calls: impl IntoIterator<Item = (Call, EffectOutcome<u8>)>,
+    mut pump: impl FnMut(&mut dyn FnMut(Stroke), &dyn Fn() -> Instant, &HookControl),
+) -> (WorkerReport, HookControl) {
+    let slot = Box::leak(Box::new(AtomicBool::new(false)));
+    let (hook, control, worker) = FunctionRowHook::with_executor();
+    let (called, times) = sync_channel(16);
+    let mut script = Script::new(calls);
+    script.after = Box::new(move |_| called.send(Instant::now()).unwrap());
+    let consumer = std::thread::spawn(move || {
+        let report = worker.run(&mut script);
+        script.finished();
+        report
+    });
+    let next = || times.recv_timeout(Duration::from_secs(10)).unwrap();
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        // A run that is left to retire by itself is pumped at a real pace.
+        std::thread::sleep(Duration::from_millis(1));
+        pump(
+            &mut |stroke| assert!(callback.route(stroke, false, now)),
+            &next,
+            &control,
+        );
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(600));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, slot), Ok(()));
+    (consumer.join().unwrap(), control)
+}
+
+/// The Service restarted while the key was held and refuses its release: the
+/// hold stays, nothing latches, and the release is asked for once every
+/// `RELEASE_RETRY` until it is taken. The row works meanwhile.
+#[test]
+fn a_refused_key_up_release_is_asked_for_again_until_it_is_taken() {
+    use Call::{Media, Native};
+    let mut started = false;
+    let (result, control) = live(
+        [
+            (Native(Held(Decrease)), PossiblySubmitted),
+            (Native(Released), NotSubmitted),
+            (Native(Released), NotSubmitted),
+            (Media(MediaEffect::VolumeUp), Confirmed(0)),
+            (Native(Released), NotSubmitted),
+            (Native(Released), Confirmed(0)),
+        ],
+        |stroke, next, control| {
+            if std::mem::replace(&mut started, true) {
+                return;
+            }
+            stroke(key(0x42, true));
+            stroke(key(0x42, false));
+            let _ = (next(), next());
+            let released = next();
+            stroke(key(0x3d, true));
+            stroke(key(0x3d, false));
+            let _ = next();
+            let again = next();
+            assert!(again - released >= RELEASE_RETRY);
+            assert!(next() - again >= RELEASE_RETRY);
+            assert!(!control.needs_recovery(Recovery::ReleaseLost));
+            control.stop();
+        },
+    );
+    assert_eq!(result, CLEAN);
+    assert!(control.retired_cleanly());
+}
+
+/// The release asked for again may have been submitted: it is never sent
+/// again, and the run ends owning the hold, as at a key's release.
+#[test]
+fn a_retried_release_in_doubt_ends_the_run_and_is_never_sent_again() {
+    use Call::Native;
+    for outcome in [PossiblySubmitted, Unsupported] {
+        let mut started = false;
+        let (result, control) = live(
+            [
+                (Native(Held(Increase)), Confirmed(0)),
+                (Native(Released), NotSubmitted),
+                (Native(Released), outcome),
+            ],
+            |stroke, next, _| {
+                if std::mem::replace(&mut started, true) {
+                    return;
+                }
+                stroke(key(0x43, true));
+                stroke(key(0x43, false));
+                let _ = (next(), next(), next());
+            },
+        );
+        let failure = if outcome == PossiblySubmitted {
+            ActionFailure::PossiblySubmitted
+        } else {
+            ActionFailure::NotSubmitted
+        };
+        assert_eq!(
+            result,
+            WorkerReport {
+                action_failure: Some(failure),
+                reset: Err(failure),
+            }
+        );
+        assert!(control.needs_recovery(Recovery::ReleaseLost));
+        assert!(!control.retired_cleanly());
+    }
+}
+
+/// A press while a release is due sends that release first. Refused, the
+/// press and its repeats do nothing; taken, the press goes.
+#[test]
+fn a_press_while_a_release_is_due_releases_first() {
+    use Call::Native;
+    for (scan, direction) in [(0x42, Decrease), (0x43, Increase)] {
+        let mut script = Script::new([
+            (Native(Held(Decrease)), Confirmed(0)),
+            (Native(Released), NotSubmitted),
+            (Native(Released), NotSubmitted),
+            // The key's release: its own direction asks again, the other
+            // holds nothing. The next press asks either way.
+            (Native(Released), NotSubmitted),
+            (Native(Released), Confirmed(0)),
+            (Native(Held(direction)), Confirmed(0)),
+            (Native(Released), Confirmed(0)),
+        ]);
+        if scan == 0x43 {
+            script.calls.remove(3);
+        }
+        let (result, control, _) = run(
+            [
+                (0x42, true, false),
+                (0x42, false, false),
+                (scan, true, false),
+                (scan, true, true),
+                (scan, false, false),
+                (scan, true, false),
+                (scan, false, false),
+            ],
+            &mut script,
+        );
+        assert_eq!(result, CLEAN);
+        assert!(control.retired_cleanly());
+    }
+}
+
+/// A reset while the run goes on is a key's release: refused, it stays owed
+/// and the run goes on, and the reset at the end sends it.
+#[test]
+fn a_refused_release_at_a_layer_reset_stays_owed() {
+    let slot = Box::leak(Box::new(AtomicBool::new(false)));
+    let (hook, control, worker) = FunctionRowHook::with_executor();
+    let mut script = Script::new([
+        (Call::Native(Held(Decrease)), Confirmed(0)),
+        (Call::Native(Released), NotSubmitted),
+        (Call::Navigation(super::Navigation::End), Confirmed(0)),
+        (Call::Native(Released), NotSubmitted),
+        (Call::Native(Released), Confirmed(0)),
+    ]);
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        assert!(callback.route(key(0x42, true), false, now));
+        assert!(callback.deliver(Delivered::Reset));
+        assert!(callback.deliver(Delivered::Navigation {
+            key: super::Navigation::End,
+            scan_code: 0x4F,
+            phase: Phase::Down,
+        }));
+        assert!(callback.route(key(0x42, false), false, now));
+        control.stop();
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(1));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, slot), Ok(()));
+    assert_eq!(worker.run(&mut script), CLEAN);
+    script.finished();
+    assert!(control.retired_cleanly());
 }
 
 #[test]

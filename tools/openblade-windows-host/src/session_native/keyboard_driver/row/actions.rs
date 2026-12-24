@@ -20,13 +20,19 @@
 //!   may have been applied). A request the Agent denied, one it did not
 //!   send, one with no verified reply and a lost relay all fail the edge.
 //!   Nothing is replayed: the executor never sends a possibly submitted
-//!   release again, and a release the relay did not apply stays owed.
+//!   release again.
+//! - A key's release that was certainly not submitted is the one exception,
+//!   and there managed latches: the hold stays owed, the edge does not fail,
+//!   and the pump asks again after `RELEASE_RETRY`, as the hook's worker does.
+//!   At the end of the run nothing asks again, so there it fails the reset.
 //! - A panel step the Agent answered is the hook's route outcome: a step
 //!   that was refused, failed or left in doubt ends that press's repeats on
 //!   the Agent and the run goes on, as in the hook, whose Display endpoint
 //!   holds the doubt. Managed throws there and latches. A panel step the
 //!   relay itself lost, denied or did not send fails the edge as any request
 //!   does, and is never sent again.
+use std::time::Instant;
+
 use openblade_domain::function_row::Event;
 use openblade_platform_windows::{
     agent_diagnostics::NotApplied,
@@ -145,6 +151,9 @@ struct Effects<'a, R, I> {
     /// route's repeats afresh.
     pressed: Option<Direction>,
     failure: Option<Cause>,
+    /// Why a release was not submitted, which fails the edge only when the
+    /// executor says it does.
+    unreleased: Option<Cause>,
 }
 
 impl<R: Relay, I: Inject> Effects<'_, R, I> {
@@ -174,7 +183,11 @@ impl<R: Relay, I: Inject> Effects<'_, R, I> {
     ) -> EffectOutcome<()> {
         let outcome = self.relay.request(operation);
         let (effect, reason) = classify(relay::reply(outcome));
-        if reason.is_some() {
+        if effect == EffectOutcome::NotSubmitted
+            && operation == Operation::DisplayUsage(wire::Usage::Released)
+        {
+            self.unreleased = Some(relay_cause(outcome));
+        } else if reason.is_some() {
             self.fail(relay_cause(outcome));
         }
         effect
@@ -283,7 +296,22 @@ impl<R: Relay, I: Inject> Actions<R, I> {
         self.run(|executor, effects| executor.execute(event, effects))
     }
 
-    /// Managed `ResetAsync`: releases a native hold.
+    /// When the pump next calls `retry_release` (`Executor::retry_at`).
+    pub(crate) fn retry_at(&self, at: Option<Instant>) -> Option<Instant> {
+        self.executor.retry_at(at)
+    }
+
+    /// Asks once more for the release of a key that is up.
+    pub(crate) fn retry_release(&mut self) -> Result<(), Cause> {
+        self.run(|executor, effects| executor.retry_release(effects))
+    }
+
+    /// Managed `ResetAsync` while the run goes on: ends every press.
+    pub(crate) fn cancel(&mut self) -> Result<(), Cause> {
+        self.run(|executor, effects| executor.cancel(effects))
+    }
+
+    /// Managed `ResetAsync` at the end of the run: releases a native hold.
     pub(crate) fn reset(&mut self) -> Result<(), Cause> {
         self.run(|executor, effects| executor.reset(effects))
     }
@@ -298,6 +326,7 @@ impl<R: Relay, I: Inject> Actions<R, I> {
             holding: &mut self.holding,
             pressed: None,
             failure: None,
+            unreleased: None,
         };
         let result = step(&mut self.executor, &mut effects);
         if result == Err(ActionFailure::PossiblySubmitted) {
@@ -305,7 +334,9 @@ impl<R: Relay, I: Inject> Actions<R, I> {
         }
         match (effects.failure, result) {
             (Some(cause), _) => Err(cause),
-            (None, Err(failure)) => Err(failure_cause(failure)),
+            (None, Err(failure)) => {
+                Err(effects.unreleased.unwrap_or_else(|| failure_cause(failure)))
+            }
             (None, Ok(())) => Ok(()),
         }
     }

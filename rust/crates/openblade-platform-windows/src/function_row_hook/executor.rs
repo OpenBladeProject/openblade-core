@@ -1,13 +1,19 @@
 //! Typed current-user action boundary for the function-row queue.
 
 use super::{
-    ActionFailure, Delivered, FunctionRowHook, HookActions, HookControl, Navigation, Recovery,
-    SeqCst,
+    ActionFailure, Delivered, FunctionRowHook, HookActions, HookControl, Navigation, Next,
+    Recovery, SeqCst,
 };
 use openblade_domain::{
     default_fn_layer::Shortcut,
     function_row::{Action, Event, Phase},
 };
+use std::time::{Duration, Instant};
+
+/// How long after a release that was not submitted, at a key that is already
+/// up, the executor's owner asks for it again. Each ask is one request, and a
+/// Service that starts again or ends its refusal is asked within this.
+pub const RELEASE_RETRY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Direction {
@@ -99,6 +105,16 @@ enum NativeState {
 struct NativeHold {
     direction: Direction,
     state: NativeState,
+    /// The key is up and its release was not submitted: no edge is left to
+    /// send it, so the owner asks again (`Executor::release_due`).
+    due: bool,
+}
+
+impl NativeHold {
+    /// No release of it was submitted yet, so one may be.
+    fn releasable(&self) -> bool {
+        matches!(self.state, NativeState::Held | NativeState::PressUncertain)
+    }
 }
 
 /// What a hold the executor still has leaves to its owner's recovery
@@ -180,19 +196,25 @@ impl Executor {
             .as_ref()
             .is_some_and(|hold| hold.direction == direction);
         match phase {
-            Phase::Down if owns_native || *self.wmi_route(direction) => Ok(()),
+            Phase::Down if *self.wmi_route(direction) => Ok(()),
+            Phase::Down if owns_native && !self.release_due() => Ok(()),
             Phase::Down => {
-                self.release_native(effects)?;
+                // While the release is not taken there is no press: the usage
+                // stays the one the executor holds.
+                if !self.release_or_owe(effects)? {
+                    return Ok(());
+                }
                 self.native = Some(NativeHold {
                     direction,
                     state: NativeState::PressUncertain,
+                    due: false,
                 });
                 match effects.display_brightness_usage(DisplayBrightnessUsage::Held(direction)) {
                     EffectOutcome::Confirmed(()) => {
                         self.native.as_mut().unwrap().state = NativeState::Held;
                         Ok(())
                     }
-                    EffectOutcome::PossiblySubmitted => self.neutralize(effects),
+                    EffectOutcome::PossiblySubmitted => self.release_or_owe(effects).map(|_| ()),
                     outcome => {
                         self.native = None;
                         if outcome == EffectOutcome::NotSubmitted {
@@ -205,6 +227,9 @@ impl Executor {
                 }
             }
             Phase::Repeat if *self.wmi_route(direction) => Self::wmi_step(direction, effects),
+            // A press the owed release still stands before did nothing, and
+            // neither do its repeats.
+            Phase::Repeat if self.release_due() => Ok(()),
             Phase::Repeat if owns_native => {
                 let hold = self.native.as_mut().unwrap();
                 match hold.state {
@@ -222,14 +247,14 @@ impl Executor {
                 // refresh), and asserts it afresh if it no longer is.
                 hold.state = NativeState::PressUncertain;
                 match effects.display_brightness_usage(DisplayBrightnessUsage::Held(direction)) {
-                    EffectOutcome::PossiblySubmitted => self.neutralize(effects),
+                    EffectOutcome::PossiblySubmitted => self.release_or_owe(effects).map(|_| ()),
                     outcome => {
                         hold.state = NativeState::Held;
                         require_applied(outcome)
                     }
                 }
             }
-            Phase::Up if owns_native => self.release_native(effects),
+            Phase::Up if owns_native => self.release_at_key_up(effects),
             Phase::Up => {
                 *self.wmi_route(direction) = false;
                 Ok(())
@@ -249,24 +274,53 @@ impl Executor {
         outcome.delivery_result()
     }
 
-    /// Managed `TryNeutralizeIndeterminatePressAsync`: release a press or
-    /// refresh that may have been applied at once, and go on. A confirmed
-    /// release leaves nothing held. One that was not sent stays owed to the
-    /// key's release and the reset, as managed keeps its route latched. One
-    /// that may have been sent, or was not confirmed, is never sent again:
-    /// the run ends owning that hold.
-    fn neutralize(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
+    /// Releases the hold, at a key's release, before another press or to
+    /// neutralize a press or refresh that may have been applied (managed
+    /// `TryNeutralizeIndeterminatePressAsync`). True once nothing is held.
+    /// False for a release that was not submitted: it stays owed, and the run
+    /// goes on. One that may have been submitted, or was not confirmed, is
+    /// never sent again: the run ends owning that hold.
+    fn release_or_owe(&mut self, effects: &mut impl ActionEffects) -> Result<bool, ActionFailure> {
         match self.release_native(effects) {
+            Ok(()) => Ok(true),
             Err(ActionFailure::NotSubmitted)
-                if self
-                    .native
-                    .as_ref()
-                    .is_some_and(|hold| hold.state == NativeState::PressUncertain) =>
+                if self.native.as_ref().is_some_and(NativeHold::releasable) =>
             {
-                Ok(())
+                Ok(false)
             }
-            result => result,
+            Err(failure) => Err(failure),
         }
+    }
+
+    /// Releases the hold of a key that is up. If that is not submitted no
+    /// later edge sends it, so it is due again.
+    fn release_at_key_up(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
+        if !self.release_or_owe(effects)?
+            && let Some(hold) = self.native.as_mut()
+        {
+            hold.due = true;
+        }
+        Ok(())
+    }
+
+    /// The key of the hold is up and its release was not submitted. The owner
+    /// calls `retry_release` `RELEASE_RETRY` later, until this is false.
+    pub fn release_due(&self) -> bool {
+        self.native
+            .as_ref()
+            .is_some_and(|hold| hold.due && hold.releasable())
+    }
+
+    /// When the owner next calls `retry_release`: none while nothing is due,
+    /// and `at`, which it was told before, stands until it asked.
+    pub fn retry_at(&self, at: Option<Instant>) -> Option<Instant> {
+        self.release_due()
+            .then(|| at.unwrap_or_else(|| Instant::now() + RELEASE_RETRY))
+    }
+
+    /// Asks once more for the release that is due.
+    pub fn retry_release(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
+        self.release_at_key_up(effects)
     }
 
     fn release_native(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
@@ -275,6 +329,7 @@ impl Executor {
         };
         let prior = hold.state;
         match prior {
+            // Never sent again.
             NativeState::ReleaseUncertain => return Err(ActionFailure::PossiblySubmitted),
             NativeState::ReleaseUnconfirmed => return Err(ActionFailure::NotSubmitted),
             NativeState::Held | NativeState::PressUncertain => {}
@@ -297,7 +352,17 @@ impl Executor {
         }
     }
 
-    /// Managed `ResetAsync`: ends the WMI routes and releases a native hold.
+    /// Managed `ResetFunctionRowInput` while the run goes on: ends every press
+    /// as its key's release does.
+    pub fn cancel(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
+        self.wmi_decrease = false;
+        self.wmi_increase = false;
+        self.release_at_key_up(effects)
+    }
+
+    /// Managed `ResetAsync` at the end of the run: ends the WMI routes and
+    /// releases a native hold. Nothing asks after it, so a release that was
+    /// not submitted fails it.
     pub fn reset(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
         self.wmi_decrease = false;
         self.wmi_increase = false;
@@ -351,21 +416,39 @@ impl ActionWorker {
         let shared = std::sync::Arc::clone(&self.actions.1);
         let cancelled = &shared.cancel_actions;
         let mut action_failure = None;
-        while self.actions.dispatch(|delivered| {
-            if cancelled.load(SeqCst) && !delivered.is_cleanup() {
-                return Ok(());
+        let mut retry_at = None;
+        loop {
+            retry_at = self.executor.retry_at(retry_at);
+            let next = self.actions.dispatch_until(retry_at, |delivered| {
+                if cancelled.load(SeqCst) && !delivered.is_cleanup() {
+                    return Ok(());
+                }
+                let result = match delivered {
+                    Delivered::Row(event) => self.executor.execute(event, effects),
+                    Delivered::Navigation { key, .. } => effects.navigation(key).delivery_result(),
+                    Delivered::Shortcut(shortcut) => {
+                        effects.layer_shortcut(shortcut).delivery_result()
+                    }
+                    // Managed `ResetFunctionRowInput` after the layer cancelled a
+                    // delivered press.
+                    Delivered::Reset => self.executor.cancel(effects),
+                };
+                action_failure = result.err();
+                result
+            });
+            match next {
+                Next::Dispatched => {}
+                Next::Closed => break,
+                Next::Elapsed => {
+                    retry_at = None;
+                    if let Err(failure) = self.executor.retry_release(effects) {
+                        // As a key's release that fails: the run ends.
+                        action_failure = Some(failure);
+                        shared.flag(Recovery::ReleaseLost);
+                    }
+                }
             }
-            let result = match delivered {
-                Delivered::Row(event) => self.executor.execute(event, effects),
-                Delivered::Navigation { key, .. } => effects.navigation(key).delivery_result(),
-                Delivered::Shortcut(shortcut) => effects.layer_shortcut(shortcut).delivery_result(),
-                // Managed `ResetFunctionRowInput` after the layer cancelled a
-                // delivered press.
-                Delivered::Reset => self.executor.reset(effects),
-            };
-            action_failure = result.err();
-            result
-        }) {}
+        }
         let reset = self.executor.reset(effects);
         WorkerReport {
             action_failure,
