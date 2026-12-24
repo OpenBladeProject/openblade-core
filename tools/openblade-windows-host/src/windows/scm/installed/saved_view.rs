@@ -14,8 +14,10 @@ use super::*;
 /// The one store this process keeps open, with its user's SID. The next user
 /// a request captures takes its place.
 #[derive(Default)]
+#[cfg_attr(test, allow(dead_code))] // The native factory keeps one; the smaller test builds have no test for it.
 pub(in super::super) struct Stores(RefCell<Option<(String, Arc<Storage>)>>);
 
+#[cfg_attr(test, allow(dead_code))]
 impl Stores {
     /// The store of `sid` for `capture`: the kept one, or `open(false)`'s,
     /// which is kept from then on. A view opens its own reading instead
