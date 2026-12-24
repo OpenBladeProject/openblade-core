@@ -3319,7 +3319,21 @@ impl ReadSource {
                 .without_thermal_observation()
                 .rebase_thermal_mutation(latest);
         }
-        status.rebase_thermal_mutation(latest)
+        let rebased = status.rebase_thermal_mutation(latest);
+        // The latest status and the retained reading both predate the exit.
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if status.ends_earlier_readings() && rebased.mailbox_read_taken().is_none() {
+            self.last.borrow_mut().take();
+            return status.rebase_thermal_mutation(&latest.unavailable_mailbox(
+                latest.revision(),
+                " HyperBoost is off; no thermal read since is confirmed.",
+                self.retained_verified(),
+            ));
+        }
+        rebased
     }
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
