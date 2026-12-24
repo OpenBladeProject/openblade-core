@@ -178,11 +178,16 @@ Its state is absolute, so the next press and release of a brightness key replace
 it, as in managed, whose hook goes on after the same failure.
 
 A run that must retire because of uncertain output, and was not asked to stop,
-waits up to ten seconds for a key the user still holds instead of 250 ms. So a
-key held a moment longer does not count as left held. This covers the Fn
-layer's F-row keys as well. Every new press passes meanwhile, so the Tray's
-status reads `Paused`; managed's hook runs on and stays `Armed`. A stop ends the
-wait within its own 250 ms.
+waits for every key it swallowed that the user still holds. This covers the Fn
+layer's F-row keys as well. Its action worker ends at once and releases what it
+still holds down. Every new press passes meanwhile, so the Tray's status reads
+`Paused`; managed's hook runs on and stays `Armed`.
+
+The hook sees no release on the secure desktop or in a disconnected session, so
+such a key stays latched. As in managed, whose hook also keeps the latch, it
+ends when the user presses and releases that key once more; that press is
+swallowed. A stop, a lost hook or a lost worker ends the wait within 250 ms, and
+a key still held then keeps the row off until the Agent restarts.
 
 ## Fn
 

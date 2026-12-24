@@ -952,17 +952,21 @@ fn a_recovery_that_may_leave_a_key_held_blocks_a_clean_retirement() {
 
 /// A run that needs recovery while nothing asked it to stop keeps its hook for
 /// the key the user still holds, so that key does not count as left held
-/// (managed's hook runs on). A stop meanwhile ends the wait as any stop does,
-/// and a key never released ends it at the recovery limit.
+/// (managed's hook runs on). A release the hook never saw, as on the secure
+/// desktop, leaves the key latched until its next press and release. A stop
+/// meanwhile ends the wait as any stop does. The consumer ends at once, so what
+/// it still holds down is released without waiting for the key.
 #[test]
-fn a_recovery_waits_for_a_held_key_until_a_stop_or_its_limit() {
+fn a_recovery_waits_for_a_held_key_until_its_release_or_a_stop() {
+    const UNSEEN: Duration = Duration::from_secs(30);
     #[derive(Clone, Copy, Debug)]
     enum Then {
         Released,
         Stopped,
-        Nothing,
+        /// Only the key's next press and release are seen.
+        Unseen,
     }
-    for then in [Then::Released, Then::Stopped, Then::Nothing] {
+    for then in [Then::Released, Then::Stopped, Then::Unseen] {
         let slot = Box::leak(Box::new(AtomicBool::new(false)));
         let (hook, control, actions) = FunctionRowHook::new();
         let shared = Arc::clone(&control.0);
@@ -978,11 +982,24 @@ fn a_recovery_waits_for_a_held_key_until_a_stop_or_its_limit() {
             };
             // Well past the limit of a stop.
             if now - at == Duration::from_secs(1) {
+                while let Ok(delivery) = actions.0.try_recv() {
+                    drop(delivery);
+                }
+                assert!(matches!(
+                    actions.0.try_recv(),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected)
+                ));
+                // The consumer ends by itself then, which is no reason to stop.
+                shared.consumer_ready.store(false, SeqCst);
                 match then {
                     Then::Released => assert!(callback.route(key(0x3c, false), false, now)),
                     Then::Stopped => control.stop(),
-                    Then::Nothing => {}
+                    Then::Unseen => {}
                 }
+            }
+            if now - at == UNSEEN {
+                assert!(callback.route(key(0x3c, true), false, now));
+                assert!(callback.route(key(0x3c, false), false, now));
             }
             // Another key passes meanwhile.
             assert!(!callback.route(key(0x3d, true), false, now));
@@ -995,14 +1012,14 @@ fn a_recovery_waits_for_a_held_key_until_a_stop_or_its_limit() {
         let expected = match then {
             Then::Released => Duration::from_secs(1),
             Then::Stopped => Duration::from_secs(1) + DRAIN_LIMIT,
-            Then::Nothing => RECOVERY_DRAIN_LIMIT,
+            Then::Unseen => UNSEEN,
         };
         assert!(
             ran >= expected && ran <= expected + Duration::from_millis(50),
             "{then:?}: {ran:?}"
         );
         drop(actions);
-        let released = matches!(then, Then::Released);
+        let released = !matches!(then, Then::Stopped);
         assert_eq!(control.needs_recovery(Recovery::KeysHeld), !released);
         assert_eq!(control.hook_released(), released, "{then:?}");
     }

@@ -46,12 +46,13 @@ const ACTION_CAPACITY: usize = 64;
 /// one (see `FunctionRowHook::has_release_room`).
 const ROW_KEYS: usize = 12;
 const RELEASE_RESERVE: usize = ROW_KEYS + ACTION_COUNT;
+/// How long a run that was asked to stop, or lost its consumer or its hook,
+/// waits for a key still held. A run that needs recovery for another reason
+/// waits without a limit: nothing asked it to stop and its hook is in place, so
+/// it sees that key again even after a release it missed, for example on the
+/// secure desktop. Managed's hook runs on in that case. Every key that is not
+/// held passes meanwhile.
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
-/// How long a run that needs recovery keeps its hook for a key still held.
-/// Nothing asked it to stop and its hook is in place, so only the user's own
-/// press is waited for; managed's hook runs on in that case. Every key that is
-/// not held passes meanwhile.
-const RECOVERY_DRAIN_LIMIT: Duration = Duration::from_secs(10);
 /// How often one run installs the hook again, within [`REINSTALL_WINDOW`],
 /// after Raw Input showed that Windows removed it (managed
 /// `ReinstallKeyboardHook`, which has no bound). A run whose hook is removed
@@ -597,6 +598,13 @@ impl FunctionRowHook {
         self.capacity.saturating_sub(pending + 1) >= suppressed
     }
 
+    /// A run that needs recovery queues nothing more, so its consumer ends now
+    /// and performs its last reset: no output stays down for as long as the run
+    /// waits for its keys.
+    fn end_deliveries(&mut self) {
+        (self.sender, _) = sync_channel(0);
+    }
+
     pub fn new() -> (Self, HookControl, HookActions) {
         Self::with_capacity(ACTION_CAPACITY)
     }
@@ -716,6 +724,7 @@ impl FunctionRowHook {
         shared.installed.store(true, SeqCst);
         callback.layer.installed_at = messages.message_time();
         let mut drain_deadline = None;
+        let mut deliveries_ended = false;
         let mut reinstalls = Reinstalls::default();
         let mut kept = Ok(());
         let result = loop {
@@ -726,24 +735,24 @@ impl FunctionRowHook {
             }
             callback.draining |= shared.retiring();
             if callback.draining {
-                // A stop, a lost consumer or a lost hook ends the wait soon.
-                let limit = if shared.stop.load(SeqCst)
-                    || !shared.consumer_ready.load(SeqCst)
-                    || kept.is_err()
-                {
-                    DRAIN_LIMIT
-                } else {
-                    RECOVERY_DRAIN_LIMIT
-                };
-                let until = now + limit;
-                let deadline =
-                    drain_deadline.map_or(until, |deadline: Instant| deadline.min(until));
-                drain_deadline = Some(deadline);
-                if !callback.holds_keys() || now >= deadline {
+                if !callback.holds_keys() {
                     break Ok(());
                 }
+                // Once this run ended the deliveries, its consumer ends too.
+                if shared.stop.load(SeqCst)
+                    || kept.is_err()
+                    || !(deliveries_ended || shared.consumer_ready.load(SeqCst))
+                {
+                    let deadline = *drain_deadline.get_or_insert(now + DRAIN_LIMIT);
+                    if now >= deadline {
+                        break Ok(());
+                    }
+                } else if !std::mem::replace(&mut deliveries_ended, true) {
+                    callback.hook.end_deliveries();
+                }
             }
-            let wait = drain_deadline.map(|deadline| deadline.saturating_duration_since(now));
+            let wait =
+                drain_deadline.map(|deadline: Instant| deadline.saturating_duration_since(now));
             match messages.pump(&mut callback, wait) {
                 Ok(true) => {}
                 Ok(false) => break Err(MessageLoopError::UnexpectedQuit),
