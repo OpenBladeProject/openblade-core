@@ -70,10 +70,17 @@ fn cleanup(rig: &Rig) {
 /// source drains within its own bound.
 async fn stop(rig: &Rig) -> io::Result<()> {
     rig.origin.stop();
-    let mut source = rig.source.lock().await;
-    let drained = source.drain().await;
-    source.confirm_drained().unwrap();
+    let drained = rig.drain().await;
+    rig.source.lock().await.confirm_drained().unwrap();
     drained
+}
+/// A drain that has `window`, on a test clock held as `Rig::drain` holds it.
+async fn drain_within(rig: &Rig, window: Duration) -> io::Result<()> {
+    rig.held(HeldClock::CatchUp, async {
+        let deadline = Instant::now() + window;
+        rig.source.lock().await.drain_by(deadline).await
+    })
+    .await
 }
 fn sent(rig: &Rig) -> usize {
     rig.port.state.lock().unwrap().sent.len()
@@ -164,7 +171,8 @@ async fn reaches_the_lane(rig: &Rig, scope: CleanupScope, restores: bool) -> boo
         restores,
         reached: AtomicBool::new(false),
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // Not the subject: a loaded host must still let the job reach the lane.
+    let deadline = Instant::now() + HANG_GUARD;
     let refused = rig
         .reader
         .mutate_cleanup_in(probe.clone(), scope, deadline)
@@ -577,10 +585,7 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
         // 150 ms an exchange, of which the exit needs nine: 1350 ms before
         // any row is charged.
         rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
-        let deadline = Instant::now() + Duration::from_millis(window);
-        let mut source = rig.source.lock().await;
-        let stopped = source.drain_by(deadline).await;
-        drop(source);
+        let stopped = drain_within(&rig, Duration::from_millis(window)).await;
         assert_eq!(stopped.is_ok(), exited, "{window}: {stopped:?}");
         if exited {
             assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
@@ -602,8 +607,7 @@ async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
         let rig = owned_at_row_pace(append).await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
         rig.origin.stop();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let stopped = rig.source.lock().await.drain_by(deadline).await;
+        let stopped = drain_within(&rig, Duration::from_secs(2)).await;
         assert_eq!(stopped.is_ok(), exited, "{append:?}: {stopped:?}");
         if exited {
             assert_eq!(rows_after(&rig, rows).last(), Some(&(BALANCED, 5)));
@@ -1039,8 +1043,7 @@ mod beside_the_keyboard {
             arrange(&rig);
             let rows = journal(&rig).len();
             rig.origin.stop();
-            let deadline = Instant::now() + window;
-            let stopped = rig.source.lock().await.drain_by(deadline).await;
+            let stopped = drain_within(&rig, window).await;
             let error = stopped.unwrap_err().to_string();
             assert!(error.contains(NOT_EXITED), "{case}: {error}");
             if case != "ambiguous" {
@@ -1346,31 +1349,65 @@ async fn stop_under_a_held_observer(rig: &Rig, stall: u8) -> (io::Result<()>, Du
     held.0.store(stall, Ordering::Release);
     // A status request that gives up keeps its observer, which is now in
     // the pad scan.
-    let _ = tokio::time::timeout(Duration::from_millis(20), async {
-        rig.source
-            .lock()
-            .await
-            .snapshot(USER, tokio::time::Instant::now())
-            .await
-    })
-    .await;
     let waiting = std::time::Instant::now();
-    while rig.hyperboost.status_reads.load(Ordering::Acquire) == scans {
-        assert!(
-            waiting.elapsed() < Duration::from_secs(2),
-            "no observer started"
-        );
-        tokio::time::sleep(Duration::from_millis(1)).await;
+    let scanning = async {
+        while rig.hyperboost.status_reads.load(Ordering::Acquire) == scans {
+            assert!(waiting.elapsed() < HANG_GUARD, "no observer started");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::pin!(scanning);
+    tokio::select! {
+        biased;
+        () = &mut scanning => {}
+        _ = async {
+            rig.source
+                .lock()
+                .await
+                .snapshot(USER, tokio::time::Instant::now())
+                .await
+        } => scanning.await,
     }
     rig.origin.stop();
-    let began = std::time::Instant::now();
-    let deadline = tokio::time::Instant::now() + SOURCE_DRAIN_TIMEOUT;
-    let drained = tokio::time::timeout_at(deadline + Duration::from_secs(2), async {
-        rig.source.lock().await.drain_by(deadline).await
+    // Measured on the clock that bounds the drain, frozen so that a loaded
+    // host spends none of it.
+    let finished = std::cell::Cell::new(false);
+    let (drained, took) = crate::installed::readiness::tests::mutation::frozen(&rig.port, async {
+        let began = tokio::time::Instant::now();
+        let deadline = began + SOURCE_DRAIN_TIMEOUT;
+        let drain = async {
+            let bound = deadline + Duration::from_secs(2);
+            let drained = tokio::time::timeout_at(bound, async {
+                rig.source.lock().await.drain_by(deadline).await
+            })
+            .await
+            .expect("the drain returns by its own deadline");
+            finished.set(true);
+            (drained, began.elapsed())
+        };
+        // `frozen` moves a clock no job thread needs only once a second, so
+        // the test moves it as a held clock moves, beside the stalled scan's
+        // thread, which is the one that may stay.
+        let through = stall == THROUGH_CANCEL;
+        let clock = async {
+            let waiting = std::time::Instant::now();
+            let mut moved = waiting;
+            while !finished.get() {
+                assert!(waiting.elapsed() < HANG_GUARD, "the drain did not end");
+                if rig.port.running_threads() <= usize::from(through)
+                    && moved.elapsed() >= Duration::from_millis(5)
+                {
+                    moved = std::time::Instant::now();
+                    tokio::time::advance(Duration::from_millis(5)).await;
+                }
+                for _ in 0..64 {
+                    tokio::task::yield_now().await;
+                }
+            }
+        };
+        tokio::join!(drain, clock).0
     })
-    .await
-    .expect("the drain returns by its own deadline");
-    let took = began.elapsed();
+    .await;
     assert!(
         took < SOURCE_DRAIN_TIMEOUT + Duration::from_secs(1),
         "{took:?}"
@@ -1493,10 +1530,7 @@ mod under_a_stalled_observer {
             tokio::pin!(request);
             let waiting = std::time::Instant::now();
             while rig.hyperboost.observations.load(Ordering::Acquire) < scans + held_scan {
-                assert!(
-                    waiting.elapsed() < Duration::from_secs(5),
-                    "{case}: no scan"
-                );
+                assert!(waiting.elapsed() < HANG_GUARD, "{case}: no scan");
                 tokio::select! {
                     reply = &mut request => panic!("{case}: replied before the scan: {reply}"),
                     () = tokio::time::sleep(Duration::from_millis(1)) => {}
@@ -1591,3 +1625,7 @@ mod display_off;
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "hyperboost_pad.rs"]
 mod pad;
+
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
+#[path = "hyperboost_suspend_margin.rs"]
+mod suspend_margin;

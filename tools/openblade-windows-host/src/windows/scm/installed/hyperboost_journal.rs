@@ -2,11 +2,15 @@
 //! and owned HyperBoost (`hyperboost`) both read it: managed owns its
 //! recovery (`ReconcileUnexpectedExitAsync`), and native writes nothing on
 //! its behalf, so native refuses a write while the journal is pending.
+#[cfg(feature = "service-diagnostics-export-v1")]
+use crate::diagnostic_export::json::Json as Export;
 use openblade_domain::profile_set::{
     FanMode, decode,
     json::{self, Json},
 };
 use openblade_domain::thermal_convergence as ledger;
+#[cfg(feature = "service-diagnostics-export-v1")]
+use sha2::{Digest, Sha256};
 use std::{io, sync::Arc};
 
 /// Reads managed's HyperBoost ownership journal: its bytes, `None` when the
@@ -88,6 +92,108 @@ pub(super) fn state(bytes: &[u8]) -> Option<i64> {
         .all(|(name, _)| MEMBERS.contains(&name.as_str()))
         .then_some(())?;
     document.member("state")?.integer(0, RELINQUISHED)
+}
+
+/// Managed `CreateHyperBoostOwnershipJournalDiagnostics` over the journal's
+/// bytes, without a restore intent: the journal names no owner, and the
+/// intent holds one user's saved settings, which no other user's export may
+/// carry. A journal that cannot be read, or whose state does not parse, is
+/// invalid. `valid` is `journal_safe` for a Relinquished document and null
+/// for another state, which native does not check as managed does.
+#[cfg(feature = "service-diagnostics-export-v1")]
+pub(super) fn export(read: io::Result<Option<Vec<u8>>>) -> Export {
+    use Export as Value;
+    let invalid = || {
+        let Value::Object(mut members) = crate::diagnostic_export::missing_ownership() else {
+            return Value::Null;
+        };
+        for (name, value) in &mut members {
+            match name.as_str() {
+                "exists" => *value = Value::Bool(true),
+                "valid" => *value = Value::Bool(false),
+                _ => {}
+            }
+        }
+        Value::Object(members)
+    };
+    let bytes = match read {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return crate::diagnostic_export::missing_ownership(),
+        Err(_) => return invalid(),
+    };
+    let Ok(document) = json::parse(&bytes) else {
+        return invalid();
+    };
+    let known = document.members().is_some_and(|members| {
+        members
+            .iter()
+            .all(|(name, _)| MEMBERS.contains(&name.as_str()))
+    });
+    let get = |name: &str| document.member(name);
+    let number = |name: &str| get(name).and_then(|v| v.integer(i32::MIN.into(), i32::MAX.into()));
+    // A member managed serializes as its enum name; absent is the first.
+    let named = |name: &str, names: &[&'static str]| {
+        let index = match get(name) {
+            None => 0,
+            Some(_) => usize::try_from(number(name)?).ok()?,
+        };
+        names.get(index).copied()
+    };
+    let states = [
+        "EnablePending",
+        "OwnedConfirmed",
+        "RestorePending",
+        "Relinquished",
+    ];
+    let state = number("state").and_then(|state| {
+        let state = usize::try_from(state).ok()?;
+        states.get(state).copied()
+    });
+    let retry = named(
+        "restoreRetryDisposition",
+        &["None", "DeferredPreSubmission"],
+    );
+    let target = named(
+        "restoreRetryTarget",
+        &["None", "ExactJournalIntent", "CurrentPowerDestination"],
+    );
+    let (true, Some(state), Some(base), Some(retry), Some(target)) =
+        (known, state, number("baseMode"), retry, target)
+    else {
+        return invalid();
+    };
+    let valid = if state == states[3] {
+        Value::Bool(journal_safe(Some(&bytes)))
+    } else {
+        Value::Null
+    };
+    let sha256: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect();
+    Value::object([
+        ("exists", Value::Bool(true)),
+        ("valid", valid),
+        ("state", Value::str(state)),
+        ("baseMode", Value::Int(base)),
+        (
+            "requiresCoolingPad",
+            get("requiresCoolingPad")
+                .and_then(Json::boolean)
+                .map_or(Value::Null, Value::Bool),
+        ),
+        ("restoreIntent", Value::Null),
+        ("sha256", Value::str(sha256)),
+        ("restoreRetryDisposition", Value::str(retry)),
+        ("restoreRetryTarget", Value::str(target)),
+        (
+            "transitionId",
+            get("transitionId")
+                .and_then(Json::text)
+                .filter(|id| ledger::Guid::parse(id).is_some())
+                .map_or(Value::Null, Value::str),
+        ),
+    ])
 }
 
 /// `Some` for a recognized, well-formed Relinquished document.
@@ -305,4 +411,60 @@ pub(super) fn read() -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(Some(bytes))
+}
+
+#[cfg(all(test, feature = "service-diagnostics-export-v1"))]
+mod export_tests {
+    use super::*;
+
+    fn entry(read: io::Result<Option<Vec<u8>>>) -> serde_json::Value {
+        serde_json::from_str(&export(read).write(false)).unwrap()
+    }
+
+    #[test]
+    fn the_export_entry_names_the_journal_without_its_restore_intent() {
+        use serde_json::{Value, json};
+        let document = |state: i64| {
+            serde_json::to_vec(&json!({
+                "schemaVersion": 2, "state": state, "baseMode": 1,
+                "updatedAtUtc": "2026-12-23T01:02:03Z", "requiresCoolingPad": false,
+                "restorePerformance": 4,
+                "restoreRetryTarget": 1,
+                "transitionId": "11111111-2222-4333-8444-555555555555",
+            }))
+            .unwrap()
+        };
+        let bytes = document(RELINQUISHED);
+        let sha: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
+        assert_eq!(
+            entry(Ok(Some(bytes))),
+            json!({
+                "exists": true, "valid": true, "state": "Relinquished", "baseMode": 1,
+                "requiresCoolingPad": false, "restoreIntent": null, "sha256": sha,
+                "restoreRetryDisposition": "None", "restoreRetryTarget": "ExactJournalIntent",
+                "transitionId": "11111111-2222-4333-8444-555555555555",
+            })
+        );
+        let pending = entry(Ok(Some(document(2))));
+        assert_eq!(pending["state"], "RestorePending");
+        assert_eq!(pending["valid"], Value::Null);
+        assert_eq!(pending["restoreIntent"], Value::Null);
+        let missing = entry(Ok(None));
+        assert_eq!(missing["exists"], false);
+        assert_eq!(missing["valid"], true);
+        for read in [
+            Ok(Some(document(4))),
+            Ok(Some(b"not json".to_vec())),
+            Err(io::ErrorKind::PermissionDenied.into()),
+        ] {
+            let invalid = entry(read);
+            assert_eq!(invalid["exists"], true);
+            assert_eq!(invalid["valid"], false);
+            assert_eq!(invalid["state"], Value::Null);
+            assert_eq!(invalid["sha256"], Value::Null);
+        }
+    }
 }

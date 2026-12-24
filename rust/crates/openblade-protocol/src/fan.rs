@@ -7,11 +7,11 @@ pub struct FanPair {
 }
 impl FanPair {
     /// The reviewed `0D/02` `[1, channel, selector, manual]` pair under the
-    /// Balanced (0), Performance (2), Battery Saver (3) or Battery Balanced (6)
-    /// selector. The recipe decides which of them a baseline and power source
-    /// admit (`fan_recipe::Plan::select`).
+    /// Balanced (0), Performance (2), Battery Saver (3), Silent (5) or Battery
+    /// Balanced (6) selector. The recipe decides which of them a baseline and
+    /// power source admit (`fan_recipe::Plan::select`).
     pub fn state(ids: [u8; 2], selector: u8, manual: bool) -> Option<Self> {
-        if !matches!(selector, 0 | 2 | 3 | 6) {
+        if !matches!(selector, 0 | 2 | 3 | 5 | 6) {
             return None;
         }
         Self::new(ids, 2, |i| ([1, i + 1, selector, u8::from(manual)], 4))
@@ -88,7 +88,7 @@ mod tests {
                 let pair = FanPair::state([3, 4], selector, manual);
                 assert_eq!(
                     pair.is_some(),
-                    matches!(selector, 0 | 2 | 3 | 6),
+                    matches!(selector, 0 | 2 | 3 | 5 | 6),
                     "{selector}"
                 );
                 let Some(pair) = pair else { continue };

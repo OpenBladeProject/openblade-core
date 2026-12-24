@@ -253,6 +253,18 @@ mod hyperboost;
 ))]
 #[path = "hyperboost_journal.rs"]
 mod hyperboost_journal;
+/// The export's read of managed's HyperBoost ownership journal.
+#[cfg(all(
+    not(test),
+    feature = "service-diagnostics-export-v1",
+    any(
+        feature = "service-thermal-convergence-v1",
+        feature = "service-hyperboost-v1"
+    )
+))]
+pub(super) fn hyperboost_ownership() -> crate::diagnostic_export::Ownership {
+    Arc::new(|| hyperboost_journal::export(hyperboost_journal::read()))
+}
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "driver_mode_owner.rs"]
 mod keyboard;
@@ -363,6 +375,10 @@ pub(super) trait Fresh: Send + Sync {
         Ok(())
     }
     fn authorize(&self) -> Option<ReadAdmission>;
+    /// A thermal recipe or battery write has journaled a setter's intent under
+    /// this admission, so a notice that changes nothing no longer refuses it
+    /// (`InFlight`). No other write calls it.
+    fn enter_flight(&self) {}
     /// One animated stream frame's admission (`Runtime::stream_frame`):
     /// the checks a frame repeats between two origin ticks
     /// (`WindowsGuard::authorize_frame`). The rest of `authorize` comes from
@@ -452,6 +468,8 @@ impl Settle for SettleGuard {
 pub(super) trait Cleanup: Send + Sync {
     fn scope(&self) -> CleanupScope;
     fn authorize(&self) -> Option<ReadAdmission>;
+    /// `Fresh::enter_flight`, for an owned thermal cleanup's recipe.
+    fn enter_flight(&self);
     /// `authorize` for the rest of a HyperBoost exit in flight
     /// (`CleanupScope::in_flight`), which only the exit's permit asks.
     #[cfg(all(
@@ -467,6 +485,9 @@ pub(super) trait Cleanup: Send + Sync {
 impl Cleanup for CleanupGuard {
     fn scope(&self) -> CleanupScope {
         self.scope()
+    }
+    fn enter_flight(&self) {
+        self.enter_flight();
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.authorize()
@@ -494,6 +515,9 @@ type NoticeAge = Box<dyn Fn(i64) -> Option<std::time::Duration>>;
 type CleanupFactory =
     Box<dyn Fn(Arc<dyn ReadCustody>, CleanupScope) -> io::Result<Arc<dyn Cleanup>>>;
 impl Fresh for WindowsGuard {
+    fn enter_flight(&self) {
+        self.enter_flight();
+    }
     #[cfg(feature = "service-lighting-v1")]
     fn authorize_frame(&self) -> Option<ReadAdmission> {
         self.authorize_frame()
@@ -1153,6 +1177,33 @@ impl Runtime {
     #[cfg(feature = "service-diagnostics-export-v1")]
     pub(super) fn diagnostic_history(&self) -> Arc<crate::diagnostic_export::History> {
         Arc::clone(&self.diagnostic_history)
+    }
+
+    /// Managed `DiagnosticHistory.RecordSubsystemResult` (a `subsystem`), or
+    /// `RecordSummary` (none), of one outcome.
+    #[cfg(all(
+        feature = "service-diagnostics-export-v1",
+        any(
+            feature = "service-profile-triggers-v1",
+            feature = "service-firmware-override-v1"
+        )
+    ))]
+    pub(super) fn record_request(&self, subsystem: Option<&str>, outcome: &Outcome) {
+        let status = match outcome.status {
+            0 => "Stored",
+            1 => "Applied",
+            2 => "Blocked",
+            _ => "Failed",
+        };
+        match subsystem {
+            Some(subsystem) => {
+                self.diagnostic_history
+                    .record_subsystem(subsystem, status, &outcome.message);
+            }
+            None => self
+                .diagnostic_history
+                .record_summary(status, &outcome.message),
+        }
     }
 
     /// Managed `UpdateProfilesAsync` records each stored save.
@@ -3938,7 +3989,7 @@ impl Permit for RequestPermit {
             }
             Refusal::ThermalPending => Cause::ThermalPending(PENDING_PERFORMANCE),
             // Only a fan request selects a fan recipe.
-            Refusal::NoFanRecipe(_) => return,
+            Refusal::NoFanRecipe(_) | Refusal::SelectorChanged => return,
         });
     }
     fn retired(&self) -> io::Result<Settlement> {
@@ -3974,6 +4025,9 @@ impl Permit for RequestPermit {
         }
         self.record_progress(progress)
             .inspect_err(|e| self.set_cause(Cause::Storage(e.to_string())))?;
+        if progress.is_intent() {
+            self.fresh.enter_flight();
+        }
         // A journaled intent precedes its setter. A step dropped at its bound
         // or deadline, or failed after it, has no readback of its own, so the
         // next reading decides whether the write landed (`submitted`); the

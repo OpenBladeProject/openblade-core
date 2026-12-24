@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -10,8 +11,11 @@ namespace OpenBlade.Deployment.Tests;
 // here are written by this class, not by the reader under test, and a history
 // proves the same with and without them.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class NativeSealedHistoryTests
+public sealed class NativeSealedHistoryTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private static readonly string[] Phases = ["Reserved", "Active", "Retiring", "Retired"];
     private const string Drain = "OpenBlade.NativeTransportDrain.v1";
 
