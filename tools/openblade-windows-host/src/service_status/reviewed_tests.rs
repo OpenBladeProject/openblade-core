@@ -238,7 +238,7 @@ fn a_reviewed_state_is_no_evidence_for_a_native_writer() {
             assert_eq!(status.confirmed_thermal(), Default::default());
             assert!(!status.confirmed_manual_fans());
         }
-        #[cfg(feature = "service-fan-stop-v1")]
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         assert_eq!(status.confirmed_preset(), None);
     }
 }

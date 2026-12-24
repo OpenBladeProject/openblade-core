@@ -44,6 +44,10 @@ pub(crate) mod fan_stop;
 #[path = "service_status/observation.rs"]
 pub(crate) mod observation;
 #[cfg(feature = "installed-service-candidate")]
+#[cfg_attr(
+    not(feature = "service-mailbox-observation-v1"),
+    allow(dead_code, unused_imports) // Only the mailbox reader publishes one.
+)]
 #[path = "service_status/reviewed.rs"]
 mod reviewed;
 #[path = "service_status/thermal_convergence.rs"]

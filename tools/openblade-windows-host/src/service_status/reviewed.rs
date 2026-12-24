@@ -124,6 +124,6 @@ impl Snapshot {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows, feature = "service-mailbox-observation-v1"))]
 #[path = "reviewed_tests.rs"]
 mod tests;
