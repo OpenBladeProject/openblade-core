@@ -68,6 +68,10 @@ pub(crate) use keyboard_driver::host as keyboard_driver_host;
 #[cfg_attr(test, allow(dead_code))]
 // The production sources are built only by the non-test installed monitor.
 mod lighting;
+#[cfg(openblade_agent_endpoint)]
+#[cfg_attr(test, allow(dead_code))]
+// Only the non-test installed entry registers the log.
+pub(crate) mod log_health;
 #[cfg(feature = "agent-performance-shortcut-v1")]
 #[cfg_attr(test, allow(dead_code, unused_imports))]
 // The production role is built only by the non-test installed monitor.
@@ -110,11 +114,9 @@ mod special_keys;
 #[cfg_attr(test, allow(dead_code))]
 // The production endpoint and helper are built only by the non-test entry.
 pub(crate) mod thx_audio;
-#[cfg(any(
-    feature = "agent-function-row-v1",
-    feature = "agent-snap-tap-windows-v1"
-))]
-// The ownership journals' boot identity and times, and the status files' times.
+#[cfg(openblade_agent_endpoint)]
+// The ownership journals' boot identity and times, and the times of the status
+// files and the log's own record.
 #[cfg_attr(not(feature = "agent-snap-tap-windows-v1"), allow(dead_code))]
 mod time;
 mod token;
@@ -135,13 +137,7 @@ mod transport_thread;
 // The preference readers of the THX integration, the function row, the
 // special keys and SnapTap bind preferences.json through one shared read.
 mod ui_preferences;
-#[cfg(any(
-    openblade_display_write,
-    feature = "agent-function-row-v1",
-    feature = "agent-special-keys-v1",
-    feature = "agent-snap-tap-windows-v1",
-    feature = "agent-thx-audio-v1"
-))]
+#[cfg(openblade_agent_endpoint)]
 #[cfg_attr(
     any(
         test,
@@ -149,8 +145,8 @@ mod ui_preferences;
     ),
     allow(dead_code)
 )]
-// The special keys, SnapTap and THX audio read only the known folder; the
-// session queries serve the display writes and the function row.
+// The log's record, the special keys, SnapTap and THX audio read only the known
+// folder; the session queries serve the display writes and the function row.
 // Only the non-test installed monitor resolves the user environment.
 mod user_environment;
 

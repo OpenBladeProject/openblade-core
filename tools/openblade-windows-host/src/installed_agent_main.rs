@@ -71,7 +71,7 @@ fn main() -> std::process::ExitCode {
         }
     }
     #[cfg(all(windows, openblade_agent_endpoint))]
-    let _diagnostics = openblade_platform_windows::agent_diagnostics::register();
+    let _diagnostics = session_native::log_health::register();
     #[cfg(windows)]
     {
         use session_native::exit::{Failure, conclude, guarded, raise_fail_fast};

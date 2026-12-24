@@ -30,6 +30,7 @@ including the common driver and exact model's keyboard filter when both fail.
 | --- | --- |
 | Service and Protocol | Owned ILogger exceptions and Trace events enter diagnostic history; command, transition and firmware observations remain in their existing typed snapshots. |
 | Session Agent | Persistent runtime log plus supervised SnapTap terminal status, display/audio/input-observer/lighting/automation and current-user IPC failures. |
+| Native Session Agent | `OpenBlade.SessionAgent.Native.log` and its `log-writer-health.json` record, below. |
 | Tray and Tray.Core | Persistent runtime and crash logs, presentation/IPC/persistence/update/export failures, SnapTap status and optional THX diagnostics. |
 | Platform and Display | Driver binding, INF/service/driver-store/catalog validation, native access and display mutation failures flow through their hosting process. |
 | Setup | The existing installer log retains exception trees and stack locations alongside its step journal. |
@@ -56,6 +57,10 @@ The cross-process log-writer-health.json entry retains logger initialization,
 append and truncation failures, their source version and process, and missing
 required logging sources. Health survives a healthy helper restart. Its entry
 list describes the payload before the inventory and final manifest are added.
+The native Session Agent writes the same record as the managed one when its log
+opens and after each event the log could not keep. It keeps the counts and the
+last failure that are already there, and adds only the Windows error code of its
+own.
 An unavailable supplementary collector does not discard healthy evidence.
 Exact-identity exports continue to preserve their original bytes.
 

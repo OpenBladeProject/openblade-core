@@ -509,7 +509,35 @@ const FILES: [&str; 2] = [
 ];
 const LIMIT: u64 = 1024 * 1024;
 
-static LOGS: Mutex<Option<File>> = Mutex::new(None);
+/// Told once that the log opened (`None`), and then of each event the log could
+/// not keep. It runs under the log's lock, so it must not record an event.
+pub type StoreObserver = Box<dyn FnMut(Option<&io::Error>) + Send>;
+
+/// The open log: its directory handle and who hears whether it works.
+struct Sink {
+    directory: File,
+    observer: StoreObserver,
+}
+
+impl Sink {
+    fn open(directory: File, mut observer: StoreObserver) -> Self {
+        observer(None);
+        Self {
+            directory,
+            observer,
+        }
+    }
+
+    fn store(&mut self, event: Event, limit: u64) -> io::Result<()> {
+        let stored = store(&self.directory, event, limit);
+        if let Err(error) = &stored {
+            (self.observer)(Some(error));
+        }
+        stored
+    }
+}
+
+static LOGS: Mutex<Option<Sink>> = Mutex::new(None);
 
 #[must_use]
 pub struct Registration {
@@ -518,7 +546,7 @@ pub struct Registration {
 
 /// Only the selected installed entry registers a sink. Keep the exact logs
 /// directory handle for its lifetime; subsequent opens are relative to it.
-pub fn register() -> Option<Registration> {
+pub fn register(observer: StoreObserver) -> Option<Registration> {
     if !ordinary_session() {
         return None;
     }
@@ -526,7 +554,10 @@ pub fn register() -> Option<Registration> {
     if logs.is_some() {
         return None;
     }
-    *logs = Some(open_logs(&custody::local_data().ok()?).ok()?);
+    *logs = Some(Sink::open(
+        open_logs(&custody::local_data().ok()?).ok()?,
+        observer,
+    ));
     Some(Registration { _private: () })
 }
 
@@ -542,7 +573,7 @@ pub fn record(event: Event) {
     let stored = LOGS
         .lock()
         .ok()
-        .and_then(|logs| logs.as_ref().map(|dir| store(dir, event, LIMIT)));
+        .and_then(|mut logs| logs.as_mut().map(|sink| sink.store(event, LIMIT)));
     fallback(event, stored, &mut io::stderr());
 }
 
@@ -662,7 +693,7 @@ fn store(parent: &File, event: Event, limit: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, sync::Arc};
     use windows_sys::{Win32::System::Com::CoCreateGuid, core::GUID};
 
     #[test]
@@ -726,16 +757,20 @@ mod tests {
         let current = dir.join(FILES[0]);
         let previous = dir.join(FILES[1]);
         let limit = 220;
-        let parent = open_logs(&root).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut sink = Sink::open(open_logs(&root).unwrap(), {
+            let heard = Arc::clone(&heard);
+            Box::new(move |failure| heard.lock().unwrap().push(failure.is_some()))
+        });
         for _ in 0..8 {
-            store(&parent, Event::BatteryCleanup, limit).unwrap();
+            sink.store(Event::BatteryCleanup, limit).unwrap();
         }
-        store(
-            &parent,
+        sink.store(
             Event::AgentFailure(io::ErrorKind::PermissionDenied, Some(5)),
             limit,
         )
         .unwrap();
+        assert_eq!(*heard.lock().unwrap(), [false], "only that the log opened");
         for path in [&current, &previous] {
             assert!((1..=limit).contains(&fs::metadata(path).unwrap().len()));
         }
@@ -753,12 +788,13 @@ mod tests {
         let other = root.join("untouched");
         fs::write(&other, b"original").unwrap();
         fs::hard_link(&other, &current).unwrap();
-        assert!(store(&parent, Event::BatteryCleanup, limit).is_err());
+        assert!(sink.store(Event::BatteryCleanup, limit).is_err());
+        assert_eq!(*heard.lock().unwrap(), [false, true]);
         assert_eq!(fs::read(&other).unwrap(), b"original");
         fs::remove_file(&current).unwrap();
         fs::remove_file(&other).unwrap();
         fs::remove_file(&previous).unwrap();
-        drop(parent);
+        drop(sink);
         fs::remove_dir(&dir).unwrap();
         fs::remove_dir(dir.parent().unwrap()).unwrap();
         fs::remove_dir(&root).unwrap();
