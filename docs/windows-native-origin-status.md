@@ -263,10 +263,14 @@ nothing, and there is no later open that an oplock could hold up.
 
 - `current.bin` and the newest `selection-*` record stay open. Each verification
   asks which file the name leads to, with an open for attributes only that no
-  holder can refuse or delay, and reads the held file again. Another file under
-  the name, a newer record or a missing one is refused, even with equal bytes.
-- `managed-handoff.bin` stays open from the first read that accepted it, and
-  `Committed.bin` from the moment Setup's commit is first seen.
+  holder can refuse or delay, and reads the held file again. On a committed
+  epoch, another file under the name, a newer record or a missing one is
+  refused, even with equal bytes. On a provisional epoch the Service opens the
+  file that has the name now, and refuses it unless its bytes are the ones it
+  started with or Setup's commit of the same epoch.
+- `managed-handoff.bin` and `Committed.bin` stay open from the first time each
+  was opened and its owner and DACL were accepted. For `Committed.bin` that is
+  when Setup's commit is first seen.
 - Setup's commit of a provisional epoch publishes new records while the Service
   runs. Those have to be opened, and somebody, Setup included, can hold one at
   that moment. The Service then stays on the provisional epoch it verified last.
@@ -343,8 +347,9 @@ for data, so all three holds; "oplock" means it can open the entry only for
 its attributes, which its list access to the entry's folder grants whatever
 the entry's own DACL, so it can take an oplock and never acknowledge the break
 (742) but cannot hold the entry sharing nothing or lock a byte range; "no"
-means neither, because the entry's folder is private too. A byte-range lock
-refuses only an open that shares nothing (see
+means neither, because the entry's folder is private too. A byte-range lock refuses no
+open. The handle that has it refuses an open that shares nothing, as any handle
+that reads data does (see
 [Reading past a user's lock](#reading-past-a-users-lock)).
 
 | Entry | Opened by | Access, share | Users |
@@ -370,10 +375,13 @@ refuses only an open that shares nothing (see
 
 MS = managed Service (LocalSystem, startup admission, retried for about six
 seconds); SE = Setup (elevated; a held lock fails the operation); NS = native
-Rust Service (LocalSystem, `read_package` at origin acquisition and in each
-`require_current`); NA = native Session Agent (the signed-in user,
-`read_installed_package` at origin acquisition, per Service generation and in
-each `require_current`). The per-user battery report store under
+Rust Service (LocalSystem, `read_package` at origin acquisition); NA = native
+Session Agent (the signed-in user, `read_installed_package` at origin
+acquisition and per Service generation). Both keep the records they read open.
+Each later `require_current` reads the held selection records again and opens
+no record that it holds, only the ones of a commit that Setup publishes (see
+[above](#what-a-users-hold-on-a-record-does-to-a-running-process)). The
+per-user battery report store under
 `%LOCALAPPDATA%` is outside custody; only its own user can hold it. While
 Setup's Begin runs, it holds `verification.bin`, `release.json`,
 `release.sig`, `roles.bin`, `package.exe` and the `app` images from their
