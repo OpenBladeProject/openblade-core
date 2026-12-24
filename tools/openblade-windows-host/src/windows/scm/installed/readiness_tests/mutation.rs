@@ -141,6 +141,8 @@ const USER: Caller = Caller {
     session: 7,
     control_session: Some(7),
 };
+/// What a test runs inside a reservation.
+type ReserveHook = dyn FnOnce() + Send;
 #[derive(Clone, Default)]
 struct MemoryFiles {
     bytes: Arc<StdMutex<BTreeMap<String, Vec<u8>>>>,
@@ -150,7 +152,7 @@ struct MemoryFiles {
     reserve_uncertain: Arc<AtomicBool>,
     /// Runs once in the next reservation, which another program's open file
     /// then refuses.
-    reserve_held: Arc<StdMutex<Option<Box<dyn FnOnce() + Send>>>>,
+    reserve_held: Arc<StdMutex<Option<Box<ReserveHook>>>>,
     /// The second tries of a reservation that the custody admitted.
     reserved_again: Arc<AtomicUsize>,
     roll_settled: Arc<AtomicBool>,

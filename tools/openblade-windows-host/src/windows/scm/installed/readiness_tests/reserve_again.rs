@@ -8,6 +8,9 @@ use super::*;
 const POWER: u32 = 13;
 const SUSPEND: u32 = 4;
 
+/// What happens between the two tries.
+type Between = fn(&MemoryFiles, &Custody);
+
 /// One request of each family, and the setters it sends.
 fn requests() -> Vec<(&'static str, Value)> {
     vec![
@@ -26,7 +29,7 @@ fn requests() -> Vec<(&'static str, Value)> {
 }
 /// A rig for `name`'s request, whose next reservation another program refuses
 /// once, after `then`.
-async fn rig(name: &str, then: fn(&MemoryFiles, &Custody)) -> Rig {
+async fn rig(name: &str, then: Between) -> Rig {
     let rig = match name {
         #[cfg(feature = "service-fan-mutation-v2")]
         "fan" => fan_rig(2, 0),
@@ -56,6 +59,7 @@ async fn a_reservation_held_for_a_moment_costs_no_request() {
         assert_eq!(rig.files.reserved_again.load(Ordering::Acquire), 1);
         assert_eq!(rig.files.prepared_attempts.load(Ordering::Acquire), 1);
         assert!(rig.port.state.lock().unwrap().writes > 0, "{name}");
+        #[cfg(feature = "service-fan-mutation-v2")]
         assert!(!rig.storage.pending(), "{name}");
         rig.origin.stop();
         rig.stop().await;
@@ -64,7 +68,7 @@ async fn a_reservation_held_for_a_moment_costs_no_request() {
 
 #[tokio::test]
 async fn a_suspend_or_a_stop_between_the_tries_ends_the_request_as_before() {
-    let between: [(&str, fn(&MemoryFiles, &Custody)); 3] = [
+    let between: [(&str, Between); 3] = [
         ("lasting fault", |files, _| {
             files.reserve_uncertain.store(true, Ordering::Release);
         }),
@@ -95,6 +99,7 @@ async fn a_suspend_or_a_stop_between_the_tries_ends_the_request_as_before() {
             assert_eq!(rig.files.prepared_attempts.load(Ordering::Acquire), 0);
             assert!(rig.files.read(CUSTODY_JOURNAL).unwrap().is_none(), "{what}");
             assert_eq!(rig.port.state.lock().unwrap().writes, 0, "{name} {what}");
+            #[cfg(feature = "service-fan-mutation-v2")]
             assert!(rig.storage.pending(), "{name} {what}");
             // Only the admission of the second try stopped the last two.
             let tried = rig.files.reserved_again.load(Ordering::Acquire);

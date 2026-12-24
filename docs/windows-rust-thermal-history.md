@@ -215,11 +215,10 @@ A request makes the room for all its rows before its first one. When that fails,
 it reads the journal once more, for a preset, fan or battery change alike
 (`Storage::reserve_rows`): that read finishes the roll, and the request goes on.
 So a file that is held for a moment, or one failed write, costs the user
-nothing. If another program holds
-the journal, the request first waits 25 ms. The second try needs a new
-authorization, so none follows a suspend or a Stop. It finishes only a roll that
-this process began, of exactly the rows that the request saw. A lack of room
-that is known, or lost custody, is not tried again.
+nothing. If another program holds the journal, the request first waits 25 ms.
+The second try needs a new authorization, so none follows a suspend or a Stop.
+It finishes only a roll that this process began, of exactly the rows that the
+request saw. A lack of room that is known, or lost custody, is not tried again.
 
 The rename of the new journal waits for whoever holds one of its files, half a
 second for a request and one second at most at a Stop
