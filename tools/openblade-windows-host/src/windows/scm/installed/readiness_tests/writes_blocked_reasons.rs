@@ -205,10 +205,7 @@ async fn settings_unread_after_a_recorded_change_are_named_as_settings() {
     let refused = rig.request(request(91)).await;
     assert_eq!(refused["result"]["status"], 2);
     let message = refused["result"]["message"].as_str().unwrap();
-    assert!(
-        message.starts_with("The change is confirmed and recorded"),
-        "{message}"
-    );
+    assert!(message.starts_with("A change was made"), "{message}");
     for _ in 0..2 {
         let held = answered(&rig).await;
         assert_eq!(reason(&held), ControlsOff::SavedSettingsUnreadable as i32);

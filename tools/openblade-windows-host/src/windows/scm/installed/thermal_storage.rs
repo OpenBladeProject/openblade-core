@@ -849,7 +849,7 @@ fn pending_reason_locked(s: &State) -> &'static str {
     } else if s.configuration_failed {
         "Saved configuration replacement failed; storage reconciliation is required. No thermal submission is established."
     } else if s.configuration_unread {
-        "The change is confirmed and recorded, but the saved configuration could not be read afterwards; storage reconciliation is required."
+        "A change was made, but OpenBlade couldn’t read your saved settings afterwards. Laptop controls are off. Restart the laptop."
     } else {
         "An earlier thermal submission requires read-only reconciliation."
     }
