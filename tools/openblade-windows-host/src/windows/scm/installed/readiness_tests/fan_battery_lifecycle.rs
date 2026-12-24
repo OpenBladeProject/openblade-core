@@ -389,7 +389,10 @@ async fn the_settings_an_unplug_left_follow_the_classified_adapter() {
         rig.stop().await;
     }
 }
-#[cfg(feature = "service-thermal-convergence-v1")]
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    feature = "service-power-observation-v1"
+))]
 async fn changed(rig: &Rig, n: u8) -> Value {
     observe(rig, n).await["status"]["externalChanges"].clone()
 }
