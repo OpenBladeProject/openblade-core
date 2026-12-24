@@ -1086,6 +1086,14 @@ impl Runtime {
             None => None,
         };
         #[cfg(feature = "service-profile-triggers-v1")]
+        if stepped.outcome.status == 2 && restored.is_some() && self.exit_confirmed(&settle.2) {
+            // The exit's rows confirmed, and its reply then lost its admission.
+            let status = published
+                .without_thermal_observation()
+                .end_earlier_readings();
+            return Ok((stepped.outcome, Some(status)));
+        }
+        #[cfg(feature = "service-profile-triggers-v1")]
         if stepped.outcome.status == 1
             && let Some(restored) = restored
             && restored.manual_fans
@@ -1144,9 +1152,9 @@ impl Runtime {
     ///
     /// Whatever stops the fan step, the exit stays confirmed: the reply is
     /// managed's not-fully-restored one with the fan step's own reason, a row
-    /// it left unsettled fences the store as any does, and nothing is
-    /// retried. A saved mode without a reviewed recipe, such as manual fans
-    /// under Custom, is one such reason.
+    /// it left unsettled fences the store as any does, no reading from before
+    /// the exit stays published, and nothing is retried. A saved mode without a
+    /// reviewed recipe, such as manual fans under Custom, is one such reason.
     async fn return_saved_fans(
         &self,
         mailbox: MailboxSource,
@@ -1217,12 +1225,13 @@ impl Runtime {
             }
         };
         // The exit's reading stands while the fan step submitted nothing. Once
-        // it may have, only the fan step's own status tells anything.
+        // it may have, only a reading of the fan step's own tells the fans.
         let snapshot = if reason.is_none() || triggers::submission_possible(&storage, &id) {
-            applied
+            applied.or_else(|| exit.snapshot.map(Snapshot::without_thermal_observation))
         } else {
             exit.snapshot
-        };
+        }
+        .map(Snapshot::end_earlier_readings);
         let outcome = match reason {
             None => Outcome {
                 status: 1,
@@ -1231,6 +1240,15 @@ impl Runtime {
             Some(reason) => not_restored(&reason),
         };
         Ok((outcome, snapshot))
+    }
+
+    /// Whether the exit `request` reached its Confirmed row, whatever became
+    /// of its reply.
+    fn exit_confirmed(&self, request: &str) -> bool {
+        self.captured.borrow().as_ref().is_some_and(|storage| {
+            storage.last_request().as_deref() == Some(request)
+                && storage.progress() == Some(Progress::Confirmed as u8)
+        })
     }
 
     /// The reply of an explicit exit dropped at its bound.

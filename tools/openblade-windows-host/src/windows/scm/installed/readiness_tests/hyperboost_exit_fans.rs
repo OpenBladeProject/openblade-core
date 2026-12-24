@@ -19,6 +19,7 @@ const CURVE: u8 = 2;
 const MAXIMUM: u8 = 3;
 const HYPERBOOST_ROW: i64 = 100;
 const CLASS_CHANGED: &str = "The power source changed before the saved fan setting could be applied; no fan setter was submitted.";
+const UNREADABLE: &str = "Saved configuration could not be read after the hardware result, so no applied state is claimed.";
 const STILL_OWNED: &str = "OpenBlade still owns a fan change that has not been handed back to firmware Automatic; no thermal setter was submitted.";
 
 /// Managed's not-fully-restored reply with `reason`.
@@ -104,6 +105,26 @@ fn split(rig: &Rig) -> (Vec<u64>, Vec<u64>) {
     assert!(ids.iter().all(|ids| ids.len() <= 1), "{ids:?}");
     assert!(ids[0] != ids[1]);
     (exit, fans)
+}
+/// Whether an exit's six rows have joined the journal since this call.
+fn exited_since(rig: &Rig) -> impl Fn() -> bool + Send + Sync + 'static {
+    let files = rig.files.clone();
+    let rows = move || {
+        let journal = files.read("thermal-mutation.journal").unwrap();
+        let journal = journal.unwrap_or_default();
+        journal.iter().filter(|byte| **byte == b'\n').count()
+    };
+    let exited = rows() + EXIT.len();
+    move || rows() == exited
+}
+/// A status read that finds HyperBoost on, which an exit must not leave
+/// published.
+async fn read_in_hyperboost(rig: &Rig) {
+    let status = observe(rig, 9).await;
+    assert_eq!(
+        status["status"]["confirmedState"]["hyperBoostActive"], true,
+        "{status}"
+    );
 }
 const EXIT: [u64; 6] = [0, 1, 2, 3, 4, 5];
 const BATTERY_EXIT: [u64; 10] = [0, 80, 81, 82, 83, 1, 2, 3, 4, 5];
@@ -299,12 +320,52 @@ fn once_exited(
     }));
 }
 
+/// Fans confirmed by a step whose saved configuration then cannot be read claim
+/// nothing: the step has no status of its own, and the one published drops the
+/// reading from before the exit.
+#[tokio::test]
+async fn a_fan_step_without_a_status_leaves_no_earlier_reading() {
+    let mut unreadable = 0;
+    // The reads that pass between the fan job and the one that fails.
+    for passing in 0..6 {
+        let rig = in_hyperboost(files_with(1, FIXED), FULL);
+        read_in_hyperboost(&rig).await;
+        let (jobs, failure) = (AtomicUsize::new(0), rig.files.fail_preferences_read.clone());
+        // The second job to retire is the fan step's.
+        rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+            if jobs.fetch_add(1, Ordering::AcqRel) == 1 {
+                failure.store(
+                    if passing == 0 { 1 } else { passing + 2 },
+                    Ordering::Release,
+                );
+            }
+        }));
+        let reply = hyperboost(&rig, 1, false).await;
+        rig.files.fail_preferences_read.store(0, Ordering::Release);
+        assert_eq!(setters(&rig).len(), 6, "{passing}");
+        assert_eq!(split(&rig).1.last(), Some(&30), "{passing}");
+        let status = rig.get().await;
+        assert_ne!(
+            status["status"]["confirmedState"]["hyperBoostActive"], true,
+            "{passing}: {status}"
+        );
+        if reply["result"] == not_restored(UNREADABLE) {
+            unreadable += 1;
+            assert!(status["status"]["confirmedState"].is_null(), "{status}");
+        }
+        rig.origin.stop();
+        let _ = rig.source.lock().await.drain().await;
+    }
+    assert!(unreadable > 0);
+}
+
 /// A fan setter that may have landed and was not confirmed: HyperBoost is
 /// off, the reply carries the store's reconciliation reason, the row fences
 /// every later write and nothing is replayed.
 #[tokio::test]
 async fn an_unconfirmed_fan_write_is_reported_and_fences_without_replay() {
     let rig = in_hyperboost(files_with(1, FIXED), FULL);
+    read_in_hyperboost(&rig).await;
     // The third setter is the fan entry's first.
     rig.port.state.lock().unwrap().fail_write = Some(3);
     let reply = hyperboost(&rig, 1, false).await;
@@ -321,7 +382,8 @@ async fn an_unconfirmed_fan_write_is_reported_and_fences_without_replay() {
     assert_eq!(exit, EXIT);
     assert_eq!(fans, [0, 10]);
     assert!(pending(&rig));
-    // The exit's reading is stale once a fan setter may have landed.
+    // The reading before the exit shows HyperBoost on, and the exit's own is
+    // stale once a fan setter may have landed.
     let status = rig.get().await;
     assert!(status["status"]["confirmedState"].is_null(), "{status}");
     assert_eq!(status["status"]["writesBlocked"], true, "{status}");
@@ -339,19 +401,14 @@ async fn an_unconfirmed_fan_write_is_reported_and_fences_without_replay() {
 
 /// The low-power gate sets after the exit confirmed: before the fan step, or
 /// inside it before its first setter. Nothing of the fans is submitted, and
-/// the reply gives managed's per-write low-power reason.
+/// the reply gives managed's per-write low-power reason, and no reading from before the exit stays published.
 #[tokio::test]
 async fn low_power_after_the_exit_stops_the_fan_step() {
     for inside in [false, true] {
         let rig = ungated(files_with(1, FIXED), FULL);
+        read_in_hyperboost(&rig).await;
         let custody = rig.custody.clone();
-        let files = rig.files.clone();
-        let exited = move || {
-            let rows = files.read("thermal-mutation.journal").unwrap();
-            let rows = rows.unwrap_or_default();
-            let last = rows.split(|b| *b == b'\n').rfind(|row| !row.is_empty());
-            last.is_some_and(|row| serde_json::from_slice::<Value>(row).unwrap()["progress"] == 5)
-        };
+        let exited = exited_since(&rig);
         if inside {
             gated(&rig);
             rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |_| {
@@ -376,6 +433,11 @@ async fn low_power_after_the_exit_stops_the_fan_step() {
         // A gate already set lets the fan step read nothing at all.
         let last = reads.lock().unwrap().sent.last().unwrap().clone();
         assert_eq!((last.0, last.1) == (13, 0x82), !inside, "{last:?}");
+        let status = rig.get().await;
+        assert_ne!(
+            status["status"]["confirmedState"]["hyperBoostActive"], true,
+            "{inside}: {status}"
+        );
         rig.origin.stop();
         let _ = rig.source.lock().await.drain().await;
     }
@@ -402,6 +464,7 @@ async fn a_slow_device_still_returns_the_fans_and_answers() {
 async fn a_fan_step_dropped_at_its_bound_keeps_the_exit_reply() {
     keep_real_clock();
     let rig = in_hyperboost(files_with(1, FIXED), FULL);
+    read_in_hyperboost(&rig).await;
     let bound = crate::service_frame::RECONCILE_BUDGET + crate::service_frame::RECONCILE_MARGIN;
     rig.port.state.lock().unwrap().before_write = Some(Arc::new(move |number| {
         if number == 3 {
@@ -419,6 +482,8 @@ async fn a_fan_step_dropped_at_its_bound_keeps_the_exit_reply() {
     rig.port.state.lock().unwrap().before_write = None;
     assert!(pending(&rig));
     assert_eq!(setters(&rig).len(), 3);
+    let status = rig.get().await;
+    assert!(status["status"]["confirmedState"].is_null(), "{status}");
     rig.origin.stop();
     let _ = rig.source.lock().await.drain().await;
 }

@@ -614,6 +614,10 @@ fans at maximum, and its loop takes over.
   classified after the exit, a laptop entering low power, a refused admission or
   the store's reconciliation reason. A fan setter that may have been sent leaves
   its row unsettled, which fences every later thermal write. Nothing is retried.
+- After a confirmed exit no status shows a reading from before it, which has
+  HyperBoost on. When the fan step may have been submitted without a confirmed
+  readback, `confirmedState` is null until the next thermal read
+  (`Snapshot::end_earlier_readings`).
 - A failed GPU half, an exit that found HyperBoost already off and an exit that
   leaves the laptop in Balanced run no fan step, as managed's do not.
 

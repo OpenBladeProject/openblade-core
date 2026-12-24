@@ -147,7 +147,8 @@ struct MemoryFiles {
     roll_settled: Arc<AtomicBool>,
     fail_quota_read: Arc<AtomicBool>,
     // Fails the next read of the saved preferences once: 1 with an
-    // ordinary I/O error, 2 with fatal admission evidence.
+    // ordinary I/O error, 2 with fatal admission evidence. From 3 up it lets
+    // that many reads less 2 pass first and then fails one as 1 does.
     #[cfg(feature = "service-profile-triggers-v1")]
     fail_preferences_read: Arc<AtomicU8>,
     // Counts the reads of the saved preferences.
@@ -323,6 +324,10 @@ impl Files for MemoryFiles {
             match self.fail_preferences_read.swap(0, Ordering::AcqRel) {
                 0 => {}
                 1 => return Err(io::Error::other("injected preferences read failure")),
+                passes @ 3.. => {
+                    let next = if passes == 3 { 1 } else { passes - 1 };
+                    self.fail_preferences_read.store(next, Ordering::Release);
+                }
                 _ => {
                     return Err(
                         crate::installed::readiness::thermal_mutation::fatal_admission(
