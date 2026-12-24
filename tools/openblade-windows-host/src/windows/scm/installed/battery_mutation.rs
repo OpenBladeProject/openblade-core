@@ -642,13 +642,18 @@ impl Runtime {
         reader.retain_battery_readings(BatterySink {
             observe: Box::new(move |policy, temporary| {
                 // Managed `RetireCompletedTemporaryFullCharge`: a charge read
-                // off ends the intent for it. An unsettled row keeps its
-                // intent until its own reconciliation reads it.
+                // off ends the intent for it and is no change outside
+                // OpenBlade. An unsettled row, of any family, keeps the intent
+                // until its own reconciliation; the end of the charge is
+                // OpenBlade's all the same.
                 let retired = temporary == Some(Some(false))
-                    && captured
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|store| !store.pending() && store.clear_battery_temporary());
+                    && captured.borrow().as_ref().is_some_and(|store| {
+                        let wanted = store.temporary_desired();
+                        if wanted && !store.pending() {
+                            store.clear_battery_temporary();
+                        }
+                        wanted
+                    });
                 #[cfg(feature = "service-profile-triggers-v1")]
                 if let Ok(mut drift) = drift.lock() {
                     if retired {

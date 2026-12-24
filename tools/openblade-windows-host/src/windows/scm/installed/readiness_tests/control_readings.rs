@@ -316,6 +316,42 @@ async fn a_finished_full_charge_ends_its_intent_and_is_not_external() {
     rig.stop().await;
 }
 
+/// The charge OpenBlade wanted ends while a write of another family is in
+/// doubt: that row keeps the stored intent, but the end is still no change
+/// outside OpenBlade, at this reading and every later one.
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    feature = "service-temporary-charge-v1"
+))]
+#[tokio::test]
+async fn a_full_charge_that_ends_under_a_doubtful_write_is_not_external() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.port.state.lock().unwrap().control_readings = true;
+    started(&rig).await;
+    let on = battery_request(631, "setFullChargeOverride", json!(true));
+    assert_eq!(rig.request(on).await["result"]["status"], 1);
+    let status = observed(&rig, INTERVAL).await;
+    assert_eq!(battery(&status)["temporaryFullCharge"], true, "{status}");
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.mismatch_after = Some(s.writes + 2);
+    }
+    assert_eq!(rig.set(7, value(1, 1)).await["result"]["status"], 2);
+    assert!(rig.storage.pending());
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.mismatch_after = None;
+        s.temporary_raw = 0;
+    }
+    for _ in 0..2 {
+        let status = observed(&rig, INTERVAL).await;
+        assert_eq!(battery(&status)["temporaryFullCharge"], false, "{status}");
+        assert_eq!(status["externalChanges"], json!([]), "{status}");
+        assert!(rig.storage.pending() && rig.storage.temporary_desired());
+    }
+    rig.stop().await;
+}
+
 /// Reapply names the battery, sends nothing and keeps it reported.
 #[cfg(feature = "service-thermal-convergence-v1")]
 async fn reapply_names_the_battery(rig: &Rig) {

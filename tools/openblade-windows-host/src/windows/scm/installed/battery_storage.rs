@@ -123,7 +123,8 @@ impl Storage {
         s.temporary_retry_capacity = 0;
         Ok(TemporaryRelease::Released)
     }
-    #[cfg(all(test, feature = "service-temporary-charge-v1"))]
+    /// Whether OpenBlade wants a temporary full charge.
+    #[cfg(feature = "service-battery-policy-v1")]
     pub(in super::super) fn temporary_desired(&self) -> bool {
         self.state
             .lock()
