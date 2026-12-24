@@ -10,19 +10,26 @@ namespace OpenBlade.Tray;
 /// tray start or sign-in.
 /// </summary>
 /// <remarks>
-/// The token ends it before the tray exits or stops OpenBlade. Setup, the
-/// deployment broker and the uninstaller end the tray before they stop the
-/// agent, so an agent stopped on purpose is never started again. An agent that
-/// still runs, or is still ending, keeps its shutdown event, and two agents that
-/// start at once are settled by the agent's own sign-in lease.
+/// The token ends it before the tray exits. A shutdown of OpenBlade holds the
+/// looks while it is open: one that is canceled or cannot be confirmed lets them
+/// go on, and one that happened exits the tray first. Setup, the deployment
+/// broker and the uninstaller end the tray before they stop the agent, so an
+/// agent stopped on purpose is never started again. An agent that still runs, or
+/// is still ending, keeps its shutdown event, and two agents that start at once
+/// are settled by the agent's own sign-in lease.
 /// </remarks>
 internal static class SessionAgentRestart
 {
     internal static readonly TimeSpan[] Waits =
         [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
 
-    internal static Task RunAsync(CancellationToken cancellationToken) => RunAsync(
+    /// <param name="looks">
+    /// Held during each look, and by a shutdown for as long as it is open.
+    /// </param>
+    /// <param name="cancellationToken">Ends the looks for good.</param>
+    internal static Task RunAsync(SemaphoreSlim looks, CancellationToken cancellationToken) => RunAsync(
         Environment.IsPrivilegedProcess,
+        looks,
         Task.Delay,
         ActiveSessionAgent.Resolve,
         IsRunning,
@@ -31,6 +38,7 @@ internal static class SessionAgentRestart
 
     internal static async Task RunAsync(
         bool elevated,
+        SemaphoreSlim looks,
         Func<TimeSpan, CancellationToken, Task> delay,
         Func<ActiveSessionAgent> resolve,
         Func<string, bool> isRunning,
@@ -48,21 +56,29 @@ internal static class SessionAgentRestart
             try
             {
                 await delay(wait, cancellationToken).ConfigureAwait(false);
-                _ = SessionAgentLauncher.TryStart(
-                    resolve,
-                    info =>
-                    {
-                        // An agent that cannot be told apart from a running one
-                        // throws here and is not started.
-                        if (isRunning(info.FileName))
+                await looks.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    _ = SessionAgentLauncher.TryStart(
+                        resolve,
+                        info =>
                         {
-                            return null;
-                        }
+                            // An agent that cannot be told apart from a running one
+                            // throws here and is not started.
+                            if (isRunning(info.FileName))
+                            {
+                                return null;
+                            }
 
-                        cancellationToken.ThrowIfCancellationRequested();
-                        Trace.TraceWarning("OpenBlade is starting its Session Agent again because it is not running.");
-                        return start(info);
-                    });
+                            cancellationToken.ThrowIfCancellationRequested();
+                            Trace.TraceWarning("OpenBlade is starting its Session Agent again because it is not running.");
+                            return start(info);
+                        });
+                }
+                finally
+                {
+                    _ = looks.Release();
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

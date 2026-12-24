@@ -28,7 +28,7 @@ roles in its build. A build without a pipe role could run beside a managed
 Agent.
 
 The Tray takes none of these names. It opens the stop event to signal it, as
-Setup does, and to see whether an Agent is running before it starts one again.
+Setup does, and to see whether an Agent is running when it looks again.
 Then it closes the event at once. Both read the same names as before.
 
 `SessionAgentLeaseNativeVectorTests` records the pipe and event names from the
@@ -100,17 +100,21 @@ A start that meets an Agent which is still ending is refused. Setup is not
 affected, because it waits for the old process to end.
 
 The Tray looks again 1 minute, then 5 and then 15 minutes after its own start of
-the Agent (`SessionAgentRestart`), for either backend. If the Agent's stop event
-is gone, no Agent runs, and the Tray verifies the installation afresh and starts
-it once. So an Agent that ended with a refusal, for example because the Service
-was still changing, comes back without a new sign-in. Everything the Agent
-refuses, it refuses again at each start.
+the Agent (`SessionAgentRestart`), for either backend. Each look verifies the
+installation afresh, which also tells it which Agent is the installed one. If
+that Agent's stop event is gone, it does not run, and the Tray starts it once. So
+an Agent that ended with a refusal, for example because the Service was still
+changing, comes back without a new sign-in. Everything the Agent refuses, it
+refuses again at each start.
 
 - An Agent that runs, or is still ending, has its stop event, so the Tray leaves
   it alone. Two starts at the same moment are settled by the lease.
-- The Tray stops looking when it exits or shuts OpenBlade down. Setup, the
-  deployment broker and the uninstaller end the Tray before they stop the
-  Agent. An Agent stopped on purpose is therefore not started again.
+- The Tray stops looking when it exits. While **Shut down OpenBlade** waits for
+  Windows' permission or for the Service to stop, a look that comes due waits
+  too. If the shutdown is canceled or cannot be confirmed, the Tray keeps running
+  and goes on looking; if it succeeds, the Tray exits. Setup, the deployment
+  broker and the uninstaller end the Tray before they stop the Agent. An Agent
+  stopped on purpose is therefore not started again.
 - An elevated Tray does not look, because the Agent would inherit its elevation.
 - After the third look, the next start is the next Tray start or sign-in. An
   Agent ended from Task Manager within those 21 minutes comes back.

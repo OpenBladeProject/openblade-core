@@ -10,6 +10,7 @@ public sealed class SessionAgentRestartTests : IDisposable
     private readonly string trayDirectory = Directory.CreateTempSubdirectory("OpenBlade.TrayAgentRestart-").FullName + Path.DirectorySeparatorChar;
     private readonly string agent;
     private readonly CancellationTokenSource stop = new();
+    private readonly SemaphoreSlim looks = new(1, 1);
     private readonly List<string> steps = [];
     private Func<string, bool> isRunning = _ => false;
     private Func<ActiveSessionAgent>? resolve;
@@ -79,6 +80,44 @@ public sealed class SessionAgentRestartTests : IDisposable
     }
 
     [Fact]
+    public async Task ALookWaitsWhileAShutdownIsOpenAndGoesOnWhenItDidNotHappen()
+    {
+        await looks.WaitAsync();
+        Task run = RunAsync();
+        Assert.False(run.IsCompleted);
+        Assert.Equal(["wait 1"], steps);
+        looks.Release();
+        await run;
+        Assert.Equal(["wait 1", "start", "wait 5", "start", "wait 15", "start"], steps);
+    }
+
+    [Fact]
+    public async Task AShutdownThatHappenedEndsTheLookItHeld()
+    {
+        await looks.WaitAsync();
+        Task run = RunAsync();
+        stop.Cancel();
+        looks.Release();
+        await run;
+        Assert.Equal(["wait 1"], steps);
+    }
+
+    // So a shutdown never overlaps a start that is already on its way.
+    [Fact]
+    public async Task ALookIsHeldUntilItsStartIsDone()
+    {
+        isRunning = _ =>
+        {
+            Assert.Equal(0, looks.CurrentCount);
+            steps.Add("held");
+            return true;
+        };
+        await RunAsync();
+        Assert.Equal(["wait 1", "held", "wait 5", "held", "wait 15", "held"], steps);
+        Assert.Equal(1, looks.CurrentCount);
+    }
+
+    [Fact]
     public async Task ARefusedInstallationStartsNothingAndIsLookedAtAgain()
     {
         int resolved = 0;
@@ -113,32 +152,40 @@ public sealed class SessionAgentRestartTests : IDisposable
     }
 
     [Fact]
-    public void TheAppRunsItUntilItExitsOrShutsDown()
+    public void TheAppRunsItUntilItExitsAndHoldsItWhileAShutdownIsOpen()
     {
         string app = File.ReadAllText(Path.Combine(
             CanonicalLocalizedXaml.RepositoryRoot(), "src", "OpenBlade.Tray", "App.xaml.cs"));
         int start = app.IndexOf("        StartSessionAgent();", StringComparison.Ordinal);
-        int restart = app.IndexOf("Task.Run(() => SessionAgentRestart.RunAsync(exiting), exiting)", StringComparison.Ordinal);
-        Assert.Contains("CancellationToken exiting = serviceStartupCancellation.Token;", app, StringComparison.Ordinal);
+        int restart = app.IndexOf("Task.Run(() => SessionAgentRestart.RunAsync(sessionAgentLooks, exiting), exiting)", StringComparison.Ordinal);
+        Assert.Contains("CancellationToken exiting = sessionAgentRestartCancellation.Token;", app, StringComparison.Ordinal);
         Assert.InRange(start, 0, restart);
-        foreach (string stopping in new[] { "public Task ExitTrayAsync()", "public async Task ShutdownOpenBladeAsync()" })
-        {
-            string body = app[app.IndexOf(stopping, StringComparison.Ordinal)..];
-            Assert.StartsWith(
-                "serviceStartupCancellation.Cancel();",
-                body[(body.IndexOf('{') + 1)..].TrimStart(),
-                StringComparison.Ordinal);
-        }
+        const string Cancel = "sessionAgentRestartCancellation.Cancel();";
+        string exit = app[app.IndexOf("public Task ExitTrayAsync()", StringComparison.Ordinal)..];
+        Assert.StartsWith(Cancel, exit[(exit.IndexOf('{') + 1)..].TrimStart(), StringComparison.Ordinal);
+
+        // Only the exit ends it: a canceled or unconfirmed shutdown does not.
+        Assert.Equal(2, app.Split(Cancel).Length);
+        string shutdown = app[app.IndexOf("public async Task ShutdownOpenBladeAsync()", StringComparison.Ordinal)..];
+        shutdown = shutdown[..shutdown.IndexOf("StopRazerServicesAsync", StringComparison.Ordinal)];
+        int hold = shutdown.IndexOf("await sessionAgentLooks.WaitAsync();", StringComparison.Ordinal);
+        int request = shutdown.IndexOf("ElevatedServiceControlAction.Shutdown", StringComparison.Ordinal);
+        int finish = shutdown.LastIndexOf("finally", StringComparison.Ordinal);
+        int release = shutdown.IndexOf("sessionAgentLooks.Release();", StringComparison.Ordinal);
+        Assert.InRange(hold, 0, request);
+        Assert.InRange(finish, request, release);
     }
 
     public void Dispose()
     {
         stop.Dispose();
+        looks.Dispose();
         Directory.Delete(trayDirectory, recursive: true);
     }
 
     private Task RunAsync(bool elevated = false) => SessionAgentRestart.RunAsync(
         elevated,
+        looks,
         (wait, token) =>
         {
             Assert.Equal(stop.Token, token);
@@ -156,5 +203,5 @@ public sealed class SessionAgentRestartTests : IDisposable
             steps.Add("start");
             return new Process();
         },
-        stop.Token);
+        stop.Token).WaitAsync(TimeSpan.FromSeconds(30));
 }
