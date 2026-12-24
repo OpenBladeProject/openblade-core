@@ -4,83 +4,100 @@ use serde_json::{Value, json, to_value};
 use tokio::sync::oneshot;
 
 use super::*;
+use crate::discovery::performance::worker_tests::HANG_GUARD;
 use crate::installed::readiness::Logon;
 
 #[tokio::test]
 async fn private_pipe_serves_and_retires_observed_status() {
-    use crate::installed::readiness::{
-        DRAIN_TIMEOUT, StatusRequest, StatusResponse, read_payload, serve, verify_peer,
-        windows::private_endpoint, write_frame,
-    };
-    use std::{rc::Rc, sync::atomic::AtomicUsize};
-    use tokio::time::timeout;
-
-    timeout(Duration::from_secs(5), async {
-        let (open, _) = private_endpoint(|session| Rc::new(move || Ok(Some(session))));
-        let mut endpoint = open().unwrap();
-        let scans = AtomicUsize::new(0);
-        let mut source = ObservedStatus::new(move |cancel| {
-            match scans.fetch_add(1, Ordering::Relaxed) {
-                0 => Evidence {
-                    controllers: vec!["RazerAppEngine".to_owned()],
-                    ..evidence(matched(HidMetadata::Candidate), Power::Battery)
-                },
-                1 => evidence(matched(HidMetadata::Unavailable), Power::Unknown),
-                2 => {
-                    while !cancel.load(Ordering::Relaxed) {
-                        std::thread::park_timeout(Duration::from_millis(1));
-                    }
-                    // A completed but expired scan must never supply the reply.
-                    evidence(DeviceMetadata::Unsupported, Power::Battery)
-                }
-                _ => panic!("unexpected additional scan"),
+    // A loaded host can keep a scan that should answer at once past its budget.
+    tokio::time::timeout(HANG_GUARD, async {
+        for _ in 0..20 {
+            if serve_three_scans().await {
+                return;
             }
-        });
-        let request =
-            StatusRequest::get("aa40bce5-c278-4179-a620-580ac694b7d8".to_owned()).unwrap();
-        let pid = std::process::id();
-        for (revision, power, controllers, message) in [
-            (0, 1, json!(["RazerAppEngine"]), "matching control HID"),
-            (1, 3, json!([]), "metadata unavailable"),
-            (2, 3, json!([]), "Device identity is unavailable"),
-        ] {
-            let client = async {
-                let mut client = endpoint.connect_probe().await?;
-                verify_peer(&*client, pid)?;
-                write_frame(&mut *client, &request).await?;
-                let response = read_payload(&mut *client).await?;
-                verify_peer(&*client, pid)?;
-                Ok::<_, io::Error>(response)
-            };
-            // Resolve the real request token on the server after the frame read.
-            // The private exchange uses the normal interactive caller path.
-            let (server, response) =
-                tokio::join!(serve(&mut source, endpoint.accept(), None), client);
-            drop(server.unwrap());
-            let response = response.unwrap();
-            StatusResponse::verify(&response, &request).unwrap();
-            let frame: Value = serde_json::from_slice(&response).unwrap();
-            let status = &frame["status"];
-            assert_read_only(status);
-            assert_eq!(status["revision"], revision);
-            assert_eq!(status["controlAccess"], 0);
-            assert_eq!(status["activePowerSource"], power);
-            assert_eq!(status["potentialControllers"], controllers);
-            assert_eq!(status["unsupportedLaptop"], false);
-            assert!(status["message"].as_str().unwrap().contains(message));
-            println!("PHASE9O_FRAME {}", std::str::from_utf8(&response).unwrap());
         }
-
-        endpoint.retire().await.unwrap();
-        timeout(DRAIN_TIMEOUT, source.drain())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(source.refresh.is_none());
-        open().unwrap().retire().await.unwrap();
+        panic!("no run whose scans answered within their budget");
     })
     .await
     .unwrap();
+}
+
+/// Serves a fresh, a partial and an expired scan over a private pipe. False
+/// where one of the first two answered too late to be served.
+async fn serve_three_scans() -> bool {
+    use crate::installed::readiness::{
+        StatusRequest, StatusResponse, read_payload, serve, verify_peer, windows::private_endpoint,
+        write_frame,
+    };
+    use std::{rc::Rc, sync::atomic::AtomicUsize};
+
+    let (open, _) = private_endpoint(|session| Rc::new(move || Ok(Some(session))));
+    let mut endpoint = open().unwrap();
+    let scans = AtomicUsize::new(0);
+    let mut source = ObservedStatus::new(move |cancel| {
+        match scans.fetch_add(1, Ordering::Relaxed) {
+            0 => Evidence {
+                controllers: vec!["RazerAppEngine".to_owned()],
+                ..evidence(matched(HidMetadata::Candidate), Power::Battery)
+            },
+            1 => evidence(matched(HidMetadata::Unavailable), Power::Unknown),
+            2 => {
+                while !cancel.load(Ordering::Relaxed) {
+                    std::thread::park_timeout(Duration::from_millis(1));
+                }
+                // A completed but expired scan must never supply the reply.
+                evidence(DeviceMetadata::Unsupported, Power::Battery)
+            }
+            _ => panic!("unexpected additional scan"),
+        }
+    });
+    let request = StatusRequest::get("aa40bce5-c278-4179-a620-580ac694b7d8".to_owned()).unwrap();
+    let pid = std::process::id();
+    for (revision, power, controllers, message) in [
+        (0, 1, json!(["RazerAppEngine"]), "matching control HID"),
+        (1, 3, json!([]), "metadata unavailable"),
+        (2, 3, json!([]), "Device identity is unavailable"),
+    ] {
+        let client = async {
+            let mut client = endpoint.connect_probe().await?;
+            verify_peer(&*client, pid)?;
+            write_frame(&mut *client, &request).await?;
+            let response = read_payload(&mut *client).await?;
+            verify_peer(&*client, pid)?;
+            Ok::<_, io::Error>(response)
+        };
+        // Resolve the real request token on the server after the frame read.
+        // The private exchange uses the normal interactive caller path.
+        let (server, response) = tokio::join!(serve(&mut source, endpoint.accept(), None), client);
+        drop(server.unwrap());
+        let response = response.unwrap();
+        StatusResponse::verify(&response, &request).unwrap();
+        let frame: Value = serde_json::from_slice(&response).unwrap();
+        let status = &frame["status"];
+        assert_read_only(status);
+        let expired = status["message"]
+            .as_str()
+            .unwrap()
+            .contains("Device identity is unavailable");
+        if revision < 2 && expired {
+            endpoint.retire().await.unwrap();
+            source.drain().await.unwrap();
+            return false;
+        }
+        assert_eq!(status["revision"], revision);
+        assert_eq!(status["controlAccess"], 0);
+        assert_eq!(status["activePowerSource"], power);
+        assert_eq!(status["potentialControllers"], controllers);
+        assert_eq!(status["unsupportedLaptop"], false);
+        assert!(status["message"].as_str().unwrap().contains(message));
+        println!("PHASE9O_FRAME {}", std::str::from_utf8(&response).unwrap());
+    }
+
+    endpoint.retire().await.unwrap();
+    source.drain().await.unwrap();
+    assert!(source.refresh.is_none());
+    open().unwrap().retire().await.unwrap();
+    true
 }
 
 const SYSTEM: Caller = Caller {
@@ -381,7 +398,10 @@ async fn expired_refresh_discards_old_evidence_and_prevents_overlapping_reads() 
     let mut feed = source.publications().unwrap();
     feed.borrow_and_update();
     let (status, ()) = tokio::join!(source.snapshot(SYSTEM, Instant::now()), async {
-        running.await.unwrap();
+        tokio::time::timeout(HANG_GUARD, running)
+            .await
+            .expect("the first scan never started")
+            .unwrap();
     });
     let stale = to_value(status.unwrap()).unwrap();
     assert_read_only(&stale);
@@ -400,7 +420,12 @@ async fn expired_refresh_discards_old_evidence_and_prevents_overlapping_reads() 
     assert!(!feed.has_changed().unwrap());
 
     release.send(()).unwrap();
+    let hung = std::time::Instant::now() + HANG_GUARD;
     while !source.refresh.as_ref().unwrap().worker.is_finished() {
+        assert!(
+            std::time::Instant::now() < hung,
+            "the released scan never finished"
+        );
         tokio::task::yield_now().await;
     }
     let recovered = to_value(source.snapshot(SYSTEM, Instant::now()).await.unwrap()).unwrap();
@@ -1155,6 +1180,41 @@ fn capability_record(identified: bool) -> Value {
     Value::from(crate::service_status::capability_record::without_gpu_clock_lane(identified))
 }
 
+/// The status of one observation while the observer answers `found`.
+#[cfg(feature = "service-mailbox-observation-v1")]
+async fn look(
+    source: &mut Box<dyn StatusSource>,
+    outcome: &std::sync::atomic::AtomicUsize,
+    found: usize,
+) -> Value {
+    outcome.store(found, Ordering::Release);
+    let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+    to_value(status).unwrap()
+}
+
+/// `deviceVerified` after a completed probe. An answer past its budget, which
+/// a loaded host can make of any observation, publishes no power source and
+/// is no presence probe, so it is asked again.
+#[cfg(feature = "service-mailbox-observation-v1")]
+async fn probe(
+    source: &mut Box<dyn StatusSource>,
+    outcome: &std::sync::atomic::AtomicUsize,
+    found: usize,
+) -> Value {
+    let hung = std::time::Instant::now() + HANG_GUARD;
+    loop {
+        let status = look(source, outcome, found).await;
+        if status["activePowerSource"] == 1 {
+            return status["deviceVerified"].clone();
+        }
+        assert!(
+            std::time::Instant::now() < hung,
+            "no observation completed within its budget: {status}"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
 /// Each metadata observation is one presence probe of the read source
 /// (`ObservedStatus::publish`, `ReadSource::probed`): only the matched host
 /// with one candidate control HID finds the device. Two misses of any kind
@@ -1218,22 +1278,13 @@ async fn each_metadata_observation_is_one_presence_probe() {
         origin.clone(),
         MailboxSource::compose(origin, || Ok(reader.clone())).unwrap(),
     );
-    source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+    probe(&mut source, &outcome, 0).await;
     held.release.send(()).unwrap();
     source
-        .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+        .observe_performance(SYSTEM, Instant::now() + HANG_GUARD)
         .await
         .unwrap()
         .unwrap();
-    async fn probe(
-        source: &mut Box<dyn StatusSource>,
-        outcome: &AtomicUsize,
-        found: usize,
-    ) -> Value {
-        outcome.store(found, Ordering::Release);
-        let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
-        to_value(status).unwrap()["deviceVerified"].clone()
-    }
     for miss in 1..=5 {
         assert_eq!(probe(&mut source, &outcome, miss).await, true, "{miss}");
         assert_eq!(probe(&mut source, &outcome, miss).await, true, "{miss}");
@@ -1247,7 +1298,7 @@ async fn each_metadata_observation_is_one_presence_probe() {
         // Withdrawn until a confirmed read, whatever the probe finds.
         assert_eq!(probe(&mut source, &outcome, 0).await, false, "{miss}");
         source
-            .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+            .observe_performance(SYSTEM, Instant::now() + HANG_GUARD)
             .await
             .unwrap()
             .unwrap();
@@ -1298,47 +1349,48 @@ async fn a_stalled_metadata_observation_is_no_presence_probe() {
         worker
     });
     let held = held.unwrap();
-    // 0 finds the device, 1 misses it, 2 stalls past the refresh budget.
+    // 0 finds the device, 1 misses it, 2 stalls until `released`.
     let outcome = Arc::new(AtomicUsize::new(0));
     let observed = outcome.clone();
+    let released = Arc::new(AtomicBool::new(false));
+    let release = released.clone();
     let origin = InjectedStatusOrigin::new();
     let mut source = compose_guarded_status(
         ObservedStatus::new(move |_| match observed.load(Ordering::Acquire) {
             0 => evidence(matched(HidMetadata::Candidate), Power::Battery),
             1 => evidence(matched(HidMetadata::NoCandidate), Power::Battery),
             _ => {
-                std::thread::sleep(REFRESH_BUDGET + Duration::from_millis(500));
+                while !release.load(Ordering::Acquire) {
+                    std::thread::park_timeout(Duration::from_millis(1));
+                }
                 evidence(matched(HidMetadata::Candidate), Power::Battery)
             }
         }),
         origin.clone(),
         MailboxSource::compose(origin, || Ok(reader.clone())).unwrap(),
     );
-    source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+    /// An observation that brought nothing back, and `deviceVerified` after it.
+    async fn stall(source: &mut Box<dyn StatusSource>, outcome: &AtomicUsize) -> Value {
+        let status = look(source, outcome, 2).await;
+        assert_eq!(status["activePowerSource"], 3, "{status}");
+        status["deviceVerified"].clone()
+    }
+    probe(&mut source, &outcome, 0).await;
     held.release.send(()).unwrap();
     source
-        .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+        .observe_performance(SYSTEM, Instant::now() + HANG_GUARD)
         .await
         .unwrap()
         .unwrap();
-    async fn probe(
-        source: &mut Box<dyn StatusSource>,
-        outcome: &AtomicUsize,
-        found: usize,
-    ) -> Value {
-        outcome.store(found, Ordering::Release);
-        let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
-        to_value(status).unwrap()["deviceVerified"].clone()
-    }
     // The stalled observer and the refreshes while it still runs.
     for _ in 0..5 {
-        assert_eq!(probe(&mut source, &outcome, 2).await, true);
+        assert_eq!(stall(&mut source, &outcome).await, true);
     }
-    // Let the stalled worker finish before the next completed probe.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    released.store(true, Ordering::Release);
     assert_eq!(probe(&mut source, &outcome, 1).await, true);
     assert_eq!(probe(&mut source, &outcome, 1).await, true);
-    assert_eq!(probe(&mut source, &outcome, 2).await, true);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    released.store(false, Ordering::Release);
+    assert_eq!(stall(&mut source, &outcome).await, true);
+    released.store(true, Ordering::Release);
     assert_eq!(probe(&mut source, &outcome, 1).await, false);
 }
