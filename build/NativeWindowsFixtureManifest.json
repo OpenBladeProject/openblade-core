@@ -47,7 +47,7 @@
         }
       ],
       "wrapper": false,
-      "fact": "OpenBlade.Contracts.Tests.NativeThermalMutationResponseTests.ActualNativeMutationResponsesUseManagedV94CodecAndOutcomes"
+      "fact": "OpenBlade.Contracts.Tests.NativeThermalMutationResponseTests.ActualNativeMutationResponsesUseManagedV95CodecAndOutcomes"
     },
     {
       "emitters": [

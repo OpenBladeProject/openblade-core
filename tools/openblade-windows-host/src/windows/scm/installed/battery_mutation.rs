@@ -20,7 +20,7 @@ impl BatteryObservation {
             .map(|(v, _)| v)
     }
     fn projection(&self, now: Instant) -> Option<(u8, Option<bool>)> {
-        // v94 requires policy/protection when a battery group is present.
+        // v95 requires policy/protection when a battery group is present.
         // A still-young TFC observation remains internally retained at its own age.
         let raw = Self::current(self.policy, now)?;
         let temporary = Self::current(self.temporary, now);
@@ -505,6 +505,10 @@ impl Permit for BatteryPermit {
     fn record_battery(&self, progress: u8) -> io::Result<()> {
         self.authorize().ok_or(io::ErrorKind::PermissionDenied)?;
         self.write(progress)?;
+        // The setter intent of a policy or temporary-charge write.
+        if matches!(progress, 60 | 70) {
+            self.fresh.enter_flight();
+        }
         if progress == 0 {
             self.prepared.store(true, Ordering::Release);
         }
@@ -520,8 +524,9 @@ impl Permit for BatteryPermit {
                 (None, Some(r)) => (r.source, r.desired),
                 _ => return Err(io::ErrorKind::PermissionDenied.into()),
             };
+            // It only reads the saved settings: the row above is stored.
             if let Err(e) = self.storage.commit_battery(source, desired) {
-                self.storage.quarantine_settlement()?;
+                self.storage.hold_unread_settings()?;
                 return Err(e);
             }
             if matches!(progress, 72 | 73) && desired.temporary {

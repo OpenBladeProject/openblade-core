@@ -65,7 +65,7 @@ async fn owned_without_pad() -> (Rig, Handle) {
 /// The pad's own backend finds it in `connection`.
 async fn report_pad(rig: &Rig, pad: &Handle, connection: Connection) {
     pad.pad().connection = connection;
-    rig.request(json!({"operation":"readCoolingPadStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-0000000000aa"}))
+    rig.request(json!({"operation":"readCoolingPadStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-0000000000aa"}))
         .await;
     let shared = rig.runtime.cooling_pad().unwrap().shared().status();
     assert_eq!(shared.connection, connection);

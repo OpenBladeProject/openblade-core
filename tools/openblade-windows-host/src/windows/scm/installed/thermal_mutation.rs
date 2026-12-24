@@ -53,15 +53,28 @@ use std::{
 use tokio::time::Instant;
 
 #[derive(Debug)]
-struct FatalAdmission(&'static str);
+struct FatalAdmission(&'static str, Option<io::Error>);
 impl std::fmt::Display for FatalAdmission {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
     }
 }
-impl std::error::Error for FatalAdmission {}
+impl std::error::Error for FatalAdmission {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.1.as_ref().map(|cause| cause as _)
+    }
+}
 pub(super) fn fatal_admission(message: &'static str) -> io::Error {
-    io::Error::other(FatalAdmission(message))
+    io::Error::other(FatalAdmission(message, None))
+}
+/// `fatal_admission` over the error it replaces (`fatal_cause`).
+pub(super) fn fatal_admission_over(message: &'static str, cause: io::Error) -> io::Error {
+    io::Error::other(FatalAdmission(message, Some(cause)))
+}
+/// The error that a fatal admission replaced.
+pub(super) fn fatal_cause(error: &io::Error) -> Option<&io::Error> {
+    let fatal = error.get_ref()?.downcast_ref::<FatalAdmission>()?;
+    fatal.1.as_ref()
 }
 
 pub(super) fn is_fatal_admission(error: &io::Error) -> bool {
@@ -378,6 +391,10 @@ pub(super) trait Fresh: Send + Sync {
         Ok(())
     }
     fn authorize(&self) -> Option<ReadAdmission>;
+    /// A thermal recipe or battery write has journaled a setter's intent under
+    /// this admission, so a notice that changes nothing no longer refuses it
+    /// (`InFlight`). No other write calls it.
+    fn enter_flight(&self) {}
     /// One animated stream frame's admission (`Runtime::stream_frame`):
     /// the checks a frame repeats between two origin ticks
     /// (`WindowsGuard::authorize_frame`). The rest of `authorize` comes from
@@ -467,6 +484,8 @@ impl Settle for SettleGuard {
 pub(super) trait Cleanup: Send + Sync {
     fn scope(&self) -> CleanupScope;
     fn authorize(&self) -> Option<ReadAdmission>;
+    /// `Fresh::enter_flight`, for an owned thermal cleanup's recipe.
+    fn enter_flight(&self);
     /// `authorize` for the rest of a HyperBoost exit in flight
     /// (`CleanupScope::in_flight`), which only the exit's permit asks.
     #[cfg(all(
@@ -482,6 +501,9 @@ pub(super) trait Cleanup: Send + Sync {
 impl Cleanup for CleanupGuard {
     fn scope(&self) -> CleanupScope {
         self.scope()
+    }
+    fn enter_flight(&self) {
+        self.enter_flight();
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.authorize()
@@ -509,6 +531,9 @@ type NoticeAge = Box<dyn Fn(i64) -> Option<std::time::Duration>>;
 type CleanupFactory =
     Box<dyn Fn(Arc<dyn ReadCustody>, CleanupScope) -> io::Result<Arc<dyn Cleanup>>>;
 impl Fresh for WindowsGuard {
+    fn enter_flight(&self) {
+        self.enter_flight();
+    }
     #[cfg(feature = "service-lighting-v1")]
     fn authorize_frame(&self) -> Option<ReadAdmission> {
         self.authorize_frame()
@@ -1343,6 +1368,9 @@ impl Runtime {
                 owns_hyperboost,
                 unconfirmed: store.unconfirmed(),
                 in_doubt,
+                row_open: store.row_left_open(),
+                settings_held: store.configuration_held(),
+                journal_held: store.journal_held(),
             })
         }));
     }
@@ -4025,6 +4053,9 @@ impl Permit for RequestPermit {
         }
         self.record_progress(progress)
             .inspect_err(|e| self.set_cause(Cause::Storage(e.to_string())))?;
+        if progress.is_intent() {
+            self.fresh.enter_flight();
+        }
         // A journaled intent precedes its setter. A step dropped at its bound
         // or deadline, or failed after it, has no readback of its own, so the
         // next reading decides whether the write landed (`submitted`); the

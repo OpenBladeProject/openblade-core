@@ -54,7 +54,7 @@ fn glitching(rig: &Rig) -> (Journal, Arc<AtomicBool>) {
 /// Selects thermal policy `policy`; the fixture saves Maintain.
 async fn select(rig: &Rig, policy: u8) {
     let reply = rig
-        .request(json!({"operation":"setThermalControlPolicy","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-0000000000c{policy}"),"policy":policy}))
+        .request(json!({"operation":"setThermalControlPolicy","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-0000000000c{policy}"),"policy":policy}))
         .await;
     assert_eq!(reply["success"], true, "{reply}");
 }

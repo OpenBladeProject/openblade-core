@@ -350,6 +350,7 @@
     "observationReason": 0,
     "externalPowerPresent": false,
     "unconfirmedWrites": [],
+    "controlsOffReason": 0,
     "fanControlOverride": null,
     "batterySaverFanStopStatus": null,
     "fanStopStatus": {
@@ -397,5 +398,5 @@
     "unsupportedLaptop": false,
     "windowsDynamicLightingAdvisory": 0
   },
-  "version": 94
+  "version": 95
 }
