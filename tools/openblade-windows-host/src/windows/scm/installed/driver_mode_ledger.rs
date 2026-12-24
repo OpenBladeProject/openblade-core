@@ -27,7 +27,7 @@ use std::time::Duration;
 /// (create, write, flush, readback, rename, verify), pending an attended
 /// timing on RZ09-0581: what a claim charges for each of its writes before
 /// it is made, and the least a settle after it is charged.
-pub(super) const REPLACE_FLOOR: Duration = Duration::from_millis(25);
+pub(in super::super) const REPLACE_FLOOR: Duration = Duration::from_millis(25);
 
 /// The custody admission a record write holds: the custody's ordinary read
 /// admission for an acquire and the read-only resolutions, or the owned

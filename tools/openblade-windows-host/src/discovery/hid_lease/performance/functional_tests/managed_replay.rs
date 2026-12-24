@@ -5,7 +5,7 @@
 //! Compared are the outcome and the open, `0D/82` and close lines up to a
 //! second open. Native sends none of the metadata getters and opens no second
 //! session, and transaction IDs differ by design.
-use super::*;
+use super::{kept::Kept, *};
 use std::collections::{BTreeMap, BTreeSet};
 
 const TRACES: &str = include_str!(concat!(
@@ -224,6 +224,7 @@ fn managed_outcome(result: Result<(), Refusal>) -> &'static str {
         ) => "failed IdentityBlocked",
         Err(Refusal::Exhausted) => "exhausted",
         Err(Refusal::TimedOut) => "timed out",
+        Err(Refusal::Replaced | Refusal::Paused) => "kept",
     }
 }
 
@@ -260,7 +261,8 @@ async fn native_discovery_replays_the_managed_traces_of_every_probed_model() {
                 assert!(replayed.insert(*product), "{name} {product:04X} twice");
                 let contract = probed().find(|row| row.product_id == *product).unwrap();
                 let laptop = Rc::new(laptop(contract));
-                let outcome = managed_outcome(laptop.outcome().await);
+                // The installed job, with nothing kept yet.
+                let outcome = managed_outcome(laptop.found(&Kept::new()).await);
                 let native = laptop.log();
                 if (outcome, &native) != (entry.outcome, &managed) {
                     disagreements.push(format!(

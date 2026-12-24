@@ -177,9 +177,10 @@ public sealed class BrokerStartupReconciler(
                 if (preparedRollback)
                 {
                     cpuLease = cpuVoltage.AcquirePreparedRollbackReconciliation(state, release.Manifest);
-                    // ReadBeforeInstall reads only protected installed payload bytes.
+                    // ReadBeforeInstall reads the protected installed payload bytes. When a
+                    // native store exists it also reads which backend the service names.
                     // Exact original identity/hash equality proves restoration here;
-                    // it neither queries Service nor claims current Service health.
+                    // it does not claim current Service health.
                     BrokerInstalledState current = await installedStateVerifier.ReadBeforeInstallAsync(cancellationToken).ConfigureAwait(false);
                     verification = new(false, false, current == before);
                 }
@@ -266,7 +267,18 @@ public sealed class BrokerStartupReconciler(
                 // archive failed. Preserve that immutable historical observation;
                 // it grants no current health or cleanup authority.
                 && !(preparedRollback && await durableRecords.MatchesExistingTerminalReportAsync(
-                    report with { ServiceHealthy = true }, cancellationToken).ConfigureAwait(false)))
+                    report with { ServiceHealthy = true }, cancellationToken).ConfigureAwait(false))
+                // The check after the install could not prove this native target yet
+                // and recorded it as indeterminate without a healthy service. That
+                // record is kept: the target and its Service were proven just now.
+                && !(verification.NativeSelected && disposition == BrokerDeploymentDisposition.Succeeded
+                    && await durableRecords.MatchesExistingTerminalReportAsync(
+                        report with
+                        {
+                            Disposition = BrokerDeploymentDisposition.Indeterminate,
+                            ServiceHealthy = false,
+                        },
+                        cancellationToken).ConfigureAwait(false)))
             {
                 return false;
             }

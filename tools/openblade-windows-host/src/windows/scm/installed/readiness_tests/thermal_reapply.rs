@@ -16,6 +16,18 @@ fn reapply_request(n: u8) -> Value {
 async fn reapply(rig: &Rig, n: u8) -> Value {
     let reply = rig.request(reapply_request(n)).await;
     assert_eq!(reply["success"], true, "{reply}");
+    // Managed records each reapply's result.
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    {
+        let results = rig.runtime.diagnostic_history().snapshot().unwrap().results;
+        let message = reply["result"]["message"].as_str();
+        assert!(
+            results
+                .iter()
+                .any(|result| result.subsystem == "Service" && result.detail.as_deref() == message),
+            "{reply}"
+        );
+    }
     reply["result"].clone()
 }
 /// The ledger as the managed rows record it; no file is the empty ledger.
@@ -392,7 +404,7 @@ async fn a_performance_reapply_runs_no_fan_step() {
 /// back and saved manual fans leave a performance reapply unconfirmable, so
 /// neither subsystem runs, each with managed's reason, and nothing is
 /// written. Fans OpenBlade set manual on battery are its own, so only the
-/// preset reads as changed there; a Fixed intent under Silent, which no
+/// preset reads as changed there; a Fixed intent under Custom, which no
 /// recipe applied, leaves both.
 #[tokio::test]
 async fn manual_fans_on_both_sides_block_a_reapply() {
@@ -400,11 +412,14 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
         let (side, preset) = if battery {
             ("battery", 4)
         } else {
-            ("pluggedIn", 0)
+            ("pluggedIn", 5)
         };
         let files = files_with_game(json!({side:{"performance":preset}}));
         let mut document = files.document("profiles.json");
         document["profiles"][side]["fans"] = json!(1);
+        if !battery {
+            document["profiles"][side]["customPerformance"] = json!({"cpu":2,"gpu":0});
+        }
         files.put("profiles.json", document);
         files.commit_configuration();
         let rig = rig_at(files, 0);
@@ -442,6 +457,49 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
         } else {
             rig.stop().await;
         }
+    }
+}
+
+/// Fixed fans a rule saves under Silent converge from Automatic fans with
+/// Silent's own entry, and a reapply writes the same one.
+#[tokio::test]
+async fn owned_fixed_fans_under_silent_converge_and_reapply() {
+    for reapplied in [false, true] {
+        let (rig, _journal) =
+            fixed_fans_under(json!({"pluggedIn":{"performance":0,"fans":1}})).await;
+        tick(&rig).await;
+        assert_eq!(device_state(&rig), ([5; 2], [1; 2]));
+        moved(&rig, 5, 0);
+        let status = observe(&rig, 1).await;
+        assert_eq!(
+            convergence(&status)["affectedComponents"],
+            json!([1]),
+            "{status}"
+        );
+        let from = sent(&rig);
+        if reapplied {
+            let result = reapply(&rig, 1).await;
+            assert_eq!(result["status"], 1, "{result}");
+        } else {
+            tick(&rig).await;
+            assert_eq!(ledger(&rig)["tombstones"][0]["terminalDisposition"], 0);
+        }
+        let setters: Vec<_> = rig.port.state.lock().unwrap().sent[from..]
+            .iter()
+            .filter(|sent| sent.0 == 13 && matches!(sent.1, 1 | 2))
+            .map(|sent| (sent.1, sent.2.clone()))
+            .collect();
+        assert_eq!(
+            setters,
+            [
+                (2, vec![1, 1, 5, 1]),
+                (2, vec![1, 2, 5, 1]),
+                (1, vec![1, 1, 37]),
+                (1, vec![1, 2, 37]),
+            ]
+        );
+        assert_eq!(device_state(&rig), ([5; 2], [1; 2]));
+        rig.stop().await;
     }
 }
 

@@ -3,6 +3,7 @@ using System.Security.Principal;
 using System.Text;
 using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Tray.Tests;
 
@@ -11,6 +12,8 @@ namespace OpenBlade.Tray.Tests;
 // the store verification against the real publisher.
 public sealed class SessionAgentLauncherTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+
     private const string ManagedService = "\"C:\\Program Files\\OpenBlade\\OpenBlade.Service.exe\"";
     private readonly string trayDirectory = Directory.CreateTempSubdirectory("OpenBlade.TrayAgent-").FullName + Path.DirectorySeparatorChar;
     private readonly List<ProcessStartInfo> starts = [];
@@ -218,7 +221,11 @@ public sealed class SessionAgentLauncherTests : IDisposable
         Assert.Equal(1, runs);
     }
 
-    public void Dispose() => Directory.Delete(trayDirectory, recursive: true);
+    public void Dispose()
+    {
+        fixtures.Dispose();
+        Directory.Delete(trayDirectory, recursive: true);
+    }
 
     private bool Start(Func<WindowsNativeSelectedAgent?> openNative) =>
         SessionAgentLauncher.TryStart(() => Resolve(openNative), Record);

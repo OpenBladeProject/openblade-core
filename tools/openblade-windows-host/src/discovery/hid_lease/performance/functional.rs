@@ -29,17 +29,40 @@
 //!   (`Transactions::reserve_probe_pair`). After that discovery refuses with
 //!   `Exhausted` until the process restarts, and a session keeps the rest.
 //!
-//! **What it grants.** A `Found` collection is evidence and an open handle. No
-//! worker, Service status, capability or writer reads it, and
-//! `model::served::NATIVE_SERVED` does not change with it.
+//! **What it grants.** A `Found` collection is evidence and an open handle. The
+//! installed read source keeps which collection it was (`kept`). No Service
+//! status, capability or writer reads it, and `model::served::NATIVE_SERVED`
+//! does not change with it.
 use super::*;
 use crate::discovery::{CandidateHint, DiscoverySource, Inventory, Model, ScanState, scan};
 use openblade_domain::model::{self, ControlCollection, ModelContract};
 use openblade_protocol::thermal_selector::{ThermalChannel, ThermalSelectorQuery};
-use std::{collections::VecDeque, rc::Rc};
+use std::{collections::VecDeque, sync::Arc};
+
+mod kept;
+#[cfg(test)]
+pub(super) use kept::find;
+pub(super) use kept::{Kept, locate};
 
 /// Managed `ExchangeTimeout`: from one getter's submission to its reply.
 pub(super) const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// What one host and HID scan may take of a discovery's limit. The ordinary
+/// 3 s read of a reviewed collection makes eight of them, so a laptop whose
+/// scans take longer completes no read either.
+const SCAN: Duration = Duration::from_millis(375);
+
+/// The limit a discovery of `candidates` needs: a whole exchange for each one
+/// that may stay silent, one settle, what is required before the last getter is
+/// sent, and this host's `2n + 7` scans.
+pub(super) fn needed(candidates: usize) -> Duration {
+    let scans = u32::try_from(2 * candidates + 7).unwrap_or(u32::MAX);
+    let candidates = u32::try_from(candidates).unwrap_or(u32::MAX);
+    EXCHANGE_TIMEOUT
+        .saturating_mul(candidates)
+        .saturating_add(SETTLE + EXCHANGE)
+        .saturating_add(SCAN.saturating_mul(scans))
+}
 
 /// Opens and describes candidate collections. A port opened here is retired
 /// through `Port::poll_retirement` like every other.
@@ -71,10 +94,12 @@ pub(super) enum Refusal {
     /// Half of the model's IDs are quarantined, or no pair of them is free.
     Exhausted,
     Canceled,
-    /// The caller's time ended, or this host's own checks used up an exchange
-    /// before its reply was requested. A candidate's own timeout is only
-    /// `NoAnswer`.
+    /// The limit ended first. A candidate's own timeout is only `NoAnswer`.
     TimedOut,
+    /// The kept collection's path now opens another collection (`kept`).
+    Replaced,
+    /// The pause after an earlier attempt still runs (`kept`).
+    Paused,
 }
 
 impl From<io::Error> for Refusal {
@@ -89,16 +114,28 @@ impl From<io::Error> for Refusal {
 
 /// The exact model and every interface of its device, from one complete scan,
 /// in the order Windows lists them.
-struct Candidates {
+pub(super) struct Candidates {
     contract: &'static ModelContract,
     device: (u16, u16),
     hints: Vec<CandidateHint>,
 }
 
 impl Candidates {
+    /// The candidates an admitted caller may ask, from one fresh scan.
+    pub(super) fn admitted<A: ObservationProof>(
+        source: &impl DiscoverySource,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> Result<Arc<Self>, Refusal> {
+        limit.check()?;
+        verify_admission(authorize, admission)?;
+        Self::fresh(source, limit.cancelled).map(Arc::new)
+    }
+
     fn fresh(source: &impl DiscoverySource, cancelled: &AtomicBool) -> Result<Self, Refusal> {
         // The host first: nothing is scanned for another product.
-        let inventory: Inventory<'static> = Inventory::load().map_err(|_| Refusal::Host)?;
+        let inventory = Inventory::load().map_err(|_| Refusal::Host)?;
         let host = source.read_host(cancelled).map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 Refusal::Canceled
@@ -106,7 +143,7 @@ impl Candidates {
                 Refusal::Host
             }
         })?;
-        let (_, models) = host.resolve(&inventory);
+        let (_, models) = host.resolve(inventory);
         let functional = |row: &Model<'_>| {
             let device = row.device_id()?;
             let contract = model::find(row.model_number, device.1)?;
@@ -115,7 +152,7 @@ impl Candidates {
         if !models.rows.iter().any(|row| functional(row).is_some()) {
             return Err(Refusal::Host);
         }
-        let scan = scan(source, &inventory, cancelled).map_err(|error| {
+        let scan = scan(source, inventory, cancelled).map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 Refusal::Canceled
             } else {
@@ -176,7 +213,9 @@ impl Candidates {
 /// One opened candidate. It carries the 0D/82 getter and no other report.
 struct Probe<'s, S: ProbeSource> {
     source: &'s S,
-    candidates: Rc<Candidates>,
+    candidates: Arc<Candidates>,
+    /// Which of the candidates this is.
+    index: usize,
     /// Pinned from the opened handle. `None` leaves nothing to verify, so
     /// nothing is sent.
     descriptor: Option<Descriptor>,
@@ -246,15 +285,33 @@ impl<S: ProbeSource, A: ObservationProof> Found<'_, S, A> {
             .expect("an answering candidate was described")
     }
 
+    /// What identifies this collection when it is opened again.
+    fn choice(&self) -> Choice {
+        let probe = &self.reader.port;
+        Choice {
+            path: probe.candidates.hints[probe.index].path.clone(),
+            descriptor: self.descriptor(),
+        }
+    }
+
     /// Closes the collection. An error leaves its retirement unconfirmed.
     pub(super) async fn retire(mut self) -> io::Result<()> {
         self.reader.retire(None).await
     }
 }
 
-/// Finds the control collection of the exact host. Call it on the owned
-/// firmware thread under the process-wide `OCCUPIED` guard, and run it to
-/// completion: a dropped discovery leaves its handles open, as a dropped
+/// The collection an earlier discovery chose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Choice {
+    path: String,
+    descriptor: Descriptor,
+}
+
+/// Finds the control collection among `candidates`, or asks only `chosen`, the
+/// one an earlier discovery of the same candidates chose. That one's getters
+/// are a session's, so they draw from the model's whole range. Call it on the
+/// owned firmware thread under the process-wide `OCCUPIED` guard, and run it
+/// to completion: a dropped discovery leaves its handles open, as a dropped
 /// `Found` does.
 ///
 /// An error means that a candidate's retirement is unconfirmed, so the caller
@@ -262,28 +319,33 @@ impl<S: ProbeSource, A: ObservationProof> Found<'_, S, A> {
 /// is not chosen was retired in every other case.
 pub(super) async fn discover<'s, S: ProbeSource, A: ObservationProof>(
     source: &'s S,
+    candidates: Arc<Candidates>,
+    chosen: Option<&Choice>,
     authorize: Authorize<'_, A>,
     admission: A,
     limit: Limit<'_>,
 ) -> io::Result<Result<Found<'s, S, A>, Refusal>> {
+    let contract = candidates.contract;
     let mut opened = VecDeque::new();
-    let mut chosen = None;
+    let mut answered = None;
     let result = select(
         source,
+        &candidates,
+        chosen,
         authorize,
         admission,
         limit,
         &mut opened,
-        &mut chosen,
+        &mut answered,
     )
     .await;
-    let mut result = match (result, chosen.take()) {
-        (Ok(contract), Some(reader)) => return Ok(Ok(Found { contract, reader })),
+    let mut result = match (result, answered.take()) {
+        (Ok(()), Some(reader)) => return Ok(Ok(Found { contract, reader })),
         (Err(stop), reader) => {
             opened.extend(reader);
             stop
         }
-        (Ok(_), None) => Stop::Refused(Refusal::NoAnswer),
+        (Ok(()), None) => Stop::Refused(Refusal::NoAnswer),
     };
     // Each one is retired even after another's retirement failed.
     for mut reader in opened {
@@ -314,20 +376,24 @@ impl From<io::Error> for Stop {
     }
 }
 
-/// Opens every candidate, then asks each in turn. A candidate leaves `opened`
-/// when it answers first (`chosen`) or once it is retired.
+/// Opens every candidate, or only the one `chosen` before, then asks each in
+/// turn. A candidate leaves `opened` when it answers first (`answered`) or
+/// once it is retired.
+#[allow(clippy::too_many_arguments)] // The two out slots survive an early end.
 async fn select<'s, S: ProbeSource, A: ObservationProof>(
     source: &'s S,
+    candidates: &Arc<Candidates>,
+    chosen: Option<&Choice>,
     authorize: Authorize<'_, A>,
     admission: A,
     limit: Limit<'_>,
     opened: &mut VecDeque<Reader<Probe<'s, S>, A>>,
-    chosen: &mut Option<Reader<Probe<'s, S>, A>>,
-) -> Result<&'static ModelContract, Stop> {
-    limit.check()?;
-    verify_admission(&mut *authorize, admission)?;
-    let candidates = Rc::new(Candidates::fresh(source, limit.cancelled)?);
-    for hint in &candidates.hints {
+    answered: &mut Option<Reader<Probe<'s, S>, A>>,
+) -> Result<(), Stop> {
+    for (index, hint) in candidates.hints.iter().enumerate() {
+        if chosen.is_some_and(|chosen| !chosen.path.eq_ignore_ascii_case(&hint.path)) {
+            continue;
+        }
         limit.check()?;
         verify_admission(&mut *authorize, admission)?;
         // Managed skips a collection it cannot open.
@@ -337,7 +403,8 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
         let mut reader = Reader::new(
             Probe {
                 source,
-                candidates: Rc::clone(&candidates),
+                candidates: Arc::clone(candidates),
+                index,
                 descriptor: None,
                 port,
             },
@@ -345,6 +412,10 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
         );
         let described = source.describe(&reader.port.port);
         match described {
+            Ok(descriptor) if chosen.is_some_and(|chosen| chosen.descriptor != descriptor) => {
+                close(reader).await?;
+                return Err(Refusal::Replaced.into());
+            }
             Ok(descriptor) if candidates.admits(descriptor) => {
                 reader.port.descriptor = Some(descriptor);
                 opened.push_back(reader);
@@ -360,18 +431,18 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
 
     let mut several = false;
     while let Some(reader) = opened.front_mut() {
-        let answered = ask(reader, candidates.contract, &mut *authorize, limit).await?;
+        let coherent = ask(reader, chosen.is_some(), &mut *authorize, limit).await?;
         let reader = opened.pop_front().expect("the candidate just asked");
-        if answered && chosen.is_none() {
-            *chosen = Some(reader);
+        if coherent && answered.is_none() {
+            *answered = Some(reader);
         } else {
-            several |= answered;
+            several |= coherent;
             close(reader).await?;
         }
     }
     // The caller's own end is not a candidate's silence.
     limit.check()?;
-    let Some(reader) = chosen.as_mut().filter(|_| !several) else {
+    let Some(reader) = answered.as_mut().filter(|_| !several) else {
         // Nor is it one when a change ended the last candidate's exchange.
         verify_admission(authorize, admission)?;
         candidates.unchanged(source, limit.cancelled)?;
@@ -389,7 +460,7 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
     };
     attempt.checkpoint(authorize, admission, limit)?;
     attempt.completed = true;
-    Ok(candidates.contract)
+    Ok(())
 }
 
 async fn close<P: Port, A: ObservationProof>(mut reader: Reader<P, A>) -> Result<(), Stop> {
@@ -402,7 +473,7 @@ async fn close<P: Port, A: ObservationProof>(mut reader: Reader<P, A>) -> Result
 /// collection.
 async fn ask<S: ProbeSource, A: ObservationProof>(
     reader: &mut Reader<Probe<'_, S>, A>,
-    contract: &ModelContract,
+    session: bool,
     authorize: Authorize<'_, A>,
     limit: Limit<'_>,
 ) -> Result<bool, Refusal> {
@@ -412,7 +483,7 @@ async fn ask<S: ProbeSource, A: ObservationProof>(
         completed: false,
     };
     let answered = attempt
-        .ask_selectors(contract, authorize, admission, limit)
+        .ask_selectors(session, authorize, admission, limit)
         .await?;
     attempt.completed = answered;
     Ok(answered)
@@ -421,19 +492,20 @@ async fn ask<S: ProbeSource, A: ObservationProof>(
 impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
     async fn ask_selectors(
         &mut self,
-        contract: &ModelContract,
+        session: bool,
         authorize: Authorize<'_, A>,
         admission: A,
         limit: Limit<'_>,
     ) -> Result<bool, Refusal> {
         self.checkpoint(authorize, admission, limit)?;
-        let wire = &contract.wire;
-        let transactions = self
-            .reader
-            .port
-            .transactions()
-            .reserve_probe_pair(wire.last_transaction)
-            .ok_or(Refusal::Exhausted)?;
+        let wire = &self.reader.port.candidates.contract.wire;
+        let pool = self.reader.port.transactions();
+        let transactions = if session {
+            pool.reserve_session_pair(wire.last_transaction)
+        } else {
+            pool.reserve_probe_pair(wire.last_transaction)
+        }
+        .ok_or(Refusal::Exhausted)?;
         self.reader.held.extend(transactions);
         let mut coherent = true;
         for (transaction, channel) in transactions
@@ -445,7 +517,7 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
             if limit.deadline.saturating_duration_since(now) < EXCHANGE {
                 return Err(Refusal::TimedOut);
             }
-            let exchange = Limit {
+            let mut exchange = Limit {
                 deadline: limit.deadline.min(now + EXCHANGE_TIMEOUT),
                 ..limit
             };
@@ -461,14 +533,17 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
             if sent.is_err() {
                 return Ok(false);
             }
-            // The candidate accepted the getter, so an exchange that ends
-            // before its reply was requested is no silence of its own: the
-            // checkpoint's scan ran into it. That refuses the discovery. A
-            // late request would pass managed's limit, and a skipped one
-            // could hide a second answer.
-            exchange.wait(SETTLE).await?;
+            // Nothing of this host's has run in the exchange yet, so its end
+            // in the settle is the candidate's, as in managed.
+            if exchange.wait(SETTLE).await.is_err() {
+                return Ok(false);
+            }
+            // The checkpoint's scan is this host's time, not the candidate's:
+            // the reply keeps the whole of managed's limit, within the
+            // caller's.
+            let scan = Instant::now();
             self.checkpoint(authorize, admission, limit)?;
-            exchange.check()?;
+            exchange.deadline = limit.deadline.min(exchange.deadline + scan.elapsed());
             let Ok((length, frame)) = self.transfer(Transfer::ReceiveReply, exchange).await else {
                 return Ok(false);
             };

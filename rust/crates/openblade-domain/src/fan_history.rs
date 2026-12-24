@@ -1,7 +1,7 @@
 //! Versioned exact0581 fan evidence. Owned mode proof is deliberately unsettled
 //! until independent Automatic release; callback retirement alone cannot hand back.
 use crate::{
-    fan_recipe::FanIntent,
+    fan_recipe::{FanIntent, is_ac_preset},
     thermal_history::{deny, digest},
 };
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ impl FanRecord {
             || self.ids.len()
                 != self.setters()
                     + 1
-                    + usize::from(self.entry && self.selector == 2)
+                    + usize::from(self.entry && is_ac_preset(self.selector))
                     + usize::from(self.custom.is_some())
             || self.cleanup.len() != if self.intent.manual() { 5 } else { 0 }
         {
@@ -114,14 +114,15 @@ impl FanRecord {
     }
     /// The selector a record's recipe may write or keep on its power source
     /// (`fan_recipe::Plan`). Readers before one of these rows refuse it.
-    /// - External power, unclassified (3) included: manual fans keep Balanced
-    ///   (0) or Performance (2), and a return to Automatic may also write
-    ///   Silent (5) or Custom (4) with admitted levels
+    /// - External power, unclassified (3) included: Balanced (0), Performance
+    ///   (2) and Silent (5) in either direction, and a return to Automatic may
+    ///   also write Custom (4) with admitted levels
     ///   (`thermal_mutation::Destination`). The battery selectors (3 and 6)
-    ///   are admitted in either direction, never on unclassified power.
+    ///   are admitted in either direction on classified power, and on
+    ///   unclassified power only for a return to Automatic.
     /// - Battery (1): Balanced and the battery selectors in either direction,
-    ///   and new targets over fans already manual under Performance. No curve
-    ///   record exists there.
+    ///   and new targets over fans already manual under Performance or Silent.
+    ///   No curve record exists there.
     fn admitted_selector(&self) -> bool {
         use crate::automation::{BATTERY, UNCLASSIFIED_EXTERNAL};
         let automatic = !self.intent.manual();
@@ -130,17 +131,15 @@ impl FanRecord {
                 && self.contract != CURVE_CONTRACT
                 && match self.selector {
                     0 | 3 | 6 => true,
-                    2 => !automatic && !self.entry,
-                    _ => false,
+                    selector => is_ac_preset(selector) && !automatic && !self.entry,
                 };
         }
         if !matches!(self.source, 0 | 2 | UNCLASSIFIED_EXTERNAL) {
             return false;
         }
         match (self.selector, self.custom) {
-            (0 | 2, None) => true,
-            (5, None) => automatic,
-            (3 | 6, None) => self.source != UNCLASSIFIED_EXTERNAL,
+            (0 | 2 | 5, None) => true,
+            (3 | 6, None) => automatic || self.source != UNCLASSIFIED_EXTERNAL,
             (crate::thermal_mutation::CUSTOM_SELECTOR, Some([cpu, gpu])) => {
                 automatic
                     && crate::thermal_mutation::Destination::custom(cpu.into(), gpu.into(), false)
@@ -203,7 +202,15 @@ pub fn validate_numbers(v: &Value) -> io::Result<()> {
     }
     Ok(())
 }
+/// The largest target a model takes, which the write path keeps.
+const WRITE_MAXIMUM_RPM: u64 = 5400;
+/// Managed `FanControlSettings.MaximumSupportedSpeedRpm`, the largest target
+/// managed's decoder admits.
+const REPRESENTABLE_MAXIMUM_RPM: u64 = 5500;
 pub fn validate_settings(v: &Value) -> io::Result<()> {
+    settings_within(v, WRITE_MAXIMUM_RPM)
+}
+fn settings_within(v: &Value, maximum: u64) -> io::Result<()> {
     fn members(v: &Value, keys: &[&str]) -> io::Result<()> {
         if v.as_object()
             .is_none_or(|o| o.len() != keys.len() || o.keys().any(|k| !keys.contains(&k.as_str())))
@@ -213,9 +220,7 @@ pub fn validate_settings(v: &Value) -> io::Result<()> {
             Ok(())
         }
     }
-    fn speed(v: &Value) -> bool {
-        matches!(v.as_u64(),Some(n)if(2000..=5400).contains(&n)&&n%100==0)
-    }
+    let speed = |v: &Value| matches!(v.as_u64(),Some(n)if(2000..=maximum).contains(&n)&&n%100==0);
     members(v, &["mode", "fixedSpeedRpm", "manualCurve"])?;
     if !matches!(v["mode"].as_u64(), Some(0..=3)) || !speed(&v["fixedSpeedRpm"]) {
         return Err(deny());
@@ -247,6 +252,15 @@ pub fn validate_settings(v: &Value) -> io::Result<()> {
     Ok(())
 }
 pub fn validate_requested(v: &Value) -> io::Result<()> {
+    requested_within(v, WRITE_MAXIMUM_RPM)
+}
+/// A request as managed decodes it: a target above the model's maximum is
+/// read, so it can be refused with a reply. `validate_requested` still admits
+/// every write.
+pub fn validate_wire_requested(v: &Value) -> io::Result<()> {
+    requested_within(v, REPRESENTABLE_MAXIMUM_RPM)
+}
+fn requested_within(v: &Value, maximum: u64) -> io::Result<()> {
     let o = v.as_object().ok_or_else(deny)?;
     if o.len() != 2 || !o.contains_key("value") || !o.contains_key("settings") {
         return Err(deny());
@@ -265,7 +279,7 @@ pub fn validate_requested(v: &Value) -> io::Result<()> {
         return Err(deny());
     }
     if !v["settings"].is_null() {
-        validate_settings(&v["settings"])?;
+        settings_within(&v["settings"], maximum)?;
         if v["value"]["value"] != v["settings"]["mode"] {
             return Err(deny());
         }

@@ -3,12 +3,16 @@ using System.Security.Principal;
 using System.Text.Json;
 using OpenBlade.Deployment;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class NativeCustodyPolicyTests
+public sealed class NativeCustodyPolicyTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     // Custody admits retained role images under its own bound because it does
     // not carry the LocalDev role inventory. Both must state the same limit.
     [Fact]
