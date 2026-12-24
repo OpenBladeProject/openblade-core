@@ -222,29 +222,28 @@ public sealed class UserConfigurationRepository : IUserConfigurationRepository
     {
         string migrationMarker = Path.Combine(
             machineDataDirectory,
-            "users",
+            SingleUserSettings.UsersFolder,
             userSid.Value,
-            ".legacy-migration-complete");
+            SingleUserSettings.MovedMarker);
         if (File.Exists(migrationMarker))
         {
             return;
         }
 
-        string ownerPath = Path.Combine(machineDataDirectory, "authorized-user.sid");
+        string ownerPath = Path.Combine(machineDataDirectory, SingleUserSettings.OwnerFile);
         if (!File.Exists(ownerPath)
-            || !string.Equals(
-                (await File.ReadAllTextAsync(ownerPath, cancellationToken)
-                    .ConfigureAwait(false)).Trim(),
-                userSid.Value,
-                StringComparison.OrdinalIgnoreCase))
+            || !SingleUserSettings.BelongTo(
+                await File.ReadAllTextAsync(ownerPath, cancellationToken)
+                    .ConfigureAwait(false),
+                userSid.Value))
         {
             return;
         }
 
         var source = new BatteryConfigurationStore(
-            Path.Combine(machineDataDirectory, "profiles.json"),
-            Path.Combine(machineDataDirectory, "battery-preferences.json"),
-            Path.Combine(machineDataDirectory, "battery-configuration.commit.json"),
+            Path.Combine(machineDataDirectory, SingleUserSettings.Profiles),
+            Path.Combine(machineDataDirectory, SingleUserSettings.Preferences),
+            Path.Combine(machineDataDirectory, SingleUserSettings.Commit),
             validator);
         BatteryConfigurationInspection destinationConfiguration = await destination
             .InspectAsync(cancellationToken)
@@ -266,7 +265,7 @@ public sealed class UserConfigurationRepository : IUserConfigurationRepository
         }
 
         var sourceOverrides = new PersistentOverrideStore(
-            Path.Combine(machineDataDirectory, "manual-overrides.json"));
+            Path.Combine(machineDataDirectory, SingleUserSettings.Overrides));
         PersistentOverrideInspection legacyOverrides = await sourceOverrides
             .InspectAsync(cancellationToken)
             .ConfigureAwait(false);
