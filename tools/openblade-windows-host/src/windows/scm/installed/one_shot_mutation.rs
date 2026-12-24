@@ -1390,7 +1390,7 @@ mod tests {
                 entry(0, Some(false), None, true),
                 entry(1, None, Some(1), true),
                 entry(2, Some(true), None, false),
-                entry(3, Some(true), None, true),
+                entry(3, Some(true), None, false),
             ],
         };
         let bytes = written.bytes().unwrap();
