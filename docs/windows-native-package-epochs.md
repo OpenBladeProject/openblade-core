@@ -529,11 +529,15 @@ The stage that admits Fan Stop therefore has to:
 
 The C# Tray stays in %ProgramFiles%\OpenBlade and manages the Session Agent of
 the active backend. WindowsNativeSelectedAgent (OpenBlade.NativeCustody) answers
-which one that is, and ActiveSessionAgent (OpenBlade.Tray) is its only caller.
+which one that is, and ActiveSessionAgent (OpenBlade.Tray) asks it for the Tray.
 The local-development deployment client links that file, so it expects the Agent
 the Tray starts (see [the deployment broker](unattended-deployment-broker.md)).
-It runs with the signed-in user's token, reads only what the public root lets
-Users read, takes no writer or custody lock, and writes nothing.
+The local-development broker uses the same class for its health and payload
+checks, and FirmwareSmoke for the versions it reports. Both also call
+VerifyImages, which checks and holds every image of the package, because they
+answer for the Service too.
+In the Tray it runs with the signed-in user's token. It reads only what the
+public root lets Users read, takes no writer or custody lock, and writes nothing.
 
 | Store and service configuration | Session Agent |
 | --- | --- |
@@ -577,7 +581,8 @@ Decisions that differ from the managed Tray or need a reason:
   Tray traces the reason and still exits.
 - About shows the package version and source revision from roles.bin for both
   components, because the native images carry no version resource. It shows
-  Unavailable when the selection is refused.
+  Unavailable when the selection is refused. A local-development version keeps
+  its fourth number when that is zero, as its signed manifest does.
 - THX setup keeps its managed host in %ProgramFiles% for either backend (see
   [THX audio](windows-native-agent-thx-audio.md)), but does not start while the
   selection is refused.

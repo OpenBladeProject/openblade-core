@@ -336,6 +336,7 @@ impl Permit for ExitPermit {
         // it, the Balanced it may leave is OpenBlade's own write
         // (`RequestPermit::record`).
         if progress.is_intent() {
+            self.cleanup.enter_flight();
             self.drift
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?
