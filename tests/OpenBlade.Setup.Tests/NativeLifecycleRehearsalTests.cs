@@ -1,6 +1,7 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment.Tests;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Setup.Tests;
 
@@ -8,8 +9,11 @@ namespace OpenBlade.Setup.Tests;
 // After every step exactly one backend may take control, or none may and the
 // test names the recovery. RehearsedComputer explains what is real. Tests that
 // stop the native Service first cover a computer where it was not running.
-public sealed class NativeLifecycleRehearsalTests
+public sealed class NativeLifecycleRehearsalTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Fact]
     public async Task AFirstNativeInstallTakesOverFromTheManagedVersion()
     {
@@ -370,7 +374,7 @@ public sealed class NativeLifecycleRehearsalTests
         {
             computer.Windows.FailingStep = "service-description";
             computer.Windows.NextFailingStep = recordsOpen ? null : "service-configuration";
-            var failed = await Assert.ThrowsAsync<AggregateException>(() => computer.InstallNativeAfterHandoffAsync(packages, recordsOpen ? RefuseRetirement : null));
+            var failed = await Assert.ThrowsAnyAsync<AggregateException>(() => computer.InstallNativeAfterHandoffAsync(packages, recordsOpen ? RefuseRetirement : null));
             Assert.Equal(recordsOpen, failed.Message.Contains("Repair is needed.", StringComparison.Ordinal));
         }
         string native = Path.Combine(computer.Epochs.Root, computer.Selected!.Epoch, "app", "OpenBlade.Service.exe");
@@ -646,12 +650,14 @@ public sealed class NativeLifecycleRehearsalTests
         var (selected, files, service) = (computer.Selected, computer.InstalledFiles(), computer.Windows.ServicePath);
         computer.Windows.FailingStep = "service-exit";
 
-        if (command == "uninstall") { await Assert.ThrowsAsync<IOException>(() => ReplaceOrRemoveAsync(computer, command)); }
-        else { await RequireRecoveryAskedAsync(() => ReplaceOrRemoveAsync(computer, command)); }
+        var reported = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => ReplaceOrRemoveAsync(computer, command));
 
+        Assert.IsType(command == "uninstall" ? typeof(SetupUninstallRefusedException) : typeof(SetupPreviousVersionRestoredException), reported);
+        Assert.Equal("injected failure at service-exit", reported.InnerException!.Message);
         Assert.Equal(selected, computer.Selected);
         Assert.Equal(files, computer.InstalledFiles());
-        Assert.Equal((service, null), (computer.Windows.ServicePath, computer.Windows.RunningImage));
+        Assert.Equal(service, computer.Windows.ServicePath);
+        computer.RequireOwner(LaptopOwner.Native);
         Assert.Equal(0, await ReplaceOrRemoveAsync(computer, command));
         Assert.NotEqual(selected, computer.Selected);
     }

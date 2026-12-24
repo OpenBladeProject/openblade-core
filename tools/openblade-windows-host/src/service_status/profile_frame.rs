@@ -31,8 +31,9 @@ impl Snapshot {
 
     /// The bytes, length prefix included, of this status carrying `profiles`
     /// with what can take the most room later: the largest lighting and fan
-    /// control, saved or current, active and set by hand, and the capability
-    /// record of an identified laptop.
+    /// control, saved or current, active and set by hand, the capability
+    /// record of an identified laptop, and the largest cooling pad status
+    /// where one is published.
     pub(crate) fn largest_frame_bytes(&self, profiles: &ProfileSet) -> io::Result<usize> {
         let saved: Value =
             serde_json::from_slice(&json::write(&encode::profile_set(profiles), false))?;
@@ -83,6 +84,10 @@ impl Snapshot {
             status
                 .feature_fields
                 .insert("fanControlOverride".into(), fan_control);
+        }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        {
+            status = status.with_cooling_pad(crate::cooling_pad::documents::largest_status_value());
         }
         if !status.device_verified {
             status.capabilities = Some(capability_record::compiled(true));

@@ -200,6 +200,7 @@ async fn build(
             let hid_descriptors =
                 hid_descriptors::capture(sources.hid_descriptors.as_ref(), &status, &cancel)?;
             let firmware_queries = sources.firmware_queries.snapshot();
+            let hyperboost_ownership = sources.hyperboost_ownership.as_ref().map(|read| read());
             let archive = export::build(
                 export::Request {
                     status,
@@ -207,6 +208,7 @@ async fn build(
                     metadata,
                     firmware_queries,
                     hid_descriptors,
+                    hyperboost_ownership,
                     live_readings_enabled,
                 },
                 &cancel,

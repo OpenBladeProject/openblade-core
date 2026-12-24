@@ -1,15 +1,16 @@
 //! The Service's own exit of owned HyperBoost at the coordinated Stop or
-//! shutdown, at a confirmed suspend and at a console display-off
-//! (`display_off`; managed `RestoreOwnedHyperBoostForLifecycleCoreAsync`,
+//! shutdown, at a confirmed suspend, at a console display-off
+//! (`display_off`) and after the cooling pad it was entered with left
+//! (`super::pad`; managed `RestoreOwnedHyperBoostForLifecycleCoreAsync`,
 //! called from `PrepareForShutdownAsync`, `PrepareForLowPowerCoreAsync` and
-//! `PrepareOwnedHyperBoostForDisplayOffAsync`), under the Service's cleanup
-//! admission (`Cleanup`).
+//! `PrepareOwnedHyperBoostForDisplayOffAsync`, and `ObserveAsync` for the
+//! pad), under the Service's cleanup admission (`Cleanup`).
 //!
 //! None of them can count on an ordinary write. SCM STOP and SHUTDOWN revoke
 //! the loaded origin before the drain (`scm_host::installed_notice`), the
-//! low-power gate fences the ordinary epoch, and a display-off often finds
-//! the console session locked, so no console capture authorizes there. The
-//! exit therefore holds the admission the keyboard release and the fan
+//! low-power gate fences the ordinary epoch, and a display-off or a pad that
+//! left often finds the console session locked, so no console capture
+//! authorizes there. The exit therefore holds the admission the keyboard release and the fan
 //! handback hold, and like them it fixes what it may write (`ExitPermit`):
 //!
 //! - Only managed's unowned exit, the `hyperboost-restore-balanced` pair
@@ -20,8 +21,8 @@
 //!   and leave saved settings for the next active reconciliation. Managed
 //!   restores the saved intent there (`restoreUserIntent: true`); native
 //!   leaves Balanced as OpenBlade's own and the session that entered owes
-//!   its reconciliation, which the tick after the resume runs, or after a
-//!   display-off the next one that finds the session unlocked. After a Stop
+//!   its reconciliation, which the tick after the resume runs, or outside
+//!   low power the next one that finds the session unlocked. After a Stop
 //!   the next start's activation applies the saved intent.
 //! - Every other admission of an explicit exit stays: the cleanup admission
 //!   fresh before every row and exchange (origin and package trust, the
@@ -31,10 +32,11 @@
 //!   unsettled journal row, the GPU thermal fence, a classified power class
 //!   that agrees with Windows on each setter's own reading, the durable row
 //!   before each setter, the exact acknowledgement and the independent
-//!   readback. The cooling pad is observed only for an entry, as in an
-//!   explicit exit.
+//!   readback. Only the exit of a pad that left observes the pad, as its last
+//!   check before the first row (`ExitPermit::resolve`).
 //! - The recipe is paced before its first row to the cleanup's deadline
 //!   (`Pace::covers_before_rows`), so one that cannot fit writes nothing.
+//!   A suspend's exit must fit with `SUSPEND_MARGIN` to spare.
 //! - Nothing is replayed. A setter that may have been submitted leaves its
 //!   row unsettled, which fences every later write, this exit included.
 //! - A suspend or Stop that arrives once the first setter's intent is being
@@ -62,8 +64,36 @@ use crate::installed::readiness::thermal_storage::Row;
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
 
+/// Whether a cleanup under `scope` may exit the HyperBoost entry the journal
+/// shows as owned. `entered` and `current` name Service processes (the digest
+/// of the origin proof's generation, not the low-power gate generation the
+/// scope carries): the one that journaled the entry and this one.
+///
+/// Stop, shutdown and suspend admit any entry the journal owns. A display-off
+/// and a pad that left admit only this process's own. An earlier process's
+/// ownership can reach this one only through a completed drain, so HyperBoost
+/// still on under it was left on by that Stop, which managed never adopts at an
+/// ordinary start, or was entered outside OpenBlade while the Service was down.
+/// Nothing durable tells those apart, so the exit could undo the user's own
+/// choice.
+fn admits_entry(scope: CleanupScope, entered: &str, current: &str) -> bool {
+    !scope.exits_own_entry_only() || entered == current
+}
+
 /// The journal step name of a cleanup exit (`triggers::step_id`).
 const CLEANUP_STEP: &str = "hyperboost-cleanup";
+/// What an exit at a suspend must have to spare of its window: one slow
+/// exchange, with a transfer that takes all it is allowed, and one journal row.
+/// The pace check before the first setter's intent charges the rest of the
+/// recipe at what it measured, so a journal or device that slows after it
+/// ends the exit at its deadline between its rows. That is worse here than a
+/// refusal: the unsettled row fences every later thermal write and leaves the
+/// next start recovery-only, while a refused exit leaves HyperBoost owned and
+/// its off works after the resume.
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
+const SUSPEND_MARGIN: std::time::Duration = crate::discovery::performance::TRANSFER
+    .saturating_add(openblade_protocol::feature_report::SETTLE)
+    .saturating_add(keyboard::REPLACE_FLOOR);
 
 /// How one cleanup exit of owned HyperBoost ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +199,15 @@ impl Permit for ExitPermit {
     fn append_pace(&self) -> Option<std::time::Duration> {
         self.storage.append_pace()
     }
+    // The suspend's own exit only: at a Stop a refused exit fails the Stop just
+    // as an unsettled one does, and a display-off's exit has seconds.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    fn reserve(&self) -> std::time::Duration {
+        match self.cleanup.scope() {
+            CleanupScope::LowPower { .. } => SUSPEND_MARGIN,
+            _ => std::time::Duration::ZERO,
+        }
+    }
     fn in_flight(&self) -> Option<&AtomicBool> {
         self.in_flight
             .load(Ordering::Acquire)
@@ -198,8 +237,9 @@ impl Permit for ExitPermit {
         &self,
         power: i32,
         baseline: ObservedPerformance,
-        // An exit observes no pad, so it waits on no call this would end.
-        _: &AtomicBool,
+        // Ends the pad scan, the only call here that could wait.
+        #[cfg_attr(not(feature = "service-cooling-pad-v1"), allow(unused_variables))]
+        cancelled: &AtomicBool,
     ) -> io::Result<Option<Destination>> {
         verify_retained_failure(&self.fatal)?;
         if self.accepted.load(Ordering::Acquire) {
@@ -242,6 +282,17 @@ impl Permit for ExitPermit {
         // The history admits no performance row while an owned fan change is
         // outstanding (`RequestPermit::resolve_hyperboost`).
         if self.storage.outstanding_fan() {
+            return Ok(None);
+        }
+        // Managed exits for a pad that left only on a fresh observation that
+        // finds it absent (`ObserveAsync`): a pad that is back needs no exit,
+        // and a scan that failed is no disconnect. It is the permit's last
+        // check and is not made again: once the exit is in flight it finishes
+        // whatever the pad does.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if matches!(self.cleanup.scope(), CleanupScope::PadLeft { .. })
+            && self.probes.pad(cancelled) != Pad::Absent
+        {
             return Ok(None);
         }
         self.accepted.store(true, Ordering::Release);
@@ -309,7 +360,7 @@ impl Runtime {
     /// One exit of owned HyperBoost under the Service's cleanup admission of
     /// `scope`, whose job ends by `deadline`: the end of the Stop drain, or
     /// of the suspend preparation. Only fatal admission evidence is an error.
-    pub(in super::super) async fn exit_owned_hyperboost_for(
+    pub(in super::super::super) async fn exit_owned_hyperboost_for(
         &self,
         mailbox: &MailboxSource,
         scope: CleanupScope,
@@ -326,8 +377,8 @@ impl Runtime {
     }
 
     /// `exit_owned_hyperboost_for` under a mutation gate the caller holds, as
-    /// the origin tick does at a display-off.
-    async fn exit_owned_hyperboost_held(
+    /// the origin tick does at a display-off and for a pad that left.
+    pub(super) async fn exit_owned_hyperboost_held(
         &self,
         mailbox: &MailboxSource,
         scope: CleanupScope,
@@ -434,8 +485,14 @@ impl Runtime {
         if contradicted {
             return self.settle_exited_cleanup(&permit, deadline);
         }
-        #[cfg(feature = "service-lighting-policy-v1")]
-        if !display_off::admits_entry(scope, &entered.owner, &permit.owner) {
+        if !admits_entry(scope, &entered.owner, &permit.owner) {
+            return Ok(CleanupExit::NotOwned);
+        }
+        // Read after the drain above: a session that needed the pad may have
+        // ended since, and another entry may own HyperBoost, also one whose
+        // caller went away before its reply.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if matches!(scope, CleanupScope::PadLeft { .. }) && !self.needs_pad(&entered.request) {
             return Ok(CleanupExit::NotOwned);
         }
         let result = reader
@@ -482,6 +539,18 @@ impl Runtime {
         )
     }
 
+    /// The diagnostics line of an exit no request asked for.
+    #[cfg(any(
+        feature = "service-lighting-policy-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
+    pub(super) fn record_exit(&self, status: &'static str, message: &'static str) {
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.diagnostic_history.record_summary(status, message);
+        #[cfg(not(feature = "service-diagnostics-export-v1"))]
+        let _ = (status, message);
+    }
+
     /// The read-only settlement of a cleanup exit whose fresh reading, or an
     /// earlier one, found firmware out of HyperBoost: the journal records
     /// the exit's HyperBoost row Prepared and KnownNotSubmitted, under the
@@ -523,8 +592,8 @@ impl Runtime {
         }
     }
 
-    /// Stop's wait for an exit a display-off or a suspend started and Stop
-    /// overtook, before the keyboard's release and within
+    /// Stop's wait for an exit a display-off, a suspend or a pad that left
+    /// started and Stop overtook, before the keyboard's release and within
     /// `drain_plan::EXIT_IN_FLIGHT`. SCM STOP dropped its caller, so its
     /// journal row is its only result.
     pub(in super::super::super) async fn join_hyperboost_exit(

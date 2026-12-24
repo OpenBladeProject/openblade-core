@@ -307,6 +307,9 @@ async fn an_unconfirmed_frame_stops_the_job_in_doubt() {
     assert_eq!(permit.job.matrix(), MatrixState::Lost);
     assert_eq!(log(&fixture), [BRIGHTNESS, MODE, HANDSHAKE, FRAME]);
     assert_eq!(fixture.state.lock().unwrap().lighting[0], 0);
+    // The cooling pad mirrors only what the keyboard took whole.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    assert!(permit.job.take_written().is_none());
 }
 
 /// A handshake setter whose acknowledgement does not arrive stops the job
