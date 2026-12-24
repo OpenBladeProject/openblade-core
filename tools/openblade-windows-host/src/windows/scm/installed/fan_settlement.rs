@@ -76,6 +76,9 @@ fn left_open(record: &FanRecord, reading: &Reconciled) -> &'static str {
     }
 }
 
+/// A look's fresh capture: the store and the admission.
+type LookCapture = (Arc<Storage>, Arc<dyn Fresh>);
+
 /// The last look of the origin tick at an open row: its lifecycle epoch, and
 /// when.
 #[derive(Clone, Copy)]
@@ -366,7 +369,7 @@ impl Runtime {
         &self,
         target: &FanPermit,
         custody: &Arc<dyn ReadCustody>,
-    ) -> io::Result<Option<(Arc<Storage>, Arc<dyn Fresh>)>> {
+    ) -> io::Result<Option<LookCapture>> {
         match self.capture(&target.sid, target.session, custody.clone()) {
             Ok(captured) => Ok(Some(captured)),
             Err(error) if is_fatal_admission(&error) => Err(error),

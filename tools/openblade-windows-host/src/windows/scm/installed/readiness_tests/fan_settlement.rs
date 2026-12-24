@@ -432,7 +432,7 @@ async fn a_look_needs_the_admission_and_custody_of_the_change() {
 }
 
 /// A look runs at once, and again only after the pace. Without an open row
-/// nothing is read.
+/// nothing is read or published.
 #[tokio::test]
 async fn looks_are_paced_and_need_an_open_row() {
     let rig = unacknowledged(2).await;
@@ -446,9 +446,10 @@ async fn looks_are_paced_and_need_an_open_row() {
     fans(&rig, [0; 2], [0; 2]);
     look_again(&rig).await;
     assert!(!rig.storage.pending());
-    let from = sent(&rig);
+    let (from, closed) = (sent(&rig), published(&rig).await);
     look_again(&rig).await;
     assert_eq!(sent(&rig), from);
+    assert!(Arc::ptr_eq(&closed, &published(&rig).await));
 }
 
 /// A look dropped after its job closed the row, as at its bound, leaves the
