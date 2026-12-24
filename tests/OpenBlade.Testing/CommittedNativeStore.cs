@@ -14,6 +14,8 @@ namespace OpenBlade.Testing;
 [SupportedOSPlatform("windows")]
 internal sealed class CommittedNativeStore : IDisposable
 {
+    // Removes the store's folder also when a test left a view of it open.
+    private readonly NativeFixtureRoots fixtures = new();
     internal static readonly string Revision = new('a', 40);
     internal const string LocalDevVersion = "65535.1.2.0";
     private static readonly string Installation = new('1', 32);
@@ -109,9 +111,5 @@ internal sealed class CommittedNativeStore : IDisposable
         new FileInfo(path).SetAccessControl(security);
     }
 
-    public void Dispose()
-    {
-        files.Dispose();
-        Directory.Delete(files.Root, recursive: true);
-    }
+    public void Dispose() => fixtures.Dispose();
 }

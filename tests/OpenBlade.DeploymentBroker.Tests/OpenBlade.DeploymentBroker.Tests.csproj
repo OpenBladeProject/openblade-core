@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <Compile Include="..\OpenBlade.Testing\CommittedNativeStore.cs" Link="CommittedNativeStore.cs" />
+    <Compile Include="..\OpenBlade.Testing\NativeFixtureRoots.cs" Link="NativeFixtureRoots.cs" />
   </ItemGroup>
 
   <ItemGroup>
