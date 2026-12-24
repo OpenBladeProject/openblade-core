@@ -967,6 +967,46 @@ impl Classes {
         (0..=2).contains(&class) && self.0 & (1 << class) != 0
     }
 }
+/// The users, by SID, whose saved setting of one kind (the battery policy or
+/// the lighting) OpenBlade has applied or found since the Service started.
+/// Until then an automatic step of that kind is still that user's startup.
+/// Performance and fans keep their own (`triggers::Startup`), which ends at
+/// another time.
+#[derive(Default)]
+pub(super) struct Started(std::collections::HashSet<String>);
+impl Started {
+    fn mark(&mut self, sid: &str) {
+        if !self.0.contains(sid) {
+            self.0.insert(sid.to_owned());
+        }
+    }
+    /// The mode a step of the user `sid` decides under: its trigger's own, or
+    /// over drift while that user's startup lasts.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn mode(&self, sid: &str, caused: thermal_drift::Mode) -> thermal_drift::Mode {
+        if self.0.contains(sid) {
+            caused
+        } else {
+            thermal_drift::Mode::Overwrite
+        }
+    }
+    /// Forgets every user, as a Service restart does.
+    #[cfg(all(test, feature = "service-profile-triggers-v1"))]
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+#[cfg(all(test, feature = "service-profile-triggers-v1"))]
+#[test]
+fn each_user_ends_their_own_startup() {
+    use thermal_drift::Mode;
+    let mut started = Started::default();
+    started.mark("one");
+    for caused in [Mode::WithPrior, Mode::Overwrite] {
+        assert_eq!(started.mode("one", caused), caused);
+        assert_eq!(started.mode("two", caused), Mode::Overwrite);
+    }
+}
 /// One step's reply and status projection, and what a reconciliation
 /// (`triggers`) reads of it: whether the step found its class outside
 /// `Classes` and so wrote nothing, whether its refusal may clear by itself

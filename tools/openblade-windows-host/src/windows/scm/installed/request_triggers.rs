@@ -1007,8 +1007,7 @@ impl Runtime {
         // reconciliation applies over drift, whatever its cause; any resume
         // hold is stamped on this runtime's clock, which the status reading
         // that settles it reads too. The battery and lighting steps decide
-        // from their own startups (`battery::step::Follow`,
-        // `LightingStep::over_drift`), so they take the cause's own mode.
+        // from their own startups (`Started`), so they take the cause's own mode.
         let starting = self.starting(&sid);
         let caused = mode;
         let mode = if starting {
@@ -1296,7 +1295,7 @@ impl Runtime {
                 sid: sid.clone(),
                 session: caller.session,
                 classes,
-                over_drift: caused == thermal_drift::Mode::Overwrite,
+                mode: caused,
                 deadline,
             };
             let followed = self
