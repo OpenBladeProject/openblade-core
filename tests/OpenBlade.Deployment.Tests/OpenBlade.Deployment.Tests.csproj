@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
+    <Compile Include="../OpenBlade.Testing/NativeFixtureRoots.cs" Link="NativeFixtureRoots.cs" />
     <Compile Include="../../build/tools/OpenBlade.NativeInventory.Tool/*.cs" Exclude="../../build/tools/OpenBlade.NativeInventory.Tool/Program.cs" LinkBase="NativeInventoryTool" />
   </ItemGroup>
   <ItemGroup>
@@ -31,6 +32,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/fan-history-v3-limited-source.json" Link="fan-history-v3-limited-source.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-history-v3-unclassified-source.json" Link="fan-history-v3-unclassified-source.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-history-v3-destination-return.json" Link="fan-history-v3-destination-return.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/fan-history-v3-battery-source.json" Link="fan-history-v3-battery-source.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-history-v3-foreign-selector-automatic.json" Link="fan-history-v3-foreign-selector-automatic.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-history-v4.json" Link="fan-history-v4.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-caller-scope-chains.json" Link="fan-caller-scope-chains.json" CopyToOutputDirectory="PreserveNewest" />

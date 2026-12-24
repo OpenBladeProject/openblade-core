@@ -349,10 +349,11 @@ are preserved when unrelated; schema 1-7 requires managed migration. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
 control below schema 10 or a Custom GPU Boost below schema 11 makes the document invalid. Stored fan speeds admit
 managed's 5500 RPM maximum, while the fan write path keeps its 5400 RPM bound,
-so a larger saved target is refused when selected. A fan request above 5400
-RPM fails closed at decode: the native Service closes the connection without a
-reply or error text. Managed decodes up to 5500 and refuses it at model
-admission with a reply. Unsupported saved lighting overrides are preserved and
+so a larger saved target is refused when selected. A fan request with a target
+of 5500 RPM, which managed's decoder admits, gets managed's refusal, "Fans value
+is not supported by the verified capability table.", and stores and writes
+nothing. Managed stores the request before it refuses it. A target above 5500
+RPM fails closed at decode. Unsupported saved lighting overrides are preserved and
 refused rather than erased or labeled as corrupt. Future, malformed,
 duplicate-member and interrupted documents remain unchanged. A compatible
 committed profile/preferences/commit envelope at schema 25, 26 or the current 27 is required when an aggregate exists. The same
@@ -648,14 +649,14 @@ gate:
 | shared | Exact device, controller, custody, quarantine, fresh 07/8C class with Windows agreement, pending journal, GPU fence | The shared thermal refusal |
 | native only | Managed's ownership journal neither absent nor Relinquished, or unreadable | Blocked, the journal-pending reply below |
 | 6965-7002 | Already in the requested state | Applied, `HyperBoost is already active.` or `HyperBoost is already off.`, before the GPU fence and with nothing prepared |
-| 7004-7023 | Pad path selection | A connected pad refuses: native admits the pad-less path only |
+| 7004-7023 | Pad path selection | The exact pad selects the pad path, in a build with `service-cooling-pad-v1`. Without it a connected pad refuses |
 | 7024-7032 | Fresh confirmed state | Holds for every reading the Reader decodes |
 | 7134-7140, first for an unclassified external reading | Managed resolves ExternalUnknown's intent and then refuses the source; native's saved layer has no destination for that class | Blocked, `HyperBoost requires a confirmed external power source.` |
 | 7121-7132 | Entry only: admitted saved intent at the class, no outstanding owned fan change, a saved aggregate, no GPU clock effect without a composed lane | The fan handback reply, or Blocked, managed's intent text. An exit refuses the fan change first, with its own reply, and otherwise skips the restore (above) |
 | 7134-7140 | `PowerSourcePolicy.IsExternal` | Blocked, `HyperBoost requires a confirmed external power source.` |
-| 7142-7159 | Fresh pad absence | Blocked, managed's pad-absence text |
+| 7142-7159 | Fresh pad absence, or the exact pad | Blocked, managed's pad-absence text, for a failed or ambiguous observation |
 | port 914-922 | Entry base: Silent, Balanced, Performance or Custom with Automatic fans, or manual (Maximum) fans | Blocked, managed's precondition text |
-| 6806-6812 | Per-command revalidation before each enable setter | Pad absence again, and the journal before every setter of either direction |
+| 6806-6812 | Per-command revalidation before each enable setter | The same pad path again, and the journal before every setter of either direction |
 
 Each gate has a concrete source reason: managed's own check at that line, or,
 for the journal, managed's ownership of its own recovery
@@ -663,13 +664,29 @@ for the journal, managed's ownership of its own recovery
 transition: entry goes directly from every admitted base, and exit goes
 directly to the saved destination.
 
-The cooling pad (1532:0F43) is observed read-only by the present HID
-interfaces' hardware IDs, without opening any interface
-(`discovery::hardware_id_present`). Absence needs a complete scan with every
-row and ID list readable. A pad, a failed or incomplete scan, or a pad that
-appears before either enable setter refuses. Native never writes an accessory
-command or assumes a pad. The pad-present path is not admitted: it needs the
-pad's interface contract, which is not reviewed for native use.
+The cooling pad (1532:0F43) is observed read-only. How depends on the build:
+
+- With `service-cooling-pad-v1`, native makes managed's own observation
+  (`cooling_pad::windows::observe`): the exact control collection must be
+  present once. Such a pad selects managed's pad path, which writes the same
+  pair on RZ09-0581, and every enable setter must find it again. The reply is
+  managed's `HyperBoost is active. Keep the supported cooling pad connected.`
+  An ambiguous or unreadable pad refuses.
+- Without it, the pad is matched by the present HID interfaces' hardware IDs,
+  without opening any interface (`discovery::hardware_id_present`). That does
+  not establish the exact accessory, so a pad refuses the entry.
+
+In both, absence needs a complete scan with every row readable, and a pad that
+appears before either enable setter of a pad-less entry refuses. HyperBoost
+never writes an accessory command or assumes a pad.
+
+While native owns a session that entered with the pad, a confirmed absence of
+the pad runs one exit, as managed's observation does (`hyperboost::pad`). It is
+[the Service's own cleanup exit](#exit-after-the-pad-left), so it also runs in a
+locked session. Managed journals the path a session entered on. The native
+thermal history has no such field, so native keeps it in memory: after a Service
+restart an owned session stays on without the pad, on this model's other
+admitted path, until an ordinary exit ends it.
 
 Journal decision. Native keeps its own row family and hands back to managed
 through the existing handback (option b), rather than writing managed's
@@ -885,9 +902,17 @@ Native differs from managed here in these ways:
     exact acknowledgement and the independent readback. The admission names no
     console user, as the other cleanups do not.
   - The recipe is paced to the deadline before its first row
-    (`Pace::covers_before_rows`): one that cannot fit writes nothing. Its
-    rows must fit the active journal segment as it is. A cleanup never rolls
-    the journal over, which only the ordinary admission may do.
+    (`Pace::covers_before_rows`): one that cannot fit writes nothing.
+    An exit at a suspend must fit with 105 ms to spare, one slow exchange and
+    one journal row (`SUSPEND_MARGIN`), before its first row and again before
+    its first setter. The pace only knows what it has measured, and a journal
+    that slows later would end the exit between its rows. At a suspend that
+    is worse than a refusal, after which HyperBoost is still owned and its
+    off works after the resume. An exit that slows by more still ends
+    unsettled. The keyboard is released first, so the margin takes nothing
+    from it. The exits at Stop and at a display-off keep no margin.
+  - The rows must fit the active journal segment as it is. A cleanup never
+    rolls the journal over, which only the ordinary admission may do.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
     captured no store reads no ownership: it exits nothing and its Stop
@@ -905,8 +930,8 @@ Native differs from managed here in these ways:
   - A setter that may have been submitted leaves its row unsettled, which
     fences every write. Nothing is replayed, by this exit, a later suspend or
     the next process.
-  - A suspend or Stop that reaches a suspend or display-off exit once its
-    first setter's intent is being written waits for it, as managed's running
+  - A suspend or Stop that reaches a suspend, display-off or left-pad exit once
+    its first setter's intent is being written waits for it, as managed's running
     exit keeps its admission across the low-power gate
     (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971).
     One that arrives earlier ends the exit with nothing submitted, and the
@@ -969,7 +994,7 @@ Native differs from managed here in these ways:
     check of the cleanup admission (live origin and package trust, a known
     Windows power kind, competing-controller absence, the original custody).
     It is admitted only while the low-power gate stays clear at the generation
-    the exit was captured at (`Lifecycle::display_off_fence`), up to its first
+    the exit was captured at (`Lifecycle::clear_gate_fence`), up to its first
     setter (`CleanupScope::InFlight` above). It is not a gate
     signal and not a `WriteScope`, and the cleanup lane refuses every permit
     under it but this exit's fixed restore, so no keyboard, fan or lighting
@@ -1007,6 +1032,42 @@ Native differs from managed here in these ways:
   - It is composed where the display is read, `service-lighting-policy-v1`
     beside the lifecycle triggers. A composition without the lighting policy
     has no display-off exit.
+- <a id="exit-after-the-pad-left"></a>When the cooling pad leaves a session that
+  entered with it, native ends owned HyperBoost with the same cleanup exit
+  (`hyperboost_pad.rs`, `service-cooling-pad-v1`), as managed's `ObserveAsync`
+  does (`coolingPadExitAttemptGeneration`, ServiceControlRuntime.cs 11480).
+  Its scope is `CleanupScope::PadLeft`. The admission, the fence, the
+  ownership rule and the owed reconciliation are the display-off's above. It
+  differs in these points:
+  - It ends only the entry that took the pad's path. That entry's request is
+    kept in memory and compared with the owning row's after active work ended,
+    so neither an explicit exit nor an entry whose caller went away passes it
+    on.
+  - The pad's own loop reports the absence, and the exit observes the pad once
+    more as its last check before its first row (`ExitPermit::resolve`). Only a
+    confirmed absence admits it: a pad that is back needs no exit, and a scan
+    that failed is no disconnect. The scan is not made again before a setter,
+    since an exit in flight finishes. The job's cancellation ends it, so it
+    takes no time from a Stop.
+  - A refused exit, or one its window has no time for, sent nothing and is
+    tried again after 2 s. Managed makes one attempt for each session, but only
+    once its own observation admits it. After any other end, a possible
+    submission included, there is no other attempt.
+  - One refusal can last: while another user's store is the latest capture, it
+    cannot write the entering session's rows. The exit is then asked again every
+    2 s until that user leaves, each time stopping the reader, and the history
+    gets no line. Managed's exit names no user and is made.
+  - A display-off whose exit ended unconfirmed and a pad that left in the same
+    tick each record that HyperBoost was not confirmed off. Only the first sent
+    anything.
+  - The Balanced step comes first for the display-off's reason: the exit names
+    no console user, so it can resolve no saved intent. The reconciliation
+    follows in the same origin tick, or at the unlock. The exit's result is
+    read and published at once either way, unless a suspend overtook the exit:
+    then the resume reads the device.
+  - Low power starts no such exit. The suspend's own preparation makes it.
+  - An unplug that reaches the laptop and the pad together exits once: the
+    exit that runs second finds nothing owned.
 - After a native Stop, managed adopts no native ownership, and the handback
   record carries no ownership item (option b). Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next
@@ -1162,7 +1223,8 @@ A package is still blocked by the following:
 - The status carries a writable HyperBoost only where the composition has
   the probes: `service-hyperboost-v1` beside the lifecycle triggers (the
   [capability record](windows-rust-development-service.md#capability-record)).
-  With a pad connected native still refuses the entry the record admits.
+  With a pad connected, a build without `service-cooling-pad-v1` still
+  refuses the entry the record admits.
 - `validatePadlessHyperBoostLifecycle`, managed's developer validation
   request, is not served.
 - A result carries no `HyperBoostRestoredPerformance`.
@@ -1383,16 +1445,25 @@ Native differs from managed here in these ways:
   in native. A performance setter holds it only until its SET is sent, as
   managed does.
 - Managed admits a fan command with no reading check while Windows reports
-  battery; native still reads 07/8C before each setter and stops on a battery
-  reading, which no fan destination holds, and on an unclassified reading,
+  battery; native still reads 07/8C before each setter. A recipe planned on
+  battery needs a battery reading each time, one planned on external power
+  stops on it, and both stop on an unclassified reading,
   which needs Windows AC. Managed's Balanced handback there writes both
   setters without an adapter query. Native also stops such a fan command when
   the Windows kind after its reply differs from the one before its query,
   which managed does not check there.
-- A fan return to Automatic that carries a saved battery preset needs fresh
-  Windows AC presence in native. Managed applies the carried preset through
+- A fan return to Automatic that carries a saved battery preset needs, in
+  native, either fresh Windows AC presence with an external reading or Windows
+  battery with a battery reading. Managed applies the carried preset through
   `SetPerformanceAsync`, which admits a battery preset's selectors on Windows
   battery unchecked (`allowBattery: IsBatterySelectorCommand`).
+- An explicit battery preset over a fan change OpenBlade owns goes through
+  that owner's return to Automatic, which writes the preset's pair as managed
+  does at once. The journal holds a fan row under the request instead of a
+  performance row, and the return makes its own adapter reading. The saved
+  fans stay as they are. A reconciliation on battery leaves the preset for the
+  return whatever the fans are, as managed does
+  ([Fans on battery](windows-rust-native-fans.md#fans-on-battery)).
 - A battery preset's setter on Windows battery: managed admits it without an
   adapter query; native queries 07/8C and needs a battery reading, with
   Windows battery before the query and after the reply.
@@ -1580,10 +1651,9 @@ It takes no sample in low power, on battery or unknown Windows power, while a
 request holds the operation gate or a job holds the read lane, while the Fan
 Stop guardian owns the hardware, while the device is unverified or while the
 console pair's write capture is refused. A dark display does not stop it, as in
-managed. It asks for no live reading, so it never touches the GPU. Its read, as
-every read the Service makes for itself, marks its hold on the read lane, so an
-ObserveState that arrives meanwhile waits for it instead of being refused
-(`ReadSource::own_read`, `ReadSource::enter_observation`).
+managed. It asks for no live reading, so it never touches the GPU. An
+ObserveState that arrives during its read waits for the read lane, as behind any
+other job (`ReadSource::own_read`, `ReadSource::enter_observation`).
 
 Managed's other periodic steps already have native counterparts: the keyboard
 Driver-mode step, the lighting restore and renderer recovery, and the
@@ -1671,8 +1741,9 @@ unapplied intent:
 | --- | --- |
 | External power (PluggedIn, limited USB-C or unclassified) with current-manual plus desired-manual fans, when a native destination resolves | Stored, `Performance intent was stored and will be applied when fans return to Automatic.` |
 | The same manual-fan state with no native destination (for example a clear under a High/High Custom profile) | Blocked, `Performance override was cleared. Hardware result: No supported performance destination...` |
+| Battery, an explicit preset over a fan change OpenBlade owns | Confirmed, as without one: the owner's return writes the preset. Otherwise Blocked, `Performance override intent was stored. Hardware result: <the return's cause>` |
 | Confirmed HyperBoost and a Battery Saver or Battery Balanced destination, without `service-thermal-hyperboost-exit-v1` | Blocked, `Performance override intent was stored. Hardware result: Leaving HyperBoost for a battery preset needs the HyperBoost restore sequence, which this build does not submit; no thermal setter was submitted.` |
-| OpenBlade-owned fan row whose handback to Automatic is outstanding, without that manual deferral | Blocked, `Performance override intent was stored. Hardware result: OpenBlade still owns a fan change...` |
+| External power or confirmed HyperBoost, and an OpenBlade-owned fan row whose handback to Automatic is outstanding, without that manual deferral | Blocked, `Performance override intent was stored. Hardware result: OpenBlade still owns a fan change...` |
 | GPU effect, ineligible policy, power change, admission, capacity, storage or transport cause after the intent was saved | Blocked, `Performance override intent was stored. Hardware result: <cause>` |
 | Saved clear that was not applied | Blocked, `Performance override was cleared. Hardware result: <cause>` |
 | Fan intent saved but not applied | Blocked, `Fan override intent was stored. Hardware result: ...` or `Fan override was cleared. Hardware result: ...` |
@@ -1754,9 +1825,11 @@ destination from `FanMode.Maximum` (`ProductionBatteryPort.cs:810-822` and
 `:988-991`). The destination's own pairs are the fixture's Automatic pairs
 under each selector (`Rz09_0581_02e0_3_01_BatteryProduction.json`, the
 `performance-*-channel-1/2` entries). Without a destination
-(`Plan::select_toward`) native has no plan for those baselines and writes
-nothing: its fan state pair admits selectors 0 and 2 only (`FanPair::state`).
-Managed does hand them back there. Its direct transition
+(`Plan::select_toward`) native has a plan for Silent, for the battery selectors
+on battery and classified external power, and for Custom only on battery, where
+managed returns Silent and Custom through Balanced. On external power it writes
+nothing for Custom: its fan state pair admits selectors 0, 2, 3, 5 and 6 only
+(`FanPair::state`). Managed does hand it back there. Its direct transition
 (`ProductionBatteryPort.cs:1278-1323`) rewrites the fan state pair under the
 observed selector with fan value 0, which is the same bytes as that selector's
 performance pair in the fixture. That handback is deferred, not ported. With a
@@ -1774,9 +1847,11 @@ value is not supported by the verified capability table.` (`Fan override was
 cleared.` for a clear).
 
 The fan journal row records the destination selector. Manual fans keep
-selector 0 or 2. An Automatic row may also carry Silent (5), Battery Saver (3)
-or Battery Balanced (6), the battery pair never on unclassified power (3), or
-Custom (4) with its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
+selector 0, 2, 3, 5 or 6. An Automatic row may also carry Custom (4).
+The battery selectors (3 and 6) are never on unclassified power
+(source 3), and a battery row (source 1) admits only the selectors in
+[Fans on battery](windows-rust-native-fans.md#fans-on-battery).
+Custom (4) has its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
 High/High excluded). `custom` is absent otherwise, so earlier rows keep their
 bytes and digest, and an explicit null is refused. A Custom row reserves its
 four setters, two power readings, the final pair and the level reads. Rust
@@ -2328,9 +2403,10 @@ Profile schema 28 adds an optional `coolingPad` to each power profile and
 application override. The settings type is `openblade_domain::cooling_pad`;
 `profile_set` refuses an entry that is not a `CoolingPadSettings.IsProfileEntry`,
 refuses any entry below schema 28, omits an absent one and lets an application's
-entry replace the baseline's whole. The native Service controls no pad yet: it
-reads, keeps, publishes and writes back these settings, and nothing applies
-them. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
+entry replace the baseline's whole. The native Service reads, keeps, publishes
+and writes back these settings; a build with `service-cooling-pad-v1` also
+applies them ([cooling pad](windows-native-cooling-pad.md)). A status leaves out
+an entry that is refused. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
 without checking its values, as they do for `thxAudio`.
 
 Profile schema 29 and override schema 11 add Custom GPU Boost. A document of an
@@ -2409,7 +2485,10 @@ room later:
   current ones;
 - the largest fan control among the same places, carried as the desired one
   and the temporary override;
-- an identified laptop's capability record, where the laptop is not verified.
+- an identified laptop's capability record, where the laptop is not verified;
+- in a build with `service-cooling-pad-v1`, the largest `coolingPad` member
+  (`largest_status_value`): full curves, every optional value and a message of
+  its greatest length.
 
 A set that does not fit is still stored when its frame is no larger than the
 saved set's, so a set already over the limit can be edited or made smaller. A
@@ -2417,9 +2496,9 @@ save measures at most twice.
 
 The reserve covers the rest a later status adds: confirmed values, firmware,
 battery health, live readings, temporary overrides, the message and the
-observation members. Native publishes no `coolingPad` or `cpuTuning` status.
-A change that publishes either, or another large member, must add its largest
-form to the measurement.
+observation members. Native publishes no `cpuTuning` status. A change that
+publishes it, or another large member, must add its largest form to the
+measurement.
 
 Deviations from managed:
 
@@ -2431,8 +2510,10 @@ Deviations from managed:
   a cooling pad, admits four more than managed's.
 - Native compares whole frames where managed compares the profiles' JSON plus
   three times the largest lighting.
-- Managed's measurement holds no fan control or capability record beyond the
-  current status's.
+- Managed's measurement holds no fan control, capability record or cooling pad
+  status beyond the current status's. Native's largest pad status is about
+  4 KB, so a build that serves the pad admits about three application profiles
+  fewer than one without it.
 - Saving lighting by hand is not measured, as in managed: an override larger
   than every saved lighting is counted only from the next save. If it no longer
   fits, status reads and subscriptions get a closed connection until the
@@ -3180,7 +3261,7 @@ admits reads no firmware and reserves no transaction pair
 (`refused_by_saved_intent`): a performance policy with a GPU clock effect and no
 composed GPU lane ([GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)),
 or no eligible destination, and fan intent with no native plan (ManualCurve
-without `service-fan-curve-v1`, or manual fans on battery). It replies the refusal the step would reach after
+without `service-fan-curve-v1` or on battery). It replies the refusal the step would reach after
 its reading. A read at one class ends no temporary override kept for another,
 so one saved on the limited adapter is still selected at that class after the
 full adapter's class was read.
@@ -3394,9 +3475,10 @@ subsystems (managed `ConfirmedCoupledWrites`,
 `ServiceControlRuntime.cs:14932-14938`). An overwrite whose intent has no
 destination, such as a GPU clock effect, writes no preset and owns the one
 it leaves in place, so a later intent compares with it. Saved intent that
-native cannot apply is not OpenBlade's own. A fan intent with no native recipe (Fixed or
-a curve on battery or under Silent, battery selectors or Custom, and every
-ManualCurve without `service-fan-curve-v1`) is projected onto the fans firmware reports, as managed
+native cannot apply is not OpenBlade's own. A fan intent with no native recipe
+(manual fans under Custom, under Performance or Silent on battery or a battery
+preset on unclassified power, a curve on battery, and every
+ManualCurve without `service-fan-curve-v1`; `Plan::enters`) is projected onto the fans firmware reports, as managed
 `ResolveExperimentalFanHardwareDesired` does
 (`ServiceControlRuntime.cs:19616-19636`): Automatic fans read as that
 intent, and manual fans still mark the change. A setter whose step was
@@ -3413,9 +3495,20 @@ effect leaves it unresolved, the reading is no evidence and the recorded
 change stays as it is. Either subsystem changed, or an observed HyperBoost,
 excludes both from that reconciliation. The excluded steps write nothing
 and reply with managed's paused or deferred message, and the debt settles.
-Under manual firmware fans with a fan intent that has no native recipe,
-such as Silent with Fixed fans, an unplug and a replug therefore both write
-nothing and report `externalChanges` [1] until the fans read Automatic.
+Under manual firmware fans with a fan intent that has no native recipe, such
+as Custom with Fixed fans on both sources, an unplug and a replug therefore
+both write nothing and report `externalChanges` [1] until the fans read
+Automatic. An unplug to a battery preset with Fixed or Maximum fans has a
+recipe and reports nothing.
+
+A battery preset that a reconciliation leaves for the return to Automatic is
+compared too: firmware that shows it with Automatic fans is no change outside
+OpenBlade. Under manual fans the preset they run under stays OpenBlade's own
+beside it. Under Automatic fans neither the preset firmware keeps nor those
+fans are OpenBlade's own any more: unless the fan step enters the saved fans,
+the next reconciliation reports both, and `reapplyChangedSettings` then
+writes the battery preset and enters them. Managed compares with the prior
+saved intent and reports the same.
 
 A user's startup and a user activation apply over drift (managed
 `preserveObservedExternalChanges: false`). Startup is keyed on the SID, as
@@ -3810,11 +3903,14 @@ Native differs from managed in these ways:
   the driver's offsets with the saved tuning, `ThermalConvergenceClassifier.cs`
   90-105, and native reads no offsets for it, so the loop could neither detect
   a GPU contradiction nor judge its own write; a reconciliation applies the
-  tuning instead) or an owned fan change still to hand back; for fans, fan
-  intent native has no recipe for (ManualCurve without the curve loop, Stop, or
-  Fixed and Maximum on battery or under a destination other than Balanced or
-  Performance) or an owned fan row no live owner holds; for either, no saved
-  fan intent. Before reserving, a fan contradiction over an owned fan row also needs the
+  tuning instead) or an owned fan change still to hand back, unless the
+  attempt leaves the preset for the fans' return to Automatic (manual fans
+  saved on battery); for fans, fan
+  intent native has no recipe for (ManualCurve without the curve loop or on
+  battery, Stop, or Fixed and Maximum under a destination whose selector
+  enters no manual fans on that power class) or an owned fan row no live owner
+  holds; for either, no saved fan intent. Before reserving, a fan contradiction
+  over an owned fan row also needs the
   continuity the fan step itself checks (`Runtime::holds_fan_continuity`:
   the live owner, its proof generation, custody and authentication), so the
   attempt is never reserved only for its fan step to refuse it. Managed
@@ -3934,7 +4030,7 @@ its immediate quarantined publication, the pending and in-flight blocks
 writing nothing, a rearm published before the first step of a reapply whose
 client disconnected, which then converges the drift, a Stored reply after a
 rearm, unknown Windows power, a performance-only reapply running no fan
-step, and the manual-fan bridge on battery. `thermal_reapply.rs` checks the
+step, and the manual-fan bridge on both power sources. `thermal_reapply.rs` checks the
 three reply summaries.
 
 ## Fan Stop without its guardian (`service-fan-stop-v1`)
@@ -5204,10 +5300,9 @@ Deviations from managed:
     read is made, bounded by 5 s (`REFRESH_BUDGET`). It takes the reader's
     serialization with `try_lock`: a busy reader skips it until the next
     pass, and the holder's read renews the retention. An `observeState`
-    that finds this read holding the lane waits for it
-    (`ReadSource::enter_observation`) and then reads, instead of being
-    refused as for any other busy read; this read waits on nothing an
-    observation holds. It never stops the reader.
+    that finds this read holding the lane waits for it and then reads, as
+    it does for every job (`ReadSource::enter_observation`). It never stops
+    the reader.
   - Maintenance read side effects. The read is a full observation of the
     exact device, published as the convergence loop's is, and kept that
     way: its publication is what keeps the retained status from expiring,
@@ -5952,7 +6047,12 @@ Every admitted preset uses its destination directly when current admission
 permits it. Exact0581 external-power current-manual plus effective-desired-manual
 fan policy stores the request without setters; it does not restore per-preset
 fans. The fan request that later returns the fans to Automatic applies it.
-Automatic-active plus saved fixed fan intent remains direct. No blanket
+Automatic-active plus saved fixed fan intent remains direct there: managed's
+reconciliation instead leaves the preset for the return to Automatic, whatever
+the fans are. Native keeps the external-power order because it has no reviewed
+manual state pair for Custom, so fans saved manual could not be entered from
+it without the preset first. On battery native follows
+managed. No blanket
 Balanced/Automatic reset is an entry prerequisite.
 The same native port worker and finite process transaction allocator are used;
 all write, per-command power and final readback identifiers are reserved before

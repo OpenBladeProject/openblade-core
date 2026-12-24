@@ -154,7 +154,7 @@ try {
     $lifecycleTest = @($global:OpenBladeMockDotNetCalls)[-1]
     $lifecycleFilter = $lifecycleTest[[Array]::IndexOf($lifecycleTest, '--filter') + 1]
     Assert-Equal ('FullyQualifiedName~.NativeGuardianRehearsalTests.|FullyQualifiedName~.NativeLifecycleRehearsalTests.|' +
-        'FullyQualifiedName~.SetupHistoryCompatibilityTests.|FullyQualifiedName~.SetupNativePackageTransactionTests.') $lifecycleFilter `
+        'FullyQualifiedName~.SetupHistoryCompatibilityTests.|FullyQualifiedName~.SetupNativePackageTransactionTests.|FullyQualifiedName~.SetupRestorationRehearsalTests.') $lifecycleFilter `
         'Only the tests that need the native package fixtures may run a second time.'
     # The script takes a class name from each file name. A name that no such
     # file declares would select nothing, and its tests would never run.

@@ -3,12 +3,16 @@ using OpenBlade.NativeCustody;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
+using OpenBlade.Testing;
 using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed partial class SetupNativePackageTransactionTests
+public sealed partial class SetupNativePackageTransactionTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -939,6 +939,55 @@ pub(super) mod fans {
         }
     }
 
+    // Under a battery selector managed refuses manual fans here and returns
+    // them to Automatic with a read of both channels before each setter.
+    // Native has no such read yet (stage P52), so that return sends nothing
+    // either and says what to do; an owner keeps its record.
+    #[tokio::test]
+    async fn fan_battery_selectors_are_not_returned_on_unclassified_power() {
+        use openblade_domain::fan_recipe::{
+            BATTERY_SELECTOR_MANUAL_UNCLASSIFIED, BATTERY_SELECTOR_RETURN_UNCLASSIFIED,
+        };
+        for form in [Form::Rejected(5), Form::Levels(0x10, 15)] {
+            for selector in [3, 6] {
+                for (mode, rpm, reason) in [
+                    (1, 3700, BATTERY_SELECTOR_MANUAL_UNCLASSIFIED),
+                    (3, 5400, BATTERY_SELECTOR_MANUAL_UNCLASSIFIED),
+                    (0, 3700, BATTERY_SELECTOR_RETURN_UNCLASSIFIED),
+                ] {
+                    let rig = unclassified_fan_rig(selector, 1, form);
+                    let out = rig.request(fan_request(1, Some(mode), rpm)).await;
+                    assert_eq!(
+                        out["result"],
+                        json!({"status":2,"message":format!("Fan override intent was stored. Hardware result: {reason}")}),
+                        "{selector} {mode}"
+                    );
+                    assert_eq!(hardware(&rig), (0, [selector; 2], [1; 2]));
+                    assert!(fan_rows(&rig).is_empty());
+                    rig.origin.stop();
+                    rig.stop().await;
+                }
+                // Fans OpenBlade entered while the charger was readable.
+                let rig = fan_rig(selector, 0);
+                let out = rig.request(fan_request(1, Some(1), 3700)).await;
+                assert_eq!(out["result"]["status"], 1, "{selector}: {out}");
+                unclassify(&rig, form);
+                let before = writes(&rig);
+                let out = rig.request(fan_request(2, None, 0)).await;
+                assert_eq!(
+                    out["result"],
+                    json!({"status":2,"message":format!("Fan control could not be handed back to firmware. Fan override was cleared. Hardware result: {BATTERY_SELECTOR_RETURN_UNCLASSIFIED}")}),
+                    "{selector}"
+                );
+                assert_eq!(hardware(&rig), (before, [selector; 2], [1; 2]));
+                assert!(rig.storage.outstanding_fan());
+                rig.origin.stop();
+                let _ = rig.source.lock().await.drain().await;
+                assert_eq!(writes(&rig), before);
+            }
+        }
+    }
+
     // Managed hands back only an owned manual change on a clear, then Stores.
     #[tokio::test]
     async fn clear_hands_back_an_owned_change_then_stores() {
@@ -1342,6 +1391,35 @@ pub(super) mod fans {
                 assert_eq!(*fan_rows(&rig).last().unwrap(), owner);
                 assert!(!rig.storage.pending());
             }
+        }
+    }
+
+    // The handback under the Service's cleanup admission takes the Windows
+    // power kind from that admission: unclassified power needs Windows AC, a
+    // classified reading only a known kind, and a refusal writes nothing.
+    #[tokio::test]
+    async fn fan_v2_owned_stop_cleanup_reads_the_windows_power_kind() {
+        for (unclassified, windows_on_battery, handed_back) in [
+            (true, Some(false), true),
+            (true, Some(true), false),
+            (true, None, false),
+            (false, Some(true), true),
+            (false, None, false),
+        ] {
+            let case = format!("{unclassified} {windows_on_battery:?}");
+            let rig = signed_out_fan_owner(true).await;
+            if unclassified {
+                unclassify(&rig, Form::Rejected(3));
+            }
+            rig.port.state.lock().unwrap().windows_on_battery = Some(windows_on_battery);
+            let (before, rows) = (writes(&rig), fan_rows(&rig).len());
+            rig.origin.stop();
+            assert_eq!(rig.drain().await.is_ok(), handed_back, "{case}");
+            let sent = if handed_back { 2 } else { 0 };
+            assert_eq!(writes(&rig) - before, sent, "{case}");
+            let fans = if handed_back { [0; 2] } else { [1; 2] };
+            assert_eq!(hardware(&rig).2, fans, "{case}");
+            assert_eq!(fan_rows(&rig).len() > rows, handed_back, "{case}");
         }
     }
 

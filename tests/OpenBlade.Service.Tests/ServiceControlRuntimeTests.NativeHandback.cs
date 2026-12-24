@@ -16,7 +16,6 @@ public sealed partial class ServiceControlRuntimeTests
     private const string HandbackSid = "S-1-5-21-1-2-3-1001";
     private const string OtherHandbackSid = "S-1-5-21-1-2-3-1002";
     private const string RecoveryCompleted = "Unexpected service-exit recovery observed fresh exact-device state";
-    private readonly List<WindowsNativeEpochFiles> handbackFixtures = [];
 
     private static readonly DeviceCapabilities HandbackCapabilities = DeviceCapabilities.SafeTargetDefaults() with
     {
@@ -32,23 +31,11 @@ public sealed partial class ServiceControlRuntimeTests
     private static WindowsNativeHandback PendingHandback(NativeHandbackItem item, string epoch = HandbackEpoch) =>
         new(epoch, item, null, null, null, null);
 
-    private void DisposeHandbackFixtures()
-    {
-        foreach (WindowsNativeEpochFiles files in handbackFixtures)
-        {
-            string root = files.Root;
-            files.Dispose();
-            if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
-        }
-        handbackFixtures.Clear();
-    }
-
     // A private fixture standing in for the native epoch namespace. Each record
     // sits in its generation's directory, as Setup writes it.
     private WindowsNativeEpochFiles HandbackFiles(params WindowsNativeHandback[] records)
     {
         WindowsNativeEpochFiles files = WindowsNativeEpochFiles.CreatePrivateFixture();
-        handbackFixtures.Add(files);
         foreach (WindowsNativeHandback record in records)
         {
             Directory.CreateDirectory(Path.Combine(files.Root, record.Epoch));

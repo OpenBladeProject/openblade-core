@@ -872,9 +872,16 @@ async fn a_fan_return_class_change_before_a_level_setter_follows_managed() {
                 let expected = if setter == 1 { 6 } else { 9 + 2 * (setter - 1) };
                 assert_eq!(last, expected, "{case}");
                 assert_eq!(r.storage.pending(), setter > 1, "{case}");
-                // Stop claims no release while the fans stay owned under
-                // battery or the acknowledged row is open, and writes nothing.
                 r.origin.stop();
+                if setter == 1 {
+                    // The owner's Balanced fans go back on battery too.
+                    r.stop().await;
+                    let state = r.port.state.lock().unwrap();
+                    assert_eq!((state.writes, state.fans), (6, [0; 2]), "{case}");
+                    continue;
+                }
+                // Stop claims no release while the acknowledged row is open,
+                // and writes nothing.
                 let writes = r.port.state.lock().unwrap().writes;
                 let drained = r.source.lock().await.drain().await;
                 assert!(drained.is_err(), "{case}");

@@ -38,6 +38,10 @@ fan-stop = ["dep:serde", "dep:serde_json", "dep:sha2"]
 # range clamping and the temperature filter. Pure std floating point; the
 # host owns every sensor, clock, admission check and write.
 fan-curve = []
+# The laptop cooling pad's saved settings, curves and emergency limit, over
+# the fan curve's temperature filter. The host owns the pad's HID handle, its
+# files, every sensor, clock, admission check and write.
+cooling-pad = ["fan-curve"]
 
 [dependencies]
 openblade-types.workspace = true

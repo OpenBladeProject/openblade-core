@@ -470,6 +470,21 @@ async fn transient_fan_failures_retain_the_last_pair_for_two_jobs_then_recover()
     assert_eq!(rig.fan_queries(), 6);
 }
 
+/// A failed thermal read still answers the other live readings, as managed's
+/// partial read does (`ReadObservedStateWithPartialAsync`); with none read,
+/// the request fails as before.
+#[tokio::test]
+async fn a_failed_thermal_read_answers_the_readings_that_succeeded() {
+    let rig = Rig::new();
+    rig.battery.state.set(Some((true, (-25000i32) as u32)));
+    rig.io.thermal.store(0xff, Ordering::Release);
+    let observed = rig.observe(1).await.unwrap();
+    assert_eq!(readings(&observed)[0], &json!(-25000));
+    assert_eq!(observed["confirmedState"]["performance"], Value::Null);
+    assert!(rig.snapshot(2).await.is_none());
+    assert!(rig.snapshot(0).await.is_none());
+}
+
 /// A job that asked for fan speeds and brought back no reading without
 /// sending the pair, here because its thermal read never confirmed, leaves
 /// the pair due: the next job sends it.
@@ -803,15 +818,27 @@ async fn gpu_temperature_of_a_dropped_or_unaccepted_observation_is_not_published
     }
 }
 
-/// An observation that waits for its GPU sample publishes nothing once a
-/// later job has published: its reading is the older one. With thermal
-/// mutation the later observation is refused instead while it waits.
+/// An ObserveState that arrives while an earlier one waits for its GPU sample
+/// takes its turn behind it: both are answered, and the later reading is the
+/// one published.
 #[tokio::test]
-async fn an_observation_waiting_for_its_gpu_sample_never_overwrites_a_later_reading() {
+async fn an_observe_state_waits_for_an_earlier_one_and_its_gpu_sample() {
+    // On a loaded machine the earlier one's bounded wait for its sample can
+    // end before this task looks again.
+    for _ in 0..20 {
+        if observe_behind_a_held_gpu_sample().await {
+            return;
+        }
+    }
+    panic!("no observation was caught waiting for its sample");
+}
+
+/// Whether the earlier observation was still waiting when the later one came.
+async fn observe_behind_a_held_gpu_sample() -> bool {
     let gpu = Gpu::default();
     let (release, hold) = std::sync::mpsc::channel();
     let rig = Rig::new().with_gpu(gpu.factory(50, Some(hold)));
-    let earlier = rig.snapshot(8);
+    let earlier = rig.observe(8);
     tokio::pin!(earlier);
     // Until the earlier job has sent its reads, then a little longer for
     // its reading to arrive: the held sample keeps it waiting after that.
@@ -819,33 +846,33 @@ async fn an_observation_waiting_for_its_gpu_sample_never_overwrites_a_later_read
     while gpu.workloads() == 0 || rig.io.sent.lock().unwrap().is_empty() || polls < 5 {
         polls += usize::from(gpu.workloads() > 0);
         tokio::select! {
-            _ = &mut earlier => panic!("the held observation completed"),
+            _ = &mut earlier => return false,
             () = tokio::time::sleep(Duration::from_millis(1)) => {}
         }
     }
     rig.io.thermal.store(HYPER_BOOST, Ordering::Release);
-    if cfg!(feature = "service-thermal-mutation-v1") {
-        assert!(rig.observe(0).await.is_none());
-        drop(release);
-        assert!(earlier.await.is_some());
-        return;
-    }
-    let until = Instant::now() + Duration::from_secs(5);
-    let later = loop {
-        if let Some(later) = rig.observe(0).await {
-            break later;
-        }
-        assert!(Instant::now() < until, "no later observation was accepted");
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    };
-    assert_eq!(later["confirmedState"]["hyperBoostActive"], true);
-    let published = rig.published();
+    let sent = rig.io.sent.lock().unwrap().len();
+    let later = rig.observe(0);
+    tokio::pin!(later);
+    // One poll reaches the lane, which the earlier one holds until it is
+    // polled again, however long its wait for the sample has left.
+    std::future::poll_fn(|cx| {
+        assert!(later.as_mut().poll(cx).is_pending(), "waits for the lane");
+        std::task::Poll::Ready(())
+    })
+    .await;
+    assert_eq!(rig.io.sent.lock().unwrap().len(), sent);
     drop(release);
-    assert!(earlier.await.is_none());
-    assert_eq!(rig.published(), published);
-    for published in published {
+    let (earlier, later) = tokio::join!(earlier, later);
+    assert_eq!(
+        earlier.unwrap()["confirmedState"]["hyperBoostActive"],
+        false
+    );
+    assert_eq!(later.unwrap()["confirmedState"]["hyperBoostActive"], true);
+    for published in rig.published() {
         assert_eq!(published["confirmedState"]["hyperBoostActive"], true);
     }
+    true
 }
 
 /// Stop ends the GPU worker and its held session without waiting for the

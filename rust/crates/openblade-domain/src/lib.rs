@@ -15,7 +15,7 @@ extern crate std;
 
 #[cfg(feature = "thermal-history")]
 pub mod battery_history;
-#[cfg(feature = "profile-set")]
+#[cfg(any(feature = "cooling-pad", feature = "profile-set"))]
 pub mod cooling_pad;
 #[cfg(feature = "driver-mode-history")]
 pub mod driver_mode_history;

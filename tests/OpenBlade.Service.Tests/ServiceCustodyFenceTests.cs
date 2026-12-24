@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Service.Tests;
 
@@ -10,8 +11,11 @@ namespace OpenBlade.Service.Tests;
 // reason, construct nothing after the custody startup, and stop through the
 // host lifetime, which is what reports SERVICE_STOPPED to SCM. Contention is
 // never a fence: it is retried, then fails startup so SCM restarts the Service.
-public sealed class ServiceCustodyFenceTests
+public sealed class ServiceCustodyFenceTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     public static TheoryData<string> Fences => ["refused", "structural", "invalid-data", "access"];
 
     [Theory]
