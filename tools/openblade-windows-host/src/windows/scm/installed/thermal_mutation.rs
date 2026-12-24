@@ -1344,6 +1344,7 @@ impl Runtime {
                 unconfirmed: store.unconfirmed(),
                 in_doubt,
                 settings_held: store.configuration_held(),
+                journal_held: store.journal_held(),
             })
         }));
     }

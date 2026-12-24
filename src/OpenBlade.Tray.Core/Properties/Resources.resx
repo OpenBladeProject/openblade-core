@@ -1970,4 +1970,7 @@ Details: {1}</value>
   <data name="Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation." xml:space="preserve">
     <value>Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation.</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file.</value>
+  </data>
 </root>

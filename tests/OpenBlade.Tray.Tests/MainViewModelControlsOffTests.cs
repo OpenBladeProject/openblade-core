@@ -20,6 +20,7 @@ public sealed partial class MainViewModelTests
     [InlineData(5, false)]
     [InlineData(6, true)]
     [InlineData(7, true)]
+    [InlineData(9, true)]
     public void ControlsOffMessage_SaysWhyAndWhatToDo(int value, bool restartCanHelp)
     {
         using var culture = new CultureScope("en-US");

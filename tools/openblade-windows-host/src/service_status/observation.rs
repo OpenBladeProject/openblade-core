@@ -68,6 +68,7 @@ pub(crate) enum ControlsOff {
     LaptopReadUnavailable = 6,
     SavedSettingsUnreadable = 7,
     InstallationUnverified = 8,
+    ChangeNotRecorded = 9,
 }
 #[cfg(feature = "service-mailbox-observation-v1")]
 const CONTROLS_OFF_REASON: &str = "controlsOffReason";

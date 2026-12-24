@@ -78,6 +78,11 @@ async fn statuses() -> Vec<(&'static str, Snapshot)> {
     rig.custody.live.store(false, Ordering::Release);
     all.push(("the installation is unverified", answered(&rig).await));
     rig.stop().await;
+    let rig = Rig::new(MemoryFiles::default());
+    rig.files.fail_prepared.store(1, Ordering::Release);
+    assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+    all.push(("a change was not recorded", answered(&rig).await));
+    rig.stop().await;
     healthy.stop().await;
     all
 }
@@ -155,17 +160,37 @@ async fn a_passing_refusal_gives_no_reason() {
     assert_eq!(reason(&doubted), 0);
 }
 
-/// A journal row that was not stored blocks writes until the next start, but
-/// says nothing about the saved settings.
+/// A journal row that was not stored, Prepared or intent, holds every write of
+/// this process, and no later read ends that. The next start is free when
+/// nothing was left behind.
 #[tokio::test]
-async fn an_unstored_journal_row_does_not_name_the_settings() {
-    let rig = Rig::new(MemoryFiles::default());
-    rig.files.fail_prepared.store(1, Ordering::Release);
-    assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
-    assert!(rig.files.prepared_attempts.load(Ordering::Acquire) > 0);
-    let held = answered(&rig).await;
-    assert!(blocked(&held));
-    assert_eq!(reason(&held), 0);
+async fn an_unstored_journal_row_is_named_until_the_next_start() {
+    for intent in [false, true] {
+        let rig = Rig::new(MemoryFiles::default());
+        if intent {
+            rig.files.fail_first_intent.store(1, Ordering::Release);
+        } else {
+            rig.files.fail_prepared.store(1, Ordering::Release);
+        }
+        assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+        rig.files.fail_first_intent.store(0, Ordering::Release);
+        rig.files.fail_prepared.store(0, Ordering::Release);
+        for _ in 0..2 {
+            let held = answered(&rig).await;
+            assert_eq!(reason(&held), ControlsOff::ChangeNotRecorded as i32);
+            assert!(blocked(&held));
+        }
+        assert_eq!(rig.set(92, value(1, 1)).await["result"]["status"], 2);
+        assert_eq!(rig.port.state.lock().unwrap().writes, 0);
+        if !intent {
+            let restarted = Rig::restarted(rig.files.clone());
+            let status = answered(&restarted).await;
+            assert_eq!(reason(&status), 0);
+            assert!(!blocked(&status));
+            restarted.stop().await;
+        }
+        rig.stop().await;
+    }
 }
 
 #[cfg(not(any(

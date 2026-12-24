@@ -1564,6 +1564,13 @@ impl Storage {
             .lock()
             .is_ok_and(|s| s.configuration_failed || s.configuration_changed)
     }
+    /// Whether this store gave its journal up, because a record of a change was
+    /// not stored or settled, unless `configuration_held` says why it stopped.
+    /// Nothing in this process releases that either: another read finds the
+    /// same store, and only the next start reads the journal afresh.
+    pub(super) fn journal_held(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.quarantined)
+    }
     pub(super) fn configuration_failed(&self) -> bool {
         self.state.lock().map_or(true, |s| s.configuration_failed)
     }

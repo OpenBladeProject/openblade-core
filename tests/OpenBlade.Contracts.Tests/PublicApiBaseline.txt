@@ -496,6 +496,7 @@ type enum OpenBlade.Contracts.ControlResultStatus
   field const OpenBlade.Contracts.ControlResultStatus Unchanged = 1
 type enum OpenBlade.Contracts.ControlsOffReason
   field System.Int32 value__
+  field const OpenBlade.Contracts.ControlsOffReason ChangeNotRecorded = 9
   field const OpenBlade.Contracts.ControlsOffReason ChangeUnconfirmed = 4
   field const OpenBlade.Contracts.ControlsOffReason FansNotReturned = 5
   field const OpenBlade.Contracts.ControlsOffReason InstallationUnverified = 8

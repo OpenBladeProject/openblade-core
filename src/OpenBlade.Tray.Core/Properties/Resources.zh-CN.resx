@@ -1970,4 +1970,7 @@
   <data name="Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation." xml:space="preserve">
     <value>由于 OpenBlade 已无法验证其安装文件，笔记本控制功能已禁用。请重新启动电脑。如果控制功能仍未恢复，请修复安装。</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>由于 OpenBlade 无法保存某项更改的记录，笔记本控制功能已禁用。请重新启动电脑。如果控制功能仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
+  </data>
 </root>

@@ -523,6 +523,8 @@ public enum ControlsOffReason
     SavedSettingsUnreadable = 7,
     // The installed files of the running service no longer verify.
     InstallationUnverified = 8,
+    // The record that goes with a change was not stored.
+    ChangeNotRecorded = 9,
 }
 
 public sealed record ServiceStatusSnapshot(

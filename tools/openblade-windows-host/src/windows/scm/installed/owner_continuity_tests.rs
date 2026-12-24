@@ -829,6 +829,7 @@ fn every_lasting_cause_has_one_reason() {
         Lasting {
             unclean: Some(unclean),
             settings_held: true,
+            journal_held: true,
             ..Lasting::default()
         }
         .reason()
@@ -850,9 +851,11 @@ fn every_lasting_cause_has_one_reason() {
     }
     assert_eq!(Lasting::default().reason(), None);
     let mut lasting = Lasting {
-        settings_held: true,
+        journal_held: true,
         ..Lasting::default()
     };
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangeNotRecorded));
+    lasting.settings_held = true;
     assert_eq!(lasting.reason(), Some(ControlsOff::SavedSettingsUnreadable));
     lasting.unclean = Some(Unclean::FanOwned);
     lasting.reader_lost = true;

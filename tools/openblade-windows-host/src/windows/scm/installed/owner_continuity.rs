@@ -156,6 +156,9 @@ pub(in crate::installed) struct Lasting {
     /// The saved settings were not stored, or changed outside this process
     /// (`Storage::configuration_held`).
     pub(in crate::installed) settings_held: bool,
+    /// A record of a change was not stored or settled (`Storage::journal_held`).
+    /// It stays set beside `settings_held`, which names the cause then.
+    pub(in crate::installed) journal_held: bool,
 }
 impl Lasting {
     /// The one mapping to the contract's reasons. What went wrong in this
@@ -177,9 +180,8 @@ impl Lasting {
             Some(Unclean::OwnerBudget) => Some(ControlsOff::SessionRecordFull),
             Some(Unclean::ThermalUnsettled) => Some(ControlsOff::ChangeUnconfirmed),
             Some(Unclean::FanOwned) => Some(ControlsOff::FansNotReturned),
-            None => self
-                .settings_held
-                .then_some(ControlsOff::SavedSettingsUnreadable),
+            None if self.settings_held => Some(ControlsOff::SavedSettingsUnreadable),
+            None => self.journal_held.then_some(ControlsOff::ChangeNotRecorded),
         }
     }
 }

@@ -2080,4 +2080,7 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation." xml:space="preserve">
     <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúld nó lóngér vérífý íts ínstálléd fílés. Réstárt thé láptóp. Íf cóntróls stáý óff, répáír thé ínstállátíón. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t sávé íts récórd óf á chángé. Réstárt thé láptóp. Íf cóntróls stáý óff, ópén Ábóút ánd séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

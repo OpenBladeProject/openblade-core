@@ -1970,4 +1970,7 @@
   <data name="Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation." xml:space="preserve">
     <value>Управление ноутбуком отключено, поскольку OpenBlade больше не удаётся проверить свои установленные файлы. Перезагрузите ноутбук. Если управление не восстановится, восстановите установку.</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось сохранить в журнале запись об изменении. Перезагрузите ноутбук. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
+  </data>
 </root>

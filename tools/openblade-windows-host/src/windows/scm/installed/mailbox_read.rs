@@ -1756,6 +1756,8 @@ pub(super) struct WriteFence {
     /// The saved settings hold every write until this process ends
     /// (`Storage::configuration_held`).
     pub(super) settings_held: bool,
+    /// So does the journal (`Storage::journal_held`).
+    pub(super) journal_held: bool,
 }
 /// The subsystem of the write `entry` leaves unconfirmed, or none: a settled
 /// row, and a Prepared one, which reached no submission (managed
@@ -3438,6 +3440,7 @@ impl ReadSource {
             reader_lost: self.reader_lost.get(),
             unclean,
             settings_held: fence.settings_held,
+            journal_held: fence.journal_held,
         };
         value
             .with_recovery_only(unclean.map(Unclean::message))
@@ -3497,6 +3500,7 @@ impl ReadSource {
             unconfirmed: subsystem::JOURNALED,
             in_doubt: 0,
             settings_held: false,
+            journal_held: false,
         };
         match self.lease.journal_read_release(true) {
             Ok(None) => {}
@@ -3536,6 +3540,7 @@ impl ReadSource {
                 unconfirmed,
                 in_doubt: 0,
                 settings_held: false,
+                journal_held: false,
             },
             true,
         )

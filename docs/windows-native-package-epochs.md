@@ -178,10 +178,11 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
 | 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
+| 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored or settled (`Storage::journal_held`) |
 
 `Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
-causes hold, it names 8 before 6, then what the last process left, then 7:
-what went wrong in this process says what to do now.
+causes hold, it names 8 before 6, then what the last process left, then 7 before
+9: what went wrong in this process says what to do now.
 
 Only a cause that stays until the process ends gives a reason. These block
 writes without one:
@@ -193,11 +194,13 @@ writes without one:
 - Saved settings that could not be opened. The same refusal comes from a
   session change or a file that is open for a moment, and the next request
   opens them again.
-- A journal record that could not be stored. It lasts until the next start, as a
-  reason would, but no value describes it yet: the Tray shows its general text,
-  or asks for Check current state when a write is in doubt.
 - A Stop that is running. It ends the custody too, but not because the
   installation changed.
+
+After value 9 the Service sends no more writes, and Check current state cannot
+end that, so the Tray asks for a restart. The controls come back when the
+failure left nothing behind. A stage or an unsettled row that it did leave is an unclean
+end, and the next start names it with one of values 1 to 5.
 
 Value 7 belongs to the signed-in user's settings. Another caller does not get
 it, and settings opened for another user start without it. The Service process
@@ -215,8 +218,8 @@ Before cutover:
 - A package has to serve the diagnostics export. The native Service has it as
   `service-diagnostics-export-v1`, and both package readers refuse that
   feature. Until one is admitted, the command reports that the export failed,
-  and the texts for values 1 to 7 name a step that does not work. Admitting it
-  needs its own review.
+  and the texts for every value but 8 name a step that does not work.
+  Admitting it needs its own review.
 
 The journal is part of the rule because its rows belong to the run that
 wrote them. Setup's exit classification
