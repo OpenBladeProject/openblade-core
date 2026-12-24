@@ -577,12 +577,14 @@ impl Permit for BatteryPermit {
                 "Complete battery transaction budget is unavailable; no setter was submitted."
             }
             Refusal::PowerChanged => "Battery operation source changed before submission.",
-            // NoDirectPath, Deadline, ThermalPending and NoFanRecipe are
-            // thermal-recipe refusals; a battery permit never plans one.
+            // NoDirectPath, Deadline, ThermalPending, NoFanRecipe and
+            // SelectorChanged are thermal-recipe refusals; a battery permit
+            // never plans one.
             Refusal::CurrentAdmission
             | Refusal::UnclassifiedBlocked
             | Refusal::Deadline
             | Refusal::NoFanRecipe(_)
+            | Refusal::SelectorChanged
             | Refusal::ThermalPending => "Fresh battery admission is unavailable.",
             #[cfg(not(feature = "service-thermal-hyperboost-exit-v1"))]
             Refusal::NoDirectPath => "Fresh battery admission is unavailable.",

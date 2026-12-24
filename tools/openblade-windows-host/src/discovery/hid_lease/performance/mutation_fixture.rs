@@ -49,6 +49,9 @@ pub(crate) struct State {
     pub(crate) recommended: u8,
     pub(crate) selectors: [u8; 2],
     pub(crate) fans: [u8; 2],
+    // Firmware keeps one manual flag for both channels: a 0D/02 setter for
+    // either changes what both report.
+    pub(crate) shared_flag: bool,
     pub(crate) custom_levels: [u8; 2],
     // Acknowledge 0D/07 level setters without applying them.
     pub(crate) ignore_levels: bool,
@@ -61,6 +64,9 @@ pub(crate) struct State {
     // from that power read on.
     pub(crate) power_status: u8,
     pub(crate) change_power_status: Option<(usize, u8)>,
+    // The selectors and manual flags another program leaves by the time that
+    // 07/8C read is answered, so the next 0D/82 reads them.
+    pub(crate) change_channels: Option<(usize, [u8; 2], [u8; 2])>,
     // Windows ACLineStatus the test custody reports instead of deriving it
     // from the adapter level: Some(None) is unknown.
     pub(crate) windows_on_battery: Option<Option<bool>>,
@@ -793,7 +799,11 @@ impl Port for MemoryPort {
                         let index = (payload[1] - 1) as usize;
                         if command == 2 {
                             s.selectors[index] = payload[2];
-                            s.fans[index] = payload[3];
+                            if s.shared_flag {
+                                s.fans = [payload[3]; 2];
+                            } else {
+                                s.fans[index] = payload[3];
+                            }
                         }
                         // 0D/07 [1, component, level]: CPU 1, GPU 2.
                         if command == 7 && !s.ignore_levels {
@@ -925,6 +935,11 @@ impl Port for MemoryPort {
                             && at == s.power_reads
                         {
                             s.power_status = status;
+                        }
+                        if let Some((at, selectors, fans)) = s.change_channels
+                            && at == s.power_reads
+                        {
+                            (s.selectors, s.fans) = (selectors, fans);
                         }
                         if let Some((at, windows)) = s.change_windows
                             && at == s.power_reads

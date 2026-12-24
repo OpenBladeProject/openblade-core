@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using OpenBlade.Deployment.Tests;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Setup.Tests;
 
@@ -13,8 +14,11 @@ namespace OpenBlade.Setup.Tests;
 // real Setup, and every way a guardian can stop a Setup run. A product refuses
 // such a package, so each test admits it for itself. RehearsedComputer explains
 // what is real, and NativeLifecycleRehearsalTests rehearses the rest.
-public sealed class NativeGuardianRehearsalTests
+public sealed class NativeGuardianRehearsalTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string Guardian = "OpenBlade.FanStop.Guardian.exe";
     internal const string StillRunning = "Fan Stop is still running. Restart the computer, then run Setup again.";
     internal const string Pending = "Fan Stop has not finished. Restart the computer, then run Setup again. If this message returns, report it on GitHub.";

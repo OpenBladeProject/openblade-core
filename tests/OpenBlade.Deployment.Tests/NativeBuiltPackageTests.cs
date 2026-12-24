@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using OpenBlade.NativeCustody;
 using OpenBlade.NativeInventoryTool;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -17,6 +18,8 @@ namespace OpenBlade.Deployment.Tests;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class NativeBuiltPackageTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+
     private const string VectorsFile = "native-package-built-v1.json";
     private const string RegenerateVariable = "OPENBLADE_REGENERATE_NATIVE_BUILT_PACKAGE";
     private const string ProductVersion = "65535.1.2.3";
@@ -33,6 +36,7 @@ public sealed class NativeBuiltPackageTests : IDisposable
 
     public void Dispose()
     {
+        fixtures.Dispose();
         if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
     }
 

@@ -1334,6 +1334,11 @@ mod tests {
             Fans::of(FanMode::FIXED, UNCLASSIFIED_EXTERNAL, performance),
             Fans::Manual
         );
+        let silent = Some(Destination::Preset(Preset::Silent));
+        for power in [0, 2, UNCLASSIFIED_EXTERNAL] {
+            assert_eq!(Fans::of(FanMode::FIXED, power, silent), Fans::Manual);
+            assert_eq!(Fans::of(FanMode::MAXIMUM, power, silent), Fans::Manual);
+        }
         // The battery selectors are kept on battery and classified external
         // power.
         let battery_saver = Some(Destination::Preset(Preset::BatterySaver));
@@ -1355,6 +1360,7 @@ mod tests {
         };
         assert_eq!(Fans::of(FanMode::MANUAL_CURVE, 0, balanced), curve);
         assert_eq!(Fans::of(FanMode::MANUAL_CURVE, 2, performance), curve);
+        assert_eq!(Fans::of(FanMode::MANUAL_CURVE, 0, silent), curve);
         assert_eq!(
             Fans::of(FanMode::MANUAL_CURVE, UNCLASSIFIED_EXTERNAL, balanced),
             curve
@@ -1365,17 +1371,14 @@ mod tests {
         }));
         for (mode, power, destination) in [
             (FanMode::MANUAL_CURVE, 1, balanced),
-            (
-                FanMode::MANUAL_CURVE,
-                0,
-                Some(Destination::Preset(Preset::Silent)),
-            ),
             (FanMode::STOP, 0, balanced),
             (FanMode::FIXED, 1, performance),
             (FanMode::FIXED, UNCLASSIFIED_EXTERNAL, battery_saver),
             (FanMode::MANUAL_CURVE, 1, battery_saver),
-            (FanMode::FIXED, 0, Some(Destination::Preset(Preset::Silent))),
+            (FanMode::FIXED, 1, silent),
+            (FanMode::MANUAL_CURVE, 1, silent),
             (FanMode::FIXED, 0, custom),
+            (FanMode::MANUAL_CURVE, 0, custom),
             (FanMode::FIXED, 0, None),
         ] {
             assert_eq!(
@@ -1491,8 +1494,8 @@ mod tests {
     fn an_unplanned_fan_intent_is_no_change_on_automatic_fans_and_blocks_on_manual_ones() {
         let now = Instant::now();
         let silent = desired(Preset::Silent, Fans::Unplanned);
-        // Automatic firmware fans under a saved Silent + Fixed are projected,
-        // so they are OpenBlade's own Automatic fans.
+        // Automatic firmware fans under a saved fan intent native cannot apply
+        // are projected, so they are OpenBlade's own Automatic fans.
         let mut tracker = baselined(O::SilentAutomatic);
         assert_eq!(
             tracker.decide(O::SilentAutomatic, silent, Mode::Overwrite, false, now),
