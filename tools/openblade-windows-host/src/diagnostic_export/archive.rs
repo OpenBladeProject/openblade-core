@@ -13,6 +13,8 @@
 //!   support evidence, and managed writes the entry only when it does.
 //! - the three `capability.rz09-0581.*` configuration keys are
 //!   `Unavailable`: native has no `Rz090581CapabilityDiagnostics` source.
+//! - `thermal-history.json` is native's own: managed keeps no thermal
+//!   history. It is absent before the Service read one.
 //! - `logs.jsonl` is empty: native has no `ILogger` or trace producer.
 
 use serde_json::Value;
@@ -38,6 +40,7 @@ pub(crate) struct Request {
     pub(crate) metadata: HostMetadata,
     pub(crate) firmware_queries: Vec<FirmwareQuery>,
     pub(crate) hid_descriptors: HidDescriptorReport,
+    pub(crate) thermal_segments: Option<u64>,
     pub(crate) live_readings_enabled: bool,
 }
 
@@ -59,6 +62,7 @@ pub(crate) struct Bundle {
     pub(crate) firmware_queries: Vec<FirmwareQuery>,
     /// Managed writes `hid-descriptors.json` only when the bundle has one.
     pub(crate) hid_descriptors: Option<HidDescriptorReport>,
+    pub(crate) thermal_segments: Option<u64>,
 }
 
 pub(crate) fn build(request: Request, cancel: &Cancel) -> Result<Archive, Failure> {
@@ -83,6 +87,7 @@ pub(crate) fn build_bounded(
         tokens: request.metadata.tokens,
         firmware_queries: request.firmware_queries,
         hid_descriptors: Some(request.hid_descriptors),
+        thermal_segments: request.thermal_segments,
     };
     let mut writer = Writer::bounded(request.metadata.local_time.dos(), limit);
     for (name, text) in entries(&bundle, cancel)? {
@@ -109,7 +114,7 @@ pub(crate) fn entries(
     let redact = |text: &str| plan.apply(text);
     // `WriteJsonEntryAsync` with the bundle tokens: names and values.
     let redacted = |value: &Json| value.redacted(&redact, true).write(true);
-    let mut entries = Vec::with_capacity(11);
+    let mut entries = Vec::with_capacity(12);
     entries.push(("versions.json", redacted(&bundle.versions)));
     entries.push(("device.json", redacted(&bundle.device)));
     entries.push((
@@ -199,6 +204,12 @@ pub(crate) fn entries(
         ])
         .write(true),
     ));
+    if let Some(segments) = bundle.thermal_segments {
+        entries.push((
+            "thermal-history.json",
+            Json::object([("sealedSegments", count(segments))]).write(true),
+        ));
+    }
     cancel.check()?;
     // `WriteLogEntryAsync`: one compact `{ line }` per line, its member name
     // redacted too, each followed by `Environment.NewLine`.

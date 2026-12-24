@@ -169,6 +169,7 @@ fn sources(history: Arc<History>, metadata: Arc<dyn Metadata>) -> Sources {
         metadata,
         firmware_queries: Box::leak(Box::default()),
         hid_descriptors: Arc::new(Recorded::of(None)),
+        thermal_segments: None,
     }
 }
 
@@ -439,6 +440,33 @@ async fn the_archive_carries_the_firmware_query_record() {
 #[test]
 fn the_service_exports_its_own_process_record() {
     assert!(std::ptr::eq(Sources::service().firmware_queries, &PROCESS));
+}
+
+/// The count the source hands over is the one the archive carries.
+#[tokio::test]
+async fn the_archive_carries_the_sealed_segments_of_the_source() {
+    let source: Shared = Rc::new(Mutex::new(Box::new(ExportSource {
+        inner: TestSource {
+            fault: Fault::None,
+            events: Events::default(),
+            publications: None,
+        },
+        sources: Sources {
+            thermal_segments: Some(7),
+            ..sources(empty_history(), fixed())
+        },
+    })));
+    let (result, reply) = exchange(SYSTEM, source, false).await;
+    result.unwrap();
+    let entries = archive_entries(&reply_value(&reply));
+    let (_, text) = entries
+        .iter()
+        .find(|(name, _)| name == "thermal-history.json")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(text).unwrap(),
+        json!({ "sealedSegments": 7 })
+    );
 }
 
 #[tokio::test]
@@ -885,6 +913,7 @@ async fn record_samples(samples: &[Sample]) -> String {
                     metadata,
                     firmware_queries: Box::leak(Box::default()),
                     hid_descriptors: Arc::new(Recorded::of(sample.hid.clone())),
+                    thermal_segments: None,
                 },
             },
             sample.served,

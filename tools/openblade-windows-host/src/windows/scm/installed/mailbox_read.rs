@@ -123,6 +123,11 @@ struct ReadLease {
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[cfg_attr(not(feature = "service-diagnostics-export-v1"), allow(dead_code))]
     fold_failures: Vec<String>,
+    #[cfg(all(
+        feature = "service-thermal-mutation-v1",
+        feature = "service-diagnostics-export-v1"
+    ))]
+    segments: super::ownership::durable::SegmentCount,
     // 0 acquired, 1 revoked/quarantined, 2 successfully retired.
     state: AtomicU8,
 }
@@ -951,6 +956,11 @@ impl ReadLease {
         };
         origin.verify()?;
         Ok(Arc::new(Self {
+            #[cfg(all(
+                feature = "service-thermal-mutation-v1",
+                feature = "service-diagnostics-export-v1"
+            ))]
+            segments: owner.segments(),
             origin,
             resources: Mutex::new(Some(Resources {
                 root,
@@ -1424,6 +1434,17 @@ impl MailboxSource {
             Self::NoReader { .. } => &[],
         }
     }
+    /// The sealed segments of the thermal history, once it was read.
+    #[cfg(all(
+        feature = "service-thermal-mutation-v1",
+        feature = "service-diagnostics-export-v1"
+    ))]
+    pub(super) fn sealed_segments(&self) -> Option<u64> {
+        match self {
+            Self::Reader(reader) => reader.segments.get(),
+            Self::NoReader { .. } => None,
+        }
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(super) fn fatal_evidence(&self) -> Arc<Mutex<Option<&'static str>>> {
         match self {
@@ -1688,6 +1709,11 @@ pub(super) struct ReadSource {
         feature = "service-diagnostics-export-v1"
     ))]
     fold_failures: Rc<[String]>,
+    #[cfg(all(
+        feature = "service-thermal-mutation-v1",
+        feature = "service-diagnostics-export-v1"
+    ))]
+    pub(super) segments: super::ownership::durable::SegmentCount,
     worker: Rc<RefCell<Worker<ReadAdmission>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     mutation: Rc<RefCell<Option<MutationLane>>>,
@@ -1785,7 +1811,10 @@ impl ReadSource {
             feature = "service-thermal-mutation-v1",
             feature = "service-diagnostics-export-v1"
         ))]
-        let fold_failures = lease.fold_failures.iter().cloned().collect();
+        let (fold_failures, segments) = (
+            lease.fold_failures.iter().cloned().collect(),
+            lease.segments.clone(),
+        );
         let source = Self::compose(lease, |custody| {
             native_read_worker(move || custody.authorize())
         });
@@ -1795,6 +1824,7 @@ impl ReadSource {
         ))]
         let source = Self {
             fold_failures,
+            segments,
             ..source
         };
         // The Fan Stop supply query reads Windows power as a request
@@ -1885,6 +1915,11 @@ impl ReadSource {
                 feature = "service-diagnostics-export-v1"
             ))]
             fold_failures: Rc::default(),
+            #[cfg(all(
+                feature = "service-thermal-mutation-v1",
+                feature = "service-diagnostics-export-v1"
+            ))]
+            segments: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             factories: None,
             worker: Rc::new(RefCell::new(worker)),

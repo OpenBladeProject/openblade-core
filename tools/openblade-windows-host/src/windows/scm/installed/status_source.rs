@@ -1011,6 +1011,7 @@ impl StatusSource for GuardedStatus {
         if let Some(runtime) = &self.mutation {
             sources.history = runtime.diagnostic_history();
         }
+        sources.thermal_segments = self.mailbox.sealed_segments();
         sources
     }
     #[cfg(feature = "service-mailbox-observation-v1")]

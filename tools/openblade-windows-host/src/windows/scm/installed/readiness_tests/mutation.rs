@@ -11564,3 +11564,18 @@ async fn the_pre_capture_verdict_is_read_once_and_a_failed_read_is_retried() {
     );
     failing.stop().await;
 }
+
+/// The export reads the count that the reader shares with the store of the
+/// journal, and none before that store read its history.
+#[cfg(feature = "service-diagnostics-export-v1")]
+#[tokio::test]
+async fn the_export_carries_the_segment_count_of_the_journal() {
+    let rig = Rig::new(MemoryFiles::default());
+    let exported = async || rig.source.lock().await.diagnostics().thermal_segments;
+    assert_eq!(exported().await, None);
+    rig.reader.segments.record(0);
+    assert_eq!(exported().await, Some(0));
+    rig.reader.segments.record(3);
+    assert_eq!(exported().await, Some(3));
+    rig.stop().await;
+}

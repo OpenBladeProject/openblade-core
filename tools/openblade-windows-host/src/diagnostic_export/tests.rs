@@ -58,6 +58,7 @@ fn bundle(versions: Json, history: Snapshot, tokens: Vec<String>) -> Bundle {
         tokens,
         firmware_queries: Vec::new(),
         hid_descriptors: None,
+        thermal_segments: None,
     }
 }
 
@@ -218,6 +219,7 @@ fn read_bundle(input: &Value) -> Bundle {
             .get("hidDescriptors")
             .filter(|report| !report.is_null())
             .map(|report| serde_json::from_value(report.clone()).unwrap()),
+        thermal_segments: None,
     }
 }
 
@@ -421,6 +423,7 @@ fn request(status: Value, history: Snapshot) -> Request {
         metadata: metadata(Vec::new()),
         firmware_queries: Vec::new(),
         hid_descriptors: Report::model_not_recognized(),
+        thermal_segments: None,
         live_readings_enabled: false,
     }
 }
@@ -457,6 +460,22 @@ fn an_archive_reads_back_with_the_managed_entry_order() {
             "logs.jsonl",
         ]
     );
+}
+
+/// The sealed segments are native's own entry, before the last one, and only
+/// where a history was read.
+#[test]
+fn an_archive_reports_the_sealed_segments_of_the_thermal_history() {
+    for segments in [0, 33] {
+        let mut request = request(native_status(), Snapshot::default());
+        request.thermal_segments = Some(segments);
+        let archive = build(request, &Cancel::default()).unwrap();
+        let entries = read::entries(&archive.bytes);
+        let (name, text) = &entries[entries.len() - 2];
+        assert_eq!((entries.len(), name.as_str()), (12, "thermal-history.json"));
+        let value: Value = serde_json::from_slice(text.as_ref()).unwrap();
+        assert_eq!(value, json!({ "sealedSegments": segments }));
+    }
 }
 
 // The archive copies the record beside a history whose tokens occur in it.

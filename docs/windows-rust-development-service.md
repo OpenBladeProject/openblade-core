@@ -1353,7 +1353,8 @@ for competing controllers. Entries keep
 managed's names, order and text: `versions.json`, `device.json`,
 `device-verification.json`, `capabilities.json`, `configuration.json`,
 `command-results.json`, `service-history.json`, `firmware-queries.json`,
-`hid-descriptors.json`, `hyperboost-ownership.json` and `logs.jsonl`, UTF-8 without a BOM, indented
+`hid-descriptors.json`, `hyperboost-ownership.json` and `logs.jsonl`, with native's own
+`thermal-history.json` before the last, UTF-8 without a BOM, indented
 with CRLF and escaped as `JavaScriptEncoder.Default` does. Redaction is
 managed's: the sensitive-token plan (longest first, ordinal and case-insensitive)
 over the same entries and members, and `DiagnosticText.Redact` with the
@@ -1374,6 +1375,7 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 | `firmware-queries.json` | The bounded record of the firmware getters this Service sent (below). |
 | `hid-descriptors.json` | Managed's `HidDescriptorDiagnosticReport` of the status model's exact VID/PID, read natively (below). |
 | `hyperboost-ownership.json` | Managed's `Missing` record: native has no HyperBoost ownership store. |
+| `thermal-history.json` | Native only: `sealedSegments`, how many sealed segments the thermal journal had when this process last read it. It is a count held in memory, so an export waits for no roll. Absent before the first read and without the thermal runtime. |
 | `experimental-support.json` | Absent, as managed omits it without an experimental model. |
 | `logs.jsonl` | Empty: native has no `ILogger` or trace producer. |
 
@@ -2174,7 +2176,7 @@ projections are in `service_status/observation.rs`.
   charge included). Before the first capture the row comes from the journal
   read at start, so a restarted Service names it from its first status.
 - An intent row whose save could not be confirmed, a journal that cannot be
-  read and an interrupted rollover name all three.
+  read and files of a roll that it does not explain name all three.
 - An uncertain GPU clock submission names Performance.
 - A latched lighting doubt names Lighting (3).
 - A write that is still running, a failed save and a failed preparation name

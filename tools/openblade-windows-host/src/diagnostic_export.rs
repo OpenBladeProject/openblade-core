@@ -214,6 +214,8 @@ pub(crate) struct Sources {
     /// The record of the getters this Service sent.
     pub(crate) firmware_queries: &'static Record,
     pub(crate) hid_descriptors: Arc<dyn hid_descriptors::HidDescriptors>,
+    /// The sealed segments of the thermal history, where one was read.
+    pub(crate) thermal_segments: Option<u64>,
 }
 
 impl Sources {
@@ -227,6 +229,7 @@ impl Sources {
             metadata: Arc::new(WindowsHost),
             firmware_queries: &PROCESS,
             hid_descriptors: Arc::new(hid_descriptors::WindowsHidDescriptors),
+            thermal_segments: None,
         }
     }
 }
