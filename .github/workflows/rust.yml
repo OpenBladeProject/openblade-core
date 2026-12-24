@@ -1438,7 +1438,13 @@ jobs:
               @('openblade-windows-service-candidate', 'service-profiles-v1', 'driver_mode_absent'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'job_tests'),
               @('openblade-windows-service-candidate', 'service-metadata-only-v1', 'service_status::object_tests'),
-              @('openblade-windows-service-candidate', 'service-profiles-v1', 'device_mode'))) {
+              @('openblade-windows-service-candidate', 'service-profiles-v1', 'device_mode'),
+              # Settling a fan change that stopped between its setters, with
+              # and without the lifecycle's epoch.
+              ($fanCurve + 'fan_settlement'),
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'),
+              # The battery fans' reapply needs thermal convergence.
+              ($fanCurveWide + 'fan_battery'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
