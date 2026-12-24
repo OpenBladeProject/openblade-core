@@ -70,15 +70,22 @@ impl Opened {
     /// keeps it. Every user may read a driver package and so lock a range of
     /// its files, which must not refuse the driver (`Unlocked`).
     pub(super) fn read(file: File) -> Result<Self, Reject> {
-        let length = file.metadata()?.len();
-        if length > MAXIMUM_PACKAGE_FILE {
-            return Err(reject(
-                "PackageFileTooLarge",
-                "The driver package file exceeds the inspection bound.",
-            ));
-        }
+        let bounded = |length: u64| {
+            if length > MAXIMUM_PACKAGE_FILE {
+                return Err(reject(
+                    "PackageFileTooLarge",
+                    "The driver package file exceeds the inspection bound.",
+                ));
+            }
+            Ok(length)
+        };
+        let length = bounded(file.metadata()?.len())?;
         let mut data = Vec::with_capacity(length as usize);
-        Unlocked::new(&file).read_to_end(&mut data)?;
+        // The size was read before the content: the content itself is bounded.
+        Unlocked::new(&file)
+            .take(MAXIMUM_PACKAGE_FILE + 1)
+            .read_to_end(&mut data)?;
+        bounded(data.len() as u64)?;
         Ok(Self {
             data,
             hold: Some(file),

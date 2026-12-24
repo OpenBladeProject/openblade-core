@@ -1461,12 +1461,18 @@ fn a_locked_package_file_is_read_like_any_other() {
 }
 
 #[test]
-fn a_package_file_over_the_bound_is_refused_unread() {
+fn a_package_file_is_read_up_to_the_bound_and_no_further() {
+    let bound = package::MAXIMUM_PACKAGE_FILE;
     let fixture = Fixture::new();
     let path = fixture.file("driver.sys");
-    let file = OpenOptions::new().write(true).open(&path).unwrap();
-    file.set_len(package::MAXIMUM_PACKAGE_FILE + 1).unwrap();
-    drop(file);
+    let resize = |length| {
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(length).unwrap();
+    };
+    resize(bound);
+    let read = package_file(&path).map(|opened| opened.data.len() as u64);
+    assert_eq!(read, Ok(bound));
+    resize(bound + 1);
     assert_eq!(
         package_file(&path).err().map(|refused| refused.reason),
         Some("PackageFileTooLarge")
