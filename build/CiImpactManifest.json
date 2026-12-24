@@ -139,8 +139,11 @@
     },
     {
       "patterns": ["src/OpenBlade.Tray/ActiveSessionAgent.cs", "src/OpenBlade.Tray/WindowsRegistryReader.cs"],
-      "testProjects": ["tests/OpenBlade.DeploymentClient.Tests/OpenBlade.DeploymentClient.Tests.csproj"],
-      "reason": "The deployment client links the Tray's Session Agent choice."
+      "testProjects": [
+        "tests/OpenBlade.DeploymentClient.Tests/OpenBlade.DeploymentClient.Tests.csproj",
+        "tests/OpenBlade.FirmwareSmoke.Tests/OpenBlade.FirmwareSmoke.Tests.csproj"
+      ],
+      "reason": "The deployment client and FirmwareSmoke link the Tray's Session Agent choice."
     },
     {
       "patterns": [
@@ -189,6 +192,7 @@
     {
       "patterns": ["tests/OpenBlade.Testing/CommittedNativeStore.cs"],
       "testProjects": [
+        "tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj",
         "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj",
         "tests/OpenBlade.FirmwareSmoke.Tests/OpenBlade.FirmwareSmoke.Tests.csproj"
       ],
