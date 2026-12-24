@@ -304,8 +304,9 @@ RZ09-0581; the read sends no setter.
 They follow every other query of the read job, in managed's order and with one
 second between them, and never take the job's last 500 ms. A getter whose
 exchange no longer fits is not sent and stays due. A reply that carries no
-value, such as a FAILED status or a policy this model does not have, leaves only
-its own member unknown. An exchange that does not complete seals the Reader, so
+value, such as a FAILED status or a policy this model does not have, leaves its
+own member unknown. The battery is known only while both of its getters are, as
+in managed: this model's temporary charge changes how its policy reads. An exchange that does not complete seals the Reader, so
 the getters after it wait for the next job; the thermal reading stands.
 
 Each getter is read under every new read admission and then at most every ten

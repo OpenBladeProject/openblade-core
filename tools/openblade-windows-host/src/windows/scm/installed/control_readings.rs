@@ -51,8 +51,8 @@ pub(in super::super) type Learned<T> = Option<Option<T>>;
 pub(in super::super) struct BatterySink {
     /// Records an accepted reading: the raw policy and the temporary charge.
     pub(in super::super) observe: Box<dyn Fn(Learned<u8>, Learned<bool>)>,
-    /// What is held for `BATTERY_WINDOW`: the raw policy, with the temporary
-    /// charge when that is held too.
+    /// What is held for `BATTERY_WINDOW`: the raw policy and the temporary
+    /// charge, when both are known.
     pub(in super::super) held: Box<dyn Fn() -> Option<(u8, Option<bool>)>>,
 }
 

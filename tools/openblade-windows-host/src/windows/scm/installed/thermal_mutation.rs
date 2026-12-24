@@ -4125,9 +4125,10 @@ impl RequestPermit {
 
 #[cfg(all(test, feature = "service-battery-policy-v1"))]
 impl Runtime {
-    pub(super) fn battery_clock_for_tests(&self) -> Rc<dyn Fn() -> Option<Instant>> {
+    /// When the held policy and temporary charge were read.
+    pub(super) fn battery_clock_for_tests(&self) -> Rc<dyn Fn() -> [Option<Instant>; 2]> {
         let history = self.battery_observation.clone();
-        Rc::new(move || history.lock().unwrap().policy.map(|(_, at)| at))
+        Rc::new(move || history.lock().unwrap().read_at_for_tests())
     }
 }
 

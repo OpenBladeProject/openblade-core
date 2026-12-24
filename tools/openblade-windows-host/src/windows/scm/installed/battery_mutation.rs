@@ -10,7 +10,7 @@ use openblade_domain::battery_history::{BatteryRecord, CONTRACT, Request};
 // Each getter owns its completion time. This history never authorizes a write.
 #[derive(Default)]
 pub(super) struct BatteryObservation {
-    pub(super) policy: Option<(u8, Instant)>,
+    policy: Option<(u8, Instant)>,
     temporary: Option<(bool, Instant)>,
 }
 impl BatteryObservation {
@@ -34,13 +34,23 @@ impl BatteryObservation {
         // v94 requires policy/protection when a battery group is present.
         // A still-young TFC observation remains internally retained at its own age.
         let raw = Self::current(self.policy, now, window)?;
-        let temporary = Self::current(self.temporary, now, window);
+        // This model's temporary charge changes how its policy reads, so an
+        // unknown one leaves the whole battery unknown (managed
+        // `ReadBatteryStateOnceAsync`, a dependent `failures` entry).
+        let temporary = Self::current(self.temporary, now, window)?;
         // The managed contract cannot represent Off + TFC true. Preserve both
         // observations internally; expose the conflicting group as unavailable.
-        if raw == 0x50 && temporary == Some(true) {
+        if raw == 0x50 && temporary {
             return None;
         }
-        Some((raw, temporary))
+        Some((raw, Some(temporary)))
+    }
+    #[cfg(all(test, feature = "service-battery-policy-v1"))]
+    pub(super) fn read_at_for_tests(&self) -> [Option<Instant>; 2] {
+        [
+            self.policy.map(|(_, at)| at),
+            self.temporary.map(|(_, at)| at),
+        ]
     }
     fn next_expiry(&self, now: Instant) -> Option<Instant> {
         [
@@ -654,24 +664,27 @@ impl Runtime {
                         }
                         wanted
                     });
+                let known = history.lock().is_ok_and(|mut history| {
+                    let now = Instant::now();
+                    if let Some(policy) = policy {
+                        history.policy = policy.map(|raw| (raw, now));
+                    }
+                    if let Some(temporary) = temporary {
+                        history.temporary = temporary.map(|on| (on, now));
+                    }
+                    history.projection_within(now, BATTERY_WINDOW).is_some()
+                });
+                // Managed's tracker observes a known battery only.
                 #[cfg(feature = "service-profile-triggers-v1")]
                 if let Ok(mut drift) = drift.lock() {
                     if retired {
                         drift.end_temporary_charge();
                     }
-                    drift.observe_battery(policy.flatten(), temporary.flatten());
+                    if known {
+                        drift.observe_battery(policy.flatten(), temporary.flatten());
+                    }
                 }
-                let _ = retired;
-                let Ok(mut history) = history.lock() else {
-                    return;
-                };
-                let now = Instant::now();
-                if let Some(policy) = policy {
-                    history.policy = policy.map(|raw| (raw, now));
-                }
-                if let Some(temporary) = temporary {
-                    history.temporary = temporary.map(|on| (on, now));
-                }
+                let _ = (retired, known);
             }),
             held: Box::new(move || {
                 held.lock()
@@ -1567,7 +1580,8 @@ mod observation_tests {
         assert_eq!(history.projection(at + window), Some((0xc6, Some(true))));
         assert_eq!(
             history.projection(at + window + std::time::Duration::from_secs(1)),
-            Some((0xc6, None))
+            None,
+            "an unknown temporary charge leaves the battery unknown"
         );
         assert_eq!(
             history.next_expiry(at + window * 2),

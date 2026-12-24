@@ -99,9 +99,10 @@ async fn a_fresh_service_publishes_every_value_before_any_request() {
     rig.stop().await;
 }
 
-/// A getter that gave no value leaves its own member unknown, as managed's
-/// null: an unknown policy drops the battery, and a control that was read
-/// before loses its reading.
+/// A getter that gave no value leaves its member unknown, as managed's null.
+/// The battery needs both of its getters: either one unknown drops it, also
+/// while the policy is read again and the temporary charge still backs off. A
+/// control that was read before loses its reading.
 #[tokio::test]
 async fn a_getter_without_a_value_leaves_its_member_unknown() {
     let rig = Rig::new(MemoryFiles::default());
@@ -122,11 +123,23 @@ async fn a_getter_without_a_value_leaves_its_member_unknown() {
         s.temporary_fail_read = true;
         s.one_shot_query_status = None;
     }
+    // Its second unanswered 07/8F in a row waits two intervals.
+    for _ in 0..2 {
+        let status = observed(&rig, INTERVAL).await;
+        assert!(battery(&status).is_null(), "{status}");
+        assert!(!status["confirmedState"].is_null(), "{status}");
+    }
+    let reads = {
+        let mut s = rig.port.state.lock().unwrap();
+        s.temporary_fail_read = false;
+        (s.battery_reads, s.temporary_reads)
+    };
     let status = observed(&rig, INTERVAL).await;
-    assert_eq!(battery(&status)["chargeLimitPercent"], 65, "{status}");
-    assert!(battery(&status)["temporaryFullCharge"].is_null());
-    // The unanswered 07/8F sealed that Reader; the next interval reads them.
-    rig.port.state.lock().unwrap().temporary_fail_read = false;
+    {
+        let s = rig.port.state.lock().unwrap();
+        assert_eq!((s.battery_reads, s.temporary_reads), (reads.0 + 1, reads.1));
+    }
+    assert!(battery(&status).is_null(), "{status}");
     let status = observed(&rig, INTERVAL).await;
     assert_eq!(battery(&status), &full());
     assert_eq!(controls(&status), [&json!(false), &json!(1), &json!(true)]);
@@ -288,6 +301,30 @@ async fn a_battery_change_outside_openblade_is_an_external_change() {
     assert_eq!(rig.request(own).await["result"]["status"], 1);
     let status = observed(&rig, INTERVAL).await;
     assert_eq!(status["externalChanges"], json!([]), "{status}");
+    rig.stop().await;
+}
+
+/// An unknown battery is compared with nothing: the policy another program
+/// changed is reported once both getters answer, as managed's tracker observes
+/// a known battery only.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn an_unknown_battery_is_no_external_change() {
+    let rig = Rig::new(MemoryFiles::default());
+    answering(&rig);
+    started(&rig).await;
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.battery_raw = 0x80 | 70;
+        s.temporary_fail_read = true;
+    }
+    let status = observed(&rig, INTERVAL).await;
+    assert!(battery(&status).is_null(), "{status}");
+    assert_eq!(status["externalChanges"], json!([]), "{status}");
+    rig.port.state.lock().unwrap().temporary_fail_read = false;
+    let status = observed(&rig, INTERVAL).await;
+    assert_eq!(battery(&status)["chargeLimitPercent"], 70, "{status}");
+    assert_eq!(status["externalChanges"], json!([2]), "{status}");
     rig.stop().await;
 }
 
