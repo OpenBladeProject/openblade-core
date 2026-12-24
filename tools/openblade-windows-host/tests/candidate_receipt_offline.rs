@@ -4,6 +4,8 @@
 
 #[path = "../src/candidate_receipt.rs"]
 mod candidate_receipt;
+#[path = "../src/held_file.rs"]
+mod held_file;
 #[path = "../src/pipe_server_identity.rs"]
 mod pipe_server_identity;
 #[path = "../src/retained_process.rs"]
@@ -12,6 +14,8 @@ mod retained_process;
 mod scratch_receipt_policy;
 #[path = "../src/scratch_receiver_closure.rs"]
 mod scratch_receiver_closure;
+#[path = "../src/sealed_files.rs"]
+mod sealed_files;
 #[path = "../src/service_image.rs"]
 mod service_image;
 #[path = "../src/service_install_identity.rs"]

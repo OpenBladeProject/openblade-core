@@ -11,8 +11,8 @@
 //!   loader's (execute, sharing read and delete), the guardian's check of its
 //!   own image and this module's check all work.
 //!
-//! Share modes do not cover byte-range locks, so [`GuardianImage`] also holds
-//! a shared one ([`GuardianImage::new`]).
+//! Share modes do not cover byte-range locks, which any user who may read the
+//! image can take, so the image is read past them ([`Unlocked`]).
 //!
 //! [`GuardianImage`] shares that handle, so the image stays held from the
 //! Service's admission until the client's last run has ended, also when the
@@ -22,7 +22,7 @@
 //! `CreateProcessW`.
 
 use crate::guardian_installation::{InstalledImage, pin_installed_image};
-use crate::windows_protected_path::{check_regular_file, denied};
+use crate::windows_protected_path::{Unlocked, check_regular_file, denied};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io;
@@ -40,19 +40,12 @@ pub struct GuardianImage {
 impl GuardianImage {
     /// The image at `path` that the custody holds as `held`, opened without
     /// write or delete sharing, whose SHA-256 its package records as `digest`.
-    /// An image that another process has locked is refused.
-    pub fn new(path: PathBuf, digest: [u8; 32], held: File) -> io::Result<Self> {
-        // Users may read the image, and read access is enough for an exclusive
-        // byte-range lock, which fails every other handle's reads. One taken
-        // after the reservation would fail the owner's check and strand the
-        // run. This shared lock refuses it, lets everyone read, and ends with
-        // the last duplicate of `held`.
-        held.try_lock_shared()?;
-        Ok(Self {
+    pub fn new(path: PathBuf, digest: [u8; 32], held: File) -> Self {
+        Self {
             path,
             digest,
             held: Arc::new(held),
-        })
+        }
     }
 
     /// Where the epoch keeps the image, and the only path it is launched from.
@@ -76,10 +69,8 @@ impl GuardianImage {
         if check_regular_file(installed.file())? != check_regular_file(&self.held)? {
             return Err(denied("The guardian path does not name the held image."));
         }
-        // Read through the new handle: the held one shares its file position
-        // with the custody.
         let mut hash = Sha256::new();
-        io::copy(&mut installed.file(), &mut hash)?;
+        io::copy(&mut Unlocked::new(installed.file()), &mut hash)?;
         if hash.finalize()[..] != self.digest {
             return Err(denied(
                 "The guardian image differs from its package record.",

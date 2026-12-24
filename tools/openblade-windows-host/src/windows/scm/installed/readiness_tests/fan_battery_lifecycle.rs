@@ -332,7 +332,7 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
             continue;
         }
         let reply = rig
-            .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
+            .request(json!({"operation":"reapplyChangedSettings","version":95,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
             .await;
         assert_eq!(
             reply["result"],

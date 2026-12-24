@@ -73,6 +73,7 @@ agent-function-row-v1 = [
     "openblade-platform-windows/lighting-reactive-input",
     "openblade-platform-windows/tray-message",
     "windows-sys/Wdk_System_SystemInformation",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # Current-user Windows power-mode automation (managed
 # ServicePowerModeAutomationLoop with WindowsPowerModeAutomationCoordinator): a
@@ -185,7 +186,6 @@ agent-snap-tap-windows-v1 = [
 agent-snap-tap-driver-v1 = [
     "agent-snap-tap-windows-v1",
     "openblade-platform-windows/key-input",
-    "windows-sys/Win32_System_Memory",
     "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # Current-user physical performance shortcuts (managed
@@ -632,10 +632,6 @@ tokio = { version = "=1.54.1", features = ["test-util"] }
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
 openblade-types = { path = '../../rust/crates/openblade-types' }
 
-# Test-only: the SCM payload read's guard-page probe allocates a PAGE_NOACCESS page.
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory"] }
-
 [target.'cfg(windows)'.dependencies]
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
 openblade-platform-windows = { path = '../../rust/crates/openblade-platform-windows' }
@@ -657,6 +653,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_Pipes",
     "Win32_System_Recovery",

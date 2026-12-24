@@ -15,6 +15,13 @@ pub fn deny() -> io::Error {
         "Thermal history is unresolved or unsupported.",
     )
 }
+/// Files of a roll that a roll of this journal does not leave.
+pub fn deny_roll() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "Thermal history holds files of a roll that its journal does not explain.",
+    )
+}
 pub fn digest(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
 }
@@ -209,6 +216,8 @@ pub const ROW: usize = 16384;
 pub const CONTRACT: &str = "service-thermal-mutation-v1/rows-v1";
 pub const ACTIVE: &str = "thermal-mutation.journal";
 pub const STAGING: &str = "thermal-mutation.journal.rollover";
+/// The stage of a row, which a roll never leaves.
+pub const PENDING: &str = "thermal-mutation.journal.pending";
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
@@ -695,29 +704,40 @@ pub fn active(physical: Option<Vec<u8>>) -> io::Result<View> {
     }
 }
 /// Names are fixed or checked counters; implementations MUST use protected
-/// relative handles under the SAME owner writer, create-new and durable readback.
+/// relative handles under the SAME owner writer and a durable readback.
+///
+/// `once` and `publish_active` make their file new, and fail where it exists.
+/// With `cut` it must exist instead, as an unfinished roll left it
+/// (`Roll::unfinished`), and its bytes are written again from the start.
 pub trait Backend {
     fn read(&self, name: &str, max: usize) -> io::Result<Option<Vec<u8>>>;
-    fn once(&self, name: &str, bytes: &[u8]) -> io::Result<()>;
-    fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()>;
-    fn namespace(&self, sequence: u64) -> io::Result<()>;
+    fn once(&self, name: &str, bytes: &[u8], cut: bool) -> io::Result<()>;
+    fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8], cut: bool) -> io::Result<()>;
+    /// Refuses every name but the files of the segments up to `sequence`, all
+    /// of them there, and the first files of the next roll in the order a roll
+    /// writes them. It returns how many of those there are: `segment`,
+    /// `checkpoint` and `roll`, then the stage of the active journal.
+    fn namespace(&self, sequence: u64) -> io::Result<usize>;
+}
+/// The count `Backend::namespace` returns, from which files of the next roll
+/// exist in the order it writes them. A file without the ones before it is
+/// not what a roll leaves.
+pub fn roll_files(present: [bool; 4]) -> io::Result<usize> {
+    let count = present.iter().take_while(|there| **there).count();
+    if present[count..].contains(&true) {
+        return Err(deny_roll());
+    }
+    Ok(count)
 }
 fn required(b: &impl Backend, n: &str, max: usize) -> io::Result<Vec<u8>> {
     b.read(n, max)?.ok_or_else(deny)
-}
-fn exact_once(b: &impl Backend, n: &str, v: &[u8]) -> io::Result<()> {
-    match b.read(n, v.len())? {
-        Some(old) if old == v => Ok(()),
-        Some(_) => Err(deny()),
-        None => b.once(n, v),
-    }
 }
 /// The sealed segments of a history, every one of them authenticated: the head
 /// an active journal must name and the row its tail must follow. It is a
 /// function of the sealed bytes alone, so it holds exactly as long as they are
 /// known not to have changed. No checkpoint replaces original evidence or
 /// original owner/producer joins: only `authenticate`, and sealing one more
-/// authenticated tail (`recover`, `reserve`), make one.
+/// authenticated tail (`Roll`), make one.
 pub struct Sealed {
     sequence: u64,
     head: String,
@@ -813,29 +833,104 @@ impl Sealed {
         )
     }
 }
-/// A roll record is metadata intent, NEVER a firmware submission pending row.
-/// Recovery only finishes its exact old settled tail; partial bytes remain fenced.
-/// `sealed` precedes `view`; the pair returned describes the history after it.
-pub fn recover(
-    b: &impl Backend,
-    view: View,
-    sealed: Sealed,
-    join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
-) -> io::Result<(View, Sealed)> {
-    let seq = sealed.sequence.checked_add(1).ok_or_else(deny)?;
-    let Some(roll) = b.read(&name("roll", seq), 2048)? else {
-        return Ok((view, sealed));
-    };
-    let checkpoint = required(b, &name("checkpoint", seq), 2048)?;
-    let segment = required(b, &name("segment", seq), SEGMENT)?;
-    let next = sealed.then(&checkpoint, &segment, join)?;
-    let old = sealed.active(&segment);
-    if roll != sealed.roll(&next, &segment) || view.physical.as_deref() != Some(&old) {
-        return Err(deny());
+/// The one roll that seals the whole tail of an active journal: its files, in
+/// the order they are written, and the journal that replaces it last. Every
+/// byte follows from the journal and the segments before it, so the old
+/// journal is the authority until the new one takes its name, and a roll that
+/// was cut off can be finished from that journal alone, as often as it takes.
+/// A roll is metadata, NEVER a firmware submission: it seals only a settled
+/// tail that owns no fan, and it changes no row.
+pub struct Roll {
+    files: [(String, Vec<u8>); 3],
+    active: Vec<u8>,
+    next: Sealed,
+}
+impl Roll {
+    /// The roll of `tail`, the rows after `sealed`.
+    fn new(
+        sealed: &Sealed,
+        tail: &[u8],
+        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let (records, last, owners) = rows_from(tail, sealed.last.clone(), join)?;
+        if owners.fan.is_some() {
+            return Err(capacity_refusal());
+        }
+        if tail.is_empty() || last.as_ref().is_none_or(|e| !settled(e.progress)) {
+            return Err(deny());
+        }
+        let sequence = sealed.sequence.checked_add(1).ok_or_else(deny)?;
+        let checkpoint = Checkpoint {
+            sequence,
+            previous: sealed.head.clone(),
+            segment: digest(tail),
+            length: tail.len() as u64,
+            records,
+        }
+        .bytes();
+        let next = Sealed {
+            sequence,
+            head: digest(&checkpoint),
+            last,
+        };
+        Ok(Self {
+            active: next.active(&[]),
+            files: [
+                (name("segment", sequence), tail.to_vec()),
+                (name("checkpoint", sequence), checkpoint),
+                (name("roll", sequence), sealed.roll(&next, tail)),
+            ],
+            next,
+        })
     }
-    let new = next.active(&[]);
-    b.publish_active(Some(&old), &new)?;
-    Ok((active(Some(new))?, next))
+    /// The roll that left the first `left` of its files (`namespace`) beside
+    /// `view`, which `sealed` precedes. A roll writes a file only once the
+    /// one before it is flushed and read back, so every file but the last must
+    /// hold exactly its bytes. The last was being written: it may hold any
+    /// bytes a write of that length can leave. A row being staged, an
+    /// unsettled tail or an owned fan is never a roll's, and refuses.
+    pub fn unfinished(
+        b: &impl Backend,
+        view: &View,
+        sealed: &Sealed,
+        left: usize,
+        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        if b.read(PENDING, SEGMENT + 2048)?.is_some() {
+            return Err(deny_roll());
+        }
+        let roll = Self::new(sealed, &view.tail, join).map_err(|error| {
+            if known_capacity_refusal(&error) {
+                deny_roll()
+            } else {
+                error
+            }
+        })?;
+        let files = roll.files.iter().map(|(name, bytes)| (&**name, bytes));
+        for (index, (name, bytes)) in files.chain([(STAGING, &roll.active)]).enumerate() {
+            if index < left {
+                // `read` refuses a file longer than its bytes.
+                let found = required(b, name, bytes.len())?;
+                if index + 1 < left && found != *bytes {
+                    return Err(deny_roll());
+                }
+            }
+        }
+        Ok(roll)
+    }
+    /// Writes the files after the first `left`, the last of those again, and
+    /// replaces the active journal of `view`. Immutable evidence is published
+    /// before the journal that names it.
+    pub fn finish(self, b: &impl Backend, view: &View, left: usize) -> io::Result<Sealed> {
+        for (index, (name, bytes)) in self.files.iter().enumerate() {
+            if index + 1 >= left {
+                b.once(name, bytes, index + 1 == left)?;
+            }
+        }
+        // Compares the active journal with `view` before it stages the new one.
+        b.publish_active(view.physical.as_deref(), &self.active, left == 4)?;
+        Ok(self.next)
+    }
 }
 pub fn validate_prepared_retirement(expected: &[u8], bytes: &[u8], owner: &str) -> io::Result<()> {
     let (n, last) = rows(expected, |_, _| Ok(()))?;
@@ -911,6 +1006,7 @@ pub fn known_capacity_refusal(e: &io::Error) -> bool {
 /// `sealed` precedes. `None` when they already fit: nothing was written.
 /// Otherwise the settled tail is sealed as the next segment, and the segments
 /// returned are derived from the exact bytes that were published and read back.
+/// The caller has established that no roll is unfinished (`namespace`).
 pub fn reserve(
     b: &impl Backend,
     view: &View,
@@ -924,35 +1020,12 @@ pub fn reserve(
     if view.tail.len().checked_add(needed).ok_or_else(deny)? <= SEGMENT {
         return Ok(None);
     }
-    let (records, last, owners) = rows_from(&view.tail, sealed.last.clone(), join)?;
-    if owners.fan.is_some() {
-        return Err(capacity_refusal());
-    }
-    if last.as_ref().is_none_or(|e| !settled(e.progress)) {
+    let roll = Roll::new(sealed, &view.tail, join)?;
+    // Beside a row being staged a roll could not be told from its leftovers.
+    if b.read(PENDING, SEGMENT + 2048)?.is_some() {
         return Err(deny());
     }
-    let seq = sealed.sequence.checked_add(1).ok_or_else(deny)?;
-    let checkpoint = Checkpoint {
-        sequence: seq,
-        previous: sealed.head.clone(),
-        segment: digest(&view.tail),
-        length: view.tail.len() as u64,
-        records,
-    }
-    .bytes();
-    let next = Sealed {
-        sequence: seq,
-        head: digest(&checkpoint),
-        last,
-    };
-    // Immutable evidence is published before the roll intent. A crash here is
-    // classified as incomplete metadata and denies; no Prepared has been written.
-    exact_once(b, &name("segment", seq), &view.tail)?;
-    exact_once(b, &name("checkpoint", seq), &checkpoint)?;
-    exact_once(b, &name("roll", seq), &sealed.roll(&next, &view.tail))?;
-    // Compares the active journal with `view` before it stages the new one.
-    b.publish_active(view.physical.as_deref(), &next.active(&[]))?;
-    Ok(Some(next))
+    roll.finish(b, view, 0).map(Some)
 }
 
 #[cfg(test)]
@@ -978,7 +1051,20 @@ mod tests {
                 Ok(())
             }
         }
+        /// Cut before the file, empty, half written and complete.
+        fn write(&self, n: &str, b: &[u8]) -> io::Result<()> {
+            for length in [0, b.len() / 2, b.len()] {
+                self.point()?;
+                self.files
+                    .borrow_mut()
+                    .insert(n.into(), b[..length].to_vec());
+            }
+            self.point()
+        }
     }
+    const KINDS: [&str; 3] = ["segment", "checkpoint", "roll"];
+    /// The cuts of one roll: four for each of its four files, and the rename.
+    const CUTS: usize = 17;
     /// Managed `IpcJsonValidation` refuses a member name it cannot decode as a
     /// malformed message (`IpcJsonValidationTests`), at any depth.
     #[test]
@@ -1013,45 +1099,45 @@ mod tests {
             }
             Ok(b)
         }
-        fn once(&self, n: &str, b: &[u8]) -> io::Result<()> {
-            self.point()?;
-            if self.files.borrow().contains_key(n) {
+        fn once(&self, n: &str, b: &[u8], cut: bool) -> io::Result<()> {
+            if self.files.borrow().contains_key(n) != cut {
                 return Err(deny());
             }
-            self.files.borrow_mut().insert(n.into(), b.to_vec());
-            self.point()
+            self.write(n, b)
         }
-        fn publish_active(&self, e: Option<&[u8]>, b: &[u8]) -> io::Result<()> {
-            if self.files.borrow().get(ACTIVE).map(Vec::as_slice) != e {
+        fn publish_active(&self, e: Option<&[u8]>, b: &[u8], cut: bool) -> io::Result<()> {
+            if self.files.borrow().get(ACTIVE).map(Vec::as_slice) != e
+                || self.files.borrow().contains_key(STAGING) != cut
+            {
                 return Err(deny());
             }
-            self.point()?;
-            self.files.borrow_mut().insert(STAGING.into(), b.to_vec());
-            self.point()?;
+            self.write(STAGING, b)?;
             self.files.borrow_mut().insert(ACTIVE.into(), b.to_vec());
             self.files.borrow_mut().remove(STAGING);
             self.point()
         }
-        fn namespace(&self, seq: u64) -> io::Result<()> {
+        fn namespace(&self, seq: u64) -> io::Result<usize> {
             let files = self.files.borrow();
-            if files.contains_key(STAGING) {
+            let roll = [
+                name("segment", seq + 1),
+                name("checkpoint", seq + 1),
+                name("roll", seq + 1),
+                STAGING.into(),
+            ];
+            let left = roll_files(roll.each_ref().map(|name| files.contains_key(name)))?;
+            let sealed = (1..=seq).flat_map(|n| KINDS.map(|kind| name(kind, n)));
+            let known: Vec<_> = sealed
+                .chain(roll)
+                .chain([ACTIVE.into(), PENDING.into()])
+                .collect();
+            if files.keys().any(|name| !known.contains(name))
+                || known[..seq as usize * 3]
+                    .iter()
+                    .any(|name| !files.contains_key(name))
+            {
                 return Err(deny());
             }
-            let mut count = 0u64;
-            for k in files.keys().filter(|k| k.as_str() != ACTIVE) {
-                if !(1..=seq).any(|n| {
-                    ["segment", "checkpoint", "roll"]
-                        .iter()
-                        .any(|kind| *k == name(kind, n))
-                }) {
-                    return Err(deny());
-                }
-                count += 1;
-            }
-            if count != seq * 3 {
-                return Err(deny());
-            }
-            Ok(())
+            Ok(left)
         }
     }
     type Join<'a> = &'a mut dyn FnMut(&Entry, &[u8]) -> io::Result<()>;
@@ -1068,7 +1154,10 @@ mod tests {
         mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         authenticated(b, view, &mut join)?;
-        b.namespace(view.sequence)
+        if b.namespace(view.sequence)? != 0 {
+            return Err(deny_roll());
+        }
+        Ok(())
     }
     fn recover(
         b: &Memory,
@@ -1076,7 +1165,12 @@ mod tests {
         mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<View> {
         let sealed = authenticated(b, &view, &mut join)?;
-        let (view, sealed) = super::recover(b, view, sealed, join)?;
+        let left = b.namespace(view.sequence)?;
+        if left == 0 {
+            return Ok(view);
+        }
+        let sealed = Roll::unfinished(b, &view, &sealed, left, join)?.finish(b, &view, left)?;
+        let view = active(b.read(ACTIVE, SEGMENT + 2048)?)?;
         sealed.precedes(&view)?;
         Ok(view)
     }
@@ -1095,6 +1189,23 @@ mod tests {
             Some(_) => vec![],
             None => view.tail,
         })
+    }
+    /// The last sealed row is settled, so only the tail itself says that there
+    /// is nothing to seal.
+    #[test]
+    fn a_roll_of_no_rows_is_refused() {
+        let vector = vector();
+        let rows = vector["segment"].as_str().unwrap().as_bytes();
+        let empty = |sealed: &Sealed| Roll::new(sealed, &[], |_, _| Ok(())).is_err();
+        let first = Sealed {
+            sequence: 0,
+            head: "0".repeat(64),
+            last: None,
+        };
+        assert!(empty(&first));
+        let sealed = Roll::new(&first, rows, |_, _| Ok(())).unwrap().next;
+        assert!(sealed.last.is_some());
+        assert!(empty(&sealed));
     }
     fn vector() -> serde_json::Value {
         serde_json::from_str(include_str!(
@@ -1338,32 +1449,141 @@ mod tests {
             .insert(ACTIVE.into(), view.physical.clone().unwrap());
         inspect(&b, &view, |_, _| Ok(())).unwrap();
     }
+    /// Every state a cut roll leaves is finished from the old journal alone,
+    /// also where the finishing is cut again, and it ends as the roll that was
+    /// not cut: the same rows, sealed once.
     #[test]
-    fn metadata_cuts_never_lose_original_bytes_or_create_firmware_settlement() {
+    fn a_roll_cut_at_any_point_is_finished_to_the_same_files() {
         let v = vector();
         let original = v["segment"].as_str().unwrap().as_bytes().to_vec();
-        for cut in 1..=9 {
+        let rolling = |cut: usize| {
             let b = Memory::default();
             b.files.borrow_mut().insert(ACTIVE.into(), original.clone());
             b.cut.set(cut);
-            assert!(reserve(&b, Some(&original), SEGMENT, |_, _| Ok(())).is_err());
-            b.cut.set(0);
+            let result = reserve(&b, Some(&original), SEGMENT, |_, _| Ok(()));
+            assert_eq!(result.is_ok(), cut == 0 || cut > CUTS, "{cut}");
+            b
+        };
+        let finish = |b: &Memory| {
             let view = active(b.read(ACTIVE, SEGMENT + 2048).unwrap()).unwrap();
-            let recovered = recover(&b, view, |_, _| Ok(()));
-            if cut >= 6 {
-                let recovered = recovered.unwrap();
-                inspect(&b, &recovered, |_, _| Ok(())).unwrap();
-                assert_eq!(recovered.sequence, 1);
-                assert!(recovered.tail.is_empty());
+            recover(b, view, |_, _| Ok(()))
+        };
+        let whole = rolling(CUTS + 1);
+        assert_eq!(whole.step.get(), CUTS);
+        assert_eq!(whole.files.borrow()[&name("segment", 1)], original);
+        for cut in 1..=CUTS {
+            for again in 0..=CUTS {
+                let b = rolling(cut);
+                b.step.set(0);
+                b.cut.set(again);
+                let finished = finish(&b);
+                assert_eq!(finished.is_ok(), again == 0 || again > b.step.get());
+                b.cut.set(0);
+                if b.files.borrow().len() > 1 {
+                    let view = finish(&b).unwrap();
+                    inspect(&b, &view, |_, _| Ok(())).unwrap();
+                    assert_eq!(*b.files.borrow(), *whole.files.borrow(), "{cut} {again}");
+                } else {
+                    assert_eq!(cut, 1, "only a roll that wrote nothing leaves nothing");
+                    assert_eq!(b.files.borrow()[ACTIVE], original);
+                }
             }
-            assert!(
-                b.files.borrow().get(ACTIVE) == Some(&original)
-                    || b.files.borrow().get(&name("segment", 1)) == Some(&original)
-            );
-            assert_eq!(
-                rows(&original, |_, _| Ok(())).unwrap().1.unwrap().progress,
-                6
-            );
+        }
+    }
+    /// What no roll of the journal leaves refuses, and nothing is written:
+    /// a stage of a row, a changed byte in a file before the last, a last file
+    /// longer than its bytes, files out of order or of another sequence, and
+    /// a journal that a roll would not have sealed.
+    #[test]
+    fn files_that_no_cut_of_this_roll_leaves_are_refused() {
+        let v = vector();
+        let original = v["segment"].as_str().unwrap().as_bytes().to_vec();
+        let b = Memory::default();
+        b.files.borrow_mut().insert(ACTIVE.into(), original.clone());
+        // Cut right before the rename: every file is complete.
+        b.cut.set(CUTS - 1);
+        assert!(reserve(&b, Some(&original), SEGMENT, |_, _| Ok(())).is_err());
+        let complete = b.files.borrow().clone();
+        assert_eq!(complete.len(), 5);
+        let roll = [
+            name("segment", 1),
+            name("checkpoint", 1),
+            name("roll", 1),
+            STAGING.to_owned(),
+        ];
+        let refused = |case: &str, files: BTreeMap<String, Vec<u8>>| {
+            let b = Memory {
+                files: RefCell::new(files.clone()),
+                ..Memory::default()
+            };
+            let view = active(b.read(ACTIVE, SEGMENT + 2048).unwrap()).unwrap();
+            assert!(recover(&b, view, |_, _| Ok(())).is_err(), "{case}");
+            assert_eq!(*b.files.borrow(), files, "{case}");
+        };
+        let prepared = original[..original.iter().position(|b| *b == 10).unwrap() + 1].to_vec();
+        // Nor does a roll begin beside a row being staged.
+        let staged = Memory::default();
+        for name in [ACTIVE, PENDING] {
+            let bytes = original.clone();
+            staged.files.borrow_mut().insert(name.into(), bytes);
+        }
+        let before = staged.files.borrow().clone();
+        assert!(reserve(&staged, Some(&original), SEGMENT, |_, _| Ok(())).is_err());
+        assert_eq!(*staged.files.borrow(), before);
+        for left in 1..=4 {
+            let mut files = complete.clone();
+            for name in &roll[left..] {
+                files.remove(name);
+            }
+            for name in &roll[..left - 1] {
+                let mut changed = files.clone();
+                changed.get_mut(name).unwrap()[0] ^= 1;
+                refused(&format!("{left}: changed {name}"), changed);
+                let mut short = files.clone();
+                short.get_mut(name).unwrap().pop();
+                refused(&format!("{left}: short {name}"), short);
+                let mut missing = files.clone();
+                missing.remove(name);
+                refused(&format!("{left}: missing {name}"), missing);
+            }
+            let last = &roll[left - 1];
+            let mut long = files.clone();
+            long.get_mut(last).unwrap().push(0);
+            refused(&format!("{left}: long {last}"), long);
+            let mut other = files.clone();
+            other.get_mut(last).unwrap().fill(0);
+            let b = Memory {
+                files: RefCell::new(other),
+                ..Memory::default()
+            };
+            let view = active(Some(original.clone())).unwrap();
+            recover(&b, view, |_, _| Ok(())).unwrap();
+            for (stage, bytes) in [("empty", vec![]), ("row", original.clone())] {
+                let mut staged = files.clone();
+                staged.insert(PENDING.into(), bytes);
+                refused(&format!("{left}: {stage} stage"), staged);
+            }
+            for (case, name) in [("next", name("segment", 2)), ("other", "other".into())] {
+                let mut added = files.clone();
+                added.insert(name, vec![]);
+                refused(&format!("{left}: {case}"), added);
+            }
+            for (case, tail) in [("unsettled", Some(&prepared)), ("no rows", None)] {
+                let mut files = files.clone();
+                files.remove(ACTIVE);
+                files.extend(tail.map(|tail| (ACTIVE.into(), tail.clone())));
+                files.insert(roll[0].clone(), tail.cloned().unwrap_or_default());
+                refused(&format!("{left}: {case}"), files);
+            }
+        }
+    }
+    /// The order of the files is the only thing `roll_files` accepts.
+    #[test]
+    fn only_a_prefix_of_the_files_of_a_roll_counts() {
+        for bits in 0..16u8 {
+            let present = core::array::from_fn(|i| bits >> i & 1 == 1);
+            let prefix = [0, 1, 3, 7, 15].iter().position(|prefix| *prefix == bits);
+            assert_eq!(roll_files(present).ok(), prefix, "{bits:04b}");
         }
     }
     #[test]
@@ -1482,7 +1702,7 @@ mod tests {
                 let b = Memory::default();
                 b.files.borrow_mut().insert(ACTIVE.into(), raw.to_vec());
                 if interrupted {
-                    b.cut.set(6);
+                    b.cut.set(12);
                 }
                 let result = reserve(&b, Some(raw), SEGMENT, |_, _| Ok(()));
                 if interrupted {

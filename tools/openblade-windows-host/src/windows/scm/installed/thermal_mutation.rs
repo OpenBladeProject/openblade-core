@@ -53,15 +53,28 @@ use std::{
 use tokio::time::Instant;
 
 #[derive(Debug)]
-struct FatalAdmission(&'static str);
+struct FatalAdmission(&'static str, Option<io::Error>);
 impl std::fmt::Display for FatalAdmission {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
     }
 }
-impl std::error::Error for FatalAdmission {}
+impl std::error::Error for FatalAdmission {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.1.as_ref().map(|cause| cause as _)
+    }
+}
 pub(super) fn fatal_admission(message: &'static str) -> io::Error {
-    io::Error::other(FatalAdmission(message))
+    io::Error::other(FatalAdmission(message, None))
+}
+/// `fatal_admission` over the error it replaces (`fatal_cause`).
+pub(super) fn fatal_admission_over(message: &'static str, cause: io::Error) -> io::Error {
+    io::Error::other(FatalAdmission(message, Some(cause)))
+}
+/// The error that a fatal admission replaced.
+pub(super) fn fatal_cause(error: &io::Error) -> Option<&io::Error> {
+    let fatal = error.get_ref()?.downcast_ref::<FatalAdmission>()?;
+    fatal.1.as_ref()
 }
 
 pub(super) fn is_fatal_admission(error: &io::Error) -> bool {
@@ -1373,6 +1386,9 @@ impl Runtime {
                 owns_hyperboost,
                 unconfirmed: store.unconfirmed(),
                 in_doubt,
+                row_open: store.row_left_open(),
+                settings_held: store.configuration_held(),
+                journal_held: store.journal_held(),
             })
         }));
     }

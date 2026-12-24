@@ -84,7 +84,7 @@ pub(crate) trait Machine {
     /// Managed `IsLiveSince`: a running process with this id started no
     /// later than `not_after`; an unreadable one cannot be ruled out.
     fn is_live_since(&mut self, process_id: i32, not_after: Ticks) -> bool;
-    /// Managed `SnapTapDriverLoop.AllReleased` (`worker::all_released`):
+    /// Managed `SnapTapDriverLoop.AllReleased` (`input_release::all_released`):
     /// this session's input desktop, read before and after the key scan, and
     /// no key or button down.
     fn all_released(&mut self) -> bool;

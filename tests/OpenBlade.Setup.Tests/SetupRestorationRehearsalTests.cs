@@ -15,7 +15,7 @@ public sealed class SetupRestorationRehearsalTests : IDisposable
 
     private const string Incomplete = "Setup did not finish and could not put everything back. Restart the computer, then run Setup again.";
 
-    private const string FirstRetirementRecord = "a retirement proof";
+    private const string FirstRetirementRecord = "a retirement proof", ExitRecord = "exited-";
 
     // Up to the first record of the epoch's retirement. A stopped Service has
     // no stop, guardian or exit to wait for.
@@ -195,16 +195,21 @@ public sealed class SetupRestorationRehearsalTests : IDisposable
     // may run again. It stays stopped with its records, and nothing starts it.
     [Theory]
     [InlineData("update", FirstRetirementRecord)]
+    [InlineData("update", ExitRecord)]
     [InlineData("update", "Retired.bin")]
     [InlineData("return to managed", FirstRetirementRecord)]
+    [InlineData("return to managed", ExitRecord)]
     [InlineData("return to managed", "Retired.bin")]
     [InlineData("uninstall", FirstRetirementRecord)]
+    [InlineData("uninstall", ExitRecord)]
     [InlineData("uninstall", "Retired.bin")]
     public async Task ARefusalAfterTheRetirementBeganRestoresNothing(string command, string record)
     {
         NativePackageRecipe.AdmitGuardianForTest();
         using var computer = new RehearsedComputer();
-        await PrepareAsync(computer, command);
+        // Only a mailbox Service that did not drain leaves Setup an exit to record.
+        if (record == ExitRecord) { await PrepareMailboxServiceAsync(computer); computer.Windows.Stop(records: false); }
+        else { await PrepareAsync(computer, command); }
         var files = computer.InstalledFiles();
         string epoch = Path.Combine(computer.Epochs.Root, computer.Selected!.Epoch);
         computer.Interruption = new SetupInterruption { UnconfirmedRecord = record };
@@ -216,6 +221,7 @@ public sealed class SetupRestorationRehearsalTests : IDisposable
         Assert.Equal(files, computer.InstalledFiles());
         Assert.Single(Directory.EnumerateFiles(Path.Combine(epoch, "retirement-proofs")));
         Assert.Equal(record == "Retired.bin", File.Exists(Path.Combine(epoch, "Retired.bin")));
+        Assert.Equal(record == ExitRecord ? 1 : 0, Directory.EnumerateFiles(Path.Combine(epoch, "attempts"), ExitRecord + "*").Count());
         Assert.Equal((null, null, false), (computer.Windows.RunningImage, computer.Windows.SignInAgent, computer.Windows.TrayStartsAtSignIn));
         computer.Interruption = null;
         Assert.Equal(0, await RunAsync(computer, command));
@@ -228,9 +234,9 @@ public sealed class SetupRestorationRehearsalTests : IDisposable
     [Theory]
     [InlineData("update", "Retired.bin")]
     [InlineData("return to managed", "Retired.bin")]
-    [InlineData("return to managed", "exited-")]
+    [InlineData("return to managed", ExitRecord)]
     [InlineData("uninstall", "Retired.bin")]
-    [InlineData("uninstall", "exited-")]
+    [InlineData("uninstall", ExitRecord)]
     public async Task ARefusalAfterARunThatEndedInTheRetirementSaysThatTheVersionCannotStart(string command, string record)
     {
         NativePackageRecipe.AdmitGuardianForTest();
@@ -261,7 +267,7 @@ public sealed class SetupRestorationRehearsalTests : IDisposable
         Assert.Equal(0, await RunAsync(computer, command));
         RequireDone(computer, command);
 
-        // Only the exit of a crashed Service leaves the other record.
+        // A Service that drained leaves no exit to record.
         async Task PrepareRetirementAsync(RehearsedComputer computer)
         {
             if (record == "Retired.bin") { await PrepareAsync(computer, command); return; }
@@ -419,10 +425,15 @@ public sealed class SetupRestorationRehearsalTests : IDisposable
 
     private static async Task PrepareCrashedServiceAsync(RehearsedComputer computer)
     {
+        await PrepareMailboxServiceAsync(computer);
+        computer.Windows.CrashDuringPerformanceChange();
+    }
+
+    private static async Task PrepareMailboxServiceAsync(RehearsedComputer computer)
+    {
         await computer.InstallManagedAsync("managed 1");
         computer.Windows.Stop();
         Assert.Equal(0, await computer.InstallNativeAfterHandoffAsync());
-        computer.Windows.CrashDuringPerformanceChange();
     }
 
     private static async Task<Exception> RefuseAsync(RehearsedComputer computer, string command, string refusal)

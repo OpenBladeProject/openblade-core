@@ -8,7 +8,7 @@ using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed class SetupNativePackageTransactionTests : IDisposable
+public sealed partial class SetupNativePackageTransactionTests : IDisposable
 {
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();
@@ -1132,7 +1132,8 @@ public sealed class SetupNativePackageTransactionTests : IDisposable
 
     private sealed class InertNativeHealth : ISetupServiceHealthProbe
     {
-        public Task VerifyAsync(CancellationToken token) => Task.CompletedTask;
+        internal Action? Verified { get; init; }
+        public Task VerifyAsync(CancellationToken token) { Verified?.Invoke(); return Task.CompletedTask; }
     }
     private sealed class InertNativeProcesses(List<string> operations) : ISetupProcessOperations
     {

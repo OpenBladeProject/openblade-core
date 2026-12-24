@@ -267,13 +267,16 @@ public sealed class SetupCommandRunnerTests
     }
 
     // The Service still runs when an install refuses. An uninstall goes on.
-    [Fact]
-    public async Task Install_StopsBeforeAnyChangeWhenItsServiceCouldNotStart()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Install_StopsBeforeAnyChangeWhenItsServiceCouldNotStart(bool nativeSwitch)
     {
         RecordingSetupPlatform platform = new()
         {
             ServiceExists = true,
-            ManagedStartRefusal = "the reason",
+            ManagedStartRefusal = nativeSwitch ? null : "the reason",
+            NativeSwitchRefusal = nativeSwitch ? "the reason" : null,
             Transaction = new RecordingPayloadTransaction(hadExistingInstall: true),
         };
 
@@ -1454,6 +1457,7 @@ public sealed class SetupCommandRunnerTests
         public bool ReplacedVersionHeld { get; init; }
         public bool HoldsReplacedVersion() => ReplacedVersionHeld;
         public string? ManagedStartRefusal { get; init; }
+        public string? NativeSwitchRefusal { get; init; }
         public bool BundleOwnershipMatchesCurrentBuild { get; init; } = true;
         public BundleOwnershipIdentity? InitialBundleOwnership { get; init; }
         public bool OmitBundleOwnershipSnapshot { get; init; }
@@ -1461,6 +1465,7 @@ public sealed class SetupCommandRunnerTests
         public string CurrentBuildIdentity { get; set; } = "0.1.0+current";
         public string? FailurePoint { get; set; }
         public Func<CancellationToken, Task>? PrepareService { get; init; }
+        public Func<CancellationToken, Task>? RestoreService { get; init; }
         public Exception? RecoveryShutdownFailure { get; init; }
         public Exception? RecoveryRemovalFailure { get; init; }
         public CancellationTokenSource? Cancellation { get; init; }
@@ -1534,7 +1539,7 @@ public sealed class SetupCommandRunnerTests
             BundleOwnershipIdentity? capturedOwnership =
                 OmitBundleOwnershipSnapshot ? null : bundleOwnership;
             return Task.FromResult(new SetupInstallLifecycleState(
-                new(serviceRegistered, serviceRunning) { Kind = PredecessorKind ?? (serviceRegistered ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent), ManagedStartRefusal = ManagedStartRefusal },
+                new(serviceRegistered, serviceRunning) { Kind = PredecessorKind ?? (serviceRegistered ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent), ManagedStartRefusal = ManagedStartRefusal, NativeSwitchRefusal = NativeSwitchRefusal },
                 new(
                     trayStartup,
                     sessionAgentStartup,
@@ -1578,7 +1583,8 @@ public sealed class SetupCommandRunnerTests
             serviceRegistered = priorState.Existed;
             serviceRunning = priorState.Existed && priorState.WasRunning;
             ServiceRestoreToken = cancellationToken;
-            return AddAsync("service-restore", cancellationToken);
+            Task restored = AddAsync("service-restore", cancellationToken);
+            return RestoreService is null ? restored : RestoreService(cancellationToken);
         }
 
         public Task WriteAuthorizedUserSidAsync(string sid, CancellationToken cancellationToken)
