@@ -599,7 +599,9 @@ admission; the Agent opens no device.
   route. A press is sent only while the latest verified status reports
   `displayBrightnessHidAvailability` Available; otherwise it takes the WMI
   route without a request. A held usage is refreshed and released whatever
-  the status says.
+  the status says. The Service admits a release like a press unless its own
+  press owes it. A release left over from an earlier Service process is
+  Blocked while the device, the session or a Razer app refuses the press.
 
 What a request came to is decided from where its exchange stopped:
 

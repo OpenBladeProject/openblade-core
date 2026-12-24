@@ -814,9 +814,12 @@ impl Drop for Pressing<'_> {
 /// caller holds the gate. `admit` is managed's device check at the same
 /// point: `None` refuses, and the check it returns is asked again just
 /// before the press, after any neutralizing release. A repeat of the held
-/// usage and the release a different press owes come before it, as in
-/// managed, so neither waits on device admission. Native has no Fan Stop
-/// guardian, so managed's guardian block does not arise.
+/// usage and the release that this process's own press owes come before it,
+/// as in managed: that press was admitted, and a key must not stay held
+/// because a controller started or the session changed since. A release that
+/// no press of this process owes is a write like any other and is admitted
+/// first, which managed does not ask. Native has no Fan Stop guardian, so
+/// managed's guardian block does not arise.
 pub(crate) async fn set_usage<A: Fn() -> bool>(
     held: &RefCell<Held>,
     lane: Option<&Lane>,
@@ -825,10 +828,13 @@ pub(crate) async fn set_usage<A: Fn() -> bool>(
     admit: impl FnOnce() -> io::Result<Option<A>>,
 ) -> io::Result<Outcome> {
     reconcile(held, lane);
+    let current = *held.borrow();
     if usage == Usage::Released {
+        if !current.release_required && !admit()?.is_some_and(|authorized| authorized()) {
+            return Ok(Outcome::blocked(DEVICE_REQUIRED));
+        }
         return Ok(release(held, lane, deadline).await);
     }
-    let current = *held.borrow();
     if current.release_required && current.asserted == usage {
         return Ok(Outcome {
             status: APPLIED,

@@ -419,6 +419,61 @@ async fn an_unverified_device_blocks_before_the_transport() {
     assert_eq!(*held.borrow(), Held::default());
 }
 
+/// A release that no press of this process owes is admitted like a press:
+/// refused while there is no admission, and when the captured one no longer
+/// stands. The release this process's own press owes needs none.
+#[tokio::test]
+async fn only_an_owed_release_goes_without_an_admission() {
+    type Admit = fn() -> io::Result<Option<fn() -> bool>>;
+    let withdrawn: Admit = || Ok(Some(|| false));
+    let (lane, script) = fake::lane();
+    let lane = Some(&*lane);
+    let restarted = Held::default();
+    let released = Held {
+        neutralization_pending: false,
+        ..restarted
+    };
+    for prior in [restarted, released] {
+        let held = RefCell::new(prior);
+        for admit in [unverified as Admit, withdrawn] {
+            assert_eq!(
+                set_usage(&held, lane, Usage::Released, later(), admit)
+                    .await
+                    .unwrap(),
+                Outcome::blocked(DEVICE_REQUIRED)
+            );
+        }
+        let fatal = || -> io::Result<Option<fn() -> bool>> { Err(io::Error::other("fatal")) };
+        assert!(
+            set_usage(&held, lane, Usage::Released, later(), fatal)
+                .await
+                .is_err()
+        );
+        assert!(usages(&script).is_empty());
+        assert_eq!(*held.borrow(), prior);
+    }
+    let held = RefCell::default();
+    set_usage(&held, lane, Usage::Increment, later(), verified)
+        .await
+        .unwrap();
+    let asked = std::cell::Cell::new(false);
+    let admit = || {
+        asked.set(true);
+        unverified()
+    };
+    assert_eq!(
+        set_usage(&held, lane, Usage::Released, later(), admit)
+            .await
+            .unwrap(),
+        applied(SUBMITTED)
+    );
+    assert!(!asked.get());
+    assert_eq!(
+        usages(&script),
+        [Usage::Released, Usage::Increment, Usage::Released]
+    );
+}
+
 #[tokio::test]
 async fn admission_refused_again_before_the_press_submits_nothing_more() {
     let (lane, script) = fake::lane();
@@ -636,6 +691,11 @@ async fn managed_sequences_replay() {
     assert!(sequences.len() >= 10);
     for row in sequences {
         let name = row["name"].as_str().unwrap();
+        // Managed sends this release without its device check; native does
+        // not (`only_an_owed_release_goes_without_an_admission`).
+        if name == "unverified release reaches the transport" {
+            continue;
+        }
         let (lane, script) = fake::lane();
         for write in row["writes"].as_array().unwrap() {
             push(&script, write_result(write));

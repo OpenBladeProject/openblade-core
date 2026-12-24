@@ -1747,8 +1747,8 @@ async fn serve_mutation(
         let mut source = source.lock().await;
         source.verify_origin().map_err(Runtime)?;
         // A display-brightness request observes nothing first: managed answers
-        // a repeat of the held usage and a release before its device check,
-        // and a press takes its own fresh admission before it writes
+        // a repeat of the held usage and the release it owes before its device
+        // check, and any other takes its own fresh admission before it writes
         // (`Runtime::set_display_brightness_hid_usage`). The Session Agent
         // repeats a held key at about 30 Hz, so an observation per repeat
         // would queue the key-up behind them.

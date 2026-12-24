@@ -175,23 +175,66 @@ async fn a_refused_fresh_admission_blocks_before_the_lane() {
     rig.custody
         .current_session
         .store(session, Ordering::Release);
-    // A release needs no device admission, as managed's does not.
-    rig.custody.controller.store(true, Ordering::Release);
+    // Admitted again, the press follows its neutralization.
     assert_eq!(
-        rig.request(usage(3, 0)).await["result"],
-        result(1, SUBMITTED)
-    );
-    assert_eq!(usages(&rig), [0]);
-    rig.custody.controller.store(false, Ordering::Release);
-    // Admitted again, the press follows the neutralization already sent.
-    assert_eq!(
-        rig.request(usage(4, 0x6F)).await["result"],
+        rig.request(usage(3, 0x6F)).await["result"],
         result(1, SUBMITTED)
     );
     assert_eq!(usages(&rig), [0, 0x6F]);
+    // The release that press owes goes whatever has changed since.
+    rig.custody.controller.store(true, Ordering::Release);
+    assert_eq!(
+        rig.request(usage(4, 0)).await["result"],
+        result(1, SUBMITTED)
+    );
+    assert_eq!(usages(&rig), [0, 0x6F, 0]);
+    rig.custody.controller.store(false, Ordering::Release);
     untouched(&rig, &files);
     rig.stop().await;
     assert_eq!(usages(&rig), [0, 0x6F, 0]);
+}
+
+/// A release that no press of this process owes takes the press's fresh
+/// admission: it sends nothing while the mailbox custody admits nothing, as
+/// on a provisional epoch or another device, nor beside a controller or for
+/// another console session.
+#[tokio::test]
+async fn a_release_nobody_owes_is_refused_without_a_fresh_admission() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.get().await;
+    let files = rig.files.bytes.lock().unwrap().clone();
+    let custody = &rig.custody;
+    let session = custody.current_session.load(Ordering::Acquire);
+    let refusals: [(&str, &dyn Fn(bool)); 3] = [
+        ("custody", &|refuse| {
+            custody.live.store(!refuse, Ordering::Release);
+        }),
+        ("controller", &|refuse| {
+            custody.controller.store(refuse, Ordering::Release);
+        }),
+        ("session", &|refuse| {
+            custody
+                .current_session
+                .store(session + usize::from(refuse), Ordering::Release);
+        }),
+    ];
+    for (n, (name, refuse)) in refusals.into_iter().enumerate() {
+        refuse(true);
+        assert_eq!(
+            rig.request(usage(n as u8, 0)).await["result"],
+            result(2, DEVICE_REQUIRED),
+            "{name}"
+        );
+        assert!(usages(&rig).is_empty(), "{name}");
+        refuse(false);
+    }
+    assert_eq!(
+        rig.request(usage(9, 0)).await["result"],
+        result(1, SUBMITTED)
+    );
+    assert_eq!(usages(&rig), [0]);
+    untouched(&rig, &files);
+    rig.stop().await;
 }
 
 #[tokio::test]
@@ -450,9 +493,9 @@ async fn a_caller_without_access_is_refused_as_a_client_fault() {
 }
 
 /// A pending one-shot record refuses a press with managed's device reply,
-/// as its `WritesBlocked` does (ServiceControlRuntime.cs 3451-3459): nothing
-/// reaches the lane. A release still goes, as managed releases before that
-/// check, and once the record is read the press goes.
+/// as its `WritesBlocked` does (ServiceControlRuntime.cs 3451-3459), and a
+/// release that no press of this process owes: nothing reaches the lane.
+/// Once the record is read the press goes.
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[tokio::test]
 async fn a_pending_one_shot_record_refuses_a_press_until_read() {
@@ -463,12 +506,11 @@ async fn a_pending_one_shot_record_refuses_a_press_until_read() {
         rig.request(usage(1, 0x70)).await["result"],
         result(2, DEVICE_REQUIRED)
     );
-    assert!(usages(&rig).is_empty());
     assert_eq!(
         rig.request(usage(2, 0)).await["result"],
-        result(1, SUBMITTED)
+        result(2, DEVICE_REQUIRED)
     );
-    assert_eq!(usages(&rig), [0]);
+    assert!(usages(&rig).is_empty());
     reconcile(&rig).await;
     assert_eq!(
         rig.request(usage(3, 0x70)).await["result"],

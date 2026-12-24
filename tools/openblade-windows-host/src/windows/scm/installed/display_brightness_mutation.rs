@@ -12,7 +12,9 @@
 //! managed's device check and asks it again just before the IOCTL. That
 //! capture needs no profile store, as managed's device check needs none. The
 //! package and device binding is the transport's, before every write. A
-//! release needs no device admission, as managed's does not.
+//! release takes the same admission unless a press of this process owes it
+//! (`hid::set_usage`), so a provisional Service, or one on another device,
+//! sends nothing; managed asks a release for no device check at all.
 //!
 //! Managed persists nothing for this input, and neither does native: the
 //! held usage lives in memory, and a restarted Service neutralizes before
@@ -57,7 +59,7 @@ pub(in super::super) const INTERRUPTED: &str = "the laptop entered low power or 
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 const NEUTRALIZATION_FAILED: &str = "Stale native display-brightness input could not be released";
 
-/// A fresh device capture for one press: managed's device check, without a
+/// A fresh device capture for one usage: managed's device check, without a
 /// profile store (`Runtime::admit_display_brightness`).
 pub(in super::super) type Guard =
     dyn Fn(&str, u32, Arc<dyn ReadCustody>) -> io::Result<Arc<dyn Fresh>>;
@@ -162,7 +164,7 @@ impl Runtime {
         self.brightness.lane.get().cloned()
     }
 
-    /// A fresh device capture for a press (managed's device check:
+    /// A fresh device capture for a usage (managed's device check:
     /// `DeviceVerified`, writes not blocked, the verified device and a fresh
     /// power context). It opens no profile store and selects no profile
     /// root, so it admits any interactive user the session admission does.
@@ -247,8 +249,8 @@ impl Runtime {
                 .inspect_err(|error| remember_failure(&self.fatal, error))?;
             // Managed refuses a press while `WritesBlocked`, the pending
             // laptop-control record's pause included, with its device reply
-            // (ServiceControlRuntime.cs 3451-3459), after any owed release,
-            // as `set_usage` releases before it admits.
+            // (ServiceControlRuntime.cs 3451-3459), after the release that an
+            // earlier press owes, which `set_usage` sends before it admits.
             if reader.laptop_control_pause().is_some() {
                 return Ok(None);
             }
