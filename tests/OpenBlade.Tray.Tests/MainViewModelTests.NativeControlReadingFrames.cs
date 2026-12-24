@@ -47,6 +47,38 @@ public sealed partial class MainViewModelTests
         Assert.Equal(0, client.MutationCalls);
     }
 
+    // Without either battery reading the Service publishes no battery, as the
+    // managed Service does. The laptop controls have readings of their own.
+    [Fact]
+    public async Task ANativeStatusWithoutABatteryReadingOffersNoBatteryControl()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, NativeControlReadingFrames);
+        JsonArray rows = JsonNode.Parse(File.ReadAllText(path))!["frames"]!.AsArray();
+        ServiceStatusSnapshot known = await DecodeNativeControlReadingAsync(rows[1]!);
+        ServiceStatusSnapshot unread = known with
+        {
+            ConfirmedState = known.ConfirmedState! with { Battery = null },
+        };
+
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        client.Publish(unread);
+        await WaitUntilAsync(() => viewModel.CanEditGamingMode);
+
+        Assert.False(viewModel.CanAdjustChargeLimit);
+        Assert.False(viewModel.CanChangeBatteryProtection);
+        Assert.False(viewModel.ToggleFullChargeCommand.CanExecute(true));
+        Assert.True(viewModel.CanEditStartupAnimation);
+        Assert.True(viewModel.CanEditFunctionKeyPrimary);
+
+        client.Publish(known);
+        await WaitUntilAsync(() => viewModel.CanAdjustChargeLimit);
+        Assert.True(viewModel.CanChangeBatteryProtection);
+        Assert.True(viewModel.ToggleFullChargeCommand.CanExecute(true));
+        Assert.Equal(0, client.MutationCalls);
+    }
+
     private static async Task<ServiceStatusSnapshot> DecodeNativeControlReadingAsync(JsonNode row)
     {
         byte[] json = Encoding.UTF8.GetBytes((string)row["frame"]!);
