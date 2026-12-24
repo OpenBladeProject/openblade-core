@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, Read, Seek},
+    io::{self, Read},
     path::PathBuf,
 };
 use windows_sys::{
@@ -30,6 +30,9 @@ mod recipe;
 #[path = "native_package/sealed_launches.rs"]
 mod sealed_launches;
 use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
+#[path = "native_package/root_selection.rs"]
+mod root_selection;
+use root_selection::{Selection, Store};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "native_package/guardian_image.rs"]
 mod guardian_image;
@@ -1839,8 +1842,22 @@ const PROMOTION_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 #[derive(Default)]
 struct Promotion {
     pending: Option<(std::time::Instant, Vec<u8>)>,
+    /// When the wait for the holders of Setup's new records ends.
+    held_until: Option<std::time::Instant>,
 }
 impl Promotion {
+    /// Somebody holds a record that Setup has just published. What it says is
+    /// not known, which proves no change, so the attempt stays the
+    /// provisional one it was last verified as, and a provisional epoch admits
+    /// no hardware write. All such waits of the attempt together end after
+    /// `PROMOTION_BUDGET`.
+    fn held(&mut self, epoch: &Epoch, now: std::time::Instant) -> io::Result<()> {
+        let until = *self.held_until.get_or_insert(now + PROMOTION_BUDGET);
+        if epoch.phase != "Provisional" || now >= until {
+            return Err(deny());
+        }
+        Ok(())
+    }
     fn check(
         &mut self,
         epoch: &Epoch,
@@ -1883,20 +1900,22 @@ pub(crate) struct InstalledPackage {
     _ancestors: Vec<File>,
     directories: Vec<File>,
     held: Vec<File>,
+    /// The record this package was selected by, and the root's files that
+    /// say so.
     selection: Vec<u8>,
+    root_selection: Selection,
+    mapping: KeptRecord,
     root_path: PathBuf,
     pub(crate) service_path: PathBuf,
     pub(crate) agent_path: PathBuf,
     pub(crate) commitment: [u8; 32],
     denied: bool,
-    promotion: Promotion,
     epoch: Epoch,
     startup_owner: Option<crate::retained_process::RetainedProcessInstance>,
     service_identity: Vec<u8>,
     agent_identity: Vec<u8>,
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     guardian_image: Option<GuardianImage>,
-    committed_phase_retained: bool,
     service_custody: Option<File>,
     service_attempt: Option<ServiceAttempt>,
 }
@@ -1973,7 +1992,7 @@ impl InstalledPackage {
         }
         let attempts = paths::open_directory(&self.directories[0], OsStr::new("attempts"))?;
         paths::verify_security(&attempts, Policy::Directory { extra_rights: 0 })?;
-        let mut custody = paths::open_relative(
+        let custody = paths::open_relative(
             &attempts,
             OsStr::new("custody.lock"),
             windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
@@ -1983,7 +2002,7 @@ impl InstalledPackage {
         )?;
         paths::check_regular_file(&custody)?;
         paths::verify_security(&custody, Policy::PrivateCustody)?;
-        if read_bytes(&mut custody, 256)?
+        if read_bytes(&custody, 256)?
             != encode("OpenBlade.NativeServiceCustody.v1", &[&self.epoch.id])
         {
             return Err(deny());
@@ -2026,7 +2045,7 @@ impl InstalledPackage {
         let history = require_launch_budget(
             names,
             |name| {
-                let mut record = paths::open_relative(
+                let record = paths::open_relative(
                     &attempts,
                     OsStr::new(name),
                     FILE_GENERIC_READ,
@@ -2036,7 +2055,7 @@ impl InstalledPackage {
                 )?;
                 paths::check_regular_file(&record)?;
                 paths::verify_security(&record, Policy::Record)?;
-                read_bytes(&mut record, 16384)
+                read_bytes(&record, 16384)
             },
             &generation,
             process,
@@ -2147,17 +2166,9 @@ impl InstalledPackage {
             &self.epoch.request,
             &self.epoch.package,
         ];
-        let mut mapping = crate::windows_protected_path::open_relative(
-            &self.directories[0],
-            std::ffi::OsStr::new("managed-handoff.bin"),
-            FILE_GENERIC_READ,
-            FILE_SHARE_READ,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-        )?;
-        crate::windows_protected_path::check_regular_file(&mapping)?;
-        crate::windows_protected_path::verify_security(&mapping, Policy::Record)?;
-        let bytes = read_bytes(&mut mapping, 4096)?;
+        let bytes = self
+            .mapping
+            .read(&self.directories[0], 4096, verify_record)?;
         let f = lines(&bytes, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
         if f[2..6] != expected_prefix || !is_hex(f[6], 32) || !is_hex(f[7], 64) {
             return Err(deny());
@@ -2214,30 +2225,18 @@ impl InstalledPackage {
             // Setup commits phase -> frontier -> current. Treat only this exact
             // authenticated live-attempt interval as typed pending promotion.
             // Unrelated/unknown publication remains terminal; no startup is replayed.
-            let mut current_file = open_file(&self.root, "current.bin", true)?;
-            let current = read_bytes(&mut current_file, 16384)?;
-            let frontier = read_frontier(&self.root, &self.root_path)?;
-            let phase = if current != self.selection || frontier != self.selection {
-                let mut phase = open_file(&self.directories[0], "Committed.bin", false)?;
-                let bytes = read_bytes(&mut phase, 16384)?;
-                if !self.committed_phase_retained {
-                    self.held.push(phase);
-                    self.committed_phase_retained = true;
-                }
-                Some(bytes)
-            } else {
-                None
+            let store = Store {
+                root: &self.root,
+                path: &self.root_path,
+                check: verify_record,
             };
-            if let Some(next) = self.promotion.check(
-                &self.epoch,
-                &self.selection,
-                &current,
-                &frontier,
-                phase.as_deref(),
+            if self.root_selection.verify(
+                &store,
+                &self.directories[0],
+                &mut self.epoch,
+                &mut self.selection,
                 std::time::Instant::now(),
             )? {
-                self.epoch = next;
-                self.selection = frontier;
                 self.commitment = Sha256::digest(&self.selection).into();
                 self.startup_owner = None;
             }
@@ -2264,7 +2263,20 @@ fn require_no_retirement(parent: &File) -> io::Result<()> {
         _ => Err(deny()),
     }
 }
+fn verify_record(file: &File) -> io::Result<()> {
+    paths::verify_security(file, Policy::Record)
+}
 fn open_file(parent: &File, name: &str, mutable: bool) -> io::Result<File> {
+    open_record(parent, name, mutable, verify_record)
+}
+/// Opens the record `name`, whose protection `check` accepts. Only a
+/// `mutable` one may be replaced while it is held.
+fn open_record(
+    parent: &File,
+    name: &str,
+    mutable: bool,
+    check: fn(&File) -> io::Result<()>,
+) -> io::Result<File> {
     let file = paths::open_relative(
         parent,
         OsStr::new(name),
@@ -2274,25 +2286,67 @@ fn open_file(parent: &File, name: &str, mutable: bool) -> io::Result<File> {
         FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
     )?;
     paths::check_regular_file(&file)?;
-    paths::verify_security(&file, Policy::Record)?;
+    check(&file)?;
     Ok(file)
 }
-fn read_bytes(file: &mut File, max: u64) -> io::Result<Vec<u8>> {
-    file.rewind()?;
+/// A record that is read again and again. It stays open from its first read,
+/// so nobody can refuse a later one, and the file keeps its name and bytes.
+struct KeptRecord {
+    name: &'static str,
+    file: std::cell::OnceCell<File>,
+}
+impl KeptRecord {
+    const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            file: std::cell::OnceCell::new(),
+        }
+    }
+    /// Requires the protection `check` accepts, once the record is kept.
+    fn verify(&self, check: fn(&File) -> io::Result<()>) -> io::Result<()> {
+        self.file.get().map_or(Ok(()), |kept| {
+            paths::check_regular_file(kept)?;
+            check(kept)
+        })
+    }
+    /// The bytes of `folder`'s record.
+    fn read(
+        &self,
+        folder: &File,
+        max: u64,
+        check: fn(&File) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
+        let file = match self.file.get() {
+            Some(kept) => {
+                self.verify(check)?;
+                kept
+            }
+            None => {
+                let opened = open_record(folder, self.name, false, check)?;
+                self.file.get_or_init(|| opened)
+            }
+        };
+        read_bytes(file, max)
+    }
+}
+/// The bytes of a record that is held open, whatever somebody has locked.
+fn read_bytes(file: &File, max: u64) -> io::Result<Vec<u8>> {
     let size = file.metadata()?.len();
     if size == 0 || size > max {
         return Err(deny());
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    file.take(size + 1).read_to_end(&mut bytes)?;
+    paths::Unlocked::new(file)
+        .take(size + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 != size || file.metadata()?.len() != size {
         return Err(deny());
     }
     Ok(bytes)
 }
 fn retain_bytes(parent: &File, name: &str, max: u64, held: &mut Vec<File>) -> io::Result<Vec<u8>> {
-    let mut file = open_file(parent, name, false)?;
-    let bytes = read_bytes(&mut file, max)?;
+    let file = open_file(parent, name, false)?;
+    let bytes = read_bytes(&file, max)?;
     held.push(file);
     Ok(bytes)
 }
@@ -2308,37 +2362,22 @@ fn app_names(app_path: &std::path::Path, recipe: &Recipe) -> io::Result<()> {
     }
     Ok(())
 }
-fn read_frontier(root: &File, path: &std::path::Path) -> io::Result<Vec<u8>> {
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(path)? {
-        let name = entry?.file_name();
-        let name = name.to_str().ok_or_else(deny)?;
-        if name.starts_with("selection-") {
-            if names.len() >= 4096 {
-                return Err(deny());
-            }
-            names.push(name.to_owned());
-        }
-    }
-    names.sort();
-    let name = names.last().ok_or_else(deny)?;
-    let mut held = open_file(root, name, false)?;
-    let bytes = read_bytes(&mut held, 16384)?;
-    let record = Epoch::parse(&bytes)?;
-    let rank = match record.phase.as_str() {
-        "Provisional" => 0,
-        "Committed" => 1,
-        "Unresolved" => 2,
-        "Retired" => 3,
-        _ => return Err(deny()),
-    };
-    if name != &format!("selection-{:020}-{rank}.bin", record.ordinal) {
+/// Requires that `original`, a handle the custody keeps, is the signed
+/// installer of `release`.
+fn require_installer(original: &File, release: &Release) -> io::Result<()> {
+    if original.metadata()?.len() != release.installer_size {
         return Err(deny());
     }
-    Ok(bytes)
-}
-fn frontier_matches(root: &File, path: &std::path::Path, selection: &[u8]) -> io::Result<()> {
-    if read_frontier(root, path)? != selection {
+    let mut hash = Sha256::new();
+    // One byte more than the size shows a file that is longer.
+    let read = io::copy(
+        &mut io::BufReader::with_capacity(
+            81920,
+            paths::Unlocked::new(original).take(release.installer_size.saturating_add(1)),
+        ),
+        &mut hash,
+    )?;
+    if read != release.installer_size || hex(&hash.finalize()) != release.installer_sha256 {
         return Err(deny());
     }
     Ok(())
@@ -2371,23 +2410,25 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     let data = crate::service_install_identity::known_folder(&FOLDERID_ProgramData)?;
     let root_path = data.join("OpenBlade.NativeEpochs");
     let (root, ancestors) = pin(&root_path)?;
-    let mut root_record = open_file(&root, "root.bin", false)?;
-    if read_bytes(&mut root_record, 256)? != b"OpenBlade.NativeRoot.v1\nlegacy-store-absent\n" {
+    let root_record = open_file(&root, "root.bin", false)?;
+    if read_bytes(&root_record, 256)? != b"OpenBlade.NativeRoot.v1\nlegacy-store-absent\n" {
         return Err(deny());
     }
-    let mut selected = open_file(&root, "current.bin", true)?;
-    let selection = read_bytes(&mut selected, 16384)?;
+    let (root_selection, selection) = Selection::open(&Store {
+        root: &root,
+        path: &root_path,
+        check: verify_record,
+    })?;
     let epoch = Epoch::parse(&selection)?;
     // Provisional proof is held only by the live Setup transaction; it is never
     // reconstructed from disk, a PID, a lock collision or reboot state.
     if epoch.phase != "Committed" && !(allow_provisional && epoch.phase == "Provisional") {
         return Err(deny());
     }
-    frontier_matches(&root, &root_path, &selection)?;
     let generation = paths::open_directory(&root, OsStr::new(&epoch.id))?;
     paths::verify_security(&generation, Policy::Directory { extra_rights: 0 })?;
     require_no_retirement(&generation)?;
-    let mut held = vec![selected];
+    let mut held = Vec::new();
     let phase = retain_bytes(
         &generation,
         &format!("{}.bin", epoch.phase),
@@ -2434,27 +2475,8 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         return Err(deny());
     }
     let digests = role_digests(&inventory, recipe, &release)?;
-    let mut original = open_file(&generation, "package.exe", false)?;
-    if original.metadata()?.len() != release.installer_size {
-        return Err(deny());
-    }
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 81920];
-    let mut length = 0u64;
-    loop {
-        let n = original.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        length = length.checked_add(n as u64).ok_or_else(deny)?;
-        if length > release.installer_size {
-            return Err(deny());
-        }
-        hash.update(&buffer[..n]);
-    }
-    if length != release.installer_size || hex(&hash.finalize()) != release.installer_sha256 {
-        return Err(deny());
-    }
+    let original = open_file(&generation, "package.exe", false)?;
+    require_installer(&original, &release)?;
     held.push(original);
     let app = paths::open_directory(&generation, OsStr::new("app"))?;
     paths::verify_security(&app, Policy::Directory { extra_rights: 0 })?;
@@ -2481,18 +2503,18 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         _ancestors: ancestors,
         directories: vec![generation, app],
         held,
-        selection: selection.clone(),
+        commitment: Sha256::digest(&selection).into(),
+        selection,
+        root_selection,
+        mapping: KeptRecord::new("managed-handoff.bin"),
         root_path,
         service_path: app_path.join("OpenBlade.Service.exe"),
         agent_path: app_path.join("OpenBlade.SessionAgent.exe"),
-        commitment: Sha256::digest(&selection).into(),
         denied: false,
-        promotion: Promotion::default(),
         service_identity: compiled_record(service)?.to_vec(),
         agent_identity: compiled_record(agent)?.to_vec(),
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         guardian_image,
-        committed_phase_retained: epoch.phase == "Committed",
         epoch,
         startup_owner,
         service_custody: None,
@@ -2573,27 +2595,8 @@ pub(crate) fn historical_battery_producer(
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
     let release = authenticate_bound_projection(&projection, f[11], &manifest, &signature)?;
     require_release_binding(&f, &origin.installation, &release, &manifest, &signature)?;
-    let mut original = open_file(&generation, "package.exe", false)?;
-    if original.metadata()?.len() != release.installer_size {
-        return Err(deny());
-    }
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 81920];
-    let mut length = 0u64;
-    loop {
-        let n = original.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        length = length.checked_add(n as u64).ok_or_else(deny)?;
-        if length > release.installer_size {
-            return Err(deny());
-        }
-        hash.update(&buffer[..n]);
-    }
-    if length != release.installer_size || hex(&hash.finalize()) != release.installer_sha256 {
-        return Err(deny());
-    }
+    let original = open_file(&generation, "package.exe", false)?;
+    require_installer(&original, &release)?;
     held.push(original);
     let app = paths::open_directory(&generation, OsStr::new("app"))?;
     paths::verify_security(&app, Policy::Directory { extra_rights: 0 })?;

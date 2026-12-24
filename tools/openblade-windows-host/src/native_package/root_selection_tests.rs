@@ -1,0 +1,336 @@
+//! The selection over real files, with the handles any user may open on them:
+//! an exclusive byte-range lock, or an open that shares nothing.
+use super::super::{PROMOTION_BUDGET, Recipe, ZERO, encode};
+use super::*;
+use crate::windows_protected_path::oplock_tests::Fixture;
+use std::{
+    fs::{self, OpenOptions},
+    os::windows::fs::OpenOptionsExt,
+    path::PathBuf,
+    time::Duration,
+};
+
+const PROVISIONAL: &str = "selection-00000000000000000001-0.bin";
+const COMMITTED: &str = "selection-00000000000000000001-1.bin";
+const PHASE: &str = "epoch/Committed.bin";
+
+/// The record of the epoch at `phase`, of the package `package`.
+fn record_of(phase: &str, package: &str) -> Vec<u8> {
+    let readiness = if phase == "Committed" {
+        "9".repeat(64)
+    } else {
+        ZERO.to_owned()
+    };
+    encode(
+        Recipe::with_guardian(false).epoch_header,
+        &[
+            phase,
+            &"1".repeat(32),
+            ZERO,
+            "1",
+            &"2".repeat(32),
+            &package.repeat(64),
+            &"4".repeat(32),
+            &format!("{}-service", "5".repeat(64)),
+            &format!("{}-agent", "5".repeat(64)),
+            &readiness,
+            &"6".repeat(64),
+        ],
+    )
+}
+fn record(phase: &str) -> Vec<u8> {
+    record_of(phase, "3")
+}
+
+/// A store's root with one epoch, as a process that loaded it sees it.
+struct Root {
+    files: Fixture,
+    epoch: Epoch,
+    selected: Vec<u8>,
+    selection: Option<Selection>,
+    now: Instant,
+}
+impl Root {
+    /// Selected at `phase` and not loaded yet.
+    fn new(phase: &str) -> Self {
+        let files = Fixture::new();
+        let selected = record(phase);
+        fs::create_dir(files.0.join("epoch")).unwrap();
+        let root = Self {
+            epoch: Epoch::parse(&selected).unwrap(),
+            files,
+            selected: Vec::new(),
+            selection: None,
+            now: Instant::now(),
+        };
+        let frontier = if phase == "Committed" {
+            COMMITTED
+        } else {
+            PROVISIONAL
+        };
+        root.publish(frontier, &selected);
+        root.publish(CURRENT, &selected);
+        root
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.files.0.join(name)
+    }
+    /// Gives `name` a new file, as Setup's rename does, replacing the old one.
+    fn publish(&self, name: &str, bytes: &[u8]) {
+        let stage = self.path("receipt.tmp");
+        fs::write(&stage, bytes).unwrap();
+        fs::rename(&stage, self.path(name)).unwrap();
+    }
+    fn load(&mut self) -> io::Result<()> {
+        let root = self.files.parent();
+        let (selection, selected) = Selection::open(&Store {
+            root: &root,
+            path: &self.files.0,
+            check: |_| Ok(()),
+        })?;
+        assert_eq!(selected, record(&self.epoch.phase));
+        (self.selection, self.selected) = (Some(selection), selected);
+        Ok(())
+    }
+    fn loaded(phase: &str) -> Self {
+        let mut root = Self::new(phase);
+        root.load().unwrap();
+        root
+    }
+    fn verify_with(&mut self, check: fn(&File) -> io::Result<()>) -> io::Result<bool> {
+        let root = self.files.parent();
+        let store = Store {
+            root: &root,
+            path: &self.files.0,
+            check,
+        };
+        let generation = open_folder(&self.files.0.join("epoch"));
+        self.selection.as_mut().unwrap().verify(
+            &store,
+            &generation,
+            &mut self.epoch,
+            &mut self.selected,
+            self.now,
+        )
+    }
+    fn verify(&mut self) -> io::Result<bool> {
+        self.verify_with(|_| Ok(()))
+    }
+    /// Stands in for a changed DACL, which another check reads.
+    fn protect(&self, name: &str, readonly: bool) {
+        let mut permissions = fs::metadata(self.path(name)).unwrap().permissions();
+        permissions.set_readonly(readonly);
+        fs::set_permissions(self.path(name), permissions).unwrap();
+    }
+    /// A user's exclusive lock on the whole of `name`.
+    fn locked(&self, name: &str) -> File {
+        let reader = File::open(self.path(name)).unwrap();
+        reader.try_lock().unwrap();
+        reader
+    }
+    /// A user's handle on `name` that shares nothing.
+    fn sharing_nothing(&self, name: &str) -> io::Result<File> {
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(self.path(name))
+    }
+}
+fn open_folder(path: &Path) -> File {
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .unwrap()
+}
+
+#[test]
+fn locks_taken_before_the_start_refuse_neither_it_nor_a_verification() {
+    let mut root = Root::new("Committed");
+    let _locks = [CURRENT, COMMITTED].map(|name| root.locked(name));
+    assert!(fs::read(root.path(CURRENT)).is_err());
+    root.load().unwrap();
+    for _ in 0..3 {
+        assert!(!root.verify().unwrap());
+    }
+}
+
+#[test]
+fn a_loaded_selection_cannot_be_held_against_its_process() {
+    let mut root = Root::loaded("Committed");
+    for name in [CURRENT, COMMITTED] {
+        assert!(root.sharing_nothing(name).is_err(), "{name}");
+        // A lock does come, and is read past.
+        let _lock = root.locked(name);
+        assert!(!root.verify().unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn a_changed_selection_is_refused_with_and_without_locks() {
+    let other = record_of("Committed", "7");
+    let newer = "selection-00000000000000000002-0.bin";
+    type Change<'a> = (&'a str, &'a dyn Fn(&Root));
+    let changes: [Change; 5] = [
+        ("replaced by its own bytes", &|root| {
+            root.publish(CURRENT, &record("Committed"))
+        }),
+        ("replaced", &|root| root.publish(CURRENT, &other)),
+        ("missing", &|root| {
+            fs::rename(root.path(CURRENT), root.path("aside.bin")).unwrap()
+        }),
+        ("newer record", &|root| {
+            root.publish(newer, &record("Committed"))
+        }),
+        ("retired", &|root| {
+            root.publish("selection-00000000000000000001-3.bin", &record("Committed"))
+        }),
+    ];
+    for (change, apply) in changes {
+        for lock in [false, true] {
+            let mut root = Root::loaded("Committed");
+            apply(&root);
+            let _locks = lock.then(|| {
+                fs::read_dir(&root.files.0)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .filter(|name| name != "epoch")
+                    .map(|name| root.locked(&name))
+                    .collect::<Vec<_>>()
+            });
+            assert!(root.verify().is_err(), "{change}, locked: {lock}");
+        }
+    }
+}
+
+/// While the record is held nobody can write it, so only a start can find
+/// other bytes under the same name.
+#[test]
+fn a_start_refuses_a_root_whose_two_records_differ() {
+    let mut root = Root::new("Committed");
+    root.publish(CURRENT, &record_of("Committed", "7"));
+    assert!(root.load().is_err());
+}
+
+#[test]
+fn a_record_that_loses_its_protection_is_refused() {
+    fn writable(file: &File) -> io::Result<()> {
+        if file.metadata()?.permissions().readonly() {
+            return Err(deny());
+        }
+        Ok(())
+    }
+    let mut root = Root::loaded("Provisional");
+    for name in [PHASE, COMMITTED, CURRENT] {
+        root.publish(name, &record("Committed"));
+    }
+    assert!(root.verify().unwrap());
+    for name in [PHASE, COMMITTED, CURRENT] {
+        root.protect(name, true);
+        assert!(root.verify_with(writable).is_err(), "{name}");
+        root.protect(name, false);
+        assert!(!root.verify_with(writable).unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn setups_commit_is_followed_past_a_lock_on_each_record() {
+    let mut root = Root::loaded("Provisional");
+    let committed = record("Committed");
+    let mut locks = Vec::new();
+    for name in [PHASE, COMMITTED] {
+        root.publish(name, &committed);
+        locks.push(root.locked(name));
+        assert!(!root.verify().unwrap(), "{name}");
+        assert_eq!(root.epoch.phase, "Provisional");
+    }
+    root.publish(CURRENT, &committed);
+    locks.push(root.locked(CURRENT));
+    assert!(root.verify().unwrap());
+    assert_eq!(root.epoch.phase, "Committed");
+    assert_eq!(root.selected, committed);
+    // The new records are held from here on.
+    drop(locks);
+    for name in [PHASE, COMMITTED, CURRENT] {
+        assert!(root.sharing_nothing(name).is_err(), "{name}");
+    }
+    assert!(!root.verify().unwrap());
+}
+
+#[test]
+fn a_record_of_the_commit_that_is_held_delays_it_for_a_bounded_time() {
+    let committed = record("Committed");
+    let publications = [PHASE, COMMITTED, CURRENT];
+    // The phase record is not read before the frontier names the commit.
+    for (name, published) in [(PHASE, 2), (COMMITTED, 2), (CURRENT, 3)] {
+        let mut root = Root::loaded("Provisional");
+        let (now, later) = publications.split_at(published);
+        for name in now {
+            root.publish(name, &committed);
+        }
+        let holder = root.sharing_nothing(name).unwrap();
+        let start = root.now;
+        for wait in [Duration::ZERO, PROMOTION_BUDGET - Duration::from_millis(1)] {
+            root.now = start + wait;
+            assert!(!root.verify().unwrap(), "{name}");
+            assert_eq!(root.epoch.phase, "Provisional", "{name}");
+        }
+        drop(holder);
+        for name in later {
+            root.publish(name, &committed);
+        }
+        assert!(root.verify().unwrap(), "{name}");
+
+        let mut root = Root::loaded("Provisional");
+        for name in &publications {
+            root.publish(name, &committed);
+        }
+        let _holder = root.sharing_nothing(name).unwrap();
+        assert!(!root.verify().unwrap(), "{name}");
+        root.now += PROMOTION_BUDGET;
+        assert!(root.verify().is_err(), "{name}");
+    }
+}
+
+/// A committed epoch has no next record to wait for.
+#[test]
+fn a_new_record_held_against_a_committed_epoch_is_refused_at_once() {
+    for name in [CURRENT, "selection-00000000000000000002-0.bin"] {
+        let mut root = Root::loaded("Committed");
+        root.publish(name, &record("Committed"));
+        let _holder = root.sharing_nothing(name).unwrap();
+        assert!(root.verify().is_err(), "{name}");
+    }
+}
+
+#[test]
+fn the_wait_for_a_holder_belongs_to_a_provisional_epoch() {
+    let now = Instant::now();
+    let provisional = Epoch::parse(&record("Provisional")).unwrap();
+    let committed = Epoch::parse(&record("Committed")).unwrap();
+    assert!(Promotion::default().held(&provisional, now).is_ok());
+    assert!(Promotion::default().held(&committed, now).is_err());
+}
+
+#[test]
+fn a_kept_record_is_opened_once_and_read_past_a_lock() {
+    let files = Fixture::new();
+    let path = files.file("record.bin");
+    let folder = files.parent();
+    let kept = KeptRecord::new("record.bin");
+    let read = || kept.read(&folder, 64, |_| Ok(()));
+    let locked = File::open(&path).unwrap();
+    locked.try_lock().unwrap();
+    for _ in 0..2 {
+        assert_eq!(read().unwrap(), b"record");
+    }
+    drop(locked);
+    // It keeps its name and its bytes, and nobody can refuse it any more.
+    assert!(fs::remove_file(&path).is_err());
+    assert!(fs::write(&path, b"other").is_err());
+    let refusing = OpenOptions::new().read(true).share_mode(0).open(&path);
+    assert!(refusing.is_err());
+    assert!(kept.read(&folder, 64, |_| Err(deny())).is_err());
+    assert!(kept.verify(|_| Err(deny())).is_err());
+}

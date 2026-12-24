@@ -234,9 +234,46 @@ Admission treats 742 like 32 and 33: trusted contention is retried within
 the six-second bound and then fails without a fence; an untrusted held entry
 fences on the first attempt, naming the path. The Rust native Service and
 Session Agent fail their admission at once on any of them; SCM restarts the
-Service. A byte-range lock fails the read with 33, never the open. Each of
-these is covered on private fixtures with real oplocks, both acknowledged
-promptly and never acknowledged.
+Service. Each of these is covered on private fixtures with real oplocks, both
+acknowledged promptly and never acknowledged.
+
+### Reading past a user's lock
+
+A user who can read a file can also lock a byte range of it exclusively. No
+share mode refuses that, and every `ReadFile` of another handle that touches the
+range then fails with `ERROR_LOCK_VIOLATION` (33), never the open. A lock can
+also wait for another one and be granted when that one goes, so a user could
+have one ready for the next start.
+
+NTFS applies these locks to `ReadFile` and `WriteFile`, not to a mapped view. So
+when a read of a held file fails with 33, custody reads the same handle through
+a read-only view instead (`windows_protected_path::Unlocked` in Rust,
+`NativeEpochStream` in C#). It gets the file's own bytes at once: nothing waits,
+nothing is tried again, and no other error is passed over. Every check of the
+bytes, the identity, the owner and the DACL stays as it was. The handle denies
+writers, so the bytes cannot change between two reads. A lock on a record, a
+package file or an image therefore delays neither a start nor a running process.
+
+### What a user's hold on a record does to a running process
+
+The native Service and Agent verify their package again and again, and a failed
+verification denies native control until the process restarts. So they keep what
+they read open from the start: nobody can then open one of these files sharing
+nothing, and there is no later open that an oplock could hold up.
+
+- `current.bin` and the newest `selection-*` record stay open. Each verification
+  asks which file the name leads to, with an open for attributes only that no
+  holder can refuse or delay, and reads the held file again. Another file under
+  the name, a newer record or a missing one is refused, even with equal bytes.
+- `managed-handoff.bin` stays open from the first read that accepted it, and
+  `Committed.bin` from the moment Setup's commit is first seen.
+- Setup's commit of a provisional epoch publishes new records while the Service
+  runs. Those have to be opened, and somebody, Setup included, can hold one at
+  that moment. The Service then stays on the provisional epoch it verified last.
+  A provisional epoch admits no hardware write. All such waits together end four
+  seconds after the first one (`PROMOTION_BUDGET`); a record that is still held
+  then denies the process. A committed epoch has no next record, so it does not
+  wait.
 
 ### Store presence
 
@@ -300,7 +337,9 @@ for data, so all three holds; "oplock" means it can open the entry only for
 its attributes, which its list access to the entry's folder grants whatever
 the entry's own DACL, so it can take an oplock and never acknowledge the break
 (742) but cannot hold the entry sharing nothing or lock a byte range; "no"
-means neither, because the entry's folder is private too.
+means neither, because the entry's folder is private too. A byte-range lock
+refuses only an open that shares nothing (see
+[Reading past a user's lock](#reading-past-a-users-lock)).
 
 | Entry | Opened by | Access, share | Users |
 | --- | --- | --- | --- |
@@ -339,11 +378,13 @@ creation, so a user can read them then but cannot hold them sharing nothing
 
 Every "yes" row above is still Users-readable, because the native Session
 Agent verifies its package by reading them as the signed-in user. A standard
-user holding one of them, by any of the three holds, makes the managed Service
-retry and then fail within its bound, and makes the native Service or Agent
-fail its admission at once; SCM then restarts the Service. No admission open
-waits without a bound any more, and reading past a blocked record would admit
-custody on evidence nobody checked, so a blocked read stays fatal.
+user who holds one of them sharing nothing, or with an oplock, makes the managed
+Service retry and then fail within its bound, and makes the native Service or
+Agent fail its admission at once; SCM then restarts the Service. A process that
+has started is no longer exposed (see
+[above](#what-a-users-hold-on-a-record-does-to-a-running-process)). No admission
+open waits without a bound any more, and starting without a record that cannot
+be opened would admit custody on evidence nobody checked, so that stays fatal.
 
 The root's `writer.lock` has the same bounded effect through an oplock alone:
 `AcquireWriter` reports 742 after its 250 ms wait, the managed Service retries
