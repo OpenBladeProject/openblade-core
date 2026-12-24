@@ -629,13 +629,15 @@ for three things in `ProgramData\OpenBlade`, in this order:
 | Move the settings of a release that knew one user only | `profiles.json`, `battery-preferences.json`, `battery-configuration.commit.json` or `manual-overrides.json` in the folder itself | The account in `authorized-user.sid` has neither the marker `.legacy-migration-complete` nor settings of its own in `users\<SID>` | Not asked: only a start moves them |
 
 A missing file passes. A record that is invalid or cannot be read is refused both
-times, and so is a data folder that others may change. A deleted owner account has nothing
-to move, because nobody can start OpenBlade in it again. Setup takes an account for
-deleted only when its SID belongs to this computer, Windows no longer maps it to a
-name, and `ProfileList` has no entry for it. Windows gives the same answer for a
-domain account while the domain cannot be reached, so such an owner is still
-refused, and so is one whose profile was left behind or cannot be looked up. An upgrade from one native
+times, and so is a data folder that others may change. An upgrade from one native
 version to the next asks nothing, because no managed Service ran in between.
+
+A deleted owner account has nothing to move, because nobody can start OpenBlade
+in it again. Setup takes an account for deleted only when its SID belongs to this
+computer, Windows no longer maps it to a name, and `ProfileList` has no entry for
+it (`SetupOwnerAccount`). Windows gives the same answer for a domain account while
+the domain cannot be reached, so such an owner is still refused. So is one whose
+profile was left behind, and one that cannot be looked up.
 
 What finishes HyperBoost depends on its record. RestorePending needs **Retry
 saved setting**, which works only on external power. The other states end once
@@ -653,8 +655,9 @@ its restore, or while a laptop control cannot be read back.
 The Service and Setup compile the same readers (`HyperBoostOwnershipJournal.cs`,
 `LaptopControlPending.cs`, `SingleUserSettings.cs`). After the stop the
 HyperBoost check is stricter (`IsRelinquishedForNative`): it accepts nothing the
-native reader refuses, such as a Turbo base or a member written twice at any depth. The managed Service removes a
-finished record when it starts, so the next run of the installer passes.
+native reader refuses, such as a Turbo base or a member written twice at any
+depth. The managed Service removes a finished record when it starts, so the next
+run of the installer passes.
 
 ### After a refusal
 
