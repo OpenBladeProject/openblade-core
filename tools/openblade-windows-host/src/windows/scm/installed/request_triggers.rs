@@ -1448,7 +1448,13 @@ impl Runtime {
         storage: &Storage,
         request: &str,
     ) -> bool {
-        !submission_possible(storage, request) && !storage.pending() && self.gate() != mark.0
+        !submission_possible(storage, request) && !storage.pending() && self.gate_moved(mark)
+    }
+
+    /// Whether the gate set at some time after `mark`, even if it cleared
+    /// again.
+    pub(super) fn gate_moved(&self, mark: GateMark) -> bool {
+        self.gate() != mark.0
     }
 
     /// An explicit request stored new intent while the gate was set: the
@@ -1468,6 +1474,13 @@ impl Runtime {
             Debt::Owed { attempts, .. } => Some(attempts),
             Debt::Settled => None,
         }
+    }
+
+    /// Ends the startup reconciliation a pair without a report owes, so a test
+    /// sees only the debts of its own requests.
+    #[cfg(test)]
+    pub(in super::super) fn settle_debt_for_tests(&self, sid: &str, session: u32) {
+        self.owe((sid.to_owned(), session), Debt::Settled);
     }
 
     /// Records what the pair `key` owes. A settled debt ends its user's

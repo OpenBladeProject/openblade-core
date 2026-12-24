@@ -1026,7 +1026,7 @@ impl Runtime {
             (mailbox.clone(), sid.clone(), request.clone()),
         );
         #[cfg(feature = "service-profile-triggers-v1")]
-        let published = status.clone();
+        let (published, mark) = (status.clone(), self.gate_mark());
         let run = self.apply_locked(
             mailbox,
             ThermalStep {
@@ -1086,8 +1086,16 @@ impl Runtime {
             None => None,
         };
         #[cfg(feature = "service-profile-triggers-v1")]
-        if stepped.outcome.status == 2 && restored.is_some() && self.exit_confirmed(&settle.2) {
+        if stepped.outcome.status == 2
+            && let Some(restored) = restored
+            && self.exit_confirmed(&settle.2)
+        {
             // The exit's rows confirmed, and its reply then lost its admission.
+            // A suspend that took it leaves the saved fans owed, as one that
+            // stops the fan step does.
+            if restored.manual_fans && self.gate_moved(mark) {
+                self.owe_stored_intent((&settle.1, caller.session));
+            }
             let status = published
                 .without_thermal_observation()
                 .end_earlier_readings();
@@ -1152,9 +1160,15 @@ impl Runtime {
     ///
     /// Whatever stops the fan step, the exit stays confirmed: the reply is
     /// managed's not-fully-restored one with the fan step's own reason, a row
-    /// it left unsettled fences the store as any does, no reading from before
-    /// the exit stays published, and nothing is retried. A saved mode without a
-    /// reviewed recipe, such as manual fans under Custom, is one such reason.
+    /// it left unsettled fences the store as any does, and no reading from
+    /// before the exit stays published. A saved mode without a reviewed
+    /// recipe, such as manual fans under Custom, is one such reason.
+    ///
+    /// Nothing is retried, except that a step the low-power gate stopped
+    /// before its first setter leaves the saved intent owed
+    /// (`owe_stored_intent`), as every other path the gate stops does: the
+    /// reconciliation after the resume returns the fans. Managed instead
+    /// blocks writes and keeps its journal for one user-authorized retry.
     async fn return_saved_fans(
         &self,
         mailbox: MailboxSource,
@@ -1171,12 +1185,17 @@ impl Runtime {
             status,
         } = fans;
         let id = triggers::step_id(&request, FAN_STEP);
+        let owner = sid.clone();
+        let low_power = || {
+            self.owe_stored_intent((&owner, caller.session));
+            Some(triggers::LOW_POWER_STEP.to_owned())
+        };
         // The exit's own store, which every later capture of the pair shares.
         let storage = self.captured.borrow().clone().ok_or(io::ErrorKind::Other)?;
         let mark = self.gate_mark();
         // `None` once the fans are confirmed, else why they are not.
         let (reason, applied) = if self.in_low_power() {
-            (Some(triggers::LOW_POWER_STEP.to_owned()), None)
+            (low_power(), None)
         } else {
             let run = self.apply_fan_locked(
                 mailbox,
@@ -1204,7 +1223,7 @@ impl Runtime {
                     } else if stepped.outcome.status == 1 {
                         None
                     } else if self.overtaken_by_gate(mark, &storage, &id) {
-                        Some(triggers::LOW_POWER_STEP.to_owned())
+                        low_power()
                     } else {
                         Some(stepped.outcome.message)
                     };

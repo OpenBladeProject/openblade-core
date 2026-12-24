@@ -613,7 +613,14 @@ fans at maximum, and its loop takes over.
   Custom, or a curve on battery), a power source that changed or could not be
   classified after the exit, a laptop entering low power, a refused admission or
   the store's reconciliation reason. A fan setter that may have been sent leaves
-  its row unsettled, which fences every later thermal write. Nothing is retried.
+  its row unsettled, which fences every later thermal write. Nothing is retried,
+  and nothing is owed.
+- A low-power notice after the exit's rows confirmed and before the first fan
+  setter leaves the saved intent owed (`owe_stored_intent`), as every other
+  native write the low-power gate stops does. The first reconciliation after the
+  resume then returns the fans. The reply stays managed's not-fully-restored one,
+  or, when the notice came before the exit's own reply was admitted, the general
+  Blocked reply of a lost admission.
 - After a confirmed exit no status shows a reading from before it, which has
   HyperBoost on. When the fan step may have been submitted without a confirmed
   readback, `confirmedState` is null until the next thermal read
@@ -801,7 +808,9 @@ Native differs from managed here in these ways:
   the restored preset is Failed with that reason, where managed writes them:
   manual fans under Custom. After any unconfirmed fan step managed also blocks
   writes and keeps its journal restore-pending for one user-authorized retry.
-  Native fences only a step that may have been submitted.
+  Native fences only a step that may have been submitted, and returns the fans
+  itself after the resume when low power stopped the step before its first
+  setter.
 - Entry from a confirmed Custom whose saved intent is not Custom enters;
   managed cannot build a well-formed ownership journal for that pair and
   fails before any write.

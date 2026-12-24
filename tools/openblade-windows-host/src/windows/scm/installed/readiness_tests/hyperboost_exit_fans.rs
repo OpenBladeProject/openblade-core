@@ -19,6 +19,8 @@ const CURVE: u8 = 2;
 const MAXIMUM: u8 = 3;
 const HYPERBOOST_ROW: i64 = 100;
 const CLASS_CHANGED: &str = "The power source changed before the saved fan setting could be applied; no fan setter was submitted.";
+const LOST_ADMISSION: &str =
+    "Thermal result lost caller or owner admission; submission evidence is retained.";
 const UNREADABLE: &str = "Saved configuration could not be read after the hardware result, so no applied state is claimed.";
 const STILL_OWNED: &str = "OpenBlade still owns a fan change that has not been handed back to firmware Automatic; no thermal setter was submitted.";
 
@@ -117,6 +119,11 @@ fn exited_since(rig: &Rig) -> impl Fn() -> bool + Send + Sync + 'static {
     let exited = rows() + EXIT.len();
     move || rows() == exited
 }
+/// So a debt seen later is the exit's.
+fn owes_nothing_yet(rig: &Rig) {
+    rig.runtime.settle_debt_for_tests(SID, 7);
+    assert_eq!(owed(rig), None);
+}
 /// A status read that finds HyperBoost on, which an exit must not leave
 /// published.
 async fn read_in_hyperboost(rig: &Rig) {
@@ -125,6 +132,17 @@ async fn read_in_hyperboost(rig: &Rig) {
         status["status"]["confirmedState"]["hyperBoostActive"], true,
         "{status}"
     );
+}
+/// Owned HyperBoost over the Game rule's Performance, whose plugged-in fans
+/// became `fans` while it was on.
+async fn owned_with_game_fans(fans: u8) -> Rig {
+    let rig = owned().await;
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["fans"] = json!(fans);
+    let saved = rig.request(update(4, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+    rig
 }
 const EXIT: [u64; 6] = [0, 1, 2, 3, 4, 5];
 const BATTERY_EXIT: [u64; 10] = [0, 80, 81, 82, 83, 1, 2, 3, 4, 5];
@@ -361,11 +379,12 @@ async fn a_fan_step_without_a_status_leaves_no_earlier_reading() {
 
 /// A fan setter that may have landed and was not confirmed: HyperBoost is
 /// off, the reply carries the store's reconciliation reason, the row fences
-/// every later write and nothing is replayed.
+/// every later write and nothing is replayed or owed.
 #[tokio::test]
 async fn an_unconfirmed_fan_write_is_reported_and_fences_without_replay() {
     let rig = in_hyperboost(files_with(1, FIXED), FULL);
     read_in_hyperboost(&rig).await;
+    owes_nothing_yet(&rig);
     // The third setter is the fan entry's first.
     rig.port.state.lock().unwrap().fail_write = Some(3);
     let reply = hyperboost(&rig, 1, false).await;
@@ -382,6 +401,7 @@ async fn an_unconfirmed_fan_write_is_reported_and_fences_without_replay() {
     assert_eq!(exit, EXIT);
     assert_eq!(fans, [0, 10]);
     assert!(pending(&rig));
+    assert_eq!(owed(&rig), None);
     // The reading before the exit shows HyperBoost on, and the exit's own is
     // stale once a fan setter may have landed.
     let status = rig.get().await;
@@ -401,12 +421,14 @@ async fn an_unconfirmed_fan_write_is_reported_and_fences_without_replay() {
 
 /// The low-power gate sets after the exit confirmed: before the fan step, or
 /// inside it before its first setter. Nothing of the fans is submitted, and
-/// the reply gives managed's per-write low-power reason, and no reading from before the exit stays published.
+/// the reply gives managed's per-write low-power reason, the saved intent is
+/// owed, and no reading from before the exit stays published.
 #[tokio::test]
 async fn low_power_after_the_exit_stops_the_fan_step() {
     for inside in [false, true] {
         let rig = ungated(files_with(1, FIXED), FULL);
         read_in_hyperboost(&rig).await;
+        owes_nothing_yet(&rig);
         let custody = rig.custody.clone();
         let exited = exited_since(&rig);
         if inside {
@@ -433,6 +455,7 @@ async fn low_power_after_the_exit_stops_the_fan_step() {
         // A gate already set lets the fan step read nothing at all.
         let last = reads.lock().unwrap().sent.last().unwrap().clone();
         assert_eq!((last.0, last.1) == (13, 0x82), !inside, "{last:?}");
+        assert_eq!(owed(&rig), Some(0), "{inside}");
         let status = rig.get().await;
         assert_ne!(
             status["status"]["confirmedState"]["hyperBoostActive"], true,
@@ -440,6 +463,63 @@ async fn low_power_after_the_exit_stops_the_fan_step() {
         );
         rig.origin.stop();
         let _ = rig.source.lock().await.drain().await;
+    }
+}
+
+/// A suspend between the confirmed exit and the first fan setter leaves the
+/// fans to the reconciliation after the resume: inside the fan step, and
+/// before the exit's own reply could be admitted, whose rows confirmed it.
+/// They return once, and no later tick writes again.
+#[tokio::test]
+async fn fans_a_suspend_kept_from_returning_return_after_the_resume() {
+    for inside in [false, true] {
+        let rig = owned_with_game_fans(FIXED).await;
+        read_in_hyperboost(&rig).await;
+        assert_eq!(owed(&rig), None, "{inside}");
+        let sent = setters(&rig).len();
+        let custody = rig.custody.clone();
+        if inside {
+            let exited = exited_since(&rig);
+            rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |_| {
+                if exited() && !custody.lifecycle.low_power_or_unknown() {
+                    custody.lifecycle.ingress(POWER, SUSPEND);
+                }
+            }));
+        } else {
+            once_exited(&rig, move |_| custody.lifecycle.ingress(POWER, SUSPEND));
+        }
+        let reply = hyperboost(&rig, 5, false).await;
+        let expected = if inside {
+            not_restored(LOW_POWER_STEP)
+        } else {
+            json!({"status":2,"message":LOST_ADMISSION})
+        };
+        assert_eq!(reply["result"], expected, "{inside}");
+        assert_eq!(setters(&rig)[sent..], pair(2, 0), "{inside}");
+        assert!(!pending(&rig) && !owns(&rig), "{inside}");
+        assert_eq!(owed(&rig), Some(0), "{inside}");
+        let status = rig.get().await;
+        assert_ne!(
+            status["status"]["confirmedState"]["hyperBoostActive"], true,
+            "{inside}: {status}"
+        );
+        rig.port.state.lock().unwrap().on_power = None;
+        age(&rig, pace());
+        tick(&rig).await;
+        assert_eq!(setters(&rig)[sent..], pair(2, 0), "{inside}: still asleep");
+        resume(&rig);
+        for _ in 0..3 {
+            age(&rig, pace());
+            tick(&rig).await;
+            assert_eq!(
+                setters(&rig)[sent..],
+                [pair(2, 0), pair(2, 1), targets(3700)].concat(),
+                "{inside}"
+            );
+            assert_eq!(owed(&rig), None, "{inside}");
+        }
+        rig.origin.stop();
+        rig.stop().await;
     }
 }
 
