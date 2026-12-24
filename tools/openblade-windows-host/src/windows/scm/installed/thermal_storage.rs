@@ -615,6 +615,9 @@ pub(super) struct SaveIntent {
     /// The charge limit and battery protection the battery step applies, the
     /// temporary ones included.
     battery: (u8, bool),
+    /// The lighting the lighting step applies, an override's included.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    lighting: Option<LightingSettings>,
 }
 #[cfg(feature = "service-profile-triggers-v1")]
 impl SaveIntent {
@@ -633,13 +636,17 @@ impl SaveIntent {
         application_context::intent_changed(&view(self), &view(next))
     }
     /// Whether the change reaches what a reconciliation applies: the active
-    /// id, or the performance, fan or battery members. Native composes only
-    /// those subsystems, so a save that changes only lighting or laptop
-    /// behaviour has nothing to apply and replies Stored.
+    /// id, or the performance, fan or battery members, and the lighting where
+    /// the lighting step is composed. A save that changes nothing else, such as
+    /// laptop behaviour, has nothing to apply and replies Stored.
     pub(super) fn applied_changed(&self, next: &Self) -> bool {
         self.changed(next) && self.applied() != next.applied()
     }
     fn applied(&self) -> impl PartialEq + '_ {
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let lighting = &self.lighting;
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
+        let lighting = ();
         (
             self.application_profile_id.as_deref(),
             self.desired.as_ref().map(|d| {
@@ -653,6 +660,7 @@ impl SaveIntent {
                 )
             }),
             self.battery,
+            lighting,
         )
     }
 }
@@ -1380,6 +1388,11 @@ impl Storage {
         let battery = self.battery_terms(u8::try_from(power).map_err(|_| denied())?)?;
         Ok(SaveIntent {
             battery: (battery.limit, battery.protection),
+            #[cfg(feature = "service-lighting-restore-v1")]
+            lighting: match self.verified_lighting_override(power)? {
+                Some(value) => Some(value.settings),
+                None => profile.as_ref().and_then(|r| r.profile.lighting.clone()),
+            },
             application_profile_id: layer.context.active().map(|a| a.id.to_owned()),
             desired,
             laptop_behavior: profile.as_ref().map(|r| r.laptop_behavior),

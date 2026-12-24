@@ -969,20 +969,26 @@ async fn a_suspend_after_an_unchanged_last_step_is_not_a_deferral() {
         1
     );
     // The full adapter is connected; only the limited one's override changes.
-    // The battery step is the last of the three.
+    // The battery step is the last of three jobs, and with lighting the
+    // reading that finds the lighting step's class unchanged the last of four.
+    let last = if cfg!(feature = "service-lighting-restore-v1") {
+        4
+    } else {
+        3
+    };
     let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
     profiles["applicationProfiles"][0]["overrides"]["usbC"] = json!({"performance":0});
     let custody = rig.custody.clone();
     let retired = Arc::new(AtomicUsize::new(0));
     let counted = retired.clone();
     rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
-        if counted.fetch_add(1, Ordering::AcqRel) == 2 {
+        if counted.fetch_add(1, Ordering::AcqRel) + 1 == last {
             custody.lifecycle.ingress(POWER, SUSPEND);
         }
     }));
     let saved = rig.request(update(2, &profiles)).await;
     rig.port.state.lock().unwrap().on_mutation_retired = None;
-    assert_eq!(retired.load(Ordering::Acquire), 3);
+    assert_eq!(retired.load(Ordering::Acquire), last);
     assert!(rig.custody.lifecycle.low_power_or_unknown());
     assert_eq!(saved["result"], json!({"status":0,"message":STORED}));
     assert_eq!(owed(&rig), None);

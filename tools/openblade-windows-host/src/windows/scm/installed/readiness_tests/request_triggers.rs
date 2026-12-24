@@ -953,7 +953,7 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
 /// Thermal steps that saved intent alone refuses at every class Windows power
 /// admits read no firmware and reserve no transaction pair: GPU tuning has no
 /// native writer and a curve has no plan on battery. The refusal settles the
-/// debt, and the battery step still reads its own three values.
+/// debt, and the battery and lighting steps still read their own values.
 #[tokio::test]
 async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
     let files = MemoryFiles::default();
@@ -982,7 +982,14 @@ async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
         let s = rig.port.state.lock().unwrap();
         (s.opened, s.sent.len(), s.power_reads)
     };
-    assert_eq!(after, (1, 3, 1));
+    // With lighting: one job reads the power source, which Windows alone
+    // answers on battery, and one the brightness and the logo.
+    let lighting = if cfg!(feature = "service-lighting-restore-v1") {
+        2
+    } else {
+        0
+    };
+    assert_eq!(after, (1 + lighting, 3 + lighting, 1));
     let again = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(again["result"], json!({"status":0,"message":INACTIVE}));
     rig.stop().await;
@@ -1382,9 +1389,14 @@ async fn a_fan_step_that_loses_admission_after_its_prepared_row_is_retried() {
     let refused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     rig.port.state.lock().unwrap().on_power = None;
     rig.custody.fresh_refuse.store(false, Ordering::Release);
+    let lighting = if cfg!(feature = "service-lighting-restore-v1") {
+        " Current lighting write admission is unavailable."
+    } else {
+        ""
+    };
     assert_eq!(
         refused["result"],
-        json!({"status":2,"message":format!("{RECORDED} {CONFIRMED} {NO_RECIPE} {ADMISSION}")})
+        json!({"status":2,"message":format!("{RECORDED} {CONFIRMED} {NO_RECIPE} {ADMISSION}{lighting}")})
     );
     assert_eq!(writes(&rig), 0);
     assert!(!rig.storage.pending());
@@ -1441,10 +1453,16 @@ async fn a_fans_first_reconciliation_is_excluded_at_its_fan_step() {
     assert_eq!(paused["result"]["status"], 2, "{paused}");
     assert_eq!(writes(&rig), before);
     // The excluded fan step's reading and power read, then the battery step's
-    // three: the performance step does not run.
+    // three, then two power reads, the brightness and the logo for lighting:
+    // the performance step does not run.
+    let lighting = if cfg!(feature = "service-lighting-restore-v1") {
+        (4, 2)
+    } else {
+        (0, 0)
+    };
     assert_eq!(
         (sent(&rig), rig.port.state.lock().unwrap().power_reads),
-        (frames.0 + 6, frames.1 + 2)
+        (frames.0 + 6 + lighting.0, frames.1 + 2 + lighting.1)
     );
     assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
     assert_eq!(rig.get().await["status"]["externalChanges"], json!([0]));

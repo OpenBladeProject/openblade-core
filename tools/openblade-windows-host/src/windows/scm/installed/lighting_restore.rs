@@ -351,6 +351,31 @@ impl Runtime {
         custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
         frame: bool,
     ) -> io::Result<Automatic> {
+        self.capture_as(sid, session, custody, frame, self.lighting_drifted())
+    }
+
+    /// `capture_automatic` for the lighting step of a reconciliation
+    /// (`lighting_step.rs`). `over_drift` applies over lighting that changed
+    /// outside OpenBlade; another controller still yields it.
+    pub(super) fn capture_following(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
+        over_drift: bool,
+    ) -> io::Result<Automatic> {
+        let latched = !over_drift && self.lighting_drifted();
+        self.capture_as(sid, session, custody, false, latched)
+    }
+
+    fn capture_as(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
+        frame: bool,
+        latched: bool,
+    ) -> io::Result<Automatic> {
         let storage = match self.preferences_storage(sid, session, custody.clone()) {
             Ok(storage) => storage,
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -358,7 +383,7 @@ impl Runtime {
         };
         match saved_override(&storage)? {
             Ok(always_override) => {
-                self.capture_under(sid, session, custody, frame, always_override)
+                self.capture_under(sid, session, custody, frame, (always_override, latched))
             }
             Err(error) => Ok(Automatic::Refused(error)),
         }
@@ -373,7 +398,7 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
         frame: bool,
-        always_override: bool,
+        (always_override, latched): (bool, bool),
     ) -> io::Result<Automatic> {
         let capture = match (frame, always_override) {
             (false, beside_controller) => Capture::Lighting { beside_controller },
@@ -382,7 +407,7 @@ impl Runtime {
         };
         let mut decision = Yield {
             always_override,
-            latched: self.lighting_drifted(),
+            latched,
             explicit: self.lighting.ownership.explicit(),
             ..Yield::default()
         };
@@ -404,6 +429,28 @@ impl Runtime {
         }
     }
 
+    /// Managed `RelinquishLightingOwnershipCoreAsync`: ends the renderer
+    /// without a write and forgets the restore candidates and the explicit
+    /// ownership. `None` when there was nothing to forget, otherwise whether a
+    /// renderer was owned.
+    pub(super) fn forget_renderer(&self) -> Option<bool> {
+        let lighting = &self.lighting;
+        let owned = lighting.renderer().is_some();
+        let remembered = owned
+            || lighting.pending.borrow().is_some()
+            || lighting.recovery.borrow().is_some()
+            || lighting.faulted.get();
+        if !remembered {
+            return None;
+        }
+        // `retire` forgets the recovery with the fault.
+        lighting.retire();
+        lighting.pending.borrow_mut().take();
+        lighting.ownership.released();
+        lighting.republish.set(true);
+        Some(owned)
+    }
+
     /// Managed's relinquish or pause for `decision`. A relinquish ends the
     /// renderer without a write and forgets the restore candidate and the
     /// explicit ownership, and publishes managed's yield message when it
@@ -416,18 +463,8 @@ impl Runtime {
         let lighting = &self.lighting;
         let ownership = &lighting.ownership;
         if decision.relinquishes() || (decision.yields() && decision.controller) {
-            let owned = lighting.renderer().is_some();
-            let remembered = owned
-                || lighting.pending.borrow().is_some()
-                || lighting.recovery.borrow().is_some()
-                || lighting.faulted.get();
-            if remembered {
-                // `retire` forgets the recovery with the fault.
-                lighting.retire();
-                lighting.pending.borrow_mut().take();
-                ownership.released();
+            if let Some(owned) = self.forget_renderer() {
                 ownership.notify(decision.yield_message(owned));
-                lighting.republish.set(true);
             }
             return false;
         }
@@ -548,8 +585,9 @@ impl Runtime {
         if lighting.suppressions.get().any() {
             return Ok(());
         }
+        let policy = (always_override, self.lighting_drifted());
         let (storage, fresh) =
-            match self.capture_under(&sid, session, reader.custody(), false, always_override)? {
+            match self.capture_under(&sid, session, reader.custody(), false, policy)? {
                 Automatic::Write(storage, fresh) => (storage, fresh),
                 Automatic::Yield(decision) => {
                     self.yield_lighting(decision);

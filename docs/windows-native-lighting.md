@@ -134,10 +134,14 @@ The order is managed `ExecuteScopedMutationAsync` (ServiceControlRuntime.cs
    class. A failed store is managed's rejected intent (`RecordRejectedIntent`,
    20495). Only a quarantined override document refuses the store: no thermal
    journal row or recovery rewrites the lighting member, so an unsettled
-   thermal step does not. A clear is stored and writes nothing: on an
-   unclassified adapter the reply is managed's Stored "Override cleared.
-   Power-profile application waits for adapter classification." (15012); on a
-   classified one see the interim divergences.
+   thermal step does not. A clear is stored first. On a classified adapter
+   the lighting then in effect, the active application rule's or the power
+   profile's, is applied under the same admission (`apply_cleared`): the
+   reply is the apply's when it is Applied, and otherwise "Lighting override
+   was cleared. Hardware result: ..." with the clear kept. On an unclassified
+   adapter nothing is written, the renderer of the cleared choice ends, and
+   the reply is managed's Stored "Override cleared. Power-profile application
+   waits for adapter classification." (15012).
 6. Apply. Off: read the baseline, write the brightness, read it back, then
    the logo effect (for a lit mode) and state, each read back, then managed's
    aggregate read. Static: see the renderer below. A confirmed mismatch
@@ -413,15 +417,14 @@ records (`FeatureRecord`) and the thermal convergence record use it.
 
 Each is named by a test where one applies:
 
-- Clearing the override on a classified adapter stores the clear, applies no
-  profile lighting and replies Stored, "Lighting override was cleared. The
-  profile's lighting was not applied." Managed applies the profile's lighting
-  there (ControlCoordinator.cs `ApplyLightingOutcomeAsync`)
-  (`a_clear_is_stored_and_says_what_waits`).
-- Power-source transitions (`ApplyFullTransitionAsync`, ServiceControlRuntime.cs
-  14948-14956) and profile reconciliation run no lighting step, and a
-  profile, application or power change applies no lighting. Without
-  `service-lighting-restore-v1` a restart writes no lighting
+- Without `service-lighting-policy-v1`, or with no saved profile to take
+  lighting from, clearing the override on a classified adapter applies
+  nothing and replies Stored, "Lighting override was cleared. The profile's
+  lighting was not applied." (`a_clear_is_stored_and_says_what_waits`).
+- Without `service-lighting-restore-v1` a profile, application or power
+  change applies no lighting
+  ([Lighting that follows power and apps](#lighting-that-follows-power-and-apps)),
+  a restart writes no lighting
   (`a_restart_keeps_the_saved_intent_and_writes_nothing`), and a request
   stored while the low-power gate is set is not applied after standby, and
   its reply is the committed message, Stored, instead of managed's "Lighting
@@ -767,10 +770,10 @@ controller.
   that managed applies beside a controller with the policy on is recorded and
   owed as managed records it for a yielding policy. Slice L4e writes it with
   the policy on (Q2).
-- Managed's power-change transition (5260-5268) runs no lighting step in
-  native, and `AdoptDisplayOffSuppressionForPowerSource` runs when
+- Without `service-lighting-restore-v1` a power change runs no lighting step,
+  and `AdoptDisplayOffSuppressionForPowerSource` runs when
   `setLightingOverride` next resolves its lighting, not at the power change.
-  The policy and class it reads are the profile's at the last classified
+  The policy and class it reads are then the profile's at the last classified
   power, which a lighting job, a thermal step or the lifecycle tick classifies.
 - Every L4b write takes the writers' gate before it classifies power
   (`lighting_write_gate`, shared with `setLightingOverride`): the Fan Stop
@@ -815,10 +818,11 @@ controller.
   result: ...", and a save whose reconciliation ran, or that deferred it in
   standby or behind a pending GPU clock confirmation, keeps its message and
   appends " Lighting restore result: ...".
-  Native's reconciliation has no lighting step, so the restore always runs
-  where managed skips it for a save that changed the active application's
-  intent (`activeApplicationIntentChanged`); the keyboard would otherwise
-  stay dark. The restore is not attempted after a reconciliation that left a
+  Native removes the reasons after its reconciliation, whose lighting step
+  still finds them held and keeps the keyboard Off. So the restore always
+  runs, where managed skips it for a save that changed the active
+  application's intent (`activeApplicationIntentChanged`); the keyboard would
+  otherwise stay dark. The restore is not attempted after a reconciliation that left a
   write in doubt (as a thermal write pauses on the same record), once the
   save's deadline has passed (it would wait on a dropped step's worker under
   the gate), or in standby. The reply is the save's own, and the removal
@@ -860,6 +864,44 @@ controller.
   applies nothing.
 - A suppression request checks the classified power class again when its
   write job runs: a class that changed in between writes nothing.
+
+## Lighting that follows power and apps
+
+With `service-lighting-restore-v1`, a change of power source, foreground
+application, saved profile or signed-in user also applies the lighting then in
+effect, after performance, fans and the battery policy (`lighting_step.rs`,
+managed `ApplyFullTransitionAsync`). That is the manual choice while it lasts,
+then the active application rule's lighting, then the power profile's. While a
+suppression holds it is Off, and a power change first adopts a display-off
+report that the new source's policy enables.
+
+The step is not a new write path. It takes the automatic writers' capture,
+classifies power, and runs the one lighting job, which reads first: a
+keyboard that already shows the lighting, drawn by the renderer OpenBlade
+still owns, gets no write, and the step reports nothing. Around it:
+
+- The Fan Stop fence, a pending laptop-control record, the low-power gate, and
+  a thermal or battery write in doubt stop the step.
+- After a lighting write in doubt the step only reads. The retry that finds
+  the doubt resolved draws the lighting then in effect.
+- Lighting changed outside OpenBlade is kept, with managed's "Automatic
+  lighting profile application is paused because the setting changed outside
+  OpenBlade.", unless the user turned the override policy on. A user's startup
+  or activation applies over it. A keyboard that then reads as saved gets no
+  write, and its renderer's keepalive goes on. Another controller found during the step
+  yields the keyboard as for every automatic writer.
+- A refusal before anything was sent stays owed when its cause may clear by
+  itself. Its retry repeats no step that may have been submitted.
+- A lighting refusal holds back no performance, fan or battery retry.
+
+Two differences from managed:
+
+- A keyboard delegated to Windows Dynamic Lighting counts as needing nothing.
+  Managed skips it too, but reports it as paused and the whole change as not
+  applied.
+- A competing controller present when the change arrives refuses the whole
+  reconciliation, as before, so the new lighting is not applied beside it even
+  with the override policy on. The periodic restore still serves that policy.
 
 ## Host-rendered effects (slice L4c)
 

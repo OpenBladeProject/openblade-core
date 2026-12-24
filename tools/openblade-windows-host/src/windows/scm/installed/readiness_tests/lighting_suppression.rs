@@ -1471,13 +1471,13 @@ mod triggers {
 
     /// A save that changes the active application's thermal intent keeps the
     /// reconciliation's reply, and a restore that is not Applied adds its
-    /// result to the message. Native's reconciliation has no lighting step,
-    /// so the restore runs where managed's `activeApplicationIntentChanged`
-    /// would skip it.
+    /// result to the message. The reasons are removed after the
+    /// reconciliation, so the restore runs where managed's
+    /// `activeApplicationIntentChanged` would skip it.
     #[tokio::test]
     async fn a_reconciling_save_keeps_its_reply_and_appends_the_restore_result() {
-        // One save, with or without a reason held, under a latched doubt that
-        // refuses the restore.
+        // One save, with or without a reason held. The second frame, which only
+        // the restore of a held reason draws, fails.
         let save = |held: bool| async move {
             let rig = Rig::new(files(true, false, false));
             rig.get().await;
@@ -1491,7 +1491,7 @@ mod triggers {
             report_game(&rig).await;
             let mut profiles = without_display_policy(&rig);
             profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
-            rig.runtime.latch_lighting_for_tests();
+            rig.port.state.lock().unwrap().matrix_fail = Some(2);
             let answered = rig.request(save_request(3, &profiles)).await;
             let saved = (reply(&answered).0, reply(&answered).1.to_owned());
             rig.stop().await;
@@ -1504,9 +1504,11 @@ mod triggers {
         // A restore that is not Applied makes the combined reply Stored, as
         // managed's combined result does.
         assert_eq!(held_status, 0);
-        assert_eq!(
-            held_message,
-            format!("{message} Lighting restore result: {PENDING}")
+        assert!(
+            held_message.starts_with(&format!(
+                "{message} Lighting restore result: Lighting write is indeterminate: "
+            )),
+            "{held_message}"
         );
     }
 

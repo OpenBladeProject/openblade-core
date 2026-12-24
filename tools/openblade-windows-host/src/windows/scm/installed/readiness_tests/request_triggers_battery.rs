@@ -571,7 +571,7 @@ async fn a_policy_applies_when_saved_intent_refuses_every_thermal_step() {
 
 /// Runs `act` once the third job of the next reconciliation retired: the
 /// battery step's, after performance and fans.
-fn after_the_battery_step(rig: &Rig, act: impl Fn() + Send + Sync + 'static) {
+pub(super) fn after_the_battery_step(rig: &Rig, act: impl Fn() + Send + Sync + 'static) {
     let retired = AtomicUsize::new(0);
     rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
         if retired.fetch_add(1, Ordering::AcqRel) == 2 {
@@ -592,9 +592,15 @@ async fn a_confirmed_setter_without_final_admission_is_not_reported_applied() {
     let reply = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     rig.port.state.lock().unwrap().on_mutation_retired = None;
     rig.custody.fresh_refuse.store(false, Ordering::Release);
+    // The lighting step that follows has lost the same admission.
+    let lighting = if cfg!(feature = "service-lighting-restore-v1") {
+        " Current lighting write admission is unavailable."
+    } else {
+        ""
+    };
     assert_eq!(
         reply["result"],
-        json!({"status":3,"message":format!("{RECORDED} {CONFIRMED} {AUTOMATIC} {LOST}")})
+        json!({"status":3,"message":format!("{RECORDED} {CONFIRMED} {AUTOMATIC} {LOST}{lighting}")})
     );
     assert_eq!((policy(&rig), setters(&rig)), (AT_70, (1, 0)));
     assert_eq!(owed(&rig), None);

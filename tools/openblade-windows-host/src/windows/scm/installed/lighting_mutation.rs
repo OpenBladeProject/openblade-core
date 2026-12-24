@@ -122,10 +122,13 @@ const FAILED: u8 = 3;
 
 const COMMITTED: &str = "Lighting override intent was stored.";
 /// A clear stored while the low-power gate is set (`store_deferred`).
-#[cfg(feature = "service-profile-triggers-v1")]
+#[cfg(any(
+    feature = "service-profile-triggers-v1",
+    feature = "service-lighting-policy-v1"
+))]
 const CLEARED: &str = "Lighting override was cleared.";
-/// A clear on a classified adapter, which applies no profile lighting until
-/// profile reconciliation runs lighting.
+/// A clear on a classified adapter without the lighting policy slice, or with
+/// no saved profile to take lighting from: nothing is applied.
 const CLEARED_UNAPPLIED: &str =
     "Lighting override was cleared. The profile's lighting was not applied.";
 /// Managed's clear on an unclassified adapter (ServiceControlRuntime.cs 15012).
@@ -353,11 +356,16 @@ mod lifecycle;
 #[cfg(feature = "service-lighting-restore-v1")]
 #[path = "lighting_restore.rs"]
 mod restore;
+#[cfg(feature = "service-lighting-restore-v1")]
+#[path = "lighting_step.rs"]
+mod step;
 #[cfg(all(
     feature = "service-lighting-restore-v1",
     feature = "service-keyboard-driver-mode-v1"
 ))]
 pub(super) use lifecycle::STANDBY_BUDGET;
+#[cfg(feature = "service-lighting-restore-v1")]
+pub(super) use step::{Drawn, LightingStep};
 #[cfg(test)]
 pub(in super::super) use stream::Next;
 pub(in super::super) use stream::STREAM_SETTLE_BUDGET;
@@ -693,6 +701,17 @@ impl LightingPermit {
             _ => None,
         }
     }
+    /// The power class a clear was stored at.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    fn cleared_at(&self) -> Option<i32> {
+        if !matches!(self.intent, Intent::Save(None)) {
+            return None;
+        }
+        match self.admission.lock().ok()?.as_ref()? {
+            Admission::Stored(power) => Some(*power),
+            Admission::Refused(_) => None,
+        }
+    }
     /// A brightness step's state.
     #[cfg(feature = "service-profiles-v1")]
     fn step(&self) -> Option<&controls::StepState> {
@@ -961,7 +980,7 @@ impl Drop for StandbyClaim<'_> {
 
 /// A stored clear's reply. On an unclassified adapter it is managed's:
 /// profile application waits for adapter classification. On a classified
-/// one managed applies the profile's lighting, which native does not yet.
+/// one the profile's lighting follows (`Runtime::apply_cleared`).
 fn stored_clear(power: i32) -> Lit {
     let message = if power == UNCLASSIFIED_EXTERNAL {
         CLEARED_UNCLASSIFIED
@@ -1379,7 +1398,16 @@ impl Runtime {
                 request,
             )
             .await?;
+        #[cfg(feature = "service-lighting-policy-v1")]
+        let cleared = permit.cleared_at();
         let lit = permit.finish();
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if let Some(power) = cleared {
+            let who = (sid.as_str(), caller.session);
+            return self
+                .apply_cleared(&reader, &permit, who, power, deadline, lit)
+                .await;
+        }
         #[cfg(feature = "service-lighting-restore-v1")]
         if lit.outcome.status == APPLIED {
             self.lighting_request_applied(
@@ -1390,13 +1418,51 @@ impl Runtime {
         }
         // Managed `TryPersistRememberedLightingIntentAsync` after an applied
         // or unchanged lighting intent: the override just stored is the
-        // desired lighting at the job's power class. A clear applies nothing.
+        // desired lighting at the job's power class.
         #[cfg(feature = "service-profiles-v1")]
         if lit.outcome.status == APPLIED
             && let Some(value) = permit.value()
         {
             controls::remember_lighting(&permit.storage, &value.settings);
         }
+        Ok(lit)
+    }
+
+    /// The lighting of a stored clear (managed `ExecuteScopedMutationAsync`,
+    /// ServiceControlRuntime.cs 15085-15135): on a classified adapter the
+    /// lighting now in effect, the active application rule's or the power
+    /// profile's, applied under the clear's own admission; on an unclassified
+    /// one nothing is written, and the renderer of the cleared choice ends.
+    /// The clear stays stored whatever the apply does.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    async fn apply_cleared(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        permit: &LightingPermit,
+        who: (&str, u32),
+        power: i32,
+        deadline: Instant,
+        stored: Lit,
+    ) -> io::Result<Lit> {
+        if power == UNCLASSIFIED_EXTERNAL {
+            #[cfg(feature = "service-lighting-restore-v1")]
+            self.forget_renderer();
+            return Ok(stored);
+        }
+        let admitted = (permit.storage.clone(), permit.fresh.clone());
+        let (mut lit, _) = self
+            .apply_target(reader, admitted, who, power, false, deadline, None)
+            .await?;
+        if lit.outcome.status == APPLIED {
+            #[cfg(feature = "service-lighting-restore-v1")]
+            self.lighting_request_applied(false);
+            return Ok(lit);
+        }
+        if lit.outcome.message == UNRESOLVED_APPLY {
+            return Ok(stored);
+        }
+        lit.outcome.message = format!("{CLEARED} Hardware result: {}", lit.outcome.message);
+        lit.publish = true;
         Ok(lit)
     }
 
@@ -1455,6 +1521,21 @@ impl Runtime {
         fresh: &Arc<dyn Fresh>,
         deadline: Instant,
     ) -> io::Result<Result<i32, Outcome>> {
+        self.classify(reader, storage, fresh, deadline)
+            .await
+            .map(|(class, _)| class)
+    }
+
+    /// `classify_power`, and whether its job ended without an error. A job
+    /// the Reader refused to run, or whose port failed, did not.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    async fn classify(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        storage: &Arc<Storage>,
+        fresh: &Arc<dyn Fresh>,
+        deadline: Instant,
+    ) -> io::Result<(Result<i32, Outcome>, bool)> {
         let permit = LightingPermit::new(
             self,
             fresh.clone(),
@@ -1464,21 +1545,20 @@ impl Runtime {
         );
         let result = reader.mutate(permit.clone(), deadline).await;
         verify_retained_failure(&self.fatal)?;
-        if let Err(error) = result
-            && is_fatal_admission(&error)
-        {
-            return Err(error);
-        }
-        Ok(
-            match permit.admission.lock().ok().and_then(|mut a| a.take()) {
-                Some(Admission::Stored(power)) => Ok(power),
-                Some(Admission::Refused(outcome)) => Err(outcome),
-                None => Err(Outcome::blocked(match permit.job.outcome() {
-                    LightingOutcome::Unclassified => UNCLASSIFIED_BLOCKED,
-                    _ => ADMISSION,
-                })),
-            },
-        )
+        let ended = match result {
+            Ok(_) => true,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => false,
+        };
+        let class = match permit.admission.lock().ok().and_then(|mut a| a.take()) {
+            Some(Admission::Stored(power)) => Ok(power),
+            Some(Admission::Refused(outcome)) => Err(outcome),
+            None => Err(Outcome::blocked(match permit.job.outcome() {
+                LightingOutcome::Unclassified => UNCLASSIFIED_BLOCKED,
+                _ => ADMISSION,
+            })),
+        };
+        Ok((class, ended))
     }
 
     /// Managed `ApplyLightingOutcomeAsync(desired, forceWrite)` at the power
