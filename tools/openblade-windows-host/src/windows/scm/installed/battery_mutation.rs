@@ -505,6 +505,10 @@ impl Permit for BatteryPermit {
     fn record_battery(&self, progress: u8) -> io::Result<()> {
         self.authorize().ok_or(io::ErrorKind::PermissionDenied)?;
         self.write(progress)?;
+        // The setter intent of a policy or temporary-charge write.
+        if matches!(progress, 60 | 70) {
+            self.fresh.enter_flight();
+        }
         if progress == 0 {
             self.prepared.store(true, Ordering::Release);
         }
@@ -553,12 +557,14 @@ impl Permit for BatteryPermit {
                 "Complete battery transaction budget is unavailable; no setter was submitted."
             }
             Refusal::PowerChanged => "Battery operation source changed before submission.",
-            // NoDirectPath, Deadline, ThermalPending and NoFanRecipe are
-            // thermal-recipe refusals; a battery permit never plans one.
+            // NoDirectPath, Deadline, ThermalPending, NoFanRecipe and
+            // SelectorChanged are thermal-recipe refusals; a battery permit
+            // never plans one.
             Refusal::CurrentAdmission
             | Refusal::UnclassifiedBlocked
             | Refusal::Deadline
             | Refusal::NoFanRecipe(_)
+            | Refusal::SelectorChanged
             | Refusal::ThermalPending => "Fresh battery admission is unavailable.",
             #[cfg(not(feature = "service-thermal-hyperboost-exit-v1"))]
             Refusal::NoDirectPath => "Fresh battery admission is unavailable.",

@@ -64,9 +64,11 @@ other 38 rows are `ControlCollection::FunctionalProbe`: managed
 `ExperimentalBladeFactory` asks each collection of the exact device a read-only
 question and takes the only one that answers. The native port is
 `discovery/hid_lease/performance/functional.rs` in the Windows host, compiled
-with `firmware-performance-compile-check`. No worker, Service status, capability
-or writer calls it yet, so these models still report several collections as
-ambiguous. Finding a collection serves nothing: `NATIVE_SERVED` does not change.
+with `firmware-performance-compile-check`. The installed read source calls it,
+as [Finding it in the Service](#finding-it-in-the-service) describes. No Service
+status, capability or writer uses the result yet, so these models still report
+several collections as ambiguous. Finding a collection serves nothing:
+`NATIVE_SERVED` does not change.
 
 `discover` runs in this order:
 
@@ -121,29 +123,49 @@ Service restarts. Probes never take the other half of the range from the session
 Each silent candidate also takes the whole 3 s. With `n` of them, the smallest
 caller limit that can finish is `n` x 3 s + 160 ms, plus the time of `2n + 7`
 host and HID scans and of the transfers. The 160 ms are one settle and the
-130 ms that native requires before it sends a getter. A shorter limit ends as
-`TimedOut` after it spent those IDs, and trying again with it cannot help. The
-3 s limit of the existing firmware jobs is too short for one silent candidate.
+130 ms that native requires before it sends a getter. The 3 s limit of the other
+firmware jobs is too short for one silent candidate.
 
-### Rules for the Service that uses it
+### Finding it in the Service
 
-Nothing calls `discover` yet. The stage that does follows these rules:
+The installed reader (`native_read_worker`) opens the reviewed RZ09-0581
+collection first, exactly as before. Only when that open is refused does its job
+turn to `functional/kept.rs`, which reads the host's name and stops there for a
+model with a reviewed usage pair. On the other 38 models the job finds the
+control collection, closes it again and returns no reading. The mutation workers
+never look for a collection.
 
-- The Service keeps the collection it found. Discovery for each job would spend
-  the IDs of the silent candidates each time.
-- When it must open the collection again, and a fresh complete scan shows the
-  same candidate set, it asks the remembered collection only. It keeps the
-  earlier verdicts of the others, which costs no ID. Only a changed set runs a
-  full discovery.
-- It gives discovery a limit that allows for every candidate that may stay silent.
-- It runs `discover` to completion on the owned firmware thread, under the
-  process-wide `OCCUPIED` guard, and never inside a `select!` or a timeout that
-  can drop it. A dropped discovery, or a dropped `Found`, leaves its handles open
-  for the life of the process, and nothing reports it. It calls `Found::retire`
-  before it releases the guard, and keeps the guard when that fails.
-- The pool keeps one ID for each class and command until that command is answered
-  again. On a `1F` model, a session that uses many different commands can
-  therefore run out of IDs sooner when probes were silent.
+- **One discovery.** The process keeps which collection answered, not its
+  handle. While a fresh complete scan shows the same candidates, a job opens and
+  asks only that one, and the verdicts on the others stay. Another candidate set
+  runs a new discovery. So does a kept path that opens a collection with other
+  metadata, in the job after the one that saw it. That one is not asked.
+- **Its IDs.** The kept collection's getters are a session's. They come from the
+  model's own range, and the limit on probes does not refuse them.
+- **A failed attempt** may have cost IDs, so the same candidates are asked again
+  only after a pause of 15 s, which doubles with each failure in a row up to
+  5 minutes. A kept collection that stays silent waits the same way, and the
+  others are not asked in its place. An attempt that ends because of a session or
+  power notice, a stop or a mutation starts no pause and does not lengthen one.
+- **Time.** Asking the kept collection is an ordinary job with the 3 s limit. A
+  discovery gets 3 s for each candidate, 160 ms, and 375 ms for each of its
+  `2n + 7` scans. Its caller still leaves after 3 s and releases the read lane.
+  The discovery runs on without it on the firmware thread, and other reads are
+  refused until it ends, as beside any running job.
+- **Stop and suspend.** Everything that stops the reader (Stop, the low-power
+  preparation, a mutation) ends a discovery at its next 5 ms poll or after the
+  scan it is in, like an ordinary job. Nothing more is sent. In a build without
+  the low-power preparation nothing waits for the reader at a suspend: the
+  discovery sees the lost admission when the current exchange ends, at most 3 s
+  and one scan later, and sends nothing more.
+- **Custody.** Every candidate is closed before the process-wide `OCCUPIED`
+  guard is released. When a retirement cannot be confirmed the guard stays held.
+  `discover` must run to completion: a dropped discovery, or a dropped `Found`,
+  leaves its handles open for the life of the process, and nothing reports it.
+
+The pool keeps one ID for each class and command until that command is answered
+again. On a `1F` model, a session that uses many different commands can
+therefore run out of IDs sooner when probes were silent.
 
 ### Deviations from managed
 
@@ -154,10 +176,9 @@ Nothing calls `discover` yet. The stage that does follows these rules:
   complete candidate set and the asked descriptor again. Any change refuses the
   discovery. Managed checks one descriptor once before its probe, skips that
   candidate when it changed, and treats a vanished one as not answering.
-- One of those checks stands between a getter and its reply. When the 3 s limit
-  ends after Windows accepted the getter and before the reply was requested, the
-  candidate was not heard. The discovery then refuses as `TimedOut`, and no reply
-  is requested late. A requested reply that does not come is still silence.
+- One of those checks stands between a getter and its reply. Its time is added to
+  the 3 s limit of the exchange, within the caller's limit, so the candidate has
+  as long to answer as in managed.
 - Transaction IDs come from the process pool. Managed starts again at 1 for each
   session and cannot run out.
 - Native waits without a limit until a closed candidate's operation and removal

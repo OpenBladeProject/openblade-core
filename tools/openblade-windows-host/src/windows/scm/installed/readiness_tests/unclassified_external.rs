@@ -939,55 +939,6 @@ pub(super) mod fans {
         }
     }
 
-    // Under a battery selector managed refuses manual fans here and returns
-    // them to Automatic with a read of both channels before each setter.
-    // Native has no such read yet (stage P52), so that return sends nothing
-    // either and says what to do; an owner keeps its record.
-    #[tokio::test]
-    async fn fan_battery_selectors_are_not_returned_on_unclassified_power() {
-        use openblade_domain::fan_recipe::{
-            BATTERY_SELECTOR_MANUAL_UNCLASSIFIED, BATTERY_SELECTOR_RETURN_UNCLASSIFIED,
-        };
-        for form in [Form::Rejected(5), Form::Levels(0x10, 15)] {
-            for selector in [3, 6] {
-                for (mode, rpm, reason) in [
-                    (1, 3700, BATTERY_SELECTOR_MANUAL_UNCLASSIFIED),
-                    (3, 5400, BATTERY_SELECTOR_MANUAL_UNCLASSIFIED),
-                    (0, 3700, BATTERY_SELECTOR_RETURN_UNCLASSIFIED),
-                ] {
-                    let rig = unclassified_fan_rig(selector, 1, form);
-                    let out = rig.request(fan_request(1, Some(mode), rpm)).await;
-                    assert_eq!(
-                        out["result"],
-                        json!({"status":2,"message":format!("Fan override intent was stored. Hardware result: {reason}")}),
-                        "{selector} {mode}"
-                    );
-                    assert_eq!(hardware(&rig), (0, [selector; 2], [1; 2]));
-                    assert!(fan_rows(&rig).is_empty());
-                    rig.origin.stop();
-                    rig.stop().await;
-                }
-                // Fans OpenBlade entered while the charger was readable.
-                let rig = fan_rig(selector, 0);
-                let out = rig.request(fan_request(1, Some(1), 3700)).await;
-                assert_eq!(out["result"]["status"], 1, "{selector}: {out}");
-                unclassify(&rig, form);
-                let before = writes(&rig);
-                let out = rig.request(fan_request(2, None, 0)).await;
-                assert_eq!(
-                    out["result"],
-                    json!({"status":2,"message":format!("Fan control could not be handed back to firmware. Fan override was cleared. Hardware result: {BATTERY_SELECTOR_RETURN_UNCLASSIFIED}")}),
-                    "{selector}"
-                );
-                assert_eq!(hardware(&rig), (before, [selector; 2], [1; 2]));
-                assert!(rig.storage.outstanding_fan());
-                rig.origin.stop();
-                let _ = rig.source.lock().await.drain().await;
-                assert_eq!(writes(&rig), before);
-            }
-        }
-    }
-
     // Managed hands back only an owned manual change on a clear, then Stores.
     #[tokio::test]
     async fn clear_hands_back_an_owned_change_then_stores() {
@@ -1440,7 +1391,7 @@ pub(super) mod fans {
             let reads = power_reads(&rig);
             rig.port.state.lock().unwrap().change_power = Some((reads + 3, actual));
             rig.origin.stop();
-            let drained = rig.source.lock().await.drain().await;
+            let drained = rig.drain().await;
             assert_eq!(
                 drained.is_ok(),
                 completes,
@@ -1456,6 +1407,462 @@ pub(super) mod fans {
                 assert!(rig.storage.outstanding_fan(), "{selector}");
             }
         }
+    }
+
+    /// The setters of a return to Automatic that keeps `selector`.
+    fn state_pair(selector: u8) -> Vec<Vec<u8>> {
+        vec![vec![1, 1, selector, 0], vec![1, 2, selector, 0]]
+    }
+    fn sent(rig: &Rig) -> usize {
+        rig.port.state.lock().unwrap().sent.len()
+    }
+    /// Every exchange sent from `from` on, as (command, channel): 07/8C has
+    /// no channel.
+    fn exchanges(rig: &Rig, from: usize) -> Vec<(u8, u8)> {
+        rig.port.state.lock().unwrap().sent[from..]
+            .iter()
+            .map(|(_, command, payload, _)| match command {
+                0x8c => (0x8c, 0),
+                _ => (*command, payload[1]),
+            })
+            .collect()
+    }
+    fn chain(rig: &Rig, n: u32) -> Vec<u64> {
+        request_rows(rig, n)
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect()
+    }
+    const STORED: &str = "Fan override intent was stored. Hardware result: The performance mode or the fans changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
+    const GONE: &str = "Fan control could not be handed back to firmware. Fan override was cleared. Hardware result: The performance mode or the fans changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
+
+    // Firmware left manual fans under a battery selector and the charger is
+    // unread (managed #1109): Automatic repeats the selector it reports, one
+    // setter per channel, and reads both channels after the adapter and right
+    // before each. Firmware may keep one manual flag for both channels, and
+    // the second setter is sent all the same.
+    #[tokio::test]
+    async fn manual_fans_return_under_a_battery_selector() {
+        for selector in [3, 6] {
+            for form in [Form::Rejected(3), Form::Rejected(5), Form::Levels(15, 0x10)] {
+                for shared in [false, true] {
+                    let rig = unclassified_fan_rig(selector, 1, form);
+                    rig.port.state.lock().unwrap().shared_flag = shared;
+                    let from = sent(&rig);
+                    let out = rig.request(fan_request(1, Some(0), 3700)).await;
+                    let case = format!("{selector} {form:?} {shared}");
+                    assert_eq!(out["result"]["status"], 1, "{case} {out}");
+                    assert_eq!(mode_setters(&rig, from), state_pair(selector), "{case}");
+                    assert_eq!(hardware(&rig), (2, [selector; 2], [0; 2]), "{case}");
+                    assert_eq!(chain(&rig, 1), [0, 10, 11, 12, 13, 50], "{case}");
+                    assert_eq!(last_source(&rig), 3);
+                    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+                    let stage = |channel| [(0x8c, 0), (0x82, 1), (0x82, 2), (2, channel)];
+                    let all = exchanges(&rig, from);
+                    let expected = [&stage(1)[..], &stage(2), &[(0x82, 1), (0x82, 2)]].concat();
+                    let start = all.iter().position(|(command, _)| *command == 2).unwrap() - 3;
+                    assert_eq!(all[start..start + expected.len()], expected, "{case}");
+                    // Each reread has its own IDs, so a reply to the first
+                    // cannot pass as the second.
+                    let mut ids = {
+                        let s = rig.port.state.lock().unwrap();
+                        [1, 2, 5, 6].map(|at| s.sent[from + start + at].3).to_vec()
+                    };
+                    ids.sort_unstable();
+                    ids.dedup();
+                    assert_eq!(ids.len(), 4, "{case}");
+                    rig.origin.stop();
+                    rig.stop().await;
+                }
+            }
+        }
+    }
+
+    // On a charger that classifies, managed reads nothing again, and neither
+    // does a return under Balanced on one that does not.
+    #[tokio::test]
+    async fn only_a_battery_selector_on_an_unread_charger_rereads_the_stage() {
+        for (selector, form) in [(3, None), (6, None), (0, Some(Form::Rejected(3)))] {
+            let rig = fan_rig(selector, 1);
+            if let Some(form) = form {
+                unclassify(&rig, form);
+            }
+            let from = sent(&rig);
+            let out = rig.request(fan_request(1, Some(0), 3700)).await;
+            assert_eq!(out["result"]["status"], 1, "{selector} {out}");
+            let all = exchanges(&rig, from);
+            let first = all.iter().position(|(command, _)| *command == 2).unwrap();
+            assert_eq!(
+                all[first - 1..first + 3],
+                [(0x8c, 0), (2, 1), (0x8c, 0), (2, 2)]
+            );
+            rig.origin.stop();
+            rig.stop().await;
+        }
+    }
+
+    // OpenBlade's own manual fans, entered while the charger still
+    // classified: a clear returns them under the selector firmware reports.
+    #[tokio::test]
+    async fn a_clear_returns_owned_fans_under_a_battery_selector() {
+        for selector in [3, 6] {
+            let rig = fan_rig(selector, 0);
+            assert_eq!(
+                rig.request(fan_request(1, Some(1), 3700)).await["result"]["status"],
+                1
+            );
+            unclassify(&rig, Form::Rejected(3));
+            let from = sent(&rig);
+            let out = rig.request(fan_request(2, None, 0)).await;
+            assert_eq!(out["result"]["status"], 0, "{selector} {out}");
+            assert_eq!(out["result"]["message"], CLEARED);
+            assert_eq!(mode_setters(&rig, from), state_pair(selector));
+            assert_eq!(chain(&rig, 2), [0, 10, 11, 12, 13, 50]);
+            assert!(!rig.storage.outstanding_fan());
+            rig.origin.stop();
+            rig.stop().await;
+        }
+    }
+
+    // Manual fans OpenBlade did not enter: a clear leaves them as they are.
+    #[tokio::test]
+    async fn a_clear_leaves_foreign_fans_under_a_battery_selector() {
+        for selector in [3, 6] {
+            let rig = unclassified_fan_rig(selector, 1, Form::Rejected(3));
+            let out = rig.request(fan_request(1, None, 0)).await;
+            assert_eq!(
+                out["result"],
+                json!({"status":0,"message":CLEARED}),
+                "{selector}"
+            );
+            assert_eq!(hardware(&rig), (0, [selector; 2], [1; 2]));
+            assert!(fan_rows(&rig).is_empty());
+            rig.origin.stop();
+            rig.stop().await;
+        }
+    }
+
+    // A saved battery preset is not eligible on an unread charger, so an
+    // explicit Automatic keeps the selector firmware reports instead of
+    // selecting a preset. A saved ordinary one is applied in its own pair,
+    // which repeats no selector and rereads nothing.
+    #[tokio::test]
+    async fn automatic_over_owned_fans_selects_no_battery_preset() {
+        for (preset, observed, returned, rereads) in
+            [(3, 3, 3, true), (4, 6, 6, true), (2, 2, 2, false)]
+        {
+            let rig = fan_rig(0, 0);
+            assert_eq!(rig.set(1, value(preset, 1)).await["result"]["status"], 1);
+            assert_eq!(
+                rig.request(fan_request(2, Some(1), 3700)).await["result"]["status"],
+                1
+            );
+            assert_eq!(hardware(&rig).1, [observed; 2]);
+            unclassify(&rig, Form::Rejected(3));
+            let from = sent(&rig);
+            let out = rig.request(fan_request(3, Some(0), 3700)).await;
+            assert_eq!(out["result"]["status"], 1, "{preset} {out}");
+            assert_eq!(mode_setters(&rig, from), state_pair(returned), "{preset}");
+            let getters = exchanges(&rig, from)
+                .iter()
+                .filter(|(command, _)| *command == 0x82)
+                .count();
+            // The baseline, the final pair and a pair before each setter.
+            assert_eq!(getters, if rereads { 8 } else { 4 }, "{preset}");
+            rig.origin.stop();
+            rig.stop().await;
+        }
+    }
+
+    // Managed still refuses manual fans there: no entry, no new targets and
+    // no Maximum under a battery selector on an unread charger.
+    #[tokio::test]
+    async fn manual_fans_stay_refused_under_a_battery_selector() {
+        for (selector, manual) in [(3, 0), (3, 1), (6, 0), (6, 1)] {
+            for (mode, rpm) in [(1, 3700), (3, 5400)] {
+                let rig = unclassified_fan_rig(selector, manual, Form::Rejected(3));
+                let out = rig.request(fan_request(1, Some(mode), rpm)).await;
+                assert_eq!(out["result"]["status"], 2, "{out}");
+                assert_eq!(
+                    out["result"]["message"],
+                    "Fan override intent was stored. Hardware result: Unclassified external power does not admit manual fans in a battery performance preset."
+                );
+                assert_eq!(hardware(&rig), (0, [selector; 2], [manual; 2]));
+                assert!(fan_rows(&rig).is_empty());
+                rig.origin.stop();
+                rig.stop().await;
+            }
+        }
+    }
+
+    // Another program changes the mode, or returns a channel itself, between
+    // the baseline and the first setter: nothing is written back, the row
+    // closes as never sent, and the next request returns the fans.
+    #[tokio::test]
+    async fn a_stage_that_moved_before_the_first_setter_sends_nothing() {
+        for (selectors, fans) in [
+            ([0; 2], [1; 2]),
+            ([6; 2], [1; 2]),
+            ([3, 0], [1; 2]),
+            ([0, 3], [1; 2]),
+            ([3; 2], [0; 2]),
+            ([3; 2], [0, 1]),
+            ([3; 2], [1, 0]),
+        ] {
+            for mode in [Some(0), None] {
+                let case = format!("{selectors:?} {fans:?} {mode:?}");
+                let rig = fan_rig(3, 0);
+                assert_eq!(
+                    rig.request(fan_request(1, Some(1), 3700)).await["result"]["status"],
+                    1
+                );
+                // A clear returns the owned fans; Automatic would apply the
+                // saved preset instead, so that case starts from foreign fans.
+                let rig = if mode.is_none() {
+                    rig
+                } else {
+                    rig.origin.stop();
+                    rig.stop().await;
+                    fan_rig(3, 1)
+                };
+                unclassify(&rig, Form::Rejected(3));
+                let (from, wrote) = (sent(&rig), writes(&rig));
+                let reads = power_reads(&rig);
+                rig.port.state.lock().unwrap().change_channels = Some((reads + 2, selectors, fans));
+                let out = rig.request(fan_request(2, mode, 3700)).await;
+                assert_eq!(out["result"]["status"], 2, "{case} {out}");
+                let message = if mode.is_none() { GONE } else { STORED };
+                assert_eq!(out["result"]["message"], message, "{case}");
+                assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new(), "{case}");
+                assert_eq!(chain(&rig, 2), [0, 6], "{case}");
+                assert!(!rig.storage.pending(), "{case}");
+                {
+                    let mut s = rig.port.state.lock().unwrap();
+                    (s.selectors, s.fans) = ([3; 2], [1; 2]);
+                }
+                let again = rig.request(fan_request(3, mode, 3700)).await;
+                assert_eq!(
+                    again["result"]["status"],
+                    if mode.is_none() { 0 } else { 1 },
+                    "{case} {again}"
+                );
+                assert_eq!(hardware(&rig), (wrote + 2, [3; 2], [0; 2]), "{case}");
+                rig.origin.stop();
+                rig.stop().await;
+            }
+        }
+    }
+
+    // The same change between the setters stops the return: the row stays
+    // unsettled, every further write is fenced and nothing is sent again.
+    #[tokio::test]
+    async fn a_stage_that_moved_between_the_setters_stays_unsettled() {
+        for (selectors, fans) in [
+            ([0; 2], [0; 2]),
+            ([6; 2], [0, 1]),
+            ([3, 0], [0, 1]),
+            ([0, 3], [0, 1]),
+            // The written channel reads manual again.
+            ([3; 2], [1; 2]),
+        ] {
+            let case = format!("{selectors:?} {fans:?}");
+            let rig = unclassified_fan_rig(3, 1, Form::Rejected(3));
+            let reads = power_reads(&rig);
+            rig.port.state.lock().unwrap().change_channels = Some((reads + 3, selectors, fans));
+            let out = rig.request(fan_request(1, Some(0), 3700)).await;
+            assert_eq!(out["result"]["status"], 2, "{case} {out}");
+            assert_eq!(chain(&rig, 1), [0, 10, 11], "{case}");
+            assert_eq!(writes(&rig), 1, "{case}");
+            assert!(rig.storage.pending(), "{case}");
+            let again = rig.request(fan_request(2, Some(0), 3700)).await;
+            assert_eq!(again["result"]["status"], 2, "{case} {again}");
+            assert_eq!(writes(&rig), 1, "{case}");
+            rig.origin.stop();
+            assert!(rig.source.lock().await.drain().await.is_err());
+        }
+    }
+
+    // The charger changes class, or goes, before a setter: the battery
+    // selector pins the class the return started on, as in managed.
+    #[tokio::test]
+    async fn a_class_change_stops_a_return_under_a_battery_selector() {
+        for (setter, rows, sent) in [(2, vec![0, 6], 0), (3, vec![0, 10, 11], 1)] {
+            for actual in [15, 10, 0] {
+                let rig = unclassified_fan_rig(3, 1, Form::Rejected(3));
+                let reads = power_reads(&rig);
+                {
+                    let mut s = rig.port.state.lock().unwrap();
+                    s.change_power_status = Some((reads + setter, 0));
+                    s.change_power = Some((reads + setter, actual));
+                }
+                let out = rig.request(fan_request(1, Some(0), 3700)).await;
+                assert_eq!(out["result"]["status"], 2, "{setter} {actual} {out}");
+                assert_eq!(chain(&rig, 1), rows, "{setter} {actual}");
+                assert_eq!(writes(&rig), sent, "{setter} {actual}");
+                rig.origin.stop();
+                assert_eq!(rig.source.lock().await.drain().await.is_ok(), sent == 0);
+            }
+        }
+    }
+
+    // A final readback that differs leaves the return unsettled.
+    #[tokio::test]
+    async fn a_return_whose_readback_differs_stays_unsettled() {
+        for (selector, fans) in [(3, 1), (0, 0), (6, 0)] {
+            let rig = unclassified_fan_rig(3, 1, Form::Rejected(3));
+            rig.port.state.lock().unwrap().reads_after = Some((2, selector, fans));
+            let out = rig.request(fan_request(1, Some(0), 3700)).await;
+            assert_eq!(out["result"]["status"], 2, "{selector} {fans} {out}");
+            assert_eq!(chain(&rig, 1), [0, 10, 11, 12, 13]);
+            assert_eq!(writes(&rig), 2);
+            assert!(rig.storage.pending());
+            rig.origin.stop();
+            assert!(rig.source.lock().await.drain().await.is_err());
+        }
+    }
+
+    // A pool that cannot spare the rereads writes no row, for a request and
+    // for owned Stop, whose fans then stay manual under the owner's 30.
+    #[tokio::test]
+    async fn a_return_without_ids_for_its_rereads_writes_no_row() {
+        let rig = unclassified_fan_rig(3, 1, Form::Rejected(3));
+        // The baseline, the record's three pairs and the first reread fit.
+        while rig.port.free_transactions() > 12 {
+            rig.port.reserve_for_tests(1);
+        }
+        let out = rig.request(fan_request(1, Some(0), 3700)).await;
+        assert_eq!(out["result"]["status"], 2, "{out}");
+        assert_eq!(writes(&rig), 0);
+        assert!(fan_rows(&rig).is_empty());
+        rig.origin.stop();
+        rig.stop().await;
+
+        let rig = fan_rig(3, 0);
+        assert_eq!(
+            rig.request(fan_request(1, Some(1), 3700)).await["result"]["status"],
+            1
+        );
+        unclassify(&rig, Form::Rejected(3));
+        rig.port.exhaust();
+        rig.origin.stop();
+        assert!(rig.source.lock().await.drain().await.is_err());
+        assert_eq!(writes(&rig), 4);
+        assert_eq!(fan_rows(&rig).last().unwrap()["progress"], 30);
+        assert!(rig.storage.outstanding_fan() && !rig.storage.pending());
+    }
+
+    // Owned Stop returns fans entered on a charger that classified, though it
+    // no longer does. A mode another program chose is kept: at the baseline
+    // the owner stays at 30, and before a setter the handback stops where it
+    // is without another write.
+    #[tokio::test]
+    async fn owned_stop_returns_fans_under_a_battery_selector() {
+        for (moved, rows, sets) in [
+            (
+                None,
+                vec![
+                    0, 10, 11, 12, 13, 14, 15, 16, 17, 30, 31, 40, 41, 42, 43, 50,
+                ],
+                6,
+            ),
+            (Some(0), vec![0, 10, 11, 12, 13, 14, 15, 16, 17, 30], 4),
+            (Some(2), vec![0, 10, 11, 12, 13, 14, 15, 16, 17, 30, 31], 4),
+            (
+                Some(3),
+                vec![0, 10, 11, 12, 13, 14, 15, 16, 17, 30, 31, 40, 41],
+                5,
+            ),
+        ] {
+            for selector in [3, 6] {
+                let rig = fan_rig(selector, 0);
+                assert_eq!(
+                    rig.request(fan_request(1, Some(1), 3700)).await["result"]["status"],
+                    1
+                );
+                unclassify(&rig, Form::Rejected(5));
+                let reads = power_reads(&rig);
+                {
+                    let mut s = rig.port.state.lock().unwrap();
+                    match moved {
+                        Some(0) => s.selectors = [0; 2],
+                        Some(at) => s.change_channels = Some((reads + at, [0; 2], [1; 2])),
+                        None => {}
+                    }
+                }
+                rig.origin.stop();
+                let drained = rig.source.lock().await.drain().await;
+                assert_eq!(drained.is_ok(), moved.is_none(), "{moved:?} {drained:?}");
+                assert_eq!(chain(&rig, 1), rows, "{moved:?} {selector}");
+                assert_eq!(writes(&rig), sets, "{moved:?} {selector}");
+                assert_eq!(rig.storage.outstanding_fan(), moved.is_some());
+                if moved.is_none() {
+                    assert_eq!(hardware(&rig).1, [selector; 2]);
+                    assert_eq!(hardware(&rig).2, [0; 2]);
+                    // The rows repeat the owner's record, its class included.
+                    assert_eq!(last_source(&rig), 0);
+                }
+            }
+        }
+    }
+
+    // A journal cut after any row of the return, as a crash leaves it: only
+    // the unsent and the settled row let the restarted Service write, and the
+    // restart itself writes nothing.
+    #[tokio::test]
+    async fn a_restart_after_each_row_of_the_return_fences_what_may_have_been_sent() {
+        let rig = unclassified_fan_rig(6, 1, Form::Rejected(3));
+        rig.request(fan_request(1, Some(0), 3700)).await;
+        rig.origin.stop();
+        rig.stop().await;
+        let journal = rig.files.read("thermal-mutation.journal").unwrap().unwrap();
+        let rows: Vec<&[u8]> = journal.split_inclusive(|b| *b == b'\n').collect();
+        assert_eq!(rows.len(), 6);
+        for count in 1..=rows.len() {
+            let files = MemoryFiles::default();
+            let mut bytes = rig.files.bytes.lock().unwrap().clone();
+            bytes.insert("thermal-mutation.journal".into(), rows[..count].concat());
+            *files.bytes.lock().unwrap() = bytes;
+            let restarted = Rig::restarted(files);
+            assert_eq!(restarted.storage.pending(), count < rows.len(), "{count}");
+            assert!(!restarted.storage.outstanding_fan(), "{count}");
+            assert_eq!(writes(&restarted), 0);
+        }
+    }
+
+    // A client that leaves during the first setter cancels nothing firmware
+    // may have received, and no second setter follows it.
+    #[tokio::test]
+    async fn a_canceled_return_under_a_battery_selector_retains_ambiguity() {
+        let rig = unclassified_fan_rig(3, 1, Form::Rejected(3));
+        rig.get().await;
+        let held = Arc::new(AtomicBool::new(false));
+        rig.port.state.lock().unwrap().held_write = Some((1, held.clone()));
+        let request = crate::service_status::StatusRequest::decode(
+            &serde_json::to_vec(&fan_request(1, Some(0), 3700)).unwrap(),
+        )
+        .unwrap();
+        let holding = rig.port.state.lock().unwrap().holding.clone();
+        let mut mutation = rig.source.lock().await.mutate(
+            USER,
+            SID.into(),
+            request,
+            Instant::now() + Duration::from_secs(6),
+        );
+        frozen(&rig.port, async {
+            tokio::select! {
+                biased;
+                () = holding.notified() => {}
+                result = &mut mutation => panic!("held return completed early: {}", result.is_ok()),
+            }
+        })
+        .await;
+        drop(mutation);
+        held.store(true, Ordering::Release);
+        rig.origin.stop();
+        assert!(rig.drain().await.is_err());
+        assert_eq!(writes(&rig), 1);
+        assert_eq!(*chain(&rig, 1).last().unwrap(), 10);
+        assert!(rig.storage.pending());
     }
 }
 

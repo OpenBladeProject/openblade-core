@@ -3,14 +3,18 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
 // Offline only: authenticated inert package bytes and private filesystem,
 // with own-SID ACL metadata. No native role, SCM, process or pipe probes.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class NativeMetadataRecoveryTests
+public sealed class NativeMetadataRecoveryTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Fact]
     public void SharedV2RoleCapabilitiesAndFullCombinedProvenance()
     {

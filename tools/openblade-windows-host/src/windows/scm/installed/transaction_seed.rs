@@ -69,6 +69,17 @@
 //! as far as `LIMIT` allows. An earlier request's reply also stays the
 //! newest for a command no later request of its family sent, such as a
 //! setter the newest request never reached; the seed does not name those.
+//!
+//! Nor does it name the 0D/82 pairs a fan return reads again before each
+//! setter (`fan_recipe::Plan::rereads`): its record holds none, as a
+//! performance row holds none of its getters, so its newest 0D/82 reply can
+//! bear an ID a new process issues. That reply confirms nothing there. It
+//! acknowledges no setter, which needs its own command and arguments back.
+//! It can pass only for a reading of the same channel whose SET had no
+//! effect and only until the first 0D/82 answer replaces it. Every recipe
+//! reads both channels before its first setter, so its confirming readback
+//! comes after that, and a return that ended between its setters left a row
+//! that fences every write.
 use std::{io, sync::Mutex};
 
 use super::thermal_mutation::{is_fatal_admission, remember_failure};

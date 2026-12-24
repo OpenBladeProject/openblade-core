@@ -95,7 +95,8 @@ release. Neither is a `WriteScope`. The gate refuses `WriteScope::Ordinary`
 while it is set. `active()` is `epoch_for(WriteScope::Ordinary)`. Every capture reads it, as do
 `capture_settle`, mailbox custody and status, so nothing is captured in low
 power. `WindowsGuard::authorize_for` compares the pinned epoch with
-`epoch_for(WriteScope::Ordinary)` before and after its Windows checks, so
+`epoch_for(WriteScope::Ordinary)`, or for a recipe between its setters the facts
+behind it (below), before and after its Windows checks, so
 per-write admission stays authoritative. `WriteScope::LowPowerCleanup` is
 managed's `PriorAuthorityCleanup` exception for the low-power preparation: the
 keyboard's Normal release and, after it, the exit of
@@ -113,7 +114,9 @@ D1 decision, revised: a low-power cleanup pins its suspend generation only
 ownership. The earlier epoch fence let a lock between the release setter's
 acknowledgement and its readback turn a good release into uncertainty for the
 rest of the process. Owned Stop and the shutdown handback keep the ordinary
-epoch, which every notice moves. `low_power()` returns
+epoch, which every notice moves, until their first setter row. A handback
+under the fan owner's own capture is past that from its first check, because
+the request that took the capture journaled its setters under it. `low_power()` returns
 the current transition for timers that ask outside a write, and `None`
 (unreadable or exhausted) means low power. Timers that need only the answer
 use `low_power_or_unknown()`, which is true for `None`. Request-driven
@@ -121,6 +124,20 @@ reconciliation reads it before each step, where that check is the refusal,
 and compares its generation across a step to classify a refusal the step's
 write admission made (see Low-power deferral under Request-driven
 reconciliation).
+
+The epoch says only that a notice came. A recipe that has journaled a setter
+no longer stops for that alone: `Lifecycle::in_flight` gives its capture an
+`InFlight`, which the permit enters at the recipe's first setter row and which
+then admits a moved epoch while the gate is clear and `Lifecycle` counted no
+interruption since. A suspend, a resume, an unknown power event and a changed
+Windows power kind each count one (`Fence`); a session notice, a
+PBT_APMPOWERSTATUSCHANGE and the PBT_APMRESUMESUSPEND of a resume already
+delivered do not. Until the gate has counted its first suspend or resume, every
+resume notice does. `WindowsGuard` and `CleanupGuard` still read
+every other fact before each setter. `in_flight_proof` gives the Reader the
+captured epoch while the recipe is carried, so its comparison with the capture
+holds. See
+[A notice inside a recipe](windows-rust-native-fans.md#a-notice-inside-a-recipe).
 
 ### Power-setting notifications
 
@@ -349,10 +366,11 @@ are preserved when unrelated; schema 1-7 requires managed migration. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
 control below schema 10 or a Custom GPU Boost below schema 11 makes the document invalid. Stored fan speeds admit
 managed's 5500 RPM maximum, while the fan write path keeps its 5400 RPM bound,
-so a larger saved target is refused when selected. A fan request above 5400
-RPM fails closed at decode: the native Service closes the connection without a
-reply or error text. Managed decodes up to 5500 and refuses it at model
-admission with a reply. Unsupported saved lighting overrides are preserved and
+so a larger saved target is refused when selected. A fan request with a target
+of 5500 RPM, which managed's decoder admits, gets managed's refusal, "Fans value
+is not supported by the verified capability table.", and stores and writes
+nothing. Managed stores the request before it refuses it. A target above 5500
+RPM fails closed at decode. Unsupported saved lighting overrides are preserved and
 refused rather than erased or labeled as corrupt. Future, malformed,
 duplicate-member and interrupted documents remain unchanged. A compatible
 committed profile/preferences/commit envelope at schema 25, 26 or the current 27 is required when an aggregate exists. The same
@@ -1010,9 +1028,11 @@ Native differs from managed here in these ways:
     loss cannot authorize owned fan cleanup."
   - An explicit exit and the battery boundary's exit run under the console
     user's ordinary admission, on another path, which pins the lifecycle
-    epoch. A suspend, a Stop, a lock or any other session change, or a
-    power-status notice between their setters still ends them, with the same
-    consequences.
+    epoch. A suspend, a resume, a Stop, a lock, another console user or a
+    changed Windows power source between their setters still ends them, with
+    the same consequences. A power-status or session notice that changes none
+    of these no longer does (see
+    [A notice inside a recipe](windows-rust-native-fans.md#a-notice-inside-a-recipe)).
   - A Stop fails, as an unconfirmed fan handback does, when the HyperBoost
     it owns was still on at its reading, or could not be read, and it did
     not exit it: a refusal, an exit the drain had no time for, or an
@@ -1047,6 +1067,12 @@ Native differs from managed here in these ways:
     epoch and leaves the exit admitted; an idle display-off and its lock
     arrive together, and fencing on the epoch would stop a recipe between its
     two setters. A suspend or Stop inside it is handled as described above.
+  - The user's return (PBT_APMRESUMESUSPEND) more than two seconds after its
+    resume opens a new gate generation and ends this exit, in flight or not,
+    although a request in flight passes it. An exit captured at generation 0,
+    before the gate has counted a suspend or resume, passes a first resume
+    whose suspend this process never saw, as managed's exit does, which pins
+    no generation. Both hold for the exit of a pad that left.
   - The exit runs before the display-off lighting suppression, which has a
     deadline of its own and follows whatever the exit returned. While the gate
     is set neither runs; the suspend's own preparation exits then.
@@ -1401,12 +1427,13 @@ the same destination. A persistent explicit override does, and so does a
 temporary saved unclassified within one Windows power generation. A temporary
 saved on full or limited power does not, because the other class retires it,
 and a profile destination does not, because unclassified power selects no
-profile. Two transitions stay in their first reading's class: a direct
+profile. Three transitions stay in their first reading's class: a direct
 HyperBoost exit to Performance (after managed
-`requireExternalPowerOnDirectHyperBoostExit`), and a fan transition that writes
+`requireExternalPowerOnDirectHyperBoostExit`), a fan transition that writes
 the Performance state pair without carrying a saved preset, owned Stop included
-(after managed acPreset with `EnsureThermalWritePowerAsync`). A target-only
-change under manual fans has no such pin. Battery stops the pair without replay.
+(after managed acPreset with `EnsureThermalWritePowerAsync`), and every fan
+recipe under a battery selector. A target-only change under any other selector
+has no such pin. Battery stops the pair without replay.
 Without presence, an unclassified reading, like a confirmed HyperBoost state on
 unclassified power (managed `CanAdmitUnclassifiedExternalControl`), is Blocked
 before any intent is stored: `Hardware application was not confirmed. The external power
@@ -1421,7 +1448,9 @@ includes native overclocking; ordinary external presence does not admit it.`
 A performance or fan clear replies Stored, `Override cleared. Power-profile
 application waits for adapter classification.` A fan clear first hands an
 OpenBlade-owned manual fan change back to Automatic under the observed
-selector, without a saved preset (managed `RestoreOwnedAutomaticFansCoreAsync`);
+selector, without a saved preset (managed `RestoreOwnedAutomaticFansCoreAsync`;
+[under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)
+it reads both channels again before each setter);
 if that handback is not confirmed, the reply is Blocked, `Fan control could
 not be handed back to firmware. <cause>`. Owned Stop cleanup needs the same
 presence and hands back on any external class, whichever class the owner's
@@ -1839,11 +1868,14 @@ resolved destination through
 `ApplyPerformancePreservingGpuClockManagementOutcomeAsync`: a preset's own
 0D/02 pair, which carries the Automatic fan mode, or for Custom
 `SetCustomPerformanceAsync`'s selector-4 pair and its 0D/07 CPU and GPU
-setters. It does this when the saved fan intent before the request was manual
-(`previousManual`), and replies `Fans returned to Automatic with <preset>
-performance.`
+setters. It does this when the fan mode before the request was manual
+(`previous.Mode`), and replies `Fans returned to Automatic with <preset>
+performance.` That mode is the saved fan intent or, where no override or profile
+sets one, as on unclassified power, the mode it last observed.
 
-Native does the same in the fan request. When a `setFanOverride` clear or
+Native does the same in the fan request, but only for saved manual fan intent
+([the difference on an unread charger](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)).
+When a `setFanOverride` clear or
 Automatic request leaves saved manual fan intent, the fan worker resolves the
 destination as a performance request would (manual override, application
 report, then the profile for the freshly read power class) and returns the fans
@@ -1869,10 +1901,12 @@ destination from `FanMode.Maximum` (`ProductionBatteryPort.cs:810-822` and
 `:988-991`). The destination's own pairs are the fixture's Automatic pairs
 under each selector (`Rz09_0581_02e0_3_01_BatteryProduction.json`, the
 `performance-*-channel-1/2` entries). Without a destination
-(`Plan::select_toward`) native has a plan for Silent, for the battery selectors
-on battery and classified external power, and for Custom only on battery, where
-managed returns Silent and Custom through Balanced. On external power it writes
-nothing for Custom: its fan state pair admits selectors 0, 2, 3, 5 and 6 only
+(`Plan::select_toward`) native has a plan for Silent and the battery selectors
+on every power source, the battery selectors
+[on an unread charger](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)
+with a read before each setter, and for Custom only on battery, where managed
+returns Silent and Custom through Balanced. On external power it writes nothing
+for Custom: its fan state pair admits selectors 0, 2, 3, 5 and 6 only
 (`FanPair::state`). Managed does hand it back there. Its direct transition
 (`ProductionBatteryPort.cs:1278-1323`) rewrites the fan state pair under the
 observed selector with fan value 0, which is the same bytes as that selector's
@@ -1892,8 +1926,8 @@ cleared.` for a clear).
 
 The fan journal row records the destination selector. Manual fans keep
 selector 0, 2, 3, 5 or 6. An Automatic row may also carry Custom (4).
-The battery selectors (3 and 6) are never on unclassified power
-(source 3), and a battery row (source 1) admits only the selectors in
+The battery selectors (3 and 6) are on unclassified power (source 3) only in an
+Automatic row, and a battery row (source 1) admits only the selectors in
 [Fans on battery](windows-rust-native-fans.md#fans-on-battery).
 Custom (4) has its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
 High/High excluded). `custom` is absent otherwise, so earlier rows keep their
@@ -3798,9 +3832,11 @@ Native differs from managed in these ways:
   current: in low power, under a locked session, an unknown AC line, a
   competing controller or a fence held by another user, and for a
   preserved aggregate, since the saved-intent reads before it fail.
-  The projection a fan request retains pins its capture's epoch, so it is
-  absent from the next power or session notice until another request
-  retains a projection. The member is also absent until a thermal request
+  The projection a fan request retains keeps its capture. Once that request
+  journaled a setter, a notice that changes nothing leaves it present; a
+  suspend, a resume or another Windows source ends it until another request
+  retains a projection. The battery projection a policy or temporary-charge
+  request retains behaves the same. The member is also absent until a thermal request
   or startup retains this user's policy.
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from

@@ -1,6 +1,8 @@
 #[cfg(feature = "agent-session-power-relay-v1")]
 mod exchange;
 mod observation;
+#[cfg(feature = "agent-performance-shortcut-v1")]
+pub(in crate::session_native) use observation::observed_state;
 #[cfg(feature = "agent-application-reporter-v1")]
 mod report;
 #[cfg(openblade_agent_lighting)]

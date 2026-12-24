@@ -161,7 +161,8 @@ mode, with Automatic and with manual fans, and publishes `null` levels; it
 never carries earlier levels into that result. RPM, targets,
 GPU offsets and live sensors remain unobserved. The same feature compiles the
 [functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
-of the source-reviewed models, which nothing calls yet.
+of the source-reviewed models, which only the installed read source calls
+(`service-mailbox-observation-v1`).
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed
@@ -510,7 +511,10 @@ Each authorization checks, fresh, in this order
 - the lifecycle fence its scope pinned (`Lifecycle::fence_for`), with origin
   commitment, before and after the Windows checks.
   `CleanupScope::OwnedStop` pins the ordinary epoch, so the gate refuses it in
-  low power and any later power or session notice ends it.
+  low power and any later power or session notice ends the keyboard release. A
+  fan or HyperBoost handback that has journaled a setter passes a notice that
+  changes nothing (see "A notice inside a recipe" in
+  [the fan guide](windows-rust-native-fans.md)).
   `CleanupScope::LowPower` pins its suspend generation only, as managed's
   `IsActiveForGeneration` does: a lock or unlock during the suspend leaves it
   admitted, and a resume, a DisplayOn or another suspend ends it;
@@ -866,6 +870,10 @@ for live readings instead of refusing it. The feature implies
 marker by name. A build without the feature still refuses the request with
 "Live readings are unavailable."
 
+- **Failed thermal read.** A job whose thermal read confirms nothing still
+  answers the battery power, fan speeds and temperatures that were read, as
+  managed's partial read does (`ReadObservedStateWithPartialAsync`). The
+  reply confirms no performance state. With no reading, the request fails.
 - **Fan speeds.** The read job sends the two 0D/88 getters of the exact
   RZ09-0581 capture (`rz09-0581-pid-02e0-bios-3.01-fan-rpm-fixture.json`,
   `productionWired`) after the thermal getters, only for an ObserveState that
@@ -1376,7 +1384,8 @@ The archive is managed `DiagnosticArchiveProvider` and
 `DiagnosticBundleExporter` over evidence the Service already holds: the status a
 GET would answer the caller with, the diagnostic history, the host metadata and
 the static HID descriptors of the recognized model. No firmware command is
-sent, no report is read or sent and no storage is read on the export path. The
+sent, no report is read or sent, and the only stored file read is managed's
+HyperBoost ownership journal. The
 only HID handles it opens are the zero-access descriptor opens described under
 `hid-descriptors.json`. The status is a fresh observation, though: the export runs
 the Service's read worker once, which reads the power source, enumerates HID
@@ -1405,7 +1414,7 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 | `device-verification.json` | Managed's `NotObserved` record: native has no device verification cache. |
 | `firmware-queries.json` | The bounded record of the firmware getters this Service sent (below). |
 | `hid-descriptors.json` | Managed's `HidDescriptorDiagnosticReport` of the status model's exact VID/PID, read natively (below). |
-| `hyperboost-ownership.json` | Managed's `Missing` record: native has no HyperBoost ownership store. |
+| `hyperboost-ownership.json` | Managed's record of its ownership journal, in builds that read the journal (convergence or HyperBoost); `Missing` elsewhere. `restoreIntent` is null: it holds one user's saved settings and the journal names no owner. `valid` is null for a state other than `Relinquished`, which native does not check as managed does. |
 | `experimental-support.json` | Absent, as managed omits it without an experimental model. |
 | `logs.jsonl` | Empty: native has no `ILogger` or trace producer. |
 
@@ -1506,10 +1515,12 @@ The history is managed `DiagnosticHistory`: 2048 entries, 4 Mi characters and
 4096 characters a line, each value redacted, put on one line and truncated
 with `...[truncated]`, oldest first evicted and an oversized entry dropped. Like
 managed it lives only in process memory, so a restart starts empty and there is
-no file or ACL. The profile store is its one producer: each stored
-`updateProfiles` save records managed's `Service`/`Reconcile` `Stored`
-summary. Managed's reconciliation summaries have no native producer yet, and a
-composition without the profile store exports an empty history. A history
+no file or ACL. Stored requests record managed's `Service`/`Reconcile`
+summaries, among them `updateProfiles`, a reapply of changed settings and a
+firmware compatibility override. A reconciliation records each step it ran
+under `Performance` or `Fans`, as managed's full transition does. Managed's
+other summaries, such as a performance shortcut or the playback mute
+indicator, have no native producer. A history
 poisoned by a panicking producer is unreadable and fails the export with
 "Diagnostic history is unavailable."
 
@@ -2952,7 +2963,7 @@ What the native side does with each managed change:
 | 15 more models, shared product numbers and Windows names (#1102) | mirrored in the model contracts, the default Fn catalog, the evidence inventory and discovery ([Which model a laptop is](windows-native-model-contracts.md#which-model-a-laptop-is)). No backend is added for them |
 | Raw selectors 3 and 6 read as Battery Saver and Battery Balanced on every source-reviewed model (#1108) | mirrored in the contracts. RZ09-0581 already read them |
 | Custom levels a model does not offer (#1110) | mirrored for RZ09-0581, see below |
-| Automatic fans from a battery selector on an unread or rejected charger (#1109) | gap: refused, see [Manual fans under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector) |
+| Automatic fans from a battery selector on an unread or rejected charger (#1109) | ported for RZ09-0581, see [Manual fans under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector) |
 | Custom GPU Boost, profile schema 29, override schema 11, export schema 20 (#1103, #1105, #1106) | the stores, validators and migration are ported. Schema 28 and override schema 10 documents that hold GPU Boost are refused. RZ09-0581 does not offer it |
 | Undecodable member names end no server loop (#1101) | already refused as a malformed frame, now pinned by a test |
 | GPU mode and panel mode readouts (#1100) | in the contracts and the diagnostic export. RZ09-0581 has neither, so the Service publishes neither and sends no `0D/89` or `0D/8A` query |
@@ -3197,8 +3208,7 @@ pins them. No export case is allowlisted:
 | a4bc0874790d6d7b18e9e72d95524e75158bdc1f | `capability.hyperBoostBase.Turbo` | `Unavailable`, as the other base modes. |
 
 The export gaps listed under [Diagnostic export](#diagnostic-export-read-only)
-are unchanged: no reconciliation summaries, logs, device verification
-or HyperBoost ownership sources.
+are unchanged: no log lines or device verification record.
 
 ## Native SCM gate
 
