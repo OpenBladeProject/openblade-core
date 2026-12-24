@@ -319,7 +319,8 @@ kept collection is read until 26 are lost with maximum fans, 27 with Custom
 levels alone and 28 without Custom. From then on a job ends before its first
 getter. The last settings expire after 5 s, the status says that they are
 unavailable, and only a restart of the Service brings the reads back. Stage P75
-is to change the rule that a lost ID never comes back.
+pauses the reads of RZ09-0581 after an unanswered getter in the same way. It gives
+no lost ID back either.
 
 ### Not read yet
 
