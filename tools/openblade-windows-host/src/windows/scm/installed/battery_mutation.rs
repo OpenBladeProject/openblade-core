@@ -22,6 +22,10 @@ pub(super) struct BatteryObservation {
     /// only an automatic step compares it (`step::decide`), and it never
     /// admits a write by itself.
     pub(super) own: Option<u8>,
+    /// Users whose saved policy OpenBlade has matched or confirmed since it
+    /// started, by SID. Until then the battery step is still that user's
+    /// startup and applies over what it finds (`step::Follow`).
+    started: std::collections::HashSet<String>,
 }
 impl BatteryObservation {
     fn current<T: Copy>(value: Option<(T, Instant)>, now: Instant) -> Option<T> {
@@ -565,10 +569,9 @@ impl Permit for BatteryPermit {
                 *self.positive_at.lock().map_err(|_| io::ErrorKind::Other)? = Some(Instant::now());
             }
             if own.is_some() {
-                self.observation
-                    .lock()
-                    .map_err(|_| io::ErrorKind::Other)?
-                    .own = own;
+                let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
+                observation.own = own;
+                observation.started.insert(self.sid.clone());
             }
             self.confirmed.store(true, Ordering::Release);
         }
@@ -1529,6 +1532,7 @@ mod observation_tests {
             policy: Some((0xc6, at)),
             temporary: Some((true, at + std::time::Duration::from_secs(1))),
             own: None,
+            started: Default::default(),
         };
         assert_eq!(history.next_expiry(at), Some(at + window));
         assert_eq!(history.projection(at + window), None);

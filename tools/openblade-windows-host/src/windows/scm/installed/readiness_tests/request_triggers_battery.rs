@@ -8,6 +8,8 @@ use super::*;
 const APPLIED: &str = "The saved charge limit and battery protection were applied and confirmed by independent readback.";
 const PAUSED_BATTERY: &str = "Automatic battery profile application is paused because the setting changed outside OpenBlade.";
 const CHARGE: &str = "Temporary full charge is active or its state is unknown, so the saved charge limit and battery protection were not applied.";
+const UNOFFERED: &str =
+    "The saved charge limit is not one this laptop offers, so it was not applied.";
 const BATTERY_DEADLINE: &str =
     "The remaining request time cannot cover the battery change; no setter was submitted.";
 const LOST: &str =
@@ -79,6 +81,200 @@ fn policy_rows(rig: &Rig) -> Vec<(String, u64)> {
 }
 fn progress(rig: &Rig) -> Vec<u64> {
     policy_rows(rig).into_iter().map(|(_, p)| p).collect()
+}
+fn paused(reply: &Value) -> bool {
+    let message = reply["result"]["message"].as_str().unwrap();
+    message.ends_with(PAUSED_BATTERY)
+}
+/// Saves `limit` with protection on at every source.
+async fn save_limit(rig: &Rig, n: u8, limit: u8) -> Value {
+    rig.request(update(
+        n,
+        &protected(saved_profiles(rig), limit, true, true),
+    ))
+    .await
+}
+/// The other application's path at even sequences, Game's at odd ones: each
+/// report in a row is a changed one.
+fn alternating(n: i64) -> Option<&'static str> {
+    Some(if n % 2 == 0 {
+        r"C:\Tools\Other.exe"
+    } else {
+        r"C:\Games\Game.exe"
+    })
+}
+/// Saved intent for Battery that native refuses at every thermal step without
+/// a reading, with battery protection off.
+fn thermally_refused() -> Rig {
+    let files = MemoryFiles::default();
+    files.profiles(2);
+    let mut document = files.document("profiles.json");
+    let battery = &mut document["profiles"]["battery"];
+    battery["performance"] = json!(3);
+    battery["fans"] = json!(2);
+    battery["batteryProtectionEnabled"] = json!(false);
+    battery["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 3);
+    rig.port.state.lock().unwrap().actual = 0;
+    rig.metadata.store(1, Ordering::Release);
+    rig
+}
+
+/// The battery startup ends with the first policy OpenBlade confirmed for the
+/// user, although the thermal startup goes on: its steps never compare a
+/// reading, because the saved intent alone refuses them or because a
+/// HyperBoost this process did not start stays on. Every later report keeps a
+/// policy set outside OpenBlade.
+#[tokio::test]
+async fn a_confirmed_policy_ends_the_battery_startup_while_the_thermal_one_lasts() {
+    for hyperboost in [false, true] {
+        if hyperboost && !cfg!(feature = "service-hyperboost-v1") {
+            continue;
+        }
+        let (rig, confirmed) = if hyperboost {
+            let rig = rig_with(70, true, true);
+            moved(&rig, 7, 0);
+            (rig, AT_70)
+        } else {
+            (thermally_refused(), OFF)
+        };
+        report(&rig, 1, alternating(1)).await;
+        assert_eq!((policy(&rig), setters(&rig)), (confirmed, (1, 0)));
+        set_policy(&rig, AT_60);
+        for n in 2..=4 {
+            let kept = report(&rig, n, alternating(n)).await;
+            assert!(paused(&kept), "{hyperboost} {n}: {kept}");
+            assert_eq!((policy(&rig), setters(&rig)), (AT_60, (1, 0)));
+        }
+        assert_eq!(progress(&rig), [0, 60, 61, 62]);
+        rig.stop().await;
+    }
+}
+
+/// An explicit policy OpenBlade confirmed before the user's first
+/// reconciliation ends the battery startup too: that reconciliation keeps
+/// what was set outside OpenBlade since.
+#[tokio::test]
+async fn an_explicit_policy_ends_the_battery_startup() {
+    let rig = rig_with(80, true, true);
+    let explicit = rig
+        .request(battery_request(
+            30,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(explicit["result"]["status"], 1, "{explicit}");
+    set_policy(&rig, AT_60);
+    let kept = report(&rig, 1, alternating(1)).await;
+    assert!(paused(&kept), "{kept}");
+    assert_eq!((policy(&rig), setters(&rig)), (AT_60, (1, 0)));
+    rig.stop().await;
+}
+
+/// A startup step refused at its pace is owed for two retries and then
+/// dropped, with the battery startup still open: the next changed report
+/// applies the saved policy instead of calling the untouched firmware value
+/// changed outside OpenBlade.
+#[tokio::test]
+async fn a_startup_policy_refused_at_its_pace_is_applied_by_a_later_trigger() {
+    let rig = rig_with(70, true, true);
+    rig.port.state.lock().unwrap().latency = Some(std::time::Duration::from_millis(200));
+    for (n, left) in [(1, Some(1)), (2, Some(2)), (3, None)] {
+        let paced = report(&rig, n, Some(r"C:\Games\Game.exe")).await;
+        let message = paced["result"]["message"].as_str().unwrap();
+        assert!(message.ends_with(BATTERY_DEADLINE), "{n}: {paced}");
+        assert_eq!(owed(&rig), left, "{n}");
+    }
+    rig.port.state.lock().unwrap().latency = None;
+    assert_eq!(progress(&rig), [0, 6, 0, 6, 0, 6]);
+    assert_eq!((policy(&rig), setters(&rig)), (AT_80, (0, 0)));
+    let applied = report(&rig, 4, alternating(4)).await;
+    assert_eq!(applied["result"]["status"], 1, "{applied}");
+    assert_eq!((policy(&rig), setters(&rig)), (AT_70, (1, 0)));
+    // That ended the startup.
+    set_policy(&rig, AT_60);
+    let kept = report(&rig, 5, alternating(5)).await;
+    assert!(paused(&kept), "{kept}");
+    assert_eq!((policy(&rig), setters(&rig)), (AT_60, (1, 0)));
+    rig.stop().await;
+}
+
+/// A temporary full charge nothing here owns, such as the user's own over a
+/// Service restart, stops the startup step. Once it ended, the next trigger
+/// applies the saved policy, whatever firmware kept: a report, a power change
+/// that finds the other source's saved policy, or a save.
+#[tokio::test]
+async fn a_startup_policy_under_a_foreign_charge_is_applied_once_it_ended() {
+    // Firmware keeps 80 percent.
+    for (limit, battery, by) in [
+        (70, true, "a report"),
+        (80, false, "an unplug"),
+        (80, true, "a save"),
+    ] {
+        let rig = rig_with(limit, true, battery);
+        rig.port.state.lock().unwrap().temporary_raw = 0x04;
+        let first = report(&rig, 1, alternating(1)).await;
+        let message = first["result"]["message"].as_str().unwrap();
+        assert!(message.ends_with(CHARGE), "{by}: {first}");
+        wired(&rig).await;
+        assert_eq!((policy(&rig), setters(&rig)), (AT_80, (0, 0)), "{by}");
+        rig.port.state.lock().unwrap().temporary_raw = 0;
+        let expected = match by {
+            "a report" => {
+                report(&rig, 2, alternating(2)).await;
+                AT_70
+            }
+            "an unplug" => {
+                unplug(&rig);
+                tick(&rig).await;
+                OFF
+            }
+            _ => {
+                let saved = save_limit(&rig, 2, 70).await;
+                assert_eq!(saved["result"]["status"], 1, "{saved}");
+                AT_70
+            }
+        };
+        assert_eq!((policy(&rig), setters(&rig)), (expected, (1, 0)), "{by}");
+        rig.stop().await;
+    }
+}
+
+/// A saved limit this laptop does not offer applies nothing at startup, and
+/// the save that corrects it applies over the firmware value.
+#[tokio::test]
+async fn a_corrected_startup_limit_is_applied_by_its_save() {
+    let rig = rig_with(85, true, true);
+    set_policy(&rig, AT_60);
+    let first = report(&rig, 1, alternating(1)).await;
+    let message = first["result"]["message"].as_str().unwrap();
+    assert!(message.ends_with(UNOFFERED), "{first}");
+    assert_eq!(setters(&rig), (0, 0));
+    let saved = save_limit(&rig, 2, 70).await;
+    assert_eq!(saved["result"]["status"], 1, "{saved}");
+    assert_eq!((policy(&rig), setters(&rig)), (AT_70, (1, 0)));
+    rig.stop().await;
+}
+
+/// A competing controller that drops the startup reconciliation ends the
+/// battery startup with it: what the user chose there is kept once it left.
+#[tokio::test]
+async fn a_controller_dropped_startup_keeps_the_policy_it_left() {
+    let rig = rig_with(70, true, true);
+    rig.custody.controller.store(true, Ordering::Release);
+    let refused = report(&rig, 1, alternating(1)).await;
+    assert_eq!(refused["result"]["status"], 2, "{refused}");
+    set_policy(&rig, AT_60);
+    rig.custody.controller.store(false, Ordering::Release);
+    // The refused report recorded no application, so this one is changed.
+    let kept = report(&rig, 2, alternating(1)).await;
+    assert!(paused(&kept), "{kept}");
+    assert_eq!((policy(&rig), setters(&rig)), (AT_60, (0, 0)));
+    rig.stop().await;
 }
 
 /// A power change applies the new source's battery protection once: one
@@ -535,20 +731,7 @@ async fn admission_lost_at_any_check_never_replays_a_setter() {
 /// anything.
 #[tokio::test]
 async fn a_policy_applies_when_saved_intent_refuses_every_thermal_step() {
-    let files = MemoryFiles::default();
-    files.profiles(2);
-    let mut document = files.document("profiles.json");
-    let battery = &mut document["profiles"]["battery"];
-    battery["performance"] = json!(3);
-    battery["fans"] = json!(2);
-    battery["batteryProtectionEnabled"] = json!(false);
-    battery["gpuClockTuning"] =
-        json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
-    files.put("profiles.json", document);
-    files.commit_configuration();
-    let rig = rig_at(files, 3);
-    rig.port.state.lock().unwrap().actual = 0;
-    rig.metadata.store(1, Ordering::Release);
+    let rig = thermally_refused();
     let reply = report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
     let message = reply["result"]["message"].as_str().unwrap();
     assert!(message.ends_with(APPLIED), "{reply}");

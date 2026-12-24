@@ -3340,9 +3340,17 @@ decides from those readings, not from the retained status:
 - A policy that is neither the saved one nor the last one OpenBlade confirmed
   was changed outside OpenBlade. It is kept, with managed's "Automatic battery
   profile application is paused because the setting changed outside
-  OpenBlade." A user's startup or activation applies over it, as it does for
-  performance and fans. After a Service restart nothing is OpenBlade's own
-  until a reading matches or a setter is confirmed.
+  OpenBlade." A user's activation applies over it, and so does that user's
+  battery startup. After a Service restart nothing is OpenBlade's own until a
+  reading matches or a setter is confirmed.
+- A user's battery startup lasts until OpenBlade has matched or confirmed that
+  user's policy once (`BatteryObservation::started`), or until a competing
+  controller drops the reconciliation the user was owed. It is kept apart from
+  the startup of performance and fans (`Startup`), whose steps can go on
+  without a comparison after the battery policy was confirmed, and whose end
+  does not wait for a refused battery step. So a startup step that applied
+  nothing, for its pace, a full charge or a limit the laptop does not offer,
+  leaves the next trigger to apply the saved policy.
 - A temporary full charge that is on, or cannot be read, is never written
   over. The user's own charge over the saved policy needs nothing. On battery
   the Service cancels that charge first (`battery_source_event`), and the
@@ -3352,7 +3360,9 @@ decides from those readings, not from the retained status:
 
 The step shares the reconciliation's deadline. When the pace it measured
 cannot finish the setter and all nine confirmation reads, it is refused
-before the setter and stays owed (`Permit::follows`). A lasting refusal of
+before the setter (`Permit::follows`). That refusal is owed for two retries,
+like a thermal step's; after them the next trigger decides again from its own
+reading. A lasting refusal of
 this step does not hold back a thermal retry, and its own retry never repeats
 a thermal step that may have submitted. A save that makes a temporary limit or
 protection the saved one ends it (`Storage::retire_battery_overrides`, managed
@@ -3369,8 +3379,9 @@ Differences from managed:
 
 - Lighting is not applied, and the lighting restore after a save is not
   composed.
-- A temporary full charge that OpenBlade did not start is left on, and the
-  saved battery policy waits for a later trigger. Managed cancels the charge.
+- A temporary full charge that OpenBlade did not start is left on. The
+  first trigger after it ended decides from its own reading, under the rules
+  above. Managed cancels the charge.
 - A competing controller refuses the battery step, as it refuses every native
   write. Managed writes the battery policy beside one.
 - A battery policy changed outside OpenBlade is kept, but is not reported in

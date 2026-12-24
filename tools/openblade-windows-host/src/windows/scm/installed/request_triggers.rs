@@ -295,7 +295,9 @@ impl Debt {
     }
 }
 
-/// Where a user's startup reconciliation stands (`Runtime::startup`), which
+/// Where a user's startup reconciliation of performance and fans stands
+/// (`Runtime::startup`; the battery step keeps its own,
+/// `battery::step::Follow`), which
 /// applies over confirmed drift as managed `ReconcileStartupProfileAsync`
 /// does (`thermal_drift::Mode::Overwrite`). It is keyed on the SID, as
 /// managed keys activation: the same user in a new session is not starting
@@ -998,8 +1000,10 @@ impl Runtime {
         // fresh reading (`thermal_drift::Transition`). The user's startup
         // reconciliation applies over drift, whatever its cause; any resume
         // hold is stamped on this runtime's clock, which the status reading
-        // that settles it reads too.
+        // that settles it reads too. The battery step decides from its own
+        // startup (`battery::step::Follow`), so it takes the cause's own mode.
         let starting = self.starting(&sid);
+        let caused = mode;
         let mode = if starting {
             thermal_drift::Mode::Overwrite
         } else {
@@ -1264,7 +1268,7 @@ impl Runtime {
                         sid: sid.clone(),
                         request: step_id(&request, "battery"),
                         classes,
-                        mode,
+                        mode: caused,
                         deadline,
                     },
                 )
@@ -1627,6 +1631,7 @@ impl Runtime {
         self.startup
             .borrow_mut()
             .insert(sid.to_owned(), Startup::Ended);
+        self.end_battery_startup(sid);
         self.owe((sid.to_owned(), session), Debt::Settled);
         #[cfg(feature = "service-power-observation-v1")]
         self.drop_power();
