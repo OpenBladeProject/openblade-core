@@ -875,9 +875,12 @@ Native differs from managed here in these ways:
   settled KnownNotSubmitted (`thermal_history::hyperboost_owned`,
   `Storage::owns_hyperboost`). Managed holds `ownsHyperBoost` in memory beside
   its ownership journal. A HyperBoost reading native does not own stays
-  external and excluded, as before. A rollover seals rows into a segment, so
-  a session whose entry rolled out reads as not owned and is no longer exited
-  by a lifecycle boundary; an explicit exit still works.
+  external and excluded, as before. A rollover seals rows into a segment, and
+  a session whose entry rolled out reads as not owned. An entry therefore keeps
+  256 KiB of the active journal behind it (`HYPERBOOST_ROOM`) and rolls first
+  when less is left. Only a session with more rows than that, or an entry made
+  beside a live temporary full charge near the end of a segment, can still roll
+  out; no lifecycle boundary exits it then, but an explicit exit still works.
 - The history's ownership counts only while no reading since the entry has
   shown firmware out of HyperBoost (`Tracker::left_hyperboost`,
   `Runtime::owns_hyperboost`). Managed clears `ownsHyperBoost` at any

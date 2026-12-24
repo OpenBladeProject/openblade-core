@@ -226,6 +226,14 @@ pub(super) trait Files: Send + Sync {
         Err(denied())
     }
 }
+/// The room a HyperBoost entry leaves for the rows that follow it. Ownership
+/// is read from the active journal alone (`thermal_history::hyperboost_owned`),
+/// and a cleanup exit cannot roll it, so an entry near the end of a segment
+/// rolls first: a later battery change would otherwise seal the entry away and
+/// Stop would leave HyperBoost on. An entry beside a live temporary charge
+/// cannot roll and takes only its own rows.
+#[cfg(feature = "service-hyperboost-v1")]
+pub(super) const HYPERBOOST_ROOM: usize = crate::thermal_history::SEGMENT / 4;
 /// Whether the journal holds a fan change this Service owns without its
 /// handback; a journal the history cannot read counts as outstanding.
 fn fan_owner_outstanding(journal: Option<&[u8]>) -> bool {
@@ -979,7 +987,7 @@ impl Storage {
     /// OpenBlade's own, which the lifecycle exits leave. A poisoned state or
     /// an unreadable journal reads as not owned, so the reading stays
     /// external and nothing is written. A rollover moves rows into a sealed
-    /// segment, so a session whose entry rolled out reads as not owned too.
+    /// segment, so an entry keeps `HYPERBOOST_ROOM` behind it.
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
@@ -2324,6 +2332,14 @@ impl Storage {
                     return Err(crate::thermal_history::capacity_refusal());
                 }
             } else {
+                #[cfg(feature = "service-hyperboost-v1")]
+                let needed = if destination.wire() == openblade_domain::thermal_mutation::HYPERBOOST
+                    && s.temporary_capacity == 0
+                {
+                    needed.max(HYPERBOOST_ROOM)
+                } else {
+                    needed
+                };
                 match self.files.reserve(s.journal.as_deref(), needed) {
                     Ok(journal) => s.journal = journal,
                     Err(error) if crate::thermal_history::known_capacity_refusal(&error) => {

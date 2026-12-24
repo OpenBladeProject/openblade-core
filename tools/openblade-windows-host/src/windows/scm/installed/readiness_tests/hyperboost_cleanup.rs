@@ -6,6 +6,7 @@
 //! drain or the suspend preparation over the rig's lifecycle, store and
 //! scripted mailbox; no hardware or operating-system supplier is reached.
 use super::*;
+use crate::installed::readiness::thermal_storage::HYPERBOOST_ROOM;
 use std::time::Duration;
 
 /// Managed's unowned exit, the `hyperboost-restore-balanced` pair.
@@ -616,6 +617,54 @@ async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
             assert_left_owned(&rig, before, rows);
         }
     }
+}
+
+/// Ownership is read from the active journal alone, so an entry that finds
+/// little room left seals the older rows first and keeps `HYPERBOOST_ROOM` for
+/// what follows it. Stop then still exits it.
+#[tokio::test]
+async fn an_entry_near_the_end_of_a_segment_keeps_room_behind_it() {
+    use crate::thermal_history::SEGMENT;
+    for (filled, rolls) in [(SEGMENT - HYPERBOOST_ROOM, true), (SEGMENT / 2, false)] {
+        let files = files_with_game(json!({"pluggedIn":{"performance":2}}));
+        files.roll_settled.store(true, Ordering::Release);
+        let rows = settled_rows(filled);
+        files.bytes.lock().unwrap().insert(JOURNAL.into(), rows);
+        let rig = rig_at(files, 0);
+        report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
+        wired(&rig).await;
+        cleanup(&rig);
+        let entered = hyperboost(&rig, 1, true).await;
+        assert_eq!(entered["result"]["status"], 1, "{filled}: {entered}");
+        assert!(owns(&rig), "{filled}");
+        {
+            let bytes = rig.files.bytes.lock().unwrap();
+            assert_eq!(bytes.contains_key("retained-segment"), rolls, "{filled}");
+            assert!(bytes[JOURNAL].len() <= SEGMENT - HYPERBOOST_ROOM / 2);
+        }
+        stop(&rig).await.unwrap();
+        assert!(!owns(&rig), "{filled}");
+        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2], "{filled}");
+    }
+}
+const JOURNAL: &str = "thermal-mutation.journal";
+/// Settled journal rows of `length` bytes.
+fn settled_rows(length: usize) -> Vec<u8> {
+    let intent = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(b"null"));
+    let mut rows = Vec::new();
+    for n in 100_000.. {
+        for progress in [0, 6] {
+            let row = json!({"request":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"owner":"7".repeat(64),"user_sid":SID,"caller_pid":44,"session":7,"requested":null,"destination":1,"intent":intent,"progress":progress});
+            rows.extend(serde_json::to_vec(&row).unwrap());
+            rows.push(b'\n');
+        }
+        if rows.len() + 900 > length {
+            break;
+        }
+    }
+    let end = rows.len() - 1;
+    rows.splice(end..end, std::iter::repeat_n(b' ', length - rows.len()));
+    rows
 }
 
 /// An exit the Service makes on its own journals its rows for the session
