@@ -2353,6 +2353,13 @@ impl ReadSource {
     pub(super) fn probed(&self, present: bool) {
         if self.lease.authorize().is_some() {
             self.verification.probed(present);
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            if !present {
+                self.forget_withdrawn_controls();
+            }
         }
     }
     /// The read this source owes the origin tick (`device_verification`),
@@ -2657,10 +2664,8 @@ impl ReadSource {
                 feature = "service-battery-policy-v1",
                 feature = "service-one-shot-laptop-controls-v1"
             ))]
-            let controls = admitted.and_then(|admission| {
-                source.forget_unverified_controls();
-                source.controls.query(admission, started, observe_state)
-            });
+            let controls = admitted
+                .and_then(|admission| source.controls.query(admission, started, observe_state));
             #[cfg(not(any(
                 feature = "service-keyboard-driver-mode-read-v1",
                 feature = "service-live-readings-v1",

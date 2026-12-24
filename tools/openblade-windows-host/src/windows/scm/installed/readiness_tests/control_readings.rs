@@ -226,6 +226,10 @@ async fn a_withdrawn_device_has_no_values_until_it_is_read_again() {
     let rig = Rig::new(MemoryFiles::default());
     answering(&rig);
     started(&rig).await;
+    // One miss withdraws nothing.
+    rig.reader.probed(false);
+    let status = refreshed(&rig).await;
+    assert_eq!(controls(&status), [&json!(false), &json!(1), &json!(true)]);
     for _ in 0..3 {
         rig.reader.probed(false);
     }
@@ -241,6 +245,29 @@ async fn a_withdrawn_device_has_no_values_until_it_is_read_again() {
     assert_eq!(status["deviceVerified"], true, "{status}");
     assert_eq!(battery(&status)["chargeLimitPercent"], 70);
     assert_eq!(controls(&status), [&json!(true), &json!(1), &json!(false)]);
+    rig.stop().await;
+}
+
+/// A write's own reading verifies a withdrawn device again without its
+/// laptop controls: the values read before stay gone until they are read.
+#[tokio::test]
+async fn a_write_after_a_withdrawal_brings_no_old_value_back() {
+    let rig = Rig::new(MemoryFiles::default());
+    answering(&rig);
+    started(&rig).await;
+    for _ in 0..3 {
+        rig.reader.probed(false);
+    }
+    // No job reads them until the write is done.
+    rig.port.state.lock().unwrap().control_readings = false;
+    let reply = rig.set(8, value(1, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let status = rig.get().await["status"].clone();
+    assert_eq!(status["deviceVerified"], true, "{status}");
+    assert_eq!(controls(&status), [&Value::Null; 3], "{status}");
+    rig.port.state.lock().unwrap().control_readings = true;
+    let status = observed(&rig, INTERVAL).await;
+    assert_eq!(controls(&status), [&json!(false), &json!(1), &json!(true)]);
     rig.stop().await;
 }
 

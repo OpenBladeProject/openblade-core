@@ -17,8 +17,9 @@
 //! `FAILURES` in a row it is not asked again until a new admission. Another
 //! getter's slot is untouched. A slot moves on only once its reading was
 //! accepted, so one that never reached the status is asked for again.
-//! The job that verifies a withdrawn device again reads every answered getter
-//! again, as managed's full observation of a returned device does.
+//! A device the presence probe withdraws loses its answers, so the next job
+//! reads every one again, as managed's full observation of a returned device
+//! does.
 use super::{ReadAdmission, ReadSource};
 use crate::discovery::performance::{
     Control, ControlQueries, ControlRead, ControlReads, ControlValue,
@@ -134,18 +135,12 @@ impl Cadence {
         Some(queries)
     }
 
-    /// Ends every answered slot, so the next job asks for it again, and
-    /// returns whether there was one. A getter that is backing off keeps doing
-    /// so.
-    fn forget_answers(&self) -> bool {
-        let mut any = false;
+    /// Ends every answered slot, so the next job asks for it again. A getter
+    /// that is backing off keeps doing so.
+    fn forget_answers(&self) {
         for slot in self.slots.borrow_mut().iter_mut() {
-            if slot.is_some_and(|slot| slot.answered) {
-                *slot = None;
-                any = true;
-            }
+            slot.take_if(|slot| slot.answered);
         }
-        any
     }
 
     /// A job whose observation was dropped never settled: what it sent is not
@@ -276,17 +271,17 @@ impl ReadSource {
         }
     }
 
-    /// Before a job that finds the device unverified: what was read of it
-    /// before is no longer this device's, as managed publishes null for the
-    /// laptop controls of an unverified device. The battery ages out alone.
-    pub(super) fn forget_unverified_controls(&self) {
-        let stale = !self.retained_verified() && self.controls.forget_answers();
-        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-        if stale {
-            self.one_shot.replace(Default::default());
+    /// After a presence probe that missed: once it withdrew the device, what
+    /// was read before is no longer this device's, whichever reading verifies
+    /// it again, as managed publishes null for the laptop controls of an
+    /// unverified device. The battery ages out alone.
+    pub(super) fn forget_withdrawn_controls(&self) {
+        if self.retained_verified() {
+            return;
         }
-        #[cfg(not(feature = "service-one-shot-laptop-controls-v1"))]
-        let _ = stale;
+        self.controls.forget_answers();
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        self.one_shot.replace(Default::default());
     }
 
     /// `value` with the laptop-control readings held now, for a verified
