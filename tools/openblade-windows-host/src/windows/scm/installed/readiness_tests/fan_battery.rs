@@ -903,6 +903,47 @@ async fn a_preset_changed_during_the_return_of_owned_fans_sends_nothing() {
     let _ = r.source.lock().await.drain().await;
 }
 
+/// Another writer damages the saved configuration after such a preset is
+/// stored and before the return resolves it. Both replies fit a return that
+/// was never accepted, and the refusal is the one given: it is what the user
+/// can act on, and time or a retry would not start the return.
+#[tokio::test]
+async fn a_return_refused_by_the_store_names_the_store_and_not_the_return() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    r.request(fan_request(339, Some(1), 3700)).await;
+    let from = sent(&r);
+    {
+        let files = r.files.clone();
+        let mut state = r.port.state.lock().unwrap();
+        let target = state.power_reads + 2;
+        state.on_power = Some(Arc::new(move |read| {
+            if read == target {
+                files.put(
+                    "battery-configuration.commit.json.recovery-required",
+                    json!({}),
+                );
+            }
+        }));
+    }
+    let out = r.set(235, value(4, 1)).await;
+    r.port.state.lock().unwrap().on_power = None;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    let refused = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+    assert_eq!(
+        out["result"]["message"],
+        format!("Performance override intent was stored. Hardware result: {refused}")
+    );
+    assert!(progress(&r, 235).is_empty());
+    assert_eq!(setters(&r, from), []);
+    assert!(!r.storage.pending() && r.storage.outstanding_fan());
+    // The reply's own status already names the refusal and shows defaults.
+    let status = r.get().await;
+    let message = status["status"]["message"].as_str().unwrap();
+    assert!(message.starts_with(refused), "{message}");
+    r.origin.stop();
+    let _ = r.source.lock().await.drain().await;
+}
+
 /// No profiles are saved and the temporary Fixed override has ended, so no
 /// saved fans remain. A reconciliation has no plan for that and refuses it,
 /// but the return enters no saved fans, so the preset is applied.
