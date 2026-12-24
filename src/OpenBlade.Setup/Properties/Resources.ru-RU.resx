@@ -40,4 +40,19 @@
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>Для OpenBlade требуется 64-разрядная среда выполнения .NET 10 Desktop Runtime ({0} или более новый выпуск 10.0). Установите или восстановите .NET 10 Desktop Runtime и повторите попытку.</value>
   </data>
+  <data name="HyperBoost has a saved setting that was not restored. Open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
+    <value>Сохранённая настройка HyperBoost не восстановлена. Откройте OpenBlade, нажмите «Повторить сохранённую настройку», затем снова запустите этот установщик.</value>
+  </data>
+  <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
+    <value>OpenBlade ещё не подтвердил предыдущее изменение настройки ноутбука. Откройте OpenBlade, дождитесь, пока элементы управления станут доступны, затем снова запустите этот установщик.</value>
+  </data>
+  <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
+    <value>OpenBlade ещё не перенёс настройки более ранней версии. Войдите в учётную запись, из которой был установлен OpenBlade, запустите OpenBlade один раз, затем снова запустите этот установщик.</value>
+  </data>
+  <data name="OpenBlade could not read its saved record {0}. Export diagnostics and report it." xml:space="preserve">
+    <value>Не удалось прочитать сохранённую запись OpenBlade {0}. Экспортируйте диагностику и сообщите о проблеме.</value>
+  </data>
+  <data name="{0} Nothing was changed." xml:space="preserve">
+    <value>{0} Изменения не вносились.</value>
+  </data>
 </root>

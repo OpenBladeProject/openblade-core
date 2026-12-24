@@ -610,6 +610,35 @@ Setup asks again before it moves the payload folders, configures the Service for
 the version it installs, or removes files or data. Before it starts the previous
 Service again it asks a narrower question, which the next section describes.
 
+### Unfinished work at the switch from managed
+
+Some work only the managed Service can finish. The native Service never does it,
+and a switch in the middle would leave it undone for good. When a native package
+that takes over the mailbox replaces a managed Service, Setup therefore looks
+for three things in `ProgramData\OpenBlade`, in this order:
+
+| Work | Where | Refused before the first change | Refused after the managed Service has stopped and its exit is confirmed |
+| --- | --- | --- | --- |
+| Restore the settings from before HyperBoost | `hyperboost-ownership.json` | EnablePending and RestorePending. OwnedConfirmed passes: HyperBoost is on, and the stop turns it off | Everything but a Relinquished record that the native Service accepts too |
+| Confirm a laptop control by reading it back | `laptop-control-pending.json` | An entry that is not confirmed. The microphone light has no reading and never counts | The same: the stop can cancel a control that was just written |
+| Move the settings of a release that knew one user only | `profiles.json`, `battery-preferences.json`, `battery-configuration.commit.json` or `manual-overrides.json` in the folder itself | The account in `authorized-user.sid` has neither the marker `.legacy-migration-complete` nor settings of its own in `users\<SID>` | Not asked: only a start moves them |
+
+A missing file passes. A record that is invalid or cannot be read is refused both
+times, and so is a data folder that others may change. An upgrade from one native
+version to the next asks nothing, because no managed Service ran in between.
+
+The first refusal changes nothing. After the second one nothing is activated and
+no epoch exists: Setup puts the installed version back and starts it again, so
+the managed Service can finish. Setup never writes these files. A laptop stays on
+the managed version while a record is invalid, while the managed Service refuses
+its restore, or while a laptop control cannot be read back.
+
+The Service and Setup compile the same readers (`HyperBoostOwnershipJournal.cs`,
+`LaptopControlPending.cs`, `SingleUserSettings.cs`). After the stop the
+HyperBoost check is stricter (`IsRelinquishedForNative`): it accepts nothing the
+native reader refuses, such as a Turbo base. The managed Service removes a
+finished record when it starts, so the next run of the installer passes.
+
 ### After a refusal
 
 An install or uninstall can stop after it removed the sign-in tasks and
@@ -910,6 +939,10 @@ What Setup reports:
 | "Setup did not finish removing OpenBlade" | OpenBlade "may be stopped", or it "can no longer start", as in the two rows above. Restart the computer, then remove OpenBlade again. |
 | "Fan Stop has not finished" | The reservation is pending. When the message returns after a restart, the reservation has to be resolved by hand. |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
+| "HyperBoost has a saved setting that was not restored" | The managed Service still has a restore to finish. Choose **Retry saved setting** there, then run the native installer again. |
+| "OpenBlade has not confirmed an earlier change to a laptop control" | The managed Service still has to read a control back. Open OpenBlade, wait until its controls are available, then run the native installer again. |
+| "OpenBlade has not moved the settings of an earlier version yet" | An account from a single-user release never started a later version. Sign in to it and start OpenBlade once, then run the native installer again. |
+| "OpenBlade could not read its saved record" | The named record is invalid, cannot be read, or is one the native Service would refuse. The managed version stays. |
 | "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
 | "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
 | "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |

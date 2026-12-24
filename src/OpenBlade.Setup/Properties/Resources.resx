@@ -40,4 +40,19 @@ Do you want to continue?</value>
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again.</value>
   </data>
+  <data name="HyperBoost has a saved setting that was not restored. Open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
+    <value>HyperBoost has a saved setting that was not restored. Open OpenBlade, choose Retry saved setting, then run this installer again.</value>
+  </data>
+  <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
+    <value>OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again.</value>
+  </data>
+  <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
+    <value>OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again.</value>
+  </data>
+  <data name="OpenBlade could not read its saved record {0}. Export diagnostics and report it." xml:space="preserve">
+    <value>OpenBlade could not read its saved record {0}. Export diagnostics and report it.</value>
+  </data>
+  <data name="{0} Nothing was changed." xml:space="preserve">
+    <value>{0} Nothing was changed.</value>
+  </data>
 </root>

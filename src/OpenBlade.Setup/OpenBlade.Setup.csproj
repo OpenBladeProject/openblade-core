@@ -65,6 +65,14 @@
     <Compile Remove="LocalDevRelatedBundleCompatibility.cs" />
   </ItemGroup>
 
+  <!-- The Service's own readers of its unfinished work, which Setup checks
+       before a switch from the managed to the native Service. -->
+  <ItemGroup>
+    <Compile Include="..\OpenBlade.Service\HyperBoostOwnershipJournal.cs" Link="Shared\HyperBoostOwnershipJournal.cs" />
+    <Compile Include="..\OpenBlade.Service\LaptopControlPending.cs" Link="Shared\LaptopControlPending.cs" />
+    <Compile Include="..\OpenBlade.Service\SingleUserSettings.cs" Link="Shared\SingleUserSettings.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <AssemblyMetadata Include="OpenBladeMinimumDotNetRuntimeVersion"
                       Value="$(OpenBladeMinimumDotNetRuntimeVersion)" />

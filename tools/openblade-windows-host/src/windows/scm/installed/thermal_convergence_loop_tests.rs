@@ -45,10 +45,11 @@ fn relinquished(schema: i64) -> Value {
 /// last match in any case), an unknown member (ignored by managed), a number
 /// in a string at the top level (a settings record reads one, as managed
 /// does), a timestamp without its full time, offset or with more than
-/// seven fraction digits, and a Turbo base.
+/// seven fraction digits, or on the first or last day of the calendar, a
+/// recovery baseline in a schema that has none, and a Turbo base.
 #[test]
 fn managed_journal_vectors_replay_through_the_native_reader() {
-    const STRICTER: [&str; 11] = [
+    const STRICTER: [&str; 14] = [
         "written/turbo-battery",
         "duplicate/case-variant-later-relinquished",
         "duplicate/exact",
@@ -59,10 +60,13 @@ fn managed_journal_vectors_replay_through_the_native_reader() {
         "type/schema-string",
         "date/date-only",
         "date/no-offset",
+        "date/first-day",
+        "date/last-day",
         "date/eight-fraction-digits",
+        "schema/3-recovery-baseline",
     ];
     let rows = journal_vectors();
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 51);
     for (name, document, managed) in rows {
         let native = journal_safe(Some(document.as_bytes()));
         assert!(
@@ -80,6 +84,26 @@ fn managed_journal_vectors_replay_through_the_native_reader() {
         .unwrap();
     assert!(!managed);
     assert!(!journal_safe(Some(pending.as_bytes())));
+}
+
+/// Setup switches from managed only when nothing is left to restore
+/// (`HyperBoostOwnershipJournalReader.IsRelinquishedForNative`). It accepts no
+/// journal the native reader refuses, or the native Service would refuse
+/// HyperBoost after a switch with no managed Service left to finish it. Setup
+/// refuses one form native reads: a number in a string in a settings record.
+#[test]
+fn setup_accepts_only_what_the_native_reader_admits() {
+    let vectors: Value = serde_json::from_str(JOURNAL_VECTORS).unwrap();
+    for row in vectors["rows"].as_array().unwrap() {
+        let name = row["name"].as_str().unwrap();
+        let native = journal_safe(Some(row["document"].as_str().unwrap().as_bytes()));
+        let setup = row["setupAccepts"].as_bool().unwrap();
+        assert_eq!(
+            setup,
+            native && name != "type/nested-number-string",
+            "{name}"
+        );
+    }
 }
 
 /// Managed `IsSafeMaintainHyperBoostJournalBaseline`: absent or a
