@@ -221,6 +221,11 @@ authorization, so none follows a suspend or a Stop. It finishes only a roll that
 this process began, of exactly the rows that the request saw. A lack of room
 that is known, or lost custody, is not tried again.
 
+The rename of the new journal waits for whoever holds one of its files, half a
+second for a request and one second at most at a Stop
+(`held_file::rename_over`). After that the old journal keeps its bytes, and the
+roll is unfinished as after any other failure.
+
 The second try authenticates the whole history again, about 14 ms of CPU time
 for each sealed segment. It has at most half a second, and never more than is
 left until the request's deadline, because a Stop that arrives meanwhile waits

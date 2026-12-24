@@ -34,12 +34,16 @@ use crate::thermal_history::{
 use std::{
     cell::RefCell,
     sync::atomic::{AtomicU64, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use windows_sys::{
     Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
     Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
 };
+/// How long the roll of a request waits for a holder when it renames the new
+/// journal: with the second try's own bound (`Storage::reserve_rows`), it stays
+/// within the 2 s that a Stop has for its whole drain.
+const HELD_RENAME: Duration = Duration::from_millis(500);
 pub(super) struct History<'a> {
     store: &'a Store,
     /// The sealed files this operation read or wrote, still open.
@@ -288,7 +292,8 @@ impl Backend for History<'_> {
         if self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected {
             return Err(deny());
         }
-        paths::rename_same_directory(&f, ACTIVE, true)?;
+        let until = self.until.unwrap_or_else(|| Instant::now() + HELD_RENAME);
+        crate::held_file::rename_over(&self.store.root, &f, ACTIVE, until)?;
         self.boundary("active", "renamed")?;
         f.sync_all()?;
         drop(f);
@@ -305,7 +310,7 @@ impl Backend for History<'_> {
 /// Whether a read of the history failed only because another program has open
 /// what it reads: the journal, the directory of the sealed files, or the owner
 /// record that each read proves first (`verify_journal_custody`).
-fn held_elsewhere(error: &io::Error) -> bool {
+pub(in crate::installed) fn held_elsewhere(error: &io::Error) -> bool {
     use crate::installed::readiness::{thermal_mutation, thermal_storage};
     thermal_storage::is_release_read_unavailable(error)
         || crate::held_file::is_held(thermal_mutation::fatal_cause(error).unwrap_or(error))

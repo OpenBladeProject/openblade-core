@@ -13,7 +13,7 @@ fn requests() -> Vec<(&'static str, Value)> {
     vec![
         (
             "preset",
-            json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":value(2,1)}),
+            json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":value(2,1)}),
         ),
         #[cfg(feature = "service-fan-mutation-v2")]
         ("fan", fan_request(1, Some(1), 3700)),

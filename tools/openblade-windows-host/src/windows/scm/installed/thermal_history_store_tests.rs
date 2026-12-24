@@ -843,10 +843,13 @@ fn a_request_waits_for_another_program_once() {
 
 /// What the second try cannot settle ends the request with the failure it had
 /// first. A refusal for capacity is known in either try, and only it leaves
-/// the store usable. Neither it nor lost custody is tried again.
+/// the store usable. Neither it nor lost custody is tried again; an owner record
+/// that another program has open is not lost.
 #[test]
 fn a_reservation_that_fails_twice_ends_as_its_first_try() {
-    use crate::installed::readiness::thermal_mutation::{fatal_admission, is_fatal_admission};
+    use crate::installed::readiness::thermal_mutation::{
+        fatal_admission, fatal_admission_over, is_fatal_admission,
+    };
     use openblade_domain::thermal_mutation::Progress;
     let capacity = crate::thermal_history::capacity_refusal;
     let known = crate::thermal_history::known_capacity_refusal;
@@ -899,6 +902,21 @@ fn a_reservation_that_fails_twice_ends_as_its_first_try() {
     );
     assert!(is_fatal_admission(&error) && tries == 2);
     assert!(prepare(&storage, 2).is_err());
+
+    let held = || io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION);
+    let held = || fatal_admission_over("held", held());
+    let (_root, storage, error, tries) = open(io::ErrorKind::StorageFull.into(), Some(held()));
+    assert_eq!((error.kind(), tries), (io::ErrorKind::StorageFull, 2));
+    assert!(prepare(&storage, 2).is_err());
+
+    let root = OwnerRoot::new("history-reserve-owner-held");
+    let files_ = tried(Arc::new(Mutex::new(root.active('7'))));
+    *files_.first.lock().unwrap() = Some(held());
+    let times = files_.times.clone();
+    let storage = Storage::open(Box::new(files_), USER).unwrap();
+    prepare(&storage, 1).unwrap();
+    let tries = times.lock().unwrap().clone();
+    assert!(tries[1] - tries[0] >= crate::sealed_files::HELD_RETRY);
 }
 
 /// The second try begins only when the last authentication of the history
@@ -952,6 +970,62 @@ fn a_second_try_keeps_to_its_time_and_to_its_own_roll() {
     let again = store.journal_reserve_again(Some(&tail), SEGMENT, later());
     assert!(again.is_err());
     assert_eq!(active(&root), changed);
+}
+
+/// A holder of the new journal's stage that answers late costs the roll of a
+/// request, and one that has to end earlier, no more than their own time. The
+/// old journal stays, and the roll can still be finished.
+#[test]
+fn a_held_stage_ends_the_roll_in_its_time() {
+    use crate::windows_protected_path::oplock_tests::Oplock;
+    use std::time::Duration;
+    let whole = rolled("history-roll-stage-whole");
+    for again in [false, true] {
+        let tag = format!("history-roll-stage-{again}");
+        let (root, mut store) = sealed(&tag, 1);
+        let tail = request(2, CONFIRMED);
+        append(&store, &tail).unwrap();
+        if again {
+            cut(&mut store, "segment:created");
+            assert!(store.journal_reserve(Some(&tail), SEGMENT).is_err());
+        }
+        let holder: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
+        let (hold, stage) = (holder.clone(), root.path(STAGING));
+        store.history_boundary = Some(Arc::new(move |point| {
+            let mut hold = hold.lock().unwrap();
+            if point == "active:readback" && hold.is_none() {
+                let (stage, (taken, wait)) = (stage.clone(), std::sync::mpsc::channel());
+                // Later than either bound, and before the one of `held_file`.
+                *hold = Some(std::thread::spawn(move || {
+                    let late = Duration::from_millis(900);
+                    let held = Oplock::attributes(&stage).acknowledging_after(late);
+                    taken.send(()).unwrap();
+                    drop(held);
+                }));
+                wait.recv().unwrap();
+            }
+            Ok(())
+        }));
+        let journal = active(&root);
+        let refused = if again {
+            let until = Instant::now() + Duration::from_millis(500);
+            store.journal_reserve_again(Some(&tail), SEGMENT, until)
+        } else {
+            store.journal_reserve(Some(&tail), SEGMENT)
+        };
+        let error = refused.unwrap_err();
+        assert!(crate::held_file::changed_nothing(&error), "{error:?}");
+        if let Some(holder) = holder.lock().unwrap().take() {
+            holder.join().unwrap();
+        }
+        assert_eq!(active(&root), journal);
+        store.history_boundary = None;
+        let until = Instant::now() + Duration::from_secs(60);
+        let rest = store.journal_reserve_again(Some(&tail), SEGMENT, until);
+        assert_eq!(rest.unwrap(), Some(vec![]));
+        drop(store);
+        assert_eq!(files(&root), whole, "{again}");
+    }
 }
 
 /// A Stop that cannot finish the roll leaves the run open, names the cause,

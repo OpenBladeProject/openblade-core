@@ -44,7 +44,7 @@ mod seal;
 #[path = "thermal_history_store.rs"]
 mod thermal_history_store;
 #[cfg(feature = "service-thermal-mutation-v1")]
-pub(in crate::installed) use thermal_history_store::SegmentCount;
+pub(in crate::installed) use thermal_history_store::{SegmentCount, held_elsewhere};
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "owner_continuity.rs"]

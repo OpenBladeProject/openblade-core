@@ -1828,22 +1828,25 @@ impl Storage {
     /// only for a moment costs neither the request nor the store. Whatever
     /// that cannot settle quarantines the store for the failure it had first.
     fn reserve_rows(&self, s: &mut State, needed: usize, until: Instant) -> io::Result<()> {
+        use super::ownership::durable::held_elsewhere;
         use super::thermal_mutation::is_fatal_admission;
-        use crate::{held_file::is_held, thermal_history::known_capacity_refusal};
+        use crate::thermal_history::known_capacity_refusal;
+        // An owner record that another program has open is not a lost custody.
+        let lost = |error: &io::Error| is_fatal_admission(error) && !held_elsewhere(error);
         let journal = s.journal.as_deref();
         let reserved = self.files.reserve(journal, needed).or_else(|error| {
-            if known_capacity_refusal(&error) || is_fatal_admission(&error) {
+            if known_capacity_refusal(&error) || lost(&error) {
                 return Err(error);
             }
             let left = until.saturating_duration_since(Instant::now());
             let until = std::time::Instant::now() + left.min(RESERVE_AGAIN);
-            if is_held(&error) {
+            if held_elsewhere(&error) {
                 std::thread::sleep(crate::sealed_files::HELD_RETRY);
             }
             self.files
                 .reserve_again(journal, needed, until)
                 .map_err(|again| {
-                    let known = known_capacity_refusal(&again) || is_fatal_admission(&again);
+                    let known = known_capacity_refusal(&again) || lost(&again);
                     if known { again } else { error }
                 })
         });
