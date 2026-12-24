@@ -425,8 +425,72 @@ fn the_marker_is_created_once_and_released_only_unchanged() {
         lease.complete_cleanly().err().unwrap().reason,
         "WindowsOwnershipMarkerChanged"
     );
-    assert!(path.exists());
+    // Its latch changes only its own marker.
+    assert_eq!(std::fs::read(&path).unwrap(), br#"{"Version":1}"#);
     let _ = std::fs::remove_dir_all(directory);
+}
+
+/// A lifetime that ends uncleanly in a living process latches its marker. The
+/// latch is swapped in whole, so when it fails or was cut short before, the
+/// marker still reads and the next Windows start discards it.
+#[test]
+fn a_failed_latch_leaves_a_marker_that_reads() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let directory = scratch("marker-latch");
+    let file = MarkerFile::new(&directory);
+    let path = directory.join(FILE);
+    let temporary = directory.join("snaptap-windows-ownership.latched.json");
+    for locked in [false, true] {
+        // Left by a process that was ended while it wrote it.
+        std::fs::write(&temporary, b"{").unwrap();
+        let lease = file
+            .acquire(|| Some(BOOT.into()), &helper(), now())
+            .unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        // Another reader that lets no one replace the file.
+        let reader = locked.then(|| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&path)
+                .unwrap()
+        });
+        drop(lease);
+        drop(reader);
+        let kept = std::fs::read(&path).unwrap();
+        let marker = Marker::bind(&kept).unwrap().unwrap();
+        assert_eq!(marker.latched, !locked);
+        assert_eq!(kept == whole, locked);
+        assert!(!temporary.exists());
+        file.reconcile(|| Some(LATER_BOOT.into()), now()).unwrap();
+        assert!(!path.exists());
+    }
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// A latch that does not read counts as one, and changes nothing about what a
+/// later Windows start discards.
+#[test]
+fn an_unreadable_latch_is_a_latch() {
+    let later = Ticks(now().0 + 864_000_000_000);
+    for (latch, latched) in [
+        ("", false),
+        (r#","Latched":false"#, false),
+        (r#","Latched":true"#, true),
+        (r#","Latched":null"#, true),
+        (r#","Latched":0"#, true),
+        (r#","Latched":"false""#, true),
+    ] {
+        let mut json = previous().encode();
+        json.insert_str(json.len() - 1, latch);
+        let marker = Marker::bind(json.as_bytes()).unwrap().unwrap();
+        assert_eq!(marker.latched, latched, "{latch}");
+        assert!(can_discard(
+            Some(&marker),
+            "2026-12-18T12:00:00.0000000Z",
+            later
+        ));
+    }
 }
 
 #[test]
@@ -447,14 +511,18 @@ fn the_marker_refuses_without_a_boot_or_with_unreadable_evidence() {
         assert_eq!(refused.reason, "WindowsBootIdentityUnavailable", "{boot}");
         assert!(!path.exists(), "{boot}");
     }
-    // Malformed evidence is an observation failure and stays.
-    std::fs::write(&path, b"{ not json").unwrap();
-    let refused = file
-        .acquire(|| Some(LATER_BOOT.into()), &helper_after_boot(), now())
-        .err()
-        .unwrap();
-    assert_eq!(refused.reason, "WindowsOwnershipObservationFailed");
-    assert!(path.exists());
+    // Malformed evidence is an observation failure and stays, in a later boot
+    // too: managed discards only a marker it can read.
+    let whole = previous().encode();
+    for malformed in ["", &whole[..whole.len() / 2], "{ not json"] {
+        std::fs::write(&path, malformed).unwrap();
+        let refused = file
+            .acquire(|| Some(LATER_BOOT.into()), &helper_after_boot(), now())
+            .err()
+            .unwrap();
+        assert_eq!(refused.reason, "WindowsOwnershipObservationFailed");
+        assert!(path.exists());
+    }
     // An oversized marker too.
     std::fs::write(&path, vec![b' '; 16_385]).unwrap();
     assert_eq!(
@@ -485,6 +553,7 @@ fn previous() -> Marker {
         helper_started_at: helper().started_at,
         helper_version: Some("0.0.0".into()),
         executable_path_hash: Some("AB".repeat(32)),
+        latched: false,
     }
 }
 

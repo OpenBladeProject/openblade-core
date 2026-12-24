@@ -403,7 +403,7 @@ their values. `rz09_0528.rs` holds those of RZ09-0528.
 `Capabilities::rz09_0528()` gives profile validation what managed admits for
 exact RZ09-0528, as `Capabilities::rz09_0581()` does for RZ09-0581.
 `model::rz09_0528::capability_record()` is managed's complete
-`DeviceCapabilities` record for it, as the v94 status codec writes it. Both start
+`DeviceCapabilities` record for it, as the v95 status codec writes it. Both start
 from the contract row, and the record takes the members they share from
 `Capabilities::rz09_0528()`.
 

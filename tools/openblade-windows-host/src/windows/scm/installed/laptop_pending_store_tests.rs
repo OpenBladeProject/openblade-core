@@ -51,7 +51,7 @@ fn only_this_processs_active_owner_writes() {
     assert!(store.laptop_pending_replace(None, b"first").is_err());
     store.activate_injected(reservation(OWNER)).unwrap();
     store.laptop_pending_replace(None, b"first").unwrap();
-    store.retire_active().unwrap();
+    store.retire_unhurried().unwrap();
     assert!(
         store
             .laptop_pending_replace(Some(b"first"), b"second")
@@ -99,5 +99,39 @@ fn a_failed_publication_leaves_the_stage_refusing_reads() {
     assert!(store.laptop_pending_replace(None, b"first").is_err());
     assert_eq!(on_disk(&root, RECORD), None);
     assert_eq!(on_disk(&root, STAGE).unwrap(), b"first");
+    assert!(store.laptop_pending_read().is_err());
+}
+
+/// Somebody who never answers for the stage costs a bounded wait. The record
+/// keeps its bytes, and the stage stays as evidence.
+#[test]
+fn a_held_stage_ends_the_replace_and_leaves_the_record() {
+    use crate::windows_protected_path::oplock_tests::Oplock;
+    use std::{sync::mpsc, time::Duration};
+    let root = OwnerRoot::new("laptop-held");
+    let mut store = root.active(OWNER);
+    store.laptop_pending_replace(None, b"first").unwrap();
+    let holder = Arc::new(Mutex::new(None));
+    let (hold, stage) = (holder.clone(), root.path(STAGE));
+    store.history_boundary = Some(Arc::new(move |at| {
+        if at == "laptop-pending:readback" {
+            let (stage, (taken, wait)) = (stage.clone(), mpsc::channel());
+            // It answers in the end, so that a replace without a bound ends too.
+            *hold.lock().unwrap() = Some(std::thread::spawn(move || {
+                let held = Oplock::attributes(&stage).acknowledging_after(Duration::from_secs(3));
+                taken.send(()).unwrap();
+                drop(held);
+            }));
+            wait.recv().unwrap();
+        }
+        Ok(())
+    }));
+    let error = store
+        .laptop_pending_replace(Some(b"first"), b"second")
+        .unwrap_err();
+    assert!(crate::held_file::changed_nothing(&error), "{error:?}");
+    holder.lock().unwrap().take().unwrap().join().unwrap();
+    assert_eq!(on_disk(&root, RECORD).unwrap(), b"first");
+    assert_eq!(on_disk(&root, STAGE).unwrap(), b"second");
     assert!(store.laptop_pending_read().is_err());
 }

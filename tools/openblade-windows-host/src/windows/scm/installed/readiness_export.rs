@@ -207,6 +207,7 @@ async fn build(
                     metadata,
                     firmware_queries,
                     hid_descriptors,
+                    thermal_segments: sources.thermal_segments,
                     hyperboost_ownership,
                     live_readings_enabled,
                 },

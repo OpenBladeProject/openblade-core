@@ -719,6 +719,8 @@ pub(super) trait StatusOrigin: Send + Sync {
     // Only the metadata-only composition drains through the origin; the mailbox reader drains otherwise.
     #[cfg_attr(feature = "service-mailbox-observation-v1", allow(dead_code))]
     fn confirm_metadata_drain(&self) -> io::Result<()>;
+    /// Tells every record of the Stop that begins when it must be in place.
+    fn end_records_by(&self, end: std::time::Instant);
     fn confirm_transport_drain(&self) -> io::Result<()>;
 }
 impl StatusOrigin for crate::loaded_origin::Origin {
@@ -744,6 +746,9 @@ impl StatusOrigin for crate::loaded_origin::Origin {
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         self.confirm_metadata_drain()
+    }
+    fn end_records_by(&self, end: std::time::Instant) {
+        self.end_records_by(end);
     }
     fn confirm_transport_drain(&self) -> io::Result<()> {
         self.confirm_transport_drain()
@@ -1060,6 +1065,7 @@ impl StatusSource for GuardedStatus {
         if let Some(runtime) = &self.mutation {
             sources.history = runtime.diagnostic_history();
         }
+        sources.thermal_segments = self.mailbox.sealed_segments();
         #[cfg(all(
             not(test),
             any(
@@ -2254,12 +2260,13 @@ impl StatusSource for GuardedStatus {
     fn drain(&mut self) -> Pending<'_, ()> {
         self.drain_by(Instant::now() + super::SOURCE_DRAIN_TIMEOUT)
     }
-    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(unused_variables))]
     fn drain_by(&mut self, deadline: Instant) -> Pending<'_, ()> {
         // Cleanup remains possible after revocation; retained origin and package
         // guards outlive listener/worker drain. It grants no firmware authority.
         Box::pin(async move {
             self.origin.normal_stop();
+            self.origin
+                .end_records_by((deadline + super::drain_plan::STOP_RECORDS).into_std());
             // No convergence write is admitted once Stop begins.
             #[cfg(feature = "service-thermal-convergence-v1")]
             if let Some(runtime) = &self.mutation {

@@ -25,38 +25,33 @@ internal static class NativeOwnerCustody
             directory = files.RetainDirectory(Path.Combine(files.Root, "owner"));
             writer = files.AcquireOwnerWriter();
             var references = new List<OwnerReference>();
-            (string ownerCommitment, OwnerReference? exited, PendingExit? pending) = RequireOwnerRetiredCore(files, references, exitedUnderCustody);
+            var runs = new HashSet<(string Epoch, string Process)>();
+            (string ownerCommitment, OwnerReference? exited, NativeProcessExit? pending) = RequireOwnerRetiredCore(files, references, runs, exitedUnderCustody);
             // Before thermal: a Driver-mode doubt refuses even an exited owner.
             var driverMode = WindowsNativeDriverModeHistory.Read(files, references);
             driverMode.RequireSettled();
             var thermal = WindowsNativeThermalHistory.Read(files, references, exited);
             string commitment = thermal.Present ? NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerHistory.v2", ownerCommitment, thermal.Commitment)) : ownerCommitment;
-            return new OwnerLease(directory, writer, driverMode.Commit(commitment), references.ToImmutableArray(), thermal, driverMode, pending);
+            return new OwnerLease(directory, writer, driverMode.Commit(commitment), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, driverMode, pending);
         }
         catch (NativeRecoveryException) { writer?.Dispose(); directory?.Dispose(); throw; }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
         { writer?.Dispose(); directory?.Dispose(); throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native firmware ownership history is active, partial or unknown; no drain was inferred.", error); }
     }
     internal sealed record OwnerReference(string Installation, string Epoch, string Service, string Process, string Nonce, string Active);
-    // An exit proven under custody but not yet durable. Admission treats it as
-    // present; it is published only after every refusal check has passed.
-    internal sealed record PendingExit(string Epoch, string Path, byte[] Bytes);
-    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, WindowsNativeThermalHistory thermal, WindowsNativeDriverModeHistory driverMode, PendingExit? pendingExit = null) : IDisposable
+    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, ImmutableHashSet<string> epochs, WindowsNativeThermalHistory thermal, WindowsNativeDriverModeHistory driverMode, NativeProcessExit? pendingExit = null) : IDisposable
     {
         internal string Commitment { get; } = commitment;
         internal WindowsNativeThermalHistory Thermal { get; } = thermal;
         // Absent, Clear or Owned: an admitted lease never holds a Driver-mode doubt.
         internal WindowsNativeDriverModeHistory DriverMode { get; } = driverMode;
+        // The runs that became Active. Epochs also names the runs that never did.
         internal ImmutableArray<OwnerReference> References { get; } = references;
-        internal PendingExit? PendingExit { get; } = pendingExit;
-        internal bool IsKnownEmpty => References.IsEmpty;
-        internal void PublishExit(WindowsNativeEpochFiles files)
-        {
-            if (PendingExit is not { } exit) { return; }
-            if (ManagedMailboxRecovery.ReadOptional(files, exit.Path) is null) { files.Publish(exit.Path, exit.Bytes); }
-            using var held = files.OpenFile(exit.Path);
-            WindowsNativeEpochFiles.RequireExact(held, exit.Bytes);
-        }
+        internal ImmutableHashSet<string> Epochs { get; } = epochs;
+        // The exit of the process whose run is still open, proven under custody
+        // but not yet durable.
+        internal NativeProcessExit? PendingExit { get; } = pendingExit;
+        internal bool IsKnownEmpty => Epochs.IsEmpty;
         public void Dispose() { try { writer.Dispose(); } finally { directory.Dispose(); } }
     }
     // The most owner records a history holds as files, beside its sealed runs,
@@ -64,6 +59,8 @@ internal static class NativeOwnerCustody
     // The native Service reserves a run only while all four of its records
     // still fit.
     internal const int MaximumRecords = 4096;
+    // Where the Service writes a record before it renames it. Never evidence.
+    internal const string RecordStageName = "owner-record.pending";
     private static bool ValidArtifact(string value) => value.Length == 72 && value.EndsWith("-service", StringComparison.Ordinal) && NativeCanonical.IsHex(value[..64], 64);
     private static bool ValidProcess(string value)
     {
@@ -72,21 +69,21 @@ internal static class NativeOwnerCustody
             && ulong.TryParse(parts[1], out ulong created) && created > 0
             && value == pid.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + created.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
-    private static (string Commitment, OwnerReference? Exited, PendingExit? Pending) RequireOwnerRetiredCore(WindowsNativeEpochFiles files, List<OwnerReference> references, string? exitedUnderCustody)
+    private static (string Commitment, OwnerReference? Exited, NativeProcessExit? Pending) RequireOwnerRetiredCore(WindowsNativeEpochFiles files, List<OwnerReference> references,
+        HashSet<(string Epoch, string Process)> runs, string? exitedUnderCustody)
     {
         string owner = Path.Combine(files.Root, "owner");
         using var directory = files.RetainDirectory(owner);
         byte[]? previous = null;
         string[]? priorFields = null;
         int count = 0;
-        var runs = new HashSet<(string Epoch, string Process)>();
         var nonces = new HashSet<string>(StringComparer.Ordinal);
         var records = new SortedSet<string>(StringComparer.Ordinal);
         var sealedFiles = new SortedSet<int>();
         foreach (string path in Directory.EnumerateFileSystemEntries(owner))
         {
             string name = Path.GetFileName(path);
-            if (name is "writer.lock" or NativeSealedOwnerRuns.StageName || WindowsNativeThermalHistory.IsNamespace(name) || WindowsNativeDriverModeHistory.IsNamespace(name)) { continue; }
+            if (name is "writer.lock" or RecordStageName or NativeSealedOwnerRuns.StageName || WindowsNativeThermalHistory.IsNamespace(name) || WindowsNativeDriverModeHistory.IsNamespace(name)) { continue; }
             if (NativeSealedOwnerRuns.Number(name) is { } number) { sealedFiles.Add(number); } else { records.Add(name); }
             if (records.Count > MaximumRecords || sealedFiles.Count > NativeSealedOwnerRuns.MaximumFiles) { throw new IOException("Native owner history exceeds its bound."); }
         }
@@ -108,10 +105,12 @@ internal static class NativeOwnerCustody
         }
         // The Service always leaves the last run in record files.
         if (sealedFiles.Count != 0 && records.Count == 0) { throw new IOException("Native owner history ends in a sealed file."); }
+        int sealedRecords = count;
         foreach (string name in records)
         {
             Admit(Read(name, 4096));
-            if (name != $"owner-{count:D20}.bin") { throw new IOException("Native owner history is incomplete or changed."); }
+            // A sealed file ends in a whole run, so a run starts after it.
+            if (name != $"owner-{count:D20}.bin" || count == sealedRecords + 1 && priorFields![0] != "Reserved") { throw new IOException("Native owner history is incomplete or changed."); }
         }
         // Admits the next record of the history.
         void Admit(byte[] bytes)
@@ -130,12 +129,14 @@ internal static class NativeOwnerCustody
             {
                 bool same = priorFields[3..].SequenceEqual(f[3..]);
                 bool transition = (priorFields[0], f[0]) is ("Reserved", "Active") or ("Active", "Retiring") or ("Retiring", "Retired");
-                // A new run follows Retired in the same installation. Another
-                // generation names another epoch. A later process of the same
-                // generation, a restarted Service, keeps the epoch and artifact
-                // and is another process with another nonce.
+                // A new run follows Retired in the same installation, or a run
+                // that was only reserved: Active is published before the first
+                // write, so that run never started. Another generation names
+                // another epoch. A later process of the same generation, a
+                // restarted Service, keeps the epoch and artifact and is
+                // another process with another nonce.
                 bool restarted = priorFields[4] == f[4] && priorFields[5] == f[5] && priorFields[6] != f[6] && priorFields[7] != f[7];
-                bool run = priorFields[0] == "Retired" && f[0] == "Reserved" && priorFields[3] == f[3] && (priorFields[4] != f[4] || restarted);
+                bool run = priorFields[0] is "Retired" or "Reserved" && f[0] == "Reserved" && priorFields[3] == f[3] && (priorFields[4] != f[4] || restarted);
                 if (!(same && transition || run)) { throw new IOException("Native owner transition differs."); }
             }
             // A process opens one run of a generation, wherever in the history.
@@ -147,11 +148,13 @@ internal static class NativeOwnerCustody
             }
             previous = bytes; priorFields = f;
         }
-        // A crashed native process cannot retire its own owner. Its later-acquired
-        // exact custody proves exit; managed then inherits the unsettled history.
+        // A process that crashed, or that stopped with its journal in doubt, does
+        // not retire its own run. Its later-acquired exact custody proves exit;
+        // managed then inherits the unsettled history. A last run that was only
+        // reserved left nothing to retire.
         OwnerReference? exited = null;
-        PendingExit? pending = null;
-        if (priorFields is not null && priorFields[0] != "Retired")
+        NativeProcessExit? pending = null;
+        if (priorFields is not null && priorFields[0] is "Active" or "Retiring")
         {
             exited = references.LastOrDefault(r => r.Nonce == priorFields[7]);
             if (exited is null || !RequireExited(files, exited, underCustody: exited.Epoch == exitedUnderCustody, out pending))
@@ -163,7 +166,7 @@ internal static class NativeOwnerCustody
     }
     // Writes nothing. Without a durable marker, only the caller holding this
     // epoch's exact custody receives the exit, as a pending publication.
-    private static bool RequireExited(WindowsNativeEpochFiles files, OwnerReference owner, bool underCustody, out PendingExit? pending)
+    private static bool RequireExited(WindowsNativeEpochFiles files, OwnerReference owner, bool underCustody, out NativeProcessExit? pending)
     {
         pending = null;
         string attempts = Path.Combine(files.Root, owner.Epoch, "attempts");

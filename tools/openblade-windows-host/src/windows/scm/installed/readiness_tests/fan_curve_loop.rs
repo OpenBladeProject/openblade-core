@@ -48,7 +48,7 @@ fn curve() -> Value {
 }
 fn fan_override(n: u32, mode: Option<u8>, settings: Value) -> Value {
     let value = mode.map(|mode| json!({"value":mode,"lifetime":1}));
-    json!({"operation":"setFanOverride","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
+    json!({"operation":"setFanOverride","version":95,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
 }
 fn fixed(rpm: u16) -> Value {
     let mut settings = curve();
@@ -141,6 +141,47 @@ async fn entered_under(preset: i32) -> (Rig, Script) {
     assert_eq!(last_pair(&rig), Some([54, 54]));
     observe(&rig, 1).await;
     (rig, script)
+}
+
+/// A curve saved while HyperBoost was on returns with an explicit exit: its
+/// reviewed entry holds both fans at maximum under the restored preset, and
+/// the loop's next step follows the temperatures.
+#[cfg(feature = "service-hyperboost-v1")]
+#[tokio::test]
+async fn a_hyperboost_exit_enters_the_saved_curve_and_hands_it_to_the_loop() {
+    let files = MemoryFiles::default();
+    files.profiles(2);
+    let rig = rig_at(files, 2);
+    let script = Script::default();
+    rig.runtime.run_fan_curve(Box::new(script.clone()));
+    // The session's startup debt is settled before the gate is wired.
+    report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
+    wired(&rig).await;
+    let hyperboost = async |n: u8, enabled: bool| {
+        rig.request(json!({"operation":"setHyperBoost","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
+            .await
+    };
+    let entered = hyperboost(1, true).await;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["pluggedIn"]["fans"] = json!(2);
+    profiles["pluggedIn"]["fanControl"] = curve();
+    let saved = rig.request(update(2, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert_eq!(device(&rig), ([7; 2], [0; 2]));
+    let reply = hyperboost(3, false).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":1,"message":"HyperBoost is off and the prior Performance performance and fan intent is restored."})
+    );
+    assert_eq!(device(&rig), ([2; 2], [1; 2]));
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    observe(&rig, 1).await;
+    let pairs = state_pairs(&rig);
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    assert_eq!(state_pairs(&rig), pairs);
+    rig.stop().await;
 }
 
 /// Each fan follows its own curve in one target pair, never a state pair;

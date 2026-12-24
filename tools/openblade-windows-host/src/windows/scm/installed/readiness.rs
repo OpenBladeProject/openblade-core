@@ -1,4 +1,4 @@
-//! Installed v94 status. Ports must own their resources and acknowledge retirement.
+//! Installed v95 status. Ports must own their resources and acknowledge retirement.
 
 use std::{future::Future, io, pin::Pin, rc::Rc, sync::Arc, time::Duration};
 
@@ -164,6 +164,23 @@ mod drain_plan {
         allow(dead_code)
     )]
     pub(super) const STANDBY_LIGHTING: Duration = Duration::from_millis(600);
+    /// The cooling pad's wait, from the start of the drain. It runs beside the
+    /// steps above and the owner run's and the read run's records, and is
+    /// awaited after them, so it can take time only from the drain's record.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) const PAD_HANDBACK: Duration = Duration::from_secs(2);
+    /// What a pad that uses up its wait leaves the drain's record.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) const DRAIN_RECORD: Duration = Duration::from_secs(1);
+    /// What the records that end a Stop may add to its drain: the owner run's,
+    /// the read run's and the drain's. The first two come after the laptop's
+    /// steps above, the drain's after the cooling pad's wait too. They share
+    /// whatever those left of the drain, which is most of it unless the
+    /// hardware was slow. A roll of the journal that failed earlier is finished
+    /// in that time too, or not at all (`owner_retirement`). This is all that
+    /// is left after a full drain, enough for the records while nobody holds
+    /// one and the disk keeps up.
+    pub(super) const STOP_RECORDS: Duration = Duration::from_millis(100);
     /// Whether `shares` fit within `bound`.
     pub(super) const fn fits(shares: &[Duration], bound: Duration) -> bool {
         let mut total = 0;
@@ -193,6 +210,14 @@ const _: () = assert!(drain_plan::fits(
     ],
     DRAIN_TIMEOUT.saturating_add(drain_plan::KEYBOARD_RELEASE),
 ));
+const _: () = assert!(drain_plan::fits(
+    &[
+        DRAIN_TIMEOUT,
+        DRAIN_TIMEOUT.saturating_add(drain_plan::KEYBOARD_RELEASE),
+        drain_plan::STOP_RECORDS,
+    ],
+    crate::scm_host::STOP_WINDOW,
+));
 #[cfg(feature = "service-lighting-v1")]
 const _: () = assert!(drain_plan::fits(
     &[thermal_mutation::STREAM_SETTLE_BUDGET],
@@ -208,6 +233,14 @@ const _: () = assert!(drain_plan::fits(
     &[thermal_mutation::KEYBOARD_SHUTDOWN_BUDGET],
     drain_plan::KEYBOARD_RELEASE,
 ));
+#[cfg(feature = "service-cooling-pad-v1")]
+const _: () = assert!(
+    drain_plan::fits(&[cooling_pad::HANDBACK], drain_plan::PAD_HANDBACK)
+        && drain_plan::fits(
+            &[drain_plan::PAD_HANDBACK, drain_plan::DRAIN_RECORD],
+            SOURCE_DRAIN_TIMEOUT.saturating_add(drain_plan::STOP_RECORDS),
+        )
+);
 const MAX_SUBSCRIPTIONS: usize = 8;
 
 #[cfg(feature = "service-cooling-pad-v1")]
@@ -1673,7 +1706,8 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
     }
 }
 
-/// A request that may reconcile saved intent after it has committed
+/// A request that may reconcile saved intent after it has committed, or a
+/// HyperBoost exit, which returns the saved fans after it has confirmed
 /// (`service-profile-triggers-v1`). Its runtime bounds itself instead of the
 /// outer wait: it refuses before committing once the deadline has passed,
 /// after committing each step refuses at its measured pace, and a step still
@@ -1688,6 +1722,9 @@ fn reconciles(request: &StatusRequest) -> bool {
             StatusRequest::ReportApplicationContext { .. }
                 | StatusRequest::UpdateProfiles { .. }
                 | StatusRequest::ReapplyChangedSettings { .. }
+                // An exit returns the saved fans after its own step
+                // (`Runtime::set_hyperboost`); an entry is one step.
+                | StatusRequest::SetHyperBoost { enabled: false, .. }
         )
         // A Fan Stop mode request waits for the guardian owner under the
         // controller's own budgets (`fan_stop::controller`), which outlast

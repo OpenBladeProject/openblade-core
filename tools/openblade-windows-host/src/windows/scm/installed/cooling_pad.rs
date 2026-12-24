@@ -69,8 +69,9 @@ const TICK: Duration = Duration::from_millis(50);
 /// How long one reading of the console user answers for. The checks of one tick
 /// and the write they admit share it; a later write reads it again.
 const CONSOLE_USER: Duration = Duration::from_millis(25);
-/// Managed's budget for each handback.
-const HANDBACK: Duration = Duration::from_secs(2);
+/// Managed's budget for each handback, and the most a Stop waits for the pad's
+/// thread (`drain_plan::PAD_HANDBACK`).
+pub(super) const HANDBACK: Duration = Duration::from_secs(2);
 /// How long the loop waits for one maintenance, so a pad that does not answer
 /// holds up neither the published status nor the next suspend.
 const MAINTENANCE: Duration = Duration::from_secs(2);

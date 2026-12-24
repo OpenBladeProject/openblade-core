@@ -185,7 +185,7 @@ fn private_owner_store_first_reservation_clean_retirement_and_restart_fence() {
     let second = std::fs::read(fixture.path.join("owner-00000000000000000002.bin")).unwrap();
     assert_eq!(Record::parse(&first).unwrap().phase, Phase::Reserved);
     assert_eq!(Record::parse(&second).unwrap().phase, Phase::Active);
-    store.retire_active().unwrap();
+    store.retire_unhurried().unwrap();
     drop(store);
     let mut store = fixture.owner().unwrap();
     store.activate_injected(reservation('5')).unwrap();
@@ -194,7 +194,7 @@ fn private_owner_store_first_reservation_clean_retirement_and_restart_fence() {
     assert_eq!(Record::parse(&before).unwrap().phase, Phase::Active);
     let mut restarted = fixture.owner().unwrap();
     assert!(restarted.activate_injected(reservation('6')).is_err());
-    restarted.retire_active().unwrap();
+    restarted.retire_unhurried().unwrap();
     drop(restarted);
     assert_eq!(
         std::fs::read(fixture.path.join("owner-00000000000000000006.bin")).unwrap(),
@@ -260,7 +260,7 @@ fn private_protected_override_and_submission_journal_survive_restart_and_share_c
             .unwrap();
     }
     drop(storage);
-    custody.0.lock().unwrap().retire_active().unwrap();
+    custody.0.lock().unwrap().retire_unhurried().unwrap();
     drop(custody);
     let mut next_owner = machine.owner().unwrap();
     next_owner.activate_injected(reservation('8')).unwrap();
@@ -362,7 +362,7 @@ fn private_foreign_confirmed_journal_owner_is_refused_without_rewriting_history(
     }
     assert!(owner.journal_replace(None, &bytes).is_err());
     assert!(!fixture.path.join("thermal-mutation.journal").exists());
-    owner.retire_active().unwrap();
+    owner.retire_unhurried().unwrap();
     drop(owner);
     // Explicit private fixture input models an accidentally substituted,
     // otherwise complete journal. Never product discovery or owner repair.
@@ -486,7 +486,7 @@ fn private_prepared_settlement_authenticates_owner_prefix_and_reopens_terminal_h
         settled
     );
     drop(storage);
-    custody.0.lock().unwrap().retire_active().unwrap();
+    custody.0.lock().unwrap().retire_unhurried().unwrap();
     drop(custody);
     let mut owner = machine.owner().unwrap();
     assert_eq!(owner.journal_read(false).unwrap().unwrap(), settled);
@@ -514,7 +514,7 @@ fn private_prepared_settlement_authenticates_owner_prefix_and_reopens_terminal_h
         settled
     );
     drop(storage);
-    custody.0.lock().unwrap().retire_active().unwrap();
+    custody.0.lock().unwrap().retire_unhurried().unwrap();
 }
 
 #[test]
@@ -617,7 +617,8 @@ fn private_pending_terminal_file_preserves_intact_original_owner_custody() {
         std::fs::read(machine.path.join("thermal-mutation.journal.pending")).unwrap(),
         pending
     );
-    custody.0.lock().unwrap().retire_active().unwrap();
+    // A journal in doubt keeps the run unretired.
+    assert!(custody.0.lock().unwrap().retire_unhurried().is_err());
 }
 
 #[test]
@@ -660,7 +661,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
         n += 1;
     }
     owner.journal_replace(None, &seed).unwrap();
-    owner.retire_active().unwrap();
+    owner.retire_unhurried().unwrap();
     drop(owner);
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('8')).unwrap();
@@ -720,7 +721,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
     }
     drop(storage);
     let mut owner = custody.0.lock().unwrap();
-    owner.retire_active().unwrap();
+    owner.retire_unhurried().unwrap();
     drop(owner);
     // The process held the segment it sealed; nothing else could read it.
     drop(custody);
@@ -790,7 +791,7 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
 
 #[test]
 #[ignore = "needs prepared private fixture roots; see the note above PrivateRoot"]
-fn history_protected_publication_cuts_recover_only_matched_metadata_and_preserve_every_byte() {
+fn history_protected_publication_cuts_leave_the_old_rows_to_a_process_without_a_run() {
     let vector: Value = serde_json::from_str(include_str!(
         "../../../../../tests/data/thermal-history-v1.json"
     ))
@@ -838,12 +839,14 @@ fn history_protected_publication_cuts_recover_only_matched_metadata_and_preserve
         );
         assert!(triggered.load(std::sync::atomic::Ordering::Acquire));
         drop(owner);
+        // The rename is what makes the roll the journal. Before it, the next
+        // process reads the old rows, and it finishes nothing.
+        let renamed = index >= 16;
         let owner = machine.owner().unwrap();
-        let recovered = owner.journal_read(false);
-        let recoverable = matches!(index,9..=11|13..=17);
-        assert_eq!(recovered.is_ok(), recoverable, "{boundary}");
-        if recoverable {
-            assert!(recovered.unwrap().unwrap().is_empty());
+        for _ in 0..2 {
+            let read = owner.journal_read(false).unwrap().unwrap();
+            assert_eq!(read.is_empty(), renamed, "{boundary}");
+            assert!(renamed || read == original, "{boundary}");
         }
         drop(owner);
         let active = std::fs::read(machine.path.join("thermal-mutation.journal")).unwrap();
@@ -861,7 +864,7 @@ fn history_protected_publication_cuts_recover_only_matched_metadata_and_preserve
                 .exists()
         );
         println!(
-            "THERMAL_METADATA_CUT {boundary} recovered={recoverable} original_sha256={}",
+            "THERMAL_METADATA_CUT {boundary} renamed={renamed} original_sha256={}",
             crate::native_owner_record::digest(&original)
         );
     }
@@ -924,7 +927,8 @@ fn verify_fan_protected_history(vector: Value, terminal: &str) {
         .unwrap_err();
     assert!(crate::thermal_history::known_capacity_refusal(&refusal));
     assert_eq!(owner.journal_read(false).unwrap().unwrap(), owned);
-    owner.retire_active().unwrap();
+    // A run that owns the fans is not retired.
+    assert!(owner.retire_unhurried().is_err());
     drop(owner);
     let owner = machine.owner().unwrap();
     assert_eq!(owner.journal_read(false).unwrap().unwrap(), owned);
@@ -983,7 +987,8 @@ fn battery_v1_protected_history_requires_original_producer_and_retains_interleav
             .journal_reserve(Some(mixed), crate::thermal_history::SEGMENT)
             .unwrap_err()
     ));
-    owner.retire_active().unwrap();
+    // Nor is one that owns the fans.
+    assert!(owner.retire_unhurried().is_err());
     drop(owner);
     let mut owner = machine.owner().unwrap();
     owner.battery_producer_fixture =
@@ -1024,7 +1029,7 @@ fn battery_correction_protected_complete_rehashed_active_and_archived_inputs() {
     let machine = PrivateRoot::open("battery-corrections");
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('7')).unwrap();
-    owner.retire_active().unwrap();
+    owner.retire_unhurried().unwrap();
     drop(owner);
     // A process holds the sealed files it authenticated, so each case is one.
     let process = || {

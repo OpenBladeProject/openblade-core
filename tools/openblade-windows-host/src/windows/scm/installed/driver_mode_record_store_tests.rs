@@ -125,7 +125,7 @@ fn only_this_processs_active_owner_writes_and_only_admitted_edges() {
     );
     store.driver_mode_record_replace(None, &first).unwrap();
     // A retired owner writes nothing more.
-    store.retire_active().unwrap();
+    store.retire_unhurried().unwrap();
     let owned = first.settle(Settled::Owned, &owner(OWNER)).unwrap();
     assert!(
         store

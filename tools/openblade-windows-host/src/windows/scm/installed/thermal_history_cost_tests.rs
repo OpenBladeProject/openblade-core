@@ -27,7 +27,7 @@ const OWNER: char = '7';
 
 /// The Service's storage files over the real owner store. The user's own
 /// files are absent.
-struct Journal(Arc<Mutex<Store>>);
+pub(super) struct Journal(pub(super) Arc<Mutex<Store>>);
 impl Files for Journal {
     fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let store = self.0.lock().unwrap();
@@ -120,7 +120,7 @@ fn the_cost_of_a_row_by_sealed_segments() {
             ..reservation('1')
         };
         store.activate_injected(earlier).unwrap();
-        store.retire_active().unwrap();
+        store.retire_unhurried().unwrap();
     }
     let mut store = open();
     continuity::clean_end(&Undrained::of(&[]), &mut store).unwrap();

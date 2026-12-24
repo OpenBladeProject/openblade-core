@@ -1,4 +1,4 @@
-//! The managed ServiceMessages v94 shape shared by the installed Service and Agent candidates.
+//! The managed ServiceMessages v95 shape shared by the installed Service and Agent candidates.
 //! Preserve rich feature records verbatim; readiness consumes the core snapshot
 //! and never interprets feature data as independent device or write evidence.
 
@@ -592,7 +592,7 @@ impl HyperBoostStatus {
     /// failed read neither hides a pending restore nor invents one. With no
     /// earlier answer it reports the restore pending, as managed's recovery
     /// does for a journal it cannot inspect (4057-4069) and as every native
-    /// HyperBoost request treats that journal (`JOURNAL_PENDING`).
+    /// HyperBoost request treats that journal (`JOURNAL_UNREADABLE`).
     pub(crate) fn resolved(mut self, prior: &Self) -> Self {
         self.restore_pending = self
             .restore_pending
@@ -1524,7 +1524,7 @@ impl StatusResponse {
             request_id: request.header().1.to_ascii_lowercase(),
             success: true,
             error: None,
-            // v94 success frames carry exactly one body. Status is published
+            // v95 success frames carry exactly one body. Status is published
             // separately through GetStatus, ObserveState and subscriptions.
             status: None,
             result: Some(outcome),
@@ -1721,7 +1721,7 @@ pub(crate) async fn read_status_event(
 
     // With `arbitrary_precision` a `Number` keeps the exact text, so this reads
     // an Int32 as managed `TryGetInt32` does: `-0` is 0, while `-0.0`, a
-    // float such as `94.0` and out-of-range integers are refused. A visitor
+    // float such as `95.0` and out-of-range integers are refused. A visitor
     // would see `-0` and `-0.0` as the same float. The scan refuses a private-token object first.
     fn event_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
         serde_json::Number::deserialize(deserializer)?
@@ -1752,7 +1752,7 @@ pub(crate) async fn read_status_event(
 mod record;
 pub(crate) use record::FeatureRecord;
 
-// Internal diagnostic provenance never crosses the v94 wire. Battery updates
+// Internal diagnostic provenance never crosses the v95 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
@@ -1791,6 +1791,13 @@ struct Diagnostics {
 pub(crate) struct Snapshot {
     #[serde(skip)]
     read_confirmation: Option<ReadConfirmation>,
+    // A mutation's result that ends every earlier reading (`end_earlier_readings`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[serde(skip)]
+    ends_earlier_readings: bool,
     // Private projection authority is local evidence, never supplied by wire JSON.
     #[serde(skip)]
     private_user_sid: Option<String>,
@@ -2027,6 +2034,11 @@ impl Snapshot {
 
         Self {
             read_confirmation: None,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            ends_earlier_readings: false,
             private_user_sid: None,
             diagnostics: Diagnostics {
                 public: message.clone(),
@@ -2053,7 +2065,7 @@ impl Snapshot {
             confirmed_state: None,
             profiles,
             desired_state,
-            // v94 has no fully unknown power source. Use its conservative
+            // v95 has no fully unknown power source. Use its conservative
             // unresolved encoding for both unknown and unclassified external.
             active_power_source: if on_battery {
                 BATTERY
@@ -2329,7 +2341,7 @@ impl Snapshot {
     pub(crate) fn firmware_versions(&self) -> Option<FirmwareVersions> {
         serde_json::from_value(self.feature_fields.get("firmware")?.clone()).ok()
     }
-    /// The v94 power source this status was built with.
+    /// The v95 power source this status was built with.
     #[cfg(all(windows, feature = "service-live-readings-v1"))]
     pub(crate) fn active_power_source(&self) -> i32 {
         self.active_power_source
@@ -2800,7 +2812,7 @@ impl Snapshot {
             .get("modelNumber")?
             .as_str()
     }
-    // Use only for a direct, admitted ObserveState reply. v94 can retain
+    // Use only for a direct, admitted ObserveState reply. v95 can retain
     // fields during failed observations. Require the managed completion
     // guards and explicit absence of observation or write uncertainty.
     pub(crate) fn confirmed_performance(&self) -> Option<ConfirmedPerformance> {
@@ -2852,7 +2864,7 @@ impl Snapshot {
                 .iter()
                 .any(|value| !(0..=3).contains(value))
         {
-            return Err(invalid("invalid v94 status snapshot"));
+            return Err(invalid("invalid v95 status snapshot"));
         }
         // Capabilities stay opaque, but a laptop control set that is present
         // and not an array is malformed, as managed `IsWellFormed` refuses a
@@ -2862,7 +2874,7 @@ impl Snapshot {
                 .into_iter()
                 .any(|set| capabilities.get(set).is_some_and(|value| !value.is_array()))
         {
-            return Err(invalid("invalid v94 status snapshot"));
+            return Err(invalid("invalid v95 status snapshot"));
         }
         ThermalConvergence::decode(self.feature_fields.get("thermalConvergence"))?;
         Ok(())
@@ -3128,6 +3140,8 @@ impl Snapshot {
         let mut result = self.without_private_policy();
         result.diagnostics.caller_denied = true;
         result.withhold_external_power();
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        result.withhold_saved_settings_reason();
         result.writes_blocked = true;
         result.render_message();
         result
@@ -3437,6 +3451,24 @@ impl Snapshot {
         self.read_confirmation = None;
         self.writes_blocked = true;
         self
+    }
+    /// The result of a request whose HyperBoost exit was confirmed: a reading
+    /// taken before it shows HyperBoost on, so none stays published when this
+    /// result has no current reading of its own (`ReadSource::rebase_mutation`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn end_earlier_readings(mut self) -> Self {
+        self.ends_earlier_readings = true;
+        self
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn ends_earlier_readings(&self) -> bool {
+        self.ends_earlier_readings
     }
     /// Commit a mutation delta against the latest public facts, synchronously.
     /// A Stored request never copies or renews another operation's read witness.
