@@ -129,6 +129,25 @@ function Get-AuthoritativeSourceRowCount {
     return $total
 }
 
+# Every source name with an apostrophe, written as itself or as an entity, takes
+# a translation in its own catalog.
+foreach ($relative in @(
+        'src\OpenBlade.Tray.Core\Properties\Resources.resx',
+        'src\OpenBlade.Setup\Properties\Resources.resx')) {
+    $source = [IO.File]::ReadAllText((Join-Path $repository $relative))
+    $names = @(([xml]$source).root.data.name | Where-Object { $_.Contains("'") })
+    Assert-True ($names.Count -gt 0) "$relative has no name with an apostrophe."
+    foreach ($name in $names) {
+        $rows = @{ "catalog`0$name" = [pscustomobject]@{ Translation = "It's <done>" } }
+        $translated = & (Get-Module LocalizationTranslatorWorkflow) {
+            param($text, $rows)
+            Set-ResourceCatalogText $text 'catalog' $rows $null
+        } $source $rows
+        $value = @(([xml]$translated).root.data | Where-Object name -CEQ $name).value
+        Assert-Equal "It's <done>" $value "Translation of '$name' in $relative"
+    }
+}
+
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) (
     'OpenBlade.Translator.Tests.' + [Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($testRoot) | Out-Null
