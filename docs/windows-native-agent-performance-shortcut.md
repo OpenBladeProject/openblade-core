@@ -108,10 +108,14 @@ Native paths:
   `cyclePerformanceShortcut` with its source instead, as managed does.
 - **Outcome.** A reply that is not Applied, or a failed exchange, asks for a
   refresh within 5 s; then the press's preview is cleared and awaited, the
-  readback is checked and the chain completes. An Applied cycle shows the
-  Service's message, a failure of the latest press posts `Failed`, and a send
-  is never replayed. Notices are fixed diagnostics events without free-form
-  text.
+  readback is checked and the chain completes. The refresh is one read-only
+  `observeState`, which the installed Service answers only with a readback it
+  made for that request and otherwise refuses. So a press whose answer came
+  late, or not at all, shows no failure when the laptop did change mode. It
+  shows the failure when the readback differs or could not be made. An Applied
+  cycle shows the Service's message, a failure of the latest press posts
+  `Failed`, and a send is never replayed. Notices are fixed diagnostics events
+  without free-form text.
 - **Transport.** Sends and previews run on their own thread with one report
   channel each, so a preview never waits behind an override. Previews from the
   input thread go through a queue of 32; a full queue skips that preview and
@@ -129,13 +133,6 @@ Native paths:
   no layer to read Fn+P from, so P passes through. Managed cancels a pending
   Fn+P only when the verified model has a layer profile; native cancels it on
   every reset, which only matters when one is pending.
-- **No refresh readback.** The installed Service offers the Agent no
-  performance readback: `WindowsInstalledServiceAuthority` does not implement
-  `InstalledObservationAuthority`, whose contract requires every generation's
-  `observeState` path to read performance or refuse. The refresh therefore
-  reports `Unsupported` and takes managed's refresh-failed branch, so an
-  uncertain or refused send always shows the failure for the latest press. It
-  is not replaced with `getStatus`, which carries no fresh readback.
 - **Session change.** A session change also resets the M4 state; managed has
   no such reset. The RZ09-0581 Fn is kept, as managed keeps it across every
   reset: a Fn held when the session locks or the laptop sleeps stays held
@@ -158,7 +155,8 @@ own Fn across short reports, an overridden M4 packet and every reset, the
 recorded managed Fn resets through the real `observe`, the M4 skip, the
 sink's restart and stop, the burst
 and its quiet period, the cycle fallback, a Service that is down, an uncertain
-override settled only by its readback, Blocked and Failed replies, a hung
+override settled only by its readback, one recorded `observeState` that settles
+an unclear press through the installed port, Blocked and Failed replies, a hung
 send, a hung refresh, a stop during a send, a stop drain that runs out, a full
 preview queue, a power-source change before the send, a reconnect that
 releases Fn and keeps the pending press, a stop in the quiet period, a

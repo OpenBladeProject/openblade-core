@@ -505,6 +505,10 @@ impl Permit for BatteryPermit {
     fn record_battery(&self, progress: u8) -> io::Result<()> {
         self.authorize().ok_or(io::ErrorKind::PermissionDenied)?;
         self.write(progress)?;
+        // The setter intent of a policy or temporary-charge write.
+        if matches!(progress, 60 | 70) {
+            self.fresh.enter_flight();
+        }
         if progress == 0 {
             self.prepared.store(true, Ordering::Release);
         }
