@@ -44,13 +44,13 @@
     <value>Сохранённая настройка HyperBoost не восстановлена. Откройте OpenBlade, нажмите «Повторить сохранённую настройку», затем снова запустите этот установщик.</value>
   </data>
   <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
-    <value>OpenBlade ещё не подтвердил предыдущее изменение настройки ноутбука. Откройте OpenBlade, дождитесь, пока элементы управления станут доступны, затем снова запустите этот установщик.</value>
+    <value>OpenBlade ещё не подтвердил одно из предыдущих изменений настроек ноутбука. Откройте OpenBlade, дождитесь, пока элементы управления станут доступны, затем снова запустите этот установщик.</value>
   </data>
   <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
     <value>OpenBlade ещё не перенёс настройки более ранней версии. Войдите в учётную запись, из которой был установлен OpenBlade, запустите OpenBlade один раз, затем снова запустите этот установщик.</value>
   </data>
-  <data name="OpenBlade could not read its saved record {0}. Export diagnostics and report it." xml:space="preserve">
-    <value>Не удалось прочитать сохранённую запись OpenBlade {0}. Экспортируйте диагностику и сообщите о проблеме.</value>
+  <data name="OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade не удалось прочитать свои сохранённые данные ({0}). Откройте OpenBlade, в разделе «О программе» выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
   </data>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Изменения не вносились.</value>

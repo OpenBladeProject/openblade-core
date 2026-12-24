@@ -18,7 +18,7 @@ const ENTRY_BASE: &str = "HyperBoost requires confirmed Balanced performance wit
 const PAD_ABSENCE: &str = "Pad-less HyperBoost requires a fresh observation confirming that no target cooling-pad device is present. Ambiguous or failed enumeration is blocked.";
 #[cfg(not(feature = "service-cooling-pad-v1"))]
 const PAD_PRESENT: &str = "HyperBoost with the cooling pad connected is not available in this build. Disconnect the cooling pad to use pad-less HyperBoost.";
-const JOURNAL_PENDING: &str = "HyperBoost is blocked because the previous version of OpenBlade did not finish restoring its saved setting. Uninstall OpenBlade but keep saved profiles, install the previous version, choose Retry saved setting, then install this version again.";
+const JOURNAL_PENDING: &str = "HyperBoost is unavailable because the previous version of OpenBlade did not finish restoring its saved setting. Uninstall OpenBlade but keep saved profiles, install the previous version, open it and choose Retry saved setting, then install this version again.";
 #[cfg(feature = "service-fan-mutation-v2")]
 const FAN_HANDBACK_EXIT: &str = "HyperBoost was not turned off because OpenBlade still owns an earlier fan change. The fans are already on firmware Automatic. Restart OpenBlade to hand them back, then turn HyperBoost off.";
 

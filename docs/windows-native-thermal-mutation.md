@@ -700,9 +700,11 @@ and native never writes a file whose recovery managed owns:
   when it is absent or a recognized Relinquished document
   (`hyperboost_journal::journal_safe`, managed
   `IsSafeMaintainHyperBoostJournalBaseline`). Anything else, or a read that
-  fails, replies Blocked with a text that says what to do: go back to the
-  previous version, choose **Retry saved setting**, and install this version
-  again. Setup refuses the switch before that can happen (see
+  fails, replies Blocked with a text that says what to do: uninstall but keep
+  saved profiles, install the previous version, open it and choose **Retry
+  saved setting**, then install this version again. Nothing shorter works: the
+  previous version's installer refuses to replace a native one, and only an
+  uninstall that keeps the data keeps the record. Setup refuses the switch before that can happen (see
   [the switch from managed](windows-native-package-epochs.md#unfinished-work-at-the-switch-from-managed)).
   The reader fails closed: managed matches member names in any case,
   takes the last of duplicate members, ignores unknown members and reads

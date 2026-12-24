@@ -44,7 +44,7 @@ internal sealed class SetupSwitchFromManaged(string machineDataDirectory, Func<s
             "OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again."),
         UnfinishedManagedWork.EarlierSettings => SetupStrings.Get(
             "OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again."),
-        _ => SetupStrings.Format("OpenBlade could not read its saved record {0}. Export diagnostics and report it.", finding.File!),
+        _ => SetupStrings.Format("OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.", finding.File!),
     };
 
     private Finding Find(bool stopped)

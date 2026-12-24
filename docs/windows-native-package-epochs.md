@@ -942,7 +942,7 @@ What Setup reports:
 | "HyperBoost has a saved setting that was not restored" | The managed Service still has a restore to finish. Choose **Retry saved setting** there, then run the native installer again. |
 | "OpenBlade has not confirmed an earlier change to a laptop control" | The managed Service still has to read a control back. Open OpenBlade, wait until its controls are available, then run the native installer again. |
 | "OpenBlade has not moved the settings of an earlier version yet" | An account from a single-user release never started a later version. Sign in to it and start OpenBlade once, then run the native installer again. |
-| "OpenBlade could not read its saved record" | The named record is invalid, cannot be read, or is one the native Service would refuse. The managed version stays. |
+| "OpenBlade could not read its saved data" | The named file or folder is invalid, cannot be read, or is one the native Service would refuse. The managed version stays. |
 | "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
 | "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
 | "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |

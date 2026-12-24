@@ -107,7 +107,7 @@ pub(super) const ENTRY_BASE: &str = "HyperBoost requires confirmed Balanced perf
 /// Native replies with no managed counterpart.
 #[cfg(not(feature = "service-cooling-pad-v1"))]
 pub(super) const PAD_PRESENT: &str = "HyperBoost with the cooling pad connected is not available in this build. Disconnect the cooling pad to use pad-less HyperBoost.";
-pub(super) const JOURNAL_PENDING: &str = "HyperBoost is blocked because the previous version of OpenBlade did not finish restoring its saved setting. Uninstall OpenBlade but keep saved profiles, install the previous version, choose Retry saved setting, then install this version again.";
+pub(super) const JOURNAL_PENDING: &str = "HyperBoost is unavailable because the previous version of OpenBlade did not finish restoring its saved setting. Uninstall OpenBlade but keep saved profiles, install the previous version, open it and choose Retry saved setting, then install this version again.";
 /// An exit refused while a fan change this Service owns is outstanding. A
 /// HyperBoost reading reports Automatic fans, so owned Stop closes that
 /// change without a setter, and the exit is admitted after a restart.
