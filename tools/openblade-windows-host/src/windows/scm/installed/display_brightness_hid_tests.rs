@@ -905,6 +905,57 @@ async fn an_owed_release_with_no_share_stays_owed_until_it_answers() {
     }
 }
 
+/// A key-up while a boundary's release is still on the lane is owed, though
+/// the usage no longer counts as asserted, so it goes at once. Once that
+/// release was applied nothing is owed, even before anyone settled it, and
+/// the key-up asks whether the process may write.
+#[tokio::test]
+async fn a_key_up_is_judged_by_what_the_boundary_s_release_left_owed() {
+    for answered in [false, true] {
+        let (lane, script) = fake::lane();
+        let lane_ref = Some(&*lane);
+        let held = RefCell::new(Held {
+            asserted: Usage::Increment,
+            release_required: true,
+            ..Held::RELEASED
+        });
+        let unblock = fake::hold(&script);
+        release_owed(&held, lane_ref, Instant::now(), |held| {
+            held.release_required
+        })
+        .await;
+        let queued = *held.borrow();
+        assert!(queued.asserted == Usage::Released && queued.release_required);
+        if answered {
+            unblock();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while lane.owed_end(queued.owed.unwrap()).is_none() {
+                assert!(std::time::Instant::now() < deadline, "the release answers");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(*held.borrow(), queued);
+        }
+        let may_not = || false;
+        let up = set_usage(
+            &held,
+            lane_ref,
+            Usage::Released,
+            later(),
+            may_not,
+            unverified,
+        );
+        let (up, ()) = tokio::join!(up, async { unblock() });
+        let (outcome, sent) = if answered {
+            (Outcome::blocked(DEVICE_REQUIRED), 1)
+        } else {
+            (applied(SUBMITTED), 2)
+        };
+        assert_eq!(up.unwrap(), outcome, "{answered}");
+        assert_eq!(usages(&script), vec![Usage::Released; sent], "{answered}");
+        assert_eq!(*held.borrow(), Held::RELEASED, "{answered}");
+    }
+}
+
 /// A boundary's release queued for a press that then never started is still
 /// on the lane when the next press goes. Its answer does not settle that
 /// press: the press's own release is still owed. If the next press never
