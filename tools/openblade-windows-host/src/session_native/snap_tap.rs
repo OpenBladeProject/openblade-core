@@ -19,15 +19,12 @@
 //! - The worker is a thread of the Agent, not a helper process. Its hook is
 //!   its own `WH_KEYBOARD_LL` on its own thread, beside the function row's
 //!   and the special keys' hooks; the key sets are disjoint and every hook
-//!   passes other and injected keys on, so their order does not matter.
-//! - Managed keeps its marker only when its own helper process ends abruptly.
-//!   Here the hook ends with the Agent, so a crash, a forced end or a sign-out
-//!   while armed leaves it. The next lifetime of the same Windows boot releases
-//!   it once that Agent process is proven gone and every input reads released
-//!   (`marker::settle_ended_owner`). That needs no helper process: Windows
-//!   removes a low-level hook with its process, and a helper would not outlive a
-//!   sign-out either. A lifetime that ended uncleanly in a living Agent latches
-//!   its marker, so `RecoveryRequired` stays until Windows restarts.
+//!   passes other and injected keys on, so their order does not matter. If
+//!   the Agent ends abruptly the hook ends with it and the marker stays, so
+//!   SnapTap reports `RecoveryRequired` until Windows restarts. Managed keeps
+//!   it only when its own helper process ends abruptly; here any Agent crash,
+//!   forced end or sign-out while armed does, and the Agent has no orderly
+//!   session-end path to release it.
 //! - With `agent-snap-tap-driver-v1` the Razer-driver coordinator
 //!   (`keyboard_driver::role`) runs beside this one: each gates its launch
 //!   on the other's transfer flags (managed `canStartChild`,

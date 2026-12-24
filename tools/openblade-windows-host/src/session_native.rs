@@ -48,11 +48,11 @@ mod gpu;
 mod input_owner;
 #[cfg(any(
     feature = "agent-function-row-v1",
-    feature = "agent-snap-tap-windows-v1"
+    feature = "agent-snap-tap-driver-v1"
 ))]
 #[cfg_attr(any(test, not(feature = "agent-snap-tap-driver-v1")), allow(dead_code))]
-// The keyboard hook roles settle what an ended run left only over released
-// inputs, as the Razer-driver backend starts and rearms.
+// The function row settles what an ended run left only over released inputs,
+// as the Razer-driver backend starts and rearms.
 mod input_release;
 #[cfg(not(test))]
 mod installed_monitor;
@@ -76,9 +76,9 @@ pub(crate) use keyboard_driver::host as keyboard_driver_host;
 #[cfg_attr(test, allow(dead_code))]
 // The production sources are built only by the non-test installed monitor.
 mod lighting;
-#[cfg(feature = "agent-snap-tap-windows-v1")]
+#[cfg(feature = "agent-snap-tap-driver-v1")]
 #[cfg_attr(test, allow(dead_code))]
-// The SnapTap owners judge the process an ownership record names.
+// The Razer-driver helper judges the process an ownership record names.
 mod live_process;
 #[cfg(feature = "agent-performance-shortcut-v1")]
 #[cfg_attr(test, allow(dead_code, unused_imports))]

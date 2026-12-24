@@ -32,9 +32,7 @@ use super::{
 };
 use crate::session_native::{
     driver_journal::{self, Journal},
-    input_release::{WindowsDesktop, desktop_released},
     keyboard_status::wide,
-    live_process::{self, Observed},
     ui_preferences::MAXIMUM_BYTES,
 };
 
@@ -47,7 +45,6 @@ fn helper(started_at: Ticks) -> Option<Helper> {
         started_at,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         path_hash: hash.iter().map(|byte| format!("{byte:02X}")).collect(),
-        created_at: live_process::own_creation(),
     })
 }
 
@@ -296,14 +293,6 @@ impl Machine for Windows {
 
     fn helper(&mut self, started_at: Ticks) -> Option<Helper> {
         helper(started_at)
-    }
-
-    fn process(&self, id: i32) -> Observed {
-        live_process::observe(id)
-    }
-
-    fn inputs_released(&self) -> bool {
-        desktop_released(&WindowsDesktop)
     }
 
     fn now(&self) -> Ticks {

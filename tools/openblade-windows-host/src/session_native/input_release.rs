@@ -1,8 +1,8 @@
 //! Whether Windows reports every key and button up, and A/D under the user's
 //! layout, on the desktop that has the user's input (managed
 //! `SnapTapDriverLoop.AllReleased`). The Razer-driver backend reads it before
-//! it hooks, and each keyboard hook role before it settles what an earlier run
-//! left. It reads only.
+//! it hooks, and the function row before it settles what an earlier run left. It
+//! reads only.
 #![allow(unsafe_code)]
 
 use std::ptr::null_mut;

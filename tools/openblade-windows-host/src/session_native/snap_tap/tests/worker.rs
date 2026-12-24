@@ -1,7 +1,6 @@
 //! The worker's start gates, refusals and retirements over a scripted
 //! machine and hook loop, with the real marker file and publisher.
 use std::{
-    cell::RefCell,
     collections::VecDeque,
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
@@ -14,12 +13,11 @@ use openblade_platform_windows::snap_tap::{
 use super::{BOOT, helper, now, publisher, scratch};
 use crate::session_native::{
     driver_journal::Journal,
-    live_process::Observed,
     snap_tap::{
         hook_lifetime,
         marker::{FILE, Helper, Marker, MarkerFile, can_discard},
         status::{State, Status},
-        time::{self, Ticks},
+        time::Ticks,
         worker::{self, ADMISSION, CLEAN, FAILED, HookLoop, Machine, RECOVERY, Snapshot, Stop},
     },
 };
@@ -32,11 +30,6 @@ struct Fake {
     snapshot: Snapshot,
     snapshots: usize,
     boot: Option<String>,
-    /// What the marker's owner id reads as, for each read; the last stays.
-    owner: RefCell<VecDeque<Observed>>,
-    /// Each read of the inputs; released once they run out.
-    released: RefCell<VecDeque<bool>>,
-    observed: RefCell<Vec<i32>>,
 }
 
 impl Default for Fake {
@@ -49,9 +42,6 @@ impl Default for Fake {
             snapshot: admitted(),
             snapshots: 0,
             boot: Some(BOOT.into()),
-            owner: RefCell::new([Observed::Unopened(Some(87))].into()),
-            released: RefCell::default(),
-            observed: RefCell::default(),
         }
     }
 }
@@ -98,20 +88,6 @@ impl Machine for Fake {
             started_at,
             ..helper()
         })
-    }
-
-    fn process(&self, id: i32) -> Observed {
-        self.observed.borrow_mut().push(id);
-        let mut owner = self.owner.borrow_mut();
-        if owner.len() > 1 {
-            owner.pop_front().unwrap()
-        } else {
-            owner[0]
-        }
-    }
-
-    fn inputs_released(&self) -> bool {
-        self.released.borrow_mut().pop_front().unwrap_or(true)
     }
 
     fn now(&self) -> Ticks {
@@ -351,46 +327,10 @@ fn exact_host_admission_refuses_before_the_marker() {
 }
 
 #[test]
-fn a_same_boot_marker_of_an_owner_not_proven_gone_refuses_and_is_kept() {
-    let (created, running) = owner_created();
-    let written = |change: fn(&mut Marker)| {
-        let mut marker = super::previous();
-        marker.owner_created_at = Some(created);
-        change(&mut marker);
-        marker.encode()
-    };
-    let gone = Observed::Unopened(Some(87));
-    for (name, json, owner) in [
-        ("live", written(|_| {}), Observed::Running(running)),
-        ("denied", written(|_| {}), Observed::Unopened(Some(5))),
-        ("unreadable", written(|_| {}), Observed::Unreadable),
-        // Managed's marker, or one from an Agent before this rule.
-        (
-            "unproven",
-            written(|marker| marker.owner_created_at = None),
-            gone,
-        ),
-        ("latched", written(|marker| marker.latched = true), gone),
-        ("version", written(|marker| marker.version = 2), gone),
-        (
-            "another-boot",
-            written(|marker| {
-                marker.boot_identity = Some("2026-12-17T07:58:59.0000000Z".into());
-            }),
-            gone,
-        ),
-    ] {
-        refuses_and_is_kept(name, &json, owner);
-    }
-}
-
-fn refuses_and_is_kept(name: &str, json: &str, owner: Observed) {
-    let mut fake = Fake {
-        owner: RefCell::new([owner].into()),
-        ..Fake::default()
-    };
-    let outcome = run_with(name, &mut fake, ends_clean, |marker| {
-        std::fs::write(marker, json).unwrap();
+fn a_same_boot_marker_refuses_and_is_kept() {
+    let mut fake = Fake::default();
+    let outcome = run_with("same-boot", &mut fake, ends_clean, |marker| {
+        std::fs::write(marker, super::previous().encode()).unwrap();
     });
     assert_eq!(outcome.code, RECOVERY);
     assert_eq!(
@@ -401,159 +341,14 @@ fn refuses_and_is_kept(name: &str, json: &str, owner: Observed) {
             true
         )
     );
-    assert!(outcome.marker, "{name}");
-    assert!(
-        outcome
-            .written
-            .iter()
-            .all(|status| status.state != State::WaitingForRelease)
-    );
-}
-
-/// The recorded owner's creation time, and the FILETIME a process reads it as.
-fn owner_created() -> (Ticks, u64) {
-    let created = time::parse_offset("2026-12-17T07:59:30.1234567Z").unwrap();
-    let running = u64::try_from(created.0 - 504_911_232_000_000_000).unwrap();
-    assert_eq!(Ticks::from_filetime(running), Some(created));
-    (created, running)
-}
-
-fn crashed() -> String {
-    Marker {
-        owner_created_at: Some(owner_created().0),
-        ..super::previous()
-    }
-    .encode()
-}
-
-/// An Agent that crashed, was ended or was signed out leaves its marker, and
-/// its hook ended with it. The next lifetime of this boot releases that marker
-/// and starts, with a marker of its own.
-#[test]
-fn an_ended_owners_marker_is_released_and_the_hook_starts() {
-    let (_, running) = owner_created();
-    for owner in [
-        Observed::Unopened(Some(87)),
-        Observed::Exited,
-        // The id was reused.
-        Observed::Running(running + 1),
-        Observed::Running(running - 1),
-    ] {
-        let mut fake = Fake {
-            owner: RefCell::new([owner].into()),
-            ..Fake::default()
-        };
-        let outcome = run_with(
-            "ended-owner",
-            &mut fake,
-            |marker| {
-                Script::new(marker, |host, marker| {
-                    let own = Marker::bind(&std::fs::read(marker).unwrap()).unwrap();
-                    assert_eq!(own.unwrap().helper_started_at, now());
-                    host.publish(Policy::Armed, None);
-                    Ok(Some(clean()))
-                })
-            },
-            |marker| std::fs::write(marker, crashed()).unwrap(),
-        );
-        assert_eq!((outcome.code, outcome.ran), (CLEAN, 1), "{owner:?}");
-        assert!(!outcome.marker);
-        assert!(fake.observed.borrow().iter().all(|id| *id == 4321));
-        assert_eq!(last(&outcome), (State::Off, None, false));
-    }
-}
-
-/// A key the ended owner may have left down keeps the marker, and nothing is
-/// hooked, until Windows reports every input released.
-#[test]
-fn an_ended_owners_marker_waits_for_released_inputs() {
-    let directory = scratch("worker-waiting");
-    let marker = directory.join(FILE);
-    std::fs::write(&marker, crashed()).unwrap();
-    let mut fake = Fake {
-        released: RefCell::new([false, false, false].into()),
-        ..Fake::default()
-    };
-    let mut script = ends_clean(marker.clone());
-    let (stop, _supervisor) = stop();
-    let (mut publisher, written) = publisher(false);
-    let code = worker::run(
-        &mut fake,
-        &mut script,
-        &MarkerFile::new(&directory),
-        &stop,
-        &mut publisher,
-    );
-    publisher.finish(std::time::Duration::from_secs(5));
-    assert_eq!((code, script.ran), (CLEAN, 1));
-    assert!(fake.released.borrow().is_empty(), "read until released");
-    assert!(!marker.exists());
-    let states: Vec<_> = written.lock().unwrap().iter().map(|s| s.state).collect();
-    assert_eq!(states.first(), Some(&State::WaitingForRelease));
-    assert_eq!(states.last(), Some(&State::Off));
-    let _ = std::fs::remove_dir_all(directory);
-}
-
-/// A stop ends the wait and keeps the marker for the next start.
-#[test]
-fn a_stop_ends_the_wait_and_keeps_the_marker() {
-    let directory = scratch("worker-waiting-stop");
-    let marker = directory.join(FILE);
-    std::fs::write(&marker, crashed()).unwrap();
-    let mut fake = Fake {
-        released: RefCell::new(vec![false; 10_000].into()),
-        ..Fake::default()
-    };
-    let mut script = ends_clean(marker.clone());
-    let (stop, _supervisor) = stop();
-    let flag = Arc::clone(&stop.flag);
-    let (mut publisher, written) = publisher(false);
-    let stopping = std::thread::spawn({
-        let written = Arc::clone(&written);
-        move || {
-            while written.lock().unwrap().is_empty() {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    });
-    let code = worker::run(
-        &mut fake,
-        &mut script,
-        &MarkerFile::new(&directory),
-        &stop,
-        &mut publisher,
-    );
-    stopping.join().unwrap();
-    publisher.finish(std::time::Duration::from_secs(5));
-    assert_eq!((code, script.ran), (CLEAN, 0));
-    assert_eq!(std::fs::read_to_string(&marker).unwrap(), crashed());
-    let states: Vec<_> = written.lock().unwrap().iter().map(|s| s.state).collect();
-    assert_eq!(states, [State::WaitingForRelease, State::Off]);
-    let _ = std::fs::remove_dir_all(directory);
-}
-
-/// The owner is judged again after the wait: one that reads as live then keeps
-/// its marker.
-#[test]
-fn the_owner_is_judged_again_before_its_marker_goes() {
-    let (_, running) = owner_created();
-    let mut fake = Fake {
-        owner: RefCell::new([Observed::Exited, Observed::Running(running)].into()),
-        ..Fake::default()
-    };
-    let outcome = run_with("judged-again", &mut fake, ends_clean, |marker| {
-        std::fs::write(marker, crashed()).unwrap();
-    });
-    assert_eq!(outcome.code, RECOVERY);
     assert!(outcome.marker);
 }
 
-/// An unclean end inside a living Agent latches the marker, a panic included,
-/// so a later Agent restart does not take it for an ended owner's. The next
-/// Windows start discards it as managed does.
+/// An unclean end inside a living Agent, a panic included, keeps the marker and
+/// latches it. While it runs the marker is not latched, so an abrupt end reads
+/// apart from it.
 #[test]
-fn an_unclean_end_latches_the_marker_until_windows_restarts() {
+fn an_unclean_end_latches_the_marker() {
     let uncertain = Retirement {
         policy_status: Policy::Failed,
         policy_failure: Some(PolicyFailure {
@@ -567,7 +362,7 @@ fn an_unclean_end_latches_the_marker_until_windows_restarts() {
         let marker = directory.join(FILE);
         let mut script = Script::new(marker.clone(), move |_, marker| {
             let held = Marker::bind(&std::fs::read(marker).unwrap()).unwrap();
-            assert!(!held.unwrap().latched, "a crash now leaves it releasable");
+            assert!(!held.unwrap().latched);
             if panics {
                 std::panic::resume_unwind(Box::new("scripted"));
             }
@@ -586,17 +381,8 @@ fn an_unclean_end_latches_the_marker_until_windows_restarts() {
             )
         }));
         assert_eq!(ended.ok(), (!panics).then_some(FAILED));
-        let kept = Marker::bind(&std::fs::read(&marker).unwrap())
-            .unwrap()
-            .unwrap();
-        assert!(kept.latched);
-        assert_eq!(kept.owner_created_at, helper().created_at);
-        assert!(can_discard(
-            Some(&kept),
-            "2026-12-18T12:00:00.0000000Z",
-            Ticks(now().0 + 864_000_000_000)
-        ));
-        refuses_and_is_kept("latched-end", &kept.encode(), Observed::Unopened(Some(87)));
+        let kept = Marker::bind(&std::fs::read(&marker).unwrap()).unwrap();
+        assert!(kept.unwrap().latched);
         let _ = std::fs::remove_dir_all(directory);
     }
 }

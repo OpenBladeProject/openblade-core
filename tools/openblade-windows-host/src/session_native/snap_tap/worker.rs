@@ -10,12 +10,10 @@
 //! 4. Stop and preference again.
 //! 5. A Razer-driver journal that may own A/D refuses (exit 4,
 //!    `RecoveryRequired`).
-//! 6. Native only: a marker of this boot whose owner process is proven gone
-//!    is released once every input is up (`WaitingForRelease` until then).
-//! 7. The policy's exact-host admission (exit 3, `UnsupportedModel` or
+//! 6. The policy's exact-host admission (exit 3, `UnsupportedModel` or
 //!    `Unavailable`), keyboard speed (exit 1), stop (exit 0), then the
 //!    ownership marker (exit 4), and the hook loop.
-//! 8. A clean retirement deletes the marker (exit 0, or 4 when the marker
+//! 7. A clean retirement deletes the marker (exit 0, or 4 when the marker
 //!    changed); any other end keeps it latched (exit 1).
 use std::sync::{
     Arc, Weak,
@@ -27,12 +25,12 @@ use openblade_platform_windows::snap_tap::{
 };
 
 use super::{
-    marker::{Helper, Lease, MarkerFile, Settling},
+    marker::{Helper, Lease, MarkerFile},
     publisher::Publisher,
     status::{Failure, State, WORKER, reason},
     time::Ticks,
 };
-use crate::session_native::{driver_journal::Journal, live_process::Observed};
+use crate::session_native::driver_journal::Journal;
 
 /// Managed helper exit codes.
 pub(super) const CLEAN: i32 = 0;
@@ -80,9 +78,6 @@ pub(super) trait Machine {
     fn boot_identity(&mut self) -> Option<String>;
     /// The marker's writer, started at `started_at`.
     fn helper(&mut self, started_at: Ticks) -> Option<Helper>;
-    fn process(&self, id: i32) -> Observed;
-    /// Managed `AllReleased` on the desktop that has the user's input.
-    fn inputs_released(&self) -> bool;
     fn now(&self) -> Ticks;
 }
 
@@ -163,20 +158,6 @@ pub(super) fn run<M: Machine>(
     // Read-only evidence for the marker, read before the loop so the
     // acquisition borrows nothing the host uses.
     let boot = machine.boot_identity();
-    let settled = marker.settle_ended_owner(
-        boot.as_deref(),
-        machine.now(),
-        &mut EndedOwner {
-            machine: &*machine,
-            stop,
-            publisher: &mut *publisher,
-        },
-    );
-    if !settled {
-        // Stopped while it waited, after it published that it does.
-        publisher.publish(State::Off, None);
-        return CLEAN;
-    }
     let helper = machine.helper(started_at);
     let now = machine.now();
     let mut lease: Option<Lease> = None;
@@ -342,31 +323,6 @@ fn retirement_failure(retirement: &Retirement) -> Option<Failure> {
     }
     (retirement.policy_status != Policy::Off)
         .then(|| Failure::worker("InputLoop", "WindowsHookFailed", false))
-}
-
-/// The worker's side of releasing an ended owner's marker.
-struct EndedOwner<'a, M> {
-    machine: &'a M,
-    stop: &'a Stop,
-    publisher: &'a mut Publisher,
-}
-
-impl<M: Machine> Settling for EndedOwner<'_, M> {
-    fn process(&self, id: i32) -> Observed {
-        self.machine.process(id)
-    }
-
-    fn inputs_released(&self) -> bool {
-        self.machine.inputs_released()
-    }
-
-    fn stop_requested(&self) -> bool {
-        self.stop.requested()
-    }
-
-    fn waiting(&mut self) {
-        self.publisher.publish(State::WaitingForRelease, None);
-    }
 }
 
 /// The policy's view of the worker. Admission is read on the hook thread

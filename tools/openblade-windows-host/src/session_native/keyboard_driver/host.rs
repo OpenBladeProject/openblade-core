@@ -39,10 +39,8 @@ use super::{
 };
 use crate::session_native::{
     driver_journal::Features,
-    input_release::{WindowsDesktop, desktop_released},
-    live_process::{self, Observed},
     snap_tap::{
-        marker::{MarkerFile, Settling},
+        marker::MarkerFile,
         status::{State, joint_name},
         system::active_console,
     },
@@ -235,28 +233,12 @@ fn run_supervisor(
     }
     let mut status = DriverPublish::start(directory, session)?;
     status.configure(arguments.features);
-    if arguments.features.intersects(Features::SNAP_TAP) {
-        // The Windows hook's marker, judged as the Windows-hook worker does.
-        let marker = MarkerFile::new(directory);
-        let boot = time::boot_identity();
-        let settled = marker.settle_ended_owner(
-            boot.as_deref(),
-            time::now(),
-            &mut EndedOwner {
-                signals: &signals,
-                status: &mut status,
-            },
-        );
-        if !settled {
-            status.publish(State::Off, None);
-            status.finish();
-            return Ok(0);
-        }
-        if let Err(failure) = marker.reconcile(|| boot, time::now()) {
-            status.publish(State::RecoveryRequired, Some(failure));
-            status.finish();
-            return Ok(RECOVERY);
-        }
+    if arguments.features.intersects(Features::SNAP_TAP)
+        && let Err(failure) = MarkerFile::new(directory).reconcile(time::boot_identity, time::now())
+    {
+        status.publish(State::RecoveryRequired, Some(failure));
+        status.finish();
+        return Ok(RECOVERY);
     }
     let supervisor = std::process::id();
     // The worker is told the features the Agent requested; the supervisor
@@ -287,30 +269,6 @@ fn run_supervisor(
     .run(arguments.features, arguments.retry);
     status.finish();
     Ok(code)
-}
-
-/// The helper's side of releasing an ended Windows-hook owner's marker.
-struct EndedOwner<'a> {
-    signals: &'a Signals,
-    status: &'a mut DriverPublish,
-}
-
-impl Settling for EndedOwner<'_> {
-    fn process(&self, id: i32) -> Observed {
-        live_process::observe(id)
-    }
-
-    fn inputs_released(&self) -> bool {
-        desktop_released(&WindowsDesktop)
-    }
-
-    fn stop_requested(&self) -> bool {
-        self.signals.should_stop()
-    }
-
-    fn waiting(&mut self) {
-        self.status.publish(State::WaitingForRelease, None);
-    }
 }
 
 /// The worker's monotonic clock in 100 ns ticks.
