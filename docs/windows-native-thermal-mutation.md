@@ -574,6 +574,45 @@ takes the [restore recipe](#hyperboost-exit-to-a-battery-preset-service-thermal-
 An entry stores no intent; an exit stores none either and restores the saved
 one.
 
+An explicit exit (`setHyperBoost` false) also returns the saved manual fans, as
+managed `RestoreHyperBoostIntentAsync` does. The exit runs first: its rows settle
+on a readback of the saved preset with Automatic fans. Saved Automatic fans need
+nothing more. For saved Fixed, Maximum or curve fans, one step of the fan writer
+follows under the same operation gate (`Runtime::return_saved_fans`). It is a
+[reconciliation's](#request-driven-reconciliation) fan step: its own capture,
+power, controller and device admission, the reviewed entry recipe of the restored
+preset, journal rows under an id of its own, ownership and readback. It applies
+only at the power class whose intent the exit restored. A curve enters with both
+fans at maximum, and its loop takes over.
+
+- When both are confirmed, the reply is Applied with managed's text,
+  `HyperBoost is off and the prior <name> performance and fan intent is
+  restored.`
+- When the exit is confirmed and the fans are not, the reply is Failed with
+  managed's text, `HyperBoost is off, but the prior performance or fan intent
+  was not fully restored. <reason> OpenBlade will not retry an indeterminate
+  write.` The reason is the fan step's own: no reviewed recipe (manual fans under
+  Custom, or a curve on battery), a power source that changed or could not be
+  classified after the exit, a laptop entering low power, a refused admission or
+  the store's reconciliation reason. A fan setter that may have been sent leaves
+  its row unsettled, which fences every later thermal write. Nothing is retried.
+- A failed GPU half, an exit that found HyperBoost already off and an exit that
+  leaves the laptop in Balanced run no fan step, as managed's do not.
+
+The two steps together can need more than a single recipe's 6 s, so an exit has
+the 11 s reconciliation budget and bounds itself (`readiness::reconciles`). It
+starts nothing once its deadline has passed, and a step still waiting 1 s after
+the deadline is dropped, which the reply says. A fan step that runs late therefore
+cannot lose the reply of an exit that was confirmed. An entry keeps the 6 s.
+
+The returned fans are OpenBlade's own, so turning HyperBoost on again is refused
+until they are handed back to Automatic, as over any fan change OpenBlade still
+owns; managed enters from its own manual fans. The exits at the battery boundary,
+at a console display-off and after the cooling pad left restore the fans through
+the reconciliation that follows them, and a Stop or a suspend leaves them
+Automatic. Without the lifecycle triggers no probes are composed, so every
+HyperBoost request is refused.
+
 With [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)
 composed, an entry is admitted over a saved GPU clock effect and writes nothing
 to the GPU, as managed's entry does (`IsSupportedHyperBoostRestoreIntent`
@@ -591,8 +630,8 @@ nothing for it. Any GPU failure after the confirmed exit, a pending
 confirmation, an unresponsive or abandoned call, a call left no time to
 start, a refused or failed setter, or saved tuning managed would not accept,
 replies Failed (status 3) with managed's not-fully-restored text,
-`HyperBoost is off, but the prior performance intent was not fully restored.
-<reason> OpenBlade will not retry an indeterminate write.` A call that is
+`HyperBoost is off, but the prior performance or fan intent was not fully
+restored. <reason> OpenBlade will not retry an indeterminate write.` A call that is
 indeterminate, or that outlives the request, fences every thermal writer until
 a read-only resolution, and is never replayed. A call that outlives the
 request begins no NVML submission afterwards, so its setter never follows the
@@ -732,11 +771,15 @@ Native differs from managed here in these ways:
   and fences writes, where managed replies Failed after its own fresh
   readback.
 - A connected pad refuses entry; managed enters through its pad path.
-- Native exits restore the saved performance destination only, and the reply
-  says `HyperBoost is off and the prior <name> performance is restored.`
-  Managed restores the saved performance and fan intent. A saved manual fan
-  intent is left to the fan writer. The reply carries no
+- The exit at the battery boundary names the restored performance only,
+  `HyperBoost is off and the prior <name> performance is restored.`, because the
+  fans follow in the same reconciliation. No reply carries
   `HyperBoostRestoredPerformance`.
+- An explicit exit whose saved manual fans have no reviewed native recipe under
+  the restored preset is Failed with that reason, where managed writes them:
+  manual fans under Custom. After any unconfirmed fan step managed also blocks
+  writes and keeps its journal restore-pending for one user-authorized retry.
+  Native fences only a step that may have been submitted.
 - Entry from a confirmed Custom whose saved intent is not Custom enters;
   managed cannot build a well-formed ownership journal for that pair and
   fails before any write.
@@ -750,14 +793,12 @@ Native differs from managed here in these ways:
   saved intent carries a GPU clock effect writes the Balanced restore and
   says the tuning was not applied, where managed, which has a GPU clock
   writer, restores the saved preset with its tuning.
-- An explicit exit that restores GPU clock tuning matches managed's replies
-  except in wording: the restored and not-fully-restored replies name the
-  performance intent only (managed's " and fan intent" and " or fan" are
-  dropped). A GPU-only setter that fails after the confirmed exit, refused
+- An explicit exit that restores GPU clock tuning gives managed's replies. A
+  GPU-only setter that fails after the confirmed exit, refused
   outside the driver's ranges, for example, leaves writes admitted; managed
   also sets its HyperBoost journal safety block, which blocks them. The
-  replay of `hyperboost-gpu-exit-vectors.json` asserts these two differences
-  literally, beside the shared status, firmware destination, NVML writes,
+  replay of `hyperboost-gpu-exit-vectors.json` asserts that difference
+  literally, beside the shared status, reply, firmware destination, NVML writes,
   driver offsets, management state and published
   `confirmedState.gpuClockOffsets`. Managed counts its exit as one HyperBoost
   write, where native writes the destination's pair. Failures the vectors do
@@ -6118,14 +6159,14 @@ refused recipe's transaction IDs were reserved but never sent, so retirement
 returns them to the pool. A fan record pins its IDs only once a setter may reach
 the device, so a refused fan recipe returns them too.
 
-With `service-profile-triggers-v1`, `reportApplicationContext` and
-`updateProfiles` run for an 11 s reconciliation budget
-(`service_frame::RECONCILE_BUDGET`): the status snapshot and the longest
+With `service-profile-triggers-v1`, `reportApplicationContext`,
+`updateProfiles` and the exit of `setHyperBoost` run for an 11 s reconciliation
+budget (`service_frame::RECONCILE_BUDGET`): the status snapshot and the longest
 performance step are the 21 exchanges above, and the fan step that follows
 under the same deadline adds up to 17 more. 38 exchanges at twice the 133.3 ms
 frame exchange plus the 275 ms of fan spacing take about 10.41 s, which a
 compile-time assertion next to `RECIPE_BUDGET` checks. Each step still refuses
-at its own measured pace. These two requests are not canceled at their
+at its own measured pace. These requests are not canceled at their
 deadline (`readiness::reconciles`): the runtime refuses before it records or
 stores once the deadline has passed, and after that each step bounds itself,
 so a result that finished late is still answered instead of closing the

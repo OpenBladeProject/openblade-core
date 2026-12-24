@@ -1601,7 +1601,8 @@ for the recipe, the replies and the differences from managed.
 A Service built with `service-hyperboost-v1` serves `setHyperBoost` on exact
 RZ09-0581: pad-less entry with the `hyperboost-enable` pair from a confirmed
 Silent, Balanced, Performance or Custom base with Automatic fans, or from
-manual fans, and exit to the saved performance destination. The feature implies
+manual fans, and exit to the saved performance destination and, with the
+lifecycle triggers, the saved manual fans. The feature implies
 `service-thermal-hyperboost-exit-v1`, adds the IPC operation, journals its rows
 as destination 100 and adds the capability marker `service-hyperboost-v1`
 after the HyperBoost exit's. Native reads managed's HyperBoost ownership

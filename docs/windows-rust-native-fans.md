@@ -111,7 +111,8 @@ Known gaps at Stop:
 
 - HyperBoost restore. If firmware restores manual fans when HyperBoost ends,
   the owner was already closed at 51 while HyperBoost showed Automatic fans.
-  Managed has the same exposure.
+  Managed has the same exposure. Saved manual fans that an explicit HyperBoost
+  exit returns are a new owned change, which Stop hands back as any other.
 - Competing controller at Stop. The settle-only permit requires fresh
   competing-controller absence; managed's Automatic no-write branch does not
   (`OwnedManualFanHandbackBlockReason` returns on Automatic before it checks

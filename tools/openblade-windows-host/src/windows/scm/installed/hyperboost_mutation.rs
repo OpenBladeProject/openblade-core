@@ -22,7 +22,10 @@
 //!   (`Plan::RestoreThenBattery`). Managed first writes its owned base and then
 //!   restores the saved intent; on RZ09-0581 every saved base is a direct exit
 //!   (`CanExitHyperBoostDirectlyTo`), so native writes the destination once.
-//!   A saved manual fan intent is left to the fan writer.
+//!   Managed restores the saved manual fans in the same request. After an
+//!   explicit exit native does too, with one step of the fan writer under the
+//!   same gate (`Runtime::return_saved_fans`); after a lifecycle exit the
+//!   reconciliation that follows it applies them.
 //! - With GPU clock tuning composed, an entry is admitted over a saved GPU clock
 //!   effect and writes nothing to the GPU: managed's restore intent treats the
 //!   tuning as an optional part (`IsSupportedHyperBoostRestoreIntent`), and its
@@ -112,6 +115,21 @@ pub(super) const JOURNAL_PENDING: &str = "HyperBoost recovery from the previous 
 /// HyperBoost reading reports Automatic fans, so owned Stop closes that
 /// change without a setter, and the exit is admitted after a restart.
 pub(super) const FAN_HANDBACK_EXIT: &str = "HyperBoost was not turned off because OpenBlade still owns an earlier fan change. The fans are already on firmware Automatic. Restart OpenBlade to hand them back, then turn HyperBoost off.";
+/// Why an explicit exit's fan step wrote nothing or did not finish, as the
+/// reason in managed's not-fully-restored reply (`not_restored`).
+#[cfg(feature = "service-profile-triggers-v1")]
+pub(super) const FANS_CLASS_CHANGED: &str = "The power source changed before the saved fan setting could be applied; no fan setter was submitted.";
+#[cfg(feature = "service-profile-triggers-v1")]
+pub(super) const FANS_UNFINISHED: &str = "The fan step did not finish within its budget.";
+#[cfg(feature = "service-profile-triggers-v1")]
+pub(super) const FANS_UNFINISHED_UNSUBMITTED: &str =
+    "The fan step did not finish within its budget; no fan setter was submitted.";
+/// An explicit exit dropped at its bound.
+#[cfg(feature = "service-profile-triggers-v1")]
+pub(super) const EXIT_UNFINISHED: &str = "The HyperBoost exit did not finish within its budget.";
+#[cfg(feature = "service-profile-triggers-v1")]
+pub(super) const EXIT_UNFINISHED_UNSUBMITTED: &str =
+    "The HyperBoost exit did not finish within its budget; no thermal setter was submitted.";
 /// Managed `RecoverHyperBoostRestoreAsync` replies, literally
 /// (`ServiceControlRuntime.cs` 4083-4102).
 pub(super) const NO_RESTORE: &str = "There is no saved HyperBoost restore to retry.";
@@ -298,7 +316,26 @@ pub(super) struct Step {
     exited: Exited,
     /// The pad an entry was admitted with: Absent or Present.
     path: Path,
+    /// Where an explicit exit leaves the saved intent it restores; `None` for
+    /// an entry and for a lifecycle exit, whose fans the reconciliation after
+    /// it applies.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    restored: Option<RestoredSlot>,
 }
+/// The saved intent an explicit exit restores, as its fresh reading resolved
+/// it (managed `ResolveHyperBoostExitIntent`).
+#[cfg(feature = "service-profile-triggers-v1")]
+#[derive(Clone, Copy)]
+struct Restored {
+    /// The classified class the intent was resolved at.
+    class: i32,
+    destination: Destination,
+    /// The saved fans are manual, so the exit owes them a fan step. The exit's
+    /// own readback confirms saved Automatic fans.
+    manual_fans: bool,
+}
+#[cfg(feature = "service-profile-triggers-v1")]
+type RestoredSlot = Arc<Mutex<Option<Restored>>>;
 /// Where an entry leaves the pad path it was admitted on (managed
 /// `journalRequiresCoolingPad`).
 type Path = Arc<Mutex<Option<Pad>>>;
@@ -316,7 +353,34 @@ impl Step {
             skipped: Mutex::new(None),
             exited: Exited::default(),
             path: Path::default(),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            restored: None,
         }
+    }
+    /// An explicit request's step. An exit keeps the slot from which the
+    /// request returns the saved fans.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn explicit(enable: bool, probes: Probes) -> Self {
+        Self {
+            restored: (!enable).then(RestoredSlot::default),
+            ..Self::new(enable, probes)
+        }
+    }
+    #[cfg(not(feature = "service-profile-triggers-v1"))]
+    fn explicit(enable: bool, probes: Probes) -> Self {
+        Self::new(enable, probes)
+    }
+    /// Whether the exit's own readback, which shows Automatic fans, confirms
+    /// the saved fans as well.
+    fn fans_restored(&self) -> io::Result<bool> {
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if let Some(slot) = &self.restored {
+            return Ok(slot
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .is_some_and(|restored| !restored.manual_fans));
+        }
+        Ok(false)
     }
     /// The pad the entry was admitted with.
     fn path(&self) -> Option<Pad> {
@@ -380,6 +444,30 @@ fn label(destination: Destination) -> &'static str {
         Destination::Preset(Preset::BatteryBalanced) => "Battery Balanced",
         Destination::Custom(_) => "Custom",
         Destination::HyperBoost => "HyperBoost",
+    }
+}
+
+/// Managed's reply for a restored exit (`ServiceControlRuntime.cs` 7882),
+/// naming the fan intent only once it is confirmed too.
+fn restored_reply(destination: Destination, fans: bool) -> String {
+    let intent = if fans {
+        "performance and fan intent"
+    } else {
+        "performance"
+    };
+    format!(
+        "HyperBoost is off and the prior {} {intent} is restored.",
+        label(destination)
+    )
+}
+/// Managed's reply for an exit that confirmed while part of the saved intent
+/// did not (7760).
+fn not_restored(reason: &str) -> Outcome {
+    Outcome {
+        status: 3,
+        message: format!(
+            "HyperBoost is off, but the prior performance or fan intent was not fully restored. {reason} OpenBlade will not retry an indeterminate write."
+        ),
     }
 }
 
@@ -463,6 +551,15 @@ impl RequestPermit {
                 // submission still refuses the exit at the rows' fence.
                 #[cfg(feature = "service-gpu-clock-tuning-v1")]
                 self.defer_gpu_half(power, profile.as_ref())?;
+                // Managed resolves the fans with the preset, before its exit.
+                #[cfg(feature = "service-profile-triggers-v1")]
+                if let Some(slot) = &step.restored {
+                    *slot.lock().map_err(|_| io::ErrorKind::Other)? = Some(Restored {
+                        class: power,
+                        destination: desired.0,
+                        manual_fans: self.storage.desired_manual_fans(power, profile.as_ref())?,
+                    });
+                }
                 self.accept(power, step, baseline, desired.0, Some(desired))?;
                 return Ok(Some(desired.0));
             };
@@ -615,18 +712,14 @@ impl RequestPermit {
     ) -> io::Result<Outcome> {
         if confirmed {
             // Managed's not-fully-restored exit (7736-7739): HyperBoost is
-            // off, and the GPU half's reason follows. As for the restored
-            // reply, native names the performance intent only. Managed also
+            // off, and the GPU half's reason follows. No fan step runs after
+            // it, as managed's restore returns before its fan half (8830-9035).
+            // Managed also
             // sets its journal safety block, which fences later writes;
             // native fences only an uncertain GPU submission
             // (`thermal_gpu::Lane::fenced`).
             if let (false, Some(reason)) = (step.enable, gpu_failed) {
-                return Ok(Outcome {
-                    status: 3,
-                    message: format!(
-                        "HyperBoost is off, but the prior performance intent was not fully restored. {reason} OpenBlade will not retry an indeterminate write."
-                    ),
-                });
+                return Ok(not_restored(reason));
             }
             let skipped = step.skipped()?;
             let message = match (step.enable, destination, skipped) {
@@ -635,11 +728,13 @@ impl RequestPermit {
                 (true, _, _) => ENTERED.into(),
                 (false, Some(_), Some(skipped)) => skipped.reply(step.saved()?),
                 // Managed's reply names the restored performance and fan
-                // intent; native restores the performance destination only.
-                (false, Some(destination), None) => format!(
-                    "HyperBoost is off and the prior {} performance is restored.",
-                    label(destination)
-                ),
+                // intent. A lifecycle exit restores the performance only, and
+                // an explicit one names the fans once they are confirmed:
+                // here by this readback when the saved ones are Automatic,
+                // and otherwise by its fan step (`return_saved_fans`).
+                (false, Some(destination), None) => {
+                    restored_reply(destination, step.fans_restored()?)
+                }
                 (false, None, _) => return Err(io::ErrorKind::Other.into()),
             };
             return Ok(Outcome { status: 1, message });
@@ -894,6 +989,11 @@ impl Runtime {
     /// step under the same gate, admission, journal, readback and
     /// stop-on-ambiguity as `apply`. Without its probes nothing is read or
     /// written (managed 6943-6952).
+    ///
+    /// An exit that confirmed then returns saved manual fans
+    /// (`return_saved_fans`), so its runtime bounds the request itself
+    /// (`readiness::reconciles`): a fan step that runs late must not lose the
+    /// confirmed exit's reply with the connection.
     #[allow(clippy::too_many_arguments)]
     pub(in super::super) async fn set_hyperboost(
         &self,
@@ -911,7 +1011,13 @@ impl Runtime {
             return Ok((Outcome::blocked(UNAVAILABLE), None));
         };
         let _serial = self.gate.lock().await;
-        let step = Step::new(enabled, probes);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if !enabled && Instant::now() >= deadline {
+            return Ok((Outcome::blocked(triggers::DEADLINE_PASSED), None));
+        }
+        let step = Step::explicit(enabled, probes);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let restored = step.restored.clone();
         #[cfg(feature = "service-cooling-pad-v1")]
         let path = step.path.clone();
         #[cfg(feature = "service-profile-triggers-v1")]
@@ -919,27 +1025,42 @@ impl Runtime {
             step.exited.clone(),
             (mailbox.clone(), sid.clone(), request.clone()),
         );
-        let stepped = self
-            .apply_locked(
-                mailbox,
-                ThermalStep {
-                    caller,
-                    sid,
-                    request,
-                    value: None,
-                    reconcile: None,
-                    #[cfg(feature = "service-profile-triggers-v1")]
-                    transition: None,
-                    #[cfg(feature = "service-performance-shortcut-v1")]
-                    shortcut: None,
-                    hyperboost: Some(step),
-                    #[cfg(feature = "service-gpu-clock-tuning-v1")]
-                    gpu_clock: None,
-                    deadline,
-                    status,
-                },
-            )
-            .await?;
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let published = status.clone();
+        let run = self.apply_locked(
+            mailbox,
+            ThermalStep {
+                caller,
+                sid,
+                request,
+                value: None,
+                reconcile: None,
+                #[cfg(feature = "service-profile-triggers-v1")]
+                transition: None,
+                #[cfg(feature = "service-performance-shortcut-v1")]
+                shortcut: None,
+                hyperboost: Some(step),
+                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                gpu_clock: None,
+                deadline,
+                status,
+            },
+        );
+        #[cfg(not(feature = "service-profile-triggers-v1"))]
+        let stepped = run.await?;
+        // The bound a reconciliation step has. The connection's own deadline
+        // still bounds an entry (`readiness::reconciles`).
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let bound = deadline + crate::service_frame::RECONCILE_MARGIN;
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let stepped = if enabled {
+            run.await?
+        } else {
+            match tokio::time::timeout_at(bound, run).await {
+                Ok(stepped) => stepped?,
+                Err(_) => return Ok((self.unfinished_exit(&settle.2)?, None)),
+            }
+        };
         #[cfg(feature = "service-cooling-pad-v1")]
         self.entered_with_pad(stepped.outcome.status, &path);
         // An explicit exit that found HyperBoost already off ends native
@@ -956,8 +1077,198 @@ impl Runtime {
             let (mailbox, sid, request) = settle;
             let id = triggers::step_id(&request, EXIT_STEP);
             self.settle_ownership(&mailbox, caller, &sid, &id)?;
+            return Ok(stepped.reply());
+        }
+        // Copied out, so the slot is not locked through the fan step.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let restored = match &restored {
+            Some(slot) => *slot.lock().map_err(|_| io::ErrorKind::Other)?,
+            None => None,
+        };
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if stepped.outcome.status == 1
+            && let Some(restored) = restored
+            && restored.manual_fans
+        {
+            let (mailbox, sid, request) = settle;
+            return self
+                .return_saved_fans(
+                    mailbox,
+                    stepped,
+                    FanReturn {
+                        caller,
+                        sid,
+                        request,
+                        restored,
+                        deadline,
+                        bound,
+                        status: published,
+                    },
+                )
+                .await;
         }
         Ok(stepped.reply())
+    }
+}
+
+/// The fan step an explicit exit owes the saved manual fans.
+#[cfg(feature = "service-profile-triggers-v1")]
+struct FanReturn {
+    caller: Caller,
+    sid: String,
+    request: String,
+    restored: Restored,
+    deadline: Instant,
+    bound: Instant,
+    status: Snapshot,
+}
+/// The journal step name of an explicit exit's fan step (`triggers::step_id`),
+/// a reconciliation's own.
+#[cfg(feature = "service-profile-triggers-v1")]
+const FAN_STEP: &str = "fans";
+
+#[cfg(feature = "service-profile-triggers-v1")]
+impl Runtime {
+    /// Managed `RestoreHyperBoostIntentAsync`'s fan half
+    /// (`ServiceControlRuntime.cs` 8830-9035) after an explicit exit whose own
+    /// readback confirmed the saved preset with Automatic fans: the saved
+    /// manual fans, entered from there under the same held gate.
+    ///
+    /// It is one reconciliation step of the fan writer (`FanStep::Reconcile`)
+    /// with every admission of one: its own capture, fresh exact-device,
+    /// controller and power readings, reviewed entry recipe, journal rows
+    /// under an id of its own, ownership and independent readback. It stores
+    /// nothing and applies only at the class whose intent the exit restored.
+    /// The rows of the exit are settled before it, since the history admits
+    /// no performance row over an owned fan change.
+    ///
+    /// Whatever stops the fan step, the exit stays confirmed: the reply is
+    /// managed's not-fully-restored one with the fan step's own reason, a row
+    /// it left unsettled fences the store as any does, and nothing is
+    /// retried. A saved mode without a reviewed recipe, such as manual fans
+    /// under Custom, is one such reason.
+    async fn return_saved_fans(
+        &self,
+        mailbox: MailboxSource,
+        exit: Stepped,
+        fans: FanReturn,
+    ) -> io::Result<(Outcome, Option<Snapshot>)> {
+        let FanReturn {
+            caller,
+            sid,
+            request,
+            restored,
+            deadline,
+            bound,
+            status,
+        } = fans;
+        let id = triggers::step_id(&request, FAN_STEP);
+        // The exit's own store, which every later capture of the pair shares.
+        let storage = self.captured.borrow().clone().ok_or(io::ErrorKind::Other)?;
+        let mark = self.gate_mark();
+        // `None` once the fans are confirmed, else why they are not.
+        let (reason, applied) = if self.in_low_power() {
+            (Some(triggers::LOW_POWER_STEP.to_owned()), None)
+        } else {
+            let run = self.apply_fan_locked(
+                mailbox,
+                FanRequest {
+                    caller,
+                    sid,
+                    request: id.clone(),
+                    value: None,
+                    settings: None,
+                    deadline,
+                    status,
+                    #[cfg(feature = "service-fan-curve-v1")]
+                    curve: None,
+                    // The exit just confirmed what the step starts from, so
+                    // there is no drift to decide.
+                    transition: None,
+                },
+                super::fan::FanStep::Reconcile(Classes::of([restored.class])),
+            );
+            match tokio::time::timeout_at(bound, run).await {
+                Ok(stepped) => {
+                    let stepped = stepped?;
+                    let reason = if stepped.unchanged {
+                        Some(FANS_CLASS_CHANGED.to_owned())
+                    } else if stepped.outcome.status == 1 {
+                        None
+                    } else if self.overtaken_by_gate(mark, &storage, &id) {
+                        Some(triggers::LOW_POWER_STEP.to_owned())
+                    } else {
+                        Some(stepped.outcome.message)
+                    };
+                    (reason, stepped.snapshot)
+                }
+                // Dropped at its bound: the Reader keeps the worker, and a row
+                // past its intent stays unsettled, as for any reconciliation
+                // step.
+                Err(_) => (
+                    Some(self.unfinished(
+                        &storage,
+                        &id,
+                        FANS_UNFINISHED,
+                        FANS_UNFINISHED_UNSUBMITTED,
+                    )?),
+                    None,
+                ),
+            }
+        };
+        // The exit's reading stands while the fan step submitted nothing. Once
+        // it may have, only the fan step's own status tells anything.
+        let snapshot = if reason.is_none() || triggers::submission_possible(&storage, &id) {
+            applied
+        } else {
+            exit.snapshot
+        };
+        let outcome = match reason {
+            None => Outcome {
+                status: 1,
+                message: restored_reply(restored.destination, true),
+            },
+            Some(reason) => not_restored(&reason),
+        };
+        Ok((outcome, snapshot))
+    }
+
+    /// The reply of an explicit exit dropped at its bound.
+    fn unfinished_exit(&self, request: &str) -> io::Result<Outcome> {
+        let Some(storage) = self.captured.borrow().clone() else {
+            return Ok(Outcome::blocked(EXIT_UNFINISHED_UNSUBMITTED));
+        };
+        let message = self.unfinished(
+            &storage,
+            request,
+            EXIT_UNFINISHED,
+            EXIT_UNFINISHED_UNSUBMITTED,
+        )?;
+        Ok(if triggers::submission_possible(&storage, request) {
+            Outcome { status: 3, message }
+        } else {
+            Outcome::blocked(message)
+        })
+    }
+
+    /// Why the step `id` that was dropped at its bound left nothing confirmed:
+    /// `possible` with the store's reconciliation reason when it may have
+    /// submitted, and `unsubmitted` when it cannot have.
+    fn unfinished(
+        &self,
+        storage: &Storage,
+        id: &str,
+        possible: &str,
+        unsubmitted: &str,
+    ) -> io::Result<String> {
+        if !triggers::submission_possible(storage, id) {
+            return Ok(unsubmitted.to_owned());
+        }
+        Ok(if storage.pending() {
+            format!("{possible} {}", storage.pending_reason()?)
+        } else {
+            possible.to_owned()
+        })
     }
 }
 

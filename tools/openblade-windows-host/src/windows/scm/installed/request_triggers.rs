@@ -57,7 +57,7 @@ pub(in super::super) const APPLICATION_SESSION_REQUIRED: &str =
     "Application context requires the active local Windows session.";
 /// A trigger whose deadline passed while it waited for the mutation gate:
 /// nothing was recorded, stored or submitted, so it may be sent again.
-const DEADLINE_PASSED: &str = "The request deadline passed before it was admitted; nothing was recorded, stored or submitted.";
+pub(super) const DEADLINE_PASSED: &str = "The request deadline passed before it was admitted; nothing was recorded, stored or submitted.";
 const RECORDED: &str = "The active application profile was recorded.";
 const RENEWED: &str = "The active application profile lease was renewed.";
 const INACTIVE: &str = "No application profile is active.";
@@ -248,7 +248,7 @@ impl Classes {
     pub(super) fn admitted(fresh: &dyn Fresh) -> Self {
         Self::of(reconcile_classes(fresh).iter().copied())
     }
-    fn of(classes: impl IntoIterator<Item = i32>) -> Self {
+    pub(super) fn of(classes: impl IntoIterator<Item = i32>) -> Self {
         Self(
             classes
                 .into_iter()
