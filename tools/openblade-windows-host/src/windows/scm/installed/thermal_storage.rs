@@ -1,11 +1,11 @@
 //! Compatible saved intent and durable per-submission fence. Constructors take
 //! explicit storage first; the injected path never resolves a product root.
-use crate::configuration::{self, File as ConfigFile, Inspection, RecoveryRecord};
+use crate::configuration;
 use openblade_domain::{
     automation::{UNCLASSIFIED_EXTERNAL, temporary_after, temporary_expired},
     profile_set::{
-        ApplicationProfile, CustomPerformance, Dialect, FanControl, FanMode, PowerProfile,
-        PowerSource, ProfileSet,
+        ApplicationProfile, CustomPerformance, FanControl, FanMode, PowerProfile, PowerSource,
+        ProfileSet,
         application::{self, ApplicationContext, Confirmed, Power, Resolution},
     },
     thermal_mutation::{CUSTOM, Destination, Preset, Progress, progress_follows, settled},
@@ -36,6 +36,11 @@ mod battery;
 pub(super) use battery::TemporaryRelease;
 #[cfg(feature = "service-temporary-charge-v1")]
 pub(super) use battery::TemporaryTaken;
+#[path = "configuration_reader.rs"]
+mod reader;
+pub(super) use reader::{
+    QUARANTINE_BLOCKED, is_refused as is_configuration_refused, refused as configuration_refused,
+};
 #[cfg(feature = "service-profiles-v1")]
 #[path = "profile_storage.rs"]
 mod profiles;
@@ -47,14 +52,6 @@ mod profiles;
 pub(super) use profiles::PreferencesSave;
 #[cfg(feature = "service-profiles-v1")]
 pub(super) use profiles::ProfileSave;
-/// Managed `ConfigurationQuarantineBlockedMessage`, the reply to a preference
-/// save the quarantine refuses (`PreferencesSave::Quarantined`).
-#[cfg(any(
-    feature = "service-fan-stop-v1",
-    all(feature = "service-lighting-v1", feature = "service-profiles-v1"),
-    feature = "service-firmware-override-v1"
-))]
-pub(super) use profiles::QUARANTINE_BLOCKED;
 #[cfg(feature = "service-profile-triggers-v1")]
 pub(super) use profiles::{PolicyChange, PolicySave, SavedPolicy};
 #[cfg(feature = "service-thermal-convergence-v1")]
@@ -281,16 +278,18 @@ fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
         .and_then(Value::as_i64)
         .ok_or_else(denied)?;
     // Managed rejects these before typed migration, so the document is invalid
-    // rather than preserved for later migration.
-    let whole = Value::Object(root.clone());
-    if schema < OVERRIDE_SCHEMA && configuration::gpu_boost(&whole)
-        || configuration::legacy_lighting_intent(
-            &whole,
-            schema < OVERRIDE_ZONE_CONTROL_SCHEMA,
-            schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA,
-        )
-    {
-        return Err(denied());
+    // rather than preserved for later migration. The profile store's reader
+    // asks the same questions of its own older schemas.
+    if let Some(bytes) = bytes {
+        use openblade_domain::profile_set::{document as saved, json};
+        let whole = json::parse(bytes).map_err(|_| denied())?;
+        if schema < OVERRIDE_SCHEMA && saved::contains_gpu_boost(&whole)
+            || schema < OVERRIDE_ZONE_CONTROL_SCHEMA && saved::contains_zone_control(&whole)
+            || schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA
+                && saved::contains_keyboard_effect_control(&whole)
+        {
+            return Err(denied());
+        }
     }
     if schema < OVERRIDE_FAN_DETAIL_SCHEMA {
         return Err(io::Error::new(
@@ -672,6 +671,7 @@ struct SaveDesired {
 /// The saved profiles, typed, with a session's foreground application
 /// selected in them: one aggregate read, from which each class resolves
 /// (`Self::at`) through the domain composition.
+#[derive(Default)]
 pub(super) struct ProfileLayer {
     set: Option<ProfileSet>,
     context: ApplicationContext,
@@ -729,6 +729,10 @@ fn live<T>(slot: &Option<(T, i32)>, power: i32) -> Option<&T> {
 }
 struct State {
     quarantined: bool,
+    /// The saved configuration was one managed quarantines when the store
+    /// opened. As managed's quarantine, it lasts as long as the store: a
+    /// restart, or another user's store in between, reads it again.
+    refused: bool,
     configuration_failed: bool,
     configuration_changed: bool,
     preparation_failed: bool,
@@ -834,10 +838,18 @@ fn pending_reason_locked(s: &State) -> &'static str {
     }
 }
 impl Storage {
+    /// `open_with` for a test that needs an admitted configuration.
     #[cfg(test)]
     pub(super) fn open(files: Box<dyn Files>, user_sid: &str) -> io::Result<Arc<Self>> {
-        Self::open_with(files, user_sid, str::eq_ignore_ascii_case)
+        let storage = Self::open_with(files, user_sid, str::eq_ignore_ascii_case)?;
+        if storage.refused() {
+            return Err(configuration_refused());
+        }
+        Ok(storage)
     }
+    /// Opens `user_sid`'s store. One whose saved configuration managed would
+    /// quarantine opens too, as managed activates the user with it: it holds
+    /// the saved overrides for the status and admits nothing (`refused`).
     pub(super) fn open_with(
         files: Box<dyn Files>,
         user_sid: &str,
@@ -853,7 +865,6 @@ impl Storage {
         for name in [
             "manual-overrides.json.pending",
             "thermal-mutation.journal.pending",
-            "battery-configuration.commit.json.recovery-required",
         ] {
             if files.read(name)?.is_some() {
                 return Err(denied());
@@ -863,25 +874,52 @@ impl Storage {
         // writes no migration keeps this order: the aggregate, then the
         // override document, then the journal. One that does admits those
         // two first, so a refused open does not rewrite the configuration.
+        let mut refused = false;
+        let mut admit = |error: io::Error| {
+            refused = is_configuration_refused(&error);
+            if refused { Ok(None) } else { Err(error) }
+        };
         #[cfg(feature = "service-profiles-v1")]
-        let migration = profiles::plan_migration(files.as_ref(), user_sid, same_path)?;
+        let migration = match profiles::plan_migration(files.as_ref(), user_sid) {
+            Ok(None) => saved_profiles(files.as_ref())
+                .map(|_| None)
+                .or_else(&mut admit)?,
+            planned => planned.or_else(&mut admit)?,
+        };
         #[cfg(not(feature = "service-profiles-v1"))]
-        let migration = None::<()>;
-        if migration.is_none() {
-            aggregate(files.as_ref(), same_path)?;
-        }
+        saved_profiles(files.as_ref()).or_else(&mut admit)?;
         let bytes = files.read(OVERRIDES)?;
-        #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_mut))]
-        let mut document = overrides(bytes.as_deref())?;
-        #[cfg(feature = "service-lighting-v1")]
-        let lighting = lighting::saved(bytes.as_deref(), &mut document)?;
-        let journal = files.read(JOURNAL)?;
+        let saved_overrides = |bytes: Option<&[u8]>| -> io::Result<_> {
+            #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_mut))]
+            let mut document = overrides(bytes)?;
+            #[cfg(feature = "service-lighting-v1")]
+            let lighting = lighting::saved(bytes, &mut document)?;
+            #[cfg(not(feature = "service-lighting-v1"))]
+            let lighting = ();
+            Ok((document, lighting))
+        };
+        // Beside a refused configuration, which admits no write, overrides
+        // that cannot be used show as none, as managed's own quarantine of
+        // them does.
+        #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_variables))]
+        let (document, lighting) = match saved_overrides(bytes.as_deref()) {
+            Err(_) if refused => saved_overrides(None)?,
+            saved => saved?,
+        };
+        // A refused configuration admits no write, so its journal, whose read
+        // authenticates rows and may publish a roll, stays unread.
+        let journal = if refused { None } else { files.read(JOURNAL)? };
         let last =
             crate::thermal_history::rows(journal.as_deref().unwrap_or_default(), |_, _| Ok(()))?.1;
         #[cfg(feature = "service-profiles-v1")]
         if let Some(migration) = migration {
-            migration.write(files.as_ref())?;
-            aggregate(files.as_ref(), same_path)?;
+            let written = migration
+                .write(files.as_ref())
+                .and_then(|()| saved_profiles(files.as_ref()));
+            match written {
+                Err(error) if is_configuration_refused(&error) => refused = true,
+                written => drop(written?),
+            }
         }
         #[cfg(feature = "service-profiles-v1")]
         profiles::opened(user_sid);
@@ -898,7 +936,8 @@ impl Storage {
             user_sid: user_sid.into(),
             files,
             state: Mutex::new(State {
-                quarantined: false,
+                quarantined: refused,
+                refused,
                 configuration_failed: false,
                 configuration_changed: false,
                 preparation_failed: false,
@@ -938,6 +977,17 @@ impl Storage {
                 ledger,
             }),
         }))
+    }
+    /// Whether the saved configuration was refused at open. A poisoned state
+    /// admits nothing either.
+    pub(super) fn refused(&self) -> bool {
+        self.state.lock().map_or(true, |s| s.refused)
+    }
+    /// Whether the saved configuration reads as refused now, by whichever
+    /// writer damaged it.
+    pub(super) fn reads_refused(&self) -> bool {
+        self.typed_set()
+            .is_err_and(|error| is_configuration_refused(&error))
     }
     pub(super) fn outstanding_fan(&self) -> bool {
         self.state
@@ -1068,7 +1118,7 @@ impl Storage {
         if let Some(v) = &value {
             v.validate()?;
         }
-        aggregate(self.files.as_ref(), self.same_path)?;
+        self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
             return Err(denied());
@@ -1238,9 +1288,7 @@ impl Storage {
     /// takes effect at the next read without a new report.
     #[cfg(not(feature = "service-profile-triggers-v1"))]
     pub(super) fn profile_layer(&self, foreground: &Foreground) -> io::Result<ProfileLayer> {
-        let set = committed_aggregate(self.files.as_ref(), self.same_path)?
-            .map(|committed| typed_profiles(&committed))
-            .transpose()?;
+        let set = self.typed_set()?;
         let mut context = foreground.context.clone();
         context.report(
             set.iter().flat_map(|set| {
@@ -1276,11 +1324,8 @@ impl Storage {
         };
         Ok(ProfileLayer { set, context })
     }
-    #[cfg(feature = "service-profile-triggers-v1")]
     fn typed_set(&self) -> io::Result<Option<ProfileSet>> {
-        committed_aggregate(self.files.as_ref(), self.same_path)?
-            .map(|committed| typed_profiles(&committed))
-            .transpose()
+        saved_profiles(self.files.as_ref())
     }
     /// Managed `SetApplicationContext` for one admitted report: the first
     /// enabled saved rule for `reported` becomes the active pair, over the
@@ -1574,7 +1619,7 @@ impl Storage {
         openblade_domain::fan_history::validate_requested(
             &json!({"value":value,"settings":settings}),
         )?;
-        aggregate(self.files.as_ref(), self.same_path)?;
+        self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
             return Err(denied());
@@ -1654,9 +1699,11 @@ impl Storage {
         }
         Ok(())
     }
-    // Integrity remains mandatory for release; mutable policy equality is not.
+    // Integrity remains mandatory for release; mutable policy equality is not,
+    // nor that the profiles can be used, so ones another writer damaged never
+    // keep owned manual fans from their Automatic handback.
     pub(super) fn verify_fan_configuration(&self) -> io::Result<()> {
-        aggregate(self.files.as_ref(), self.same_path)?;
+        reader::verify_committed(self.files.as_ref())?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if self.files.read(OVERRIDES)? != s.bytes {
             s.quarantined = true;
@@ -1875,25 +1922,19 @@ impl Storage {
     /// `Automation.Profiles` (application profiles take no part), or managed
     /// `ProfileDefaults.CreateSafeDefaults` when no aggregate is stored.
     pub(super) fn profile_thermal(&self, power: i32) -> io::Result<Option<(i32, i32)>> {
-        let key = match power {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Ok(None),
+        Ok(self
+            .power_profile(power)?
+            .map(|profile| (profile.performance.0, profile.fans.0)))
+    }
+    /// The power profile saved for classified class `power`, managed
+    /// `ProfileDefaults.CreateSafeDefaults`'s when no aggregate is stored, and
+    /// `None` for a class that has no profile.
+    fn power_profile(&self, power: i32) -> io::Result<Option<PowerProfile>> {
+        let Some(source) = power_source(power) else {
+            return Ok(None);
         };
-        let Some(doc) = aggregate(self.files.as_ref(), self.same_path)? else {
-            let defaults = openblade_domain::profile_set::ProfileSet::safe_defaults();
-            let profile = match power {
-                0 => defaults.plugged_in,
-                1 => defaults.battery,
-                _ => defaults.usb_c,
-            };
-            return Ok(Some((profile.performance.0, profile.fans.0)));
-        };
-        let profile = &doc["profiles"][key];
-        let performance = profile["performance"].as_i64().ok_or_else(denied)?;
-        let fans = profile["fans"].as_i64().ok_or_else(denied)?;
-        Ok(Some((performance as i32, fans as i32)))
+        let set = self.typed_set()?.unwrap_or_else(ProfileSet::safe_defaults);
+        Ok(Some(set.for_source(source).clone()))
     }
     /// The power profile's own Custom settings for classified class `power`,
     /// as a performance shortcut that selects Custom reads them
@@ -1902,35 +1943,17 @@ impl Storage {
     /// stored. `None` is a profile without Custom settings.
     #[cfg(feature = "service-performance-shortcut-v1")]
     pub(super) fn profile_custom_performance(&self, power: i32) -> io::Result<Option<Value>> {
-        let key = match power {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Ok(None),
-        };
-        let Some(doc) = aggregate(self.files.as_ref(), self.same_path)? else {
-            let defaults = openblade_domain::profile_set::ProfileSet::safe_defaults();
-            let profile = match power {
-                0 => defaults.plugged_in,
-                1 => defaults.battery,
-                _ => defaults.usb_c,
-            };
-            return Ok(profile.custom_performance.map(|custom| {
-                serde_json::json!({
+        Ok(self
+            .power_profile(power)?
+            .and_then(|profile| profile.custom_performance)
+            .map(|custom| {
+                json!({
                     "cpu": custom.cpu.0,
                     "gpu": custom.gpu.0,
                     "maximumFans": custom.maximum_fans,
-                    "gpuClockOffsets": custom.gpu_clock_offsets.map(|offsets| serde_json::json!({
-                        "coreMegahertz": offsets.core_megahertz,
-                        "memoryMegahertz": offsets.memory_megahertz,
-                    })),
+                    "gpuClockOffsets": custom.gpu_clock_offsets.map(offsets_value),
                 })
-            }));
-        };
-        Ok(doc["profiles"][key]
-            .get("customPerformance")
-            .filter(|custom| !custom.is_null())
-            .cloned())
+            }))
     }
     /// The wire value managed `Automation.Resolve(..).Performance` selects
     /// at classified class `power`, whether or not it names a native
@@ -1989,7 +2012,13 @@ impl Storage {
         Ok(profile_layer(profile, power).map_or(FanMode::AUTOMATIC, |r| r.profile.fans))
     }
     pub(super) fn profiles(&self) -> io::Result<Option<Value>> {
-        Ok(aggregate(self.files.as_ref(), self.same_path)?.map(|v| v["profiles"].clone()))
+        use openblade_domain::profile_set::{encode, json};
+        self.typed_set()?
+            .map(|set| {
+                serde_json::from_slice(&json::write(&encode::profile_set(&set), false))
+                    .map_err(io::Error::other)
+            })
+            .transpose()
     }
     /// The request id of the latest journal row.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -2260,194 +2289,11 @@ pub(super) struct Row<'a> {
     pub(super) session: u32,
 }
 
-// This reader never migrates or writes the aggregate; with service-profiles-v1
-// the open has already migrated an older one (profiles::plan_migration).
-// Validate its durable envelope before touching overrides, and consume only
-// explicitly represented performance fields. Missing configuration does not
-// materialize or activate a default.
-fn aggregate(files: &dyn Files, same_path: fn(&str, &str) -> bool) -> io::Result<Option<Value>> {
-    Ok(committed_aggregate(files, same_path)?.map(|committed| committed.document))
-}
-
-/// An aggregate `aggregate` admitted, with the committed `profiles.json` bytes
-/// it was read from and their schema.
-struct CommittedAggregate {
-    document: Value,
-    profile: Vec<u8>,
-    schema: i32,
-}
-
-fn committed_aggregate(
-    files: &dyn Files,
-    same_path: fn(&str, &str) -> bool,
-) -> io::Result<Option<CommittedAggregate>> {
-    if files.read(configuration::RECOVERY_REQUIRED)?.is_some() {
-        return Err(denied());
-    }
-    let profile = files.read(configuration::PROFILE)?;
-    let preferences = files.read(configuration::PREFERENCES)?;
-    let commit = files.read(configuration::COMMIT)?;
-    if profile.is_none() && preferences.is_none() && commit.is_none() {
-        return Ok(None);
-    }
-    fn file(v: Option<&[u8]>) -> ConfigFile<'_> {
-        v.map_or(ConfigFile::Missing, ConfigFile::Bytes)
-    }
-    // Schemas 25 to 28 are read as managed ProfileStore reads them: lighting and
-    // cooling pad members and Custom GPU Boost newer than the document are
-    // rejected, and schema 26 also gets the
-    // PreserveLegacyIndependentProfileIntent normalisation below. Schema 24 and
-    // older are refused: with service-profiles-v1 the open migrated them first,
-    // so they reach this only on other lanes or when that migration was not
-    // written.
-    let Inspection::CommittedEnvelope {
-        schema: schema @ 25..=configuration::CURRENT_SCHEMA,
-    } = configuration::inspect(configuration::Snapshot {
-        profile: file(profile.as_deref()),
-        preferences: file(preferences.as_deref()),
-        commit: file(commit.as_deref()),
-        recovery: RecoveryRecord::Missing,
-    })
-    else {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Uncommitted or non-current profile aggregate is preserved; managed recovery or migration is required.",
-        ));
-    };
-    let mut doc = decode(profile.as_deref().ok_or_else(denied)?)?;
-    let prefs = decode(preferences.as_deref().ok_or_else(denied)?)?;
-    if [&doc, &prefs]
-        .into_iter()
-        .any(|document| configuration::legacy_lighting_intent(document, schema < 27, schema < 26))
-        || (schema < configuration::COOLING_PAD_SCHEMA && configuration::cooling_pad_entry(&doc))
-        || (schema < configuration::GPU_BOOST_SCHEMA && configuration::gpu_boost(&doc))
-    {
-        return Err(denied());
-    }
-    let profiles = doc["profiles"].as_object().ok_or_else(denied)?;
-    for key in ["pluggedIn", "battery", "usbC"] {
-        let p = profiles
-            .get(key)
-            .and_then(Value::as_object)
-            .ok_or_else(denied)?;
-        if !matches!(p.get("performance").and_then(Value::as_i64), Some(0..=9))
-            || !matches!(p.get("fans").and_then(Value::as_i64), Some(0..=3))
-        {
-            return Err(denied());
-        }
-    }
-    if let Some(apps) = profiles.get("applicationProfiles") {
-        let apps = apps.as_array().ok_or_else(denied)?;
-        if apps.len() > 128 {
-            return Err(denied());
-        }
-        let mut paths: Vec<String> = vec![];
-        let mut ids = std::collections::BTreeSet::new();
-        for app in apps {
-            let id = app["id"].as_str().ok_or_else(denied)?;
-            let path = app["executablePath"].as_str().ok_or_else(denied)?;
-            if !crate::service_frame::is_guid(id)
-                || !ids.insert(id.to_ascii_lowercase())
-                || paths.iter().any(|saved| same_path(saved, path))
-                || !valid_application_path(path)
-                || !app["enabled"].is_boolean()
-                || !matches!(app["activationMode"].as_i64(), Some(0..=1))
-                || !app["overrides"].is_object()
-            {
-                return Err(denied());
-            }
-            paths.push(path.to_owned());
-            for key in ["pluggedIn", "battery", "usbC"] {
-                let p = &app["overrides"][key];
-                if !p.is_null()
-                    && (!p.is_object()
-                        || !p["performance"].is_null()
-                            && !matches!(p["performance"].as_i64(), Some(0..=9)))
-                {
-                    return Err(denied());
-                }
-                // Entirely absent/null optional policy inherits. A present value
-                // must satisfy the same typed fan contract as managed loading.
-                if !p["fans"].is_null() && !matches!(p["fans"].as_i64(), Some(0..=3)) {
-                    return Err(denied());
-                }
-                if !p["fanControl"].is_null() {
-                    fan_control(&p["fanControl"])?;
-                    let legacy_maximum = p["fans"].as_i64() == Some(3)
-                        && p["fanControl"]["mode"].as_i64() == Some(1)
-                        && p["fanControl"]["fixedSpeedRpm"].as_i64() == Some(5400);
-                    if !p["fans"].is_null()
-                        && p["fans"] != p["fanControl"]["mode"]
-                        && !legacy_maximum
-                    {
-                        return Err(denied());
-                    }
-                }
-            }
-        }
-    }
-    crate::service_status::Snapshot::validate_thermal_profiles(&doc["profiles"])?;
-    if schema == 26 {
-        preserve_legacy_independent_intent(&mut doc["profiles"]);
-    }
-    Ok(Some(CommittedAggregate {
-        document: doc,
-        profile: profile.ok_or_else(denied)?,
-        schema,
-    }))
-}
-
-/// The typed set of an aggregate `committed_aggregate` admitted: the
-/// `profiles` member of its committed bytes as managed `ProfileStore` binds
-/// it, with the schema-26 `PreserveLegacyIndependentProfileIntent` that
-/// `aggregate` applies to its `Value`. The bytes go through the domain's
-/// ordered reader, never through `Value`: this host's serde_json keeps no
-/// member order, so a `Value` writes members alphabetically, and the decoder
-/// needs the lighting `kind` discriminator first. A round trip would refuse
-/// every Static, Breathing or other effect with members after `kind`. The
-/// decoder refuses a member managed would not bind, and then nothing resolves.
-fn typed_profiles(committed: &CommittedAggregate) -> io::Result<ProfileSet> {
-    use openblade_domain::profile_set::{decode, json, normalize};
-    let root = json::parse(&committed.profile).map_err(|_| denied())?;
-    let profiles = root.member("profiles").ok_or_else(denied)?;
-    let mut set = decode::profile_set(profiles, Dialect::Document).map_err(|_| denied())?;
-    if committed.schema == 26 {
-        normalize::preserve_legacy_independent_profile_intent(&mut set);
-    }
-    Ok(set)
-}
-
-/// Managed `LightingSettingsFactory.PreserveLegacyIndependentProfileIntent`,
-/// which `ProfileStore` applies only when it reads a schema-26 document: a
-/// lighting setting that controls the keyboard effect and also carries
-/// independent controls keeps them without the keyboard effect. `profiles` is
-/// the document's `profiles` member; power profiles and application overrides
-/// are both covered.
-fn preserve_legacy_independent_intent(profiles: &mut Value) {
-    const POWER: [&str; 3] = ["pluggedIn", "battery", "usbC"];
-    fn preserve(profile: Option<&mut Value>) {
-        let Some(Value::Object(lighting)) = profile.and_then(|p| p.get_mut("lighting")) else {
-            return;
-        };
-        // ProfileStore binds these case-sensitively.
-        if lighting.get("controlsKeyboardEffect") == Some(&Value::Bool(true))
-            && lighting
-                .get("independentControls")
-                .is_some_and(|v| !v.is_null())
-        {
-            lighting.insert("controlsKeyboardEffect".into(), Value::Bool(false));
-        }
-    }
-    for key in POWER {
-        preserve(profiles.get_mut(key));
-    }
-    if let Some(Value::Array(apps)) = profiles.get_mut("applicationProfiles") {
-        for app in apps {
-            for key in POWER {
-                preserve(app.get_mut("overrides").and_then(|o| o.get_mut(key)));
-            }
-        }
-    }
+/// The saved profiles, or `None` where nothing is stored. It never migrates or
+/// writes; with service-profiles-v1 the open has already migrated an older
+/// aggregate (`profiles::plan_migration`).
+fn saved_profiles(files: &dyn Files) -> io::Result<Option<ProfileSet>> {
+    Ok(reader::read(files)?.map(|committed| committed.profiles))
 }
 
 /// One absolute executable path in the form managed stores. `GetFullPath`

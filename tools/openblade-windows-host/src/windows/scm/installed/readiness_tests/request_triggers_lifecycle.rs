@@ -892,6 +892,30 @@ async fn a_returning_console_user_is_activated_again_with_every_class_owed() {
     rig.stop().await;
 }
 
+/// A console user whose saved configuration is refused is told so by the
+/// first observation, before any request, and nothing is written.
+#[tokio::test]
+async fn a_refused_configuration_shows_at_the_activation() {
+    let files = files_with_game(json!({"pluggedIn":{"performance":2}}));
+    files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    let rig = rig_at(files, 0);
+    // A tick publishes into the status feed, which the first status read opens.
+    rig.get().await;
+    wired(&rig).await;
+    let status = observe(&rig, 1).await["status"].clone();
+    assert!(
+        status["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("OpenBlade preserved an unsupported or invalid")),
+        "{status}"
+    );
+    assert_eq!(writes(&rig), 0);
+    rig.stop().await;
+}
+
 /// A named console user is read once per write epoch, not at every tick.
 #[tokio::test]
 async fn a_known_console_user_is_read_once_per_epoch() {

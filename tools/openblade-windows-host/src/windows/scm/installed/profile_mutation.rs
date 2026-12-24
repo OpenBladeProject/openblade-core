@@ -114,9 +114,12 @@ impl Runtime {
                 if is_competing_controller(&error) {
                     self.drop_for_controller(&sid, caller.session);
                 }
-                return blocked(format!(
-                    "Saved configuration or the current session is unavailable: {error}"
-                ));
+                return Ok(Updated::refused(self.refused_capture(
+                    reader,
+                    (&sid, caller.session),
+                    "Saved configuration or the current session is unavailable",
+                    &error,
+                )));
             }
         };
         if storage.pending() {

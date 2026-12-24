@@ -2891,6 +2891,14 @@ pub(super) fn project_private_policy(
     match policy(value.clone()) {
         Ok(value) => Ok(value),
         Err(error) if super::thermal_mutation::is_fatal_admission(&error) => Err(error),
+        // The thermal family names a refused saved configuration, for every
+        // family.
+        Err(error)
+            if super::thermal_storage::is_configuration_refused(&error)
+                && value.configuration_refused() =>
+        {
+            Ok(value)
+        }
         Err(_) => Ok(value.private_policy_unavailable(family)),
     }
 }

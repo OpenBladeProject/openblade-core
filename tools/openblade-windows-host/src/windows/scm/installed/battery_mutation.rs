@@ -1183,7 +1183,12 @@ impl Runtime {
             Err(e) if is_fatal_admission(&e) => return Err(e),
             Err(e) => {
                 return Ok((
-                    Outcome::blocked(format!("Battery configuration admission failed: {e}")),
+                    self.refused_capture(
+                        &reader,
+                        (&sid, caller.session),
+                        "Battery configuration admission failed",
+                        &e,
+                    ),
                     None,
                 ));
             }

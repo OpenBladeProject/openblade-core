@@ -607,7 +607,11 @@ impl Runtime {
             // native Service never creates it, so only a Service switch,
             // which starts a new runtime, provides one, and meanwhile each
             // epoch move costs one refused capture and no firmware read.
-            Err(_) => return Ok(Attempt::Refused),
+            Err(error) => {
+                // A refused saved configuration also shows in the status.
+                self.publish_refusal(reader, (&sid, session), &error);
+                return Ok(Attempt::Refused);
+            }
         };
         // As a report's: a fenced store, unclassified power or a pending GPU
         // clock confirmation runs nothing and leaves the debt as it was. The

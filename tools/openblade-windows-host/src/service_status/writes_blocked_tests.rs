@@ -103,6 +103,38 @@ fn saved_write_evidence_and_owned_hyperboost_block() {
     assert!(!blocked(on_battery, false));
 }
 
+/// A refused saved configuration blocks every write, is named first in its
+/// owner's message and in nobody else's, and is decided again by each thermal
+/// projection.
+#[test]
+fn a_refused_configuration_blocks_and_is_named_to_its_owner() {
+    const OWNER: &str = "S-1-5-21-111-222-333-1001";
+    let healthy = read(ON_BATTERY, true).message;
+    let refused = read(ON_BATTERY, true)
+        .with_configuration_refused(OWNER)
+        .with_derived_writes_blocked(false);
+    assert!(refused.writes_blocked);
+    assert_eq!(
+        refused.message,
+        format!("{CONFIGURATION_REFUSED} {DEFAULTS_SHOWN} {healthy}")
+    );
+    assert_eq!(
+        refused.project_private(Some(OWNER)).message,
+        refused.message
+    );
+    for other in [None, Some("S-1-5-21-111-222-333-1002")] {
+        let message = refused.project_private(other).message;
+        assert!(!message.contains(CONFIGURATION_REFUSED), "{message}");
+    }
+    let kept = refused
+        .clone()
+        .private_policy_reconciling(PrivatePolicyFamily::Battery);
+    assert!(kept.configuration_refused());
+    let repaired = refused.private_policy_reconciling(PrivatePolicyFamily::Thermal);
+    assert_eq!(repaired.message, healthy);
+    assert!(!blocked(repaired, false));
+}
+
 /// A recovery-only process blocks every write and its message says why, in
 /// each later message too, until the reason is withdrawn.
 #[test]

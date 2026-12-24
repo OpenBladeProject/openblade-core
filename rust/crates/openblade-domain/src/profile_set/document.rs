@@ -6,6 +6,7 @@ use super::json::{self, Json};
 use super::model::*;
 use super::normalize::{self, Invalid};
 use super::validate::Validator;
+use std::vec::Vec;
 
 /// Managed `ProfileStore.CurrentSchemaVersion`.
 pub const CURRENT_SCHEMA: i32 = 29;
@@ -21,7 +22,7 @@ pub struct StoredProfiles {
 /// Whether any member at any depth is named `name`, ignoring case, with a
 /// value `rejects` refuses. Managed scans the raw document this way before
 /// it binds anything, including members a migration later discards.
-pub(super) fn contains_member(json: &Json, names: &[&str], rejects: fn(&Json) -> bool) -> bool {
+fn contains_member(json: &Json, names: &[&str], rejects: fn(&Json) -> bool) -> bool {
     match json {
         Json::Object(members) => members.iter().any(|(name, value)| {
             names.iter().any(|known| name.eq_ignore_ascii_case(known)) && rejects(value)
@@ -34,9 +35,34 @@ pub(super) fn contains_member(json: &Json, names: &[&str], rejects: fn(&Json) ->
     }
 }
 
-/// Managed `CustomPerformanceSettings.ContainsGpuBoost` for one saved
-/// `customPerformance` value: any member named `gpu` that is the number or the
-/// name of the Boost level.
+/// Managed `CustomPerformanceSettings.ContainsGpuBoost`: a `customPerformance`
+/// value at any depth has a member named `gpu` that is the number or the name
+/// of the Boost level.
+pub fn contains_gpu_boost(root: &Json) -> bool {
+    contains_member(root, &["customPerformance"], selects_gpu_boost)
+}
+
+/// Managed `LightingSettingsValidation.ContainsZoneControlIntent`: a lighting
+/// zone control that is set.
+pub fn contains_zone_control(root: &Json) -> bool {
+    contains_member(
+        root,
+        &[
+            "vaporChamberLightingEnabled",
+            "touchpadStatusIndicatorEnabled",
+        ],
+        |value| !value.is_null(),
+    )
+}
+
+/// Managed `RejectKeyboardEffectControlInLegacySchema`: a keyboard effect
+/// control other than `false`.
+pub fn contains_keyboard_effect_control(root: &Json) -> bool {
+    contains_member(root, &["controlsKeyboardEffect"], |value| {
+        *value != Json::Bool(false)
+    })
+}
+
 fn selects_gpu_boost(custom: &Json) -> bool {
     custom.members().is_some_and(|members| {
         members.iter().any(|(name, level)| {
@@ -53,22 +79,13 @@ fn selects_gpu_boost(custom: &Json) -> bool {
 }
 
 /// The members a document older than their schema may not opt in to.
-fn reject_newer_members(root: &Json, schema: i32) -> Result<(), Invalid> {
+pub fn reject_newer_members(root: &Json, schema: i32) -> Result<(), Invalid> {
     if schema < 24 && contains_member(root, &["independentControls"], |value| !value.is_null()) {
         return Err(Invalid::new(
             "Independent lighting controls require profile schema 24.",
         ));
     }
-    if schema < 27
-        && contains_member(
-            root,
-            &[
-                "vaporChamberLightingEnabled",
-                "touchpadStatusIndicatorEnabled",
-            ],
-            |value| !value.is_null(),
-        )
-    {
+    if schema < 27 && contains_zone_control(root) {
         return Err(Invalid::new(
             "Lighting zone controls require profile schema 27.",
         ));
@@ -78,14 +95,10 @@ fn reject_newer_members(root: &Json, schema: i32) -> Result<(), Invalid> {
             "Cooling pad profile settings require profile schema 28.",
         ));
     }
-    if schema < 29 && contains_member(root, &["customPerformance"], selects_gpu_boost) {
+    if schema < 29 && contains_gpu_boost(root) {
         return Err(Invalid::new("Custom GPU Boost requires profile schema 29."));
     }
-    if schema < 26
-        && contains_member(root, &["controlsKeyboardEffect"], |value| {
-            *value != Json::Bool(false)
-        })
-    {
+    if schema < 26 && contains_keyboard_effect_control(root) {
         return Err(Invalid::new(
             "Keyboard effect control requires the current lighting-intent schema.",
         ));
@@ -142,6 +155,53 @@ fn schema_1(root: &Json, protection_default: bool) -> Result<ProfileSet, Invalid
     Ok(profiles)
 }
 
+/// `body` without the nulls managed reads into the two members this schema's
+/// migration then replaces: application profiles below schema 22, Windows
+/// power modes below schema 15. The typed set has no null for them, and what
+/// is not null is still read and refused as managed does.
+fn without_replaced_nulls(body: &Json, schema: i32) -> Json {
+    let application = |item: &Json| match item {
+        Json::Object(members) => Json::Object(
+            members
+                .iter()
+                .map(|(name, value)| {
+                    let value = match (name.as_str(), value) {
+                        ("name" | "executablePath", Json::Null) => Json::string(""),
+                        ("overrides", Json::Null) => Json::Object(Vec::new()),
+                        _ => value.clone(),
+                    };
+                    (name.clone(), value)
+                })
+                .collect(),
+        ),
+        _ => item.clone(),
+    };
+    let Some(members) = body.members() else {
+        return body.clone();
+    };
+    Json::Object(
+        members
+            .iter()
+            .filter_map(|(name, value)| {
+                let value = match (name.as_str(), value) {
+                    ("applicationProfiles" | "windowsPowerModes", Json::Null) if schema < 15 => {
+                        return None;
+                    }
+                    ("applicationProfiles", Json::Array(items)) if schema < 22 => Json::Array(
+                        items
+                            .iter()
+                            .filter(|item| !item.is_null())
+                            .map(application)
+                            .collect(),
+                    ),
+                    _ => value.clone(),
+                };
+                Some((name.clone(), value))
+            })
+            .collect(),
+    )
+}
+
 /// Reads `profiles.json`. `legacy_battery_protection_default` is the
 /// protection setting schemas 1 to 10 kept in the preferences document.
 pub fn read_profile_document(
@@ -182,7 +242,8 @@ pub fn read_profile_document(
                 .filter(|profiles| !profiles.is_null())
                 .ok_or_else(missing)?;
             let mut profiles =
-                decode::profile_set(body, Dialect::Document).map_err(|_| missing())?;
+                decode::profile_set(&without_replaced_nulls(body, schema), Dialect::Document)
+                    .map_err(|_| missing())?;
             let protection_default = (schema < 11).then_some(legacy_battery_protection_default);
             migrated =
                 normalize::normalize_legacy_battery_profile(&mut profiles, protection_default)?;

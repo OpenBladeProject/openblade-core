@@ -775,9 +775,9 @@ async fn a_preserved_aggregate_blocks_both_requests_untouched() {
         );
 
         assert_eq!(*files.bytes.lock().unwrap(), prior);
-        // A preserved aggregate makes the private projection unavailable,
-        // where managed reports Strict with ConfigurationQuarantined.
-        assert!(convergence(&rig).await.is_null());
+        // As managed's quarantine, Strict with ConfigurationQuarantined.
+        assert_eq!(convergence(&rig).await["policy"], 1);
+        assert_eq!(convergence(&rig).await["reason"], 4);
         no_hardware(&rig);
         rig.stop().await;
     }

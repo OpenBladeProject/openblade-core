@@ -22,7 +22,10 @@ use super::{
     Caller, Logon,
     mailbox_read::{CleanupScope, MailboxSource, ReadCustody},
     thermal_native::{SettleGuard, WindowsGuard},
-    thermal_storage::{Foreground, Override, ProfileLayer, Storage},
+    thermal_storage::{
+        Foreground, Override, ProfileLayer, QUARANTINE_BLOCKED, Storage, configuration_refused,
+        is_configuration_refused,
+    },
 };
 #[cfg(not(test))]
 use crate::loaded_origin::Origin;
@@ -843,7 +846,8 @@ pub(super) struct Runtime {
     // ownership and rows. Every write in the process is captured first, the
     // captures are serialized by the gate, and every store recovers the last
     // row of the one custody journal when it opens, so this store has seen
-    // every row, whichever user wrote it.
+    // every row, whichever user wrote it. A refused store reads no journal
+    // and is never this one.
     captured: Rc<RefCell<Option<Arc<Storage>>>>,
     // Keyboard Driver-mode ownership, held in memory (`keyboard`).
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1104,7 +1108,41 @@ impl Outcome {
         }
     }
 }
+/// The reply for a store or an admission that could not be read: managed's
+/// quarantine text for a refused saved configuration, and otherwise `context`
+/// and the cause.
+pub(super) fn unavailable_reply(context: &str, error: &io::Error) -> Outcome {
+    Outcome::blocked(if is_configuration_refused(error) {
+        QUARANTINE_BLOCKED.into()
+    } else {
+        format!("{context}: {error}")
+    })
+}
 impl Runtime {
+    /// With a refused saved configuration no request gets as far as retaining
+    /// the user's status projection, so it is retained here: the status then
+    /// names the refusal instead of showing default profiles as the user's.
+    pub(super) fn publish_refusal(
+        &self,
+        reader: &super::mailbox_read::ReadSource,
+        (sid, session): (&str, u32),
+        error: &io::Error,
+    ) {
+        if is_configuration_refused(error) {
+            reader.retain_policy(self.thermal_policy(sid.into(), session, reader.custody()));
+        }
+    }
+    /// `unavailable_reply` for a refused request capture (`publish_refusal`).
+    pub(super) fn refused_capture(
+        &self,
+        reader: &super::mailbox_read::ReadSource,
+        who: (&str, u32),
+        context: &str,
+        error: &io::Error,
+    ) -> Outcome {
+        self.publish_refusal(reader, who, error);
+        unavailable_reply(context, error)
+    }
     /// Resolves once every operation already queued on the gate has ended,
     /// as managed's complete shutdown waits for its user-request gate. The
     /// gate is fair, so it waits behind them all and admits nothing: the
@@ -1752,7 +1790,8 @@ impl Runtime {
         Rc::new(move |base| {
             verify_retained_failure(&runtime.fatal)?;
             let base = base.without_private_policy();
-            let (store, fresh) = match runtime.capture(&policy_sid, session, custody.clone()) {
+            let captured = runtime.capture_status(&policy_sid, session, custody.clone());
+            let (store, fresh) = match captured {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
                 Err(_) => {
@@ -1767,6 +1806,11 @@ impl Runtime {
                     ))]
                     match runtime.capture_saved(&policy_sid, session, custody.clone()) {
                         Ok(store) => {
+                            let unavailable = if store.refused() {
+                                base.with_configuration_refused(&policy_sid)
+                            } else {
+                                unavailable
+                            };
                             return runtime.project_saved_read_only(
                                 unavailable,
                                 &store,
@@ -1780,10 +1824,19 @@ impl Runtime {
                     return Ok(unavailable);
                 }
             };
+            let mut refused = store.refused();
+            let marked = |status: Snapshot, refused: bool| {
+                if refused {
+                    status.with_configuration_refused(&policy_sid)
+                } else {
+                    status
+                }
+            };
             fresh.verify_health()?;
             let admitted = fresh.authorize().is_some();
             fresh.verify_health()?;
             if !admitted {
+                let base = marked(base, refused);
                 // Nothing here reads or writes the device, so a status
                 // outside an admitted capture still shows the saved members.
                 #[cfg(feature = "service-fan-stop-v1")]
@@ -1803,7 +1856,24 @@ impl Runtime {
             let query = status_query_power(power, fresh.as_ref());
             observe_query_power(&store, query, fresh.as_ref())?;
             let value = store.current_override(query)?;
-            let layer = store.profile_layer(&runtime.foreground(&policy_sid, session))?;
+            // As managed publishes a quarantined configuration: its defaults in
+            // place of the profiles, beside the saved overrides, and a message
+            // that says so (`Snapshot::with_configuration_refused`). One that
+            // another writer damages while the Service runs reads the same.
+            let saved = if refused {
+                Err(configuration_refused())
+            } else {
+                store
+                    .profile_layer(&runtime.foreground(&policy_sid, session))
+                    .and_then(|layer| Ok((layer, store.profiles()?)))
+            };
+            let (layer, saved_profiles) = match saved {
+                Err(error) if is_configuration_refused(&error) => {
+                    refused = true;
+                    (ProfileLayer::default(), None)
+                }
+                saved => saved?,
+            };
             let profile = layer.at(query)?;
             let desired = store.desired(query, profile.as_ref())?;
             #[cfg(feature = "service-profile-triggers-v1")]
@@ -1819,7 +1889,7 @@ impl Runtime {
                 )?
             };
             let projected = base
-                .thermal_profiles(store.profiles()?)?
+                .thermal_profiles(saved_profiles)?
                 .thermal_intent(
                     value.as_ref(),
                     desired.map(|(p, _)| p),
@@ -1837,7 +1907,7 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             runtime.project_saved_members(
-                projected,
+                marked(projected, refused),
                 &store,
                 &layer,
                 fresh.as_ref(),
@@ -2090,9 +2160,12 @@ impl Runtime {
             }
             // Nothing was read from firmware or submitted.
             Err(e) => {
-                return Ok(Stepped::transient(Outcome::blocked(format!(
-                    "Saved thermal configuration or fresh admission is unavailable: {e}"
-                ))));
+                return Ok(Stepped::transient(self.refused_capture(
+                    &reader,
+                    (&sid, caller.session),
+                    "Saved thermal configuration or fresh admission is unavailable",
+                    &e,
+                )));
             }
         };
         fresh.verify_health()?;
@@ -2441,6 +2514,8 @@ impl Runtime {
         ) {
             // Nothing was accepted or written; the reconciliation replies.
             return Ok(Stepped::unchanged());
+        } else if permit.storage.reads_refused() {
+            Outcome::blocked(QUARANTINE_BLOCKED)
         } else {
             Outcome::blocked(
                 "Performance intent was not accepted; admission or protected persistence failed.",
@@ -2575,9 +2650,10 @@ fn refused_by_saved_intent(
             Outcome::blocked(storage.pending_reason()?),
             None,
         ))),
-        Err(error) => Ok(Some(Stepped::transient(Outcome::blocked(format!(
-            "Saved thermal configuration or fresh admission is unavailable: {error}"
-        ))))),
+        Err(error) => Ok(Some(Stepped::transient(unavailable_reply(
+            "Saved thermal configuration or fresh admission is unavailable",
+            &error,
+        )))),
     }
 }
 /// The saved policy's destination for one fresh class, and why it may not be
@@ -3283,6 +3359,7 @@ impl Runtime {
             Err(_) if storage.configuration_failed() => Ok(Outcome::blocked(
                 "Saved configuration replacement failed. Intent was not accepted; no thermal command was submitted. Storage reconciliation is required.",
             )),
+            Err(_) if storage.reads_refused() => Ok(Outcome::blocked(QUARANTINE_BLOCKED)),
             Err(_) => Ok(Outcome::blocked(
                 "Performance intent was not accepted; admission or protected persistence failed.",
             )),

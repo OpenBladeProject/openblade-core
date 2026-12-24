@@ -1319,6 +1319,56 @@ async fn a_stop_delegates_the_hardware_until_the_owner_s_release() {
     guarded.rig.stop().await;
 }
 
+/// A refused saved configuration refuses a Stop with managed's words, asks the
+/// guardian nothing and shows in the status. One opened while a Stop is owned
+/// never keeps Auto from handing it back.
+#[tokio::test]
+async fn a_refused_configuration_refuses_a_stop_and_never_an_auto() {
+    const REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+    let refuse = |files: &MemoryFiles| {
+        files.put(
+            "battery-configuration.commit.json.recovery-required",
+            json!({}),
+        );
+    };
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    refuse(&files);
+    let refused = guarded_over(files);
+    fresh_observe(&refused.rig).await;
+    assert_eq!(
+        refused.stop(1).await,
+        json!({"status": 2, "message": REFUSED})
+    );
+    assert_eq!(refused.starts(), 0);
+    let status = refused.rig.get().await["status"].clone();
+    assert!(
+        status["message"].as_str().unwrap().starts_with(REFUSED),
+        "{status}"
+    );
+    refused.rig.stop().await;
+
+    let owned = guarded();
+    fresh_observe(&owned.rig).await;
+    assert_eq!(
+        owned.stop(1).await,
+        json!({"status": 1, "message": STOPPED})
+    );
+    refuse(&owned.rig.files);
+    owned
+        .rig
+        .custody
+        .other_storage
+        .store(true, Ordering::Release);
+    owned.client.complete_on_auto(true);
+    assert_eq!(
+        owned.rig.request(mode(2, 0)).await["result"],
+        json!({"status": 1, "message": RETURNED})
+    );
+    assert_eq!(owned.autos(), 1);
+    owned.rig.stop().await;
+}
+
 /// A client that leaves cancels neither a Stop nor an Auto (managed runs a
 /// request on the server's token): the owner still confirms the stopped fans
 /// and the hardware stays delegated, and the Auto still ends in the release.

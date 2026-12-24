@@ -136,6 +136,7 @@ use crate::{
         ObservedPerformance, OneShotJob, OneShotStep, ReadAdmission,
         mutation::{Permit, Settlement},
     },
+    installed::readiness::thermal_storage::{QUARANTINE_BLOCKED, is_configuration_refused},
     service_status::Snapshot,
 };
 use openblade_domain::thermal_mutation::{Destination, Progress};
@@ -694,6 +695,9 @@ impl Runtime {
         let (storage, fresh) = match self.capture(&sid, caller.session, custody.clone()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) if is_configuration_refused(&error) => {
+                return Ok(OneShotReply::refused(QUARANTINE_BLOCKED));
+            }
             Err(_) => return Ok(OneShotReply::refused(UNAVAILABLE)),
         };
         fresh.verify_health()?;

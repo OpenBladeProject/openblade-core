@@ -354,13 +354,10 @@ RPM fails closed at decode: the native Service closes the connection without a
 reply or error text. Managed decodes up to 5500 and refuses it at model
 admission with a reply. Unsupported saved lighting overrides are preserved and
 refused rather than erased or labeled as corrupt. Future, malformed,
-duplicate-member and interrupted documents remain unchanged. A compatible
-committed profile/preferences/commit envelope at schema 25, 26 or the current 27 is required when an aggregate exists. The same
-legacy lighting rejections apply to it, and a schema-26 aggregate gets managed's
-`PreserveLegacyIndependentProfileIntent` lighting normalisation on read. Hashes
-and consumed typed thermal fields are validated before saving. This does not
-implement all managed profile payload semantics or migrate/modify the aggregate;
-schema 24 still needs managed migration first.
+duplicate-member and interrupted documents remain unchanged. The saved profiles
+are read by the one reader described under
+[Reading the saved profiles](#reading-the-saved-profiles) and are never changed
+on this path.
 
 Without `service-profiles-v1` the installed Service does not serve
 `updateProfiles`. The request gets managed's typed
@@ -2445,7 +2442,8 @@ replays them.
 Managed is the reference, and five shared vector files under
 `tools/openblade-windows-host/tests/data` pin it:
 `profile-set-vectors-v29.json` (decode, validation, reply and stored bytes),
-`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 28),
+`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 29, and the
+documents managed refuses),
 `profile-migration-vectors.json` (what opening the store leaves on disk),
 `profile-ordinal-ignore-case.json` (the comparison that finds duplicates) and
 `profile-capabilities-rz09-0581.json`. The managed tests
@@ -2480,13 +2478,12 @@ Differences from managed:
   same variable set to rewrite `ordinal_case/folds.rs`. The native driver-trust,
   PawnIO, NVML, display-brightness and THX admission checks compare with the
   same table.
-- The saved aggregate's reader and the match of the foreground application
-  against a saved profile still use the Windows ordinal comparison, as the
-  earlier lanes do. It keeps apart some pairs managed joins (final sigma, the
-  micro sign, title-case digraphs, Cherokee, Georgian and letters outside the
-  basic plane), so an application profile saved under one of those spellings
-  is not matched by the other. A set is refused before it is written if that
-  reader would not accept it.
+- The match of the foreground application against a saved profile still uses the
+  Windows ordinal comparison, as the earlier lanes do. It keeps apart some
+  pairs managed joins (final sigma, the micro sign, title-case digraphs,
+  Cherokee, Georgian and letters outside the basic plane), so an application
+  profile saved under one of those spellings is not matched by the other.
+- A set is refused before it is written if the reader would not accept it.
 - Two `Failed` replies have no managed counterpart: the set this service's
   reader would refuse, and the leftover staging file that cannot be removed.
 - A request that waits longer than the frame timeout behind another mutation
@@ -2536,19 +2533,20 @@ Native does the same when `Storage::open_with` runs. Called once from
 `thermal_storage.rs`, `profile_storage::plan_migration` decides, reading only
 the configuration documents and the record, whether the open writes a
 migration, and `Planned::write` writes it. Only `service-profiles-v1` has the
-call. The other lanes still refuse schema 24 and older and the legacy profile,
-and write no profile document.
+call. The other lanes read schemas 1 to 29 as they are stored, refuse the legacy
+profile, and write no profile document.
 
-The open runs its pending checks first: pending override or journal evidence
-and a recovery-required record. An open that writes no migration, because the
+The open runs its pending checks first: pending override or journal evidence.
+An open that writes no migration, because the
 aggregate is current, absent, refused, or one this service could not read back
 once migrated, keeps the order it had before migration existed: the aggregate,
-then the override document, then the journal. A refused aggregate is the
-answer, and the journal is not read.
+then the override document, then the journal. A refused aggregate, or a
+recovery-required record, opens as a
+[refused configuration](#a-refused-configuration), and the journal is not read.
 `a_refused_aggregate_is_answered_before_the_override_or_the_journal` pins that
 on every lane, and
 `an_aggregate_no_migration_writes_is_refused_before_the_override_or_journal`
-pins it for an aggregate managed would migrate but native refuses.
+pins it for an aggregate that no migration writes.
 
 An open that writes a migration admits the override document and the journal
 first, then writes the migration, then admits the migrated aggregate. When
@@ -2565,9 +2563,7 @@ makes, and the journal store's read authenticates the rows, can fail fatally on
 the owner binding and can publish a pending roll. Managed's `ReadContextAsync`
 loads the battery store first and its overrides after, and quarantines an
 override document on its own; native refuses that whole open, so migrating
-first would only rewrite an aggregate the service still could not use. The
-record check also makes the record guard inside `plan_migration` unreachable
-from this call site, which holds only while the call stays after those checks;
+first would only rewrite an aggregate the service still could not use.
 `pending_override_or_journal_evidence_keeps_an_older_aggregate_untouched` and
 `an_override_or_journal_the_open_refuses_keeps_an_older_aggregate_untouched`
 pin the placement.
@@ -2684,8 +2680,8 @@ verification failure, is held as described above.
 `ServiceControlRuntimeTests.NativeProfileMigrationVectors`: every schema from 1
 to 28, schema 29 left alone and schema 29 rewritten, boundary values, 54
 legacy profiles and the envelopes managed preserves, each with the files left
-on disk and their digests. Ten rows carry `nativeDifference`: managed's
-outcome is still their expectation, and the native readers pin their own
+on disk and their digests. One row carries `nativeDifference`: managed's
+outcome is still its expectation, and the native readers pin their own
 refusal with the files untouched. The domain test `profile_migration_vectors`
 migrates every case the payload reader sees. The host tests in `profile_migration_tests.rs` open the
 store on every case and compare the files, fail and crash each write, and
@@ -2695,11 +2691,6 @@ injected verifier. Both readers refuse a malformed or unknown row.
 Differences from managed:
 
 - An absent aggregate is not materialised at open; the first save does it.
-- A migration that `thermal_storage::aggregate` would refuse once written is
-  not written, so a schema 24 or older aggregate in that state keeps the store
-  closed where managed migrates it. Duplicate application paths are compared
-  as managed compares them, so this needs another disagreement between that
-  reader and `read_aggregate`.
 - A document with a duplicate member that also declares a future schema is
   refused as invalid by the domain reader; managed names it a future schema.
   Both leave the files untouched and the store closed.
@@ -2707,26 +2698,59 @@ Differences from managed:
   to managed and invalid to `profile_set::migrate`. The host's inspection
   names it as managed does, and both leave it untouched. Pinned by the
   `legacy duplicate member with a schema version` row.
-- Some nulls managed reads and then discards or migrates are refused, with the
-  files untouched and the store closed:
 
-  | Shape | Schemas |
-  |---|---|
-  | `applicationProfiles: null` | 2 to 14 |
-  | `[null]`, or an entry whose `overrides` or `executablePath` is `null` | 2 to 21 |
-  | an entry whose `name` is `null` | 2 to 21 |
-  | `windowsPowerModes: null` | 2 to 14 |
+### Reading the saved profiles
 
-  Managed discards application profiles below schema 22 and migrates or
-  discards Windows power modes below 15 (`ProfileStore.cs:235-256`,
-  `:492-553`), then migrates the aggregate; the native decoder refuses the
-  null first (`profile_set/decode.rs:698-705`). From schema 15 managed
-  quarantines a null list and null power modes, and from 22 a null entry, as
-  native does. Nine `nativeDifference` rows pin the shapes, and ordinary rows
-  pin the schema 15 and 22 boundaries.
-- The store's own reader (`thermal_storage::aggregate`) refuses a current
-  aggregate whose application profile omits `enabled`; managed defaults it
-  to `true`. This predates the migration and is unchanged here.
+`configuration_reader.rs` is the only reader of `profiles.json`, the
+preferences and their marker, in every build that has the thermal lane. It
+checks the envelope (`configuration::inspect`) and then binds and validates the
+documents with `profile_set::preferences::read_aggregate`, which is managed's
+`ProfileStore` and `BatteryConfigurationStore.ReadPreferences`. An older
+document that uses a newer member, such as Custom GPU Boost below schema 29, is
+refused by `document::reject_newer_members`; the override document and the
+development writer ask the same functions. Nulls managed reads and then
+discards (application profiles below schema 22, Windows power modes below
+schema 15) are read the same way.
+
+`the_store_admits_exactly_the_aggregates_managed_admits` opens the store on
+every row of `profile-aggregate-vectors.json` and
+`profile-migration-vectors.json`. It admits exactly the stores managed's load
+admits, and every admitted one resolves at every power class.
+
+### A refused configuration
+
+Managed quarantines a saved configuration it cannot use: it leaves the files
+alone, runs on its default profiles, and reads the files again only after a
+Service restart or a user switch. Native does the same. `Storage::open_with`
+opens the store with `refused` set, without reading the thermal journal, and
+the store admits no write.
+
+- A request replies Blocked with managed's text, `OpenBlade preserved an
+  unsupported or invalid configuration. Thermal settings are read-only until
+  the service restarts with a valid configuration.` It stores nothing and sends
+  nothing.
+- The status puts that text first, then `The saved profiles can't be read, so
+  the profiles shown are OpenBlade's defaults.` It shows the saved overrides
+  beside those defaults, reports writes as blocked, and reports convergence as
+  Strict and quarantined. Another user's status carries none of this.
+- The first request of the user, or the startup attempt with
+  `service-profile-triggers-v1`, brings the refusal into the status. Until then
+  the status shows the defaults every user starts with.
+- A file another writer damages while the Service runs is refused with the same
+  words. Repairing that file is enough, because the store was admitted when it
+  opened. Manual fans the Service already owns still go back to Automatic at
+  Stop: that release needs whole documents, not usable settings.
+- A Fan Stop request is refused, and an Automatic request still hands an owned
+  Stop back.
+- A file that cannot be read is an I/O error, not a refused configuration, and
+  the next request opens the store again.
+
+Differences from managed: native also refuses lighting, battery and one-shot
+requests, where managed's quarantine blocks thermal and lighting ones only, and
+it reports `writesBlocked`, because every native write needs the saved
+configuration. For the same reason native does not take keyboard Driver mode
+then; a mode it already holds is still released. Three recorded documents make managed's load throw instead of
+quarantining; native treats them as refused.
 
 Packaging refuses this composition. `build.rs` gives a build with
 `service-profiles-v1` the temporary-charge capabilities followed by
@@ -2822,8 +2846,7 @@ resolved profile's fan control, or the legacy default for its mode.
 The layer is resolved again only where the step re-checks saved policy:
 
 - A thermal request resolves once, before it stores its override. A
-  document the domain decoder refuses then stores nothing, as on the fan
-  path.
+  document the reader refuses then stores nothing, as on the fan path.
 - A thermal pair resolves again only when the power class changes between
   its setters (`destination_holds`, through `PowerFence::admits`). A profile
   edit during a pair on one class does not stop it, as before.
@@ -2834,15 +2857,11 @@ The layer is resolved again only where the step re-checks saved policy:
   as for a thermal pair.
 
 The profiles are decoded from the committed `profiles.json` bytes with the
-domain's ordered reader (`typed_profiles`), never through a `Value`. This
+domain's ordered reader (`configuration_reader.rs`), never through a `Value`. This
 host's serde_json keeps no member order, so a `Value` writes members
 alphabetically. The decoder needs a lighting `kind` discriminator first, as
 managed does, so a round trip would refuse every saved Static, Breathing or
-other effect with members after `kind`. Schema 26 gets the same
-`PreserveLegacyIndependentProfileIntent` on the typed set that `aggregate`
-applies to its `Value`. The domain decoder also refuses what managed
-`ProfileStore` would not bind, such as an unknown member, so such an
-aggregate resolves nothing and every profile read fails closed. The decoder
+other effect with members after `kind`. The decoder
 also binds a number written as a JSON string, as managed does: a saved fan
 control with `"fixedSpeedRpm": "03700"` resolves to 3700, where the earlier
 reader passed the stored member to `validate_settings`, which refused it.
@@ -3658,8 +3677,7 @@ Native differs from managed in these ways:
 - Absent member. The member is absent, where managed publishes a Paused
   row, whenever the projection's write capture is refused or no longer
   current: in low power, under a locked session, an unknown AC line, a
-  competing controller or a fence held by another user, and for a
-  preserved aggregate, since the saved-intent reads before it fail.
+  competing controller or a fence held by another user.
   The projection a fan request retains pins its capture's epoch, so it is
   absent from the next power or session notice until another request
   retains a projection. The member is also absent until a thermal request

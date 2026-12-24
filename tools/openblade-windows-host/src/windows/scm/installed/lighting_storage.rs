@@ -110,7 +110,7 @@ impl Storage {
         value: Option<&LightingOverride>,
         power: i32,
     ) -> io::Result<()> {
-        super::aggregate(self.files.as_ref(), self.same_path)?;
+        self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());

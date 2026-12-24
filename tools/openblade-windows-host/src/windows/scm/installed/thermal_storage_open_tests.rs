@@ -2,7 +2,7 @@
 //! every lane: the aggregate, then the override document, then the journal.
 
 use super::super::thermal_mutation::{fatal_admission, is_fatal_admission};
-use super::{Files, Storage};
+use super::{Files, Storage, is_configuration_refused};
 use std::{
     collections::BTreeMap,
     io,
@@ -14,15 +14,17 @@ use std::{
 
 const SID: &str = "S-1-5-21-111-222-333-1001";
 const JOURNAL: &str = "thermal-mutation.journal";
-const REFUSED: &str = "Uncommitted or non-current profile aggregate is preserved; managed recovery or migration is required.";
+const REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
 
 /// In-memory files that fail the journal read as an owner-binding failure
 /// does (fatally), or count the journal reads, which authenticate rows and
 /// may publish a roll.
 #[derive(Default)]
 struct Memory {
-    bytes: Mutex<BTreeMap<String, Vec<u8>>>,
+    bytes: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     fatal_journal: bool,
+    /// A file whose read fails.
+    unreadable: Option<&'static str>,
     journal_reads: Arc<AtomicUsize>,
 }
 
@@ -48,6 +50,9 @@ impl Files for Memory {
             if self.fatal_journal {
                 return Err(fatal_admission("journal owner binding failed"));
             }
+        }
+        if self.unreadable == Some(name) {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(self.bytes.lock().unwrap().get(name).cloned())
     }
@@ -88,5 +93,69 @@ fn a_refused_aggregate_is_answered_before_the_override_or_the_journal() {
         let error = Storage::open(Box::new(files), SID).err().unwrap();
         assert_eq!(error.to_string(), REFUSED, "{name}");
         assert_eq!(reads.load(Ordering::Acquire), 0, "{name}");
+    }
+}
+
+/// Production's open keeps a refused store for the status, which admits
+/// nothing: its journal stays unread, and it stores nothing even once the
+/// file that was refused is gone.
+#[test]
+fn a_refused_store_opens_without_its_journal() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let files = Memory {
+        fatal_journal: true,
+        journal_reads: reads.clone(),
+        ..Memory::refused()
+    };
+    let bytes = files.bytes.clone();
+    let storage = Storage::open_with(Box::new(files), SID, str::eq_ignore_ascii_case).unwrap();
+    assert!(storage.refused());
+    assert_eq!(reads.load(Ordering::Acquire), 0);
+    bytes.lock().unwrap().clear();
+    assert!(storage.save(None, 0).is_err());
+    assert!(bytes.lock().unwrap().is_empty());
+    assert!(
+        !Storage::open(Box::new(Memory::default()), SID)
+            .unwrap()
+            .refused()
+    );
+}
+
+/// The Automatic handback of owned fans needs whole documents: none, or ones
+/// their marker commits, and no unfinished transaction.
+#[test]
+fn a_fan_release_refuses_documents_that_are_not_whole() {
+    let files = Memory::default();
+    let bytes = files.bytes.clone();
+    let storage = Storage::open(Box::new(files), SID).unwrap();
+    storage.verify_fan_configuration().unwrap();
+    for (name, document) in [
+        ("profiles.json", r#"{"schemaVersion":24}"#),
+        ("battery-configuration.commit.json.recovery-required", "{}"),
+    ] {
+        bytes.lock().unwrap().insert(name.into(), document.into());
+        assert!(storage.verify_fan_configuration().is_err(), "{name}");
+        bytes.lock().unwrap().clear();
+        storage.verify_fan_configuration().unwrap();
+    }
+}
+
+/// A file that cannot be read says nothing about what it holds, so the next
+/// request opens the store again.
+#[test]
+fn an_unreadable_file_is_not_a_refused_configuration() {
+    for name in [
+        "profiles.json",
+        "battery-preferences.json",
+        "battery-configuration.commit.json",
+        "battery-configuration.commit.json.recovery-required",
+        "manual-overrides.json",
+    ] {
+        let files = Memory {
+            unreadable: Some(name),
+            ..Memory::default()
+        };
+        let opened = Storage::open_with(Box::new(files), SID, str::eq_ignore_ascii_case);
+        assert!(!is_configuration_refused(&opened.err().unwrap()), "{name}");
     }
 }

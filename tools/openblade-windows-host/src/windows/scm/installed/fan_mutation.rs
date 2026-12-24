@@ -324,8 +324,10 @@ impl Runtime {
         if store.storage.outstanding_fan() {
             return Ok(Outcome::blocked(FAN_HANDBACK_OWED));
         }
+        let storage = store.storage;
         match self.store_fan_now(store, value, settings) {
             Err(error) if is_fatal_admission(&error) => Err(error),
+            Err(_) if storage.reads_refused() => Ok(Outcome::blocked(QUARANTINE_BLOCKED)),
             Err(_) => Ok(Outcome::blocked(FAN_NOT_ACCEPTED)),
             stored => stored,
         }
@@ -1603,7 +1605,7 @@ impl Runtime {
     /// the user's store when none is cached (which may write a pending
     /// migration), evicts another user's cached store, registers the Fan
     /// Stop power sink and updates `captured`. An identity-only preference
-    /// capture is to replace it.
+    /// capture is to replace it. A refused store comes too (`capture_status`).
     #[cfg(all(
         feature = "service-fan-stop-v1",
         feature = "service-profile-triggers-v1"
@@ -1614,8 +1616,20 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<Arc<Storage>> {
-        self.capture_scoped(sid, session, custody, false, Capture::Storage)
+        self.capture_any(sid, session, custody, false, Capture::Storage)
             .map(|(store, _)| store)
+    }
+    /// The write capture of a status read and of an Automatic request that
+    /// hands an owned Fan Stop back. Unlike any other request's, it also
+    /// returns a store whose saved configuration was refused at open
+    /// (`Storage::refused`), whose status says so.
+    pub(super) fn capture_status(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        self.capture_any(sid, session, custody, false, Capture::Write)
     }
     // Only explicit typed TFC false can select fresh same-SID recovery. This
     // never renews the old automatic proof or bypasses the shared fan fence.
@@ -1627,7 +1641,24 @@ impl Runtime {
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
         self.capture_scoped(sid, session, custody, true, Capture::Write)
     }
+    /// The capture every writer and every request takes: a refused saved
+    /// configuration admits none of them (managed
+    /// `ConfigurationQuarantineBlocked`).
     fn capture_scoped(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+        explicit_cancel: bool,
+        capture: Capture,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        let captured = self.capture_any(sid, session, custody, explicit_cancel, capture)?;
+        if captured.0.refused() {
+            return Err(configuration_refused());
+        }
+        Ok(captured)
+    }
+    fn capture_any(
         &self,
         sid: &str,
         session: u32,
@@ -1651,6 +1682,12 @@ impl Runtime {
             .is_some_and(|storage| !Arc::ptr_eq(storage, &captured.0))
         {
             return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        // No writer reads through a refused store. Its journal is unread, so
+        // it never becomes the one the Service's own cleanups check
+        // (`Runtime::captured`).
+        if captured.0.refused() {
+            return Ok(captured);
         }
         // Every store a writer reads through reports its steps' adapter
         // readings to automatic Fan Stop's power boundary.
@@ -1739,9 +1776,12 @@ impl Runtime {
             Err(e) if is_fatal_admission(&e) => return Err(e),
             // Nothing was read from firmware or submitted.
             Err(e) => {
-                return Ok(Stepped::transient(Outcome::blocked(format!(
-                    "Fan configuration admission failed: {e}"
-                ))));
+                return Ok(Stepped::transient(self.refused_capture(
+                    &reader,
+                    (&sid, caller.session),
+                    "Fan configuration admission failed",
+                    &e,
+                )));
             }
         };
         // Managed releases an owned Fan Stop before a Fans write
@@ -1889,6 +1929,7 @@ impl Runtime {
         let policy_fresh = permit.fresh.clone();
         let policy_sid = sid.clone();
         let policy_runtime = self.clone();
+        let refused_view = self.thermal_policy(sid.clone(), caller.session, reader.custody());
         reader.retain_policy(Rc::new(move |base| {
             policy_fresh.verify_health()?;
             if policy_fresh.authorize().is_none() {
@@ -1903,8 +1944,13 @@ impl Runtime {
             observe_query_power(&store, query, policy_fresh.as_ref())?;
             // The override document is checked before the profiles are read.
             let value = store.current_override(query)?;
-            let layer =
-                store.profile_layer(&policy_runtime.foreground(&policy_sid, caller.session))?;
+            let layer = match store
+                .profile_layer(&policy_runtime.foreground(&policy_sid, caller.session))
+            {
+                // Damaged by another writer while this fan is owned.
+                Err(error) if is_configuration_refused(&error) => return refused_view(base),
+                layer => layer?,
+            };
             let profile = layer.at(query)?;
             let perf = store.desired(query, profile.as_ref())?;
             let fan_value = store.current_fan_override(query)?;
@@ -2019,6 +2065,8 @@ impl Runtime {
             } else {
                 "Fan override intent was stored. Hardware result: This source or observed mode needs a native recipe that is not yet implemented, or admission/transaction capacity did not complete. No applied target is claimed."
             }
+        } else if permit.storage.reads_refused() {
+            QUARANTINE_BLOCKED
         } else {
             FAN_NOT_ACCEPTED
         };
@@ -2529,9 +2577,10 @@ fn refused_by_saved_intent(
             Outcome::blocked(storage.pending_reason()?),
             None,
         ))),
-        Err(error) => Ok(Some(Stepped::transient(Outcome::blocked(format!(
-            "Fan configuration admission failed: {error}"
-        ))))),
+        Err(error) => Ok(Some(Stepped::transient(unavailable_reply(
+            "Fan configuration admission failed",
+            &error,
+        )))),
     }
 }
 /// Managed `PerformancePreset` display words for a confirmed performance wire value.

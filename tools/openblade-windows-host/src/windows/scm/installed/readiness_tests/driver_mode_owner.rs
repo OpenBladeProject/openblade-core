@@ -1236,6 +1236,29 @@ async fn a_worker_error_fences_later_keyboard_writes() {
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
 }
 
+/// A store opened later whose saved configuration is refused has read no
+/// journal. It is not the one the release checks, and Normal is still restored.
+#[tokio::test]
+async fn a_refused_configuration_does_not_block_the_release() {
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!(mode(&rig), DRIVER);
+    rig.files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    rig.custody.other_storage.store(true, Ordering::Release);
+    let refused = rig.set(1, value(0, 1)).await;
+    assert!(
+        refused["result"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("invalid configuration")),
+        "{refused}"
+    );
+    assert_eq!(release(&rig).await, Some(Release::Restored));
+    assert_eq!(mode(&rig), NORMAL);
+}
+
 /// Shutdown restores Normal before the fan handback (managed
 /// `ReleaseDriverModeCoreAsync("shutdown")`, then `StopFans`), confirmed by
 /// an independent readback.

@@ -50,6 +50,8 @@ mod profile_layer_lighting;
 mod read_lane;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "refused_configuration.rs"]
+mod refused_configuration;
 #[path = "saved_automation.rs"]
 mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -1725,7 +1727,10 @@ impl Rig {
         let pool = port.clone();
         // Storage reaches the journal through custody, as `CustodialFiles` does.
         let custodial = CustodialMemory::new(files.clone(), custody.clone());
-        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
+        // A refused configuration opens too, as production's store does.
+        let storage =
+            Storage::open_with(Box::new(custodial.clone()), SID, str::eq_ignore_ascii_case)
+                .unwrap();
         if stage {
             let stage = "thermal-mutation.journal.pending".into();
             files.bytes.lock().unwrap().insert(stage, b"{}".to_vec());
@@ -1860,7 +1865,11 @@ impl Rig {
                 fresh.clone()
             };
             if fresh.other_storage.load(Ordering::Acquire) {
-                return Ok((Storage::open(Box::new(other_files.clone()), SID)?, proof));
+                let files = Box::new(other_files.clone());
+                return Ok((
+                    Storage::open_with(files, SID, str::eq_ignore_ascii_case)?,
+                    proof,
+                ));
             }
             Ok((storage.clone(), proof))
         });

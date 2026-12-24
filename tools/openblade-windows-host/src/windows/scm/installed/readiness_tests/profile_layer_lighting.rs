@@ -4,7 +4,7 @@
 //! own member order, so ordinary keyboard lighting (Static, Breathing and the
 //! others with members after `kind`) resolves like `{"kind":"off"}`.
 use super::*;
-use crate::installed::readiness::thermal_storage::Foreground;
+use crate::installed::readiness::thermal_storage::{Foreground, is_configuration_refused};
 
 const RGB: &str = r#"{"red":200,"green":10,"blue":5}"#;
 
@@ -31,13 +31,13 @@ fn put_plugged_in_lighting(files: &MemoryFiles, lighting: &str) {
     files.commit_configuration();
 }
 
-/// Every managed-recorded aggregate that this host admits and managed does
-/// not refuse resolves through the profile layer at every class. Of managed's
-/// refusals, the unknown member is one the layer also refuses.
+/// Every managed-recorded store: this host refuses exactly the ones managed
+/// refuses or fails to load, as one typed refusal, and every one it admits
+/// resolves through the profile layer at every class.
 #[test]
-fn every_managed_admitted_aggregate_resolves_through_the_profile_layer() {
+fn the_store_admits_exactly_the_aggregates_managed_admits() {
     use openblade_domain::profile_set::json as pjson;
-    let (mut resolved, mut refused_by_managed) = (0, 0);
+    let (mut resolved, mut refused) = (0, 0);
     for (file, text) in [
         (
             "aggregate",
@@ -89,25 +89,31 @@ fn every_managed_admitted_aggregate_resolves_through_the_profile_layer() {
                     }
                 }
             }
-            let Ok(storage) = Storage::open(Box::new(files.clone()), SID) else {
-                continue;
-            };
-            let Ok(Some(_)) = storage.profiles() else {
-                continue;
-            };
             let admitted = case
                 .member("expect")
                 .and_then(|e| e.member("admitted"))
-                .and_then(|a| a.boolean());
-            let layer = storage.profile_layer(&Foreground::default());
-            if name == "current profile with an unknown member" {
-                assert!(layer.is_err(), "{name}");
-            }
-            if admitted == Some(false) {
-                refused_by_managed += 1;
-                continue;
-            }
-            let layer = layer.unwrap_or_else(|e| panic!("{file} | {name}: {e}"));
+                .and_then(|a| a.boolean())
+                == Some(true);
+            // Only the migration this lane may not have reads a legacy profile.
+            let legacy = files
+                .read("battery-configuration.commit.json")
+                .unwrap()
+                .is_none()
+                && !cfg!(feature = "service-profiles-v1");
+            let storage = match Storage::open(Box::new(files.clone()), SID) {
+                Ok(storage) => storage,
+                Err(error) => {
+                    assert!(!admitted || legacy, "{file} | {name}: {error}");
+                    assert!(is_configuration_refused(&error), "{file} | {name}: {error}");
+                    refused += 1;
+                    continue;
+                }
+            };
+            assert!(admitted, "{file} | {name}: managed refuses this store");
+            assert!(storage.profiles().unwrap().is_some(), "{file} | {name}");
+            let layer = storage
+                .profile_layer(&Foreground::default())
+                .unwrap_or_else(|e| panic!("{file} | {name}: {e}"));
             for power in [0, 1, 2] {
                 layer
                     .at(power)
@@ -116,18 +122,8 @@ fn every_managed_admitted_aggregate_resolves_through_the_profile_layer() {
             resolved += 1;
         }
     }
-    // With service-profiles-v1 the open migrates schema 1-24 stores, so that
-    // lane resolves them too; every lane resolves the schema 25-29 aggregates.
-    // The refused count pins this host's own schema guards: a store it newly
-    // serves although managed refuses it, such as Custom GPU Boost below
-    // schema 29, raises it.
-    println!("resolved={resolved} refused_by_managed={refused_by_managed}");
-    let expected = if cfg!(feature = "service-profiles-v1") {
-        110
-    } else {
-        32
-    };
-    assert_eq!((resolved, refused_by_managed), (expected, 27));
+    println!("resolved={resolved} refused={refused}");
+    assert!(resolved >= 120 && refused >= 180, "{resolved} {refused}");
 }
 
 #[tokio::test]
@@ -143,31 +139,6 @@ async fn a_performance_request_resolves_a_profile_with_static_lighting() {
     assert_eq!(rig.port.state.lock().unwrap().writes, 2);
     let saved = rig.files.document("manual-overrides.json");
     assert_eq!(saved["overrides"]["performance"], 2);
-    rig.stop().await;
-}
-
-/// Managed `ProfileStore` refuses a saved profile with an unknown member, and
-/// so does the profile layer. The request resolves that layer before storing
-/// its override, so nothing is stored and no setter is submitted.
-#[tokio::test]
-async fn a_performance_request_over_profiles_the_decoder_refuses_stores_nothing() {
-    let files = MemoryFiles::default();
-    files.profiles(1);
-    let mut document = files.document("profiles.json");
-    document["profiles"]["pluggedIn"]["unknown"] = json!(1);
-    files.put("profiles.json", document);
-    files.commit_configuration();
-    let storage = Storage::open(Box::new(files.clone()), SID).unwrap();
-    assert!(storage.profiles().unwrap().is_some());
-    assert!(storage.profile_layer(&Foreground::default()).is_err());
-    let rig = Rig::new(files);
-    rig.get().await;
-    fresh_observe(&rig).await;
-    let before = rig.files.read("manual-overrides.json").unwrap();
-    let result = rig.set(1, value(2, 1)).await;
-    assert_ne!(result["result"]["status"], 1, "{result}");
-    assert_eq!(rig.files.read("manual-overrides.json").unwrap(), before);
-    assert_eq!(rig.port.state.lock().unwrap().writes, 0);
     rig.stop().await;
 }
 

@@ -24,20 +24,19 @@
 //!
 //! The same transaction migrates an older aggregate when the store opens, as
 //! managed's load does: see [`plan_migration`].
+use super::reader::{Committed, NAMES, inspect, read, read_documents, read_unrecorded, validator};
 use super::*;
-use crate::service_status::Snapshot;
+use crate::{configuration::Inspection, service_status::Snapshot};
 #[cfg(feature = "service-fan-stop-v1")]
 use openblade_domain::profile_set::preferences::FanStopSettings;
 use openblade_domain::profile_set::{
-    self as profile_set, Capabilities, ProfileSet, ValidationPolicy, Validator, encode,
+    self as profile_set, ProfileSet, encode,
     migrate::{self, Migration, Stored},
-    preferences::{Preferences, commit_marker, preferences_document, read_aggregate},
+    preferences::{Preferences, commit_marker, preferences_document},
     update,
 };
 use sha2::{Digest, Sha256};
 
-/// Managed `ConfigurationQuarantineBlockedMessage`.
-pub(in super::super) const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
 /// A transaction that left the exact prior aggregate in place.
 const RESTORED: &str = "The requested intent was rejected: The configuration aggregate could not be replaced. The saved configuration is unchanged.";
 /// A transaction whose restore could not be confirmed.
@@ -66,12 +65,6 @@ const MIGRATION_UNCHANGED: &str =
 /// A migration at open whose restore could not be confirmed.
 const MIGRATION_RECOVERY_REQUIRED: &str = "Configuration transaction recovery is required. The recovery-required record and the original transaction backups are preserved.";
 
-const NAMES: [&str; 3] = [
-    configuration::PROFILE,
-    configuration::PREFERENCES,
-    configuration::COMMIT,
-];
-
 /// What a profile save did, as the reply managed gives for it.
 #[derive(Debug, Eq, PartialEq)]
 pub(in super::super) enum ProfileSave {
@@ -84,88 +77,20 @@ pub(in super::super) enum ProfileSave {
     Blocked(&'static str),
 }
 
-/// Exact RZ09-0581 only: this composition serves no other model. Duplicates
-/// are found as managed finds them, not by the comparison the store was
-/// opened with.
-fn validator() -> (Capabilities, Validator) {
-    let capabilities = Capabilities::rz09_0581();
-    let policy = ValidationPolicy::for_capabilities(&capabilities, &capabilities);
-    let validator = Validator::new(policy, profile_set::text::same_ordinal_ignoring_case);
-    (capabilities, validator)
-}
-
-/// A committed aggregate as it is stored.
-struct Committed {
-    documents: [Option<Vec<u8>>; 3],
-    profiles: ProfileSet,
-    preferences: Preferences,
-    /// The stored documents are not what managed would write for them.
-    migrated: bool,
-}
-
-/// The committed aggregate a save builds on, or `None` where it is preserved:
-/// a recorded transaction preserves whatever the documents hold.
-fn committed(files: &dyn Files, validator: &Validator) -> io::Result<Option<Committed>> {
-    if files.read(configuration::RECOVERY_REQUIRED)?.is_some() {
-        return Ok(None);
-    }
-    read_committed(files, validator)
-}
-
-/// The three documents, when they are one committed aggregate this
-/// composition reads.
-fn read_committed(files: &dyn Files, validator: &Validator) -> io::Result<Option<Committed>> {
-    let prior = read_documents(files)?;
-    Ok(match inspect(&prior) {
+/// The committed aggregate a save builds on, or `None` where it is preserved.
+fn committed(files: &dyn Files) -> io::Result<Option<Committed>> {
+    match read(files) {
         // Managed materialises its safe defaults on load; an absent aggregate
         // is that same starting point here.
-        Inspection::Empty => Some(Committed {
-            documents: prior,
+        Ok(None) => Ok(Some(Committed {
+            documents: Default::default(),
             profiles: ProfileSet::safe_defaults(),
             preferences: Preferences::default(),
             migrated: true,
-        }),
-        Inspection::CommittedEnvelope { schema } => {
-            let (Some(profile), Some(preferences)) = (&prior[0], &prior[1]) else {
-                return Ok(None);
-            };
-            read_aggregate(schema, profile, preferences, validator)
-                .ok()
-                .map(|aggregate| Committed {
-                    profiles: aggregate.profiles,
-                    preferences: aggregate.preferences,
-                    migrated: aggregate.migrated,
-                    documents: prior,
-                })
-        }
-        // A schema-less legacy profile reaches a save only when the open
-        // left it unmigrated; it and every preserved state stay preserved.
-        _ => None,
-    })
-}
-
-/// The three documents as they are stored, in managed's order.
-fn read_documents(files: &dyn Files) -> io::Result<[Option<Vec<u8>>; 3]> {
-    let mut documents: [Option<Vec<u8>>; 3] = Default::default();
-    for (bytes, name) in documents.iter_mut().zip(NAMES) {
-        *bytes = files.read(name)?;
+        })),
+        Err(error) if is_configuration_refused(&error) => Ok(None),
+        read => read,
     }
-    Ok(documents)
-}
-
-/// The envelope inspection of `documents`, for a caller that found no record.
-fn inspect(documents: &[Option<Vec<u8>>; 3]) -> Inspection {
-    let file = |index: usize| {
-        documents[index]
-            .as_deref()
-            .map_or(ConfigFile::Missing, ConfigFile::Bytes)
-    };
-    configuration::inspect(configuration::Snapshot {
-        profile: file(0),
-        preferences: file(1),
-        commit: file(2),
-        recovery: RecoveryRecord::Missing,
-    })
 }
 
 /// The uppercase hexadecimal SHA-256 the marker binds each document with.
@@ -189,15 +114,9 @@ fn sha256(bytes: &[u8]) -> String {
 /// override document and the journal before [`Planned::write`] only when
 /// there is a migration to write.
 ///
-/// The caller has already refused a recorded transaction and pending
-/// override or journal evidence. The record guard below repeats that check
-/// for this function's own sake; at its one call site it cannot change the
-/// outcome, which holds only while the call stays after those checks.
-pub(super) fn plan_migration(
-    files: &dyn Files,
-    user_sid: &str,
-    same_path: fn(&str, &str) -> bool,
-) -> io::Result<Option<Planned>> {
+/// The caller has already refused pending override or journal evidence. A
+/// recorded transaction is the reader's to refuse.
+pub(super) fn plan_migration(files: &dyn Files, user_sid: &str) -> io::Result<Option<Planned>> {
     if files.read(configuration::RECOVERY_REQUIRED)?.is_some() {
         return Ok(None);
     }
@@ -218,7 +137,7 @@ pub(super) fn plan_migration(
         return Ok(None);
     };
     let intended = migration.documents(sha256);
-    if !reopens(&intended, same_path) {
+    if !reopens(&intended) {
         return Ok(None);
     }
     // Managed quarantines an aggregate whose migration does not read back:
@@ -228,7 +147,7 @@ pub(super) fn plan_migration(
     // that user's configuration stays active. The same change of the same
     // user's store is refused the same way without writing again.
     if held(user_sid, &change_id(&prior, &intended)) {
-        return Err(io::Error::other(QUARANTINE_BLOCKED));
+        return Err(configuration_refused());
     }
     Ok(Some(Planned {
         prior,
@@ -261,26 +180,22 @@ impl Planned {
         if !matches!(read_documents(files), Ok(documents) if documents == self.prior) {
             return Err(io::Error::other(MIGRATION_UNCHANGED));
         }
-        let (_, validator) = validator();
         let transaction = Transaction::new(
             files,
             &self.prior,
             self.intended,
             &self.migration.profiles,
             &self.migration.preferences,
-            &validator,
         );
-        transaction.run().map_err(|failure| {
-            io::Error::other(match failure {
-                Failure::Mismatched => {
-                    hold(&self.user_sid, &transaction.id);
-                    QUARANTINE_BLOCKED
-                }
-                Failure::RecoveryRequired => MIGRATION_RECOVERY_REQUIRED,
-                Failure::StageBlocked | Failure::Unchanged | Failure::Restored => {
-                    MIGRATION_UNCHANGED
-                }
-            })
+        transaction.run().map_err(|failure| match failure {
+            Failure::Mismatched => {
+                hold(&self.user_sid, &transaction.id);
+                configuration_refused()
+            }
+            Failure::RecoveryRequired => io::Error::other(MIGRATION_RECOVERY_REQUIRED),
+            Failure::StageBlocked | Failure::Unchanged | Failure::Restored => {
+                io::Error::other(MIGRATION_UNCHANGED)
+            }
         })
     }
 }
@@ -314,8 +229,8 @@ fn held(user_sid: &str, id: &str) -> bool {
 }
 
 /// `user_sid`'s store opened: another user's hold is forgotten, as managed
-/// loads that user's configuration again once this user has activated. A
-/// refused open, and this user's own, leave it.
+/// loads that user's configuration again once this user has activated, with a
+/// refused configuration or not. A failed open, and this user's own, leave it.
 pub(super) fn opened(user_sid: &str) {
     HELD.with_borrow_mut(|entry| {
         if entry.as_ref().is_some_and(|(sid, _)| sid != user_sid) {
@@ -329,10 +244,10 @@ fn hold(user_sid: &str, id: &str) {
     HELD.set(Some((user_sid.to_owned(), id.to_owned())));
 }
 
-/// Whether this service's own reader accepts `documents` as the stored
-/// aggregate. It reads the aggregate again before every later request and
-/// when it starts, so a set it refuses would close the store it was saved to.
-fn reopens(documents: &[Vec<u8>; 3], same_path: fn(&str, &str) -> bool) -> bool {
+/// Whether the reader accepts `documents` as the stored aggregate. It reads
+/// the aggregate again before every later request and when it starts, so a set
+/// it refuses would close the store it was saved to.
+fn reopens(documents: &[Vec<u8>; 3]) -> bool {
     struct Intended<'a>(&'a [Vec<u8>; 3]);
     impl Files for Intended<'_> {
         fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
@@ -343,7 +258,7 @@ fn reopens(documents: &[Vec<u8>; 3], same_path: fn(&str, &str) -> bool) -> bool 
             Err(denied())
         }
     }
-    aggregate(&Intended(documents), same_path).is_ok()
+    read(&Intended(documents)).is_ok()
 }
 
 /// The digest of a change from `prior` to `intended`, as the transaction
@@ -368,7 +283,6 @@ struct Transaction<'a> {
     /// What the intended documents must read back as.
     admitted: &'a ProfileSet,
     preferences: &'a Preferences,
-    validator: &'a Validator,
 }
 
 impl<'a> Transaction<'a> {
@@ -378,7 +292,6 @@ impl<'a> Transaction<'a> {
         intended: [Vec<u8>; 3],
         admitted: &'a ProfileSet,
         preferences: &'a Preferences,
-        validator: &'a Validator,
     ) -> Self {
         Self {
             files,
@@ -387,7 +300,6 @@ impl<'a> Transaction<'a> {
             intended,
             admitted,
             preferences,
-            validator,
         }
     }
 
@@ -464,18 +376,20 @@ impl<'a> Transaction<'a> {
     /// the intended documents and they read back as the admitted aggregate.
     /// A read that fails is an error, as managed's I/O exception is.
     fn verify(&self) -> io::Result<bool> {
-        Ok(
-            read_committed(self.files, self.validator)?.is_some_and(|stored| {
-                stored.profiles == *self.admitted
-                    && stored.preferences == *self.preferences
-                    && !stored.migrated
-                    && stored
-                        .documents
-                        .iter()
-                        .zip(&self.intended)
-                        .all(|(stored, intended)| stored.as_ref() == Some(intended))
-            }),
-        )
+        let stored = match read_unrecorded(self.files) {
+            Err(error) if is_configuration_refused(&error) => None,
+            read => read?,
+        };
+        Ok(stored.is_some_and(|stored| {
+            stored.profiles == *self.admitted
+                && stored.preferences == *self.preferences
+                && !stored.migrated
+                && stored
+                    .documents
+                    .iter()
+                    .zip(&self.intended)
+                    .all(|(stored, intended)| stored.as_ref() == Some(intended))
+        }))
     }
 
     /// Puts back whatever a failed replacement changed, then proves it.
@@ -581,7 +495,7 @@ impl Storage {
             return Ok(ProfileSave::Blocked(QUARANTINE_BLOCKED));
         }
         let (capabilities, validator) = validator();
-        let Some(saved) = committed(self.files.as_ref(), &validator)? else {
+        let Some(saved) = committed(self.files.as_ref())? else {
             return Ok(ProfileSave::Blocked(QUARANTINE_BLOCKED));
         };
         let admitted = match update::admit(
@@ -598,7 +512,7 @@ impl Storage {
             return Ok(ProfileSave::Rejected(TOO_LARGE.into()));
         }
         Ok(
-            match self.commit(&mut state, &saved, &admitted, None, &validator, UNREADABLE) {
+            match self.commit(&mut state, &saved, &admitted, None, UNREADABLE) {
                 Ok(()) => ProfileSave::Stored,
                 Err(message) => ProfileSave::Rejected(message.into()),
             },
@@ -617,7 +531,6 @@ impl Storage {
         saved: &Committed,
         profiles: &ProfileSet,
         preferences: Option<&Preferences>,
-        validator: &Validator,
         unreadable: &'static str,
     ) -> Result<(), &'static str> {
         let profile = encode::profile_document(profile_set::CURRENT_SCHEMA, profiles);
@@ -632,9 +545,9 @@ impl Storage {
             &sha256(&preference_bytes),
         );
         let intended = [profile, preference_bytes, marker];
-        // Managed `ValidatePreferences` and this service's own reader: the
-        // staged aggregate must read back before anything is written.
-        if !reopens(&intended, self.same_path) {
+        // Managed `ValidatePreferences`: the staged aggregate must read back
+        // before anything is written.
+        if !reopens(&intended) {
             return Err(unreadable);
         }
         Transaction::new(
@@ -643,7 +556,6 @@ impl Storage {
             intended,
             profiles,
             preferences.unwrap_or(&saved.preferences),
-            validator,
         )
         .run()
         .map_err(|failure| settle_failure(state, failure))
@@ -838,8 +750,7 @@ impl Storage {
         if configuration_quarantined(&state) {
             return Ok(PreferencesSave::Quarantined);
         }
-        let (_, validator) = validator();
-        let Some(saved) = committed(self.files.as_ref(), &validator)? else {
+        let Some(saved) = committed(self.files.as_ref())? else {
             return Ok(PreferencesSave::Quarantined);
         };
         if saved.profiles.battery.stop_fans_in_battery_saver == enabled {
@@ -848,7 +759,7 @@ impl Storage {
         let mut profiles = saved.profiles.clone();
         profiles.battery.stop_fans_in_battery_saver = enabled;
         Ok(
-            match self.commit(&mut state, &saved, &profiles, None, &validator, UNREADABLE) {
+            match self.commit(&mut state, &saved, &profiles, None, UNREADABLE) {
                 Ok(()) => PreferencesSave::Stored(saved.preferences),
                 Err(message) => PreferencesSave::Rejected(message.into()),
             },
@@ -868,8 +779,7 @@ impl Storage {
         if configuration_quarantined(&state) {
             return Ok(None);
         }
-        let (_, validator) = validator();
-        Ok(committed(self.files.as_ref(), &validator)?.map(|saved| saved.preferences))
+        Ok(committed(self.files.as_ref())?.map(|saved| saved.preferences))
     }
 
     /// One managed preference request from the stored preferences to the
@@ -894,8 +804,7 @@ impl Storage {
         if configuration_quarantined(&state) {
             return Ok(PreferencesSave::Quarantined);
         }
-        let (_, validator) = validator();
-        let Some(saved) = committed(self.files.as_ref(), &validator)? else {
+        let Some(saved) = committed(self.files.as_ref())? else {
             return Ok(PreferencesSave::Quarantined);
         };
         let mut staged = saved.preferences.clone();
@@ -908,7 +817,6 @@ impl Storage {
                 &saved,
                 &saved.profiles,
                 Some(&staged),
-                &validator,
                 PREFERENCES_UNREADABLE,
             ) {
                 Ok(()) => PreferencesSave::Stored(staged),
@@ -928,7 +836,7 @@ impl Storage {
     feature = "service-firmware-override-v1"
 ))]
 fn configuration_quarantined(state: &State) -> bool {
-    state.configuration_failed || state.configuration_changed
+    state.refused || state.configuration_failed || state.configuration_changed
 }
 
 /// The reply for a failed transaction. One whose restore could not be

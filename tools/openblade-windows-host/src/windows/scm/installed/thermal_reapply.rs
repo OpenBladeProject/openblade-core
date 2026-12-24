@@ -207,9 +207,13 @@ impl Runtime {
                 if is_competing_controller(&error) {
                     self.drop_for_controller(&sid, caller.session);
                 }
-                return Ok(Reapplied::blocked(format!(
-                    "Saved configuration or the current session is unavailable: {error}"
-                )));
+                let refused = self.refused_capture(
+                    reader,
+                    (&sid, caller.session),
+                    "Saved configuration or the current session is unavailable",
+                    &error,
+                );
+                return Ok(Reapplied::blocked(refused.message));
             }
         };
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));

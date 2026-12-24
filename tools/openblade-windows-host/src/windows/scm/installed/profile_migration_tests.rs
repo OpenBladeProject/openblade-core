@@ -146,7 +146,7 @@ fn every_managed_store_open_leaves_what_managed_leaves() {
         migrations >= 45 && preserved >= 50,
         "{migrations} {preserved}"
     );
-    assert_eq!(differences, 10);
+    assert_eq!(differences, 1);
 }
 
 /// Pending override or journal evidence refuses the open before the
@@ -210,11 +210,16 @@ fn a_migration_the_store_does_not_hold_is_quarantined_until_a_restart() {
     // The marker lands with other bytes: verification refuses it.
     model.fail(6, Fault::Padded);
 
-    let error = open(&model).err().unwrap();
+    // Production opens it as a refused store, as it does the held one below.
+    let kept = |model: &Model| {
+        Storage::open_with(Box::new(model.clone()), SID, str::eq_ignore_ascii_case)
+            .is_ok_and(|storage| storage.refused())
+    };
+    assert!(kept(&model));
 
-    assert_eq!(error.to_string(), QUARANTINE_BLOCKED);
     assert_eq!(model.snapshot(), source.files);
     let writes = model.writes.load(Ordering::Acquire);
+    assert!(kept(&model));
     for _ in 0..3 {
         let error = open(&model).err().unwrap();
         assert_eq!(error.to_string(), QUARANTINE_BLOCKED);
@@ -280,7 +285,8 @@ fn a_held_migration_belongs_to_one_store_and_one_change() {
 /// held user's configuration again only after another user has activated
 /// (`ServiceControlRuntime.cs:1456-1487`). An open the override document
 /// refuses leaves it, whether or not it planned a migration; one of a
-/// current store, which plans none, forgets it.
+/// current store, which plans none, forgets it, and so does one of a refused
+/// configuration.
 #[test]
 fn only_another_users_successful_open_forgets_a_hold() {
     const OTHER: &str = "S-1-5-21-111-222-333-1002";
@@ -310,11 +316,21 @@ fn only_another_users_successful_open_forgets_a_hold() {
         assert_eq!(held.writes.load(Ordering::Acquire), writes, "{aggregate}");
     }
 
-    let current = model(&case("schema 29 current aggregate is left alone").files);
-    Storage::open(Box::new(current.clone()), OTHER).unwrap();
-    assert_eq!(current.writes.load(Ordering::Acquire), 0);
-    open(&held).unwrap();
-    assert_eq!(held.snapshot(), migrated(&source.files));
+    for aggregate in [
+        "schema 29 current aggregate is left alone",
+        // That user activates with it too, on the defaults.
+        "schema 24 profile that is not JSON",
+    ] {
+        forget_mismatches();
+        let held = model(&source.files);
+        held.fail(6, Fault::Padded);
+        assert!(open(&held).is_err(), "{aggregate}");
+        let other = model(&case(aggregate).files);
+        Storage::open_with(Box::new(other.clone()), OTHER, str::eq_ignore_ascii_case).unwrap();
+        assert_eq!(other.writes.load(Ordering::Acquire), 0);
+        open(&held).unwrap();
+        assert_eq!(held.snapshot(), migrated(&source.files), "{aggregate}");
+    }
 }
 
 /// Another writer that replaces the stored aggregate while the open admits
@@ -378,12 +394,12 @@ fn documents_another_writer_changed_after_the_plan_are_left_unchanged() {
     assert_eq!(inner.snapshot(), migrated(&newer));
 }
 
-/// A declared difference is an aggregate no migration writes, so the open
-/// keeps its original order: the aggregate's refusal is the answer, before
+/// No migration writes an aggregate managed refuses, so the open keeps its
+/// original order: the aggregate's refusal is the answer, before
 /// the override document or the journal is admitted.
 #[test]
 fn an_aggregate_no_migration_writes_is_refused_before_the_override_or_journal() {
-    let refused = case("schema 21 with a null application profile");
+    let refused = case("schema 24 profile that is not JSON");
     for (name, bytes) in [
         (JOURNAL, b"not a journal\n".to_vec()),
         (OVERRIDES, b"{".to_vec()),
@@ -394,11 +410,7 @@ fn an_aggregate_no_migration_writes_is_refused_before_the_override_or_journal() 
 
         let error = open(&model).err().unwrap();
 
-        assert_eq!(
-            error.to_string(),
-            "Uncommitted or non-current profile aggregate is preserved; managed recovery or migration is required.",
-            "{name}"
-        );
+        assert_eq!(error.to_string(), QUARANTINE_BLOCKED, "{name}");
         assert_eq!(model.snapshot(), files, "{name}");
         assert_eq!(model.writes.load(Ordering::Acquire), 0, "{name}");
     }
@@ -699,32 +711,6 @@ fn a_restore_that_cannot_be_confirmed_keeps_the_record_and_says_so() {
     model.faults.lock().unwrap().clear();
     assert!(open(&model).is_err());
     assert_eq!(model.snapshot(), files);
-}
-
-#[test]
-fn a_migration_this_service_could_not_read_back_is_not_written() {
-    // Two application profiles this coarser reader holds to be one path:
-    // migrated, the store could not open on them, so they stay as they are.
-    let source = case("schema 24 committed aggregate");
-    let mut profile: Value = serde_json::from_slice(&source.files[NAMES[0]]).unwrap();
-    profile["profiles"]["applicationProfiles"] = json!([
-        application(0, "C:\\\u{131}\\Game.exe"),
-        application(1, "C:\\i\\Game.exe")
-    ]);
-    let mut files = source.files.clone();
-    let profile = serde_json::to_vec(&profile).unwrap();
-    let marker = commit_marker(24, &sha256(&profile), &sha256(&files[NAMES[1]]));
-    files.insert(NAMES[0].into(), profile);
-    files.insert(NAMES[2].into(), marker);
-    let ascii = model(&files);
-    assert!(Storage::open_with(Box::new(ascii.clone()), SID, str::eq_ignore_ascii_case).is_ok());
-    assert_ne!(ascii.snapshot(), files, "another comparison migrates them");
-
-    let refused = model(&files);
-    assert!(Storage::open_with(Box::new(refused.clone()), SID, coarser).is_err());
-
-    assert_eq!(refused.snapshot(), files);
-    assert!(refused.log.lock().unwrap().is_empty());
 }
 
 #[test]

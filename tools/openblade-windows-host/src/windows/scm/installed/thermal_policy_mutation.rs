@@ -94,8 +94,14 @@ impl Runtime {
                 if is_competing_controller(&error) {
                     self.drop_for_controller(&sid, caller.session);
                 }
-                return blocked(format!(
-                    "Saved configuration or the current session is unavailable: {error}"
+                return Ok((
+                    self.refused_capture(
+                        reader,
+                        (&sid, caller.session),
+                        "Saved configuration or the current session is unavailable",
+                        &error,
+                    ),
+                    false,
                 ));
             }
         };

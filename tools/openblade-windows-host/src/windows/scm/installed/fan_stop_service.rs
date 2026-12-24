@@ -526,6 +526,9 @@ struct Captured<'a> {
     runtime: &'a Runtime,
     reader: &'a ReadSource,
     pair: Option<(&'a str, u32)>,
+    /// An Automatic request reads no saved setting, so a refused saved
+    /// configuration never keeps it from handing an owned Stop back.
+    automatic: bool,
     last: Cell<Option<(Instant, bool)>>,
 }
 
@@ -535,6 +538,7 @@ impl<'a> Captured<'a> {
             runtime,
             reader,
             pair,
+            automatic: false,
             last: Cell::new(None),
         }
     }
@@ -556,9 +560,13 @@ impl<'a> Captured<'a> {
     /// [`CAPTURE_REUSE`]. Only fatal admission evidence is an error.
     fn capture(&self) -> io::Result<Option<PairCapture>> {
         let now = Instant::now();
+        let take = if self.automatic {
+            Runtime::capture_status
+        } else {
+            Runtime::capture
+        };
         let captured = match self.pair {
-            Some((sid, session)) => match self.runtime.capture(sid, session, self.reader.custody())
-            {
+            Some((sid, session)) => match take(self.runtime, sid, session, self.reader.custody()) {
                 Ok((storage, fresh)) => fresh.authorize().is_some().then_some((storage, fresh)),
                 Err(error) if is_fatal_admission(&error) => {
                     self.last.set(Some((now, false)));
@@ -937,6 +945,11 @@ impl Runtime {
         let entry = match self.capture(sid, caller.session, reader.custody()) {
             Ok(captured) => Some(captured),
             Err(error) if is_fatal_admission(&error) => return Err(error),
+            // An Automatic request still hands an owned Stop back.
+            Err(error) if stop && is_configuration_refused(&error) => {
+                self.publish_refusal(reader, (sid, caller.session), &error);
+                return Ok(Outcome::blocked(QUARANTINE_BLOCKED));
+            }
             Err(error) => {
                 #[cfg(feature = "service-profile-triggers-v1")]
                 if is_competing_controller(&error) {
@@ -974,7 +987,10 @@ impl Runtime {
         }
         let context = Request {
             service,
-            captured: Captured::new(self, reader, Some((sid, caller.session))),
+            captured: Captured {
+                automatic: !stop,
+                ..Captured::new(self, reader, Some((sid, caller.session)))
+            },
             entry,
             status,
             deadline,

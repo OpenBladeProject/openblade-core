@@ -691,10 +691,7 @@ async fn storage_in_low_power_keeps_every_other_admission() {
         "Saved thermal configuration or fresh admission is unavailable: permission denied";
     const FAN_CAPTURE: &str = "Fan configuration admission failed: permission denied";
     const FENCED: &str = "An earlier thermal submission requires read-only reconciliation.";
-    const NOT_ACCEPTED: [&str; 2] = [
-        "Performance intent was not accepted; admission or protected persistence failed.",
-        "Fan intent was not accepted; fresh admission or persistence did not complete.",
-    ];
+    const REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
     // `scoped` is the production-modelled capture, which refuses at capture;
     // the rig's own `Fresh` reaches the storage admission after its write
     // admission refused. The rig's `Fresh` models no console.
@@ -711,8 +708,8 @@ async fn storage_in_low_power_keeps_every_other_admission() {
                 "Current fan admission is unavailable.",
             ],
         ),
-        ("configuration", true, NOT_ACCEPTED),
-        ("configuration", false, NOT_ACCEPTED),
+        ("configuration", true, [REFUSED, REFUSED]),
+        ("configuration", false, [REFUSED, REFUSED]),
         ("fenced", true, [FENCED, FENCED]),
         ("fenced", false, [FENCED, FENCED]),
     ] {
@@ -1460,14 +1457,12 @@ async fn an_invalid_active_rule_stores_no_intent_in_low_power() {
     suspend(&rig);
     let performance = rig.set(3, value(4, 1)).await;
     let fans = rig.request(fan_request(4, Some(3), 3700)).await;
-    assert_eq!(
-        performance["result"],
-        json!({"status":2,"message":"Performance intent was not accepted; admission or protected persistence failed."})
-    );
-    assert_eq!(
-        fans["result"],
-        json!({"status":2,"message":"Fan intent was not accepted; fresh admission or persistence did not complete."})
-    );
+    for reply in [&performance, &fans] {
+        assert_eq!(
+            reply["result"],
+            json!({"status":2,"message":"OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration."})
+        );
+    }
     assert_eq!(rig.files.read("manual-overrides.json").unwrap(), stored);
     assert_eq!(writes(&rig), before);
     rig.origin.stop();

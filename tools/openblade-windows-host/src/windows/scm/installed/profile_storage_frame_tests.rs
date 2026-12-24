@@ -46,15 +46,13 @@ fn sized(count: usize) -> ProfileSet {
 fn holding(profiles: &ProfileSet) -> (Model, Arc<Storage>) {
     let model = Model::committed();
     let storage = model.storage();
-    let (_, validator) = validator();
-    let saved = committed(&model, &validator).unwrap().unwrap();
+    let saved = committed(&model).unwrap().unwrap();
     storage
         .commit(
             &mut storage.state.lock().unwrap(),
             &saved,
             profiles,
             None,
-            &validator,
             "unreadable",
         )
         .unwrap();

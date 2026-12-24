@@ -277,8 +277,7 @@ impl Runtime {
             return refused(Outcome::blocked(CUSTODY));
         };
         reader.custody().verify_integrity()?;
-        let unavailable =
-            |error: io::Error| Outcome::blocked(format!("{PREFERENCES_UNAVAILABLE}: {error}"));
+        let unavailable = |error: io::Error| unavailable_reply(PREFERENCES_UNAVAILABLE, &error);
         let storage = match self.preferences_storage(sid, caller.session, reader.custody()) {
             Ok(storage) => storage,
             Err(error) if is_fatal_admission(&error) => return Err(error),
