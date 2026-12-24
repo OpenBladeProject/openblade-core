@@ -236,6 +236,42 @@ pub struct Entry {
     pub progress: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fan: Option<crate::fan_history::FanRecord>,
+    /// Present exactly on a Reconciled row (`fan_history::RECONCILED`), so
+    /// every other row keeps its bytes. A reader without it refuses the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciled: Option<crate::fan_history::Reconciled>,
+}
+impl Entry {
+    /// The progress this row leaves its request at: a Reconciled row stands
+    /// for the owned (30) or the Automatic (50) row its reading proves, and
+    /// every other row for its own. `None` for a Reconciled row that proves
+    /// neither, which no reader admits.
+    pub fn stage(&self) -> Option<u8> {
+        if self.progress != crate::fan_history::RECONCILED {
+            return Some(self.progress);
+        }
+        self.fan.as_ref()?.reconciles(self.reconciled.as_ref()?)
+    }
+    /// Whether this row took manual fans that a later row must hand back.
+    pub fn owns_fans(&self) -> bool {
+        self.fan.is_some() && self.stage() == Some(30)
+    }
+    /// The longest row this fan request may still write, for capacity
+    /// reservations: a Reconciled one, which may replace its 30 and its 50.
+    pub fn widest_fan_row(&self) -> Self {
+        Self {
+            progress: crate::fan_history::RECONCILED,
+            reconciled: Some(crate::fan_history::Reconciled {
+                of: 43,
+                observed: [[7, 1]; 2],
+            }),
+            ..self.clone()
+        }
+    }
+    /// Whether this row left the fans in firmware's hands.
+    pub fn ends_fans(&self) -> bool {
+        self.fan.is_some() && matches!(self.stage(), Some(50 | 51))
+    }
 }
 /// Whether a row claims owned HyperBoost (`thermal_mutation::HYPERBOOST`)
 /// with a requested override: the entry stores no intent, so its rows carry
@@ -276,8 +312,8 @@ pub fn rows(
 /// against them.
 #[derive(Default)]
 pub struct Owners {
-    /// The fan record that took manual fans (30) and has not handed them
-    /// back (50 or 51).
+    /// The fan row that took manual fans (`Entry::owns_fans`) and has not
+    /// handed them back (`Entry::ends_fans`).
     pub fan: Option<Entry>,
     /// The temporary-charge enable that settled (72 or 73) with the charge
     /// enabled, until another temporary-charge request settles.
@@ -298,7 +334,7 @@ fn rows_from(
     if bytes.len() > SEGMENT || !bytes.is_empty() && !bytes.ends_with(b"\n") {
         return Err(deny());
     }
-    let mut owned = last.as_ref().filter(|e| e.progress == 30).cloned();
+    let mut owned = last.as_ref().filter(|e| e.owns_fans()).cloned();
     let mut temporary_owner: Option<Entry> = None;
     // The automatic cancel request that replaced the live enable's reserved
     // IDs. No other automatic cancel of that enable may follow it, so one
@@ -333,6 +369,15 @@ fn rows_from(
             return Err(deny());
         }
         let entry: Entry = serde_json::from_slice(line).map_err(|_| deny())?;
+        // Present exactly on a Reconciled row; an explicit null has no meaning.
+        if shape.get("reconciled").is_some() != (entry.progress == crate::fan_history::RECONCILED)
+            || entry.reconciled.is_none() && shape.get("reconciled").is_some()
+        {
+            return Err(deny());
+        }
+        if entry.reconciled.is_some() {
+            crate::fan_history::validate_numbers(&shape["reconciled"])?;
+        }
         if let Some(tfc) = &entry.tfc {
             crate::fan_history::validate_numbers(&shape["tfc"])?;
             tfc.validate()?;
@@ -374,7 +419,7 @@ fn rows_from(
             } else if let Some(f) = &entry.fan {
                 entry.requested.is_some()
                     || entry.destination != 0
-                    || !f.valid_progress(entry.progress)
+                    || !entry.stage().is_some_and(|p| f.valid_progress(p))
                     || f.hash()? != entry.intent
             } else {
                 !valid_progress(entry.destination, entry.progress)
@@ -455,6 +500,7 @@ fn rows_from(
             && owned.as_ref().is_some_and(|owner| {
                 let mut resumed = owner.clone();
                 resumed.progress = entry.progress;
+                resumed.reconciled = None;
                 serde_json::to_vec(&resumed).ok() == serde_json::to_vec(&entry).ok()
             });
         if let Some(p) = &last {
@@ -486,7 +532,12 @@ fn rows_from(
                                 |b| b.follows(p.progress, entry.progress),
                             )
                         },
-                        |f| f.follows(p.progress, entry.progress),
+                        |f| match &entry.reconciled {
+                            Some(reading) => reading.of == p.progress,
+                            None => p
+                                .stage()
+                                .is_some_and(|prior| f.follows(prior, entry.progress)),
+                        },
                     )
                 {
                     return Err(deny());
@@ -494,7 +545,7 @@ fn rows_from(
             } else if !settled(p.progress)
                 || !resumed_release
                     && (entry.progress != 0
-                        || p.progress == 30
+                        || p.owns_fans()
                             && (entry.fan.is_none()
                                 && !((entry.battery.is_some() || entry.tfc.is_some())
                                     && p.fan.as_ref().is_some_and(|f| {
@@ -510,9 +561,9 @@ fn rows_from(
             return Err(deny());
         }
         if entry.fan.is_some() {
-            if entry.progress == 30 {
+            if entry.owns_fans() {
                 owned = Some(entry.clone());
-            } else if matches!(entry.progress, 50 | 51) {
+            } else if entry.ends_fans() {
                 owned = None;
             }
         }
@@ -1761,6 +1812,7 @@ mod tests {
                     destination,
                     intent: digest(b"null"),
                     progress,
+                    reconciled: None,
                 };
                 bytes.extend(serde_json::to_vec(&entry).unwrap());
                 bytes.push(b'\n');

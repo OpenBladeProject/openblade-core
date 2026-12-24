@@ -184,7 +184,9 @@ Fan progress uses 0 for Prepared, 10–17 for indexed setter intent/ACK, 30 for
 mode-proven manual ownership, 31 for owned release preparation, 40–43 for
 release intent/ACK and 50 for independent Automatic proof. The linked-v2 and
 v3 contracts add 51: an owned 30 row closed because Automatic was observed,
-with no setter. The row keeps the owner's recorded selector. Numeric 6 remains
+with no setter. The row keeps the owner's recorded selector. 90 closes a
+request that stopped between its setters after a reading of the fans
+([Interrupted fan changes](#interrupted-fan-changes)). Numeric 6 remains
 Prepared-only KnownNotSubmitted after positive native retirement. Progress 30
 completes the explicit request while retaining its firmware handback obligation.
 Transport retirement alone cannot settle that obligation. Partial/future/foreign
@@ -415,10 +417,8 @@ Deviations from managed:
 - A change between battery and external power stops every recipe before its
   next setter. Managed continues one from Balanced and a target-only change
   under Performance, Silent or Custom. A stop before the first setter leaves
-  nothing behind. A stop after it leaves the row unsettled: the fans stay as
-  the last setter left them, and later thermal writes, Stop's hand-back and a
-  restart write nothing. Nothing in the native Service settles such a row yet.
-  This is a known gap, on external power too. Stage P53 covers it.
+  nothing behind. A stop after it leaves the row unsettled until a reading
+  settles it ([Interrupted fan changes](#interrupted-fan-changes)).
 - New targets over manual fans under Custom are refused; managed writes the
   target pair.
 - An explicit battery preset over fans that an earlier Service process left
@@ -476,7 +476,7 @@ OpenBlade owns and owned Stop:
 A stage that moved before the first setter sends nothing. The row closes as
 known not submitted (6), and the reply says that the performance mode or the
 fans changed and asks for Automatic again. After the first setter the row stays
-unsettled, as for every stop there; stage P53 covers settling such rows. An
+unsettled until a reading finds both fans Automatic, as for every stop there. An
 owned Stop that finds another selector writes nothing and keeps the owner's
 record.
 
@@ -507,6 +507,84 @@ every source too; native Fan Stop hands back through its guardian instead.
 `fan-recipe-vectors.json` records managed's setters, refusals and rereads, and
 `fan_recipe`'s tests replay every row. The return has not been physically
 validated through the native Service.
+
+## Interrupted fan changes
+
+A suspend, a lock, a power change, a canceled request or a timeout can stop a fan
+change between its setters ([A notice inside a recipe](#a-notice-inside-a-recipe)
+says what cannot). Its journal row stays open, and an open row
+refuses every later performance, fan and battery write. The Service settles the
+row by reading (`fan_settlement.rs`). It sends no setter to find out, and it
+repeats none.
+
+A look reads both fans twice, 210 ms apart: `0D/82` for each, and `0D/87` for
+the two levels when both fans report Custom. It reads no `07/8C`, so it runs on
+battery and on every charger. Both readings must agree.
+
+| Last row | Both fans read | Result |
+| --- | --- | --- |
+| Any, once a setter or a hand-back began | Automatic, under one known mode, with readable levels under Custom | Closed. OpenBlade owns no fans, and an earlier owner ends too |
+| Acknowledged setter of a change to manual fans | Manual, under the change's mode | Closed. OpenBlade owns the fans |
+| Anything else | | Open, with a message that says what was read |
+
+Automatic closes a row whatever the last setter did, as managed's
+`ExactFanControlOwnership.ObserveTopology` ends ownership on any confirmed
+Automatic. Manual fans are owned only after a setter of that change was
+acknowledged; the reading alone proves no owner.
+
+These states need a write, or better evidence, to settle, so the row stays open:
+
+- manual fans after a setter without its acknowledgement;
+- manual fans after a return to Automatic began, a hand-back that stopped before
+  its first setter included;
+- two fans that differ, as when firmware keeps a flag for each fan;
+- manual fans under a mode the change does not name;
+- manual fans after a look met another Razer controller, which may have set them
+  itself. This holds for the rest of the process, also once that controller has
+  exited. Incomplete controller detection only delays the look, and a controller
+  that comes and goes between two looks is not seen;
+- fans that do not answer, or answer twice differently, and a store whose last
+  write is in doubt.
+
+An owner found this way hands back at Stop and gives way to the next request
+like any other. If the change stopped before its last setter, its speeds are not
+known to run: the curve loop does not step it, and the thermal convergence check
+does not take it for the saved setting. Nothing applies the saved speeds by
+itself, except a reconciliation that was already waiting, which runs in the same
+tick, and Maintain desired state where the user enabled it.
+
+A step of the curve loop stays halted after this, whichever setter it stopped at
+([Manual fan curve](#manual-fan-curve-service-fan-curve-v1)).
+
+The Service looks at once, then when its lifecycle epoch moves (a resume, a power
+change, an unlock) or after 15 seconds, managed's periodic observation interval.
+In low power, or while another operation runs, it reads nothing. One admission
+covers a look: the same user, device custody and generation as the interrupted
+change, and no competing controller. It is checked before each exchange and again
+before the row. If a notice arrives in between, nothing is written or reported,
+and the next look starts over. Without the same user, saved settings, custody
+and generation no look follows, and the row stays open until the Service ends.
+
+`controlsOffReason` stays empty until a look has left the row open, or no look
+can follow. Then it says that a change is unconfirmed, until a later look closes
+the row ([package epochs](windows-native-package-epochs.md)).
+
+Stop looks once before it refuses with "Fan submission remains unresolved at
+Stop.", and then hands back what it proved. It looks once more when its own
+hand-back stops after a setter. Both use the Service's cleanup admission, which
+needs no signed-in user.
+
+The row has progress 90 and repeats the open row, plus
+`"reconciled":{"of":11,"observed":[[0,1],[0,1]]}`: the progress it closes, and
+each fan's selector and manual flag. Whether OpenBlade owns the fans follows from
+those values and the record, and both readers derive it (`FanRecord::reconciles`,
+`WindowsNativeFanHistory.Reconciles`). A row that proves nothing is refused, and
+so is any later row that its result does not allow. A reader from before this
+row refuses the history without deleting it. `thermal-reconcile-v1.json` pins the
+accepted and refused histories for both readers.
+
+Only the process that wrote the open row settles it. After a restart the row
+stays open and the Service stays recovery-only.
 
 ## Manual fan curve (`service-fan-curve-v1`)
 
@@ -598,7 +676,8 @@ or at its first refusal. A step is bounded by the reconciliation budget.
 A step that may have been submitted without confirmation halts the loop.
 Nothing is replayed, the store's fence is reconciled read-only as for every
 writer, and Stop refuses while it stands. The halt ends only when another
-fan write establishes an owner the loop did not make. Stop hands an owned
+fan write establishes an owner the loop did not make; a reading that settles
+the step does not end it. Stop hands an owned
 curve back to Automatic through the owned cleanup, at the record's own
 targets and selector, and leaves the saved ManualCurve intent unchanged.
 That cleanup is admitted as every owner's is; the closed step scope does
@@ -631,11 +710,19 @@ Deviations from managed:
   own the manual fans before the reconciliation's reading, as after a fan
   change outside OpenBlade.
 - A step stopped between its two setters, by Stop for example, leaves one
-  channel at the new target and its journal row unsettled. The loop halts,
-  and Stop refuses to hand the fans back ("Fan submission remains
-  unresolved at Stop."). No read-only reconciliation settles that row yet, so
-  the fans stay as they are and thermal writes stay blocked, after a restart
-  too. This is a known gap, for a step on external power as for any other.
+  channel at the new target and its journal row unsettled. The loop halts.
+  Where the sent setter was acknowledged, a reading makes OpenBlade the owner
+  again ([Interrupted fan changes](#interrupted-fan-changes)). The fans then
+  keep the speeds they have, and no step follows, until a fan request or a
+  power change enters the curve again.
+- The same holds for a step that stopped after both setters, before a reading
+  confirmed them. OpenBlade then owns the exact speeds it sent, so a
+  reconciliation finds the curve running and does not enter it again.
+- While the halt holds, every status carries managed's sentence, "Automatic
+  fan-curve maintenance will not replay the target write until an explicit fan
+  action establishes fresh ownership." Managed says it once, and also lists
+  Fans as changed until that action. Native lists no change, because the fans
+  run OpenBlade's own speeds.
 
 Validation is offline: injected temperatures, the scripted mutation fixture
 and held test clocks (`readiness_tests/fan_curve_loop.rs`). No hardware

@@ -1772,9 +1772,11 @@ pub(super) struct WriteFence {
     /// The same for a write no journal row records: the latched lighting doubt
     /// and an uncertain GPU clock submission.
     pub(super) in_doubt: u8,
-    /// The journal's last row is not settled and nothing in this process will
-    /// settle it (`Storage::row_left_open`). A write that is still running
-    /// leaves such a row too (`ReadSource::derive_writes_blocked`).
+    /// The journal's last row is not settled (`Storage::row_unsettled`), as it
+    /// is not while its own write job runs (`ReadSource::runs_its_row`).
+    pub(super) row_unsettled: bool,
+    /// The same, and nothing in this process will settle it
+    /// (`Storage::row_left_open`).
     pub(super) row_open: bool,
     /// The saved settings hold every write through this store
     /// (`Storage::configuration_held`).
@@ -1844,7 +1846,7 @@ pub(super) struct ReadSource {
     // Whether the journal ended in an unsettled row before the running write
     // job (`job_started`).
     #[cfg(feature = "service-thermal-mutation-v1")]
-    row_open_before: Rc<std::cell::Cell<bool>>,
+    row_unsettled_before: Rc<std::cell::Cell<bool>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     phase: Rc<std::cell::Cell<MutationPhase>>,
     // Retain original request/owner proof after uncertain settlement; never retry.
@@ -2056,7 +2058,7 @@ impl ReadSource {
             #[cfg(feature = "service-thermal-mutation-v1")]
             run_unrecorded: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
-            row_open_before: Rc::default(),
+            row_unsettled_before: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             phase: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3152,7 +3154,7 @@ impl ReadSource {
 /// evidence of a Balanced pair, may outlive it. A 00/04 keyboard write
 /// cannot, and neither can a keyboard lighting job, whose only setters are
 /// 03/03, 03/00 and 03/02 (its keepalive runs every 5 s), nor the Fan Stop
-/// entry reading, which sends none.
+/// entry reading and the look at an interrupted fan change, which send none.
 #[cfg(all(
     any(
         feature = "service-live-readings-v1",
@@ -3173,8 +3175,7 @@ fn changes_pair(permit: &dyn crate::discovery::performance::mutation::Permit) ->
     if permit.fan_stop_entry().is_some() {
         return false;
     }
-    let _ = permit;
-    true
+    !permit.settles_fans()
 }
 
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3535,14 +3536,17 @@ impl ReadSource {
     }
     /// Registers the write job that is about to run.
     fn job_started(&self) {
-        self.row_open_before.set(self.write_fence().row_open);
+        self.row_unsettled_before
+            .set(self.write_fence().row_unsettled);
         self.phase.set(MutationPhase::Active);
     }
     /// Whether the running write job owns the journal's unsettled row, so what
     /// it leaves is not known yet. A row left before the job is another's: no
     /// job adds a row over it, and a lighting or keyboard job may still run.
     fn runs_its_row(&self, fence: WriteFence) -> bool {
-        self.phase.get() == MutationPhase::Active && fence.row_open && !self.row_open_before.get()
+        self.phase.get() == MutationPhase::Active
+            && fence.row_unsettled
+            && !self.row_unsettled_before.get()
     }
     /// Managed `UnconfirmedWrites` (`observation::subsystem` bits): the
     /// journal's row, which names nothing while its own write job is still
@@ -3595,6 +3599,7 @@ impl ReadSource {
             owns_hyperboost: false,
             unconfirmed: subsystem::JOURNALED,
             in_doubt: 0,
+            row_unsettled: false,
             row_open: false,
             settings_held: false,
             journal_held: false,
@@ -3636,6 +3641,7 @@ impl ReadSource {
                 owns_hyperboost,
                 unconfirmed,
                 in_doubt: 0,
+                row_unsettled: false,
                 row_open: false,
                 settings_held: false,
                 journal_held: false,
@@ -4374,10 +4380,17 @@ mod tests {
 
     /// A row whose write is still running is not in doubt; a doubt no row
     /// records stays named beside it. Once that write has ended, the row keeps
-    /// the controls off, and a later job without a row changes nothing.
+    /// the controls off, and a later job without a row changes nothing. A row
+    /// whose reading is still due stays named without a reason.
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[tokio::test]
     async fn a_write_in_flight_names_no_unconfirmed_subsystem() {
+        for (left, reason) in [(true, ControlsOff::ChangeUnconfirmed as i32), (false, 0)] {
+            a_running_row_is_not_in_doubt(left, reason).await;
+        }
+    }
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    async fn a_running_row_is_not_in_doubt(left: bool, unconfirmed: i32) {
         let (source, ..) = compose(BlockAt::Verify);
         let row = Rc::new(std::cell::Cell::new(false));
         let open = row.clone();
@@ -4386,10 +4399,11 @@ mod tests {
                 pending: true,
                 unconfirmed: if open.get() { subsystem::BATTERY } else { 0 },
                 in_doubt: subsystem::LIGHTING,
-                row_open: open.get(),
+                row_unsettled: open.get(),
+                row_open: open.get() && left,
                 // A row its job could not store gave the store up as well.
-                settings_held: open.get(),
-                journal_held: open.get(),
+                settings_held: open.get() && left,
+                journal_held: open.get() && left,
                 ..WriteFence::default()
             })
         }));
@@ -4399,7 +4413,6 @@ mod tests {
             assert_eq!(value["controlsOffReason"], reason);
             assert_eq!(value["writesBlocked"], true);
         };
-        let unconfirmed = ControlsOff::ChangeUnconfirmed as i32;
         source.job_started();
         row.set(true);
         expect(serde_json::json!([3]), 0);

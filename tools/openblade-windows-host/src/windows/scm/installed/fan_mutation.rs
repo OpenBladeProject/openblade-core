@@ -8,6 +8,9 @@ use openblade_domain::{
     fan_recipe::{FanIntent, automatic_handback},
 };
 use serde_json::{Value, json};
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_settlement.rs"]
+pub(super) mod settlement;
 // One admitted fan request and the status it was read against.
 pub(in super::super) struct FanRequest {
     pub(in super::super) caller: Caller,
@@ -167,6 +170,15 @@ pub(super) struct FanPermit {
     settled: Arc<SettledPins>,
     accepted: AtomicBool,
     owned: AtomicBool,
+    // This owner's request was cut before its last setter (`settlement`): it
+    // owns the manual fans, but its speeds are not known to run.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    partial: AtomicBool,
+    // A competing controller ran while this request's row was open
+    // (`settlement`): manual fans may be that controller's from then on, so
+    // the row closes only on Automatic fans.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    contested: AtomicBool,
     release: AtomicBool,
     prepared: AtomicBool,
     joined: AtomicBool,
@@ -197,6 +209,15 @@ impl FanPermit {
     /// Appends `progress` for this owner's exact record. A cleanup row is
     /// journaled under that cleanup scope's custody admission.
     fn write_in(&self, progress: u8, cleanup: Option<CleanupScope>) -> io::Result<()> {
+        self.write_row(progress, None, cleanup)
+    }
+    /// `write_in` with what a Reconciled row read (`settlement`).
+    fn write_row(
+        &self,
+        progress: u8,
+        reconciled: Option<openblade_domain::fan_history::Reconciled>,
+        cleanup: Option<CleanupScope>,
+    ) -> io::Result<()> {
         let record = self
             .record
             .lock()
@@ -216,6 +237,7 @@ impl FanPermit {
             intent: record.hash()?,
             progress,
             fan: Some(record),
+            reconciled,
         };
         self.storage
             .record_fan(entry, cleanup)
@@ -592,11 +614,12 @@ impl FanPermit {
         )
     }
     /// The curve this permit holds as the fan owner: its v4 record names the
-    /// curve with its targets, it has not been handed back, and its store
-    /// still owes the handback.
+    /// curve with its targets, all of them sent, it has not been handed back,
+    /// and its store still owes the handback.
     #[cfg(feature = "service-fan-curve-v1")]
     fn held_curve(&self) -> io::Result<Option<CurveOwner>> {
         if !self.owned.load(Ordering::Acquire)
+            || self.partial.load(Ordering::Acquire)
             || self.release.load(Ordering::Acquire)
             || !self.storage.outstanding_fan()
         {
@@ -1533,6 +1556,14 @@ impl Runtime {
         let owner = self.fan_owner.borrow().clone()?;
         owner.held_curve().ok().flatten()
     }
+    /// The request of the live fan owner, whose speeds may not all have been
+    /// sent (`FanPermit::partial`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn fan_owner_request(&self) -> Option<String> {
+        let owner = self.fan_owner.borrow();
+        let owner = owner.as_ref().filter(|p| p.owned.load(Ordering::Acquire))?;
+        Some(owner.request.clone())
+    }
     /// The curve the loop may step: the live owner's, exactly owned now
     /// (`exactly_owned_curve` with the drift tracker as it stands). A
     /// poisoned lock reads as none, which the loop does not admit.
@@ -1546,8 +1577,9 @@ impl Runtime {
 impl Runtime {
     /// Managed `IsExactFanIntentOwned` for the saved fan `desired` settings
     /// of `sid` at class `power`: this user's fan owner has not handed its
-    /// manual fans back, it wrote exactly those settings at that class, and
-    /// a reading confirmed them as OpenBlade's own with no fan change since.
+    /// manual fans back, it wrote exactly those settings at that class, all
+    /// of them, and a reading confirmed them as OpenBlade's own with no fan
+    /// change since.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(in super::super) fn owns_exact_fans(
         &self,
@@ -1563,6 +1595,7 @@ impl Runtime {
         owner.is_some_and(|permit| {
             permit.sid == sid
                 && permit.session == session
+                && !permit.partial.load(Ordering::Acquire)
                 && permit.storage.outstanding_fan()
                 && permit
                     .owned_class
@@ -2005,6 +2038,10 @@ impl Runtime {
             settled: self.settled_pins.clone(),
             accepted: AtomicBool::new(false),
             owned: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            partial: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            contested: AtomicBool::new(false),
             release: AtomicBool::new(false),
             prepared: AtomicBool::new(false),
             joined: AtomicBool::new(false),
@@ -2527,6 +2564,10 @@ impl Runtime {
         };
         // Always join original active work before checking positive ownership.
         reader.drain_active().await?;
+        // A change interrupted between its setters is looked at once more:
+        // only a reading that proves the fans' state closes its row.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.settle_fans_at_stop(reader, deadline).await?;
         let latest = self
             .fan_pending
             .borrow()
@@ -2551,6 +2592,15 @@ impl Runtime {
             ));
         }
         let result = self.run_owned_stop(reader, &permit, deadline).await;
+        // A handback cut between its setters may still have returned the
+        // fans: a look that reads both Automatic confirms it.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if permit.storage.pending() && !result.as_ref().is_err_and(is_fatal_admission) {
+            self.settle_fans_at_stop(reader, deadline).await?;
+            if !permit.storage.pending() && permit.storage.fans_ended() {
+                return Ok(());
+            }
+        }
         if !matches!(permit.storage.progress(), Some(50 | 51)) || result?.is_none() {
             return Err(io::Error::other(
                 "Automatic fan handback was not independently confirmed; evidence is retained.",

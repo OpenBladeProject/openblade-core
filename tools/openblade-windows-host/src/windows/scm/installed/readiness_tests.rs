@@ -963,9 +963,28 @@ struct LifecycleSource {
     source: Rc<RefCell<Option<SharedSource>>>,
     reconciled: Rc<Cell<usize>>,
     unlocked: Rc<Cell<usize>>,
+    // The looks at an interrupted fan change, each before that tick's
+    // reconciliation and with the source lock released.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    settled: Rc<Cell<usize>>,
 }
 #[cfg(feature = "service-profile-triggers-v1")]
 impl StatusSource for LifecycleSource {
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<Reconciling> {
+        let power = self.inner.power_checks.get();
+        let source = self.source.borrow().clone();
+        let (settled, reconciled) = (self.settled.clone(), self.reconciled.clone());
+        Some(Box::pin(async move {
+            assert_eq!(
+                (power, settled.get()),
+                (reconciled.get() + 1, reconciled.get())
+            );
+            assert!(source.is_none_or(|source| source.try_lock().is_ok()));
+            settled.set(settled.get() + 1);
+            Ok(())
+        }))
+    }
     fn snapshot(&mut self, caller: Caller, at: Instant) -> Pending<'_, Snapshot> {
         self.inner.snapshot(caller, at)
     }
@@ -983,6 +1002,8 @@ impl StatusSource for LifecycleSource {
         let source = self.source.borrow().clone();
         let reconciled = self.reconciled.clone();
         let unlocked = self.unlocked.clone();
+        #[cfg(feature = "service-fan-mutation-v2")]
+        assert_eq!(self.settled.get(), reconciled.get() + 1);
         Some(Box::pin(async move {
             // Created after this tick's power check.
             assert_eq!(power, reconciled.get() + 1);
@@ -1018,6 +1039,8 @@ async fn a_serving_loop_tick_runs_the_lifecycle_reconciliation() {
         source: source.clone(),
         reconciled: reconciled.clone(),
         unlocked: unlocked.clone(),
+        #[cfg(feature = "service-fan-mutation-v2")]
+        settled: Rc::default(),
     });
     *source.borrow_mut() = Some(ports.source.clone());
     let (shutdown, receiver) = oneshot::channel();
@@ -1131,6 +1154,8 @@ async fn a_serving_loop_tick_runs_the_driver_mode_step_after_the_power_check() {
             source: source.clone(),
             reconciled: reconciled.clone(),
             unlocked: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            settled: Rc::default(),
         },
         maintained: maintained.clone(),
         unlocked: unlocked.clone(),

@@ -13,6 +13,9 @@ pub(crate) struct State {
     pub(crate) temporary_raw: u8,
     pub(crate) temporary_reads: usize,
     pub(crate) temporary_replies: std::collections::VecDeque<u8>,
+    /// The selector and manual flag the next 0D/82 reads answer, in order,
+    /// before the fixture's own.
+    pub(crate) zone_replies: std::collections::VecDeque<[u8; 2]>,
     pub(crate) temporary_bad_ack: bool,
     pub(crate) temporary_fail_read: bool,
     pub(crate) temporary_bad_read: bool,
@@ -84,6 +87,9 @@ pub(crate) struct State {
     // `change_windows_after_write`: Windows, when derived from the level,
     // changes before the next setter samples it.
     pub(crate) change_power_after_write: Option<(usize, u8)>,
+    // The adapter level from the first 07/8C read after that 0D setter
+    // (1-based) on: the setter keeps its acknowledgement.
+    pub(crate) change_power_past_write: Option<(usize, u8)>,
     // Edits every raw 07/8C reply frame (byte 0 is the HID report ID).
     pub(crate) power_edit: Option<PowerEdit>,
     // That power read's reply completes with a receive timeout.
@@ -813,10 +819,12 @@ impl Port for MemoryPort {
                             s.holding.notify_one();
                         }
                         let index = (payload[1] - 1) as usize;
+                        let next = s.zone_replies.pop_front();
                         vec![
                             1,
                             payload[1],
                             match s.reads_after {
+                                _ if next.is_some() => next.unwrap()[0],
                                 Some((at, selector, _)) if at == s.writes => selector,
                                 _ if s.mismatch && s.writes == 2
                                     || s.mismatch_after == Some(s.writes) =>
@@ -826,6 +834,7 @@ impl Port for MemoryPort {
                                 _ => s.selectors[index],
                             },
                             match s.reads_after {
+                                _ if next.is_some() => next.unwrap()[1],
                                 Some((at, _, fans)) if at == s.writes => fans,
                                 _ => s.fans[index],
                             },
@@ -903,6 +912,11 @@ impl Port for MemoryPort {
                         }
                         if let Some((at, actual)) = s.change_power
                             && at == s.power_reads
+                        {
+                            s.actual = actual;
+                        }
+                        if let Some((at, actual)) = s.change_power_past_write
+                            && at == s.writes
                         {
                             s.actual = actual;
                         }

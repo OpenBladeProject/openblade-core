@@ -90,12 +90,16 @@ pub(super) fn is_fatal_admission(error: &io::Error) -> bool {
 /// does not ask for it treats it as any other refusal. It carries whether a
 /// controller was named (managed `HasCompetingLightingController`) or only
 /// detection was incomplete (managed `ControllerDetectionWarning`), which
-/// only the lighting ownership asks (`controller_named`).
+/// the lighting ownership and a look at an interrupted fan change ask
+/// (`controller_named`).
 #[derive(Debug)]
 struct CompetingController {
     #[cfg_attr(
-        not(feature = "service-lighting-restore-v1"),
-        allow(dead_code, reason = "only the lighting ownership asks")
+        not(any(
+            feature = "service-fan-mutation-v2",
+            feature = "service-lighting-restore-v1"
+        )),
+        allow(dead_code, reason = "only two callers ask")
     )]
     named: bool,
 }
@@ -125,7 +129,10 @@ pub(super) fn controller_detection_warning() -> io::Error {
 }
 /// Whether a competing-controller refusal named a controller, rather than
 /// incomplete detection.
-#[cfg(feature = "service-lighting-restore-v1")]
+#[cfg(any(
+    feature = "service-fan-mutation-v2",
+    feature = "service-lighting-restore-v1"
+))]
 pub(super) fn controller_named(error: &io::Error) -> bool {
     error
         .get_ref()
@@ -217,8 +224,9 @@ pub(super) use battery::BatteryUpdate;
 pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
 #[cfg(all(test, feature = "service-fan-curve-v1"))]
 pub(super) use triggers::curve_loop::{
-    CPU_UNAVAILABLE as FAN_CURVE_CPU_UNAVAILABLE, Sampled as FanCurveSampled,
-    Sampler as FanCurveSampler, THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY,
+    CPU_UNAVAILABLE as FAN_CURVE_CPU_UNAVAILABLE, HALTED as FAN_CURVE_HALTED,
+    Sampled as FanCurveSampled, Sampler as FanCurveSampler,
+    THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY,
 };
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness_mutation.rs"]
@@ -237,6 +245,8 @@ pub(super) use brightness::{
 #[path = "performance_shortcut.rs"]
 mod shortcut;
 pub(super) use fan::FanRequest;
+#[cfg(all(test, feature = "service-fan-mutation-v2"))]
+pub(super) use fan::settlement::LOOK_PACE as FAN_LOOK_PACE;
 #[cfg(feature = "service-fan-stop-v1")]
 pub(super) use fan_stop::FanStopRequest;
 #[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
@@ -469,11 +479,13 @@ impl Settle for SettleGuard {
 /// controller absence, and the exact original mailbox custody and generation.
 ///
 /// It is not a `Fresh` or a `Settle`, so no request, reconciliation, acquire
-/// or settle permit can hold one. Exactly four permits do, and each fixes
+/// or settle permit can hold one. Exactly five permits do, and each fixes
 /// what it may write: with the keyboard owner, its release (`keyboard::DriverModePermit::release`,
 /// Normal after a fresh read of Driver), the owned fan handback
 /// (`fan::FanHandbackPermit`, the owner's own Automatic cleanup stages after a
-/// fresh read of its manual state), with owned HyperBoost and the
+/// fresh read of its manual state), the look at an interrupted fan change at
+/// owned Stop (`fan::settlement`, which reads and sends no setter), with
+/// owned HyperBoost and the
 /// lifecycle triggers, its exit (`hyperboost::cleanup`, managed's Balanced
 /// restore after a fresh read of HyperBoost the journal says native owns; at
 /// a display-off the only job its scope admits) and, with the keyboard owner and lighting restore, the standby lighting
@@ -817,6 +829,10 @@ pub(super) struct Runtime {
     // admits no cleanup.
     #[cfg(feature = "service-fan-mutation-v2")]
     cleanup: Rc<std::cell::OnceCell<CleanupFactory>>,
+    // The origin tick's last look at an interrupted fan change
+    // (`fan::settlement`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fan_look: Rc<std::cell::Cell<Option<fan::settlement::Look>>>,
     // How long ago a gate transition's QPC timestamp was (`Lifecycle::age`).
     // Unset reads a fresh notice.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1279,6 +1295,8 @@ impl Runtime {
             admission_epoch: Rc::default(),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            fan_look: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1368,6 +1386,7 @@ impl Runtime {
                 owns_hyperboost,
                 unconfirmed: store.unconfirmed(),
                 in_doubt,
+                row_unsettled: store.row_unsettled(),
                 row_open: store.row_left_open(),
                 settings_held: store.configuration_held(),
                 journal_held: store.journal_held(),
@@ -1724,6 +1743,8 @@ impl Runtime {
             admission_epoch: Rc::new(admission_epoch.into()),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::new(cleanup.into()),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            fan_look: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::new(notice_age.into()),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -2027,7 +2048,8 @@ impl Runtime {
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
     /// managed's Fan Stop automation, a fan curve that waits at `query`
-    /// (`Storage::waiting_curve`), the lighting override there, the
+    /// (`Storage::waiting_curve`) or whose steps ended at an uncertain one
+    /// (`halted_curve`), the lighting override there, the
     /// committed lighting preferences, the firmware compatibility override,
     /// and the active application and laptop behaviour of `layer`. The caller
     /// has compared the override document with `store`'s bytes
@@ -2086,6 +2108,11 @@ impl Runtime {
                 projected.name_unapplied_battery_settings();
             }
             projected
+        };
+        #[cfg(feature = "service-fan-curve-v1")]
+        let projected = match self.halted_curve() {
+            Some(halted) => projected.with_private_note(halted),
+            None => projected,
         };
         let _ = (fresh, sid, session);
         let application = |projected: Snapshot, class| {

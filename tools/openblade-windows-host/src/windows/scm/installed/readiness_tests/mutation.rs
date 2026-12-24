@@ -11644,6 +11644,9 @@ mod fan_battery;
 #[path = "fan_publication.rs"]
 mod fan_publication;
 #[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_settlement.rs"]
+mod fan_settlement;
+#[cfg(feature = "service-fan-mutation-v2")]
 #[path = "fan_silent.rs"]
 mod fan_silent;
 #[cfg(feature = "service-firmware-override-v1")]

@@ -112,6 +112,17 @@ pub(crate) trait Permit: Send + Sync {
     fn is_fan(&self) -> bool {
         false
     }
+    /// Whether this job only reads the fans, to close a fan row that an
+    /// interrupted recipe left open (`Reader::settle_fans`). It sends no
+    /// setter.
+    fn settles_fans(&self) -> bool {
+        false
+    }
+    /// What both fans reported, twice alike: the selector and the manual flag
+    /// of each. The permit closes its row where that proves the state.
+    fn fans_read(&self, _observed: [[u8; 2]; 2]) -> io::Result<()> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
     /// The fan intent, plus the saved destination a return to Automatic applies.
     fn resolve_fan(
         &self,
@@ -525,6 +536,10 @@ impl<P: Port> Reader<P, ReadAdmission> {
         if permit.is_battery() {
             self.apply_battery(permit, limit).await;
             // Battery results travel through their typed permit, never a fabricated thermal value.
+            return None;
+        }
+        if permit.settles_fans() {
+            self.settle_fans(permit, limit).await;
             return None;
         }
         if permit.is_fan() {

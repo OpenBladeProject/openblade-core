@@ -101,6 +101,93 @@ async fn battery_profile_fans_enter_on_unplug_and_return_on_replug() {
     rig.stop().await;
 }
 
+/// The look at an interrupted fan change that a serving tick takes before its
+/// reconciliation.
+async fn look(rig: &Rig) {
+    let settle = rig.source.lock().await.settle_fans().unwrap();
+    rig.held(HeldClock::Keep, settle).await.unwrap();
+}
+
+/// A replug during the unplug's own fan entry stops it after one setter. The
+/// next tick looks first, so the replug's reconciliation runs in that tick
+/// over the fans the look proved, and returns them with the AC preset.
+#[tokio::test]
+async fn a_replug_during_the_unplugs_fan_entry_is_reconciled_in_the_next_tick() {
+    let rig = plugged_in(FIXED).await;
+    let ac = {
+        let mut s = rig.port.state.lock().unwrap();
+        s.shared_flag = true;
+        s.actual
+    };
+    unplug(&rig);
+    let from = sent(&rig);
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.change_power_past_write = Some((s.writes + 1, ac));
+    }
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), pair(0, 1)[..1]);
+    assert!(rig.storage.pending());
+    replug(&rig, ac);
+    // Without the look the reconciliation is refused and stays owed.
+    let from = sent(&rig);
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), []);
+    assert!(rig.storage.pending());
+    look(&rig).await;
+    assert!(!rig.storage.pending());
+    assert_eq!(setters(&rig, from), []);
+    // No notice moves the epoch here: the look itself makes the cause due.
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), pair(0, 0));
+    assert_eq!(device(&rig), ([0; 2], [0; 2]));
+    assert!(!rig.storage.outstanding_fan());
+    // Nothing more is owed, and no later look finds anything.
+    rig.runtime.age_fan_look(std::time::Duration::ZERO);
+    let from = sent(&rig);
+    look(&rig).await;
+    tick(&rig).await;
+    assert_eq!(sent(&rig), from);
+    rig.stop().await;
+}
+
+/// Neither low power nor an operation in flight leaves room for a look:
+/// nothing is read until the gate clears, and the next tick looks at once.
+#[tokio::test]
+async fn an_interrupted_change_is_looked_at_on_resume() {
+    let rig = plugged_in(0).await;
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.shared_flag = true;
+        s.corrupt_ack = Some(s.writes + 1);
+    }
+    let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    let from = sent(&rig);
+    {
+        let _held = rig.runtime.hold_mutation_gate();
+        look(&rig).await;
+        assert_eq!(sent(&rig), from);
+    }
+    look(&rig).await;
+    assert_eq!(sent(&rig), from + 4);
+    suspend(&rig);
+    let (from, captured) = (sent(&rig), captures(&rig));
+    look(&rig).await;
+    assert_eq!((sent(&rig), captures(&rig)), (from, captured));
+    resume(&rig);
+    look(&rig).await;
+    assert_eq!(sent(&rig), from + 4);
+    let from = sent(&rig);
+    // An epoch that moves without a gate also looks at once.
+    look(&rig).await;
+    assert_eq!(sent(&rig), from);
+    unlock(&rig);
+    look(&rig).await;
+    assert_eq!(sent(&rig), from + 4);
+    assert!(rig.storage.pending());
+}
+
 /// A preset left waiting on battery owes nothing: the report that finds it
 /// is applied by its fan step alone, with no text about unapplied intent.
 #[tokio::test]
@@ -209,7 +296,9 @@ async fn an_application_switch_names_what_an_unplug_left_under_an_ac_preset() {
 /// switch counts both again, and a reapply writes the battery preset and
 /// enters the fans. These are managed's changed settings after each step, but
 /// for the full adapter, where managed reconciles the new class and counts
-/// none (recorded from managed `ControlCoordinator`).
+/// none (recorded from managed `ControlCoordinator`). Only a build with
+/// thermal convergence serves the reapply.
+#[cfg(feature = "service-thermal-convergence-v1")]
 #[tokio::test]
 async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
     for full in [false, true] {
@@ -300,6 +389,7 @@ async fn the_settings_an_unplug_left_follow_the_classified_adapter() {
         rig.stop().await;
     }
 }
+#[cfg(feature = "service-thermal-convergence-v1")]
 async fn changed(rig: &Rig, n: u8) -> Value {
     observe(rig, n).await["status"]["externalChanges"].clone()
 }

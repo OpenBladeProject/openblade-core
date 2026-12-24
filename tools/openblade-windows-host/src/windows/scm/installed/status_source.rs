@@ -1039,6 +1039,7 @@ async fn observe_now(
 /// revision.
 /// A performance shortcut's status is published the same way.
 #[cfg(any(
+    feature = "service-fan-mutation-v2",
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
@@ -1115,6 +1116,7 @@ fn lighting_input_handle(
 }
 /// Sends `status` with the revision after the latest publication's.
 #[cfg(any(
+    feature = "service-fan-mutation-v2",
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
@@ -1307,6 +1309,19 @@ impl StatusSource for GuardedStatus {
         let message = runtime.recovery_message(&self.mailbox);
         publish_recovery(publisher, &self.mailbox, &message)?;
         Ok(status.with_one_shot_message(&message))
+    }
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            if runtime.settle_fans(&mailbox).await? {
+                let latest = publisher.borrow().active.clone();
+                publish_reconciled(&publisher, &mailbox, latest)?;
+            }
+            Ok(())
+        }))
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn reconcile_paused_laptop_controls(&mut self) -> Option<super::Reconciling> {
