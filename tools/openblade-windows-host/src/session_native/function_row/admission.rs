@@ -15,18 +15,19 @@
 use std::{
     io,
     sync::{
-        Arc, Mutex, MutexGuard, Weak,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicBool, Ordering::Release},
     },
     time::{Duration, Instant},
 };
 
 use openblade_domain::{
-    default_fn_layer::catalog::{self, Profile},
+    default_fn_layer::catalog::{self, Profile, Shortcuts},
     fn_input_reset::Resets,
     function_row::{Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status},
 };
 use openblade_platform_windows::function_row_hook::{HookControl, LayerObservation};
+use tokio::sync::watch;
 
 use super::effects::{self, LayerShortcuts, Served};
 use crate::{
@@ -39,12 +40,18 @@ use crate::{
 
 /// The models managed `FunctionRowKeyboardHookProcessor` serves
 /// (`RazerBladeFunctionRowMediaInput.SupportsDevice`), by the status's exact
-/// model number. RZ09-0484 is refused: its Windows-hook function row is managed
-/// `Blade18DefaultFnInputState` with its own Fn reports, which is not ported.
+/// model number. RZ09-0484 is refused: its Windows-hook function row is the
+/// shared default Fn layer's, and only the Razer driver's helper serves it
+/// (`relay_status`).
 pub(crate) const ADMITTED_MODELS: [(&str, Device); 2] = [
     ("RZ09-0581", Device::Rz09_0581),
     ("RZ09-0528", Device::Rz09_0528),
 ];
+
+/// The model whose driver function row the host admits itself, by the
+/// status's exact model number.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+const HOST_ROW_MODEL: &str = "RZ09-0484";
 
 /// How long one renewal keeps the projection admitted. The renewal leases the
 /// open subscription, not the status's age: the Service sends no heartbeat.
@@ -64,6 +71,19 @@ pub(crate) enum DriverMode {
     Active,
 }
 
+/// What a Windows-hook run that owns the row does with it under the latest
+/// status, as managed `PublishWindowsFunctionRowStatus` tells them apart.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum RowInput {
+    /// Every key passes: no status admits the row.
+    #[default]
+    Paused,
+    /// The default Fn layer serves Fn+F1-F12.
+    Layer,
+    /// The row's own policy serves F1-F12.
+    Row,
+}
+
 /// What one verified status says about the function row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Projection {
@@ -73,6 +93,11 @@ pub(crate) struct Projection {
     pub(crate) layer: Option<&'static Profile>,
     pub(crate) driver_mode: DriverMode,
     pub(crate) primary: Option<PrimaryMode>,
+    /// The status names the RZ09-0484, whose driver function row is the
+    /// host's: the primary mode it applies, none when the Service does not
+    /// leave `FunctionKeyPrimary` to it.
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    pub(crate) host_row: Option<Option<PrimaryMode>>,
     /// The actions' Service requests the status offers.
     pub(crate) service: Served,
 }
@@ -93,9 +118,13 @@ impl Projection {
                 None => DriverMode::Unknown,
             },
             // Managed falls back to the active profile's laptop behavior when
-            // the Service omits FunctionKeyPrimary. That fallback is not ported:
-            // an absent value stays unknown, which passes keys through.
+            // the Service omits FunctionKeyPrimary. That fallback is ported
+            // for the RZ09-0484 only (`host_row`), whose Service never has
+            // one: here an absent value stays unknown, which passes keys
+            // through.
             primary: snapshot.function_key_primary(),
+            #[cfg(feature = "agent-snap-tap-driver-v1")]
+            host_row: (model == Some(HOST_ROW_MODEL)).then(|| snapshot.host_function_key_primary()),
             service: Served {
                 keyboard_brightness: snapshot.supports_keyboard_brightness(),
                 display_usage: snapshot.display_brightness_hid_available(),
@@ -123,6 +152,25 @@ impl Projection {
             performance: shortcuts.performance,
             refresh_rate: shortcuts.refresh_rate,
             touchpad: shortcuts.touchpad,
+        }
+    }
+
+    /// What an owning hook run does with the row. `admitted` is the layer's
+    /// input admission.
+    fn row_input(self, admitted: bool) -> RowInput {
+        if admitted
+            && self
+                .layer
+                .is_some_and(|profile| profile.allows(Shortcuts::FUNCTION_ROW))
+        {
+            RowInput::Layer
+        } else if self.device.is_some()
+            && self.driver_mode == DriverMode::Active
+            && self.primary.is_some()
+        {
+            RowInput::Row
+        } else {
+            RowInput::Paused
         }
     }
 
@@ -194,6 +242,10 @@ struct State {
     resets: Resets,
     /// The layer shortcuts the Agent performs now; none until the role says.
     layer_shortcuts: LayerShortcuts,
+    /// The row's input under the latest status, and how many statuses there
+    /// were. The published status reads both; no expiry applies to them.
+    row_input: RowInput,
+    statuses: u32,
     sink: Option<Box<dyn Sink>>,
 }
 
@@ -225,6 +277,49 @@ impl State {
             _ => sink.invalidate(),
         }
     }
+
+    /// The latest status, while it is still admitted at `now`, as the
+    /// driver worker reads it.
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    fn relay_status(
+        &self,
+        now: Instant,
+    ) -> Option<crate::session_native::keyboard_driver::relay::wire::RowStatus> {
+        use crate::session_native::keyboard_driver::relay::wire::{
+            DriverMode as Relayed, RowStatus,
+        };
+        let status = self
+            .status
+            .filter(|_| self.valid_until.is_some_and(|until| now < until))?;
+        // The RZ09-0484's row: the layer's own input admission, and
+        // `FunctionKeyPrimary` left to the host.
+        let (device, primary, host_row) = match status.host_row {
+            Some(primary) => (
+                Device::Rz09_0484,
+                primary,
+                self.resets.admitted() && primary.is_some(),
+            ),
+            None => (status.device?, status.primary, false),
+        };
+        Some(RowStatus {
+            device,
+            primary,
+            driver_mode: match status.driver_mode {
+                DriverMode::Unknown => Relayed::Unknown,
+                DriverMode::Inactive => Relayed::Inactive,
+                DriverMode::Active => Relayed::Active,
+            },
+            keyboard_brightness: status.service.keyboard_brightness,
+            display_usage: status.service.display_usage,
+            // The hook performs the display keys itself only while its
+            // panel route is built and published (`effects::performable`),
+            // and the relayed panel step takes that same route.
+            panel_step: self
+                .performable
+                .contains(openblade_domain::function_row::Action::DisplayBrightnessDown),
+            host_row,
+        })
+    }
 }
 
 /// Shared by the status watcher, the renewal tick, the supervisor and the Fn
@@ -235,6 +330,11 @@ pub(crate) struct Admission {
     function_key: Option<Arc<FunctionKey>>,
     /// The latest status offers the display-brightness usage, for the effects.
     usage: Arc<AtomicBool>,
+    /// How often managed would have run `ResetFunctionPInput`, moved on under
+    /// the state's lock with what caused it, for the driver worker's Fn.
+    fn_resets: watch::Sender<u32>,
+    /// Told of each reset, for the layer's queued actions.
+    on_reset: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Admission {
@@ -245,6 +345,8 @@ impl Admission {
             state: Mutex::default(),
             function_key: Some(Arc::clone(&function_key)),
             usage: Arc::default(),
+            fn_resets: watch::Sender::default(),
+            on_reset: OnceLock::new(),
         });
         // Weak: the observer outlives no role, and a cycle would keep both.
         let listener: Weak<Self> = Arc::downgrade(&admission);
@@ -268,6 +370,11 @@ impl Admission {
             state.valid_until = Some(fresh_until);
             // The reset decides the layer's admission before it is pushed.
             let reset = state.resets.status(&snapshot.fn_input_reset());
+            if reset {
+                self.count_reset();
+            }
+            state.row_input = Projection::of(snapshot).row_input(state.resets.admitted());
+            state.statuses = state.statuses.wrapping_add(1);
             state.push(&self.usage);
             reset
         };
@@ -288,20 +395,80 @@ impl Admission {
     /// managed resets the Fn input (`InvalidateBlade18FnInput`).
     fn interrupt(&self) {
         self.invalidate();
-        self.state().resets.interrupt();
+        {
+            let mut state = self.state();
+            state.resets.interrupt();
+            state.row_input = RowInput::Paused;
+            self.count_reset();
+        }
         self.release_fn();
     }
 
+    /// A suspend or resume, as managed's power notification runs
+    /// `ResetFunctionPInput`: Fn reads released, the layer's queued actions
+    /// are dropped and Fn+R's running one is canceled before its submission.
+    /// The status stays, so a press after it is a new one. Windows waits for
+    /// the caller, so this takes only short locks and waits for no action.
+    #[cfg(any(
+        feature = "agent-session-power-relay-v1",
+        all(test, openblade_function_row_refresh)
+    ))]
+    pub(crate) fn reset_input(&self) {
+        {
+            let _state = self.state();
+            self.count_reset();
+        }
+        self.release_fn();
+    }
+
+    /// Managed `ResetFunctionPInput` for the driver worker's own Fn source,
+    /// which only the count reaches. Call it under the state's lock.
+    fn count_reset(&self) {
+        self.fn_resets
+            .send_modify(|resets| *resets = resets.wrapping_add(1));
+    }
+
     /// Managed `ResetFunctionPInput`: the layer forgets its Fn and pending
-    /// actions, and the shared observer `AssumeReleased`, outside the lock
-    /// because the observer calls back into it.
+    /// actions, its queued ones are canceled, and the shared observer
+    /// `AssumeReleased`, outside the lock because the observer calls back
+    /// into it.
     fn release_fn(&self) {
+        self.cancel_layer_actions();
         if let Some(sink) = &self.state().sink {
             sink.reset_layer_fn();
         }
         if let Some(function_key) = &self.function_key {
             function_key.assume_released();
         }
+    }
+
+    /// Call `cancel` for each reset, outside this admission's lock. The role
+    /// sets it once.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn on_reset(&self, cancel: Box<dyn Fn() + Send + Sync>) {
+        let set = self.on_reset.set(cancel);
+        debug_assert!(set.is_ok(), "one role observes the resets");
+    }
+
+    /// Managed `CancelBlade18FnActions` and `ClearPendingBlade18FnActions`.
+    pub(super) fn cancel_layer_actions(&self) {
+        if let Some(cancel) = self.on_reset.get() {
+            cancel();
+        }
+    }
+
+    /// Whether the latest status, still admitted at `now`, admits the layer's
+    /// input on a model whose layer has `shortcut`: a queued action's check
+    /// before it runs.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn admits_layer_shortcut(&self, shortcut: Shortcuts, now: Instant) -> bool {
+        let state = self.state();
+        state.resets.admitted()
+            && state
+                .status
+                .and_then(|status| status.layer)
+                .is_some_and(|profile| profile.allows(shortcut))
+            && state.valid_until.is_some_and(|until| now < until)
     }
 
     /// The subscription is still open: extend the lease from `now`.
@@ -361,37 +528,40 @@ impl Admission {
             && state.valid_until.is_some_and(|until| now < until)
     }
 
-    /// The latest status, while it is still admitted, as the Razer-driver
-    /// worker's relay forwards it: only for a model this role admits.
+    /// The row's input under the latest status, and the count of statuses.
+    pub(super) fn row_input(&self) -> (RowInput, u32) {
+        let state = self.state();
+        (state.row_input, state.statuses)
+    }
+
+    /// What the Razer-driver worker's relay forwards now: the Fn resets, and
+    /// the latest status while it is still admitted, only for a model whose
+    /// row the driver serves.
     #[cfg(feature = "agent-snap-tap-driver-v1")]
+    pub(crate) fn published(
+        &self,
+        now: Instant,
+    ) -> crate::session_native::keyboard_driver::relay::wire::Published {
+        // One lock, so no status travels with a count from before its reset.
+        let state = self.state();
+        crate::session_native::keyboard_driver::relay::wire::Published {
+            resets: *self.fn_resets.borrow(),
+            status: state.relay_status(now),
+        }
+    }
+
+    /// The Fn resets as they happen, for the relay's prompt push.
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    pub(crate) fn fn_resets(&self) -> watch::Receiver<u32> {
+        self.fn_resets.subscribe()
+    }
+
+    #[cfg(all(test, feature = "agent-snap-tap-driver-v1"))]
     pub(crate) fn relay_status(
         &self,
         now: Instant,
     ) -> Option<crate::session_native::keyboard_driver::relay::wire::RowStatus> {
-        use crate::session_native::keyboard_driver::relay::wire::{
-            DriverMode as Relayed, RowStatus,
-        };
-        let state = self.state();
-        let status = state
-            .status
-            .filter(|_| state.valid_until.is_some_and(|until| now < until))?;
-        Some(RowStatus {
-            device: status.device?,
-            primary: status.primary,
-            driver_mode: match status.driver_mode {
-                DriverMode::Unknown => Relayed::Unknown,
-                DriverMode::Inactive => Relayed::Inactive,
-                DriverMode::Active => Relayed::Active,
-            },
-            keyboard_brightness: status.service.keyboard_brightness,
-            display_usage: status.service.display_usage,
-            // The hook performs the display keys itself only while its
-            // panel route is built and published (`effects::performable`),
-            // and the relayed panel step takes that same route.
-            panel_step: state
-                .performable
-                .contains(openblade_domain::function_row::Action::DisplayBrightnessDown),
-        })
+        self.published(now).status
     }
 
     /// Whether the latest status offers the display-brightness usage, as the

@@ -18,20 +18,11 @@
   <data name=" (CPU {0}, GPU {1})" xml:space="preserve">
     <value>[!!  (CPÚ {0}, GPÚ {1}) ~~~ !!]</value>
   </data>
-  <data name=" {0}" xml:space="preserve">
-    <value> {0}</value>
-  </data>
   <data name=" / " xml:space="preserve">
     <value> / </value>
   </data>
   <data name=" | " xml:space="preserve">
     <value> | </value>
-  </data>
-  <data name=", {0}{1} steps" xml:space="preserve">
-    <value>[!! , {0}{1} stéps ~~ !!]</value>
-  </data>
-  <data name=", step not yet validated" xml:space="preserve">
-    <value>[!! , stép nót ýét válídátéd ~~~~~~~ !!]</value>
   </data>
   <data name="{0:N0} RPM" xml:space="preserve">
     <value>[!! {0:N0} RPM ~~ !!]</value>
@@ -110,9 +101,6 @@
   </data>
   <data name="{0}-bit" xml:space="preserve">
     <value>[!! {0}-bít ~~ !!]</value>
-  </data>
-  <data name="{0}–{1}{2}{3}" xml:space="preserve">
-    <value>{0}–{1}{2}{3}</value>
   </data>
   <data name="{0}, {1}" xml:space="preserve">
     <value>{0}, {1}</value>
@@ -197,9 +185,6 @@
   </data>
   <data name="Automatic" xml:space="preserve">
     <value>[!! Áútómátíc ~~~~ !!]</value>
-  </data>
-  <data name="Available" xml:space="preserve">
-    <value>[!! Áváíláblé ~~~~ !!]</value>
   </data>
   <data name="Available · Windows OSD" xml:space="preserve">
     <value>[!! Áváíláblé · Windows ÓSD ~~~~~ !!]</value>
@@ -777,9 +762,6 @@
   <data name="Loaded" xml:space="preserve">
     <value>[!! Lóádéd ~~~ !!]</value>
   </data>
-  <data name="Long" xml:space="preserve">
-    <value>[!! Lóng ~~ !!]</value>
-  </data>
   <data name="Low" xml:space="preserve">
     <value>[!! Lów ~~ !!]</value>
   </data>
@@ -996,9 +978,6 @@
   <data name="Reactive, {0}" xml:space="preserve">
     <value>[!! Réáctívé, {0} ~~~ !!]</value>
   </data>
-  <data name="Read-only" xml:space="preserve">
-    <value>[!! Réád-ónlý ~~~ !!]</value>
-  </data>
   <data name="Ready" xml:space="preserve">
     <value>[!! Réádý ~~ !!]</value>
   </data>
@@ -1058,9 +1037,6 @@
   </data>
   <data name="Set function-key behavior and gaming mode." xml:space="preserve">
     <value>[!! Sét fúnctíón-kéý béhávíór ánd gámíng módé. ~~~~~~~~~~~~~ !!]</value>
-  </data>
-  <data name="Short" xml:space="preserve">
-    <value>[!! Shórt ~~ !!]</value>
   </data>
   <data name="Shortcut keys" xml:space="preserve">
     <value>[!! Shórtcút kéýs ~~~~~ !!]</value>
@@ -2037,5 +2013,47 @@ Détáíls: {1} ~~~ !!]</value>
   </data>
   <data name="Couldn't download the update. Check your connection and try again." xml:space="preserve">
     <value>[!! Cóúldn't dównlóád thé úpdáté. Chéck ýóúr cónnéctíón ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Cooling pad" xml:space="preserve">
+    <value>[!! Cóólíng pád ~~~~ !!]</value>
+  </data>
+  <data name="Fan: {0}{2}Lighting: {1}" xml:space="preserve">
+    <value>[!! Fán: {0}{2}Líghtíng: {1} ~~~~ !!]</value>
+  </data>
+  <data name="The active application profile sets the cooling pad." xml:space="preserve">
+    <value>[!! Thé áctívé ápplícátíón prófílé séts thé cóólíng pád. ~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The settings shown here are saved in this power profile." xml:space="preserve">
+    <value>[!! Thé séttíngs shówn héré áré sávéd ín thís pówér prófílé. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This power profile has its own settings. Changes on this page last until the profile changes." xml:space="preserve">
+    <value>[!! Thís pówér prófílé hás íts ówn séttíngs. Chángés ón thís págé lást úntíl thé prófílé chángés. ~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This power profile has its own settings. They apply while OpenBlade controls the pad." xml:space="preserve">
+    <value>[!! Thís pówér prófílé hás íts ówn séttíngs. Théý ápplý whílé OpenBlade cóntróls thé pád. ~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This power profile uses the settings saved on this page." xml:space="preserve">
+    <value>[!! Thís pówér prófílé úsés thé séttíngs sávéd ón thís págé. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="NVIDIA Optimus" xml:space="preserve">
+    <value>[!! NVIDIA Óptímús ~~~ !!]</value>
+  </data>
+  <data name="Dedicated GPU only" xml:space="preserve">
+    <value>[!! Dédícátéd GPÚ ónlý ~~~~~~ !!]</value>
+  </data>
+  <data name="Advanced Optimus" xml:space="preserve">
+    <value>[!! Ádváncéd Óptímús ~~~~~~ !!]</value>
+  </data>
+  <data name="{0} × {1}, {2} Hz" xml:space="preserve">
+    <value>[!! {0} × {1}, {2} Hz ~~ !!]</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel." xml:space="preserve">
+    <value>[!! Thé módé ýóúr láptóp répórts. Ít cán díffér fróm thé módé ín úsé. Chángé ít ín NVIDIA Cóntról Pánél. ~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it." xml:space="preserve">
+    <value>[!! Thé módé ýóúr láptóp répórts. Ít cán díffér fróm thé módé ín úsé. OpenBlade cán’t chángé ít. ~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
+    <value>[!! OpenBlade dóésn’t hávé á réádíng fór thís séttíng. ~~~~~~~~~~~~ !!]</value>
   </data>
 </root>

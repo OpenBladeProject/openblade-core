@@ -11,7 +11,7 @@ use crate::installed::readiness::thermal_mutation::{
 const VECTORS: &str = include_str!("../../../../../tests/data/thermal-reapply-vectors.json");
 
 fn reapply_request(n: u8) -> Value {
-    json!({"operation":"reapplyChangedSettings","version":92,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")})
+    json!({"operation":"reapplyChangedSettings","version":94,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")})
 }
 async fn reapply(rig: &Rig, n: u8) -> Value {
     let reply = rig.request(reapply_request(n)).await;
@@ -445,6 +445,151 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
     }
 }
 
+/// A reapply runs each changed setting on its own, as managed's
+/// `ReapplyChangedSubsystemAsync` does. On battery with manual fans saved, a
+/// preset changed outside OpenBlade is written over Automatic fans, where a
+/// reconciliation of all saved intent leaves it waiting.
+#[tokio::test]
+async fn a_reapply_on_battery_writes_the_preset_that_a_reconciliation_leaves() {
+    // Performance enters no manual fans on battery, so nothing was written.
+    let rig = battery_fixed(2).await;
+    assert_eq!((writes(&rig), device_state(&rig)), (0, ([2; 2], [0; 2])));
+    run_loop(&rig);
+    select(&rig, 1).await;
+    observe(&rig, 1).await;
+    moved(&rig, 5, 0);
+    let status = observe(&rig, 2).await;
+    let changed = status["status"]["externalChanges"].clone();
+    assert_eq!(changed, json!([0]), "{status}");
+    let result = reapply(&rig, 1).await;
+    assert_eq!(
+        result,
+        json!({"status":1,"message":"OpenBlade reapplied Power mode from the current settings."})
+    );
+    assert_eq!(writes(&rig), 2);
+    assert_eq!(device_state(&rig), ([3; 2], [0; 2]));
+    rig.stop().await;
+}
+
+/// The battery settings a start on battery under an AC preset left
+/// unapplied: the next application switch counts them as changed outside
+/// OpenBlade, as managed does, and a reapply then writes the saved battery
+/// preset and enters the fans under it.
+#[tokio::test]
+async fn a_reapply_applies_the_preset_an_unplug_left_under_an_ac_preset() {
+    let rig = battery_fixed(2).await;
+    run_loop(&rig);
+    select(&rig, 1).await;
+    let status = observe(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    let status = observe(&rig, 2).await;
+    let changed = &status["status"]["externalChanges"];
+    assert_eq!(*changed, json!([0, 1]), "{status}");
+    assert_eq!(writes(&rig), 0);
+    let result = reapply(&rig, 1).await;
+    assert_eq!(
+        result,
+        json!({"status":1,"message":"OpenBlade reapplied Power mode, Fans from the current settings."})
+    );
+    assert_eq!(writes(&rig), 6);
+    assert_eq!(device_state(&rig), ([3; 2], [1; 2]));
+    rig.stop().await;
+}
+
+/// Another program returned the fans OpenBlade owns to Automatic under its
+/// own preset. A reapply writes no preset over the open fan record; an
+/// explicit battery preset closes it.
+#[tokio::test]
+async fn a_reapply_over_an_open_fan_record_writes_no_preset() {
+    let rig = battery_fixed(0).await;
+    run_loop(&rig);
+    select(&rig, 1).await;
+    observe(&rig, 1).await;
+    moved(&rig, 2, 0);
+    observe(&rig, 2).await;
+    let written = writes(&rig);
+    let result = reapply(&rig, 1).await;
+    assert_eq!(result["status"], 2, "{result}");
+    let message = result["message"].as_str().unwrap();
+    assert!(message.contains(PERFORMANCE_BRIDGE), "{message}");
+    assert_eq!(writes(&rig), written);
+    let reply = rig.set(1, value(4, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device_state(&rig), ([6; 2], [0; 2]));
+    assert!(!rig.storage.outstanding_fan());
+    rig.stop().await;
+}
+
+/// With the profile's fans Automatic by now, the reapply's fan step closes
+/// the open record and its performance step then writes the preset. If that
+/// fan step is refused, here by one Windows sample on AC, the performance step
+/// returns no owned fans in its place: it names the open record and writes
+/// nothing.
+#[tokio::test]
+async fn a_reapply_leaves_owned_fans_to_its_fan_step() {
+    for refused in [false, true] {
+        let rig = battery_fixed(0).await;
+        run_loop(&rig);
+        select(&rig, 1).await;
+        observe(&rig, 1).await;
+        let mut document = rig.files.document("profiles.json");
+        document["profiles"]["battery"]["fans"] = json!(0);
+        rig.files.put("profiles.json", document);
+        rig.files.commit_configuration();
+        moved(&rig, 2, 0);
+        observe(&rig, 2).await;
+        let written = writes(&rig);
+        if refused {
+            let mut state = rig.port.state.lock().unwrap();
+            let sample = (state.power_reads + 1, 2);
+            state.windows_samples.insert(sample, Some(false));
+        }
+        let result = reapply(&rig, 1).await;
+        let message = result["message"].as_str().unwrap();
+        if refused {
+            assert_eq!(result["status"], 2, "{result}");
+            assert!(
+                message.contains("OpenBlade still owns a fan change"),
+                "{message}"
+            );
+            assert_eq!(writes(&rig), written);
+            assert!(rig.storage.outstanding_fan());
+        } else {
+            assert_eq!(result["status"], 1, "{result}");
+            assert_eq!(device_state(&rig), ([3; 2], [0; 2]));
+            assert_eq!(writes(&rig), written + 2);
+            assert!(!rig.storage.outstanding_fan());
+        }
+        let reply = rig.set(1, value(4, 1)).await;
+        assert_eq!(reply["result"]["status"], 1, "{refused}: {reply}");
+        assert!(!rig.storage.outstanding_fan());
+        rig.stop().await;
+    }
+}
+
+/// The manual fans an explicit battery preset returned: a reapply enters them
+/// again under that preset.
+#[tokio::test]
+async fn a_reapply_enters_the_fans_a_battery_preset_returned() {
+    let rig = battery_fixed(0).await;
+    run_loop(&rig);
+    select(&rig, 1).await;
+    assert_eq!(device_state(&rig), ([0; 2], [1; 2]));
+    let reply = rig.set(1, value(4, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device_state(&rig), ([6; 2], [0; 2]));
+    let status = observe(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    let result = reapply(&rig, 1).await;
+    assert_eq!(
+        result,
+        json!({"status":1,"message":"OpenBlade reapplied Fans from the current settings."})
+    );
+    assert_eq!(device_state(&rig), ([6; 2], [1; 2]));
+    rig.stop().await;
+}
+
 /// Delta review F1 for `reapplyChangedSettings`: a pending GPU clock
 /// confirmation blocks with managed's pending-confirmation reply before the
 /// ledger is rearmed or any firmware is read, as an unsettled journal row
@@ -506,7 +651,7 @@ async fn a_reapply_in_low_power_starts_no_gpu_call() {
 #[tokio::test]
 async fn a_performance_reapply_pauses_armed_automatic_fan_stop() {
     let (rig, _journal) = converging().await;
-    let enable = json!({"operation":"setFanStopSettings","version":92,"requestId":"ffffffff-bbbb-cccc-dddd-000000000090","settings":{"automaticEnabled":true}});
+    let enable = json!({"operation":"setFanStopSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000090","settings":{"automaticEnabled":true}});
     assert_eq!(rig.request(enable).await["result"]["status"], 0);
     let automation = |status: Value| {
         let status = &status["status"]["fanStopStatus"];

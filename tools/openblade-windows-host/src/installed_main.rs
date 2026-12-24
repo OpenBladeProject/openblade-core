@@ -9,6 +9,8 @@ include!(concat!(env!("OUT_DIR"), "/service_identity.rs"));
 mod candidate_receipt;
 #[cfg(windows)]
 mod console_session;
+#[cfg(all(windows, feature = "service-cooling-pad-v1"))]
+mod cooling_pad;
 #[cfg(all(windows, feature = "service-diagnostics-export-v1"))]
 mod diagnostic_export;
 #[cfg(windows)]
@@ -101,8 +103,12 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
+mod held_file;
 #[cfg(windows)]
 mod native_owner_record;
+#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
+mod sealed_files;
 
 #[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
 mod configuration;

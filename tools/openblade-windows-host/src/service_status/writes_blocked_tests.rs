@@ -12,11 +12,12 @@ const EXTERNAL: bool = false;
 /// A verified status with a fresh read, as `ReadSource` projects it before
 /// the fold.
 fn read(on_battery: bool, fresh: bool) -> Snapshot {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let taken = tokio::time::Instant::now();
+    let deadline = taken + Duration::from_secs(60);
     Snapshot::observed_read_only(0, 0, on_battery, false, vec![], None, "Awaiting.".into())
         .with_mailbox_read(
             ObservedPerformance::BalancedAutomatic,
-            ReadConfirmation::new(deadline, move || fresh),
+            ReadConfirmation::new(taken, deadline, move || fresh),
         )
 }
 
@@ -102,6 +103,25 @@ fn saved_write_evidence_and_owned_hyperboost_block() {
     assert!(!blocked(on_battery, false));
 }
 
+/// A recovery-only process blocks every write and its message says why, in
+/// each later message too, until the reason is withdrawn.
+#[test]
+fn a_recovery_only_process_blocks_and_says_why() {
+    const WHY: &str = "Laptop controls are off.";
+    let healthy = read(ON_BATTERY, true).message;
+    let mut status = read(ON_BATTERY, true).with_recovery_only(Some(WHY));
+    assert_eq!(status.message, format!("{healthy} {WHY}"));
+    status.set_public_message("Read.");
+    assert_eq!(status.message, format!("Read. {WHY}"));
+    let status = status.with_derived_writes_blocked(false);
+    assert!(status.writes_blocked);
+    let status = status
+        .with_recovery_only(None)
+        .with_derived_writes_blocked(false);
+    assert_eq!(status.message, "Read.");
+    assert!(!status.writes_blocked);
+}
+
 #[cfg(feature = "service-hyperboost-v1")]
 #[test]
 fn a_hyperboost_journal_fault_or_pending_restore_blocks() {
@@ -130,6 +150,31 @@ fn a_hyperboost_journal_fault_or_pending_restore_blocks() {
     ] {
         let observed = read(ON_BATTERY, true).with_hyperboost(&status);
         assert_eq!(blocked(observed, false), expected, "{name}");
+    }
+}
+
+/// A retained adapter class admits what an unclassified one does, and a
+/// conflicting one nothing.
+#[test]
+fn an_unconfirmed_class_blocks_as_unclassified_power() {
+    use observation::PowerClass::{Confirmed, Conflicting, Retained};
+    for (class, present, owned, expected) in [
+        (Confirmed, false, true, false),
+        (Retained, true, false, false),
+        (Retained, false, false, true),
+        (Retained, true, true, true),
+        (Conflicting, true, false, true),
+    ] {
+        let mut status = read(EXTERNAL, true)
+            .with_external_power_presence(present)
+            .with_write_fence(false, owned);
+        status.active_power_source = 0;
+        status.power_class = class;
+        assert_eq!(
+            blocked(status, false),
+            expected,
+            "{class:?} {present} {owned}"
+        );
     }
 }
 

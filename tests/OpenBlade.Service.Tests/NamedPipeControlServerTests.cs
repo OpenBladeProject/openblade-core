@@ -656,6 +656,89 @@ public sealed class NamedPipeControlServerTests
         Assert.NotEqual(Guid.Empty, response.RequestId);
     }
 
+    [Fact]
+    public async Task MalformedMemberNames_AreRefusedAndTheListenerKeepsServing()
+    {
+        // The listener loop stops, and every other service loop with it, on an
+        // exception that is not limited to one connection.
+        TestServer context = CreateServer();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var logger = new ListenerErrorLogger();
+        Task listener = Worker.RunPipeListenerAsync(
+            context.Server.ServeOnceAsync,
+            logger,
+            new Worker.PipeListenerErrorReporter(logger, TimeProvider.System),
+            timeout.Token,
+            Task.Delay);
+
+        foreach (byte[] name in MalformedText)
+        {
+            await using (NamedPipeClientStream client = await ConnectAsync(context.PipeName, timeout.Token))
+            {
+                await client.WriteAsync(Frame([.. "{\""u8, .. name, .. "\":0}"u8]), timeout.Token);
+                await AssertMalformedAsync(client);
+            }
+            await using NamedPipeClientStream next = await ConnectAsync(context.PipeName, timeout.Token);
+            await AssertStatusSucceedsAsync(next);
+        }
+
+        Assert.False(listener.IsCompleted);
+        Assert.Empty(logger.Errors);
+        timeout.Cancel();
+        await listener;
+
+        async Task AssertMalformedAsync(Stream client)
+        {
+            ServiceResponse response = Assert.IsType<ServiceResponse>(
+                await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token));
+            Assert.False(response.Success);
+            Assert.Equal("IPC request is malformed.", response.Error);
+        }
+
+        async Task AssertStatusSucceedsAsync(Stream client)
+        {
+            var request = new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());
+            await IpcMessageCodec.WriteRequestAsync(client, request, timeout.Token);
+            ServiceResponse response = Assert.IsType<ServiceResponse>(
+                await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token));
+            Assert.True(response.Success);
+            Assert.Equal(request.RequestId, response.RequestId);
+        }
+    }
+
+    [Fact]
+    public async Task MalformedMemberName_EndsOnlyItsLightingStream()
+    {
+        TestServer context = CreateServer();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        foreach (byte[] name in MalformedText)
+        {
+            (Stream serverConnection, Stream client) = await CreateDuplexPairAsync(timeout.Token);
+            await using (serverConnection)
+            await using (client)
+            {
+                Task serverTask = context.Server.ServeConnectionAsync(serverConnection, timeout.Token);
+                await IpcMessageCodec.WriteRequestAsync(client, new PulseReactiveKeyRequest(
+                    OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), new ReactiveKeyPulse(19)), timeout.Token);
+                Assert.True(Assert.IsType<ServiceResponse>(
+                    await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token)).Success);
+
+                await client.WriteAsync(Frame([.. "{\""u8, .. name, .. "\":0}"u8]), timeout.Token);
+                Task<ServiceServerFrame> refusal = IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token);
+                // Report a server failure at once instead of waiting for a reply that never comes.
+                if (await Task.WhenAny(refusal, serverTask) == serverTask)
+                {
+                    await serverTask;
+                }
+                Assert.False(Assert.IsType<ServiceResponse>(await refusal).Success);
+                await serverTask;
+            }
+        }
+    }
+
+    // JSON text that cannot be decoded: an unpaired surrogate escape and invalid UTF-8.
+    private static readonly byte[][] MalformedText = [@"\ud800"u8.ToArray(), [0xFF]];
+
     [Theory]
     [InlineData("pluggedIn")]
     [InlineData("battery")]
@@ -982,12 +1065,51 @@ public sealed class NamedPipeControlServerTests
         return data;
     }
 
+    [Fact]
+    public async Task StatusOverTheMessageLimit_EndsOnlyItsConnection()
+    {
+        // An unhandled failure here ends the listener, and with it every other service loop.
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.HostCurve };
+        ServiceStatusSnapshot status = CreateStatus(0);
+        TestServer context = CreateServer(status: status with
+        {
+            Profiles = status.Profiles with { ApplicationProfiles = CoolingPadApplications(60, pad) },
+        });
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        foreach (ServiceRequest request in new ServiceRequest[]
+        {
+            new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+            new SubscribeStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+        })
+        {
+            (Stream serverConnection, Stream client) = await CreateDuplexPairAsync(timeout.Token);
+            await using (serverConnection)
+            await using (client)
+            {
+                Task serverTask = context.Server.ServeConnectionAsync(serverConnection, timeout.Token);
+                await IpcMessageCodec.WriteRequestAsync(client, request, timeout.Token);
+                await serverTask;
+            }
+        }
+    }
+
+    internal static ApplicationProfileDefinition[] CoolingPadApplications(int count, CoolingPadSettings pad) =>
+        Enumerable.Range(0, count).Select(index => new ApplicationProfileDefinition(Guid.NewGuid(), $"Game {index}",
+            ApplicationProfileDefinition.NormalizeExecutablePath($@"C:\Games\game-{index}.exe"),
+            ApplicationActivationMode.Foreground, new ApplicationProfileOverrideSet
+            {
+                PluggedIn = new() { CoolingPad = pad },
+                Battery = new() { CoolingPad = pad },
+                UsbC = new() { CoolingPad = pad },
+            })).ToArray();
+
     private static TestServer CreateServer(
         TimeProvider? timeProvider = null,
-        ServiceStartupTiming? timing = null)
+        ServiceStartupTiming? timing = null,
+        ServiceStatusSnapshot? status = null)
     {
         string pipeName = $"OpenBlade.Tests.{Guid.NewGuid():N}";
-        var runtime = new StubRuntime(CreateStatus(0));
+        var runtime = new StubRuntime(status ?? CreateStatus(0));
         TimeProvider time = timeProvider ?? TimeProvider.System;
         var hub = new StatusSubscriptionHub(runtime.Status, time);
         var server = new NamedPipeControlServer(

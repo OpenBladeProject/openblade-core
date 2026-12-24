@@ -35,6 +35,9 @@ pub(crate) trait Permit: Send + Sync {
     fn temporary_fresh_ids(&self) -> bool {
         false
     }
+    /// Another Power Mode Control setting is on, which a full-charge write
+    /// would also replace: nothing was submitted.
+    fn temporary_charge_refused(&self, _: openblade_protocol::battery::TemporaryWriteRefusal) {}
     fn resolve_temporary_charge(
         &self,
         _source: u8,
@@ -174,6 +177,14 @@ pub(crate) trait Permit: Send + Sync {
     fn restores_only(&self) -> bool {
         false
     }
+    /// Set once the owned HyperBoost exit is in flight: its first setter's
+    /// intent is being journaled, and the boundary that overtakes it waits
+    /// for it, so its caller's cancellation no longer ends it. The flag is
+    /// what ends it instead (`carried`); its deadline and every authorization
+    /// stay. `None`, for every other job, keeps the job's own cancellation.
+    fn in_flight(&self) -> Option<&AtomicBool> {
+        None
+    }
     /// Whether a thermal submission this recipe does not own is still
     /// unresolved, after at most one read-only resolution attempt within
     /// `budget` (managed `PendingWriteConfirmationTracker.Blocks`): every
@@ -188,6 +199,13 @@ pub(crate) trait Permit: Send + Sync {
     /// `cancelled` is the job's cancellation, as for `resolve`.
     fn admits_setter(&self, _cancelled: &AtomicBool) -> bool {
         true
+    }
+    /// How long a row of the journal this permit writes takes to append, by
+    /// its last few, `None` while none was measured. An owned cleanup, which is
+    /// paced before its first row, charges its rows at it
+    /// (`Pace::covers_before_rows`).
+    fn append_pace(&self) -> Option<Duration> {
+        None
     }
     /// Time the pace must leave after this recipe's setters for work that
     /// follows them inside the request, such as a paired NVML submission.
@@ -402,16 +420,18 @@ impl Pace {
             limit,
         )
     }
-    /// `covers` before a recipe's first row, for owned fan cleanup, which
-    /// writes no Prepared row before its 31. No append is timed yet, so each
-    /// row left, the 31 included, is charged at the second longest exchange
-    /// so far, as every exchange but one is: one stall is charged once, at
-    /// its own length, and does not refuse a handback with seconds to spare,
-    /// while a device slow throughout has two slow baseline exchanges by now.
+    /// `covers` before a recipe's first row, for owned cleanup, which writes
+    /// no Prepared row before its first. This recipe has timed no append, so
+    /// each row left, that first one included, is charged at what the journal's
+    /// last rows took (`append`, `Permit::append_pace`): the owner's own went
+    /// through the same journal. A journal is slow for its own reasons, so no
+    /// exchange says what a row costs; only a store that has appended nothing
+    /// falls back to the second longest one.
     /// A cleanup that cannot finish by its deadline ends with no row and no
     /// setter, instead of leaving an unsettled 31 or 4x row.
     pub(super) fn covers_before_rows<P: Port, A>(
         reader: &Reader<P, A>,
+        append: Option<Duration>,
         exchanges: u32,
         setters: u32,
         fixed: Duration,
@@ -419,7 +439,8 @@ impl Pace {
     ) -> bool {
         let measured = &reader.exchanges;
         let appends = 1 + APPENDS_PER_SETTER * setters + CLOSING_APPENDS;
-        ends_by(measured, exchanges, appends, measured.second, fixed, limit)
+        let append = append.unwrap_or(measured.second);
+        ends_by(measured, exchanges, appends, append, fixed, limit)
     }
 }
 /// Whether `exchanges` at the measured pace, `appends` rows of `append` each
@@ -632,6 +653,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
         if permit.cleanup()
             && !Pace::covers_before_rows(
                 attempt.reader,
+                permit.append_pace(),
                 remaining,
                 all_setters,
                 permit.reserve(),
@@ -702,6 +724,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 )
                 .await?;
         }
+        let limit = carried(permit, limit);
         // Custom settles only with its levels read back (managed
         // `verifyFinalState`); a mismatch or an unreadable level confirms
         // nothing and nothing is replayed.
@@ -724,6 +747,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
         permit.record(Progress::Confirmed).ok()?;
         attempt.completed = true;
         Some(observed)
+    }
+}
+/// `limit` for the rest of a recipe: once the permit is in flight, its own
+/// end replaces the job's cancellation (`Permit::in_flight`).
+fn carried<'a>(permit: &'a dyn Permit, limit: Limit<'a>) -> Limit<'a> {
+    Limit {
+        cancelled: permit.in_flight().unwrap_or(limit.cancelled),
+        ..limit
     }
 }
 /// What every setter of one performance recipe shares.
@@ -760,7 +791,8 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         paced: bool,
         acknowledge: impl FnOnce(&[u8]) -> Option<()>,
     ) -> Option<()> {
-        let (admission, limit, permit) = (context.admission, context.limit, context.permit);
+        let (admission, permit) = (context.admission, context.permit);
+        let limit = carried(permit, context.limit);
         // This setter is admitted by its own reading, not by the source an
         // earlier reading carried (`PowerFence::release`).
         context.fence.release();
@@ -799,6 +831,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         }
         self.checkpoint(authorize, admission, limit).ok()?;
         permit.record(intent).ok()?;
+        let limit = carried(permit, limit);
         self.checkpoint(authorize, admission, limit).ok()?;
         let mut frame = [0; FRAME_LENGTH];
         frame[1..].copy_from_slice(&command.encode());

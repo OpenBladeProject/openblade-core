@@ -36,6 +36,7 @@ use openblade_platform_windows::agent_diagnostics::{
     DriverRelayNotice, Event, FunctionRowNotice, RelayEnd, RelayOutcome, RelayReset, record,
 };
 use openblade_windows_host::pipe::Connection;
+use tokio::sync::watch;
 use windows_sys::Win32::{
     Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom},
     System::Pipes::GetNamedPipeClientProcessId,
@@ -58,7 +59,7 @@ use crate::{
                 pipe_name,
                 server::{self, Instances},
                 windows::{Ownership, facts},
-                wire::{Direction, Nonce, Operation, Outcome, Panel, RowStatus},
+                wire::{Direction, Nonce, Operation, Outcome, Panel, Published},
             },
             role::RelayStart,
         },
@@ -77,7 +78,7 @@ pub(crate) fn starter(
     origin: Arc<Origin>,
     admission: Arc<Admission>,
     #[cfg(openblade_function_row_brightness)] brightness: Arc<
-        crate::session_native::display_query::BrightnessPort,
+        crate::session_native::display_query::DisplayPort,
     >,
 ) -> RelayStart {
     #[cfg(openblade_function_row_brightness)]
@@ -225,6 +226,7 @@ fn serve(
             AgentPort {
                 channel,
                 admission,
+                resets: admission.fn_resets(),
                 canceled: Arc::clone(&canceled),
                 #[cfg(openblade_function_row_brightness)]
                 panel,
@@ -296,14 +298,22 @@ impl Listener for Clients {
 struct AgentPort<'a> {
     channel: ReportChannel<'a>,
     admission: &'a Admission,
+    resets: watch::Receiver<u32>,
     canceled: Arc<AtomicBool>,
     #[cfg(openblade_function_row_brightness)]
     panel: Arc<Mutex<KeyEffects>>,
 }
 
 impl Port for AgentPort<'_> {
-    fn status(&self) -> Option<RowStatus> {
-        self.admission.relay_status(Instant::now())
+    fn published(&self) -> Published {
+        self.admission.published(Instant::now())
+    }
+
+    async fn reset(&mut self) {
+        if self.resets.changed().await.is_err() {
+            // The admission outlives this port, so its sender does too.
+            std::future::pending::<()>().await;
+        }
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {

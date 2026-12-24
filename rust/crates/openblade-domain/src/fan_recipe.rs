@@ -68,10 +68,14 @@ pub fn automatic_handback(o: O) -> bool {
 /// Performance or Custom (`ExecuteDynamicFanCommandsAsync`).
 pub const ORDINARY_ENTRY_ON_BATTERY: &str =
     "An AC performance selector cannot enter manual fans on battery.";
-/// Managed's refusal of every fan write under a battery selector on
-/// unclassified external power.
-pub const BATTERY_SELECTOR_UNCLASSIFIED: &str =
-    "Unclassified external power does not admit selecting a battery performance preset.";
+/// Managed's refusal of manual fans under a battery selector on unclassified
+/// external power.
+pub const BATTERY_SELECTOR_MANUAL_UNCLASSIFIED: &str =
+    "Unclassified external power does not admit manual fans in a battery performance preset.";
+/// Native's own refusal to return manual fans under a battery selector to
+/// Automatic there. Managed returns them, reading both channels again before
+/// each setter; native has no such read, so it writes nothing.
+pub const BATTERY_SELECTOR_RETURN_UNCLASSIFIED: &str = "OpenBlade can't read this charger, so it can't return the fans to Automatic in this battery mode. Unplug the charger, then choose Automatic again.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub intent: FanIntent,
@@ -128,8 +132,10 @@ impl Plan {
     /// - External power keeps Balanced (0) and Performance (2), unclassified
     ///   power included; the host admits that class (3) only with fresh
     ///   Windows AC presence. The battery selectors (3 and 6) are kept on
-    ///   classified external power only: managed refuses them on unclassified
-    ///   power for every fan operation.
+    ///   classified external power only: on unclassified power managed refuses
+    ///   manual fans under them, and its return to Automatic reads both
+    ///   channels again before each setter, which native does not yet
+    ///   (`BATTERY_SELECTOR_RETURN_UNCLASSIFIED`).
     /// - Battery keeps Balanced and the battery selectors for every operation.
     ///   Manual fans under the Performance selector accept new targets there,
     ///   while an entry under an ordinary selector other than Balanced is
@@ -146,25 +152,25 @@ impl Plan {
             _ => None,
         }
     }
-    /// Managed's reason where it refuses a fan request as `select` does; None
-    /// for a refusal only native makes.
+    /// The reason for a fan request `select` refuses: managed's where managed
+    /// refuses it too, and native's own for the return it does not make on
+    /// unclassified external power. None for any other refusal only native
+    /// makes.
     pub fn refusal(baseline: O, intent: FanIntent, source: i32) -> Option<&'static str> {
-        let ordinary = matches!(
-            baseline,
-            O::PerformanceAutomatic | O::SilentAutomatic | O::Custom { manual: false, .. }
-        );
-        match source {
-            BATTERY if intent.manual() && ordinary => Some(ORDINARY_ENTRY_ON_BATTERY),
-            UNCLASSIFIED_EXTERNAL
-                if matches!(
-                    baseline,
-                    O::BatterySaverAutomatic
-                        | O::BatterySaverManual
-                        | O::BatteryBalancedAutomatic
-                        | O::BatteryBalancedManual
-                ) =>
-            {
-                Some(BATTERY_SELECTOR_UNCLASSIFIED)
+        match (source, baseline) {
+            (
+                BATTERY,
+                O::PerformanceAutomatic | O::SilentAutomatic | O::Custom { manual: false, .. },
+            ) if intent.manual() => Some(ORDINARY_ENTRY_ON_BATTERY),
+            (
+                UNCLASSIFIED_EXTERNAL,
+                O::BatterySaverAutomatic
+                | O::BatterySaverManual
+                | O::BatteryBalancedAutomatic
+                | O::BatteryBalancedManual,
+            ) if intent.manual() => Some(BATTERY_SELECTOR_MANUAL_UNCLASSIFIED),
+            (UNCLASSIFIED_EXTERNAL, O::BatterySaverManual | O::BatteryBalancedManual) => {
+                Some(BATTERY_SELECTOR_RETURN_UNCLASSIFIED)
             }
             _ => None,
         }
@@ -194,6 +200,12 @@ impl Plan {
     /// fan value 0. Native has no such pair for Silent (5) and Custom (4)
     /// (`FanPair::state`), so there those baselines have no native plan
     /// without a destination.
+    ///
+    /// Automatic fans under Silent or Custom have no fan pair either, but the
+    /// destination's own pairs are one: on battery a reconciliation leaves the
+    /// battery preset there for this return, which managed writes from every
+    /// selector. External power keeps the no-op: its preset is written first,
+    /// so none waits.
     pub fn select_toward(
         baseline: O,
         intent: FanIntent,
@@ -204,13 +216,17 @@ impl Plan {
         let mut plan = match Self::select(baseline, intent, source) {
             Some(plan) => plan,
             None if carried.is_some()
-                && matches!(
+                && (matches!(
                     baseline,
                     O::SilentManual
                         | O::BatterySaverManual
                         | O::BatteryBalancedManual
                         | O::Custom { manual: true, .. }
-                ) =>
+                ) || source == BATTERY
+                    && matches!(
+                        baseline,
+                        O::SilentAutomatic | O::Custom { manual: false, .. }
+                    )) =>
             {
                 let auto = Self::select(O::FixedMaximum, intent, source)?;
                 Self {
@@ -337,12 +353,13 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::thermal_observation::ReadCustomLevels;
     extern crate std;
     #[test]
     fn automatic_handback_needs_automatic_fans_not_a_plan() {
         use crate::thermal_observation::{CustomPerformanceLevel as L, CustomPerformanceLevels};
         let auto = FanIntent::checked(0, 3700).unwrap();
-        let levels = Some(CustomPerformanceLevels {
+        let levels = ReadCustomLevels::Offered(CustomPerformanceLevels {
             cpu: L::Medium,
             gpu: L::High,
         });
@@ -357,7 +374,7 @@ mod tests {
             O::HyperBoostObserved,
             O::Custom {
                 manual: false,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
             O::Custom {
                 manual: false,
@@ -378,7 +395,7 @@ mod tests {
             O::FixedMaximum,
             O::Custom {
                 manual: true,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
             O::Custom {
                 manual: true,
@@ -442,7 +459,7 @@ mod tests {
         O::BatteryBalancedManual,
         O::Custom {
             manual: true,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         },
     ];
     #[test]
@@ -495,6 +512,40 @@ mod tests {
             }
         }
     }
+    /// A battery preset left waiting under Automatic fans of a selector that
+    /// has no fan pair is written by the return that carries it, on battery
+    /// only and only for the return.
+    #[test]
+    fn a_return_on_battery_writes_the_preset_waiting_under_automatic_fans() {
+        use crate::thermal_mutation::Preset;
+        let auto = FanIntent::checked(0, 3700).unwrap();
+        let fixed = FanIntent::checked(1, 3700).unwrap();
+        let waiting = Some(Preset::BatterySaver.into());
+        for baseline in [
+            O::SilentAutomatic,
+            O::PerformanceAutomatic,
+            O::Custom {
+                manual: false,
+                levels: ReadCustomLevels::Unread,
+            },
+        ] {
+            let p = Plan::select_toward(baseline, auto, BATTERY, waiting).unwrap();
+            assert_eq!((p.selector, p.setters(), p.pairs()), (3, 2, 3));
+            assert!(!p.entry && !p.intermediate && !p.unchanged);
+            assert!(p.confirms(O::BatterySaverAutomatic) && !p.confirms(baseline));
+            assert!(Plan::select_toward(baseline, fixed, BATTERY, waiting).is_none());
+            if baseline == O::PerformanceAutomatic {
+                continue;
+            }
+            assert!(Plan::select_toward(baseline, auto, BATTERY, None).is_none());
+            for source in [0, 2, 3] {
+                let ordinary = Some(Preset::Balanced.into());
+                assert!(Plan::select_toward(baseline, auto, source, ordinary).is_none());
+                assert!(Plan::select_toward(baseline, auto, source, waiting).is_none());
+            }
+        }
+        assert!(Plan::select_toward(O::HyperBoostObserved, auto, BATTERY, waiting).is_none());
+    }
     /// The setters `plan` writes, as the shared vector lists them.
     fn writes(plan: Plan) -> std::vec::Vec<std::string::String> {
         use std::format;
@@ -516,10 +567,11 @@ mod tests {
         }
     }
     fn observed(row: &serde_json::Value) -> O {
-        let levels = Some(crate::thermal_observation::CustomPerformanceLevels {
-            cpu: crate::thermal_observation::CustomPerformanceLevel::Medium,
-            gpu: crate::thermal_observation::CustomPerformanceLevel::Medium,
-        });
+        let levels =
+            ReadCustomLevels::Offered(crate::thermal_observation::CustomPerformanceLevels {
+                cpu: crate::thermal_observation::CustomPerformanceLevel::Medium,
+                gpu: crate::thermal_observation::CustomPerformanceLevel::Medium,
+            });
         match (row["selector"].as_u64(), row["manual"].as_u64()) {
             (Some(0), Some(0)) => O::BalancedAutomatic,
             (Some(0), Some(1)) => O::FixedMaximum,
@@ -542,13 +594,29 @@ mod tests {
         let intent = FanIntent::checked(row["mode"].as_u64().unwrap() as u8, 3700).unwrap();
         Plan::select(observed(row), intent, row[source].as_i64().unwrap() as i32)
     }
+    /// Whether native has no fan state pair for a recorded row: Silent (5) and
+    /// Custom (4), except their manual fans' return through Balanced on
+    /// battery.
+    fn unlisted(row: &serde_json::Value, source: &str) -> bool {
+        matches!(row["selector"].as_u64(), Some(4 | 5)) && !(row[source] == 1 && row["mode"] == 0)
+    }
+    /// The one managed recipe native refuses for now: manual fans under
+    /// Battery Saver (3) or Battery Balanced (6) returned to Automatic from
+    /// unclassified external power. Managed reads both channels again before
+    /// each of those setters. Stage P52 adds that read, admits the return and
+    /// removes this exception.
+    fn unread_charger_return(row: &serde_json::Value, source: &str) -> bool {
+        matches!(row["selector"].as_u64(), Some(3 | 6))
+            && row["manual"] == 1
+            && row["mode"] == 0
+            && row[source] == UNCLASSIFIED_EXTERNAL
+    }
     /// Managed's own setters for every ordinary state, power source and
     /// Automatic, Fixed or Maximum request
     /// (`ProductionBatteryPortTests.NativeFanRecipeVectors`): each native
     /// recipe writes exactly them, and native refuses wherever managed does.
-    /// Native refuses more only under Silent (5) and Custom (4), which have no
-    /// native fan state pair; on battery their manual fans still return to
-    /// Automatic through Balanced as managed's do.
+    /// Native refuses more only for the rows `unlisted` and
+    /// `unread_charger_return` name.
     #[test]
     fn recipes_write_the_managed_setters_and_refuse_no_less() {
         let v: serde_json::Value = serde_json::from_str(include_str!(
@@ -557,6 +625,7 @@ mod tests {
         .unwrap();
         let rows = v["recipes"].as_array().unwrap();
         assert_eq!(rows.len(), 6 * 2 * 3 * 4);
+        let mut excepted = 0;
         for row in rows {
             let managed: std::vec::Vec<_> = row["writes"]
                 .as_array()
@@ -567,6 +636,16 @@ mod tests {
             let plan = row_plan(row, "source");
             let intent = FanIntent::checked(row["mode"].as_u64().unwrap() as u8, 3700).unwrap();
             let source = row["source"].as_i64().unwrap() as i32;
+            if unread_charger_return(row, "source") {
+                excepted += 1;
+                assert!(row["refused"].is_null() && managed.len() == 2, "{row}");
+                assert!(plan.is_none(), "{row}");
+                assert_eq!(
+                    Plan::refusal(observed(row), intent, source),
+                    Some(BATTERY_SELECTOR_RETURN_UNCLASSIFIED)
+                );
+                continue;
+            }
             assert_eq!(
                 Plan::refusal(observed(row), intent, source),
                 row["refused"].as_str(),
@@ -584,8 +663,7 @@ mod tests {
                     plan.is_some() && source != BATTERY
                 );
             }
-            let unlisted = matches!(row["selector"].as_u64(), Some(4 | 5))
-                && !(row["source"] == 1 && row["mode"] == 0);
+            let unlisted = unlisted(row, "source");
             match plan {
                 Some(plan) => {
                     assert!(!unlisted, "{row}");
@@ -595,13 +673,23 @@ mod tests {
                 None => assert!(unlisted || managed.is_empty(), "{row}"),
             }
         }
+        assert_eq!(excepted, 2);
         // A class change after the first setter: native goes on only where
         // managed does. It also stops at every change to or from battery,
         // where managed lets a Balanced recipe and Performance targets go on.
+        // Managed records one only for a recipe it runs.
         let changes = v["changes"].as_array().unwrap();
         assert!(changes.len() > 100);
+        excepted = 0;
         for row in changes {
-            let Some(plan) = row_plan(row, "from") else {
+            let plan = row_plan(row, "from");
+            if unread_charger_return(row, "from") {
+                excepted += 1;
+                assert!(plan.is_none() && row["continued"] == false, "{row}");
+                continue;
+            }
+            let Some(plan) = plan else {
+                assert!(unlisted(row, "from"), "{row}");
                 continue;
             };
             let to = row["to"].as_i64().unwrap() as i32;
@@ -610,6 +698,7 @@ mod tests {
             assert!(!continues || row["continued"] == true, "{row}");
             assert_eq!(!battery && row["continued"] == true, continues, "{row}");
         }
+        assert_eq!(excepted, 6);
     }
     #[test]
     fn automatic_return_takes_every_saved_destination_directly() {
@@ -636,7 +725,7 @@ mod tests {
                         4,
                         O::Custom {
                             manual: false,
-                            levels: Some(levels),
+                            levels: ReadCustomLevels::Offered(levels),
                         },
                     ),
                 ] {
@@ -663,18 +752,18 @@ mod tests {
                         for o in [
                             O::Custom {
                                 manual: false,
-                                levels: Some(CustomPerformanceLevels {
+                                levels: ReadCustomLevels::Offered(CustomPerformanceLevels {
                                     cpu: L::High,
                                     gpu: L::High,
                                 }),
                             },
                             O::Custom {
                                 manual: false,
-                                levels: None,
+                                levels: ReadCustomLevels::Unread,
                             },
                             O::Custom {
                                 manual: true,
-                                levels: Some(levels),
+                                levels: ReadCustomLevels::Offered(levels),
                             },
                         ] {
                             assert!(!p.confirms(o), "{o:?}");

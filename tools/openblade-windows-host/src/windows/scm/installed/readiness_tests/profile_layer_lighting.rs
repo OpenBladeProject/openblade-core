@@ -117,14 +117,17 @@ fn every_managed_admitted_aggregate_resolves_through_the_profile_layer() {
         }
     }
     // With service-profiles-v1 the open migrates schema 1-24 stores, so that
-    // lane resolves them too; every lane resolves the schema 25-27 aggregates.
+    // lane resolves them too; every lane resolves the schema 25-29 aggregates.
+    // The refused count pins this host's own schema guards: a store it newly
+    // serves although managed refuses it, such as Custom GPU Boost below
+    // schema 29, raises it.
     println!("resolved={resolved} refused_by_managed={refused_by_managed}");
     let expected = if cfg!(feature = "service-profiles-v1") {
-        95
+        110
     } else {
-        17
+        32
     };
-    assert_eq!(resolved, expected);
+    assert_eq!((resolved, refused_by_managed), (expected, 27));
 }
 
 #[tokio::test]

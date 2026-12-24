@@ -51,6 +51,59 @@ public sealed class SetupFailureDetailsTests
         Assert.DoesNotContain("rollback", failure.Arguments[2], StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true, "")]
+    [InlineData(false, " and left stopped, as it was before")]
+    public void RestoredPreviousVersion_SaysSoOnceWithItsReason(bool running, string state)
+    {
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.CopyFile, "payload.dll"),
+            new SetupPreviousVersionRestoredException(new IOException("File locked"), running));
+
+        Assert.Equal($"Setup did not finish. The previous version of OpenBlade was restored{state}. Reason: File locked", failure.Arguments[2]);
+        Assert.Equal("", failure.Arguments[3]);
+    }
+
+    [Fact]
+    public void IncompleteRestoration_ShowsTheNextStepFirst()
+    {
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.CopyFile, "payload.dll"),
+            new SetupRestoreIncompleteException(new IOException("File locked"),
+                [new TimeoutException("Out of time"), new TimeoutException("Out of time"), new IOException("Service failed")]));
+
+        Assert.Equal("Setup did not finish and could not put everything back. Restart the computer, then run Setup again. Reason: File locked", failure.Arguments[2]);
+        Assert.Equal("Out of time; Service failed", failure.Arguments[3]);
+    }
+
+    // The next step or the reason would otherwise break off in the middle.
+    [Fact]
+    public void WrapperThatQuotesItsCause_IsShownWholeAndOnce()
+    {
+        var cause = new IOException("Fan Stop has not finished. " + new string('x', 180));
+        string text = new string('a', 230) + " Reason: " + cause.Message;
+        foreach (Exception inner in (Exception[])[cause, new AggregateException(cause, new IOException("The marker is locked"))])
+        {
+            SetupProgressEvent failure = SetupFailureDetails.Create(
+                SetupProgressEvent.Create(SetupProgressCode.RemoveService), new InvalidOperationException(text, inner));
+
+            Assert.StartsWith(text, failure.Arguments[2], StringComparison.Ordinal);
+            Assert.Equal(inner == cause, failure.Arguments[2] == text);
+        }
+    }
+
+    [Fact]
+    public void ClosedNativeRecords_KeepTheWholeNextStep()
+    {
+        var closed = new SetupNativeRecordsClosedException();
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.StopServiceForReplacement), closed);
+
+        Assert.Equal(closed.Message, failure.Arguments[2]);
+        Assert.EndsWith("Run the previous version's installer, then run this installer again.", failure.Arguments[2], StringComparison.Ordinal);
+        Assert.Equal("", failure.Arguments[3]);
+    }
+
     [Fact]
     public void RecoverySummary_RetainsBackupGuidanceWithoutConflatingPrimaryAndSecondaryFailures()
     {

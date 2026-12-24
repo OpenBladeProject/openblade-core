@@ -39,11 +39,14 @@ use crate::{
 
 mod effect_tests;
 mod handoff;
+#[cfg(openblade_function_row_refresh)]
+mod refresh;
+mod status;
 mod vectors;
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
 
-/// The managed v92 fixture status with the given members replaced (`None`
+/// The managed v94 fixture status with the given members replaced (`None`
 /// removes one).
 pub(super) fn status(members: &[(&str, Option<Value>)]) -> Value {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
@@ -148,6 +151,8 @@ fn driver_mode_primary_and_device_are_parsed_strictly() {
             driver_mode: DriverMode::Unknown,
             primary: None,
             layer: None,
+            #[cfg(feature = "agent-snap-tap-driver-v1")]
+            host_row: None,
             service: effects::Served::default(),
         }
     );
@@ -507,6 +512,8 @@ struct HookState {
     finished: bool,
     retirement: Option<Retirement>,
     start_error: bool,
+    /// The run's hook thread has not installed its hook.
+    uninstalled: bool,
     /// What the hook last received when it was asked to stop.
     at_stop: Vec<Option<Published>>,
 }
@@ -539,6 +546,9 @@ impl Running for FakeRunning {
         let mut state = self.0.lock().unwrap();
         state.stops += 1;
         state.at_stop.push(self.1.last());
+    }
+    fn installed(&self) -> bool {
+        !self.0.lock().unwrap().uninstalled
     }
     fn finished(&self) -> bool {
         self.0.lock().unwrap().finished
@@ -780,6 +790,7 @@ fn fn_decides_the_brightness_key(performable: Actions, performed: bool) {
     let report = |bytes: &[u8]| {
         Input::Hid(Hid {
             device: Device::Rz09_0528,
+            handle: 1,
             report: Report::new(bytes),
         })
     };
@@ -874,6 +885,7 @@ fn the_managed_loop_s_recorded_fn_resets_match() {
     use openblade_platform_windows::reactive_input::{Event as Input, Hid, Report};
     let held = Input::Hid(Hid {
         device: Device::Rz09_0581,
+        handle: 1,
         report: Report::new(&[0x04, 0x0A, 0x00]),
     });
     for (name, steps) in crate::session_native::service_client::tests::fn_input_reset_updates() {
@@ -1007,24 +1019,24 @@ fn only_keys_this_build_can_perform_are_suppressed() {
     // write built, while the Display endpoint publishes its route.
     #[cfg(not(openblade_function_row_brightness))]
     for routed in [false, true] {
-        admission.set_performable(effects::performable(routed));
+        effects::admit(&admission, false, routed);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
     }
     #[cfg(openblade_function_row_brightness)]
     {
-        use crate::session_native::display_query::BrightnessPort;
+        use crate::session_native::display_query::DisplayPort;
         let routed = union(&[MEDIA_ACTIONS, DISPLAY_ACTIONS]);
-        let port = Arc::new(BrightnessPort::<()>::default());
-        effects::watch(&admission, &port);
+        let port = Arc::new(DisplayPort::<()>::default());
+        effects::watch(&admission, false, &port);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
         let publication = port.publish(());
         only_performable_keys_suppress(&admission, &recorder, routed);
         drop(publication);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
         // A route published before the watch counts at once.
-        let port = Arc::new(BrightnessPort::<()>::default());
+        let port = Arc::new(DisplayPort::<()>::default());
         let publication = port.publish(());
-        effects::watch(&admission, &port);
+        effects::watch(&admission, false, &port);
         only_performable_keys_suppress(&admission, &recorder, routed);
         drop(publication);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
@@ -1157,14 +1169,24 @@ fn the_recorded_layer_catalog_reaches_the_hook_through_the_status() {
         );
     }
     let profiles = root["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 25);
+    assert_eq!(profiles.len(), 40);
+    let model = |row: &Value| row["expect"]["model"].clone();
+    let mut shared = 0;
     for row in profiles {
-        let layer = published(&row["model"]);
+        let layer = published(&model(row));
         let owned = row["expect"]["driverModeOwnsFunctionRow"]
             .as_bool()
             .unwrap();
-        assert_eq!(layer.admitted, !owned, "{row}");
+        // A number two USB products share names neither, so it gets no layer.
+        let unique = profiles
+            .iter()
+            .filter(|other| model(other) == model(row))
+            .count()
+            == 1;
+        shared += usize::from(!unique);
+        assert_eq!(layer.admitted, unique && !owned, "{row}");
     }
+    assert_eq!(shared, 2);
 }
 
 #[test]
@@ -1952,40 +1974,150 @@ fn a_feed_that_cannot_start_is_recorded() {
 }
 
 /// The layer shortcuts this build performs: the touchpad toggle always, Fn+P
-/// only with the performance shortcut role's queue, and Fn+R never. A
-/// shortcut it cannot perform passes through.
+/// only with the performance shortcut role's queue, and Fn+R only with the
+/// refresh-rate write built, while the Display endpoint publishes its route.
+/// A shortcut it cannot perform passes through.
 #[test]
 fn the_layer_shortcuts_follow_what_this_build_performs() {
     let now = Instant::now();
-    for performance in [false, true] {
-        let shortcuts = effects::LayerShortcuts::of(performance);
-        assert_eq!(
-            (
-                shortcuts.performance,
-                shortcuts.refresh_rate,
-                shortcuts.touchpad
-            ),
-            (performance, false, true)
-        );
+    let refresh = cfg!(openblade_function_row_refresh);
+    for (performance, routed) in [(false, false), (true, false), (false, true), (true, true)] {
         let rig = Rig::new();
         rig.admission.attach(Box::new(rig.hooks.1.clone()));
-        let port: super::PerformancePort = Arc::new(|| {});
-        super::admit_layer_shortcuts(&rig.admission, performance.then_some(&port));
         rig.status("RZ09-0484", now);
-        let layer = rig
-            .hooks
-            .1
-            .layer()
-            .into_iter()
-            .rev()
-            .find_map(|published| match published {
-                Layer::Observation(layer, _) => Some(layer),
-                Layer::FnReset => None,
-            })
-            .expect("layer published");
+        // What the hook holds: the last published, as nothing is published
+        // without a change.
+        let held = std::cell::Cell::new((false, false, false));
+        let performed = || {
+            for published in rig.hooks.1.layer() {
+                if let Layer::Observation(layer, _) = published {
+                    held.set((layer.performance, layer.refresh_rate, layer.touchpad));
+                }
+            }
+            held.get()
+        };
+        effects::admit(&rig.admission, performance, routed);
+        assert_eq!(performed(), (performance, refresh && routed, true));
+        // The endpoint's publication and withdrawal are followed as they
+        // happen, with Fn+P unchanged.
+        #[cfg(openblade_function_row_display)]
+        {
+            use crate::session_native::display_query::DisplayPort;
+            let port = Arc::new(DisplayPort::<()>::default());
+            effects::watch(&rig.admission, performance, &port);
+            assert_eq!(performed(), (performance, false, true));
+            let publication = port.publish(());
+            assert_eq!(performed(), (performance, refresh, true));
+            drop(publication);
+            assert_eq!(performed(), (performance, false, true));
+        }
+    }
+}
+
+/// The capabilities with these host-managed laptop controls.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+fn hosting(controls: Value) -> (&'static str, Option<Value>) {
+    let mut capabilities = capabilities(json!(true));
+    capabilities["hostManagedLaptopControls"] = controls;
+    ("capabilities", Some(capabilities))
+}
+
+/// The recorded managed loop on a RZ09-0484: its row admission, its primary
+/// mode and its Fn resets, as the relay publishes them after each step.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn the_managed_loop_s_recorded_driver_rows_are_relayed() {
+    use crate::{
+        service_status::driver_row_vectors, session_native::service_client::tests::recorded_update,
+    };
+    let rows = driver_row_vectors();
+    assert_eq!(rows.len(), 8);
+    for (name, steps) in rows {
+        let admission = Admission::observing(Arc::new(FunctionKey::default()));
+        let mut resets = admission.published(Instant::now()).resets;
+        assert_eq!(resets, 0);
+        let mut pending = admission.fn_resets();
+        for (index, (step, expect)) in steps.into_iter().enumerate() {
+            let (update, verified) = recorded_update(step);
+            let published = publish_status(&admission, &update, || {
+                if verified {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("origin lost"))
+                }
+            });
+            assert_eq!(published.is_ok(), verified, "{name} step {index}");
+            let relayed = admission.published(Instant::now());
+            let row = relayed.status.filter(|status| status.host_row);
+            assert_eq!(row.is_some(), expect.admitted, "{name} step {index}");
+            if let Some(row) = row {
+                assert_eq!(row.device, Device::Rz09_0484, "{name} step {index}");
+                assert_eq!(row.primary, expect.primary, "{name} step {index}");
+            }
+            assert_eq!(
+                relayed.resets != resets,
+                expect.reset,
+                "{name} step {index}"
+            );
+            // What the prompt push waits for, once per reset.
+            assert_eq!(
+                pending.has_changed().unwrap(),
+                expect.reset,
+                "{name} step {index}"
+            );
+            pending.mark_unchanged();
+            resets = relayed.resets;
+        }
+    }
+}
+
+/// A lapsed status is not relayed, but the count it leaves behind is: the
+/// worker still learns of every reset.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn the_reset_count_outlives_the_status_it_came_with() {
+    let now = Instant::now();
+    let admission = Admission::default();
+    let host = snapshot(&[
+        ("deviceVerified", Some(json!(true))),
+        ("firmware", Some(firmware("RZ09-0484"))),
+        hosting(json!([1, 2])),
+    ]);
+    admission.observe(&host, now + LEASE);
+    let first = admission.published(now);
+    assert!(first.status.is_some_and(|status| status.host_row));
+    let lapsed = admission.published(now + LEASE);
+    assert_eq!((lapsed.resets, lapsed.status), (first.resets, None));
+    // The same status again resets nothing.
+    admission.observe(&host, now + LEASE);
+    assert_eq!(admission.published(now), first);
+}
+
+/// The display-brightness keys on a RZ09-0484: the managed Service offers no
+/// HID usage there (`WindowsRazerDisplayBrightnessHidTransport` admits only
+/// the RZ09-0581's and RZ09-0528's driver stacks), so its keys take the
+/// relayed panel step, which follows this Agent's own route alone.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn the_rz09_0484_s_display_keys_take_the_panel_step() {
+    let now = Instant::now();
+    let admission = Admission::default();
+    admission.observe(
+        &snapshot(&[
+            ("deviceVerified", Some(json!(true))),
+            ("firmware", Some(firmware("RZ09-0484"))),
+            ("displayBrightnessHidAvailability", Some(json!(0))),
+            hosting(json!([1, 2])),
+        ]),
+        now + LEASE,
+    );
+    for route in [true, false] {
+        admission.set_performable(super::effects::performable(route));
+        let status = admission.relay_status(now).unwrap();
+        assert!(status.host_row && !status.display_usage);
         assert_eq!(
-            (layer.performance, layer.refresh_rate, layer.touchpad),
-            (performance, false, true)
+            status.panel_step,
+            route && cfg!(openblade_function_row_brightness)
         );
     }
 }
@@ -2027,6 +2159,7 @@ fn the_driver_relay_status_projects_the_admission_exactly() {
             keyboard_brightness: true,
             display_usage: false,
             panel_step: false,
+            host_row: false,
         })
     );
     // The panel step follows what the hook performs itself: the display
@@ -2061,11 +2194,41 @@ fn the_driver_relay_status_projects_the_admission_exactly() {
             .relay_status(now + LEASE - Duration::from_millis(1))
             .is_some()
     );
+    // The RZ09-0484's row is not the hook's: it names the model, but admits
+    // the row only with `FunctionKeyPrimary` left to the host.
     admission.observe(
-        &status("RZ09-0484", json!(true), &[keyboard, usage]),
+        &status("RZ09-0484", json!(true), &[keyboard, usage.clone()]),
         now + LEASE,
     );
-    assert_eq!(admission.relay_status(now), None);
+    assert_eq!(
+        admission.relay_status(now),
+        Some(RowStatus {
+            device: Device::Rz09_0484,
+            primary: None,
+            driver_mode: Relayed::Active,
+            keyboard_brightness: true,
+            display_usage: true,
+            panel_step: false,
+            host_row: false,
+        })
+    );
+    // Any other model, one of the layer's among them, is not relayed, whatever
+    // the host manages.
+    for model in ["RZ09-0483", "RZ09-0530", "RZ09-048", "rz09-0484"] {
+        admission.observe(
+            &status(model, json!(true), &[hosting(json!([1, 2]))]),
+            now + LEASE,
+        );
+        assert_eq!(admission.relay_status(now), None, "{model}");
+    }
+    // Nor does the host's control give the other two models that row.
+    for model in ["RZ09-0581", "RZ09-0528"] {
+        admission.observe(
+            &status(model, json!(true), &[hosting(json!([1, 2]))]),
+            now + LEASE,
+        );
+        assert!(!admission.relay_status(now).unwrap().host_row, "{model}");
+    }
     admission.observe(&status("RZ09-0581", json!(true), &[]), now + LEASE);
     assert!(admission.relay_status(now).is_some());
     admission.invalidate();

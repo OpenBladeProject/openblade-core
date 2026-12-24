@@ -71,7 +71,13 @@ internal static class ThermalConvergenceClassifier
                 if (desired.Performance.Value == PerformancePreset.Custom
                     && desired.CustomPerformance is { } expectedCustom)
                 {
-                    if (confirmed.CustomPerformance is null)
+                    // A pair OpenBlade does not offer is still a confirmed reading,
+                    // and it can never be the desired one.
+                    if (confirmed.UnofferedCustomPerformance is not null)
+                    {
+                        contradiction |= ThermalConvergenceContradiction.Performance;
+                    }
+                    else if (confirmed.CustomPerformance is null)
                     {
                         observationUnavailable = true;
                     }

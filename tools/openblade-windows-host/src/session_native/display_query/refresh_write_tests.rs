@@ -15,6 +15,11 @@ use openblade_platform_windows::display::{
 };
 use std::{collections::VecDeque, sync::Arc};
 
+/// Fn+R's cycle over the same scripted panel.
+#[cfg(openblade_function_row_refresh)]
+#[path = "refresh_cycle_tests.rs"]
+mod refresh_cycle;
+
 /// What one APPLY does to the scripted panel, whatever status it returns.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Effect {

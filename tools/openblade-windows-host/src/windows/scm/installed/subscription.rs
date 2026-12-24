@@ -7,11 +7,12 @@ use tokio::{
 };
 
 use super::{
-    Caller, ExchangeError, Snapshot, StatusRequest, StatusResponse, Stream, denied, refresh_caller,
+    Caller, ExchangeError, Snapshot, StatusRequest, StatusResponse, Stream, denied, encode_frame,
+    refresh_caller,
 };
 use crate::{
-    service_frame::{encode, invalid, write_payload},
-    service_status::encode_status_event,
+    service_frame::{invalid, write_payload},
+    service_status::status_event,
 };
 
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
@@ -126,7 +127,7 @@ pub(super) async fn serve_subscription(
     }
     let Some(mut publications) = publications.filter(|feed| feed.has_changed().is_ok()) else {
         let response = StatusResponse::failure(request, "Status publication is unavailable.", None);
-        return write_payload(stream, &encode(&response).map_err(Runtime)?)
+        return write_payload(stream, &encode_frame(&response)?)
             .await
             .map_err(Client);
     };
@@ -136,7 +137,7 @@ pub(super) async fn serve_subscription(
             "Status subscription capacity is unavailable.",
             Some(CAPACITY_UNAVAILABLE),
         );
-        return write_payload(stream, &encode(&response).map_err(Runtime)?)
+        return write_payload(stream, &encode_frame(&response)?)
             .await
             .map_err(Client);
     };
@@ -154,7 +155,7 @@ pub(super) async fn serve_subscription(
         let snapshot = initial.for_peer(stream, caller)?;
         let mut revision = snapshot.revision();
         let initial = StatusResponse::success(request, snapshot.clone());
-        if !write_while_connected(stream, &encode(&initial).map_err(Runtime)?).await? {
+        if !write_while_connected(stream, &encode_frame(&initial)?).await? {
             return Ok(());
         }
         verify_origin().map_err(Runtime)?;
@@ -175,9 +176,7 @@ pub(super) async fn serve_subscription(
             if snapshot.revision() <= revision {
                 continue;
             }
-            if !write_while_connected(stream, &encode_status_event(&snapshot).map_err(Runtime)?)
-                .await?
-            {
+            if !write_while_connected(stream, &encode_frame(&status_event(&snapshot))?).await? {
                 return Ok(());
             }
             verify_origin().map_err(Runtime)?;

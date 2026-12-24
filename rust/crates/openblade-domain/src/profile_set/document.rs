@@ -8,7 +8,7 @@ use super::normalize::{self, Invalid};
 use super::validate::Validator;
 
 /// Managed `ProfileStore.CurrentSchemaVersion`.
-pub const CURRENT_SCHEMA: i32 = 27;
+pub const CURRENT_SCHEMA: i32 = 29;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredProfiles {
@@ -34,8 +34,26 @@ pub(super) fn contains_member(json: &Json, names: &[&str], rejects: fn(&Json) ->
     }
 }
 
-/// The lighting members a document older than their schema may not opt in to.
-pub(super) fn reject_legacy_lighting(root: &Json, schema: i32) -> Result<(), Invalid> {
+/// Managed `CustomPerformanceSettings.ContainsGpuBoost` for one saved
+/// `customPerformance` value: any member named `gpu` that is the number or the
+/// name of the Boost level.
+fn selects_gpu_boost(custom: &Json) -> bool {
+    custom.members().is_some_and(|members| {
+        members.iter().any(|(name, level)| {
+            name.eq_ignore_ascii_case("gpu")
+                && match level {
+                    Json::String(text) => text.eq_ignore_ascii_case("Boost"),
+                    _ => {
+                        level.integer(i32::MIN.into(), i32::MAX.into())
+                            == Some(CustomPerformanceLevel::BOOST.0.into())
+                    }
+                }
+        })
+    })
+}
+
+/// The members a document older than their schema may not opt in to.
+fn reject_newer_members(root: &Json, schema: i32) -> Result<(), Invalid> {
     if schema < 24 && contains_member(root, &["independentControls"], |value| !value.is_null()) {
         return Err(Invalid::new(
             "Independent lighting controls require profile schema 24.",
@@ -54,6 +72,14 @@ pub(super) fn reject_legacy_lighting(root: &Json, schema: i32) -> Result<(), Inv
         return Err(Invalid::new(
             "Lighting zone controls require profile schema 27.",
         ));
+    }
+    if schema < 28 && contains_member(root, &["coolingPad"], |value| !value.is_null()) {
+        return Err(Invalid::new(
+            "Cooling pad profile settings require profile schema 28.",
+        ));
+    }
+    if schema < 29 && contains_member(root, &["customPerformance"], selects_gpu_boost) {
+        return Err(Invalid::new("Custom GPU Boost requires profile schema 29."));
     }
     if schema < 26
         && contains_member(root, &["controlsKeyboardEffect"], |value| {
@@ -141,7 +167,7 @@ pub fn read_profile_document(
             "The profile document is missing Windows power mode associations.",
         ));
     }
-    reject_legacy_lighting(&root, schema)?;
+    reject_newer_members(&root, schema)?;
     let mut migrated = true;
     let mut profiles = match schema {
         2..=CURRENT_SCHEMA => {

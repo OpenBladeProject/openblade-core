@@ -35,10 +35,10 @@ use windows_sys::{
             },
             WinTrust::{
                 DRIVER_ACTION_VERIFY, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO,
-                WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL,
-                WTD_CHOICE_CATALOG, WTD_CHOICE_FILE, WTD_DISABLE_MD2_MD4,
-                WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, WTD_REVOKE_WHOLECHAIN,
-                WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+                WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WINTRUST_SIGNATURE_SETTINGS,
+                WSS_VERIFY_SPECIFIC, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_CATALOG,
+                WTD_CHOICE_FILE, WTD_DISABLE_MD2_MD4, WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
+                WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
                 WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain,
                 WTHelperProvDataFromStateData, WinVerifyTrust,
             },
@@ -60,7 +60,7 @@ use super::package::{
 use super::paths::{self, full_path};
 use super::{
     Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher,
-    reject, validate_publishers, verify_member_algorithms,
+    reject, require_signature_from, validate_publishers, verify_member_algorithms,
 };
 
 #[cfg(feature = "agent-thx-audio-v1")]
@@ -425,23 +425,26 @@ fn verify_file_trust(file: &LockedFile, publishers: &[&str], description: &str) 
     }
 }
 
-/// One file's embedded Authenticode trust: the subject of the signer in the
-/// successful provider state, read before the state is closed.
+/// Managed `VerifyEmbeddedSignature`: `path` carries a trusted embedded
+/// signature of one of `publishers`, as its primary or as a nested one. A
+/// vendor can sign a driver before Microsoft does, which leaves Microsoft's
+/// signature nested, where `verify_signed_file` does not look. Every query
+/// reads the one locked file whose observed content identity is returned.
+#[cfg_attr(not(feature = "service-live-readings-v1"), allow(dead_code))]
+pub(crate) fn verify_embedded_signature(path: &str, publishers: &[&str]) -> io::Result<String> {
+    let path = normalize(path)?;
+    let publishers = validate_publishers(publishers)?;
+    let file = open_locked(&path)?;
+    require_signature_from(&publishers, |index| {
+        verify_file_object(&file, "embedded driver signature", Some(index))
+    })?;
+    content_identity(&[file])
+}
+
+/// One file's primary embedded Authenticode trust: the subject of the signer
+/// in the successful provider state.
 fn verify_signed_file(file: &LockedFile, description: &str) -> io::Result<String> {
-    let path = wide(&file.path);
-    let mut info = WINTRUST_FILE_INFO {
-        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
-        pcwszFilePath: path.as_ptr(),
-        hFile: file.file.as_raw_handle(),
-        pgKnownSubject: null_mut(),
-    };
-    let (status, subject) = verify_object(
-        WTD_CHOICE_FILE,
-        WINTRUST_DATA_0 { pFile: &mut info },
-        WINTRUST_ACTION_GENERIC_VERIFY_V2,
-        true,
-        description,
-    )?;
+    let (status, subject) = verify_file_object(file, description, None)?;
     match subject {
         Some(subject) if status == 0 => Ok(subject),
         _ => Err(other(format!(
@@ -449,6 +452,30 @@ fn verify_signed_file(file: &LockedFile, description: &str) -> io::Result<String
             status as u32
         ))),
     }
+}
+
+/// `verify_object` of one locked file's embedded signature, with its signer:
+/// the signature at an index, or the primary one.
+fn verify_file_object(
+    file: &LockedFile,
+    description: &str,
+    signature: Option<u32>,
+) -> io::Result<(i32, Option<String>)> {
+    let path = wide(&file.path);
+    let mut info = WINTRUST_FILE_INFO {
+        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: path.as_ptr(),
+        hFile: file.file.as_raw_handle(),
+        pgKnownSubject: null_mut(),
+    };
+    verify_object(
+        WTD_CHOICE_FILE,
+        WINTRUST_DATA_0 { pFile: &mut info },
+        WINTRUST_ACTION_GENERIC_VERIFY_V2,
+        true,
+        description,
+        signature,
+    )
 }
 
 struct CatalogAdmin(isize);
@@ -519,6 +546,7 @@ fn verify_catalog_member(catalog: &str, member: &LockedFile, algorithm: &str) ->
         DRIVER_ACTION_VERIFY,
         false,
         "driver catalog member",
+        None,
     )
     .map(|(status, _)| status)
 }
@@ -526,15 +554,23 @@ fn verify_catalog_member(catalog: &str, member: &LockedFile, algorithm: &str) ->
 /// Managed `VerifyObjectStatus`: WinVerifyTrust with no UI and whole-chain
 /// revocation from the cache only. With `signer`, a successful status
 /// carries the verified signer's subject, read before the state is closed,
-/// for its caller's publisher check.
+/// for its caller's publisher check. `signature` selects one embedded
+/// signature by index; without it Windows verifies the primary one.
 fn verify_object(
     choice: u32,
     object: WINTRUST_DATA_0,
     action: GUID,
     signer: bool,
     description: &str,
+    signature: Option<u32>,
 ) -> io::Result<(i32, Option<String>)> {
     let mut action = action;
+    let mut settings = signature.map(|index| WINTRUST_SIGNATURE_SETTINGS {
+        cbStruct: size_of::<WINTRUST_SIGNATURE_SETTINGS>() as u32,
+        dwIndex: index,
+        dwFlags: WSS_VERIFY_SPECIFIC,
+        ..Default::default()
+    });
     let mut data = WINTRUST_DATA {
         cbStruct: size_of::<WINTRUST_DATA>() as u32,
         dwUIChoice: WTD_UI_NONE,
@@ -545,10 +581,11 @@ fn verify_object(
         dwProvFlags: WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT
             | WTD_CACHE_ONLY_URL_RETRIEVAL
             | WTD_DISABLE_MD2_MD4,
+        pSignatureSettings: settings.as_mut().map_or_else(null_mut, |settings| settings),
         ..Default::default()
     };
     let window = INVALID_HANDLE_VALUE as HWND;
-    // SAFETY: The data and the object it points to outlive the call.
+    // SAFETY: The data, its object and its signature settings outlive the call.
     let status = unsafe { WinVerifyTrust(window, &mut action, (&raw mut data).cast::<c_void>()) };
     let checked = if status == 0 && signer {
         verified_publisher(&data, description).map(|subject| (status, Some(subject)))

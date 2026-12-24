@@ -93,7 +93,7 @@ impl Process {
         Self {
             pid: std::process::id(),
             run: format!("{:016x}{:016x}", half(0), half(1)),
-            version: env!("CARGO_PKG_VERSION"),
+            version: env!("OPENBLADE_PRODUCT_VERSION"),
         }
     }
 }

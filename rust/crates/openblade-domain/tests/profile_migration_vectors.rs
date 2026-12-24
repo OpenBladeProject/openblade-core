@@ -249,7 +249,7 @@ fn every_managed_store_open_migrates_alike() {
     );
     // Every schema managed migrates is migrated, the current one included
     // when its normalisation changes it, and the legacy profile.
-    assert_eq!(schemas, (1..=27).collect());
+    assert_eq!(schemas, (1..=29).collect());
     assert!(legacy >= 50 && migrations >= 45 && kept >= 1 && refusals >= 50 && envelope >= 4);
     assert_eq!(differences, 10);
 }
@@ -277,6 +277,6 @@ fn malformed_or_unknown_rows_are_rejected() {
     ] {
         assert!(read_vectors(text).is_err(), "{text}");
     }
-    let minimal = r#"{"comment":"","cases":[{"name":"x","profileText":"{}","preferences":{},"schema":27,"showDocument":false,"expect":{}},{"name":"y","markerText":"{}"}]}"#;
+    let minimal = r#"{"comment":"","cases":[{"name":"x","profileText":"{}","preferences":{},"schema":29,"showDocument":false,"expect":{}},{"name":"y","markerText":"{}"}]}"#;
     assert!(read_vectors(minimal).is_ok());
 }

@@ -256,6 +256,10 @@ pub(super) struct Session {
     overlay: Overlay,
     /// Wakes the stream loop for a new animated renderer or cadence.
     wake: tokio::sync::Notify,
+    /// What the keyboard shows while OpenBlade renders it, for a cooling pad
+    /// that mirrors it.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    mirror: crate::cooling_pad::mirror::Tap,
     /// A frame the host input drew was refused or unconfirmed and ended the
     /// renderer: managed publishes `Faulted` until the next renderer or
     /// relinquish (`Session::end_faulted`).
@@ -287,6 +291,10 @@ pub(super) struct Session {
     /// public `lightingSuppressions` member.
     #[cfg(feature = "service-lighting-policy-v1")]
     suppressions: Cell<Suppressions>,
+    /// The Agent's last accepted Windows Dynamic Lighting observation
+    /// (`lighting_advisory.rs`): never saved, and read by status alone.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    advisory: RefCell<Option<advisory::Observation>>,
     /// Managed's explicit ownership, pause message and restore cadence
     /// (`lighting_restore.rs`).
     #[cfg(feature = "service-lighting-restore-v1")]
@@ -297,6 +305,10 @@ pub(super) struct Session {
         feature = "service-profile-triggers-v1"
     ))]
     display: Cell<Option<u32>>,
+    /// A display transition was refused before any submission and recorded:
+    /// the Service owes its write one attempt (`apply_owed_display`).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    display_owed: Cell<bool>,
     /// A test's palette selector in place of `SystemRandom`.
     #[cfg(test)]
     random: RefCell<Option<RandomSource>>,
@@ -387,6 +399,8 @@ impl Session {
     /// closes, and the next lit request starts a new renderer.
     fn retire(&self) {
         self.owner.replace(None);
+        #[cfg(feature = "service-cooling-pad-v1")]
+        self.mirror.clear();
         self.close_stream();
         #[cfg(feature = "service-lighting-input-v1")]
         self.clear_fault();
@@ -416,7 +430,7 @@ impl Session {
         Box::new(SystemRandom)
     }
 
-    fn latched(&self) -> bool {
+    pub(super) fn latched(&self) -> bool {
         self.doubt.get()
     }
 
@@ -519,6 +533,8 @@ impl Session {
                     boundary,
                     stream,
                 }));
+                #[cfg(feature = "service-cooling-pad-v1")]
+                self.mirror.publish(job.take_written().as_ref());
                 if animated {
                     self.wake.notify_one();
                 }
@@ -1830,6 +1846,9 @@ impl Runtime {
         #[cfg(feature = "service-lighting-restore-v1")]
         if restore_due {
             self.lighting.ownership.ran();
+            // A held suppression stops the restore, so a display report whose
+            // write is still owed goes first, as managed's does (14462).
+            self.apply_owed_display(mailbox).await?;
             self.restore_lighting(mailbox).await?;
         }
         Ok(())
@@ -1943,6 +1962,8 @@ impl Runtime {
         claim.settle(in_doubt);
         if !in_doubt {
             lighting.defer_from(due, advance(due, observed()));
+            #[cfg(feature = "service-cooling-pad-v1")]
+            lighting.mirror.publish(permit.job.take_written().as_ref());
         }
         Ok(())
     }
@@ -1958,6 +1979,12 @@ impl Runtime {
         // boundary (`InvalidatePendingWriteConfirmations`, 18745-18761).
         #[cfg(feature = "service-lighting-restore-v1")]
         self.lighting.ownership.released();
+    }
+
+    /// The keyboard frames a cooling pad may mirror.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(in super::super) fn mirror_tap(&self) -> crate::cooling_pad::mirror::Tap {
+        self.lighting.mirror.clone()
     }
 
     /// Ends a renderer a low-power boundary crossed (`crossed_low_power`),
@@ -2140,6 +2167,9 @@ fn store_deferred(
 mod controls;
 #[cfg(feature = "service-profiles-v1")]
 pub(in super::super) use controls::{StepRequest, lifetime as step_lifetime};
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[path = "lighting_advisory.rs"]
+mod advisory;
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "lighting_policy.rs"]
 mod policy;

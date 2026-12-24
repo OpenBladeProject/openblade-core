@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/build/">
     <Project Path="build/tools/OpenBlade.LocalDevDeployment.Tool/OpenBlade.LocalDevDeployment.Tool.csproj" />
+    <Project Path="build/tools/OpenBlade.NativeInventory.Tool/OpenBlade.NativeInventory.Tool.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/OpenBlade.Capture/OpenBlade.Capture.csproj" />

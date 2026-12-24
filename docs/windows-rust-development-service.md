@@ -57,7 +57,9 @@ with no arguments and requires independent evidence for the installed image,
 authorized interactive logon, and managed endpoint ownership. Those bindings
 are absent, so startup fails closed. The development
 `openblade-rust-session-agent` binary still requires an explicit fixture
-command when the candidate feature is enabled.
+command when the candidate feature is enabled. It builds only with the
+`session-test-support` feature, which also selects the platform crate's
+synthetic display, GPU and foreground suppliers.
 
 The two installed-role candidates are compile-only. Their binary entry points
 have separate module trees from the fixture roles. Neither is a Setup payload.
@@ -66,7 +68,7 @@ have separate module trees from the fixture roles. Neither is a Setup payload.
 
 After the other adapter checks pass, the candidate lease must start its
 retained Service watcher and obtain a fresh initial subscription snapshot.
-The separate one-shot client uses the shared Service v92
+The separate one-shot client uses the shared Service v94
 `GetStatus` request and response on the local `OpenBlade.Service.v2` endpoint.
 The exchange is limited to a 64 KiB frame and a two-second deadline, including
 connection establishment. Only listener absence or a busy pipe is retried
@@ -82,7 +84,7 @@ retained connection. The proof provider and installed lease remain unwired.
 Status fields retain the producer's meaning, including inactive or unsupported
 states. Feature records are preserved for future consumers.
 
-The native watcher sends a fresh v92 `SubscribeStatus` request on each
+The native watcher sends a fresh v94 `SubscribeStatus` request on each
 connection and delivers an open marker only after a successful correlated
 response with a snapshot. It reads subsequent typed `statusEvent` frames in
 wire order. A new open always establishes a new baseline, including after a
@@ -123,20 +125,20 @@ Managed Agent call sites use the following Service operations:
 
 The managed server's protocol-51 compatibility path is limited to cached
 `GetStatus` and `SubscribeStatus` with a read-only projection. The native
-Agent status binding requires v92, matching the ordinary managed Agent. The
-installed Service candidate has a v92 `SubscribeStatus` handler behind the
+Agent status binding requires v94, matching the ordinary managed Agent. The
+installed Service candidate has a v94 `SubscribeStatus` handler behind the
 existing listener admission. It returns a correlated failure when the
 publication feed is unavailable. The startup probe
 still requires the exact self-issued `GetStatus` exchange.
 
-The Agent candidate also has a one-shot v92 `ObserveState` client for
+The Agent candidate also has a one-shot v94 `ObserveState` client for
 performance shortcut readback. Its request matches
 `ObserveStateAsync(LiveReadingSensors.None)`. The Service candidate requires
 an active caller and a fresh performance read from a separate admitted port.
 The installed metadata observer has no firmware read port, so it returns a
 correlated refusal. Optional live sensor selections also receive a refusal.
 The Agent requires a Service generation admitted for fresh observation. The
-v92 status envelope alone carries no proof of a fresh firmware read. The
+v94 status envelope alone carries no proof of a fresh firmware read. The
 Agent also checks verified device state, control access, power classification,
 observation state, Fan Stop ownership and unresolved performance writes.
 
@@ -151,12 +153,15 @@ transaction, command, status and channel validation and agree on one reviewed
 thermal state. The installed mailbox read path also decodes ordinary manual,
 battery and HyperBoost selectors. Custom reads use the shared typed `0D/87`
 codec: CPU `01 01 00`, then GPU `01 02 00`, with distinct transaction IDs.
-Both three-byte responses must confirm their selector and a Low, Medium or
-High level. Boost is rejected. Automatic High/High rejects the observation;
-Manual High/High confirms Custom/Maximum with unknown levels, preserving the
-managed Automatic handback interpretation. It never publishes High/High levels
-or carries earlier levels into that confirmed unknown result. RPM, targets,
-GPU offsets and live sensors remain unobserved.
+Both three-byte responses must confirm their selector and a stored level: CPU
+Low to Boost or 4 (Synapse's own CPU overclock), GPU Low to High. Anything else
+rejects the observation. Synapse can leave a pair that RZ09-0581 does not offer
+(CPU above High, or High/High). The read then still confirms Custom and its fan
+mode, with Automatic and with manual fans, and publishes `null` levels; it
+never carries earlier levels into that result. RPM, targets,
+GPU offsets and live sensors remain unobserved. The same feature compiles the
+[functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
+of the source-reviewed models, which nothing calls yet.
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed
@@ -195,10 +200,10 @@ budget expires, the Service can report only that cancellation was requested
 and retirement is unconfirmed. An explicit cleanup failure retains the
 resources and quarantines the native slot until process exit.
 
-The typed result can populate a fresh v92 reply only with independently
+The typed result can populate a fresh v94 reply only with independently
 verified status guards for the same live authority epoch. The installed read
 projection carries the complete decoded preset/fan state,
-HyperBoost observation and nullable Custom settings in the existing v92 schema.
+HyperBoost observation and nullable Custom settings in the existing v94 schema.
 Accepted levels use numeric CPU/GPU values and maximumFans=false; the manual
 selector does not imply that separate setting. Retained ordinary status has no
 fresh-read witness.
@@ -350,6 +355,10 @@ Acquire and maintain follow managed `ProductionLightingPort.MaintainDriverModeAs
   never publishes `null` over the read job's result or stops the read job
   from querying.
 
+With `service-power-observation-v1` the tick also classifies the adapter just
+before the lifecycle reconciliation (see
+[Periodic adapter classification](windows-native-thermal-mutation.md#periodic-adapter-classification)).
+
 The step runs on the 500 ms origin tick after the power-source check and
 before the lifecycle reconciliation, the managed step order
 (`ServicePeriodicObservationLoop.cs:42-90`). It is taken under the source lock
@@ -452,7 +461,9 @@ replace returned `Ok`, so memory never runs ahead of the file.
 - An intent is resolved read-only, never replayed. An intent a later process
   loads is resolved by that process's first due step with one `00/84` read
   and no `00/04` (`resolve_indeterminate`), and that job also activates the
-  write lease the record write needs. Driver records `Owned` for an acquire
+  write lease the record write needs. Only a process that follows a clean end
+  can do that ([restart continuity](windows-native-package-epochs.md#restart-continuity));
+  a recovery-only process leaves the intent. Driver records `Owned` for an acquire
   intent and the prior for a release intent; Normal records `Clear`, and any
   acquire waits for the next tick, on fresh IDs. A release doubt this process
   left is resolved from the read cadence, as below. While a release intent
@@ -482,12 +493,20 @@ too: `ReleaseDriverModeCoreAsync` checks the fan guardian, a pending
 reconciliation, controller presence and its detection warning, then the device
 provider's `FreshLightingCleanupAdmission` (exact-device probe and owned
 renderer access), and never a user (`ServiceControlRuntime.cs:13398-13520`,
-`WindowsVerifiedBladeDeviceProvider.cs:398-420`). Each authorization checks,
-fresh, in this order (`thermal_native::admit_cleanup`, which the test model
-shares):
+`WindowsVerifiedBladeDeviceProvider.cs:398-420`). The capture first
+checks the package's service artifact, whose capabilities must be exactly
+those of the composition (`origin_trust::MUTATION_CAPABILITIES`), and then
+authorizes once. That list ends at temporary charge, so an image with a later
+marker, such as the keyboard owner's or HyperBoost's, admits no capture yet.
+Each authorization checks, fresh, in this order
+(`thermal_native::admit_cleanup`):
 
-- origin and package trust for its scope: owned-Stop trust for Stop and
-  shutdown, ordinary trust for a suspend generation;
+- origin and package trust in its scope's form (`CleanupScope::trust`), which
+  the capture's artifact check uses too: owned-Stop trust for Stop and
+  shutdown, live trust for a suspend or display-off, and either for an exit in
+  flight that Stop overtakes. Stop revokes live trust before its cleanup is
+  captured, so a check of that cleanup that asked for live trust could never
+  pass;
 - the lifecycle fence its scope pinned (`Lifecycle::fence_for`), with origin
   commitment, before and after the Windows checks.
   `CleanupScope::OwnedStop` pins the ordinary epoch, so the gate refuses it in
@@ -526,6 +545,13 @@ each job only through
 `ReadSource::mutate_cleanup_in`, which requires the permit's admission to
 equal the custody's cleanup admission of that scope, and each journal row is
 written under that same scope (`ReadCustody::journal_replace_cleanup`).
+
+The rig tests capture the real `CleanupGuard` (`cleanup_admission.rs`). They
+script what the origin reads from its package, process and SCM
+(`TrustedOrigin`) and what the guard reads from Windows
+(`CleanupSuppliers`), and run production's trust, artifact, fence and order.
+The real package, process, SCM and Windows readings, and their time inside the
+Stop drain, are source-reviewed only: no owned Stop has run them on a laptop.
 
 ##### Shutdown release
 
@@ -568,8 +594,9 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
   request's pad scan included, but a single call that does not return holds
   the job thread, and the fan handback then waits for it until the drain's
   caller ends the Stop. Every exchange left is charged as `Pace` charges
-  any recipe, and every row left at the second longest exchange; when they
-  do not fit it ends with no row and no setter. A job that ends after 31 or
+  any recipe, and every row left at the shortest of the journal's
+  last four appends; when they do not fit it ends with no row and no setter.
+  A job that ends after 31 or
   40-43 leaves a tail that cannot be closed in the process (51 follows only
   30), so Stop reports the handback unconfirmed. A restarted Service finds
   that row unsettled and refuses; nothing settles it yet. That predates the
@@ -593,7 +620,7 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
   and any other mode records `Clear`; the next due step then acquires through
   the normal cadence. Until then later releases report `Uncertain` and send
   nothing, in this process and in a later one, which resolves the intent with
-  its own read-only step. The uncertain write is never replayed.
+  its own read-only step if it follows a clean end. The uncertain write is never replayed.
 - A release job whose caller was dropped, as by a Stop during the low-power
   release, stays registered. The next release joins it with the active work
   and reads how far it got before it decides anything.
@@ -806,7 +833,8 @@ Known limits, pinned by tests and left for the attended checks below:
   (`a_fast_startup_release_intent_waits_for_a_client_read`). Until then
   every release reports `Uncertain` and sends nothing, Setup refuses
   retirement and handback, and a full shutdown leaves the intent for the
-  next process, whose first console-captured step resolves it read-only.
+  next process, whose first console-captured step resolves it read-only if
+  that process follows a clean end.
 
 Packaging blocker 2, the Driver-mode release at shutdown and Fast Startup
 with no console user, is code-complete: the cleanup admission resolves the
@@ -825,6 +853,12 @@ packaging admission, attended on RZ09-0581:
   (`Unadmitted` expected, G3).
 - An attended timing of the Driver-mode record write against its 25 ms
   floor, and physical validation.
+
+No owned Stop has written through the cleanup admission on a laptop yet. The
+keyboard release, the fan handback that the owner's own capture refuses and
+the HyperBoost exit each write there for the first time, and each authorization
+reads the package, process, SCM and controllers again inside the drain, so V3
+also records what those readings take.
 
 #### Live readings (read-only)
 
@@ -898,7 +932,12 @@ marker by name. A build without the feature still refuses the request with
   - BIOS, EC and model: the `HARDWARE\DESCRIPTION\System\BIOS` registry values
     `BIOSVersion`, `ECFirmwareMajorRelease` and `ECFirmwareMinorRelease`
     (`major.minor` with a two-digit minor, each an int that is a byte), and
-    `SystemSKU`, mapped to the catalog's model number by its prefix.
+    `SystemSKU`, mapped to the catalog's model number by its prefix. A string
+    value stored with an odd byte count is decoded as .NET's
+    `RegistryKey.GetValue` decodes it: the last byte is one more character.
+    One difference stays: `RegGetValueW` returns a value of a single byte as
+    empty text, where .NET reads one character. Device property strings and
+    lists drop an odd byte, as managed's own reader does.
   - VBIOS and GPU name: the one NVIDIA adapter under
     `SYSTEM\CurrentControlSet\Control\Video`, whose adapter and BIOS strings
     must both be text, without a leading "Version".
@@ -1182,9 +1221,7 @@ feed, as managed does not push a change of live readings alone. A request for no
 sensors publishes `liveReadings: null`. Reads outside an ObserveState, such as a
 trigger's, ask for none.
 
-Still unavailable natively: a reply
-for Custom High/High with Automatic fans, which the thermal read does not
-confirm, so that ObserveState has no fresh read and no live readings. A failed
+Still unavailable natively: a failed
 thermal read refuses the whole ObserveState, where managed still publishes the
 battery power flow. The vectors in
 `tools/openblade-windows-host/tests/data/live-reading-vectors.json` pin the
@@ -1197,7 +1234,7 @@ The vectors in `tools/openblade-windows-host/tests/data/firmware-version-vectors
 pin the firmware record against managed
 (`ServiceControlRuntimeTests.NativeFirmwareVersionVectors`): each row feeds one set
 of Windows reads through `WindowsFirmwareVersionSource` and the two device
-selectors, writes the result through the v92 status codec and is replayed
+selectors, writes the result through the v94 status codec and is replayed
 through the native capture. The same file pins `Version.TryParse` and
 `Convert.ToInt32`, the two framework parsers the native code mirrors. The managed
 codec decodes the native frames in `firmware-version-native-frames.json`
@@ -1262,7 +1299,7 @@ same record for the same state.
   [Native Service special-key binding capability](windows-native-service-special-keys.md).
 
 `ServiceControlRuntimeTests.NativeCapabilityRecordVectors` records the
-record managed produces for each group set through the v92 codec into
+record managed produces for each group set through the v94 codec into
 `tests/data/capability-record-vectors.json`, and `capability_record` replays
 every row. A confirmed state names no model, so `capability_tests` binds the
 identified record to its producers: every caller of `with_mailbox_read`,
@@ -1316,9 +1353,18 @@ Known differences from managed:
   does; a stalled enumeration is no probe. The Service owes itself one
   read-only observation under each new read admission, and while the device
   is unverified and the probe finds it, at most one every 15 s; none in
-  steady state. Native also withdraws it in low power and publishes no
-  `CheckingConnection`. See
+  steady state. Native also withdraws it in low power. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
+- One observation or write job uses the device at a time (the read lane,
+  `ReadSource::enter_observation`). An ObserveState that finds another job on
+  it, such as the read the Service owes itself as it starts, waits for its turn
+  as managed's waits for its operation gate. The wait counts against the
+  request's two seconds, and a suspend or a Fan Stop delegation that arrives
+  meanwhile still refuses it. A write that still awaits its GPU clocks after its
+  job lets a waiting ObserveState read first; the readings are ordered by their
+  jobs, so that later one is answered, published and kept over the write's own.
+  The Service's own reads never wait: one that finds the lane held is asked for
+  again by its loop.
 
 #### Diagnostic export (read-only)
 
@@ -1360,7 +1406,7 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 | `configuration.json` | The status members managed prints. The three `hyperBoostBase` modes come from the status `hyperBoostBaseModes`. The `capability.rz09-0581.*` keys are `Unavailable`: no native status carries them. The fan speed ranges by preset print managed's `Preset:minimum-maximum/step` entries in preset order (`Balanced:2000-5400/100, Performance:2000-5400/100` with fans), and `Unavailable` for an empty map. |
 | `command-results.json`, `service-history.json` | The bounded history below. |
 | `device-verification.json` | Managed's `NotObserved` record: native has no device verification cache. |
-| `firmware-queries.json` | `[]`: native keeps no firmware query cache. |
+| `firmware-queries.json` | The bounded record of the firmware getters this Service sent (below). |
 | `hid-descriptors.json` | Managed's `HidDescriptorDiagnosticReport` of the status model's exact VID/PID, read natively (below). |
 | `hyperboost-ownership.json` | Managed's `Missing` record: native has no HyperBoost ownership store. |
 | `experimental-support.json` | Absent, as managed omits it without an experimental model. |
@@ -1371,6 +1417,62 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 summary prints (`cpuPowerLimit`, `intelCpuPowerLimit`, `cpuVoltageOptimizer`
 or a non-empty `observedPowerSourceBehaviors`) fails the export instead of
 omitting it. No native composition publishes one today.
+
+`firmware-queries.json` is managed `FirmwareQueryDiagnostics`, one record for
+the Service's lifetime (`performance::firmware_queries`). The Reader's shared
+transfer reports each step of a getter it was already sending, so recording
+adds no query and changes no order, timing, transaction ID, retry, seal or
+result. An observation is lost, never waited for, while an export copies the
+record. It has one slot for each getter native sends on RZ09-0581 that managed
+`CanRecord` accepts: `00/84`, `00/87`, `00/88`, `02/86`, `03/80`, `03/82`,
+`03/83`, `07/8C`, `07/8F`, `07/92`, both selectors of `0D/82`, `0D/87` and
+`0D/88`, and `0F/98`. The `00/86` layout query and every setter are refused, as
+managed refuses them, and native sends no serial number query. A composition
+records only the getters its features send, and another model needs its own
+catalog and rejection rules. Each slot keeps the counts, the latest observation,
+the first and last failure and the last failure with a reply, with managed's
+outcomes, phases and faults.
+
+The rejections of a valid reply are managed's too: an unrecognized adapter
+power, `0D/82` channels that disagree, High CPU with High GPU levels and a logo
+state and effect that name no mode. Managed's model rejection of a classified
+adapter power has no case, because RZ09-0581 admits every one. As in managed the
+reply payload, at most four bytes here, is kept only once the envelope,
+correlation, status and length passed, and the entry bypasses substring
+redaction.
+
+`NativeFirmwareQueryVectorTests` records the entry's text from managed's
+session, recorder and exporter for failures before the SET and at the SET
+completion, GET completion and protocol validation phases, and the Rust tests
+replay the same exchanges and compare it byte for byte. Managed writes the
+`SetSubmit` and `GetSubmit` phases only for an exception with its `HRESULT`,
+which native has no equal of, so native tests alone cover those two.
+
+Deviations from managed:
+
+- A getter refused before its SET has no observation: the job was canceled or
+  expired, the admission or device identity check failed, or too few transaction
+  IDs were free. Managed records each as a failure, because its callers hand the
+  command to the session, which then refuses it. Native's Reader refuses before
+  the getter's frame exists, in the checkpoint every step shares and in the ID
+  pool, which do not know which getter would follow. The entry then keeps its
+  last observation, which may be a success, so read its `timestamp` too.
+  A limit that ends between the checkpoint and the submission is recorded, which
+  is what the failures before the SET in the vectors replay.
+- Native checks its admission again between a getter's SET and its GET, which
+  managed does not. A refusal there is recorded as `Canceled` at
+  `SetCompletion`, or as `Timeout` once the deadline has passed.
+- A canceled or expired operation is recorded when the exchange is given up,
+  before the driver confirms the cancellation. It has no Win32 error or byte
+  count. Managed waits for the driver after an accepted cancellation, so it
+  normally records 995 and 0 bytes, and has neither value only when Windows
+  refuses the cancellation.
+- A failed completion's byte count is 0: native's completion path reports the
+  Win32 error alone. An error without a Win32 code has neither value, where
+  managed prints a negative `HRESULT`.
+- Native reads `0D/82` channel 2 and the `03/82` logo effect after a first
+  reply whose value is not recognized, so the second getter also has an
+  observation. Managed stops at the first.
 
 `hid-descriptors.json` is the managed report (`HidDescriptorDiagnostics`) and
 is built on the same blocking thread, after the host metadata. Only a catalog
@@ -1456,7 +1558,7 @@ the contract in `diagnostic-export-contract.json` pin the redaction, history
 retention and truncation, entry text for typed bundles and the refusal replies
 (`NativeDiagnosticExportVectorTests`). The native tests replay them, and the
 managed reader decodes the native responses recorded in
-`diagnostic-export-native.json` through the v92 codec and compares each entry
+`diagnostic-export-native.json` through the v94 codec and compares each entry
 with the archive the managed provider builds from the same status and history
 (`NativeDiagnosticArchive_ReadsThroughTheManagedCodecAndMatchesTheManagedProvider`).
 Set `OPENBLADE_REGENERATE_NATIVE_DIAGNOSTIC_ARCHIVES` to rerecord them. Neither
@@ -1512,7 +1614,7 @@ also serves `recoverHyperBoostRestore`, which answers from managed's journal
 and writes nothing, and fills the status members
 `padlessHyperBoostEligibility`, `hyperBoostRestorePending` and
 `hyperBoostBlockingControllers` from the metadata observation; all four are
-in the managed contract at protocol 92. Both package
+in the managed contract at protocol 94. Both package
 readers refuse the feature and the marker by name ("Owned HyperBoost is not
 admitted for packaging."), so no packaged image carries it. It is
 source-reviewed and has not been run on a laptop. See
@@ -1541,7 +1643,7 @@ needs a fresh Write capture at managed's device check, which re-checks exact
 device, session, power and competing-controller admission. That capture is
 asked again just before the IOCTL. A release needs no device admission, as in
 managed. A fatal capture is retained and fails the Service closed. Before every
-write the transport re-resolves the exact stack:
+write the transport re-resolves the exact stack of the served model:
 
 - the RzCommon control interface on `RAZER\DeviceContol`, and the
   `RzDev_02e0` virtual consumer collection
@@ -1551,6 +1653,29 @@ write the transport re-resolves the exact stack:
   managed `WindowsRazerDriverApiDiscovery.Capture`);
 - WinVerifyTrust of the package catalog and its members under the Microsoft
   Windows Hardware Compatibility Publisher.
+
+`display_brightness_stack.rs` holds managed's two driver stacks, RZ09-0581
+(`02E0`, `RzDev_02e0`) and RZ09-0528 (`02C6`, `RzDev_02c6`), one row per exact
+model. A row's identities all come from its product ID and consumer service,
+and the device search asks one row whether a device is admitted, so a control
+interface of one model never pairs with the other's consumer. The Service
+chooses its row once (`STACK` in `display_brightness_mutation.rs`), and its
+transport and published availability use that choice. The RZ09-0528 row is
+compiled into test builds only: a product build that names it does not compile.
+The stage that serves the model removes that gate and chooses the row from the
+admitted model; until then a test fails if the chosen row is not of a model in
+`served::NATIVE_SERVED`.
+
+The path rules (`driver_trust::paths`) are shared by every driver trust, NVML,
+PawnIO and THX admission and are compared with .NET's own `Path`:
+`DriverPathNativeVectorsTests` records `IsPathFullyQualified` and `GetFullPath`,
+and the native replay checks each row. One deviation is stricter. `GetFullPath`
+drops a period that ends a folder name and the periods and spaces that end the
+last name, as Win32 opens do. Managed's PawnIO check refuses such a spelling,
+but its other checks go on with the shortened path. The kernel reads a
+service's `ImagePath` as written, so native gives no full path for it and
+refuses it everywhere. A short (8.3) name is not expanded, where managed
+expands one that exists.
 
 No driver build or hash is allowlisted, so a compatible update that keeps the
 binding and the trust is admitted. The usage then reaches RzCommon as one
@@ -1588,7 +1713,8 @@ records a failed release in the diagnostic history.
 
 Native differs from managed in these ways, each failing safe:
 
-- Only the RZ09-0581 stack is resolved. RZ09-0528 publishes Unavailable.
+- Only the RZ09-0581 stack is resolved, where managed tries each of its two.
+  RZ09-0528 publishes Unavailable.
 - The suspend release and the maintenance neutralization belong to the
   keyboard Driver-mode owner (`service-keyboard-driver-mode-v1`). Without it,
   a usage held across a suspend is released by the next request or by Stop.
@@ -1611,9 +1737,10 @@ Native differs from managed in these ways, each failing safe:
 Both package readers refuse the feature and the marker by name ("Native
 display-brightness input is not admitted for packaging."), so no packaged image
 carries it. `tests/data/display-brightness-hid-vectors.json` holds managed's
-replies and transport usages. `ServiceControlRuntimeTests.NativeDisplayBrightnessHidVectors`
-records them, and the Rust state machine replays them. The feature is
-source-reviewed and has not been run on a laptop.
+replies, transport usages and driver stacks.
+`ServiceControlRuntimeTests.NativeDisplayBrightnessHidVectors` records them,
+and the Rust tests replay them. The feature is source-reviewed and has not been
+run on a laptop.
 #### Keyboard lighting
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
@@ -1648,7 +1775,10 @@ submission until a read-only reconciliation. As managed's, an observation runs
 it and then reports whether the record was resolved; with no client
 observing, the Service runs it for the console user at its first tick and
 after a lifecycle notice, at most every 15 seconds and never in low power,
-each run bounded by an observation's budget. A client that disconnects
+each run bounded by an observation's budget. The reconciliation needs the
+write lease, so a process that does not follow a clean end leaves the record
+as it is ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+A client that disconnects
 does not cancel its request, so the request saves its own completion. A Stop
 ends a running request with the Service, and its entry stays for the next
 start. The write-only indicator has no getter, so, as managed's, its entry is
@@ -1669,12 +1799,13 @@ reconciliation, every native counterpart of a managed
 pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting
 requests, refresh-rate changes, display-brightness presses, the profile
 triggers, the temporary-charge cancel on Battery, the lighting keepalive and
-frame stream, and the keyboard Driver-mode owner's maintenance and release.
+frame stream, the keyboard Driver-mode owner's maintenance and release, and
+the owned HyperBoost exit at Stop, a suspend, a display-off and after the
+cooling pad left.
 A paused lifecycle cause runs once the pause clears, and a paused report's
 reconciliation stays owed for the next report. The fan
-handback at Stop and HyperBoost's lifecycle cleanup still run, unlike
-managed's: native reaches those firmware handoffs directly, and their writes
-touch none of the one-shot controls.
+handback at Stop still runs, unlike managed's: native reaches that firmware
+handoff directly, and its writes touch none of the one-shot controls.
 
 The feature adds the capability marker `service-one-shot-laptop-controls-v1`
 after keyboard lighting's. Both package readers refuse the feature and the
@@ -1949,7 +2080,7 @@ Performance on AC power. `subscribe-status-v79.frames` holds
 `SubscribeStatusRequest(79, id)`, the correlated response and a v79
 `ServiceStatusEvent` with the status revision incremented by one.
 
-The Service status client and server now speak v92, so these three recordings
+The Service status client and server now speak v94, so these three recordings
 are rejection controls. `original_v79_wire_fixtures_are_rejected_before_dispatch`
 replays each request in memory and checks that the installed dispatcher closes
 it without a reply or a firmware read, then accepts the same request with its
@@ -1976,7 +2107,7 @@ observer inputs and peer evidence over in-memory streams.
 
 ### Managed operations the installed Service does not serve
 
-A well-formed v92 request that names a managed operation outside the
+A well-formed v94 request that names a managed operation outside the
 composition's typed decoder gets managed's own fallback reply: the correlated
 `ServiceResponse` with `success: false`, error
 `IPC request operation is unsupported.` and no body or error code
@@ -1990,7 +2121,7 @@ dispatch it, so a read-only composition also refuses `setFanOverride` and the
 other mutations instead of closing.
 
 The refusal decodes only the object envelope: one `operation`, an Int32
-`version` of 92 and a non-nil `requestId`, with duplicate members and serde
+`version` of 94 and a non-nil `requestId`, with duplicate members and serde
 private member names refused. It never interprets the body, reads the status
 source, opens the device or touches storage, so every caller the status
 endpoint admits receives it. Unknown operation names, malformed frames, other
@@ -2009,7 +2140,7 @@ failure. Neither path changes state.
 `installed_unserved_operations_reply_with_the_managed_unsupported_failure`
 contributes its actual frames to the `OPENBLADE_NATIVE_THERMAL_RESPONSES`
 corpus, and the managed fact requires the unsupported reply to decode through
-the v92 codec.
+the v94 codec.
 
 #### Retired managed operations
 
@@ -2027,7 +2158,14 @@ come only from FirmwareSmoke.
 | `resumeExperimentalWrites` | Needs the experimental backend; the production factory builds this model, so it is always Blocked |
 | `observeCpuTuning`, `setCpuTuning`, `restoreCpuTuning` | The model has no CPU capability, so each is Blocked at admission (the AMD tuning journals belong to other models) |
 | `validatePadlessHyperBoostLifecycle`, `validateThermalExternalDrift` | A release Service never authorizes them: the managed assembly markers default to false and only developer builds set them (`build/Publish.ps1` for LocalDev, `build/Build-PadlessHyperBoostLifecycleValidation.ps1`) |
-| `clearLocalDimming` | `localDimming.supportsClear` is false, so it is Blocked; no Clear command is admitted for this model |
+| `clearLocalDimming` | Managed offers the Clear only on RZ09-0510 (`02B7`) and RZ09-0509 (`02B8`), and there only with a mini-LED panel. Here local dimming is observed only and `localDimming.supportsClear` is false, so it is Blocked |
+
+The stage that serves RZ09-0510 or RZ09-0509 must port the whole Clear: the
+`0D/8F` panel query, the `07/8F` read before the write, the `07/0F` write, its
+durable journal and its independent readback. Only managed's rules are native
+today (`openblade_protocol::local_dimming`: the two models, the panel decoder
+and the plan for one Power Mode Control byte), and nothing calls them.
+`local-dimming-vectors.json` pins them to managed.
 
 Differences from managed that stay, because the refusal is not observable to a
 shipped client:
@@ -2050,11 +2188,65 @@ Tripwires fail when a premise of this classification changes:
 `no_native_validation_marker_feature_exists`. Serving one of the eight needs
 this table reviewed against managed first.
 
-Native does not publish `status.firmwareCompatibility`. It decodes as `Unknown`,
-which the Tray treats like `Tested` and `ModelScoped`. Managed reports `Tested`
-when the BIOS is in its validated list and `ModelScoped` otherwise. The member
-feeds diagnostics only, and a captured BIOS version is provenance, not
-admission, so publishing it is deferred.
+#### Observation members of the status
+
+Five members tell the Tray and the Agents how much of a status is confirmed.
+`tests/data/status-observation-vectors.json` records managed's values
+(`ServiceControlRuntimeTests.NativeStatusObservationVectors`), and the native
+projections are in `service_status/observation.rs`.
+
+| Member | Managed | Consumer | Native |
+|---|---|---|---|
+| `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build adds `+` and the first eight digits of its source revision; another build has no revision to state. The build fails when the element is missing or repeated |
+| `firmwareCompatibility` | `Tested` (1) for a BIOS version in `ValidatedBiosVersions`, else `ModelScoped` (4) | Diagnostics; only `UntestedBlocked` and `UntestedAllowed` change the Tray | The same list for RZ09-0581, from the BIOS version the host check read. Any other host is `Unknown` (0). It admits nothing |
+| `unconfirmedWrites` | The subsystems with a write that may have been submitted and that no read confirmed | The Tray's "State not confirmed" and "Check current state"; the Agent's profile roles hold | See below |
+| `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`). 3 needs `service-power-observation-v1` |
+| `externalPowerPresent` | Windows AC, while the device is verified, no transient reason stands and the caller holds the controls | The Tray's power label under an unclassified adapter | The same rule over the Windows power each publication carries |
+
+`unconfirmedWrites` comes from the evidence native keeps:
+
+- A journal row past its intent and not settled names its own subsystem:
+  Performance (0, HyperBoost included), Fans (1) or Battery (2, temporary full
+  charge included). Before the first capture the row comes from the journal
+  read at start, so a restarted Service names it from its first status.
+- An intent row whose save could not be confirmed, a journal that cannot be
+  read and an interrupted rollover name all three.
+- An uncertain GPU clock submission names Performance.
+- A latched lighting doubt names Lighting (3).
+- A write that is still running, a failed save and a failed preparation name
+  nothing: none is a submission in doubt. Writes stay blocked for the last two.
+
+Four more members carry the user's saved automation, as managed
+`ProfileAutomationState` holds it, from the user's first admitted step on:
+
+- `activeApplicationProfileId`: the saved application rule that applies now.
+  The Tray names it and the Agent's display automation applies its overrides.
+- `effectiveLaptopBehavior`: the laptop behaviour of the published power class
+  with that rule over it, unconfigured where no class is known. The Agent
+  drives the function row and Gaming mode from it.
+- `batteryPolicyOverride` and `batteryProtectionOverride`: the temporary charge
+  limit and protection where they differ from the saved profile, else null. The
+  Tray's Clear overrides uses them.
+
+Differences from managed:
+
+- Another user's status carries none of those four. Managed hides the profiles
+  from an inactive session but leaves these.
+- A row stays unsettled until a write reconciles it, so the member outlasts
+  managed's, which an independent readback clears.
+- Lighting does not set `writesBlocked`, where managed folds it in. Native
+  resolves a lighting doubt only at the next lighting request, and a blocked
+  status would disable the controls that send one.
+- Managed counts a read failure at its next observation, which the tray or the
+  periodic loop asks for. A verified native device whose read failed owes one
+  read every 15 s until it succeeds or the third fails.
+- A read whose worker ends in an error revokes the read admission, so the
+  status is unverified at once, with no reason 2 before it.
+- `serviceVersion` names no package channel. Managed shows `X.Y.Z` for a Stable
+  package, `X.Y.Z-nightly.N+<rev>` for a Nightly and `65535.x.y.z+<rev>` for a
+  local development deployment. Native shows `X.Y.Z` in each, with `+<rev>` when
+  the build is bound to a source revision: the package scripts name the channel
+  after the build.
 
 ## Compile the installed service launch boundary
 
@@ -2097,7 +2289,7 @@ handback) bind the complete attempt-set dispositions and independently
 validated owner chain. Public readers may still block legacy
 custody. Recovery preserves descriptors, launches, drains, counters, snapshots
 and partial staging evidence. The separate endpoint seam
-requires the installed ACL, caller admission, and a successful correlated v92
+requires the installed ACL, caller admission, and a successful correlated v94
 `GetStatus` response with a status snapshot on `OpenBlade.Service.v2`, bound to
 the admitted PID. The candidate publishes `SERVICE_RUNNING` only after that
 evidence. Setup's external probe still runs afterward. The fixture endpoints
@@ -2246,7 +2438,7 @@ The integration tests launch their own foreground processes and assign fresh pip
 
 Run `foreground-replay <id>` with a fresh development pipe ID. After `READY`, send one lowercase `n` to standard input for each step. With an interactive console, press Enter after each `n`. Close standard input to stop. The test harness controls the replay clock through these ordered steps. Pipe reads and subscriptions do not advance it.
 
-| Revision | Input | v92 status |
+| Revision | Input | v94 status |
 | --- | --- | --- |
 | 1 | Initial synthetic startup | Plugged-in profile, unknown function-key readback, writes blocked |
 | 2 | Recovery getter returns no value | Readback stays unknown and the in-memory intent stays pending |
@@ -2255,7 +2447,7 @@ Run `foreground-replay <id>` with a fresh development pipe ID. After `READY`, se
 
 The recovery inputs follow the managed restart cases in `service-runtime.json`. The existing Rust recovery reducer plans the getter and computes the settlement. The controller applies that settlement to its one-entry in-memory journal. Before the battery observation, the script cancels a recovery read and delivers its stale result. Neither event changes the snapshot or journal. The performance policy selects the battery preset from the fixture. The writes block stays set after settlement, as the replay omits the full observation that could lift it.
 
-Each v92 subscription starts at the latest snapshot and can receive newer revisions. The stream keeps only the latest pending snapshot per receiver, so slow subscribers may skip revisions. Reconnect starts at the latest revision without repeating earlier effects. v51 uses its existing passive projection.
+Each v94 subscription starts at the latest snapshot and can receive newer revisions. The stream keeps only the latest pending snapshot per receiver, so slow subscribers may skip revisions. Reconnect starts at the latest revision without repeating earlier effects. v51 uses its existing passive projection.
 
 This phase exercises the startup recovery and power-profile paths with scripted observations, a fake journal and no transport setter. Full startup and run-marker orchestration, protected storage and its recovery gates, native observation and command execution, session ownership, and the remaining profile and feature paths still need parity work.
 
@@ -2265,11 +2457,11 @@ The same Windows interoperability suite runs the durable scenario against the fo
 
 | Invocation | Behavior |
 | --- | --- |
-| `foreground-durable <pipe-id>` | After `READY`, one lowercase `n` commits the second managed aggregate. v92 publishes the new requested charge limit only after the writer verifies the commit and the startup inspector independently reads the committed bytes. |
+| `foreground-durable <pipe-id>` | After `READY`, one lowercase `n` commits the second managed aggregate. v94 publishes the new requested charge limit only after the writer verifies the commit and the startup inspector independently reads the committed bytes. |
 | `foreground-durable-restart <pipe-id> <fixture-id> <file-identity>` | Reopens the pinned namespace read-only, verifies the root identity and inspects the exact stored documents before opening the pipe. |
 | `foreground-durable-interrupt <pipe-id>` | One lowercase `n` injects an error after the profile replacement and before restoration. The process exits with the sidecar and remaining artifacts intact. A fresh restart refuses before readiness or pipe creation. |
 | `foreground-profile-bootstrap <pipe-id>` | Builds the typed 80 percent battery policy and default Fan Stop settings over the managed fixture, commits to an empty root, and reads back the current aggregate before publishing status. |
-| `foreground-profile-migrate <pipe-id>` | Seeds a synthetic schema 24 aggregate, decodes the 77 percent charge policy and saved Fan Stop settings, and commits the current schema 27 against the exact inspected preimage. The managed oracle checks that each cutoff rises by 10 °C up to 100 °C and that the other settings survive. |
+| `foreground-profile-migrate <pipe-id>` | Seeds a synthetic schema 24 aggregate, decodes the 77 percent charge policy and saved Fan Stop settings, and commits the current schema 28 against the exact inspected preimage. The managed oracle checks that each cutoff rises by 10 °C up to 100 °C and that the other settings survive. |
 
 The original replay reports an 80 percent requested charge limit before the step and 75 percent after the commit and restart. The profile modes report 80 percent for bootstrap or 77 percent for migration, including on restart. All modes use the existing synthetic recovery reducer with an unavailable getter result. Confirmed battery state stays unknown, writes stay blocked, and v51 keeps its passive fixture projection. The standard input command advances this fixture only. The pipe still refuses mutations.
 
@@ -2283,7 +2475,7 @@ Run `foreground-battery-profile <id>` on a fresh private pipe. The host migrates
 the same managed schema 24 fixture before readiness. It loads that verified
 profile into the scripted RZ09-0581 controller. The 77% saved limit, the
 controller's 80% getter result, and the temporary override are separate.
-The existing v92 `updateProfiles` request accepts only a charge-limit edit
+The existing v94 `updateProfiles` request accepts only a charge-limit edit
 against the otherwise unchanged fixture. As in the managed service, it stores
 the profile without a setter and clears a temporary limit only if equivalent.
 The existing battery operations require the battery scenario's fresh admission
@@ -2309,7 +2501,7 @@ outside the scenario.
 ## Exercise temporary full charge
 
 `foreground-full-charge <pipe-id>` starts the unified foreground host with a
-private migrated fixture and no profile writer. The existing v92
+private migrated fixture and no profile writer. The existing v94
 `setFullChargeOverride` request exercises the exact RZ09-0581 recipe through
 encoded scripted Power Mode Control reports. Enable and cancel confirm the
 override and unchanged charge cap and protection independently of the setter
@@ -2326,7 +2518,7 @@ and physical verification of the native host.
 ## Exercise standard battery policy
 
 Run `foreground-battery-parity <id>` on a fresh private development pipe. The
-same-logon v92 client can send `setBatteryPolicy` and `setBatteryProtection` to this
+same-logon v94 client can send `setBatteryPolicy` and `setBatteryProtection` to this
 mode. All other mutations are refused. v51 keeps its passive status projection. The
 foreground, runtime replay, and SCM modes keep their existing refusal behavior.
 
@@ -2352,7 +2544,7 @@ saved profile, scoped overrides and pending intent are absent. Startup in this h
 observes state without applying a profile.
 
 After `READY`, stdin accepts one lowercase `n` for each fixed scenario step. Use the
-v92 status stream to observe the step before sending the next request.
+v94 status stream to observe the step before sending the next request.
 
 | Step | Effect |
 | --- | --- |
@@ -2371,7 +2563,7 @@ and the rest of the full-service transition remain separate work.
 ## Exercise a standard performance override
 
 Run `foreground-performance-parity <id>` on a fresh private development pipe.
-The same-logon v92 client can send `setPerformanceOverride` with Balanced or
+The same-logon v94 client can send `setPerformanceOverride` with Balanced or
 Performance, a temporary or persistent lifetime, or an explicit null to clear.
 The scenario fixes the RZ09-0581 (1532:02E0) on full adapter power with Automatic
 fans. It starts at Balanced, with no HyperBoost or manual fan ownership. The
@@ -2405,7 +2597,7 @@ event before sending the next request.
 
 The managed runtime oracle checks the typed operation, storage order and
 observed outcomes separately from the Rust replay. The tray test uses the
-existing `ServiceClient` and v92 status stream. Rust tests also check the
+existing `ServiceClient` and v94 status stream. Rust tests also check the
 exact payloads and partial-pair failure. Native admission, durable production
 configuration and restart recovery, power-source transitions, other presets,
 Custom, HyperBoost, manual fan ownership and handback, Guardian, and other
@@ -2415,7 +2607,7 @@ the only live owner.
 ## Exercise ordinary fan ownership
 
 Run `foreground-fan-parity <id>` on a fresh private development pipe. The
-same-logon v92 client admits a persistent Fixed 4,000 RPM fan override. The
+same-logon v94 client admits a persistent Fixed 4,000 RPM fan override. The
 scripted RZ09-0581 (1532:02E0) starts in Performance with Automatic fans and
 full adapter power.
 
@@ -2544,6 +2736,27 @@ supervises the installed helper with the same supervisor and transport
   running service. Every step only reads. Managed runs this check only inside
   the helper, which still runs its own; a refusal here launches nothing and
   counts as a failed start. The driver's file version is not read.
+- **PawnIO setups before 2.1.0.** The same admission also takes managed's
+  older layout ([CPU temperature source](so6120-cpu-temperature-source.md),
+  `pawnio/legacy.rs`): an auto-start kernel service whose
+  `ImagePath` resolves to exactly `%ProgramFiles%\PawnIO\PawnIO.sys`. This
+  layout has no package catalog, so the driver file itself must carry a
+  trusted signature of the Microsoft Windows Hardware Compatibility
+  Publisher. The vendor signs first, which leaves Microsoft's signature
+  nested, so the first four embedded signatures are checked one by one
+  (`driver_trust::windows::verify_embedded_signature`); an untrusted or
+  unrelated one neither satisfies the check nor hides a trusted one. A
+  missing driver file and a present `ROOT\PawnIO` device beside the service
+  are refused, each with managed's text. A stopped service of this layout is
+  installed but not started, never absent. Every other configuration keeps
+  the checks and messages above, except that an auto-start kernel service
+  whose path does not resolve is refused for its path, as managed refuses it.
+  The helper opens PawnIO by its device name, so nothing after the admission
+  depends on the driver's path, a catalog or a package version. The installed
+  helper admits this layout only from the release whose managed admission
+  does; an older helper still refuses it, and the temperature stays null. No
+  2.0.x installation has been tested, and no native test calls Windows for
+  the signature settings.
 - **Reads.** The reader runs on a task of its own, never on the HID read job.
   An observation's sample starts beside the job, and the observation waits
   for it as for the GPU's: at most 250 ms after its own reading and never
@@ -2605,7 +2818,7 @@ appropriate battery and limited-power preset recipes, and session admission.
 
 ## Replay keyboard Off
 
-`foreground-lighting-off <pipe-id>` admits the existing v92 keyboard Off
+`foreground-lighting-off <pipe-id>` admits the existing v94 keyboard Off
 override on a scripted RZ09-0581 (1532:02E0) with no owned renderer. The
 saved profile selects Off, so clearing the override selects that same
 profile setting. The fixture records persistent and temporary intent in
@@ -2661,7 +2874,7 @@ separate work.
 ## Application context replay
 
 Run the existing managed client against `foreground-application-context <id>`
-with a fresh development pipe ID. This foreground mode accepts v92
+with a fresh development pipe ID. This foreground mode accepts v94
 `ReportApplicationContext` only after the same native pipe peer check used by
 the other modes. A scripted authority stands in for the active local interactive
 session. It is checked again where the report changes state.
@@ -2688,7 +2901,7 @@ and the other modes' effect admission unchanged.
 Use `foreground-integrated-application <id>` for a disposable private writer.
 The companion mode `foreground-protected-integrated-application <id> <root>`
 uses the existing protected-writer admission for a precreated test root.
-Both modes use the same private v92 pipe, composed runtime, and renderer
+Both modes use the same private v94 pipe, composed runtime, and renderer
 shutdown sequence as the integrated fixture. The executable rule is a
 fixture input in memory. Lease reports, expiry, and selected presets leave
 the saved profile aggregate untouched.
@@ -2711,41 +2924,9 @@ following step is fenced. The final step performs a read-only observation
 to settle the result. The renderer keeps its independent release signal
 and drains on STOP even if an application lease is active.
 
-## Replay private Fan Stop ownership and handback
-
-Run `foreground-fan-stop <pipe-id> <case>` on the Windows development host.
-Only the active v92 test endpoint accepts the existing typed
-`setFanStopMode` request. The scenario represents the exact SO6120 EC 1.04
-entry with a fixture clock, Balanced readback and resolved USB-C. It shares
-the manual-entry fixture and drives Phase 5q's guardian replay using inert
-reservation, owner, signal, exit and receipt observations.
-
-In `complete`, send Stop and advance one stdin `n` to confirm it. Send
-Automatic and advance three times: independent Auto readback, the owner's
-cleanup receipt while exit is pending, then independent exit and durable
-receipt verification. The ordinary fan fence stays closed through the first
-two observations. After release a separate `n` supplies the full-adapter
-context required by the existing scripted 4,000 RPM fan request. That
-request is a canary for the ordinary write gate.
-
-`incomplete` omits cleanup confirmation. `stale` repeats the last live owner
-revision after Stop. `ambiguous` loses certainty about the Automatic signal.
-Each retains recovery and refuses repeat writes. `refused` proves that Stop
-was never submitted, then waits for exit before releasing as Inactive.
-`entry-stale`, `entry-power`, and `entry-console` refuse before dispatch.
-Stop and Automatic replies wait for the relevant proof; dropping the
-Automatic caller leaves the scripted owner active. Each process scripts at
-most one operation.
-
-These cases exercise the existing managed client, private pipe framing and
-typed status. They do not launch a guardian or CPU worker, inspect protected
-journals, monitor native lifecycle events, acquire a hardware lease, send a
-device command, or validate physical readback. The service, IPC schema and
-product ABI are unchanged.
-
 ## Compatibility boundary
 
-- Each connection accepts one request. Every mode serves v92 `getStatus` and `subscribeStatus` and v51 `getStatus`. Mutations use v92 in the explicitly scoped foreground modes. The v92 response and event use the [managed replay fixtures](windows-backend-replay.md). In the fixed replay modes, the subscription first sends the preceding synthetic revision and then one exact newer fixture event. v51 returns only the CLI fixture's approved fields and closes. Request IDs correlate replies. Every read uses in-memory fixtures and has no activation or state changes. It closes every other version, including the frozen v79, v80, branch v85, branch v90 and branch v91 requests, without a reply.
+- Each connection accepts one request. Every mode serves v94 `getStatus` and `subscribeStatus` and v51 `getStatus`. Mutations use v94 in the explicitly scoped foreground modes. The v94 response and event use the [managed replay fixtures](windows-backend-replay.md). In the fixed replay modes, the subscription first sends the preceding synthetic revision and then one exact newer fixture event. v51 returns only the CLI fixture's approved fields and closes. Request IDs correlate replies. Every read uses in-memory fixtures and has no activation or state changes. It closes every other version, including the frozen v79, v80, branch v85, branch v90 and branch v91 requests, without a reply.
 - Framing uses a signed 32-bit little-endian byte count and caps bodies at 64 KiB. There is a two-second first-frame deadline and a two-second deadline per write. Invalid lengths, malformed envelopes, invalid identity and unsupported versions close the connection. Each mode returns a correlated refusal for operations outside its allowlist. The host allows eight concurrent handlers and four concurrent subscriptions, with one additional listening instance and a private first-instance claim. The host promptly closes connections above capacity and retries a temporarily busy listener replacement for up to two seconds.
 - Windows claims the first instance exclusively and rejects remote connections. The explicit DACL restricts access to the host account. After reading the request bytes, the host resolves the pipe token and requires the same SID, logon authentication ID and Windows session. This is a same-logon development trust boundary. The ordinary duplex C# client asks for generic write, which also gives its SID permission to create pipe instances. It does not establish server trust against another process in that logon. Both projections exercise synthetic authorization inputs behind the native identity check. They do not replicate active-session selection or LocalSystem access policy.
 - Rust tests cover the wire fixtures and native endpoint checks, including first-instance contention, listener saturation and recovery, an anonymous client, and start/stop ordering through the shared lifecycle with an injected SCM reporter and stop signal. The .NET tests exercise the real tray client through the foreground endpoint, including initial status, event, cancellation and reconnect. They supplement that path with managed codec and v51 raw frames. The Windows job in the Rust workflow runs both sets on stacked PRs.
@@ -2754,7 +2935,83 @@ product ABI are unchanged.
 
 - The tray's `ProfileAdmissionPolicy.Supports` admits profile drafts from the [capability record](#capability-record) of the compiled groups. Native profile admission stays authoritative, so the tray is unchanged.
 - Session Display IPC stays at version 2 although main changed what it means. Manual setters now admit `ExternalUnknown` with fresh Service external-power evidence, and the display checkpoint admits source 3 as an unowned manual hold. The native Agent implements both. A version-2 peer built before that change refuses an `ExternalUnknown` manual request and treats a source-3 checkpoint as invalid, so automation pauses with every field uncertain. Both outcomes fail closed. The version number cannot tell the two behaviours apart.
-- The read-only protocol-51 projection keeps a confirmed Custom preset whose levels the firmware did not report, with `customPerformance` null. Protocol 92 admits that state; every v51-era managed reader rejects it, because `ValidPerformanceState` requires `IsWellFormed`, so such a status fails closed. This branch made that choice before the reconciliation and did not revisit it.
+- The read-only protocol-51 projection keeps a confirmed Custom preset whose levels the firmware did not report, with `customPerformance` null. Protocol 94 admits that state; every v51-era managed reader rejects it, because `ValidPerformanceState` requires `IsWellFormed`, so such a status fails closed. This branch made that choice before the reconciliation and did not revisit it.
+
+### Protocol 94 after main 863952f3
+
+Main 863952f3 (#1094 to #1112) published its own protocol 94. It admits a
+confirmed Custom preset with unknown levels, which was this branch's only wire
+change of its own (its protocol 93), and adds the GPU and panel mode readouts
+of nine models. The branch now speaks main's protocol 94 without a difference.
+The branch v93 `service.json` and `service-runtime.json` are frozen under
+`tests/data/ipc93`, and the development host closes every request in them
+without a reply.
+
+What the native side does with each managed change:
+
+| Managed change | Native |
+|---|---|
+| 15 more models, shared product numbers and Windows names (#1102) | mirrored in the model contracts, the default Fn catalog, the evidence inventory and discovery ([Which model a laptop is](windows-native-model-contracts.md#which-model-a-laptop-is)). No backend is added for them |
+| Raw selectors 3 and 6 read as Battery Saver and Battery Balanced on every source-reviewed model (#1108) | mirrored in the contracts. RZ09-0581 already read them |
+| Custom levels a model does not offer (#1110) | mirrored for RZ09-0581, see below |
+| Automatic fans from a battery selector on an unread or rejected charger (#1109) | gap: refused, see [Manual fans under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector) |
+| Custom GPU Boost, profile schema 29, override schema 11, export schema 20 (#1103, #1105, #1106) | the stores, validators and migration are ported. Schema 28 and override schema 10 documents that hold GPU Boost are refused. RZ09-0581 does not offer it |
+| Undecodable member names end no server loop (#1101) | already refused as a malformed frame, now pinned by a test |
+| GPU mode and panel mode readouts (#1100) | in the contracts and the diagnostic export. RZ09-0581 has neither, so the Service publishes neither and sends no `0D/89` or `0D/8A` query |
+| Cooling pad status publication (#1104) | no native cooling-pad backend |
+| One-time full charge on seven more models (#1098) | in the contracts only |
+
+An unoffered pair is evidence, not a missing read, as in managed
+(`UnofferedCustomPerformance`). Moving to it, from it or between two of them is
+an external performance change, and it contradicts any saved Custom levels, so
+Maintain desired state can converge it. It never enters the wire, the
+convergence ledger or a journal, and no setter accepts it. HyperBoost still
+starts directly from it, because entry needs no levels.
+
+One case is stricter than managed. When firmware leaves owned HyperBoost by
+itself and lands on an unoffered pair, managed counts that state as its own and
+applies the saved preset over it. The native drift tracker owns a reading only
+as a destination it could write (`Tracker::own_reading`), so it reports an
+external performance change and keeps the pair.
+
+The recordings that carry the protocol version were rerecorded, as for protocol
+93 below. The diagnostic export also gains the capability keys
+`display.gpuMode.read` and `display.nativePanelMode.read` and the device keys
+`laptop.gpuMode` and `laptop.nativePanelMode`, and it reports no USB product
+for a product number that two laptops share.
+
+### Protocol 93 after main 455b4823
+
+Main 455b4823 published its own protocol 92, which adds cooling pad settings
+to power profiles and application overrides (#1090). The branch protocol 92 (a
+confirmed Custom preset with unreported levels) therefore moved to protocol
+93. Protocol 93 keeps main's protocol 92 contracts, and its JSON fields and
+types equal protocol 92, so the wire-shape manifest reuses main's 92 golden.
+The native host, the reporter pipe, the native test frames and the managed
+replay fixtures spoke 93. The branch v92 `service.json` and
+`service-runtime.json` are frozen under `tests/data/ipc92`, and the
+development host closes every request in them without a reply.
+
+The recordings that carry the protocol version, or the codec's version in
+their text, were rerecorded by their managed recorders
+(`session-lifecycle-vectors.json`, `session-power-relay-vectors.json`,
+`diagnostic-export-vectors.json`, `firmware-version-vectors.json`,
+`gpu-temperature-vectors.json`, `gpu-clock-offset-status-vectors.json`,
+`lighting-policy-vectors.json`, `fn-input-reset-vectors.json` and
+`performance-shortcut-composition-vectors.json`) and by their native recorders
+(`firmware-version-native-frames.json`, `live-reading-native-frames.json`,
+`special-key-native-subscription-frames.json` and the two
+`diagnostic-export-native*.json` recordings). The renumbering changed only the
+version in each of them.
+
+Main's profile schema 28 is ported with it: a native Service that serves
+profiles publishes `coolingPad` inside `profiles` when a profile holds one (see
+[the thermal mutation guide](windows-native-thermal-mutation.md)). The status
+member `coolingPad` stays absent without `service-cooling-pad-v1`.
+The development host's protocol 51 projection publishes named fields without
+`profiles`, so it cannot carry the entry. Managed's
+`EnsureProfilesFitStatusFrameAsync`, which refuses a save whose status frame
+would exceed the 64 KiB limit, is not ported.
 
 ### Protocol 92 after main 2e043d71
 
@@ -2764,7 +3021,7 @@ protocol 91 (a confirmed Custom preset with unreported levels) therefore moved
 to protocol 92. Protocol 92 keeps main's protocol 91 contracts, and its JSON
 fields and types equal protocol 91, so the wire-shape manifest reuses main's
 91 golden. The native host, the reporter pipe, the native test frames and the
-managed replay fixtures speak 92. The branch v91 `service.json` and
+managed replay fixtures spoke 92. The branch v91 `service.json` and
 `service-runtime.json` are frozen under `tests/data/ipc91`, and the
 development host closes every request in them without a reply.
 
@@ -2809,8 +3066,9 @@ protocol 80. The branch v90 `service.json`
 and `service-runtime.json` are frozen under `tests/data/ipc90`, and the
 development host closes every request in them without a reply.
 
-`lightingKept` is a member of `status.coolingPad`. The native Service has no
-cooling-pad backend and publishes no `coolingPad`, so a managed reader gets
+`lightingKept` is a member of `status.coolingPad`. A native Service without
+`service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md))
+publishes no `coolingPad`, so a managed reader gets
 its default cooling-pad status, with `lightingKept` false. A status that
 native carries verbatim from a managed peer keeps the member as that peer
 wrote it: the managed `*-v91.frames` fixtures and the two
@@ -2822,9 +3080,10 @@ committed vectors, so no native replay changed. The frozen model inventory
 took main's repository link (2e51b00d); native discovery reads only its model
 identity columns.
 
-Managed changes from main e9852834 that no managed vector covers. None was
-assessed for a native port in this refresh, so each stays a gap until it is
-ported and pinned by a managed vector, or ruled out:
+Managed changes from main e9852834 that no managed vector covered in this
+refresh. None is still a gap: 178a779e does not apply, because a native restart
+forgets drift latches (`thermal_drift.rs`), and the Agent's SnapTap driver and
+function row port the rest:
 
 | Managed commits | Behavior | Native area |
 |---|---|---|
@@ -2837,8 +3096,8 @@ admits:
 
 | Managed commits | Behavior | Why no native port |
 |---|---|---|
-| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | The native Service has no cooling-pad backend |
-| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop has no pad outcome |
+| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | Ported since, behind `service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md)) |
+| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop reports no failed pad cleanup, only a pad thread that does not end |
 
 ### Pending parity with main a8aea95f
 
@@ -2854,41 +3113,48 @@ sampler row now matches, so the allowlist and its companion test were
 removed. A later replay that differs and cannot be ported at once goes into
 such an allowlist again, with its case and the full managed commit.
 
-Wire members the native Service does not publish at protocol 92. Each decodes
+Wire members the native Service does not publish at protocol 94. Each decodes
 as its managed default, which is the honest state for a native build that has
 no backend for it:
 
-- `status.windowsDynamicLightingAdvisory` is absent and decodes as `Unknown`.
-  The native Service has no Windows Dynamic Lighting advisory.
+- `status.windowsDynamicLightingAdvisory` is absent and decodes as `Unknown`
+  without `service-dynamic-lighting-v1`; with it the Service publishes the
+  [advisory](windows-native-lighting.md#windows-dynamic-lighting-advisory).
 - `capabilities` is the [capability record](#capability-record). It omits
   main's `intelCpuPowerLimit` and `firmwareGamingGpuOverclockAccess`, which
   decode as null.
 - `capabilities.keyboardEffectReadbackUnavailable` is absent and decodes as
   false. Managed sets it only on RZ09-0370, which native does not admit.
+- `capabilities.gpuModeAccess` and `nativePanelModeAccess`, and the status
+  readouts `gpuMode` and `nativePanelMode`, are absent. Managed reads them on
+  nine models that native does not admit.
 - `confirmedState.localDimmingActive` is absent and decodes as null
   (unknown). The native Service has no local-dimming read.
-- `coolingPad` is absent. The native Service has no cooling-pad backend, so it
-  publishes neither the protocol 85 Auto mode and its profile nor protocol
+- `coolingPad` is absent in a build without `service-cooling-pad-v1`
+  ([Native cooling pad](windows-native-cooling-pad.md)), which then publishes
+  neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
-- `reportWindowsDynamicLightingAdvisory` and `clearLocalDimming` get managed's
-  unsupported reply in every composition.
+- `reportWindowsDynamicLightingAdvisory` gets managed's unsupported reply
+  without `service-lighting-policy-v1`, and `clearLocalDimming` in every
+  composition ([Retired managed operations](#retired-managed-operations)).
 
-Managed changes from main a8aea95f with no native port. Their rerecorded
-vectors are unchanged, so no native replay fails, but no vector exercises the
-new behavior either. Each one stays a gap until it is ported and pinned by a
-managed vector:
+Managed changes from main a8aea95f that the refresh did not port. Their
+rerecorded vectors are unchanged, so no native replay fails, but no vector
+exercises the new behavior either. Unless its row says it does not apply, each
+one stays a gap until it is ported and pinned by a managed vector. Since
+ported: 3b692b95, 445f17b7 and 2b141ccd by `service-hyperboost-v1`, and
+d379614f, 677608a4, 4570d54c and 5b2b549d by the Agent's SnapTap driver
+supervisor.
 
 | Managed commits | Behavior | Native area |
 |---|---|---|
 | 85182893 | A pending write block is released on a power change | thermal mutation, drift. Native holds no published write block for a power change to release: admission never reads `writesBlocked`, and the pending-confirmation fence (`Storage::pending`, which makes `admit_trigger` return Fenced) deliberately outlasts a power change until read-only reconciliation, so porting this would mean releasing that fence |
-| 3b692b95, 445f17b7, 2b141ccd | HyperBoost journal handoff retirement and exit submission | thermal history store, thermal mutation |
 | 374e4847, 66c6e902, 72137077, 26db283c, cc2dea76 | GPU clock offset confirmation, resend and NVML submission recovery | the RZ09-0581 NVML backend ports the controller's submission recovery and the management states. With `service-gpu-clock-tuning-v1` the explicit performance requests reach it through the paired and GPU-only setters; the reconciliation paths apply the saved tuning, except the convergence loop and the fan handback ([reconciliation](windows-native-thermal-mutation.md#reconciliation-with-a-saved-gpu-tuning)); `setGpuClockTuning` and the status projection of confirmed offsets are served, and that feature is refused by both package readers |
-| 24966354, c91181b8 | GPU clock offsets on RZ09-0529 and RZ09-0530 (5e638b96 later removed the NVIDIA laptop-form gate) | no native GPU clock offset writer; stored offsets are only validated |
-| a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | HyperBoost exit reporting |
-| 0cf60756 | Writes stay open after a refused Maximum Fans restore | HyperBoost exit, Custom capability |
-| d379614f, 677608a4, 4570d54c, 5b2b549d | SnapTap driver keyboard admission, rearm and retry | Agent function row |
-| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | no native cooling-pad backend |
-| 5dec9093, a1728389 | Windows Dynamic Lighting advisory | no native backend |
+| 24966354, c91181b8 | GPU clock offsets on RZ09-0529 and RZ09-0530 (5e638b96 later removed the NVIDIA laptop-form gate) | does not apply: the native GPU clock offset writer (`service-gpu-clock-tuning-v1`) admits exact RZ09-0581 only |
+| a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
+| 0cf60756 | Writes stay open after a refused Maximum Fans restore | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
+| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | ported since, behind `service-cooling-pad-v1` |
+| 5dec9093, a1728389 | Windows Dynamic Lighting advisory | `service-dynamic-lighting-v1` and `agent-dynamic-lighting-v1`, not admitted for packaging |
 | 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend |
 | 520b7d03 and the lighting series | RZ09-0530 MCU edition key maps and MCU host lighting frames | no native backend |
 
@@ -2905,18 +3171,18 @@ admits:
 | Managed commits | Behavior | Why no native port |
 |---|---|---|
 | e4f19946, b3b2b5ae | The limiter stays off while the override was last on; an unreadable 07/8F blocks only override enable and cancel | Both change the experimental 0x02A0, 0x02C5 and 0x02C7 backends (`ExperimentalBladeModels`, `ExperimentalBladePort`) and their `ChargePolicyIndependentOfTemporaryFullCharge` capability, and admit temporary full charge on ExternalUnknown power. Native admits battery commands only on exact RZ09-0581 (`02E0`), where battery policy and temporary full charge need classified power. The shared read that reports protection off with bit 04 as an unknown override is already an unavailable native battery group (`BatteryObservation::projection`), with thermal reads independent of it. The `ResolveExplicitBatteryBaseline` fallback runs only on ExternalUnknown, which native refuses for battery |
-| e481be77 | Raw 6 off battery is a transitional DC Balanced only after a transition from battery | The service rule needs a capability table with writable HyperBoost that lists Balanced but not Battery Balanced (`ReadsRawSixAsTransitionalDcBalanced`), which only the RZ09-0483 and RZ09-0482 experimental backends have; 02A0 never matches. Native admits thermal writes only on RZ09-0581, whose table lists Battery Balanced and whose HyperBoost is observed only. Native decodes 0581 raw 6 as Battery Balanced on any power |
+| e481be77 | Raw 6 off battery is a transitional DC Balanced only after a transition from battery | The service rule needs a capability table with writable HyperBoost that lists Balanced but not Battery Balanced (`ReadsRawSixAsTransitionalDcBalanced`), which only the RZ09-0483 and RZ09-0482 experimental backends have; 02A0 never matches. Native admits thermal writes only on RZ09-0581, whose table lists Battery Balanced. Native decodes 0581 raw 6 as Battery Balanced on any power |
 | ea5bd41e | Raw 6 off battery reads as transitional DC Balanced | `ExperimentalBladePort` only, gated by `UsesRaw6AsBatteryBalanced` (029F and 029D, Synapse products 671 and 669) |
 | 70cbb567 | Custom can be entered from raw 6 off battery | `ExperimentalBladePort.Custom` only, for 029F, 029D and 02B7 |
-| 06577e09 | A firmware-only lost acknowledgement is judged from the preset | The fix stops the unresolved-NVML predicate from judging writes without GPU tuning. Native has no GPU clock writer, so a native lost acknowledgement is only ever judged from the preset readback |
+| 06577e09 | A firmware-only lost acknowledgement is judged from the preset | The fix stops the unresolved-NVML predicate from judging writes without GPU tuning. A native step with no GPU half never consults NVML, so its lost acknowledgement is judged from the preset readback |
 | a63f884c, 262c543c, 561c43bb, 927c2e18, b872ba70, ac6b1215 | Deferred presets under manual fans and their reconciliation | Each targets backends whose capabilities set `ReportsPerformanceWithManualFans`, which only `ExperimentalBladePort` sets, or the preset-ranged fan restore, which needs the experimental `FanSpeedRangesByPerformancePreset`. Managed runs RZ09-0581 on the shared-selector shape, where Balanced under manual fans reads as Maximum with no preset, and the commits leave that shape unchanged. Native matches it: a preset chosen under manual fans is stored with the `ManualDeferred` reply, and a fan return to Automatic applies the saved destination |
 | 1aee2bd6 | The fan exit on preset-reporting backends skips an undeclared Performance restore | Only backends that set `ReportsPerformanceWithManualFans` (experimental) are affected. Native fan recipes have no declared-component step runner |
-| acdb3bf2, 185c145a | HyperBoost stops report cleared Maximum Fans, and an unrepresentable flag keeps the refusal | `ExperimentalBladePort.HyperBoost` only. Native submits no HyperBoost entry or exit |
+| acdb3bf2, 185c145a | HyperBoost stops report cleared Maximum Fans, and an unrepresentable flag keeps the refusal | `ExperimentalBladePort.HyperBoost` only. Native HyperBoost is admitted on exact RZ09-0581 |
 | e22d97ac | Custom matches compare the confirmed Maximum Fans flag | It is gated by `SupportsMaximumFans` (029F, 029D and 02A0). Native never admits the flag on RZ09-0581: `Destination::custom` names no destination when `maximumFans` is true, and native publishes `maximumFans: false`, so a flag-only change cannot reach a native comparison |
 | d4249eca | Custom Maximum Fans on RZ09-0482 | Experimental RZ09-0482 admission only |
 | cc9b97ff, 363805c9 | Product 669 Power Mode Control acknowledgements | `ExperimentalBladePort` and `ExperimentalBladeModels` only (RZ09-0482). Native has no RZ09-0482 backend |
 | db536537, b5a3aa6f | Temporary full charge on RZ09-0530 and RZ09-0529 | `ExperimentalBladeModels` admission only. Native temporary full charge is exact RZ09-0581 |
-| 0426e6a4, a4bc0874 | HyperBoost entry by SKU with a Balanced handoff, and the RZ09-0510 Turbo base | Native submits no HyperBoost entry. The contract members they add are protocol 86 shapes that native already writes as managed defaults at protocol 92: `hyperBoostEntryRestriction` is null and `hyperBoostBaseModes` is null, so there is no Turbo slot. Native publishes a confirmed HyperBoost only with Automatic fans, which the widened check still accepts. Managed's RZ09-0581 production port is unchanged |
+| 0426e6a4, a4bc0874 | HyperBoost entry by SKU with a Balanced handoff, and the RZ09-0510 Turbo base | Native HyperBoost is admitted on exact RZ09-0581 only. The contract members they add are protocol 86 shapes that native already writes as managed defaults at protocol 94: `hyperBoostEntryRestriction` is null and `hyperBoostBaseModes` is null, so there is no Turbo slot. Native publishes a confirmed HyperBoost only with Automatic fans, which the widened check still accepts. Managed's RZ09-0581 production port is unchanged |
 
 Diagnostic export. Main added these managed `DiagnosticArchiveProvider` keys.
 Each reads only status members, so the native export prints them from the
@@ -2933,8 +3199,8 @@ pins them. No export case is allowlisted:
 | a4bc0874790d6d7b18e9e72d95524e75158bdc1f | `capability.hyperBoostBase.Turbo` | `Unavailable`, as the other base modes. |
 
 The export gaps listed under [Diagnostic export](#diagnostic-export-read-only)
-are unchanged: no reconciliation summaries, logs, device verification,
-firmware query or HyperBoost ownership sources.
+are unchanged: no reconciliation summaries, logs, device verification
+or HyperBoost ownership sources.
 
 ## Native SCM gate
 
@@ -2946,7 +3212,7 @@ The foreground interoperability suite still owns admitted-client and in-flight c
 
 ## Exercise the private Session Battery report
 
-Build `openblade-rust-session-agent` from `tools/openblade-windows-host/Cargo.toml` with the pinned toolchain. Set `OPENBLADE_RUST_SESSION_AGENT_EXE` to that binary and run `OpenBlade.Tray.Tests` with `--filter FullyQualifiedName~TrayBatteryClient`. These tests use the existing managed `SessionBatteryReportAdapter` with a fresh private pipe name.
+Build `openblade-rust-session-agent` from `tools/openblade-windows-host/Cargo.toml` with the pinned toolchain and `--bin openblade-rust-session-agent --features session-test-support`. Set `OPENBLADE_RUST_SESSION_AGENT_EXE` to that binary and run `OpenBlade.Tray.Tests` with `--filter FullyQualifiedName~TrayBatteryClient`. These tests use the existing managed `SessionBatteryReportAdapter` with a fresh private pipe name.
 
 Run `openblade-rust-session-agent battery-foreground <id> <scenario>` for a manual fixture. The ID is 32 lowercase hex digits. The scenario is `available`, `missing`, `malformed`, `oversized`, `failed`, or `stalled`. The host prints `READY` after reserving its first instance of `OpenBlade.Rust.Session.Battery.Dev.<id>`. Send a newline or close stdin to stop. The fixture reuses the private pipe owner and per-request peer admission. Its only inputs are the fixed scenario names. Append `battery-available` to the existing `integrated` command to serve the fixed available report alongside Display and GPU. All three listeners must claim the same fixture owner before readiness. Without this option, the integrated fixture leaves Battery off.
 

@@ -50,7 +50,7 @@ pub(super) async fn serve_lighting_stream(
     use ExchangeError::{Client, Runtime};
     let Ok(_slot) = subscriptions.lighting_stream() else {
         let response = StatusResponse::failure(&first, STREAMS_FULL, Some(CAPACITY_UNAVAILABLE));
-        return write_payload(stream, &encode(&response).map_err(Runtime)?)
+        return write_payload(stream, &encode_frame(&response)?)
             .await
             .map_err(Client);
     };
@@ -72,7 +72,7 @@ pub(super) async fn serve_lighting_stream(
         };
         if let Some(text) = refusal {
             let response = StatusResponse::failure(&request, text, None);
-            return write_payload(stream, &encode(&response).map_err(Runtime)?)
+            return write_payload(stream, &encode_frame(&response)?)
                 .await
                 .map_err(Client);
         }
@@ -92,7 +92,7 @@ pub(super) async fn serve_lighting_stream(
             &request,
             serde_json::to_value(outcome).map_err(|e| Runtime(e.into()))?,
         );
-        write_payload(stream, &encode(&response).map_err(Runtime)?)
+        write_payload(stream, &encode_frame(&response)?)
             .await
             .map_err(Client)?;
         // No read deadline: the producer is idle between frames.

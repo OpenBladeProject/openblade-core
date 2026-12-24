@@ -1,7 +1,7 @@
 //! Portable direct-transition policy and durable submission chronology.
 //! Fresh Windows admission, persistence and native retirement are host obligations.
 use crate::thermal_observation::{
-    CustomPerformanceLevel, CustomPerformanceLevels, ObservedPerformance,
+    CustomPerformanceLevel, CustomPerformanceLevels, ObservedPerformance, ReadCustomLevels,
 };
 pub use openblade_types::InstalledThermalPreset as Preset;
 
@@ -149,7 +149,7 @@ impl Plan {
 /// The independent paired read that settles a recipe: the destination's own
 /// selector with Automatic fans, and for Custom the requested levels read by
 /// the 0D/87 getters (managed `state.CustomPerformance == value`). Unreadable
-/// levels (manual High/High) confirm nothing.
+/// levels, or a pair the model does not offer, confirm nothing.
 pub fn confirms(current: ObservedPerformance, destination: Destination) -> bool {
     let preset = match destination {
         // Managed's entry readback: `HyperBoostActive` with Automatic fans
@@ -161,7 +161,7 @@ pub fn confirms(current: ObservedPerformance, destination: Destination) -> bool 
             return current
                 == ObservedPerformance::Custom {
                     manual: false,
-                    levels: Some(levels),
+                    levels: ReadCustomLevels::Offered(levels),
                 };
         }
         Destination::Preset(preset) => preset,
@@ -423,25 +423,53 @@ pub fn valid_progress(destination: i32, progress: u8) -> bool {
         && (progress == Progress::KnownNotSubmitted as u8
             || chains.any(|chain| chain.iter().any(|step| *step as u8 == progress)))
 }
-/// Existing exact0581 performance-only policy; not a firmware prerequisite.
-/// Managed `DeferredPerformanceIntentMessage` defers on every external source
-/// (`PowerSourcePolicy.IsExternal`): full (0) and limited (2) adapters. On
-/// unclassified external power (3) the managed coordinator also leaves manual
-/// fans in place (its latent manual-fan intent writes nothing), so the
-/// performance pair is deferred there too. On battery (1) an explicit request
-/// is not deferred, but a reconciliation of saved intent (`reconciling`) is:
-/// the coordinator's latent manual-fan intent (`latentManualPerformanceIntent`)
-/// has no power condition.
+/// What a performance step applies saved or requested intent for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerformanceStep {
+    /// A request that names a preset or clears one.
+    Explicit,
+    /// A user's reapply of changed settings: managed applies each changed
+    /// setting on its own (`ReapplyChangedSubsystemAsync`).
+    Reapply,
+    /// A reconciliation of all saved intent: managed `ApplyDesiredStateAsync`.
+    Transition,
+}
+/// Whether a performance step leaves its preset for the return to Automatic
+/// because the saved fans are manual (`desired_manual`). Exact0581 policy; not
+/// a firmware prerequisite.
+///
+/// - External power, classified (0 and 2) or not (3): while the fans are
+///   manual, for every step. Managed `DeferredPerformanceIntentMessage` defers
+///   an explicit request on every external source, and its coordinator leaves
+///   manual fans in place.
+/// - Battery (1), a whole reconciliation: whatever the current fans are, as
+///   managed's coordinator does (`latentManualPerformanceIntent`). The fans
+///   enter under the selector they are found with.
+/// - Battery, a reapply: while the fans are manual.
+/// - Battery, an explicit request: never. The preset is written, over fans
+///   OpenBlade owns through their return to Automatic.
+///
+/// Managed's coordinator rule has no power condition. On external power native
+/// still writes the preset before it enters the fans: without that step the
+/// fans could not enter from Silent or Custom, for which native has no reviewed
+/// manual state pair and managed does.
 pub fn defer_manual_performance(
     current: ObservedPerformance,
     power: i32,
     desired_manual: bool,
-    reconciling: bool,
+    step: PerformanceStep,
 ) -> bool {
-    (matches!(power, 0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL)
-        || power == crate::automation::BATTERY && reconciling)
-        && desired_manual
-        && current.projection().1 != 0
+    let manual = current.projection().1 != 0;
+    desired_manual
+        && match power {
+            crate::automation::BATTERY => match step {
+                PerformanceStep::Explicit => false,
+                PerformanceStep::Reapply => manual,
+                PerformanceStep::Transition => true,
+            },
+            0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL => manual,
+            _ => false,
+        }
 }
 
 #[cfg(test)]
@@ -450,16 +478,26 @@ mod tests {
     use super::*;
     #[test]
     fn manual_performance_defers_on_external_power_and_when_reconciling_on_battery() {
+        use PerformanceStep::{Explicit, Reapply, Transition};
         for power in 0..=4 {
-            for reconciling in [false, true] {
-                let deferred = matches!(power, 0 | 2 | 3) || power == 1 && reconciling;
+            for step in [Explicit, Reapply, Transition] {
                 let defers = |current, desired_manual| {
-                    defer_manual_performance(current, power, desired_manual, reconciling)
+                    defer_manual_performance(current, power, desired_manual, step)
                 };
                 let manual = ObservedPerformance::PerformanceManual;
-                assert_eq!(defers(manual, true), deferred);
-                assert!(!defers(manual, false));
-                assert!(!defers(ObservedPerformance::PerformanceAutomatic, true));
+                let automatic = ObservedPerformance::PerformanceAutomatic;
+                let external = matches!(power, 0 | 2 | 3);
+                assert_eq!(
+                    defers(manual, true),
+                    external || power == 1 && step != Explicit,
+                    "{power} {step:?}"
+                );
+                assert_eq!(
+                    defers(automatic, true),
+                    power == 1 && step == Transition,
+                    "{power} {step:?}"
+                );
+                assert!(!defers(manual, false) && !defers(automatic, false));
             }
         }
     }
@@ -467,7 +505,7 @@ mod tests {
     fn direct_presets_keep_custom_unknown_and_need_independent_pair() {
         let unknown = ObservedPerformance::Custom {
             manual: true,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         };
         for destination in [Preset::Balanced, Preset::Performance].map(Destination::from) {
             assert_eq!(
@@ -498,8 +536,9 @@ mod tests {
         Preset::BatteryBalanced,
     ];
     /// Every confirmed starting state the exact getter decodes.
-    fn starting_states() -> [O; 13] {
-        use crate::thermal_observation::{CustomPerformanceLevel as L, CustomPerformanceLevels};
+    fn starting_states() -> [O; 15] {
+        use crate::thermal_observation::{CustomPerformanceLevel as L, StoredCustomLevel as S};
+        let boost = ReadCustomLevels::rz09_0581(S::Boost, S::Medium);
         [
             O::SilentAutomatic,
             O::BalancedAutomatic,
@@ -514,14 +553,24 @@ mod tests {
             O::HyperBoostObserved,
             O::Custom {
                 manual: false,
-                levels: Some(CustomPerformanceLevels {
+                levels: ReadCustomLevels::Offered(CustomPerformanceLevels {
                     cpu: L::Medium,
                     gpu: L::Low,
                 }),
             },
             O::Custom {
                 manual: true,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
+            },
+            // Synapse can leave a pair this model does not offer, which is
+            // left like any other.
+            O::Custom {
+                manual: false,
+                levels: boost,
+            },
+            O::Custom {
+                manual: true,
+                levels: boost,
             },
         ]
     }
@@ -671,7 +720,7 @@ mod tests {
             let own = current
                 == O::Custom {
                     manual: false,
-                    levels: Some(levels),
+                    levels: ReadCustomLevels::Offered(levels),
                 };
             // Managed admits a direct HyperBoost exit to Custom
             // (`CanExitHyperBoostDirectlyTo`), so no state has no path.
@@ -697,18 +746,18 @@ mod tests {
         for current in [
             O::Custom {
                 manual: false,
-                levels: Some(CustomPerformanceLevels {
+                levels: ReadCustomLevels::Offered(CustomPerformanceLevels {
                     cpu: L::Medium,
                     gpu: L::Medium,
                 }),
             },
             O::Custom {
                 manual: true,
-                levels: Some(levels),
+                levels: ReadCustomLevels::Offered(levels),
             },
             O::Custom {
                 manual: false,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
         ] {
             assert!(!confirms(current, requested), "{current:?}");

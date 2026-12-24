@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using OpenBlade.Contracts;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup;
 
@@ -16,6 +17,9 @@ public interface ISetupPayloadFileSystem
     Stream OpenRead(string path);
     void MoveDirectory(string source, string destination);
     void DeleteDirectory(string path);
+    // Read and write, shared with readers only, and written through to disk.
+    FileStream OpenJournal(string path, FileMode mode);
+    void DeleteFile(string path);
 }
 
 public sealed class WindowsSetupPayloadFileSystem : ISetupPayloadFileSystem
@@ -50,6 +54,9 @@ public sealed class WindowsSetupPayloadFileSystem : ISetupPayloadFileSystem
     public Stream OpenRead(string path) => File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
     public void MoveDirectory(string source, string destination) => Directory.Move(source, destination);
     public void DeleteDirectory(string path) => Directory.Delete(path, recursive: true);
+    public FileStream OpenJournal(string path, FileMode mode) =>
+        new(path, mode, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0, FileOptions.WriteThrough);
+    public void DeleteFile(string path) => File.Delete(path);
 }
 
 public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
@@ -104,6 +111,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
     private readonly string failedDirectory;
     private readonly ISetupProgressReporter progressReporter;
     private readonly Action ensureGuardianQuiescent;
+    private readonly SetupPayloadLeftovers leftovers;
     private TransactionState state = TransactionState.Staged;
 #if OPENBLADE_CANDIDATE_RECEIPT_FIXTURE
     private OpenBlade.Deployment.WindowsCandidatePackageReceipt? candidateReceipt;
@@ -134,6 +142,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         {
             try { await transaction.RollbackAsync(CancellationToken.None); }
             catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
+            finally { await transaction.DisposeAsync(); }
             throw;
         }
     }
@@ -147,7 +156,8 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         string failedDirectory,
         bool hadExistingInstall,
         ISetupProgressReporter progressReporter,
-        Action ensureGuardianQuiescent)
+        Action ensureGuardianQuiescent,
+        SetupPayloadLeftovers leftovers)
     {
         this.paths = paths;
         this.files = files;
@@ -156,6 +166,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         this.failedDirectory = failedDirectory;
         this.progressReporter = progressReporter;
         this.ensureGuardianQuiescent = ensureGuardianQuiescent;
+        this.leftovers = leftovers;
         HadExistingInstall = hadExistingInstall;
     }
 
@@ -166,6 +177,8 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
     public bool IsActivated => state is TransactionState.BackupMoved
         or TransactionState.Active
         or TransactionState.RestoreFailed;
+
+    public bool IsRolledBack => state == TransactionState.RolledBack;
 
     public string? CommitWarning { get; private set; }
 
@@ -189,21 +202,16 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
 
         string payloadRoot = NormalizeRoot(payloadDirectory);
         IReadOnlyDictionary<string, PayloadEntry> sourceManifest =
-            BuildManifest(payloadRoot, files, cancellationToken);
+            BuildManifest(payloadRoot, files, cancellationToken, omitNativeFolder: true);
         ValidateProductionPayload(payloadRoot, sourceManifest, files);
         cancellationToken.ThrowIfCancellationRequested();
 
-        EnsureNoAmbiguousTransactionSiblings(paths, files);
-
-        string transactionId = Guid.NewGuid().ToString("N");
-        string staging = Path.Combine(paths.ProgramFilesRoot, $"OpenBlade.installing.{transactionId}");
-        string backup = Path.Combine(paths.ProgramFilesRoot, $"OpenBlade.rollback.{transactionId}");
-        string failed = Path.Combine(paths.ProgramFilesRoot, $"OpenBlade.failed.{transactionId}");
-        EnsureTransactionPaths(paths, staging, backup, failed);
-
-        bool stagingCreated = false;
+        SetupPayloadLeftovers leftovers = SetupPayloadLeftovers.Begin(paths, files, ensureGuardianQuiescent);
+        var (staging, backup, failed) = SetupPayloadLeftovers.Folders(paths, leftovers.TransactionId);
+        bool stagingCreated = false, staged = false;
         try
         {
+            EnsureTransactionPaths(paths, staging, backup, failed);
             files.CreateDirectory(staging);
             stagingCreated = true;
 
@@ -228,10 +236,10 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
 
             progressReporter.Report(SetupProgressCode.VerifyPayload);
             IReadOnlyDictionary<string, PayloadEntry> stagedManifest =
-                BuildManifest(staging, files, cancellationToken);
+                BuildManifest(staging, files, cancellationToken, omitNativeFolder: false);
             RequireExactManifest(sourceManifest, stagedManifest);
 
-            return new SetupPayloadTransaction(
+            var transaction = new SetupPayloadTransaction(
                 paths,
                 files,
                 staging,
@@ -239,7 +247,10 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
                 failed,
                 files.DirectoryExists(paths.InstallDirectory),
                 progressReporter,
-                ensureGuardianQuiescent);
+                ensureGuardianQuiescent,
+                leftovers);
+            staged = true;
+            return transaction;
         }
         catch (Exception failure)
         {
@@ -261,6 +272,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         }
         finally
         {
+            if (!staged) { leftovers.Dispose(); }
             await Task.CompletedTask;
         }
     }
@@ -397,6 +409,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         {
             try
             {
+                leftovers.MarkCommitted();
                 DeleteTransactionDirectory(files, paths, backupDirectory, ensureGuardianQuiescent);
             }
             catch (Exception exception)
@@ -409,6 +422,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
                     exception.Message);
             }
         }
+        leftovers.DiscardKept();
         return Task.CompletedTask;
     }
 
@@ -432,11 +446,13 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         switch (state)
         {
             case TransactionState.Staged:
+                // Nothing was replaced, or it was moved back already. As below,
+                // a leftover folder is reported but does not change that.
+                state = TransactionState.RolledBack;
                 if (files.DirectoryExists(stagingDirectory))
                 {
                     DeleteTransactionDirectory(files, paths, stagingDirectory, ensureGuardianQuiescent);
                 }
-                state = TransactionState.RolledBack;
                 break;
 
             case TransactionState.BackupMoved:
@@ -462,7 +478,8 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
 
     public ValueTask DisposeAsync()
     {
-        if (state == TransactionState.Staged && files.DirectoryExists(stagingDirectory))
+        // Also after a rollback that could not delete it.
+        if (state is TransactionState.Staged or TransactionState.RolledBack && files.DirectoryExists(stagingDirectory))
         {
             try
             {
@@ -478,6 +495,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
                     exception.Message);
             }
         }
+        leftovers.Dispose();
 
         return ValueTask.CompletedTask;
     }
@@ -565,10 +583,13 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         }
     }
 
+    // The manifest is what Setup copies and verifies. A bundle's native folder is left
+    // out of the source; a staged tree is read whole, so nothing extra can hide in it.
     private static IReadOnlyDictionary<string, PayloadEntry> BuildManifest(
         string root,
         ISetupPayloadFileSystem files,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool omitNativeFolder)
     {
         if (!files.DirectoryExists(root))
         {
@@ -588,7 +609,12 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
             foreach (string childDirectory in files.EnumerateDirectories(directory))
             {
                 RejectReparsePoint(childDirectory, files);
-                _ = GetSafeRelativePath(root, childDirectory);
+                string relative = GetSafeRelativePath(root, childDirectory);
+                // Not entered, so nothing inside it is read or followed.
+                if (omitNativeFolder && relative.Equals(NativePayloadFolder.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
                 pending.Push(childDirectory);
             }
 
@@ -670,23 +696,6 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         }
     }
 
-    private static void EnsureNoAmbiguousTransactionSiblings(
-        SetupPaths paths,
-        ISetupPayloadFileSystem files)
-    {
-        foreach (string directory in files.EnumerateDirectories(paths.ProgramFilesRoot))
-        {
-            string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(directory));
-            if (name.StartsWith("OpenBlade.installing.", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("OpenBlade.rollback.", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("OpenBlade.failed.", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    $"An existing OpenBlade setup transaction directory requires manual inspection: '{directory}'.");
-            }
-        }
-    }
-
     private static void EnsureTransactionPaths(SetupPaths paths, params string[] transactionPaths)
     {
         if (!SetupPaths.IsExactOpenBladeDirectory(paths.InstallDirectory, paths.ProgramFilesRoot))
@@ -703,7 +712,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         }
     }
 
-    private static void DeleteTransactionDirectory(
+    internal static void DeleteTransactionDirectory(
         ISetupPayloadFileSystem files,
         SetupPaths paths,
         string directory,

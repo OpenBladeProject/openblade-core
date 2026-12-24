@@ -25,6 +25,7 @@ public sealed partial class SpecialKeyActionExecutorTests
         + "OverridesDefaultBehavior and SpecialKeyBindingSource.ShouldHandleInDriverMode per slot. "
         + "preference: the bindings SpecialKeyBindingSource reads from a file holding the text. "
         + "plan: the effects SpecialKeyActionExecutor.ExecuteAsync makes for a bound slot. "
+        + "lighting: the override CycleLightingEffect sends for a status, as the managed codec writes it. "
         + "edge: SpecialKeyKeyboardSuppressionState over one device. raw: SpecialKeyRawKeyboardState. "
         + "hid: RazerBladeSpecialKeyRawHidInput. defaultKey: Rz09_0581DefaultLaptopKeyRawHidInput. "
         + "override: WindowsReactiveKeyboardSource.ShouldOverrideSpecialKey.";
@@ -39,12 +40,13 @@ public sealed partial class SpecialKeyActionExecutorTests
             ? Path.Combine(AppContext.BaseDirectory, NativeVectors)
             : Path.Combine(output, NativeVectors);
         string[] sections =
-            ["shortcut", "binding", "preference", "plan", "edge", "raw", "hid", "defaultKey", "override"];
+            ["shortcut", "binding", "preference", "plan", "lighting", "edge", "raw", "hid", "defaultKey", "override"];
         var recorded = new JsonObject { ["comment"] = NativeComment };
         recorded["shortcut"] = NativeShortcutRows();
         recorded["binding"] = NativeBindingRows();
         recorded["preference"] = await NativePreferenceRowsAsync();
         recorded["plan"] = await NativePlanRowsAsync();
+        recorded["lighting"] = await NativeLightingRowsAsync();
         recorded["edge"] = NativeEdgeRows();
         recorded["raw"] = NativeRawRows();
         recorded["hid"] = NativeHidRows();
@@ -416,6 +418,100 @@ public sealed partial class SpecialKeyActionExecutorTests
         };
     }
 
+    // The settings as a status carries them.
+    private static readonly JsonSerializerOptions NativeWeb = new(JsonSerializerDefaults.Web);
+
+    // The value member of the managed codec's setLightingOverride request.
+    private static async Task<JsonNode?> WireOverrideAsync(ManualOverride<LightingSettings>? value)
+    {
+        using var stream = new MemoryStream();
+        await IpcMessageCodec.WriteRequestAsync(
+            stream,
+            new SetLightingOverrideRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), value),
+            CancellationToken.None);
+        return JsonNode.Parse(stream.ToArray().AsSpan(sizeof(int)))!["value"]?.DeepClone();
+    }
+
+    private static async Task<JsonArray> NativeLightingRowsAsync()
+    {
+        var color = new RgbColor(10, 20, 30);
+        LightingEffect[] effects = Enum.GetValues<LightingEffect>();
+        LightingSettings lit = LightingSettingsFactory.Static(color, 65);
+        var cases = new List<(string Name, LightingEffect[]? Supported, LightingSettings Current)>();
+        foreach (LightingEffect effect in effects)
+        {
+            // Every effect follows some other one, with a color and a brightness and without.
+            cases.Add(($"after {effect}", effects, lit with { Effect = effect }));
+            cases.Add(($"after dark {effect}", effects, LightingSettingsFactory.Off() with { Effect = effect }));
+        }
+
+        cases.AddRange(
+        [
+            ("no capability", null, lit),
+            ("no effect", [], lit),
+            ("only Sequence", [LightingEffect.Sequence], lit),
+            ("only the current effect", [LightingEffect.Static], lit),
+            ("the last supported effect", [LightingEffect.Static, LightingEffect.Wave], lit with { Effect = LightingEffect.Wave }),
+            ("an effect that is not supported", [LightingEffect.Wave, LightingEffect.Fire], lit),
+            ("an undefined current effect", [LightingEffect.Wave, LightingEffect.Fire], lit with { Effect = (LightingEffect)99 }),
+            ("a logo mode", effects, lit with { LogoMode = LogoLightingMode.Breathing }),
+            ("independent brightness", effects, lit with { IndependentControls = new(Brightness: 70) }),
+            ("independent dark brightness", effects, lit with { IndependentControls = new(Brightness: 0) }),
+            ("independent logo mode", effects, lit with
+            {
+                LogoMode = LogoLightingMode.Static,
+                IndependentControls = new(LogoMode: LogoLightingMode.Off, TouchpadStatusIndicatorEnabled: true),
+                ControlsKeyboardEffect = true,
+            }),
+            ("to Off with a logo mode", [LightingEffect.Off], lit with { LogoMode = LogoLightingMode.Off }),
+        ]);
+        var rows = new JsonArray();
+        foreach ((string name, LightingEffect[]? supported, LightingSettings current) in cases)
+        {
+            var log = new List<string>();
+            var client = new LoggingServiceClient(log, gamingModeEnabled: null)
+            {
+                Capabilities = DeviceCapabilities.Unavailable() with
+                {
+                    LightingEffects = supported is null ? null! : new HashSet<LightingEffect>(supported),
+                },
+                CurrentLighting = current,
+            };
+            var executor = new SpecialKeyActionExecutor(
+                new FixedBindings(SpecialKeySlot.M1, new(SpecialKeyActionKind.CycleLightingEffect)),
+                client,
+                new LoggingInputSender(log));
+            string? failure = null;
+            try
+            {
+                await executor.ExecuteAsync(SpecialKeySlot.M1, CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                failure = exception.GetType().Name;
+            }
+
+            rows.Add(new JsonObject
+            {
+                ["name"] = name,
+                ["effects"] = supported is null
+                    ? null
+                    : new JsonArray(supported.Select(effect => (JsonNode?)JsonValue.Create((int)effect)).ToArray()),
+                ["current"] = JsonSerializer.SerializeToNode(current, NativeWeb),
+                ["expect"] = new JsonObject
+                {
+                    ["calls"] = new JsonArray(log.Select(entry => (JsonNode?)JsonValue.Create(entry)).ToArray()),
+                    ["failure"] = Text(failure),
+                    ["override"] = client.LightingOverride is null
+                        ? null
+                        : Text((await WireOverrideAsync(client.LightingOverride))!.ToJsonString()),
+                },
+            });
+        }
+
+        return rows;
+    }
+
     private sealed class LoggingInputSender(List<string> log) : ISpecialKeyInputSender
     {
         public void SendKeyboardShortcut(string shortcut) => log.Add($"SendKeyboardShortcut:{shortcut}");
@@ -435,6 +531,10 @@ public sealed partial class SpecialKeyActionExecutorTests
     private sealed class LoggingServiceClient(List<string> log, bool? gamingModeEnabled)
         : OpenBlade.Testing.UnavailableServiceClient
     {
+        public DeviceCapabilities? Capabilities { get; init; }
+        public LightingSettings? CurrentLighting { get; init; }
+        public ManualOverride<LightingSettings>? LightingOverride { get; private set; }
+
         public override Task<ControlOperationResult> CyclePerformanceShortcutAsync(
             PerformanceShortcutSource source,
             CancellationToken token)
@@ -455,7 +555,7 @@ public sealed partial class SpecialKeyActionExecutorTests
                 ControllerDetectionWarning: null,
                 ExternalChanges: [],
                 Message: "Ready",
-                Capabilities: DeviceCapabilities.Unavailable(),
+                Capabilities: Capabilities ?? DeviceCapabilities.Unavailable(),
                 ConfirmedState: null,
                 Profiles: profiles,
                 DesiredState: new DesiredDeviceState(
@@ -466,7 +566,7 @@ public sealed partial class SpecialKeyActionExecutorTests
                         profiles.PluggedIn.Fans,
                         SettingValueSource.PowerProfile),
                     new ResolvedSetting<LightingSettings>(
-                        profiles.PluggedIn.Lighting,
+                        CurrentLighting ?? profiles.PluggedIn.Lighting,
                         SettingValueSource.PowerProfile),
                     new DesiredBatteryState(profiles.BatteryPolicy, true, false)),
                 ActivePowerSource: PowerSource.PluggedIn,
@@ -491,6 +591,7 @@ public sealed partial class SpecialKeyActionExecutorTests
             CancellationToken token)
         {
             log.Add("SetLightingOverride");
+            LightingOverride = value;
             return Task.FromResult(new ControlOperationResult(ControlOperationStatus.Applied, "Applied."));
         }
     }

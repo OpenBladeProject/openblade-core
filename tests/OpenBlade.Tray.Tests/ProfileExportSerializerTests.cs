@@ -29,6 +29,22 @@ public sealed class ProfileExportSerializerTests
     }
 
     [Fact]
+    public void CoolingPadSettingsRoundTripInTheCurrentExportOnly()
+    {
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        ProfileSet defaults = ProfileDefaults.CreateSafeDefaults();
+        ProfileSet source = defaults with { Battery = defaults.Battery with { CoolingPad = pad } };
+        string json = ProfileExportSerializer.Serialize(source, "1.0.0", DateTimeOffset.UtcNow);
+        Assert.Equal(pad, ProfileExportSerializer.Deserialize(json).Battery.CoolingPad);
+        JsonNode document = JsonNode.Parse(json)!;
+        document["schemaVersion"] = 18;
+        Assert.Throws<InvalidDataException>(() => ProfileExportSerializer.Deserialize(document.ToJsonString()));
+        document["schemaVersion"] = 19;
+        document["profiles"]!["battery"]!["coolingPad"]!["fixedRpm"] = 100_000;
+        Assert.Throws<InvalidDataException>(() => ProfileExportSerializer.Deserialize(document.ToJsonString()));
+    }
+
+    [Fact]
     public void CurrentSchema_RoundTripsPartialIndependentLightingWithoutChangingEffectWrapper()
     {
         ProfileSet defaults = ProfileDefaults.CreateSafeDefaults();
@@ -38,7 +54,7 @@ public sealed class ProfileExportSerializerTests
         };
         ProfileSet source = defaults with { PluggedIn = defaults.PluggedIn with { Lighting = lighting } };
         string json = ProfileExportSerializer.Serialize(source, "1.0.0", DateTimeOffset.UtcNow);
-        Assert.Equal(18, JsonNode.Parse(json)!["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(20, JsonNode.Parse(json)!["schemaVersion"]!.GetValue<int>());
         Assert.Equal(lighting, ProfileExportSerializer.Deserialize(json).PluggedIn.Lighting);
     }
 
@@ -286,6 +302,22 @@ public sealed class ProfileExportSerializerTests
         Assert.Equal("The selected file is not a valid OpenBlade profile export.",
             exception.Message);
         Assert.IsType<ArgumentException>(exception.InnerException);
+    }
+
+    [Fact]
+    public void CustomGpuBoost_RoundTripsInTheCurrentExportOnly()
+    {
+        var custom = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.Boost);
+        ProfileSet defaults = ProfileDefaults.CreateSafeDefaults();
+        ProfileSet source = defaults with
+        {
+            PluggedIn = defaults.PluggedIn with { Performance = PerformancePreset.Custom, CustomPerformance = custom },
+        };
+        string json = ProfileExportSerializer.Serialize(source, "1.0.0", DateTimeOffset.UtcNow);
+        Assert.Equal(custom, ProfileExportSerializer.Deserialize(json).PluggedIn.CustomPerformance);
+        JsonNode document = JsonNode.Parse(json)!;
+        document["schemaVersion"] = 19;
+        Assert.Throws<InvalidDataException>(() => ProfileExportSerializer.Deserialize(document.ToJsonString()));
     }
 
     [Fact]

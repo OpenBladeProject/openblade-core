@@ -1,6 +1,6 @@
 //! Windows power and session notices that land inside a thermal recipe.
 //! Every notice advances the lifecycle epoch the recipe's capture pins
-//! (`PinnedFresh`, `CleanupFresh`, as `WindowsGuard` and `CleanupGuard` do).
+//! (`PinnedFresh`, as `WindowsGuard` does, and the real `CleanupGuard`).
 //! A recipe that has journaled no setter is refused and may be sent again;
 //! one in flight goes on when nothing it depends on changed
 //! (`origin_lifetime::InFlight`), and stops before its next setter otherwise.
@@ -519,7 +519,7 @@ async fn stopping(service: bool, adapter: u8) -> Rig {
     let rig = Recipe::Fixed.rig(adapter).await;
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
     let entered = run(&rig, Recipe::Fixed, adapter).await;
     assert_eq!(entered.0["status"], 1, "{entered:?}");
     if service {
@@ -545,9 +545,8 @@ async fn an_owned_exit_in_flight_passes_a_notice_that_changes_nothing() {
     for ((name, change), writes_after) in cases {
         let rig = Recipe::HyperBoostEntry.rig(FULL).await;
         let custody = rig.custody.clone();
-        rig.runtime.read_cleanup(move |passed, scope| {
-            CleanupFresh::capture(custody.clone(), passed, scope)
-        });
+        rig.runtime
+            .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
         let entered = run(&rig, Recipe::HyperBoostEntry, FULL).await;
         assert_eq!(entered.0["status"], 1, "{name}: {entered:?}");
         at_setter(&rig, 1, move |custody| change(custody, FULL));

@@ -16,6 +16,7 @@ const ENTERED: &str = "HyperBoost is active through the admitted pad-less path; 
 const EXTERNAL_POWER: &str = "HyperBoost requires a confirmed external power source.";
 const ENTRY_BASE: &str = "HyperBoost requires confirmed Balanced performance with Automatic fans, or admitted direct entry from manual fan control.";
 const PAD_ABSENCE: &str = "Pad-less HyperBoost requires a fresh observation confirming that no target cooling-pad device is present. Ambiguous or failed enumeration is blocked.";
+#[cfg(not(feature = "service-cooling-pad-v1"))]
 const PAD_PRESENT: &str = "HyperBoost with the cooling pad connected is not available in this build. Disconnect the cooling pad to use pad-less HyperBoost.";
 const JOURNAL_PENDING: &str = "HyperBoost recovery from the previous OpenBlade service is pending. Start that service once so it can finish, then try again.";
 #[cfg(feature = "service-fan-mutation-v2")]
@@ -24,7 +25,7 @@ const FAN_HANDBACK_EXIT: &str = "HyperBoost was not turned off because OpenBlade
 impl Rig {
     async fn hyperboost(&self, n: u8, enabled: bool) -> Value {
         let response = self
-            .request(json!({"operation":"setHyperBoost","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
+            .request(json!({"operation":"setHyperBoost","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
             .await;
         assert!(response["status"].is_null(), "{response}");
         assert!(!response["result"].is_null(), "{response}");
@@ -156,12 +157,13 @@ async fn entry_needs_a_classified_external_adapter() {
     }
 }
 
-/// Managed 7004-7023 and 7142-7159: only the pad-less path is admitted
-/// natively, so a connected pad refuses, and so does a failed observation.
-/// Neither writes a row.
+/// Managed 7004-7023 and 7142-7159: a failed observation refuses, and so
+/// does a connected pad in a build without the pad backend. Neither writes a
+/// row.
 #[tokio::test]
 async fn a_pad_or_a_failed_observation_refuses_entry_before_any_row() {
     for (pad, message) in [
+        #[cfg(not(feature = "service-cooling-pad-v1"))]
         (Pad::Present, PAD_PRESENT),
         (Pad::ObservationFailed, PAD_ABSENCE),
     ] {
@@ -537,6 +539,8 @@ async fn an_unconfirmed_entry_fences_later_writes_without_replay() {
     assert_eq!(result["result"]["message"], PENDING, "{result}");
     assert_eq!(setters(&rig), enable());
     assert_eq!(progress(&rig), [0, 1, 2, 3, 4]);
+    let observed = fresh_observe(&rig).await;
+    assert_eq!(observed["status"]["unconfirmedWrites"], json!([0]));
     let retry = rig.hyperboost(2, true).await;
     assert_eq!(retry["result"]["status"], 2, "{retry}");
     assert_eq!(setters(&rig), enable());
@@ -613,8 +617,9 @@ const OWNED_VECTORS: &str = include_str!("../../../../../tests/data/hyperboost-o
 ///   cannot build a well-formed ownership journal for a Custom base with a
 ///   non-Custom restore intent and fails (3) before any write; native keeps
 ///   no such journal, enters, and its exit restores the saved intent.
-/// - A connected pad: managed enters through the pad path; native admits only
-///   the pad-less path and refuses before any row.
+/// - A connected pad in a build without the pad backend: managed enters
+///   through the pad path; native admits only the pad-less path and refuses
+///   before any row.
 /// - An exit on an external source neither can classify: both refuse before
 ///   any write, managed naming its preserved ownership journal and native
 ///   with its shared unclassified-power refusal (native keeps no such
@@ -684,6 +689,7 @@ async fn managed_owned_hyperboost_vectors_replay_through_the_dispatcher() {
             ((3, MANAGED_CUSTOM_ENTRY), Pad::Absent) if state == "CustomAutomatic" => {
                 (1, ENTERED.to_owned())
             }
+            #[cfg(not(feature = "service-cooling-pad-v1"))]
             ((1, MANAGED_PAD_ENTRY), Pad::Present) => (2, PAD_PRESENT.to_owned()),
             ((2, MANAGED_UNCLASSIFIED_EXIT), _) => (2, UNCLASSIFIED_BLOCKED.to_owned()),
             ((1, message), _) if message.starts_with("HyperBoost is off and the prior ") => {
@@ -693,7 +699,7 @@ async fn managed_owned_hyperboost_vectors_replay_through_the_dispatcher() {
         };
         assert_eq!(native, expected, "{name}");
         let writes: Vec<Vec<u8>> = match (native.0, native.1.as_str(), enabled) {
-            (1, ENTERED, true) => enable(),
+            (1, ENTERED | MANAGED_PAD_ENTRY, true) => enable(),
             (1, message, false) if message != ALREADY_OFF && actual == BATTERY => {
                 [[1, 1, 0, 0], [1, 2, 0, 0], [1, 1, 3, 0], [1, 2, 3, 0]]
                     .iter()

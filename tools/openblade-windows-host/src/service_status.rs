@@ -1,4 +1,4 @@
-//! The managed ServiceMessages v92 shape shared by the installed Service and Agent candidates.
+//! The managed ServiceMessages v94 shape shared by the installed Service and Agent candidates.
 //! Preserve rich feature records verbatim; readiness consumes the core snapshot
 //! and never interprets feature data as independent device or write evidence.
 
@@ -6,6 +6,12 @@ use std::io;
 #[path = "fan_request.rs"]
 mod fan_request;
 pub(crate) use fan_request::FanOverride;
+#[cfg(all(
+    feature = "installed-service-candidate",
+    feature = "service-profiles-v1"
+))]
+#[path = "service_status/profile_frame.rs"]
+pub(crate) mod profile_frame;
 #[path = "service_status/profiles.rs"]
 mod profiles;
 pub(crate) use profiles::ProfilesBody;
@@ -29,9 +35,14 @@ pub(crate) use one_shot::MICROPHONE_MUTE_INDICATOR;
 pub(crate) use one_shot::OneShotLaptopControl;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(crate) use one_shot::OneShotStatus;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "service_status/cooling_pad.rs"]
+pub(crate) mod cooling_pad;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "service_status/fan_stop.rs"]
 pub(crate) mod fan_stop;
+#[path = "service_status/observation.rs"]
+pub(crate) mod observation;
 #[path = "service_status/thermal_convergence.rs"]
 pub(crate) mod thermal_convergence;
 use thermal_convergence::ThermalConvergence;
@@ -56,9 +67,21 @@ pub(crate) use lighting_input::LightingInputFields;
 ))]
 #[path = "service_status/fn_input_reset.rs"]
 mod fn_input_reset;
+#[cfg(all(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+#[path = "service_status/host_function_key.rs"]
+mod host_function_key;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 #[path = "service_status/lighting_reactive.rs"]
 mod lighting_reactive;
+#[cfg(all(
+    test,
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+pub(crate) use fn_input_reset::driver_row_vectors;
 #[cfg(all(
     test,
     any(
@@ -67,6 +90,14 @@ mod lighting_reactive;
     )
 ))]
 pub(crate) use fn_input_reset::{Step as FnInputResetStep, fn_input_reset_vectors};
+#[cfg(all(test, feature = "agent-function-row-v1"))]
+pub(crate) use fn_input_reset::{patched as patched_status, recorded_base as recorded_status};
+#[cfg(any(
+    feature = "agent-dynamic-lighting-v1",
+    feature = "service-dynamic-lighting-v1"
+))]
+#[path = "service_status/dynamic_lighting.rs"]
+mod dynamic_lighting;
 #[cfg(feature = "agent-microphone-mute-v1")]
 #[path = "service_status/microphone_mute.rs"]
 mod microphone_mute;
@@ -79,6 +110,8 @@ mod special_keys;
 #[cfg(feature = "agent-thx-audio-v1")]
 #[path = "service_status/thx_audio.rs"]
 mod thx_audio;
+#[cfg(feature = "agent-dynamic-lighting-v1")]
+pub(crate) use dynamic_lighting::DynamicLightingFields;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_ops::AMBIENT_HOLES;
 #[cfg(feature = "agent-lighting-reactive-v1")]
@@ -425,6 +458,38 @@ pub(crate) enum StatusRequest {
         model_number: String,
         advisory: i32,
     },
+    /// Managed `SetCoolingPadSettingsRequest`. The codec requires well-formed
+    /// settings (`cooling_pad::decode_settings`).
+    SetCoolingPadSettings {
+        version: i32,
+        request_id: String,
+        #[serde(deserialize_with = "object")]
+        settings: Value,
+    },
+    /// Managed `SetCoolingPadDemandLeaseRequest`.
+    SetCoolingPadDemandLease {
+        version: i32,
+        request_id: String,
+        lease_id: String,
+        rpm: i32,
+        duration_seconds: i32,
+    },
+    /// Managed `RemoveCoolingPadDemandLeaseRequest`.
+    RemoveCoolingPadDemandLease {
+        version: i32,
+        request_id: String,
+        lease_id: String,
+    },
+    /// Managed `ReadCoolingPadStatusRequest`.
+    ReadCoolingPadStatus {
+        version: i32,
+        request_id: String,
+    },
+    /// Managed `ReleaseCoolingPadControlRequest`.
+    ReleaseCoolingPadControl {
+        version: i32,
+        request_id: String,
+    },
     ObserveState {
         include_live_readings: bool,
         #[serde(default = "all_live_readings")]
@@ -441,10 +506,7 @@ fn all_live_readings() -> u8 {
     ALL_LIVE_READINGS
 }
 
-#[cfg(any(
-    feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
+#[cfg(feature = "service-mailbox-observation-v1")]
 tokio::task_local! {
     /// Set while the observation for an ObserveState is created
     /// (`StatusRequest::scope_observe_state`): its effective live-reading
@@ -461,8 +523,8 @@ pub(crate) fn requested_live_readings() -> u8 {
 
 /// Whether the observation being created serves an ObserveState
 /// (`StatusRequest::scope_observe_state`), whatever live readings it asked
-/// for. The convergence loop's own read does not.
-#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+/// for. The Service's own reads do not.
+#[cfg(feature = "service-mailbox-observation-v1")]
 pub(crate) fn serving_observe_state() -> bool {
     OBSERVE_STATE.try_with(|_| ()).is_ok()
 }
@@ -543,9 +605,11 @@ impl HyperBoostStatus {
     }
 
     /// Managed `HyperBoostBlockingControllers` from one controller
-    /// observation (`ServiceControlRuntime.cs` 16139-16145): the blockers
+    /// observation (`ServiceControlRuntime.cs` 16216-16247): the blockers
     /// the status also lists as potential controllers, in that list's
-    /// spelling and order (ordinal), once each ignoring case. The managed
+    /// spelling and order (ordinal), once each ignoring case. ASCII case is
+    /// enough: every name already matched an ASCII controller name, and
+    /// `OrdinalIgnoreCase` folds no other letter to an ASCII one. The managed
     /// codec refuses a status whose blockers are not such a subset
     /// (`IpcMessageCodec.cs` 523-538).
     pub(crate) fn blocking(potential: &[String], blockers: &[String]) -> Vec<String> {
@@ -575,7 +639,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 40] = [
+    pub(crate) const OPERATIONS: [&'static str; 45] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -616,6 +680,11 @@ impl StatusRequest {
         "setPlaybackMuteIndicator",
         "reportWindowsDynamicLightingAdvisory",
         "setGpuClockTuning",
+        "setCoolingPadSettings",
+        "setCoolingPadDemandLease",
+        "removeCoolingPadDemandLease",
+        "readCoolingPadStatus",
+        "releaseCoolingPadControl",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -661,6 +730,11 @@ impl StatusRequest {
             Self::SetPlaybackMuteIndicator { .. } => 37,
             Self::ReportWindowsDynamicLightingAdvisory { .. } => 38,
             Self::SetGpuClockTuning { .. } => 39,
+            Self::SetCoolingPadSettings { .. } => 40,
+            Self::SetCoolingPadDemandLease { .. } => 41,
+            Self::RemoveCoolingPadDemandLease { .. } => 42,
+            Self::ReadCoolingPadStatus { .. } => 43,
+            Self::ReleaseCoolingPadControl { .. } => 44,
         }]
     }
 
@@ -691,7 +765,8 @@ impl StatusRequest {
         // The host lighting input (slice L4d): key pulses, session frames and the
         // playback mute indicator.
         const LIGHTING_INPUT: bool = cfg!(feature = "service-lighting-input-v1");
-        const COMPILED: [bool; 40] = [
+        const COOLING_PAD: bool = cfg!(feature = "service-cooling-pad-v1");
+        const COMPILED: [bool; 45] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -732,6 +807,11 @@ impl StatusRequest {
             LIGHTING_INPUT,
             LIGHTING_POLICY,
             GPU_CLOCK_TUNING,
+            COOLING_PAD,
+            COOLING_PAD,
+            COOLING_PAD,
+            COOLING_PAD,
+            COOLING_PAD,
         ];
         Self::OPERATIONS
             .iter()
@@ -823,14 +903,11 @@ impl StatusRequest {
     /// effective live-reading mask as the current one
     /// (`requested_live_readings`, `serving_observe_state`). A read source
     /// reads both while its observation is created, so the scope need not
-    /// cover the returned future. Any other request, and a build with
-    /// neither reader, only runs `observe`.
+    /// cover the returned future. Any other request, and a build without
+    /// the mailbox reader, only runs `observe`.
     #[cfg(feature = "installed-service-candidate")]
     pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
-        #[cfg(any(
-            feature = "service-live-readings-v1",
-            feature = "service-fan-stop-guardian-client-v1"
-        ))]
+        #[cfg(feature = "service-mailbox-observation-v1")]
         if self.is_observation() {
             #[cfg(feature = "service-live-readings-v1")]
             let mask = self.live_reading_mask();
@@ -1004,6 +1081,21 @@ impl StatusRequest {
                 version,
                 request_id,
                 ..
+            }
+            | Self::SetCoolingPadSettings {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetCoolingPadDemandLease {
+                version,
+                request_id,
+                ..
+            }
+            | Self::RemoveCoolingPadDemandLease {
+                version,
+                request_id,
+                ..
             } => (*version, request_id),
             Self::ExportDiagnostics {
                 version,
@@ -1035,6 +1127,14 @@ impl StatusRequest {
                 request_id,
             }
             | Self::ShutdownOpenBlade {
+                version,
+                request_id,
+            }
+            | Self::ReadCoolingPadStatus {
+                version,
+                request_id,
+            }
+            | Self::ReleaseCoolingPadControl {
                 version,
                 request_id,
             }
@@ -1234,6 +1334,19 @@ impl StatusRequest {
                 return Err(invalid("display-brightness HID usage is undefined"));
             }
         }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        self.validate_cooling_pad()?;
+        #[cfg(not(feature = "service-cooling-pad-v1"))]
+        if matches!(
+            self,
+            Self::SetCoolingPadSettings { .. }
+                | Self::SetCoolingPadDemandLease { .. }
+                | Self::RemoveCoolingPadDemandLease { .. }
+                | Self::ReadCoolingPadStatus { .. }
+                | Self::ReleaseCoolingPadControl { .. }
+        ) {
+            return Err(invalid("signed cooling pad composition is unavailable"));
+        }
         if matches!(self, Self::ShutdownOpenBlade { .. })
             && !cfg!(feature = "service-lifecycle-shutdown-v1")
         {
@@ -1408,7 +1521,7 @@ impl StatusResponse {
             request_id: request.header().1.to_ascii_lowercase(),
             success: true,
             error: None,
-            // v92 success frames carry exactly one body. Status is published
+            // v94 success frames carry exactly one body. Status is published
             // separately through GetStatus, ObserveState and subscriptions.
             status: None,
             result: Some(outcome),
@@ -1416,7 +1529,7 @@ impl StatusResponse {
             error_code: None,
         }
     }
-    #[cfg(feature = "installed-service-candidate")]
+
     pub(crate) fn success(request: &StatusRequest, status: Snapshot) -> Self {
         Self {
             frame: Frame::Response,
@@ -1532,17 +1645,43 @@ impl StatusResponse {
 }
 
 #[cfg(feature = "installed-service-candidate")]
-pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
-    #[derive(Serialize)]
-    #[serde(tag = "frame", rename_all = "camelCase")]
-    enum Event<'a> {
-        StatusEvent { version: i32, status: &'a Snapshot },
-    }
+#[derive(Serialize)]
+#[serde(tag = "frame", rename_all = "camelCase")]
+enum Event<'a> {
+    StatusEvent { version: i32, status: &'a Snapshot },
+}
 
-    crate::service_frame::encode(&Event::StatusEvent {
-        version: PROTOCOL_VERSION,
-        status,
-    })
+#[cfg(feature = "installed-service-candidate")]
+impl<'a> Event<'a> {
+    fn of(status: &'a Snapshot) -> Self {
+        Self::StatusEvent {
+            version: PROTOCOL_VERSION,
+            status,
+        }
+    }
+}
+
+/// The subscription event that carries `status`.
+#[cfg(feature = "installed-service-candidate")]
+pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + '_ {
+    Event::of(status)
+}
+
+#[cfg(all(test, feature = "installed-service-candidate"))]
+pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
+    crate::service_frame::encode(&status_event(status))
+}
+
+/// `encode_status_event` for a recorded frame: a fixed version in place of the
+/// build's own, so that a version bump leaves the recordings valid.
+#[cfg(all(test, windows, feature = "service-mailbox-observation-v1"))]
+#[allow(dead_code)] // Not every feature set has a recorder.
+pub(crate) fn recorded_status_event(status: &Snapshot) -> String {
+    let status = Snapshot {
+        service_version: "0.0.0".into(),
+        ..status.clone()
+    };
+    String::from_utf8(encode_status_event(&status).unwrap()).unwrap()
 }
 
 #[cfg(feature = "native-agent-entry-compile-check")]
@@ -1579,7 +1718,7 @@ pub(crate) async fn read_status_event(
 
     // With `arbitrary_precision` a `Number` keeps the exact text, so this reads
     // an Int32 as managed `TryGetInt32` does: `-0` is 0, while `-0.0`, a
-    // float such as `92.0` and out-of-range integers are refused. A visitor
+    // float such as `94.0` and out-of-range integers are refused. A visitor
     // would see `-0` and `-0.0` as the same float. The scan refuses a private-token object first.
     fn event_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
         serde_json::Number::deserialize(deserializer)?
@@ -1610,7 +1749,7 @@ pub(crate) async fn read_status_event(
 mod record;
 pub(crate) use record::FeatureRecord;
 
-// Internal diagnostic provenance never crosses the v92 wire. Battery updates
+// Internal diagnostic provenance never crosses the v94 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
@@ -1634,6 +1773,9 @@ struct BatteryDiagnostic {
 #[derive(Clone, Default)]
 struct Diagnostics {
     public: String,
+    /// Why this process never writes, while it is recovery-only
+    /// (`Snapshot::with_recovery_only`).
+    recovery_only: Option<&'static str>,
     private: Option<String>,
     battery: Option<BatteryDiagnostic>,
     caller_denied: bool,
@@ -1657,6 +1799,15 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     external_power_present: bool,
+    // The confirmed Custom selector holds a pair this model does not offer
+    // (managed `UnofferedCustomPerformance`). The status reports its levels as
+    // unknown; the thermal convergence rule tells it from levels not read.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
+    unoffered_custom: bool,
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(dead_code))]
+    power_class: observation::PowerClass,
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_journal_blocked: bool,
@@ -1669,6 +1820,10 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_owned: bool,
+    // The cooling pad profile of the user this status is bound to.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    #[serde(skip)]
+    cooling_pad_profile: Option<cooling_pad::PadProfile>,
     revision: i64,
     device_verified: bool,
     writes_blocked: bool,
@@ -1709,15 +1864,21 @@ pub(crate) struct DisplayAutomationFields<'a> {
 // In-process evidence only. Never deserialized from a caller or retained status.
 #[derive(Clone)]
 pub(crate) struct ReadConfirmation {
+    // When its job held the device: the order of the readings.
+    taken: tokio::time::Instant,
     deadline: tokio::time::Instant,
     guard: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
 }
 impl ReadConfirmation {
+    /// The witness of a reading whose job held the device at `taken`, valid
+    /// until `deadline` while `guard` holds.
     pub(crate) fn new(
+        taken: tokio::time::Instant,
         deadline: tokio::time::Instant,
         guard: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
+            taken,
             deadline,
             guard: std::sync::Arc::new(guard),
         }
@@ -1736,13 +1897,15 @@ pub(crate) struct ConfirmedPerformance {
 
 /// `Snapshot::confirmed_thermal`: managed `ConfirmedDeviceState`'s thermal
 /// members as wire values, `None` when unknown. Custom levels are the CPU
-/// and GPU wire values.
+/// and GPU wire values; `unoffered_custom` is a confirmed pair the model does
+/// not offer, whose levels are not published.
 #[cfg(feature = "service-profile-triggers-v1")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConfirmedThermal {
     pub(crate) performance: Option<i32>,
     pub(crate) fans: Option<i32>,
     pub(crate) custom: Option<(u8, u8)>,
+    pub(crate) unoffered_custom: bool,
     pub(crate) hyper_boost: Option<bool>,
 }
 
@@ -1862,9 +2025,13 @@ impl Snapshot {
                 ..Diagnostics::default()
             },
             external_power_present: false,
+            unoffered_custom: false,
+            power_class: observation::PowerClass::Confirmed,
             hyperboost_journal_blocked: false,
             write_pending: false,
             hyperboost_owned: false,
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad_profile: None,
             revision,
             device_verified: false,
             writes_blocked: true,
@@ -1877,7 +2044,7 @@ impl Snapshot {
             confirmed_state: None,
             profiles,
             desired_state,
-            // v92 has no fully unknown power source. Use its conservative
+            // v94 has no fully unknown power source. Use its conservative
             // unresolved encoding for both unknown and unclassified external.
             active_power_source: if on_battery {
                 BATTERY
@@ -1890,7 +2057,7 @@ impl Snapshot {
             lighting_override: None,
             full_charge_override: false,
             control_access,
-            service_version: env!("CARGO_PKG_VERSION").into(),
+            service_version: env!("OPENBLADE_PRODUCT_VERSION").into(),
             feature_fields: FeatureRecord::from_iter([(
                 "unsupportedLaptop".into(),
                 json!(unsupported_laptop),
@@ -2021,6 +2188,12 @@ impl Snapshot {
         self.capabilities = Some(capability_record::compiled(state.is_some()));
         self.confirmed_state = state;
     }
+    /// `confirm` of the state `other` confirmed.
+    #[cfg(feature = "installed-service-candidate")]
+    fn confirm_as(&mut self, other: &Self) {
+        self.confirm(other.confirmed_state.clone());
+        self.unoffered_custom = other.unoffered_custom;
+    }
     /// Publishes the special-key pair while the Service's own confirmed
     /// keyboard Driver mode is active (`driver_mode_confirmed`) and this status
     /// verifies the exact device, which only the exact RZ09-0581 Reader's
@@ -2057,6 +2230,7 @@ impl Snapshot {
                 serde_json::json!({ "cpu": levels.cpu as u8, "gpu": levels.gpu as u8, "maximumFans": false })
             })),
         ])));
+        self.unoffered_custom = observation.holds_unoffered_custom();
         self.device_verified = true; // Real opened exact host/HID validation preceded this result.
         // Only a mode this read job confirmed may follow (`with_keyboard_driver_mode`).
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
@@ -2130,7 +2304,7 @@ impl Snapshot {
     pub(crate) fn firmware_versions(&self) -> Option<FirmwareVersions> {
         serde_json::from_value(self.feature_fields.get("firmware")?.clone()).ok()
     }
-    /// The v92 power source this status was built with.
+    /// The v94 power source this status was built with.
     #[cfg(all(windows, feature = "service-live-readings-v1"))]
     pub(crate) fn active_power_source(&self) -> i32 {
         self.active_power_source
@@ -2176,6 +2350,9 @@ impl Snapshot {
     fn render_message(&mut self) {
         let d = &self.diagnostics;
         let mut parts = vec![d.public.as_str()];
+        if let Some(reason) = d.recovery_only {
+            parts.push(reason);
+        }
         if d.caller_denied {
             parts.push(
                 "Public hardware observation; private configuration is unavailable to this caller.",
@@ -2220,6 +2397,28 @@ impl Snapshot {
     fn set_private_message(&mut self, message: &str) {
         self.diagnostics.private = Some(message.into());
         self.render_message();
+    }
+    /// Names saved battery settings that no reconciliation applies: on
+    /// battery, Automatic fans under Silent, Performance or Custom enter no
+    /// manual fans (`fan_recipe::Plan::refusal`), and the battery preset waits
+    /// for the return to Automatic. The desired state shows the saved values,
+    /// so without this line nothing says that the laptop does not run them.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(crate) fn naming_unapplied_battery_settings(mut self) -> Self {
+        use openblade_domain::{automation::BATTERY, fan_recipe::ORDINARY_ENTRY_ON_BATTERY};
+        let confirmed = self.confirmed_thermal();
+        if self.active_power_source == BATTERY
+            && matches!(self.desired_state.fans.value, 1 | 3)
+            && matches!(confirmed.performance, Some(0 | 2 | 5))
+            && confirmed.fans == Some(0)
+            && let Some(private) = &mut self.diagnostics.private
+        {
+            private.push_str(&format!(
+                " The saved battery settings are not applied. {ORDINARY_ENTRY_ON_BATTERY} Select Automatic fans or a battery preset."
+            ));
+            self.render_message();
+        }
+        self
     }
     /// Managed `ExternalChanges`: the confirmed subsystems that changed
     /// outside OpenBlade, as `DeviceSubsystem` values in their order.
@@ -2321,12 +2520,15 @@ impl Snapshot {
                 .and_then(Value::as_u64)
                 .and_then(|value| u8::try_from(value).ok())
         };
+        let performance = int("performance");
         ConfirmedThermal {
-            performance: int("performance"),
+            performance,
             fans: int("fans"),
             custom: state
                 .and_then(|state| state.get("customPerformance"))
                 .and_then(|custom| Some((level(custom, "cpu")?, level(custom, "gpu")?))),
+            unoffered_custom: self.unoffered_custom
+                && performance == Some(openblade_domain::thermal_mutation::CUSTOM),
             hyper_boost: state
                 .and_then(|state| state.get("hyperBoostActive"))
                 .and_then(Value::as_bool),
@@ -2359,6 +2561,12 @@ impl Snapshot {
             .as_ref()
             .is_some_and(ReadConfirmation::valid)
     }
+    /// When the job whose reading this status carries held the device, however
+    /// long ago; `None` without a reading.
+    #[cfg(all(windows, feature = "service-mailbox-observation-v1"))]
+    pub(crate) fn mailbox_read_taken(&self) -> Option<tokio::time::Instant> {
+        self.read_confirmation.as_ref().map(|read| read.taken)
+    }
     /// The confirmed fans managed `DeviceSubsystemOrder.ForTransition` reads:
     /// the last confirmed fan mode, which managed retains between
     /// observations as this status does. Only a confirmed manual wire value
@@ -2376,7 +2584,7 @@ impl Snapshot {
     pub(crate) fn retained_mailbox(&self, thermal: &Self, revision: i64) -> Self {
         let mut retained = self.clone();
         retained.read_confirmation = None;
-        retained.confirm(thermal.confirmed_state.clone());
+        retained.confirm_as(thermal);
         retained.writes_blocked = true;
         retained.revision = revision;
         retained.append_public_message(
@@ -2545,10 +2753,12 @@ impl Snapshot {
     /// `ServiceReactiveLightingLoop` classifies the input device from this
     /// field, and only while `deviceVerified`; an unverified status has none.
     #[cfg(any(
+        feature = "agent-dynamic-lighting-v1",
         feature = "agent-function-row-v1",
         feature = "agent-lighting-reactive-v1",
         feature = "agent-performance-shortcut-v1",
         feature = "agent-special-keys-v1",
+        feature = "service-dynamic-lighting-v1",
         feature = "service-thermal-convergence-v1"
     ))]
     pub(crate) fn verified_model_number(&self) -> Option<&str> {
@@ -2560,7 +2770,7 @@ impl Snapshot {
             .get("modelNumber")?
             .as_str()
     }
-    // Use only for a direct, admitted ObserveState reply. v92 can retain
+    // Use only for a direct, admitted ObserveState reply. v94 can retain
     // fields during failed observations. Require the managed completion
     // guards and explicit absence of observation or write uncertainty.
     pub(crate) fn confirmed_performance(&self) -> Option<ConfirmedPerformance> {
@@ -2612,7 +2822,7 @@ impl Snapshot {
                 .iter()
                 .any(|value| !(0..=3).contains(value))
         {
-            return Err(invalid("invalid v92 status snapshot"));
+            return Err(invalid("invalid v94 status snapshot"));
         }
         // Capabilities stay opaque, but a laptop control set that is present
         // and not an array is malformed, as managed `IsWellFormed` refuses a
@@ -2622,7 +2832,7 @@ impl Snapshot {
                 .into_iter()
                 .any(|set| capabilities.get(set).is_some_and(|value| !value.is_array()))
         {
-            return Err(invalid("invalid v92 status snapshot"));
+            return Err(invalid("invalid v94 status snapshot"));
         }
         ThermalConvergence::decode(self.feature_fields.get("thermalConvergence"))?;
         Ok(())
@@ -2887,6 +3097,7 @@ impl Snapshot {
     pub(crate) fn redact_private(&self) -> Self {
         let mut result = self.without_private_policy();
         result.diagnostics.caller_denied = true;
+        result.withhold_external_power();
         result.writes_blocked = true;
         result.render_message();
         result
@@ -2913,6 +3124,13 @@ impl Snapshot {
         // The saved policy is the user's, as managed reports it only to the
         // active client.
         result.feature_fields.remove("thermalConvergence");
+        #[cfg(feature = "service-cooling-pad-v1")]
+        {
+            result.cooling_pad_profile = None;
+        }
+        for member in observation::PRIVATE_AUTOMATION {
+            result.feature_fields.remove(member);
+        }
         #[cfg(feature = "service-firmware-override-v1")]
         result.set_allow_untested_firmware(false);
         #[cfg(feature = "service-fan-stop-v1")]
@@ -3111,17 +3329,22 @@ impl Snapshot {
     ///   or native owns HyperBoost on that power (18513-18515,
     ///   UnclassifiedExternalPower.cs 180-183);
     /// - the status is redacted for another caller or a private family is
-    ///   unavailable.
+    ///   unavailable;
+    /// - the process is recovery-only (`with_recovery_only`).
     ///
     /// A pending one-shot and Fan Stop recovery add their own blocks after it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn with_derived_writes_blocked(mut self, unsettled: bool) -> Self {
         const EXTERNAL_UNKNOWN: i32 = 3;
-        let external = self.active_power_source == EXTERNAL_UNKNOWN;
+        // A retained class admits what an unknown one does.
+        let external = self.active_power_source == EXTERNAL_UNKNOWN
+            || self.power_class != observation::PowerClass::Confirmed;
         self.writes_blocked = !self.device_verified
+            || self.power_class == observation::PowerClass::Conflicting
             || !self.has_fresh_mailbox_read()
             || unsettled
             || self.write_pending
+            || self.diagnostics.recovery_only.is_some()
             || self.hyperboost_journal_blocked
             || (external && (self.hyperboost_owned || !self.external_power_present))
             || self.diagnostics.caller_denied
@@ -3130,6 +3353,17 @@ impl Snapshot {
                 .private_unavailable
                 .iter()
                 .any(|down| *down);
+        self
+    }
+    /// Why this process is recovery-only, `None` when it is not: it found an
+    /// unclean end before it and never writes (`ReadCustody::unclean_end`).
+    /// The text joins the message.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn with_recovery_only(mut self, reason: Option<&'static str>) -> Self {
+        if self.diagnostics.recovery_only != reason {
+            self.diagnostics.recovery_only = reason;
+            self.render_message();
+        }
         self
     }
     /// The write fence the saved store holds for this status: an unsettled
@@ -3182,7 +3416,12 @@ impl Snapshot {
         result.performance_override = self.performance_override.clone();
         result.fan_override = self.fan_override.clone();
         result.desired_state.fans = self.desired_state.fans.clone();
-        for member in ["fanControlOverride", "thermalConvergence"] {
+        for member in [
+            "fanControlOverride",
+            "thermalConvergence",
+            observation::ACTIVE_APPLICATION,
+            observation::EFFECTIVE_LAPTOP_BEHAVIOR,
+        ] {
             if let Some(v) = self.feature_fields.get(member) {
                 result.feature_fields.insert(member.into(), v.clone());
             }
@@ -3196,6 +3435,10 @@ impl Snapshot {
         }
         #[cfg(feature = "service-fan-stop-v1")]
         result.carry_fan_stop_automation(self);
+        #[cfg(feature = "service-cooling-pad-v1")]
+        {
+            result.cooling_pad_profile = self.cooling_pad_profile.clone();
+        }
         // The custom destination travels with the performance member.
         for member in ["fanControl", "customPerformance"] {
             if let Some(v) = self.desired_state.feature_fields.get(member) {
@@ -3227,7 +3470,7 @@ impl Snapshot {
         if self.has_fresh_mailbox_read() {
             result.diagnostics.public = self.diagnostics.public.clone();
             result.render_message();
-            result.confirm(self.confirmed_state.clone());
+            result.confirm_as(self);
             result.read_confirmation = self.read_confirmation.clone();
             result.device_verified = self.device_verified;
             // Managed copies the mode only with a verified device.
@@ -3248,6 +3491,7 @@ impl Snapshot {
     pub(crate) fn inactive_mutation(&self) -> Self {
         let mut value = self.redact_private();
         value.control_access = 1;
+        value.withhold_external_power();
         value.read_confirmation = None;
         value.writes_blocked = true;
         #[cfg(feature = "service-performance-shortcut-v1")]
@@ -3314,6 +3558,9 @@ impl Snapshot {
 mod capability_tests;
 #[cfg(test)]
 mod object_tests;
+#[cfg(all(test, feature = "installed-service-candidate"))]
+#[path = "service_status/observation_tests.rs"]
+mod observation_tests;
 #[cfg(test)]
 #[path = "service_status/writes_blocked_guard_tests.rs"]
 mod writes_blocked_guard_tests;

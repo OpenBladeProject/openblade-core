@@ -451,6 +451,43 @@ async fn a_logo_pair_outside_the_contract_writes_nothing() {
     }
 }
 
+/// The diagnostic record rejects a logo pair of valid replies that names no
+/// mode. A state its decoder refuses is that reply's own fault.
+#[cfg(feature = "service-diagnostics-export-v1")]
+#[tokio::test]
+async fn firmware_queries_reject_a_logo_pair_that_names_no_mode() {
+    use super::firmware_queries::{Outcome, QueryLog, Record};
+    for (lighting, state, effect) in [
+        (
+            [0xc5, 1, 7],
+            Outcome::ContentRejected,
+            Outcome::ContentRejected,
+        ),
+        ([0xc5, 2, 0], Outcome::ExchangeFailed, Outcome::Succeeded),
+        ([0xc5, 1, 2], Outcome::Succeeded, Outcome::Succeeded),
+    ] {
+        let record: &'static Record = Box::leak(Box::new(Record::new()));
+        let cancelled = AtomicBool::new(false);
+        let limit = Limit {
+            deadline: Instant::now() + Duration::from_secs(6),
+            cancelled: &cancelled,
+        };
+        let mut reader = Reader::new(keyboard(lighting).port(), ADMITTED);
+        reader.queries = QueryLog::on(record);
+        assert_eq!(reader.apply_preset(&Lit::new(None), limit).await, None);
+        reader.retire(None).await.unwrap();
+        let recorded: Vec<_> = record
+            .snapshot()
+            .iter()
+            .map(|entry| (entry.command, entry.latest.outcome))
+            .collect();
+        assert_eq!(
+            recorded,
+            [(0x80, state), (0x82, effect), (0x83, Outcome::Succeeded)]
+        );
+    }
+}
+
 /// The read-only resolution reads the brightness and logo and writes nothing.
 #[tokio::test]
 async fn a_read_only_job_reads_and_writes_nothing() {

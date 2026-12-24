@@ -61,7 +61,9 @@ agent-gpu-v1 = ["native-agent-entry-compile-check", "openblade-platform-windows/
 # broadcast the Tray brightness message. Packaging refuses an image that
 # carries it. The same hook runs the shared Synapse default Fn layer on every
 # catalogued model (Fn navigation keys, Fn+T and, with the Windows hook
-# selected, Fn+F1-F12), reading Fn from the keyboard's report 4.
+# selected, Fn+F1-F12), reading Fn from the keyboard's report 4. With
+# agent-display-refresh-write-v1 its Fn+R cycles the refresh rate through that
+# manual write.
 # The Windows boot identity (NtQuerySystemInformation) dates a Razer-driver
 # ownership journal against the current boot.
 agent-function-row-v1 = [
@@ -132,16 +134,30 @@ agent-microphone-mute-v1 = [
     "native-agent-entry-compile-check",
     "openblade-platform-windows/lighting-input",
 ]
+# Current-user Windows Dynamic Lighting observation (managed
+# ServiceLampArrayObservationLoop): whether the exact laptop's LampArray is
+# present and the user's Dynamic Lighting switch, sent to the Service as the
+# typed reportWindowsDynamicLightingAdvisory request when it differs from the
+# published advisory. It opens no device and changes no setting, but it is the
+# client of an unadmitted Service composition, so packaging refuses an image
+# that carries it.
+agent-dynamic-lighting-v1 = [
+    "native-agent-entry-compile-check",
+    "openblade-platform-windows/dynamic-lighting",
+]
 # Current-user special keys (managed SpecialKeyBindingSource and
-# SpecialKeyActionExecutor): the per-user binding file and the typed Service
-# requests a bound key sends, and the input stage that names a press: the
-# shared keyboard Raw Input sink and a low-level hook of its own. The native
-# Service admits no key yet, so it acts on nothing. It touches no hardware and
+# SpecialKeyActionExecutor): the per-user binding file, the input stage that
+# names a press (the shared keyboard Raw Input sink and a low-level hook of its
+# own) and every action a key can be bound to: the typed Service requests, one
+# SendInput call of keys, text or mouse input, the default microphone's mute
+# toggle and opening an application or website. It touches no hardware and
 # issues only requests the Service already serves, but it is the client of an
 # unadmitted Service composition, so packaging refuses an image that carries it.
 agent-special-keys-v1 = [
     "native-agent-entry-compile-check",
+    "openblade-domain/profile-set",
     "openblade-platform-windows/lighting-reactive-input",
+    "openblade-platform-windows/special-key-actions",
     "openblade-platform-windows/special-key-hook",
 ]
 # Current-user SnapTap on the Windows-hook backend (managed
@@ -168,8 +184,8 @@ agent-snap-tap-windows-v1 = [
 # installs no driver. Packaging refuses an image that carries it.
 agent-snap-tap-driver-v1 = [
     "agent-snap-tap-windows-v1",
+    "openblade-platform-windows/key-input",
     "windows-sys/Win32_System_Memory",
-    "windows-sys/Win32_System_StationsAndDesktops",
     "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # Current-user physical performance shortcuts (managed
@@ -209,7 +225,15 @@ native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []
 scratch-writer-fence = []
 scratch-candidate-receipt = ["windows-sys/Win32_System_RemoteDesktop"]
-gpu-close-fixture = ["openblade-platform-windows/scripted-gpu-close"]
+# The platform crate's synthetic display, GPU and foreground suppliers. The
+# development Session Agent fixture binary requires this feature and tests get
+# it from the self dev-dependency, so no other build compiles them.
+session-test-support = [
+    "openblade-platform-windows/foreground-watcher-replay",
+    "openblade-platform-windows/scripted-display",
+    "openblade-platform-windows/scripted-gpu",
+]
+gpu-close-fixture = ["session-test-support", "openblade-platform-windows/scripted-gpu-close"]
 vm-scm-fixture = []
 startup-custody-v1 = []
 service-metadata-only-v1 = ["installed-service-candidate"]
@@ -222,6 +246,12 @@ service-thermal-convergence-v1 = ["service-profile-triggers-v1", "openblade-doma
 # updateProfiles and a session's first admitted report. No packaged
 # composition implies it, and both package readers refuse it by name.
 service-profile-triggers-v1 = ["service-profiles-v1"]
+# The periodic adapter classification of exact RZ09-0581: managed's 15 s
+# 07/8C observation, its published power source and the reconciliation a
+# changed class owes. It sends the guardian client's own supply query on the
+# read lane and applies a change as a lifecycle cause. No packaged
+# composition implies it, and both package readers refuse it by name.
+service-power-observation-v1 = ["service-profile-triggers-v1", "service-fan-stop-guardian-client-v1"]
 # Paired GPU clock tuning on the explicit performance path of exact
 # RZ09-0581: managed ApplyPerformanceOutcomeAsync's NVML preflight, its
 # submission after the confirmed firmware write, the GPU-only setter, the
@@ -275,7 +305,7 @@ fan-stop-client-test-support = []
 # guardian process will host for one owned Stop, over injected seams (byte
 # port factory, admission readers, journal files, power reader, safety
 # sampler, clock). It holds the driver pin and the EC duty session; the
-# Service's `fan_stop_guardian` client is only its proxy. It must never be
+# Service's `fan_stop_client` is only its proxy. It must never be
 # compiled into the Service or the Session Agent: the library refuses it
 # beside either entry, and no packaged composition implies it.
 service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop"]
@@ -385,6 +415,19 @@ service-lighting-input-v1 = ["service-lighting-policy-v1", "service-lighting-eff
 # command is added. No packaged composition implies it, and both package
 # readers refuse it by name.
 service-lighting-restore-v1 = ["service-lighting-input-v1", "service-profile-triggers-v1"]
+# The Windows Dynamic Lighting advisory: the Service keeps the active user's
+# reportWindowsDynamicLightingAdvisory observation of the verified laptop and
+# publishes it as windowsDynamicLightingAdvisory while that user still holds
+# the console session. It gates no lighting, writes no hardware and saves
+# nothing. It needs the policy slice that serves the report, the live readings
+# whose verified firmware.modelNumber the report must match, and the lifecycle
+# triggers whose user activation ends another user's observation. No packaged
+# composition implies it, and both package readers refuse it by name.
+service-dynamic-lighting-v1 = [
+    "service-lighting-policy-v1",
+    "service-live-readings-v1",
+    "service-profile-triggers-v1",
+]
 # The special-key binding capability on exact RZ09-0581, slice S11: the
 # status publishes `specialKeyBindingsAccess` ReadWrite and all five
 # `writableSpecialKeySlots` (M1 to M5) only while the Service's confirmed
@@ -433,6 +476,25 @@ service-lifecycle-shutdown-v1 = ["service-thermal-mutation-v1"]
 # composition accepts power events. No packaged composition implies it, and
 # both package readers refuse it by name.
 service-session-power-relay-v1 = ["service-thermal-mutation-v1"]
+# The RC21-0230 laptop cooling pad (USB 1532:0F43), managed
+# CoolingPadControlRuntime and its loop: the five cooling pad operations, the
+# automatic and custom curves, app cooling requests, restoration, and the
+# `coolingPad` status member. The accessory has its own HID handle, controller
+# lease, state files and thread (`cooling_pad`) and shares nothing with the
+# laptop's control HID. It implies the features whose readings it uses: the
+# temperature workers, the console user and saved policy, the suspend
+# preparation its handback runs in, and the keyboard frames its lighting
+# mirrors. No packaged composition implies it, and both package readers refuse
+# it by name.
+service-cooling-pad-v1 = [
+    "service-live-readings-v1",
+    "service-profile-triggers-v1",
+    "service-keyboard-driver-mode-v1",
+    "service-lighting-v1",
+    "openblade-domain/cooling-pad",
+    "openblade-platform-windows/cooling-pad-controllers",
+    "openblade-protocol/cooling-pad",
+]
 # The firmware compatibility override (`setFirmwareCompatibilityOverride`):
 # managed's active-session save of `allowUntestedFirmware` in the user's
 # configuration aggregate, its two reply texts and its quarantine refusal, and
@@ -521,6 +583,8 @@ bench = false
 [[bin]]
 name = "openblade-rust-session-agent"
 path = "src/session_agent.rs"
+required-features = ["session-test-support"]
+
 [[bin]]
 name = "openblade-windows-scm-vm"
 path = "src/vm_main.rs"
@@ -561,8 +625,9 @@ tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sy
 
 [dev-dependencies]
 # Test builds of this package see the library's test support (see
-# `fan-stop-client-test-support`).
-openblade-windows-host = { path = ".", features = ["fan-stop-client-test-support"] }
+# `fan-stop-client-test-support`) and the platform crate's synthetic
+# suppliers (see `session-test-support`).
+openblade-windows-host = { path = ".", features = ["fan-stop-client-test-support", "session-test-support"] }
 tokio = { version = "=1.54.1", features = ["test-util"] }
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
 openblade-types = { path = '../../rust/crates/openblade-types' }
@@ -573,7 +638,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory"] }
 
 [target.'cfg(windows)'.dependencies]
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
-openblade-platform-windows = { path = '../../rust/crates/openblade-platform-windows', features = ["scripted-display", "scripted-gpu", "foreground-watcher-replay"] }
+openblade-platform-windows = { path = '../../rust/crates/openblade-platform-windows' }
 windows-sys = { version = "=0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_System_Threading",

@@ -265,6 +265,9 @@ async fn an_uncertain_submission_stops_writes_until_a_read_only_resolution() {
         d.queries_fail = false;
         d.lose_on_set = false;
     });
+    let unconfirmed =
+        async || super::fresh_observe(&rig).await["status"]["unconfirmedWrites"].clone();
+    assert_eq!(unconfirmed().await, json!([0]));
     let (firmware, sets, inits) = (writes(&rig), fake.sets(), fake.inits());
     // The dGPU is idle and the ungated query was spent: every next step is
     // refused before any firmware row, with or without tuning.
@@ -289,6 +292,7 @@ async fn an_uncertain_submission_stops_writes_until_a_read_only_resolution() {
     assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(writes(&rig), firmware);
     assert_eq!(fake.current(), (125, 500));
+    assert_eq!(unconfirmed().await, json!([]));
     rig.stop().await;
 }
 
@@ -395,7 +399,7 @@ pub(super) fn leave_uncertain(rig: &Rig, lane: &Lane, fake: &Fake) {
 }
 
 async fn report(rig: &Rig, sequence: i64, path: Option<&str>) -> Value {
-    rig.request(json!({"operation":"reportApplicationContext","version":92,"requestId":format!("bbbbbbbb-bbbb-cccc-dddd-{sequence:012}"),"instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":sequence,"executablePath":path})).await
+    rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":format!("bbbbbbbb-bbbb-cccc-dddd-{sequence:012}"),"instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":sequence,"executablePath":path})).await
 }
 
 /// Review F-A: the GPU half is bounded by the request. A submission that
@@ -721,7 +725,7 @@ async fn a_profile_save_refused_by_a_pending_gpu_confirmation_stays_owed() {
     let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
     profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     assert_eq!(saved["result"]["status"], 0, "{saved}");
     assert_eq!(
@@ -758,9 +762,8 @@ async fn an_uncertain_gpu_submission_fences_the_owned_stop_handback() {
         assert_eq!(manual["result"]["status"], 1, "{manual}");
         if composed {
             let custody = rig.custody.clone();
-            rig.runtime.read_cleanup(move |passed, scope| {
-                CleanupFresh::capture(custody.clone(), passed, scope)
-            });
+            rig.runtime
+                .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
         }
         leave_uncertain(&rig, &lane, &fake);
         let firmware = writes(&rig);
@@ -789,7 +792,7 @@ async fn an_owned_stop_after_an_unseen_unplug_hands_the_fans_back() {
     assert_eq!(manual["result"]["status"], 1, "{manual}");
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
     leave_uncertain(&rig, &lane, &fake);
     let sets = fake.sets();
     fake.with(|d| d.queries_fail = false);
@@ -830,7 +833,7 @@ async fn a_profile_save_with_gpu_clock_tuning_applies_it_with_the_preset() {
     game["gpuClockTuning"] =
         json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     assert_eq!(saved["result"]["status"], 1, "{saved}");
     assert!(writes(&rig) > firmware, "{saved}");
@@ -977,7 +980,121 @@ async fn the_gpu_overclock_record_follows_the_composed_lane() {
 pub(super) async fn observed(rig: &Rig) -> Value {
     // The metadata probe production runs before it serves observations.
     assert_eq!(rig.get().await["success"], true);
-    let observed = rig.request(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let observed = rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(observed["success"], true, "{observed}");
     observed
+}
+
+/// Starts a paired preset and GPU clock write, holds its firmware job, and
+/// queues an ObserveState's observation behind it on the read lane; `then`
+/// releases the job. The write still awaits its GPU half when the observation
+/// gets the lane.
+async fn paired_write_and_observation<R>(
+    rig: &Rig,
+    then: impl AsyncFnOnce(Pin<&mut dyn Future<Output = Value>>, Observation, Arc<AtomicBool>) -> R,
+) -> R {
+    let held = Arc::new(AtomicBool::new(false));
+    let holding = {
+        let mut state = rig.port.state.lock().unwrap();
+        state.held_write = Some((1, held.clone()));
+        state.holding.clone()
+    };
+    let write = rig.set(1, tuned(2, true, 125, 500));
+    tokio::pin!(write);
+    tokio::select! {
+        reply = &mut write => panic!("the held write completed: {reply}"),
+        entered = tokio::time::timeout(HANG_GUARD, holding.notified()) => entered.unwrap(),
+    }
+    let mut observation = read_lane::client_observation(rig).await;
+    read_lane::unanswered(&mut observation).await;
+    then(write, observation, held).await
+}
+
+/// An observation queued behind a paired write reads after it, so the write's
+/// reply, which stores the write's earlier reading, never discards it: with
+/// that read still in flight at the reply.
+#[tokio::test]
+async fn a_paired_write_s_reply_keeps_the_observation_queued_behind_it() {
+    let (rig, _, _) = rig_at(0, &Fake::new(0, 0));
+    let read = Arc::new(AtomicBool::new(false));
+    {
+        // The next thermal read after the write job is the observation's.
+        let mut state = rig.port.state.lock().unwrap();
+        let (port, read) = (rig.port.state.clone(), read.clone());
+        state.on_mutation_retired = Some(Arc::new(move || {
+            port.lock().unwrap().held_read = Some(read.clone());
+        }));
+    }
+    paired_write_and_observation(&rig, async |mut write, mut observation, held| {
+        held.store(true, Ordering::Release);
+        let reply = tokio::select! {
+            reply = &mut write => reply,
+            _ = &mut observation => panic!("the held observation completed first"),
+        };
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        rig.port.state.lock().unwrap().on_mutation_retired = None;
+        read_worker_restart::release_held_read(&rig, &read);
+        assert!(observation.await.unwrap().is_some(), "discarded");
+    })
+    .await;
+    rig.stop().await;
+}
+
+/// The same with nothing held after the write, in the order it falls.
+#[tokio::test]
+async fn an_observation_queued_behind_a_paired_write_is_never_discarded() {
+    for _ in 0..3 {
+        let (rig, _, _) = rig_at(0, &Fake::new(0, 0));
+        let (reply, observed) =
+            paired_write_and_observation(&rig, async |write, observation, held| {
+                held.store(true, Ordering::Release);
+                tokio::join!(write, observation)
+            })
+            .await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        assert!(observed.unwrap().is_some(), "discarded");
+        rig.stop().await;
+    }
+}
+
+/// An observation that finishes while the write still awaits its GPU half is
+/// the newer reading: the write's reply neither publishes nor retains its own
+/// earlier one over it.
+#[tokio::test]
+async fn a_paired_write_never_returns_the_status_to_its_earlier_reading() {
+    let fake = Fake::new(0, 0);
+    let (rig, _, _) = rig_at(0, &fake);
+    let (release, submission) = std::sync::mpsc::channel();
+    fake.with(|d| d.hold = Some(submission));
+    {
+        // Balanced again, changed outside OpenBlade once the job is over.
+        let mut state = rig.port.state.lock().unwrap();
+        let port = rig.port.state.clone();
+        state.on_mutation_retired = Some(Arc::new(move || {
+            port.lock().unwrap().selectors = [0; 2];
+        }));
+    }
+    paired_write_and_observation(&rig, async |mut write, mut observation, held| {
+        held.store(true, Ordering::Release);
+        let observed = tokio::select! {
+            reply = &mut write => panic!("the submission is held: {reply}"),
+            observed = &mut observation => observed,
+        };
+        let observed = serde_json::to_value(observed.unwrap().expect("a reading")).unwrap();
+        assert_eq!(observed["confirmedState"]["performance"], 1);
+        release.send(()).unwrap();
+        let reply = write.await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+    })
+    .await;
+    rig.port.state.lock().unwrap().on_mutation_retired = None;
+    let published = rig.source.lock().await.publications().unwrap();
+    let published = serde_json::to_value(&published.borrow().active).unwrap();
+    assert_eq!(published["confirmedState"]["performance"], 1, "published");
+    // The write's saved intent is published all the same.
+    assert_eq!(published["performanceOverride"]["value"], 2, "{published}");
+    let retained = rig.get().await;
+    let retained = &retained["status"]["confirmedState"]["performance"];
+    assert_eq!(retained, 1, "retained");
+    rig.stop().await;
 }

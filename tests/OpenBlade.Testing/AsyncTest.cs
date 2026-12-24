@@ -8,6 +8,25 @@ internal static class AsyncTest
     public static Task WaitUntilAsync(Func<bool> condition) =>
         WaitUntilAsync(condition, DefaultTimeout);
 
+    // A test dispatcher runs each view-model update under updateLock. A property can
+    // reach its awaited value halfway through an update, so the condition counts only
+    // while no update is running. Otherwise the test and the update race.
+    public static Func<bool> BetweenUpdates(object updateLock, Func<bool> condition) => () =>
+    {
+        if (!Monitor.TryEnter(updateLock))
+        {
+            return false;
+        }
+        try
+        {
+            return condition();
+        }
+        finally
+        {
+            Monitor.Exit(updateLock);
+        }
+    };
+
     public static async Task WaitUntilAsync(
         Func<bool> condition,
         TimeSpan timeout)

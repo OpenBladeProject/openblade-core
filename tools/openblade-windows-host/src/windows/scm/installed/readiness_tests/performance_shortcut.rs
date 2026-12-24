@@ -94,7 +94,7 @@ fn selector(preset: i32) -> u8 {
 }
 impl Rig {
     async fn cycle(&self, n: u8, source: i32) -> Value {
-        let response = self.request(json!({"operation":"cyclePerformanceShortcut","version":92,"requestId":format!("cccccccc-bbbb-cccc-dddd-{n:012}"),"source":source})).await;
+        let response = self.request(json!({"operation":"cyclePerformanceShortcut","version":94,"requestId":format!("cccccccc-bbbb-cccc-dddd-{n:012}"),"source":source})).await;
         assert!(response["status"].is_null(), "{response}");
         assert!(!response["result"].is_null(), "{response}");
         response
@@ -110,7 +110,7 @@ impl Rig {
         preset: Option<i32>,
         caller: Caller,
     ) -> Value {
-        self.request_as(json!({"operation":"setPerformanceShortcutPreview","version":92,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"sessionId":session,"generation":generation,"preset":preset}), caller, SID).await
+        self.request_as(json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"sessionId":session,"generation":generation,"preset":preset}), caller, SID).await
     }
 }
 
@@ -360,7 +360,7 @@ async fn refused_admission_stores_nothing() {
     // A caller that is not the interactive user reads nothing.
     let rig = rig_at(2, 0, FULL, MemoryFiles::default());
     let before = sent(&rig);
-    let result = rig.request_as(json!({"operation":"cyclePerformanceShortcut","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":1}), SYSTEM, SID).await;
+    let result = rig.request_as(json!({"operation":"cyclePerformanceShortcut","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":1}), SYSTEM, SID).await;
     assert_eq!(
         result["result"],
         json!({"status":2,"message":INTERACTIVE_REQUIRED}),
@@ -429,6 +429,27 @@ async fn manual_fans_store_the_selection_for_the_fan_return() {
     let status = rig.get().await;
     assert_eq!(status["status"]["performanceOverride"]["value"], 0);
     assert_eq!(status["status"]["performanceOverride"]["lifetime"], 0);
+    rig.stop().await;
+}
+
+/// Over manual fans OpenBlade owns on battery the cycle applies its preset,
+/// which returns the fans, as an explicit battery preset does.
+#[tokio::test]
+async fn a_cycle_over_owned_battery_fans_returns_them_with_its_preset() {
+    let rig = rig_at(3, 0, BATTERY, saved(3, None));
+    *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+    rig.get().await;
+    let reply = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let result = rig.cycle(1, 1).await;
+    assert_eq!(
+        result["result"],
+        json!({"status":1,"message":"Fn+P selected BatteryBalanced."})
+    );
+    assert_eq!(setters(&rig)[2..], [vec![1, 1, 6, 0], vec![1, 2, 6, 0]]);
+    assert!(!rig.storage.outstanding_fan());
+    let overrides = &rig.files.document("manual-overrides.json")["overrides"];
+    assert_eq!(overrides["fans"], 1, "{overrides}");
     rig.stop().await;
 }
 
@@ -612,7 +633,7 @@ async fn the_preview_follows_the_managed_generation_rules_without_firmware() {
     // Only the active client sees it.
     let inactive = rig
         .request_as(
-            json!({"operation":"getStatus","version":92,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
+            json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
             SETUP,
             SID,
         )
@@ -644,12 +665,12 @@ async fn an_undefined_shortcut_request_is_refused_by_the_codec() {
     let rig = rig_at(2, 0, FULL, MemoryFiles::default());
     let before = sent(&rig);
     for request in [
-        json!({"operation":"cyclePerformanceShortcut","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":2}),
-        json!({"operation":"setPerformanceShortcutPreview","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000002","sessionId":"00000000-0000-0000-0000-000000000000","generation":1,"preset":0}),
-        json!({"operation":"setPerformanceShortcutPreview","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000003","sessionId":SESSION,"generation":0,"preset":0}),
-        json!({"operation":"setPerformanceShortcutPreview","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000004","sessionId":SESSION,"generation":1,"preset":10}),
+        json!({"operation":"cyclePerformanceShortcut","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":2}),
+        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000002","sessionId":"00000000-0000-0000-0000-000000000000","generation":1,"preset":0}),
+        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000003","sessionId":SESSION,"generation":0,"preset":0}),
+        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000004","sessionId":SESSION,"generation":1,"preset":10}),
         // `preset` is a required member, null included.
-        json!({"operation":"setPerformanceShortcutPreview","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000005","sessionId":SESSION,"generation":1}),
+        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000005","sessionId":SESSION,"generation":1}),
     ] {
         assert!(
             StatusRequest::decode(&serde_json::to_vec(&request).unwrap()).is_err(),

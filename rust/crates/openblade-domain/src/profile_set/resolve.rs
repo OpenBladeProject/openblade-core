@@ -86,6 +86,10 @@ pub fn apply(
         custom_performance: value.custom_performance.or(baseline.custom_performance),
         gpu_clock_tuning: value.gpu_clock_tuning.or(baseline.gpu_clock_tuning),
         lighting: value.lighting.clone().or_else(|| baseline.lighting.clone()),
+        cooling_pad: value
+            .cooling_pad
+            .clone()
+            .or_else(|| baseline.cooling_pad.clone()),
         ..baseline.clone()
     })
 }

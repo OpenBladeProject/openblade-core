@@ -419,7 +419,7 @@ impl Runtime {
             },
             // The external classes: battery runs no curve, and an
             // unclassified reading applies no saved intent.
-            Some(Classes::of([0, 2])),
+            super::super::fan::FanStep::Reconcile(Classes::of([0, 2])),
         );
         // As a reconciliation step: dropped at its bound, with the worker and
         // permit it registered left to settle (`reconcile_locked`).

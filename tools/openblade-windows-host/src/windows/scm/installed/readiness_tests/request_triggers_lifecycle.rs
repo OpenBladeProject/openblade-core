@@ -24,6 +24,9 @@ mod gpu_tuning_restore;
 #[cfg(feature = "service-hyperboost-v1")]
 #[path = "hyperboost_lifecycle.rs"]
 mod hyperboost_lifecycle;
+#[cfg(feature = "service-power-observation-v1")]
+#[path = "power_class.rs"]
+mod power_class;
 #[path = "power_only_release.rs"]
 mod power_only_release;
 #[path = "request_triggers_startup.rs"]
@@ -1281,7 +1284,7 @@ async fn the_console_users_activation_applies_its_profile_once() {
 async fn observe(rig: &Rig, n: u8) -> Value {
     rig.get().await;
     let observed = rig
-        .request(json!({"operation":"observeState","version":92,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":94,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(observed["success"], true, "{observed}");
     rig.get().await

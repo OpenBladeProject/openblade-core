@@ -173,6 +173,30 @@ impl Runtime {
         // every later one, and it bounds the HyperBoost exit after the
         // keyboard's share.
         let end = Instant::now() + remaining;
+        // The cooling pad is handed back beside the laptop's steps, on its own
+        // thread, so it costs them nothing. The hold waits for both.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let pad = self.cooling_pad.get().cloned();
+        #[cfg(feature = "service-cooling-pad-v1")]
+        return tokio::join!(self.prepare_laptop(mailbox, transition, end), async {
+            if let Some(pad) = pad {
+                pad.prepare_suspend(transition.generation, end).await;
+            }
+        },)
+        .0;
+        #[cfg(not(feature = "service-cooling-pad-v1"))]
+        self.prepare_laptop(mailbox, transition, end).await
+    }
+
+    /// The laptop's steps of the preparation, which end with the window at
+    /// `end`.
+    async fn prepare_laptop(
+        &self,
+        mailbox: &MailboxSource,
+        transition: openblade_domain::low_power_gate::Transition,
+        end: Instant,
+    ) -> io::Result<()> {
+        let prepared = &self.low_power_prepared;
         let left = || end.saturating_duration_since(Instant::now());
         // Managed turns the keyboard lighting Off first
         // (`TurnOffLightingForLowPowerAsync`, ServiceControlRuntime.cs

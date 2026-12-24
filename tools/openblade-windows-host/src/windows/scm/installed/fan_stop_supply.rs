@@ -44,7 +44,7 @@
 //! read that brings nothing back, a fenced reader or an owner whose capture
 //! refuses it is not tried again at the next pass. Only a read lane busy
 //! with another job leaves it owed. An ObserveState that finds that read
-//! holding the read lane waits for it rather than being refused
+//! holding the read lane waits for it, as for any other job
 //! (`ReadSource::enter_observation`).
 //!
 //! # Failure

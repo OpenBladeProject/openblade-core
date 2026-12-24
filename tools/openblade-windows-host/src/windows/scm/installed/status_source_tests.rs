@@ -117,6 +117,7 @@ fn matched(hid: HidMetadata) -> DeviceMetadata {
     DeviceMetadata::MatchedHost {
         model: "RZ09-0581".into(),
         hid,
+        bios: None,
     }
 }
 
@@ -151,7 +152,7 @@ pub(in crate::installed::readiness) fn in_memory_source_with_firmware(
 fn assert_read_only(status: &Value) {
     assert_eq!(status["deviceVerified"], false);
     assert_eq!(status["writesBlocked"], true);
-    assert_eq!(status["serviceVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(status["serviceVersion"], env!("OPENBLADE_PRODUCT_VERSION"));
     // No identity, no record: managed's Unavailable record.
     assert_eq!(status["capabilities"], capability_record(false));
     for field in [
@@ -535,7 +536,7 @@ async fn guarded_no_reader_opens_metadata_but_certifies_only_own_transport_attem
         status["message"]
             .as_str()
             .unwrap()
-            .contains("before native I/O")
+            .contains("could not start reading this laptop")
     );
     assert!(
         source
@@ -578,6 +579,12 @@ async fn guarded_sticky_read_loss_retains_current_metadata_and_expires_both_proj
         state: AtomicU8,
     }
     impl ReadCustody for Custody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(
+            &self,
+        ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+            None
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             if !self.mapping.load(Ordering::Acquire) {
                 self.revoke();
@@ -732,6 +739,7 @@ fn only_the_exact_matched_model_has_fan_stop_evidence() {
         let other = DeviceMetadata::MatchedHost {
             model: model.into(),
             hid: HidMetadata::Candidate,
+            bios: None,
         };
         assert!(!has_fan_stop_evidence(Some(&other)), "{model}");
     }
@@ -784,6 +792,7 @@ fn the_journal_decides_the_restore_and_the_write_block() {
     let host = DeviceMetadata::MatchedHost {
         model: super::super::thermal_mutation::HYPERBOOST_MODEL.into(),
         hid: HidMetadata::Candidate,
+        bios: None,
     };
     type Read = io::Result<Option<Vec<u8>>>;
     type Row = (&'static str, fn() -> Read, Option<bool>, Option<bool>);
@@ -968,6 +977,7 @@ fn hyperboost_probes_are_read_only_on_the_served_model_and_before_cancellation()
         let device = DeviceMetadata::MatchedHost {
             model: model.into(),
             hid: HidMetadata::Candidate,
+            bios: None,
         };
         let status = observe_hyperboost(&device, &nothing, Some(&probes), cancelled);
         (
@@ -1161,6 +1171,12 @@ async fn each_metadata_observation_is_one_presence_probe() {
     use std::sync::atomic::AtomicUsize;
     struct Custody;
     impl ReadCustody for Custody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(
+            &self,
+        ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+            None
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             Some(ReadAdmission {
                 lifecycle: 1,
@@ -1254,6 +1270,12 @@ async fn a_stalled_metadata_observation_is_no_presence_probe() {
     use std::sync::atomic::AtomicUsize;
     struct Custody;
     impl ReadCustody for Custody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(
+            &self,
+        ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+            None
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             Some(ReadAdmission {
                 lifecycle: 1,

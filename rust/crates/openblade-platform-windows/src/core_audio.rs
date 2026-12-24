@@ -1,5 +1,6 @@
 //! The Core Audio COM boundary of the lighting input and microphone mute
-//! adapters, and of the default render output the THX audio helper reads.
+//! adapters, of the special keys' microphone toggle, and of the default render
+//! output the THX audio helper reads.
 //!
 //! Only the calls the adapters make are declared, with every earlier vtable
 //! slot present so the offsets match `mmdeviceapi.h` and `endpointvolume.h`.
@@ -141,8 +142,9 @@ pub(super) struct VolumeVtable {
     unknown: UnknownVtable,
     register_control_change_notify: unsafe extern "system" fn(Raw, Raw) -> i32,
     unregister_control_change_notify: unsafe extern "system" fn(Raw, Raw) -> i32,
-    /// `GetChannelCount` through `GetChannelVolumeLevelScalar`, then `SetMute`.
-    unused: [Slot; 10],
+    /// `GetChannelCount` through `GetChannelVolumeLevelScalar`.
+    unused: [Slot; 9],
+    set_mute: unsafe extern "system" fn(Raw, i32, *const GUID) -> i32,
     get_mute: unsafe extern "system" fn(Raw, *mut i32) -> i32,
 }
 
@@ -486,6 +488,16 @@ impl EndpointVolume {
         // SAFETY: a live endpoint volume and an owned BOOL.
         check(unsafe { (self.0.table().get_mute)(self.0.raw(), &mut muted) })?;
         Ok(muted != 0)
+    }
+
+    /// `SetMute` with managed's empty event context.
+    #[cfg(feature = "special-key-actions")]
+    pub(super) fn set_muted(&self, muted: bool) -> Result<(), Code> {
+        let context = GUID::from_u128(0);
+        // SAFETY: a live endpoint volume, and a context that outlives the call.
+        check(unsafe {
+            (self.0.table().set_mute)(self.0.raw(), i32::from(muted), &raw const context)
+        })
     }
 }
 

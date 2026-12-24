@@ -1,7 +1,7 @@
 //! Opened-handle metadata and lifetime only. Feature I/O and service admission are separate.
 #![cfg_attr(not(test), allow(dead_code))] // Compiled for review without an entry point.
 
-use super::{CandidateHint, DiscoverySource, Inventory, check_cancelled, discover_hid};
+use super::{CandidateHint, Discovered, DiscoverySource, Inventory, check_cancelled, discover_hid};
 use std::{io, sync::atomic::AtomicBool};
 
 #[cfg(all(
@@ -53,12 +53,17 @@ impl Selection {
         check_cancelled(cancelled)?;
         let inventory: Inventory<'static> = Inventory::load()?;
         let host = source.read_host(cancelled)?;
-        let (_, model) = host.resolve(&inventory);
-        let model = model.ok_or_else(|| blocked("no exact Windows host model"))?;
+        // The host first: nothing is scanned for another product.
+        let (_, models) = host.resolve(&inventory);
+        if models.rows.is_empty() {
+            return Err(blocked("no exact Windows host model"));
+        }
+        let (_, found) = discover_hid(source, &inventory, &models, cancelled)?;
+        let Discovered { model, hint } =
+            found.ok_or_else(|| blocked("no exact USB product identifies the host model"))?;
         let device = model
             .device_id()
             .ok_or_else(|| blocked("no exact HID device ID"))?;
-        let (_, hint) = discover_hid(source, &inventory, Some(model), cancelled)?;
         Ok(Self {
             model: model.model_number.to_owned(),
             device,
@@ -80,6 +85,9 @@ impl Selection {
                 .is_none_or(|usage| descriptor.usage == usage)
     }
 
+    /// Both paths come from Windows' own HID interface list. Their device and
+    /// instance IDs are printable ASCII, so ASCII case is the whole rule;
+    /// managed has no such comparison.
     fn same_candidate(&self, other: &Self) -> bool {
         self.model == other.model
             && self.hint.path.eq_ignore_ascii_case(&other.hint.path)
@@ -160,12 +168,15 @@ impl RoleCandidates {
         check_cancelled(cancelled)?;
         let inventory: Inventory<'static> = Inventory::load()?;
         let host = source.read_host(cancelled)?;
-        let (_, model) = host.resolve(&inventory);
-        let model = model.ok_or_else(|| blocked("no exact Windows host model"))?;
+        let (_, models) = host.resolve(&inventory);
+        if models.rows.is_empty() {
+            return Err(blocked("no exact Windows host model"));
+        }
+        let (model, hints) =
+            super::discover_role(source, &inventory, &models, role.usage, cancelled)?;
         let device = model
             .device_id()
             .ok_or_else(|| blocked("no exact HID device ID"))?;
-        let hints = super::discover_role(source, &inventory, model, role.usage, cancelled)?;
         Ok(Self {
             model: model.model_number.to_owned(),
             device,

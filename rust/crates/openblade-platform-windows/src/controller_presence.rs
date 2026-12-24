@@ -2,6 +2,8 @@
 
 #[cfg(feature = "controller-process-compile-check")]
 pub mod admission;
+#[cfg(feature = "cooling-pad-controllers")]
+pub mod cooling_pad;
 #[cfg(feature = "controller-process-compile-check")]
 pub mod process_inventory;
 #[cfg(feature = "controller-process-compile-check")]

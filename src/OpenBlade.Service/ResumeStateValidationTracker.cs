@@ -400,9 +400,7 @@ internal sealed class ResumeStateValidationTracker
                 DeviceSubsystem.Performance =>
                     baseline.Performance == observed.Performance
                     && baseline.HyperBoostActive == observed.HyperBoostActive
-                    && CompareWhenBothKnown(
-                        baseline.CustomPerformance,
-                        observed.CustomPerformance)
+                    && CompareCustomLevelsWhenBothKnown(baseline, observed)
                     && CompareWhenBothKnown(
                         baseline.GpuClockOffsets,
                         observed.GpuClockOffsets),
@@ -427,6 +425,14 @@ internal sealed class ResumeStateValidationTracker
         return changed;
     }
 
+    private static bool CompareCustomLevelsWhenBothKnown(
+        ConfirmedDeviceState baseline,
+        ConfirmedDeviceState observed) =>
+        baseline.CustomPerformance is null && baseline.UnofferedCustomPerformance is null
+            || observed.CustomPerformance is null && observed.UnofferedCustomPerformance is null
+            || baseline.CustomPerformance == observed.CustomPerformance
+                && baseline.UnofferedCustomPerformance == observed.UnofferedCustomPerformance;
+
     private static bool CompareWhenBothKnown<T>(T? baseline, T? observed)
         where T : class => baseline is null
             || observed is null
@@ -442,6 +448,7 @@ internal sealed class ResumeStateValidationTracker
         {
             nameof(ConfirmedDeviceState.Performance),
             nameof(ConfirmedDeviceState.CustomPerformance),
+            nameof(ConfirmedDeviceState.UnofferedCustomPerformance),
             nameof(ConfirmedDeviceState.GpuClockOffsets),
             nameof(ConfirmedDeviceState.HyperBoostActive),
             nameof(ConfirmedDeviceState.Fans),

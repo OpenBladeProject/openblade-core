@@ -27,3 +27,6 @@ lighting-setters = []
 # 00/08, 18/04). Only the host's one-shot composition enables it; the queries
 # need no feature.
 laptop-control-setters = []
+# The RC21-0230 cooling pad's whole codec, a separate USB device. Only the
+# host's cooling-pad composition enables it.
+cooling-pad = []

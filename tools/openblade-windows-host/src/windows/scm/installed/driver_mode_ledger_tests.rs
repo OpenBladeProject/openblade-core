@@ -36,6 +36,11 @@ impl Custody {
     }
 }
 impl ReadCustody for Custody {
+    fn unclean_end(
+        &self,
+    ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+        None
+    }
     fn authorize(&self) -> Option<ReadAdmission> {
         (!self.refused.load(Ordering::Acquire)).then_some(ReadAdmission {
             lifecycle: 1,
@@ -145,6 +150,11 @@ fn an_edge_the_domain_refuses_closes_the_ledger_without_a_write() {
 fn an_unreadable_record_closes_the_ledger_and_fatal_evidence_fails_the_load() {
     struct Refusing(bool);
     impl ReadCustody for Refusing {
+        fn unclean_end(
+            &self,
+        ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+            None
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             None
         }

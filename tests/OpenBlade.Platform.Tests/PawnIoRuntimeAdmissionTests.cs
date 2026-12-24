@@ -355,6 +355,58 @@ public sealed class PawnIoRuntimeAdmissionTests
         finally { Trace.Listeners.Remove(listener); }
     }
 
+    [Theory]
+    [InlineData(@"\??\C:\Program Files\PawnIO\PawnIO.sys")] // Issue #1089 reporter log.
+    [InlineData(@"\??\c:\program files\pawnio\pawnio.sys")]
+    [InlineData(@"C:\Program Files\PawnIO\PawnIO.sys")]
+    public void AutoStartServiceInVendorProgramFilesIsTheLegacyLayout(string path) =>
+        Assert.Equal(@"C:\Program Files\PawnIO\PawnIO.sys",
+            PawnIoRuntimeAdmission.ResolveLegacyDriverPath(1, 2, path, @"C:\Windows", @"C:\Program Files"));
+
+    [Theory]
+    [InlineData(1u, 3u, @"\??\C:\Program Files\PawnIO\PawnIO.sys")]
+    [InlineData(1u, 4u, @"\??\C:\Program Files\PawnIO\PawnIO.sys")]
+    [InlineData(16u, 2u, @"\??\C:\Program Files\PawnIO\PawnIO.sys")]
+    [InlineData(1u, 2u, @"\??\C:\Program Files (x86)\PawnIO\PawnIO.sys")]
+    [InlineData(1u, 2u, @"\??\C:\Program Files\Other\PawnIO.sys")]
+    [InlineData(1u, 2u, @"\??\C:\Program Files\PawnIO\Other.sys")]
+    [InlineData(1u, 2u, @"\??\C:\Program Files\PawnIO\nested\..\PawnIO.sys")]
+    [InlineData(1u, 2u, @"\??\C:\Users\User\PawnIO\PawnIO.sys")]
+    [InlineData(1u, 2u, @"\SystemRoot\System32\DriverStore\FileRepository\pawnio.inf_amd64_123\PawnIO.sys")]
+    public void OtherServiceTypesStartModesAndPathsAreNotTheLegacyLayout(uint type, uint start, string path) =>
+        Assert.Null(PawnIoRuntimeAdmission.ResolveLegacyDriverPath(type, start, path, @"C:\Windows", @"C:\Program Files"));
+
+    [Fact]
+    public void LegacyLayoutRequiresAResolvableDirectory()
+    {
+        Assert.Null(PawnIoRuntimeAdmission.ResolveLegacyDriverPath(1, 2, @"C:\PawnIO\PawnIO.sys", @"C:\Windows", ""));
+        Assert.Throws<InvalidDataException>(() => PawnIoRuntimeAdmission.ResolveLegacyDriverPath(
+            1, 2, @"PawnIO\PawnIO.sys", @"C:\Windows", @"C:\Program Files"));
+    }
+
+    [Fact]
+    public void MissingLegacyDriverFileExplainsTheRepair()
+    {
+        string missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "PawnIO.sys");
+        string message = Assert.Throws<InvalidDataException>(() => PawnIoRuntimeAdmission.RequireLegacyDriverFile(missing)).Message;
+        Assert.Contains("driver file is missing", message);
+        Assert.Contains(missing, message);
+    }
+
+    [Fact]
+    public void LegacyServiceIgnoresDisconnectedDevicesButRejectsALiveOrUnknownDevice()
+    {
+        uint status = 0x0D;
+        uint Locate(string id, out uint node) { node = 42; return status; }
+        PawnIoRuntimeAdmission.VerifyLegacyBinding([], Locate, default);
+        PawnIoRuntimeAdmission.VerifyLegacyBinding(["0000"], Locate, default);
+        status = 0;
+        Assert.Contains("Uninstall PawnIO", Assert.Throws<InvalidDataException>(() =>
+            PawnIoRuntimeAdmission.VerifyLegacyBinding(["0000"], Locate, default)).Message);
+        status = 0x33;
+        Assert.Throws<InvalidDataException>(() => PawnIoRuntimeAdmission.VerifyLegacyBinding(["0000"], Locate, default));
+    }
+
     [Fact]
     public void AdmissionObservationsAreBoundedSingleLineAndPreserveNativeError()
     {

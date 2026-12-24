@@ -148,7 +148,7 @@ impl Resolution<'_> {
 }
 
 /// `GetApplicationOverride` (`ProfileAutomationState.cs:632-641`).
-fn application_override<'a>(
+pub fn application_override<'a>(
     context: &ApplicationContext,
     profiles: &'a ProfileSet,
     source: PowerSource,
@@ -198,6 +198,7 @@ fn observed_fallback(
         laptop_behavior: None,
         battery_protection_enabled: Some(battery_protection_enabled),
         thx_audio: None,
+        cooling_pad: None,
         windows_power_mode: None,
     }
 }

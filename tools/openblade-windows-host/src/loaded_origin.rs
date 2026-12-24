@@ -20,6 +20,11 @@ use windows_sys::Win32::System::{
 };
 
 pub(crate) use crate::origin_lifetime as lifetime;
+#[path = "origin_trust.rs"]
+mod trust;
+#[cfg(all(test, feature = "service-fan-mutation-v2"))]
+pub(crate) use trust::MUTATION_CAPABILITIES;
+pub(crate) use trust::{Trust, TrustedOrigin};
 
 pub(crate) struct Origin {
     package: Mutex<InstalledPackage>,
@@ -110,10 +115,10 @@ impl Origin {
         Ok(value)
     }
     pub(crate) fn verify(&self) -> io::Result<()> {
-        self.verify_mode(false)
+        self.verify_as(Trust::Live)
     }
     pub(crate) fn verify_owned_stop(&self) -> io::Result<()> {
-        self.verify_mode(true)
+        self.verify_as(Trust::OwnedStop)
     }
     /// The loaded origin's lifetime, without the package, process and SCM
     /// verification of `verify`: whether its trust is still live, which a
@@ -126,48 +131,6 @@ impl Origin {
     #[cfg(any(feature = "service-lighting-v1", openblade_agent_lighting))]
     pub(crate) fn lifetime(&self) -> &lifetime::Lifetime {
         &self.lifetime
-    }
-    fn verify_mode(&self, stop: bool) -> io::Result<()> {
-        let check = || {
-            if stop {
-                self.lifetime.verify_owned_stop()
-            } else {
-                self.lifetime.verify()
-            }
-        };
-        check()?;
-        let result = (|| {
-            self.package.lock().map_err(|_| deny())?.require_current()?;
-            let mut process = self.process.lock().map_err(|_| deny())?;
-            process.check_live().map_err(instance_io)?;
-            if self.role == "service" {
-                process.require_service().map_err(instance_io)?;
-                let mut command = std::ffi::OsString::from("\"");
-                command.push(&self.image);
-                command.push("\"");
-                let scm = crate::scm_identity::query_registration(
-                    "OpenBlade",
-                    &command,
-                    SERVICE_AUTO_START,
-                )?;
-                if !scm.matches_config
-                    || scm.service_type != SERVICE_WIN32_OWN_PROCESS
-                    || !matches!(
-                        scm.state,
-                        SERVICE_START_PENDING | SERVICE_RUNNING | SERVICE_STOP_PENDING
-                    )
-                    || !(scm.process_id == self.pid
-                        || scm.state == SERVICE_START_PENDING && scm.process_id == 0)
-                {
-                    return Err(deny());
-                }
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            self.revoke();
-        }
-        result.and_then(|()| check())
     }
     // Callback ingress and any failed/unknown observation latch before coalescing.
     // This makes no claim about transients never delivered or sampled.
@@ -187,31 +150,43 @@ impl Origin {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn mutation_artifact(&self) -> io::Result<String> {
+        self.mutation_artifact_as(Trust::Live)
+    }
+    /// The Fan Stop guardian image of this Service's own epoch, or `None`
+    /// when its package has none.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(crate) fn guardian_image(
+        &self,
+    ) -> io::Result<Option<openblade_windows_host::fan_stop_client::windows::GuardianImage>> {
         self.verify()?;
-        let package = self.package.lock().map_err(|_| deny())?;
-        let fields = crate::native_package::lines(
-            package.identity("service"),
-            "OpenBlade.NativeArtifact.v2",
-            8,
-        )?;
-        if fields[7]
-            != if cfg!(feature = "service-temporary-charge-v1") {
-                "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1"
-            } else if cfg!(feature = "service-battery-policy-v1") {
-                "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1"
-            } else if cfg!(feature = "service-fan-mutation-v2") {
-                "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2"
-            } else {
-                "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1"
-            }
-        {
-            return Err(deny());
-        }
-        Ok(fields[0].to_owned())
+        Ok(self.package.lock().map_err(|_| deny())?.guardian_image())
     }
     pub(crate) fn mailbox_mapping(&self) -> io::Result<Vec<u8>> {
-        self.verify()?;
-        self.package.lock().map_err(|_| deny())?.mailbox_mapping()
+        self.mapping_as(Trust::Live)
+    }
+    /// The earlier processes of this generation that left no drain record
+    /// (`InstalledPackage::undrained_launches`): the attempt evidence of
+    /// restart continuity. It was read once, when this process recorded its
+    /// own launch, under the attempt custody it holds until it ends, so no
+    /// other process can have changed it since.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn undrained_launches(&self) -> io::Result<native_package::Undrained> {
+        self.package
+            .lock()
+            .map_err(|_| deny())?
+            .undrained_launches()
+    }
+    /// Seals the launches of earlier processes that drained
+    /// (`InstalledPackage::seal_drained_launches`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn seal_drained_launches(
+        &self,
+        _clean: &crate::installed::CleanEnd,
+    ) -> io::Result<()> {
+        self.package
+            .lock()
+            .map_err(|_| deny())?
+            .seal_drained_launches()
     }
     pub(crate) fn confirm_transport_drain(&self) -> io::Result<()> {
         self.package
@@ -220,16 +195,53 @@ impl Origin {
             .record_transport_drain(self.pid, self.created)
     }
     pub(crate) fn owned_stop_committed(&self) -> io::Result<bool> {
-        self.verify_owned_stop()?;
-        Ok(self.package.lock().map_err(|_| deny())?.is_committed())
-    }
-    pub(crate) fn owned_stop_mapping(&self) -> io::Result<Vec<u8>> {
-        self.verify_owned_stop()?;
-        self.package.lock().map_err(|_| deny())?.mailbox_mapping()
+        self.committed_as(Trust::OwnedStop)
     }
     pub(crate) fn committed(&self) -> io::Result<bool> {
-        self.verify()?;
+        self.committed_as(Trust::Live)
+    }
+}
+impl TrustedOrigin for Origin {
+    fn lifetime(&self) -> &lifetime::Lifetime {
+        &self.lifetime
+    }
+    fn lifecycle(&self) -> &lifetime::Lifecycle {
+        &self.lifecycle
+    }
+    fn verify_evidence(&self) -> io::Result<()> {
+        self.package.lock().map_err(|_| deny())?.require_current()?;
+        let mut process = self.process.lock().map_err(|_| deny())?;
+        process.check_live().map_err(instance_io)?;
+        if self.role == "service" {
+            process.require_service().map_err(instance_io)?;
+            let mut command = std::ffi::OsString::from("\"");
+            command.push(&self.image);
+            command.push("\"");
+            let scm =
+                crate::scm_identity::query_registration("OpenBlade", &command, SERVICE_AUTO_START)?;
+            if !scm.matches_config
+                || scm.service_type != SERVICE_WIN32_OWN_PROCESS
+                || !matches!(
+                    scm.state,
+                    SERVICE_START_PENDING | SERVICE_RUNNING | SERVICE_STOP_PENDING
+                )
+                || !(scm.process_id == self.pid
+                    || scm.state == SERVICE_START_PENDING && scm.process_id == 0)
+            {
+                return Err(deny());
+            }
+        }
+        Ok(())
+    }
+    fn service_identity(&self) -> io::Result<Vec<u8>> {
+        let package = self.package.lock().map_err(|_| deny())?;
+        Ok(package.identity("service").to_vec())
+    }
+    fn package_committed(&self) -> io::Result<bool> {
         Ok(self.package.lock().map_err(|_| deny())?.is_committed())
+    }
+    fn package_mapping(&self) -> io::Result<Vec<u8>> {
+        self.package.lock().map_err(|_| deny())?.mailbox_mapping()
     }
 }
 fn deny() -> io::Error {

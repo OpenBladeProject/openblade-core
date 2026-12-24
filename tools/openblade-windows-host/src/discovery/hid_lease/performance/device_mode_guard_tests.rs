@@ -23,6 +23,9 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
     // Service's power read.
     ("rust/crates/openblade-protocol/src/adapter_power.rs", 1),
     ("rust/crates/openblade-protocol/src/battery.rs", 4),
+    // The accessory cooling pad's codec, all of it behind `cooling-pad`,
+    // through one builder. It is another USB device's report set.
+    ("rust/crates/openblade-protocol/src/cooling_pad.rs", 1),
     (
         "rust/crates/openblade-protocol/src/custom_performance.rs",
         2,
@@ -49,6 +52,8 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
     // The definition of `encode_report`.
     ("rust/crates/openblade-protocol/src/lib.rs", 1),
     ("rust/crates/openblade-protocol/src/thermal_preset.rs", 1),
+    // The 0D/82 selector getter of functional discovery alone.
+    ("rust/crates/openblade-protocol/src/thermal_selector.rs", 1),
     ("tools/openblade-windows-host/src/battery_runtime.rs", 1),
     (
         "tools/openblade-windows-host/src/battery_runtime/lighting.rs",
@@ -57,6 +62,11 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
     (
         "tools/openblade-windows-host/src/discovery/hid_lease/performance.rs",
         1,
+    ),
+    // The scripted replies of the test-only cooling pad.
+    (
+        "tools/openblade-windows-host/src/cooling_pad/pad_model.rs",
+        2,
     ),
     // The scripted reply encoder of the test-only mutation fixture.
     (

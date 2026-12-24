@@ -1,10 +1,11 @@
 //! Projects the typed model to the JSON `System.Text.Json` writes for the
 //! managed records: declaration order, numeric enums, `null` members kept,
 //! the get-only `isConfigured` and `effectiveOffsets` members included, and
-//! the three members managed omits at their default.
+//! the members managed omits at their default left out.
 
 use super::json::{self, Json};
 use super::model::*;
+use crate::cooling_pad::CurvePoint;
 use std::string::String;
 use std::vec::Vec;
 
@@ -380,6 +381,47 @@ fn thx_audio(value: &ThxAudio) -> Json {
     }
 }
 
+fn cooling_pad(value: &CoolingPad) -> Json {
+    let color = |[red, green, blue]: [u8; 3]| {
+        object([
+            ("r", int(red.into())),
+            ("g", int(green.into())),
+            ("b", int(blue.into())),
+        ])
+    };
+    let curve = |points: &[CurvePoint]| {
+        Json::Array(
+            points
+                .iter()
+                .map(|point| {
+                    object([
+                        ("temperatureCelsius", int(point.temperature_celsius)),
+                        ("rpm", int(point.rpm)),
+                    ])
+                })
+                .collect(),
+        )
+    };
+    match value {
+        // Never stored: validation refuses it first.
+        CoolingPad::NotWellFormed => Json::Null,
+        CoolingPad::Typed(settings) => object([
+            ("fanMode", int(settings.fan_mode.wire())),
+            ("fixedRpm", int(settings.fixed_rpm)),
+            ("allowDemandApi", Json::Bool(settings.allow_demand_api)),
+            ("temperatureSource", int(settings.temperature_source.wire())),
+            ("autoProfile", int(settings.auto_profile.wire())),
+            ("cpuCurve", curve(&settings.cpu_curve)),
+            ("gpuCurve", curve(&settings.gpu_curve)),
+            ("lightingMode", int(settings.lighting_mode.wire())),
+            ("brightnessPercent", int(settings.brightness_percent)),
+            ("color", color(settings.color)),
+            ("secondaryColor", optional(settings.secondary_color, color)),
+            ("waveDirection", int(settings.wave_direction.wire())),
+        ]),
+    }
+}
+
 /// A `PowerProfile` as `ProfileStore.SerializerOptions` writes it.
 pub fn power_profile(value: &PowerProfile) -> Json {
     let mut members = Vec::from([
@@ -423,6 +465,9 @@ pub fn power_profile(value: &PowerProfile) -> Json {
             optional(value.thx_audio.as_ref(), thx_audio),
         ),
     ]);
+    if let Some(settings) = &value.cooling_pad {
+        members.push(("coolingPad".into(), cooling_pad(settings)));
+    }
     if let Some(mode) = value.windows_power_mode {
         members.push(("windowsPowerMode".into(), int(mode.0)));
     }
@@ -430,36 +475,43 @@ pub fn power_profile(value: &PowerProfile) -> Json {
 }
 
 fn application_override(value: &ApplicationOverride) -> Json {
-    object([
+    let mut members = Vec::from([
         (
-            "performance",
+            String::from("performance"),
             optional(value.performance, |preset| int(preset.0)),
         ),
         (
-            "customPerformance",
+            "customPerformance".into(),
             optional(value.custom_performance, custom_performance),
         ),
         (
-            "gpuClockTuning",
+            "gpuClockTuning".into(),
             optional(value.gpu_clock_tuning, gpu_clock_tuning),
         ),
-        ("fans", optional(value.fans, |mode| int(mode.0))),
+        ("fans".into(), optional(value.fans, |mode| int(mode.0))),
         (
-            "fanControl",
+            "fanControl".into(),
             optional(value.fan_control.as_ref(), fan_control),
         ),
-        ("lighting", optional(value.lighting.as_ref(), lighting)),
-        ("display", optional(value.display.as_ref(), display)),
         (
-            "gamingModeEnabled",
+            "lighting".into(),
+            optional(value.lighting.as_ref(), lighting),
+        ),
+        ("display".into(), optional(value.display.as_ref(), display)),
+        (
+            "gamingModeEnabled".into(),
             optional(value.gaming_mode_enabled, Json::Bool),
         ),
         (
-            "gamingModeKeyPolicy",
+            "gamingModeKeyPolicy".into(),
             optional(value.gaming_mode_key_policy, gaming_mode_key_policy),
         ),
-        ("isConfigured", Json::Bool(value.is_configured())),
-    ])
+    ]);
+    if let Some(settings) = &value.cooling_pad {
+        members.push(("coolingPad".into(), cooling_pad(settings)));
+    }
+    members.push(("isConfigured".into(), Json::Bool(value.is_configured())));
+    Json::Object(members)
 }
 
 fn application_profile(value: &ApplicationProfile) -> Json {

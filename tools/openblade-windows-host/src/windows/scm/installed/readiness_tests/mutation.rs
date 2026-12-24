@@ -1,6 +1,12 @@
 //! Prelisted fake-I/O installed dispatcher tests. Every root, SID, authority,
 //! metadata sample and native port is injected before a default resolver exists.
 use super::*;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "cleanup_admission.rs"]
+mod cleanup_admission;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "cooling_pad.rs"]
+mod cooling_pad;
 #[path = "disconnect.rs"]
 mod disconnect;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -18,6 +24,9 @@ mod gpu_clock_tuning;
 ))]
 #[path = "lifecycle_ops.rs"]
 mod lifecycle_ops;
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[path = "lighting_advisory.rs"]
+mod lighting_advisory;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_override.rs"]
 mod lighting_override;
@@ -43,8 +52,15 @@ mod pool_pins;
 mod pool_seed;
 #[path = "profile_layer_lighting.rs"]
 mod profile_layer_lighting;
+#[path = "read_lane.rs"]
+mod read_lane;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "saved_automation.rs"]
+mod saved_automation;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "temporary_charge_blockers.rs"]
+mod temporary_charge_blockers;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -56,9 +72,12 @@ mod thermal_notices;
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
 mod unclassified_external;
+#[path = "unconfirmed_writes.rs"]
+mod unconfirmed_writes;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
+use crate::installed::readiness::ownership::durable::continuity::Unclean;
 #[cfg(feature = "service-fan-mutation-v2")]
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
@@ -152,9 +171,12 @@ struct MemoryFiles {
     terminal_attempts: Arc<AtomicUsize>,
     /// A file whose replacement blocks for this long, as slow storage does.
     stalled_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
-    /// A file whose every replacement on a fixture job takes this long on the
-    /// job's paused clock. Elsewhere it takes no time.
+    /// A file whose every replacement on a fixture job takes this long: on the
+    /// job's paused clock, or really where its clock runs, as a battery job's
+    /// does. Elsewhere it takes no time.
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
+    /// The progress of the next journal row that takes this long, once.
+    paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
 }
 impl MemoryFiles {
     fn put(&self, name: &str, value: Value) {
@@ -340,21 +362,18 @@ impl Files for MemoryFiles {
             && file == name
             && std::thread::current().name() == Some("openblade-firmware-observer")
         {
-            // A synchronous append spends paused time by polling one advance.
-            let mut advance = std::pin::pin!(tokio::time::advance(time));
-            let _ = advance
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+            spend_replace(time);
         }
         if name == "thermal-mutation.journal" {
-            let progress = bytes
-                .split(|b| *b == b'\n')
-                .rfind(|line| !line.is_empty())
-                .map(|line| {
-                    serde_json::from_slice::<Value>(line).unwrap()["progress"]
-                        .as_u64()
-                        .unwrap()
-                });
+            let progress = last_progress(bytes);
+            let paced = self
+                .paced_row
+                .lock()
+                .unwrap()
+                .take_if(|(row, _)| progress == Some(*row));
+            if let Some((_, time)) = paced {
+                spend_replace(time);
+            }
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).
             if progress == Some(1) || progress == Some(60) || progress == Some(80) {
@@ -528,6 +547,13 @@ impl CustodialMemory {
     }
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
+/// The progress of the journal's last row.
+fn last_progress(journal: &[u8]) -> Option<u64> {
+    let line = journal
+        .split(|byte| *byte == b'\n')
+        .rfind(|line| !line.is_empty())?;
+    serde_json::from_slice::<Value>(line).unwrap()["progress"].as_u64()
+}
 fn custody_admits(admitted: bool) -> io::Result<()> {
     admitted
         .then_some(())
@@ -557,6 +583,15 @@ impl Files for CustodialMemory {
         expected: Option<&[u8]>,
         bytes: &[u8],
     ) -> io::Result<()> {
+        let hook = self
+            .custody
+            .before_cleanup_row
+            .lock()
+            .unwrap()
+            .take_if(|(progress, _)| last_progress(bytes) == Some(*progress));
+        if let Some((_, act)) = hook {
+            act(&self.custody);
+        }
         custody_admits(
             name == CUSTODY_JOURNAL
                 && ReadCustody::authorize_cleanup(&*self.custody, scope).is_some(),
@@ -587,8 +622,16 @@ impl Files for CustodialMemory {
         self.files.discard_stage(name)
     }
 }
+/// What a test runs on the custody from inside a job.
+type CustodyHook = dyn Fn(&Custody) + Send + Sync;
 struct Custody {
     me: std::sync::Weak<Custody>,
+    // The loaded origin's lifetime, which the rig's Stop revokes.
+    origin: Arc<crate::origin_lifetime::Lifetime>,
+    // Runs once, as the first cleanup row of this progress reaches the
+    // custody and before its admission: after the permit's own
+    // authorization of that row (`CustodialMemory::replace_cleanup`).
+    before_cleanup_row: StdMutex<Option<(u64, Arc<CustodyHook>)>>,
     current_sid: StdMutex<String>,
     current_session: AtomicUsize,
     current_console: AtomicBool,
@@ -641,6 +684,8 @@ struct Custody {
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
     retired: AtomicBool,
+    // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
+    origin_revoked: AtomicBool,
     // One SCM notice delivered inside a later fresh authorization, after the
     // caller read its epoch: the race a second power notice can win. It
     // lands in the authorization after `notice_skip` others have passed.
@@ -673,6 +718,7 @@ struct Custody {
 impl Custody {
     fn new(port: &Fixture) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
+            before_cleanup_row: StdMutex::default(),
             journal: StdMutex::new(None),
             journal_failures: StdMutex::default(),
             journal_reads: Default::default(),
@@ -681,6 +727,7 @@ impl Custody {
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
             laptop: Default::default(),
             me: me.clone(),
+            origin: Arc::default(),
             current_sid: StdMutex::new(SID.into()),
             current_session: AtomicUsize::new(7),
             current_console: AtomicBool::new(true),
@@ -711,13 +758,14 @@ impl Custody {
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             retired: AtomicBool::new(false),
+            origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
             refuse_at: AtomicUsize::new(0),
             notice_during_authorize: StdMutex::new(None),
         })
     }
     /// The recipe state of a capture, after a power sample, as
-    /// `Identity::pin` and `CleanupGuard::capture` take it.
+    /// `Identity::pin` takes it.
     fn in_flight(&self) -> io::Result<InFlight> {
         Fresh::power_generation(self);
         let in_flight = self.lifecycle.in_flight();
@@ -727,7 +775,7 @@ impl Custody {
     /// mutation and is not recovery-only, as the owner Store requires.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn writable(&self) -> bool {
-        self.activations.load(Ordering::Acquire) > 0 && !ReadCustody::recovery_only(self)
+        self.activations.load(Ordering::Acquire) > 0 && ReadCustody::unclean_end(self).is_none()
     }
 }
 impl ReadCustody for Custody {
@@ -808,23 +856,34 @@ impl ReadCustody for Custody {
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
-    // `ReadLease`'s low-power scope: `authorize` at the suspend generation's
-    // lifecycle fence (`Lifecycle::fence_for`).
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    // `ReadLease`'s low-power, display-off and left-pad scopes: `authorize`
+    // at the scope's own gate generation (`CleanupScope::fence`).
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
-        let CleanupScope::LowPower { generation } = scope else {
+        if scope == CleanupScope::OwnedStop {
             return ReadCustody::authorize_owned_stop(self);
-        };
+        }
         if !self.live.load(Ordering::Acquire) || self.authority_for_fan.load(Ordering::Acquire) != 0
         {
             return None;
         }
         if let Some(origin) = &*self.origin_for_fan.lock().unwrap() {
-            origin.verify().ok()?;
+            if scope.is_in_flight() {
+                use crate::loaded_origin::lifetime::through_stop;
+                through_stop(origin.verify(), || origin.verify_owned_stop()).ok()?;
+            } else {
+                origin.verify().ok()?;
+            }
         }
-        let write = openblade_domain::low_power_gate::WriteScope::LowPowerCleanup { generation };
         Some(ReadAdmission {
-            lifecycle: self.lifecycle.fence_for(write)?,
+            lifecycle: scope.fence(&self.lifecycle)?,
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
@@ -947,9 +1006,8 @@ impl ReadCustody for Custody {
         assert_eq!(self.activations.fetch_add(1, Ordering::AcqRel), 0);
         Ok(())
     }
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        self.activation_refusal.load(Ordering::Acquire) == 3
+    fn unclean_end(&self) -> Option<Unclean> {
+        (self.activation_refusal.load(Ordering::Acquire) == 3).then_some(Unclean::UnretiredOwner)
     }
     fn revoke(&self) {
         self.live.store(false, Ordering::Release);
@@ -968,8 +1026,7 @@ impl ReadCustody for Custody {
 }
 impl Fresh for Custody {
     fn on_battery(&self) -> Option<bool> {
-        let port = self.port.lock().unwrap();
-        port.windows_on_battery.unwrap_or(Some(port.actual == 0))
+        self.port.lock().unwrap().sample_windows()
     }
     // The same kind mapping as `WindowsGuard::power_generation`; the SCM
     // power-notice sample is `Rig::notice` (unclassified_external.rs).
@@ -993,13 +1050,7 @@ impl Fresh for Custody {
     }
     fn verify_health(&self) -> io::Result<()> {
         self.verify_integrity()?;
-        if self.fatal_health.load(Ordering::Acquire) {
-            return Err(
-                crate::installed::readiness::thermal_mutation::fatal_admission(
-                    "injected controller admission lock poisoned",
-                ),
-            );
-        }
+        self.verify_controllers()?;
         self.lifecycle.verify_health()
     }
     fn authorize(&self) -> Option<ReadAdmission> {
@@ -1236,6 +1287,16 @@ impl Fresh for PinnedFresh {
     }
 }
 impl Custody {
+    fn verify_controllers(&self) -> io::Result<()> {
+        if self.fatal_health.load(Ordering::Acquire) {
+            return Err(
+                crate::installed::readiness::thermal_mutation::fatal_admission(
+                    "injected controller admission lock poisoned",
+                ),
+            );
+        }
+        Ok(())
+    }
     /// Blocks in the armed owned-Stop or cleanup authorization, as a slow
     /// Windows supplier would (`owned_stop_stall`). A job on paused time
     /// (`Fixture::worker`) measures its own progress on that clock, so the
@@ -1273,92 +1334,8 @@ fn advance_paused_clock(by: Duration) {
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     let _ = advance.as_mut().poll(&mut context);
 }
-/// Test model of `CleanupGuard`: the Service's cleanup admission, with no
-/// console session, SID or logon, at the lifecycle fence its scope pinned.
-/// Every authorization runs the native order (`thermal_native::admit_cleanup`)
-/// over the model's suppliers: fresh health for origin trust, the pinned
-/// fence, a known Windows AC line status, `fresh_refuse` (every refused
-/// Windows supplier) and `controller` for power and controllers, and the
-/// passed custody's cleanup admission of the scope.
 #[cfg(feature = "service-fan-mutation-v2")]
-use crate::installed::readiness::thermal_native::{Denial, admit_cleanup};
-#[cfg(feature = "service-fan-mutation-v2")]
-struct CleanupFresh {
-    custody: Arc<Custody>,
-    passed: Arc<dyn ReadCustody>,
-    scope: CleanupScope,
-    epoch: u64,
-    in_flight: InFlight,
-}
-#[cfg(feature = "service-fan-mutation-v2")]
-impl CleanupFresh {
-    fn capture(
-        custody: Arc<Custody>,
-        passed: Arc<dyn ReadCustody>,
-        scope: CleanupScope,
-    ) -> io::Result<Arc<dyn Cleanup>> {
-        Fresh::verify_health(custody.as_ref())?;
-        let in_flight = custody.in_flight()?;
-        let epoch = custody
-            .lifecycle
-            .fence_for(scope.write_scope())
-            .ok_or(io::ErrorKind::PermissionDenied)?;
-        let fresh = Self {
-            custody,
-            passed,
-            scope,
-            epoch,
-            in_flight,
-        };
-        // As `CleanupGuard::capture`: a refusal whose cause is fatal is
-        // reported as fatal by the health check after it.
-        let proof = fresh.admit();
-        Fresh::verify_health(fresh.custody.as_ref())?;
-        proof.map_err(Denial::error)?;
-        Ok(Arc::new(fresh))
-    }
-    fn admit(&self) -> Result<ReadAdmission, Denial> {
-        let c = &self.custody;
-        c.stall_owned_stop();
-        admit_cleanup(
-            || Fresh::verify_health(c.as_ref()).is_ok(),
-            || Some(true),
-            || {
-                c.lifecycle.fence_for(self.scope.write_scope()) == Some(self.epoch)
-                    || self.in_flight.carries(&c.lifecycle)
-            },
-            || {
-                if c.fresh_refuse.load(Ordering::Acquire) || c.on_battery().is_none() {
-                    Err(Denial::Admission)
-                } else if c.controller.load(Ordering::Acquire) {
-                    Err(Denial::CompetingController)
-                } else {
-                    Ok(())
-                }
-            },
-            || self.passed.authorize_cleanup(self.scope),
-        )
-        .map(|admission| in_flight_proof(admission, self.epoch, &self.in_flight, &c.lifecycle))
-    }
-}
-#[cfg(feature = "service-fan-mutation-v2")]
-impl Cleanup for CleanupFresh {
-    fn scope(&self) -> CleanupScope {
-        self.scope
-    }
-    fn on_battery(&self) -> Option<bool> {
-        self.custody.on_battery()
-    }
-    fn verify_health(&self) -> io::Result<()> {
-        Fresh::verify_health(self.custody.as_ref())
-    }
-    fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit().ok()
-    }
-    fn enter_flight(&self) {
-        self.in_flight.enter();
-    }
-}
+use cleanup_admission::capture_cleanup;
 struct Origin(Arc<crate::loaded_origin::lifetime::Lifetime>, Arc<Custody>);
 impl StatusOrigin for Origin {
     fn power_epoch(&self) -> Option<u64> {
@@ -1370,8 +1347,12 @@ impl StatusOrigin for Origin {
     fn verify(&self) -> io::Result<()> {
         self.0.verify()
     }
-    fn revoke(&self) {
+    fn normal_stop(&self) {
         self.0.stop();
+    }
+    fn revoke(&self) {
+        self.1.origin_revoked.store(true, Ordering::Release);
+        self.0.lose_trust();
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())
@@ -1452,12 +1433,16 @@ struct HyperBoostProbes {
     /// until their job cancels them, as the native scan stops between its
     /// enumeration calls. 0 holds none.
     gate_stall_from: Arc<AtomicUsize>,
+    /// Runs inside each request gate's or exit's pad scan, before its result.
+    on_gate_scan: Arc<StdMutex<Option<ScanHook>>>,
     /// The gate scans that ended at their job's cancellation.
     gate_cancellations: Arc<AtomicUsize>,
     /// `None`: a read that fails.
     journal: Arc<std::sync::Mutex<Option<Option<Vec<u8>>>>>,
     journal_reads: Arc<AtomicUsize>,
 }
+#[cfg(feature = "service-hyperboost-v1")]
+type ScanHook = Arc<dyn Fn() + Send + Sync>;
 #[cfg(feature = "service-hyperboost-v1")]
 impl HyperBoostProbes {
     const STALL_UNTIL_CANCELLED: u8 = 1;
@@ -1473,6 +1458,7 @@ impl HyperBoostProbes {
             status_stall: Arc::default(),
             status_reads: Arc::default(),
             gate_stall_from: Arc::default(),
+            on_gate_scan: Arc::default(),
             gate_cancellations: Arc::default(),
             journal: Arc::new(std::sync::Mutex::new(Some(None))),
             journal_reads: Arc::default(),
@@ -1518,8 +1504,9 @@ impl HyperBoostProbes {
             self.observations.clone(),
         );
         let (journal, reads) = (self.journal.clone(), self.journal_reads.clone());
-        let (stall, cancellations) = (
+        let (stall, inside, cancellations) = (
             self.gate_stall_from.clone(),
+            self.on_gate_scan.clone(),
             self.gate_cancellations.clone(),
         );
         Probes::new(
@@ -1541,6 +1528,10 @@ impl HyperBoostProbes {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(1));
+                }
+                let inside = inside.lock().unwrap().clone();
+                if let Some(inside) = inside {
+                    inside();
                 }
                 let next = script.lock().unwrap().pop_front();
                 next.unwrap_or(*pad.lock().unwrap())
@@ -1862,7 +1853,7 @@ impl Rig {
         #[cfg(feature = "service-hyperboost-v1")]
         runtime.read_hyperboost(hyperboost.probes());
         let metadata = Arc::new(AtomicU8::new(0));
-        let origin = Arc::new(crate::loaded_origin::lifetime::Lifetime::default());
+        let origin = custody.origin.clone();
         #[cfg(feature = "service-hyperboost-v1")]
         let observed_hyperboost = hyperboost.status_probes();
         #[cfg(not(feature = "service-hyperboost-v1"))]
@@ -2014,12 +2005,15 @@ impl Rig {
     }
     /// Starts the Static renderer on a lit keyboard through an accepted
     /// `setLightingOverride`: managed's owned lighting policy scenario.
-    #[cfg(feature = "service-lighting-policy-v1")]
+    #[cfg(any(
+        feature = "service-lighting-policy-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
     async fn start_static_renderer(&self) {
         const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
         self.port.state.lock().unwrap().lighting = [0x40, 1, 0];
         let payload = format!(
-            r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{{"value":{STATIC},"lifetime":1}}}}"#
+            r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{{"value":{STATIC},"lifetime":1}}}}"#
         );
         let set = self
             .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
@@ -2165,13 +2159,13 @@ impl Rig {
         .await
     }
     async fn get(&self) -> Value {
-        self.request(json!({"operation":"getStatus","version":92,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"})).await
+        self.request(json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"})).await
     }
     async fn set(&self, n: u8, value: Value) -> Value {
-        let response = self.request(json!({"operation":"setPerformanceOverride","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value})).await;
+        let response = self.request(json!({"operation":"setPerformanceOverride","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value})).await;
         assert!(
             response["status"].is_null(),
-            "v92 result replies have exactly one body"
+            "v94 result replies have exactly one body"
         );
         assert!(!response["result"].is_null());
         response
@@ -2246,7 +2240,8 @@ async fn a_fenced_record_blocks_a_status_with_a_fresh_read() {
     let rig = Rig::new(files);
     rig.get().await;
     let fresh = || {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+        let taken = tokio::time::Instant::now();
+        let deadline = taken + std::time::Duration::from_secs(60);
         crate::service_status::Snapshot::observed_read_only(
             0,
             0,
@@ -2258,7 +2253,7 @@ async fn a_fenced_record_blocks_a_status_with_a_fresh_read() {
         )
         .with_mailbox_read(
             openblade_domain::thermal_observation::ObservedPerformance::BalancedAutomatic,
-            crate::service_status::ReadConfirmation::new(deadline, || true),
+            crate::service_status::ReadConfirmation::new(taken, deadline, || true),
         )
     };
     let blocked = |status: crate::service_status::Snapshot| {
@@ -2290,7 +2285,7 @@ async fn an_open_writes_blocked_flag_is_never_write_authority() {
         let rig = Rig::new(files);
         rig.get().await;
         let observed = rig
-            .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{lost}");
         assert_eq!(observed["status"]["writesBlocked"], false, "{lost}");
@@ -2314,7 +2309,7 @@ async fn a_healthy_status_after_an_applied_write_reports_writes_open() {
     files.profiles(1);
     let rig = Rig::new(files);
     rig.get().await;
-    let observe = |id: &'static str| json!({"operation":"observeState","version":92,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let observe = |id: &'static str| json!({"operation":"observeState","version":94,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
     let before = rig
         .request(observe("dddddddd-bbbb-cccc-dddd-000000000011"))
         .await;
@@ -2357,7 +2352,7 @@ async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_pu
     assert_eq!(metadata["success"], true);
     assert_eq!(metadata["status"]["writesBlocked"], true);
     assert!(metadata["status"]["confirmedState"].is_null());
-    let initial=rig.request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let initial=rig.request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(initial["success"], true);
     assert_eq!(initial["status"]["confirmedState"]["performance"], 5);
     assert_eq!(initial["status"]["confirmedState"]["fans"], 3);
@@ -2428,10 +2423,14 @@ async fn installed_temporary_clear_and_application_precedence_use_saved_canonica
     assert_eq!(status["status"]["writesBlocked"], true);
     assert_eq!(result["result"]["status"], 1);
     assert_eq!(status["status"]["confirmedState"]["performance"], 2);
-    assert_eq!(status["status"]["activePowerSource"], 3);
+    assert_eq!(status["status"]["activePowerSource"], STEP_POWER);
     // Typed mutation selected the application (confirmed 2 above), but later
-    // coarse external metadata cannot claim a resolved application power policy.
-    assert_eq!(status["status"]["desiredState"]["performance"]["source"], 1);
+    // coarse external metadata cannot claim a resolved application power
+    // policy. The class that step read, where it is published, does.
+    assert_eq!(
+        status["status"]["desiredState"]["performance"]["source"],
+        if STEP_POWER == 0 { 2 } else { 1 }
+    );
     assert!(status["status"]["performanceOverride"].is_null());
     rig.stop().await;
 }
@@ -2596,12 +2595,12 @@ async fn installed_unserved_operations_reply_with_the_managed_unsupported_failur
         refused += 1;
         let id = format!("eeeeeeee-ffff-4aaa-8bbb-{refused:012}");
         let response = rig
-            .request(json!({"operation": operation, "version": 92, "requestId": id}))
+            .request(json!({"operation": operation, "version": 94, "requestId": id}))
             .await;
         assert_eq!(
             response,
             json!({
-                "frame": "response", "version": 92, "requestId": id, "success": false,
+                "frame": "response", "version": 94, "requestId": id, "success": false,
                 "error": "IPC request operation is unsupported.", "status": null,
                 "result": null, "archive": null, "errorCode": null,
             }),
@@ -2690,7 +2689,7 @@ async fn installed_final_mismatch_uses_reserved_pair_only_and_preserves_unrelate
 fn installed_storage_preserves_future_legacy_corrupt_and_uncommitted_documents() {
     for bytes in [
         br#"{"schemaVersion":9,"overrides":{}}"#.as_slice(),
-        br#"{"schemaVersion":11,"overrides":{"performance":null,"fans":null,"lighting":null}}"#
+        br#"{"schemaVersion":12,"overrides":{"performance":null,"fans":null,"lighting":null}}"#
             .as_slice(),
         br#"{"schemaVersion":7,"overrides":{"performance":null,"fans":null,"lighting":null}}"#
             .as_slice(),
@@ -2719,8 +2718,8 @@ fn installed_storage_preserves_future_legacy_corrupt_and_uncommitted_documents()
     assert!(files.read("manual-overrides.json").unwrap().is_none());
 }
 
-// Managed PersistentOverrideStore reads schemas 8 to 10 and always writes 10.
-// It rejects a non-null zone control below 10 and a non-false keyboard-effect
+// Managed PersistentOverrideStore reads schemas 8 to 11 and always writes 11.
+// It rejects Custom GPU Boost below 11, a non-null zone control below 10 and a non-false keyboard-effect
 // member below 9, case-insensitively at any depth, before typed migration.
 #[test]
 fn installed_storage_reads_older_override_schemas_and_writes_the_current_one() {
@@ -2744,7 +2743,29 @@ fn installed_storage_reads_older_override_schemas_and_writes_the_current_one() {
         );
         assert_eq!(files.read("manual-overrides.json").unwrap(), before);
     }
-    for schema in [8, 9, 10] {
+    // Custom GPU Boost needs schema 11, by number or by name.
+    for (schema, level) in [(8, json!(3)), (10, json!(3)), (10, json!("boost"))] {
+        let mut saved = document(schema, Value::Null);
+        saved["overrides"]["performance"] = json!(5);
+        saved["overrides"]["customPerformance"] = json!({"cpu": 1, "gpu": level});
+        let files = MemoryFiles::default();
+        files.put("manual-overrides.json", saved);
+        let before = files.read("manual-overrides.json").unwrap();
+        assert!(
+            Storage::open(Box::new(files.clone()), SID).is_err(),
+            "{schema}"
+        );
+        assert_eq!(files.read("manual-overrides.json").unwrap(), before);
+    }
+    // Schema 11 keeps the settings; the exact model still refuses to write them.
+    let mut saved = document(11, Value::Null);
+    saved["overrides"]["performance"] = json!(5);
+    saved["overrides"]["customPerformance"] = json!({"cpu": 1, "gpu": 3});
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    files.put("manual-overrides.json", saved);
+    Storage::open(Box::new(files), SID).unwrap();
+    for schema in [8, 9, 10, 11] {
         let files = MemoryFiles::default();
         files.profiles(1);
         files.put("manual-overrides.json", document(schema, Value::Null));
@@ -2761,7 +2782,7 @@ fn installed_storage_reads_older_override_schemas_and_writes_the_current_one() {
             )
             .unwrap();
         let saved = files.document("manual-overrides.json");
-        assert_eq!(saved["schemaVersion"], 10, "{schema}");
+        assert_eq!(saved["schemaVersion"], 11, "{schema}");
         assert_eq!(saved["overrides"]["performance"], 2);
     }
     // Stored intent admits managed MaximumSupportedSpeedRpm; the native fan
@@ -2770,7 +2791,7 @@ fn installed_storage_reads_older_override_schemas_and_writes_the_current_one() {
     files.profiles(1);
     let mut fan = super::super::thermal_storage::legacy_fan(1);
     fan["fixedSpeedRpm"] = json!(5500);
-    let mut saved = document(10, Value::Null);
+    let mut saved = document(11, Value::Null);
     saved["overrides"]["fans"] = json!(1);
     saved["overrides"]["fanControl"] = fan;
     files.put("manual-overrides.json", saved);
@@ -2778,7 +2799,7 @@ fn installed_storage_reads_older_override_schemas_and_writes_the_current_one() {
     assert!(saved_fan(&storage, 0).is_err());
     let mut fan = super::super::thermal_storage::legacy_fan(1);
     fan["fixedSpeedRpm"] = json!(5600);
-    let mut beyond = document(10, Value::Null);
+    let mut beyond = document(11, Value::Null);
     beyond["overrides"]["fans"] = json!(1);
     beyond["overrides"]["fanControl"] = fan;
     files.put("manual-overrides.json", beyond);
@@ -2866,12 +2887,12 @@ async fn installed_private_projection_is_bound_to_sid_for_get_observe_and_subscr
     let rig = Rig::new(files);
     assert_eq!(rig.set(1, value(2, 1)).await["result"]["status"], 1);
     for operation in ["getStatus", "observeState", "subscribeStatus"] {
-        let request = json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        let request = json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
         // Get/subscription DTOs reject observation-only members.
         let request = if operation == "observeState" {
             request
         } else {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077"})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077"})
         };
         let own = rig.request_as(request.clone(), USER, SID).await;
         assert_eq!(
@@ -3084,9 +3105,20 @@ async fn next_frame(client: &mut (impl AsyncRead + Unpin), what: &str) -> Value 
         .unwrap();
     serde_json::from_slice(&bytes).unwrap()
 }
+/// The origin's power-source tick. It runs frozen, unless the case already
+/// paused the clock: a loaded host spends none of the tick's job deadlines.
+#[cfg(feature = "service-temporary-charge-v1")]
+async fn origin_tick(r: &Rig) {
+    let tick = Box::pin(r.process_power_source());
+    if clock_is_paused() {
+        tick.await.unwrap();
+    } else {
+        frozen(&r.port, tick).await.unwrap();
+    }
+}
 async fn fresh_observe(rig: &Rig) -> Value {
     assert_eq!(rig.get().await["success"], true); // Same metadata readiness probe as installed prepare.
-    rig.request(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
+    rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
 }
 #[tokio::test]
 async fn correction_manual_active0581_stores_without_setters_and_automatic_stays_direct() {
@@ -3166,6 +3198,31 @@ async fn correction_transient_fresh_refusal_keeps_endpoint_and_reader_available(
     );
     rig.custody.fresh_refuse.store(false, Ordering::Release);
     assert_eq!(rig.set(92, value(1, 1)).await["result"]["status"], 1);
+    rig.stop().await;
+}
+/// A recovery-only custody says so in every status: `writesBlocked`, and one
+/// sentence in the message that says why. A write it refuses sends nothing,
+/// and the sentence leaves the status with the condition.
+#[tokio::test]
+async fn writes_blocked_says_why_in_a_recovery_only_process() {
+    let why = Unclean::UnretiredOwner.message();
+    let said = |reply: &Value| reply["status"]["message"].as_str().unwrap().contains(why);
+    let rig = Rig::new(MemoryFiles::default());
+    let healthy = fresh_observe(&rig).await;
+    assert_eq!(healthy["status"]["writesBlocked"], false, "{healthy}");
+    assert!(!said(&healthy), "{healthy}");
+    rig.custody.activation_refusal.store(3, Ordering::Release);
+    for _ in 0..2 {
+        let blocked = fresh_observe(&rig).await;
+        assert_eq!(blocked["status"]["writesBlocked"], true, "{blocked}");
+        assert!(said(&blocked), "{blocked}");
+        assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+        assert_eq!(rig.port.state.lock().unwrap().writes, 0);
+    }
+    rig.custody.activation_refusal.store(0, Ordering::Release);
+    let cleared = fresh_observe(&rig).await;
+    assert_eq!(cleared["status"]["writesBlocked"], false, "{cleared}");
+    assert!(!said(&cleared), "{cleared}");
     rig.stop().await;
 }
 #[tokio::test]
@@ -3307,7 +3364,7 @@ async fn correction_late_accepted_intent_reconciles_only_with_new_read_without_r
     let rig = Rig::new(MemoryFiles::default());
     rig.get().await;
     let gate = RetirementGate::install(&rig);
-    let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091","value":value(1,1)})).unwrap()).unwrap();
+    let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091","value":value(1,1)})).unwrap()).unwrap();
     // The worker caps the deadline at the 6 s recipe budget. The recipe runs
     // on paused fixture time and reaches retirement well inside it, however
     // loaded the host is. Paused time then expires the deadline while the
@@ -3398,7 +3455,7 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
         Rc::new(Subscriptions::new(2)),
     );
     let exercise = async {
-        crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"subscribeStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
+        crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
         next_frame(&mut client, "subscription acknowledgement").await;
         let a = rig.set(91, value(1, 1));
         tokio::pin!(a);
@@ -3411,7 +3468,7 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
         let mut desired = value(2, 1);
         desired["gpuClockTuning"] =
             json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
-        let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000092","value":desired})).unwrap()).unwrap();
+        let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000092","value":desired})).unwrap()).unwrap();
         // B waits at the runtime gate for A, which the test holds until B has
         // queued. A deadline on the real clock would expire there on a loaded
         // host, and B would settle without the publication read below. The
@@ -3458,13 +3515,20 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
     assert!(result.is_ok());
     rig.stop().await;
 }
+/// The source a status reports once a step has read the full adapter: its
+/// class where the adapter is classified, else the coarse Windows source.
+const STEP_POWER: i32 = if cfg!(feature = "service-power-observation-v1") {
+    0
+} else {
+    3
+};
 #[tokio::test]
 async fn correction_unknown_external_metadata_preserves_temporary_intent_without_claiming_full_power()
  {
     let rig = Rig::new(MemoryFiles::default());
     assert_eq!(rig.set(91, value(2, 0)).await["result"]["status"], 1);
     for operation in ["getStatus", "observeState", "subscribeStatus"] {
-        let mut request = json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000093"});
+        let mut request = json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000093"});
         if operation == "observeState" {
             request["includeLiveReadings"] = json!(false);
             request["requestedLiveReadings"] = json!(0);
@@ -3472,7 +3536,7 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
         }
         let response = rig.request(request).await;
         assert_eq!(response["status"]["performanceOverride"]["value"], 2);
-        assert_eq!(response["status"]["activePowerSource"], 3);
+        assert_eq!(response["status"]["activePowerSource"], STEP_POWER);
         // Windows AC is fresh presence for the unclassified source, so a fresh
         // read opens the controls; a retained or published status has no read.
         assert_eq!(
@@ -3536,11 +3600,13 @@ async fn correction_outer_lifecycle_and_transient_admission_keep_service_running
             });
             assert_eq!(controls.handle(code), 0);
         };
-        let get = || json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000094"});
-        let observe = || json!({"operation":"observeState","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000095","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        let get = || json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000094"});
+        let observe = || json!({"operation":"observeState","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000095","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        // Waits for the verification read the origin tick may hold the lane with,
+        // and settles it, so no later read is owed under this admission.
         assert_eq!(outer_request(&tx, observe()).await["success"], true);
         rig.custody.fresh_refuse.store(true, Ordering::Release);
-        let refused=outer_request(&tx,json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096","value":value(1,1)})).await;
+        let refused=outer_request(&tx,json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096","value":value(1,1)})).await;
         assert_eq!(refused["result"]["status"], 2);
         assert_eq!(outer_request(&tx, get()).await["success"], true);
         ingress(SERVICE_CONTROL_POWEREVENT, 4);
@@ -3696,7 +3762,7 @@ async fn correction_outer_fatal_admission_terminates_and_preserves_possible_subm
                 sid: SID.into(),
             }))
             .unwrap();
-            crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).await.unwrap();
+            crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).await.unwrap();
             assert!(
                 crate::service_frame::read_payload(&mut client)
                     .await
@@ -4012,9 +4078,9 @@ async fn edge_outer_policy_fatal_capture_and_health_fail_get_and_observe() {
             }))
             .unwrap();
             let request = if observe {
-                json!({"operation":"observeState","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+                json!({"operation":"observeState","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
             } else {
-                json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098"})
+                json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098"})
             };
             crate::service_frame::write_payload(
                 &mut client,
@@ -4110,7 +4176,7 @@ async fn edge_original_owner_integrity_loss_after_retirement_never_reopens_reads
         }));
     }
     rig.get().await;
-    let request = crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).unwrap();
+    let request = crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).unwrap();
     let result = rig
         .source
         .lock()
@@ -4166,7 +4232,7 @@ async fn edge_stored_temporary_publication_cannot_resurrect_expired_policy() {
         Rc::new(Subscriptions::new(2)),
     );
     let exercise = async {
-        crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
+        crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
         crate::service_frame::read_payload(&mut client)
             .await
             .unwrap();
@@ -4227,7 +4293,7 @@ async fn edge_stored_temporary_publication_cannot_resurrect_expired_policy() {
     };
     let (result, ()) = tokio::join!(server, exercise);
     assert!(result.is_ok());
-    let foreign = rig.request_as(json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}), USER, "S-1-5-21-111-222-333-1002").await;
+    let foreign = rig.request_as(json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}), USER, "S-1-5-21-111-222-333-1002").await;
     assert!(foreign["status"]["performanceOverride"].is_null());
     rig.stop().await;
 }
@@ -4301,6 +4367,35 @@ fn installed_storage_reads_schema26_lighting_as_managed_normalises_it() {
         }
     }
 }
+/// Managed ProfileStore keeps a cooling pad entry from schema 28 on and
+/// refuses one below it, in any letter case and at any depth.
+#[test]
+fn installed_storage_reads_cooling_pad_entries_as_managed_does() {
+    let entry = json!({"fanMode":2,"fixedRpm":1500,"allowDemandApi":false,"temperatureSource":0,"autoProfile":1,"cpuCurve":[{"temperatureCelsius":40,"rpm":700},{"temperatureCelsius":90,"rpm":3200}],"gpuCurve":[{"temperatureCelsius":40,"rpm":500},{"temperatureCelsius":90,"rpm":3200}],"lightingMode":2,"brightnessPercent":55,"color":{"r":12,"g":200,"b":255},"secondaryColor":null,"waveDirection":1});
+    let open = |schema: i32, member: &str, value: &Value| {
+        let staged = MemoryFiles::default();
+        staged.profiles(1);
+        let mut profile = staged.document("profiles.json");
+        profile["schemaVersion"] = json!(schema);
+        profile["profiles"]["usbC"][member] = value.clone();
+        profile["profiles"]["applicationProfiles"][0]["overrides"]["battery"] =
+            json!({ member: value });
+        let files = managed_application_files(&serde_json::to_vec(&profile).unwrap());
+        Storage::open(Box::new(files), SID).and_then(|storage| storage.profiles())
+    };
+    let profiles = open(28, "coolingPad", &entry).unwrap().unwrap();
+    assert_eq!(profiles["usbC"]["coolingPad"], entry);
+    assert_eq!(
+        profiles["applicationProfiles"][0]["overrides"]["battery"]["coolingPad"],
+        entry
+    );
+    for schema in [25, 27] {
+        for member in ["coolingPad", "CoolingPad"] {
+            assert!(open(schema, member, &entry).is_err(), "{schema} {member}");
+        }
+        assert!(open(schema, "coolingPad", &Value::Null).is_ok(), "{schema}");
+    }
+}
 /// Reports Game.exe and records the pair without applying it: unknown
 /// Windows power admits no reconciliation (`reconcile_classes`), so the
 /// explicit request that follows is measured alone. Without
@@ -4314,7 +4409,7 @@ async fn report_game(rig: &Rig) {
         .unwrap()
         .windows_on_battery
         .replace(None);
-    let result = rig.request(json!({"operation":"reportApplicationContext","version":92,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+    let result = rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
     rig.port.state.lock().unwrap().windows_on_battery = windows;
     let expected = if cfg!(feature = "service-profile-triggers-v1") {
         "The active application profile was recorded."
@@ -4325,7 +4420,7 @@ async fn report_game(rig: &Rig) {
 }
 #[tokio::test]
 async fn edge_managed_fan_control_only_application_precedence_and_lease_are_composed() {
-    // Current schema 27 documents and the frozen schema 25 migration inputs.
+    // Current schema 29 documents and the frozen schema 25 migration inputs.
     for [fixed, curve, automatic] in [
         [
             include_bytes!("../../../../../tests/fixtures/app-fans-0-1.json").as_slice(),
@@ -4524,7 +4619,7 @@ async fn edge_managed_saved_custom_survives_unpublished_activation_and_private_f
         );
         assert_eq!(rig.custody.activations.load(Ordering::Acquire), 0);
         for operation in ["getStatus", "observeState", "subscribeStatus"] {
-            let mut request = json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000078"});
+            let mut request = json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000078"});
             if operation == "observeState" {
                 request["includeLiveReadings"] = json!(false);
                 request["requestedLiveReadings"] = json!(0);
@@ -4563,7 +4658,7 @@ async fn edge_managed_saved_custom_survives_unpublished_activation_and_private_f
             Rc::new(Subscriptions::new(2)),
         );
         let exercise = async {
-            crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
+            crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
             crate::service_frame::read_payload(&mut client)
                 .await
                 .unwrap();
@@ -4683,7 +4778,7 @@ async fn edge_outer_terminal_fatal_survives_healthy_fresh_recheck() {
         .unwrap();
         crate::service_frame::write_payload(
             &mut client,
-            &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":92,
+            &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099","value":value(1,1)}))
             .unwrap(),
         )
@@ -4770,7 +4865,7 @@ async fn edge_outer_first_intent_and_worker_fatals_preserve_class_and_fences() {
             .unwrap();
             crate::service_frame::write_payload(
                 &mut client,
-                &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":92,
+                &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099","value":value(1,1)}))
                 .unwrap(),
             )
@@ -4835,11 +4930,11 @@ async fn edge_canceled_first_intent_fatal_is_sticky_for_get_observe_and_new_sid(
         ("setPerformanceOverride", "S-1-5-21-111-222-333-1002"),
     ] {
         let request = if operation == "setPerformanceOverride" {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
         } else if operation == "observeState" {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
         } else {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
         };
         let (mut client, server) = duplex(65536);
         let publications = rig.source.lock().await.publications();
@@ -4921,11 +5016,11 @@ async fn correction_idle_owner_loss_precedes_direct_observe_and_retains_first_fa
         "setPerformanceOverride",
     ] {
         let request = if operation == "setPerformanceOverride" {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
         } else if operation == "observeState" {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
         } else {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
         };
         let (mut client, server) = duplex(65536);
         let publications = rig.source.lock().await.publications();
@@ -5152,7 +5247,7 @@ async fn correction_present_malformed_app_fans_refuse_committed_dispatch_without
         if cfg!(feature = "service-profile-triggers-v1") {
             // The report selects from the saved profiles, so a store that
             // cannot open records the sequence but selects nothing, and says why.
-            let report = rig.request(json!({"operation":"reportApplicationContext","version":92,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+            let report = rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
             assert_eq!(report["result"]["status"], 2, "case={case}");
             assert!(
                 report["result"]["message"]
@@ -5229,7 +5324,7 @@ async fn correction_disconnected_first_intent_fatal_precedes_later_owner_loss() 
         crate::service_frame::write_payload(
             &mut client,
             &serde_json::to_vec(&json!({
-                "operation":"setPerformanceOverride","version":92,
+                "operation":"setPerformanceOverride","version":94,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091","value":value(1,1)
             }))
             .unwrap(),
@@ -5270,11 +5365,11 @@ async fn correction_disconnected_first_intent_fatal_precedes_later_owner_loss() 
         ("setPerformanceOverride", "S-1-5-21-111-222-333-1002"),
     ] {
         let request = if operation == "setPerformanceOverride" {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
         } else if operation == "observeState" {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
         } else {
-            json!({"operation":operation,"version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
+            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
         };
         let (mut client, server) = duplex(65536);
         let publications = rig.source.lock().await.publications();
@@ -5415,7 +5510,7 @@ async fn correction_first_prepared_protection_failure_remains_fatal() {
         crate::service_frame::write_payload(
             &mut client,
             &serde_json::to_vec(&json!({
-                "operation":"setPerformanceOverride", "version":92,
+                "operation":"setPerformanceOverride", "version":94,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091", "value":value(1,1)
             }))
             .unwrap(),
@@ -5642,7 +5737,7 @@ fn fan_request(n: u32, mode: Option<u8>, rpm: u16) -> Value {
         v["fixedSpeedRpm"] = json!(rpm);
         v
     });
-    json!({"operation":"setFanOverride","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
+    json!({"operation":"setFanOverride","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
 }
 #[cfg(feature = "service-fan-mutation-v2")]
 fn fan_rig(selector: u8, manual: u8) -> Rig {
@@ -5746,8 +5841,8 @@ fn fan_v2_strict_managed_shapes_and_target_validation() {
         assert!(StatusRequest::decode(&serde_json::to_vec(&v).unwrap()).is_err());
     }
     for text in [
-        r#"{"operation":"setFanOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001"}"#,
-        r#"{"operation":"setFanOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":1,"value":3,"lifetime":1}}"#,
+        r#"{"operation":"setFanOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001"}"#,
+        r#"{"operation":"setFanOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":1,"value":3,"lifetime":1}}"#,
     ] {
         assert!(StatusRequest::decode(text.as_bytes()).is_err());
     }
@@ -5810,7 +5905,7 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
                     .all(|(c, k, _, _)| !(*c == 13 && *k == 0x81))
             );
         }
-        let public=r.request_as(json!({"operation":"getStatus","version":92,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000077"}),USER,"S-1-5-21-111-222-333-1002").await;
+        let public=r.request_as(json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000077"}),USER,"S-1-5-21-111-222-333-1002").await;
         assert!(public["status"]["fanOverride"].is_null());
         assert!(public["status"]["fanControlOverride"].is_null());
         r.origin.stop();
@@ -5997,6 +6092,25 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
     assert_eq!(r.port.state.lock().unwrap().sent.len(), sent);
 }
 
+/// A rig whose fixed fans this process wrote and whose console user has
+/// signed out since, with the Service's cleanup admission as `Runtime::native`
+/// composes it, or without it.
+#[cfg(feature = "service-fan-mutation-v2")]
+async fn signed_out_fan_owner(composed: bool) -> Rig {
+    let r = fan_rig_with(0, 0, 2);
+    r.custody.scoped_fresh.store(true, Ordering::Release);
+    r.get().await;
+    let outcome = r.request(fan_request(101, Some(1), 3700)).await;
+    assert_eq!(outcome["result"]["status"], 1, "{outcome}");
+    if composed {
+        let custody = r.custody.clone();
+        r.runtime
+            .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
+    }
+    r.custody.current_console.store(false, Ordering::Release);
+    r
+}
+
 /// With nobody signed in, so the owner's own console capture refuses,
 /// owned Stop hands manual fans back under the Service's cleanup admission
 /// (`CleanupGuard`), which fan mutation composes without the keyboard owner;
@@ -6005,23 +6119,47 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_without_a_console_user_hands_fans_back() {
     for composed in [true, false] {
-        let r = fan_rig_with(0, 0, 2);
-        r.custody.scoped_fresh.store(true, Ordering::Release);
-        r.get().await;
-        let outcome = r.request(fan_request(101, Some(1), 3700)).await;
-        assert_eq!(outcome["result"]["status"], 1, "{outcome}");
-        if composed {
-            let custody = r.custody.clone();
-            r.runtime.read_cleanup(move |passed, scope| {
-                CleanupFresh::capture(custody.clone(), passed, scope)
-            });
-        }
-        r.custody.current_console.store(false, Ordering::Release);
+        let r = signed_out_fan_owner(composed).await;
         r.origin.stop();
         let stopped = r.drain().await;
         assert_eq!(stopped.is_ok(), composed, "{composed}");
         let fans = r.port.state.lock().unwrap().fans;
         assert_eq!(fans, if composed { [0, 0] } else { [1, 1] }, "{composed}");
+    }
+}
+
+/// The handback under the Service's cleanup admission takes it again before
+/// every row and setter: a competing controller that appears as a setter is
+/// sent leaves that setter's row unsettled, sends nothing after it and fails
+/// the Stop.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_ends_at_a_controller_between_its_setters() {
+    for (setter, fans, expected) in [
+        (1, [0, 1], &[31, 40][..]),
+        (2, [0, 0], &[31, 40, 41, 42][..]),
+    ] {
+        let r = signed_out_fan_owner(true).await;
+        let before = r.port.state.lock().unwrap().writes;
+        let rows = fan_rows(&r).len();
+        let custody = Arc::downgrade(&r.custody);
+        r.port.state.lock().unwrap().before_write = Some(Arc::new(move |number| {
+            if number == before + setter {
+                let custody = custody.upgrade().unwrap();
+                custody.controller.store(true, Ordering::Release);
+            }
+        }));
+        r.origin.stop();
+        assert!(r.drain().await.is_err(), "{setter}");
+        let state = r.port.state.lock().unwrap();
+        assert_eq!((state.writes - before, state.fans), (setter, fans));
+        drop(state);
+        let progress: Vec<_> = fan_rows(&r)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(progress, expected, "{setter}");
+        assert!(r.storage.outstanding_fan(), "{setter}");
     }
 }
 
@@ -6063,9 +6201,9 @@ async fn fan_v2_owned_stop_cleanup_too_slow_for_its_recipe_writes_no_row() {
 }
 
 /// One 400 ms stall in the cleanup's first exchange is charged once, at its
-/// own length, as `Pace` charges every recipe: the rows are charged at the
-/// second longest exchange, so a handback that needs well under a second of
-/// its deadline is admitted and completes. A device slow throughout is still
+/// own length, as `Pace` charges every recipe, and no row is charged at it,
+/// so a handback that needs well under a second of its deadline is admitted
+/// and completes. A device slow throughout is still
 /// refused (`fan_v2_owned_stop_cleanup_too_slow_for_its_recipe_writes_no_row`).
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
@@ -6087,12 +6225,13 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
 }
 
 /// Owned Stop's fan handback is paced to what is left of the source drain
-/// (`StatusSource::drain_by`), not only to its job's own 3 s. At 100 ms per
-/// exchange (35 ms each way and the 30 ms settle) it needs about 1.5 s: with
-/// 4 s of drain left it completes inside its job's 3 s, but with 1 s left it
-/// writes no row and sends no setter, where the job's 3 s alone would have
-/// let the drain's timeout cancel it after its 31. The job's 3 s are counted
-/// from before its worker starts, so the 1.5 s leaves room for a slow host.
+/// (`StatusSource::drain_by`), not only to its job's own 3 s. At 150 ms per
+/// exchange (60 ms each way and the 30 ms settle) its nine need 1350 ms before
+/// any row is charged: with 4 s of drain left it completes inside its job's
+/// 3 s, but with 1 s left it writes no row and sends no setter, where the
+/// job's 3 s alone would have let the drain's timeout cancel it after its 31.
+/// The job's 3 s are counted from before its worker starts, so the 1350 ms
+/// leave room for a slow host.
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
@@ -6103,7 +6242,7 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
         assert_eq!(applied["result"]["status"], 1, "{applied}");
         let rows = fan_rows(&r).len();
         r.origin.stop();
-        r.port.state.lock().unwrap().latency = Some(Duration::from_millis(35));
+        r.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
         let sent = r.port.state.lock().unwrap().sent.len();
         let deadline = Instant::now() + Duration::from_millis(window);
         let stopped = r.source.lock().await.drain_by(deadline).await;
@@ -6125,10 +6264,90 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
     }
 }
 
+/// The handback's six rows are charged at the pace of the journal's last rows,
+/// here the fan request's own, all of them slow. On a device that answers at once, 100 ms a row leaves
+/// room in the 2 s of a Stop and 400 ms a row does not: that handback writes
+/// no row and sends no setter, and the fans stay recorded as owned. At the
+/// pace of its exchanges it would have started and ended after its 31. The
+/// owner's own release and, with nobody signed in, the Service's cleanup
+/// admission are both charged so.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_journals_pace() {
+    for (append, handed_back, signed_in) in [
+        (100, true, true),
+        (400, false, true),
+        (100, true, false),
+        (400, false, false),
+    ] {
+        let append = Duration::from_millis(append);
+        let r = fan_rig(0, 0);
+        r.custody.scoped_fresh.store(!signed_in, Ordering::Release);
+        r.get().await;
+        assert_eq!(r.storage.append_pace(), None);
+        *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+        let applied = r.request(fan_request(145, Some(1), 3700)).await;
+        *r.files.paced_replace.lock().unwrap() = None;
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        let measured = r.storage.append_pace().unwrap();
+        assert!(measured >= append, "{measured:?}");
+        let rows = fan_rows(&r).len();
+        if !signed_in {
+            let custody = r.custody.clone();
+            r.runtime
+                .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
+            r.custody.current_console.store(false, Ordering::Release);
+        }
+        r.origin.stop();
+        let sent = r.port.state.lock().unwrap().sent.len();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = r.source.lock().await.drain_by(deadline).await;
+        assert_eq!(stopped.is_ok(), handed_back, "{append:?}");
+        let state = r.port.state.lock().unwrap();
+        let setters = state.sent[sent..]
+            .iter()
+            .filter(|(class, command, ..)| *class == 13 && *command & 0x80 == 0)
+            .count();
+        assert_eq!(setters > 0, handed_back, "{append:?}");
+        assert_eq!(state.fans, if handed_back { [0, 0] } else { [1, 1] });
+        drop(state);
+        let after = fan_rows(&r);
+        assert_eq!(after.len() > rows, handed_back, "{after:?}");
+        assert_eq!(r.storage.outstanding_fan(), !handed_back);
+    }
+}
+
+/// One stalled row says nothing about the next ones, not even the last row
+/// before the Stop: whichever row of the fan request took 400 ms, a handback
+/// over a journal that is fast again fits the 2 s and hands the fans back.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_after_one_stalled_row_hands_fans_back() {
+    let stall = Duration::from_millis(400);
+    for row in [0, 13, 30] {
+        let r = fan_rig(0, 0);
+        r.get().await;
+        *r.files.paced_row.lock().unwrap() = Some((row, stall));
+        let applied = r.request(fan_request(146, Some(1), 3700)).await;
+        assert!(r.files.paced_row.lock().unwrap().is_none(), "{row}");
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        assert!(r.storage.append_pace().unwrap() < stall, "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 30);
+        r.origin.stop();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = r.source.lock().await.drain_by(deadline).await;
+        assert!(stopped.is_ok(), "{row}: {stopped:?}");
+        assert_eq!(r.port.state.lock().unwrap().fans, [0, 0], "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50, "{row}");
+        assert!(!r.storage.outstanding_fan(), "{row}");
+    }
+}
+
 /// The fan handback gets the fans' share of the source drain's own bound
-/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 150 ms per
-/// exchange the handback needs about 2.25 s, which the job's own 3 s would
-/// admit, so a plain drain refuses it with no row and no setter.
+/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 280 ms per
+/// exchange the handback's nine need 2520 ms before any row is charged, which
+/// the job's own 3 s would admit, so a plain drain refuses it with no row and
+/// no setter.
 #[cfg(all(
     feature = "service-fan-mutation-v2",
     not(feature = "service-keyboard-driver-mode-v1")
@@ -6141,7 +6360,7 @@ async fn fan_v2_owned_stop_cleanup_gets_the_drain_bound() {
     assert_eq!(applied["result"]["status"], 1, "{applied}");
     let rows = fan_rows(&r).len();
     r.origin.stop();
-    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
+    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(125));
     assert!(r.source.lock().await.drain().await.is_err());
     assert_eq!(r.port.state.lock().unwrap().fans, [1, 1]);
     assert_eq!(fan_rows(&r).len(), rows);
@@ -7501,7 +7720,7 @@ async fn fan_correction_fresh_epoch_auto_recovery_and_true_noop_close_original_o
                 .await["result"]["status"],
                 2
             );
-            let foreign_performance = json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000186","value":value(1, 1)});
+            let foreign_performance = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000186","value":value(1, 1)});
             assert_eq!(
                 r.request_as(foreign_performance, USER, "S-1-5-21-111-222-333-1002")
                     .await["result"]["status"],
@@ -7955,15 +8174,14 @@ async fn fan_manual_readback_after_a_power_change_keeps_its_existing_outcomes() 
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_custom_automatic_and_hyperboost_release_the_owner_without_a_setter() {
-    // Fixture levels: 1 Medium, 2 High. High/High Custom Automatic is rejected
-    // by the native getter admission (and by managed's read), so the explicit
-    // path has no baseline; Stop reads no levels and still settles.
+    // Fixture levels: 1 Medium, 2 High. The model does not offer High/High, so
+    // its levels are published as unknown; the fans are Automatic all the same.
     for (observed, levels) in [([4; 2], [1, 2]), ([4; 2], [2, 2]), ([7; 2], [1, 2])] {
         let r = foreign_selector_rig(0, observed, [0; 2], 15).await;
         r.port.state.lock().unwrap().custom_levels = levels;
         let (owned, closed) = (owner_row(&r, 30), owner_row(&r, 51));
         let out = r.request(fan_request(232, Some(0), 3700)).await;
-        if (observed, levels) == ([4; 2], [1, 2]) {
+        if observed == [4; 2] {
             assert_eq!(out["result"]["status"], 1, "{out}");
             assert_eq!(
                 out["result"]["message"],
@@ -7971,19 +8189,22 @@ async fn fan_custom_automatic_and_hyperboost_release_the_owner_without_a_setter(
             );
             assert_eq!(*fan_rows(&r).last().unwrap(), closed);
             assert!(!r.storage.outstanding_fan());
-            // The reply publishes the levels it read, not a null Custom.
+            // The reply publishes the levels it read, or none for High/High.
             let status = r.get().await;
             let confirmed = &status["status"]["confirmedState"];
             assert_eq!(confirmed["performance"], 5, "{status}");
             assert_eq!(
                 confirmed["customPerformance"],
-                json!({"cpu": 1, "gpu": 2, "maximumFans": false}),
+                if levels == [1, 2] {
+                    json!({"cpu": 1, "gpu": 2, "maximumFans": false})
+                } else {
+                    Value::Null
+                },
                 "{status}"
             );
         } else {
-            // High/High Custom has no admitted baseline, and HyperBoost stays
-            // fenced on the explicit path: the reply would publish an
-            // observation outside managed read parity.
+            // HyperBoost stays fenced on the explicit path: the reply would
+            // publish an observation outside managed read parity.
             assert_eq!(out["result"]["status"], 2, "{observed:?} {levels:?} {out}");
             assert_eq!(*fan_rows(&r).last().unwrap(), owned);
             assert!(r.storage.outstanding_fan());
@@ -8412,7 +8633,10 @@ async fn fan_correction_saved_pending_profile_edit_and_temporary_expiry_keep_cle
         } else if kind == 1 {
             profile(4000);
         } else {
-            let _ = saved_fan(&r.storage, 2).unwrap();
+            // Another external class is read in the same Windows power
+            // generation.
+            let generation = Fresh::power_generation(r.custody.as_ref()).unwrap();
+            r.storage.observe_power(2, generation).unwrap();
             assert!(r.storage.current_fan_override(0).unwrap().is_none());
         }
         let saved = r.files.read("manual-overrides.json").unwrap();
@@ -8581,7 +8805,7 @@ async fn fan_correction_cancelled_registered_preflight_keeps_scope_until_native_
     drop(future);
     assert!(fan_rows(&r).is_empty());
     let captures = r.factory_calls.load(Ordering::Acquire);
-    let foreign = json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000231","value":value(1, 1)});
+    let foreign = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000231","value":value(1, 1)});
     assert_eq!(
         r.request_as(foreign, USER, "S-1-5-21-111-222-333-1002")
             .await["result"]["status"],
@@ -8612,7 +8836,7 @@ async fn fan_correction_known_unpublished_activation_does_not_keep_scope_fence()
         2
     );
     let captures = r.factory_calls.load(Ordering::Acquire);
-    let foreign = json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000241","value":value(1, 1)});
+    let foreign = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000241","value":value(1, 1)});
     assert_eq!(
         r.request_as(foreign, USER, "S-1-5-21-111-222-333-1002")
             .await["result"]["status"],
@@ -8627,7 +8851,7 @@ async fn fan_correction_known_unpublished_activation_does_not_keep_scope_fence()
 
 #[cfg(feature = "service-battery-policy-v1")]
 fn battery_request(n: u32, operation: &str, value: Value) -> Value {
-    let mut r = json!({"operation":operation,"version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}")});
+    let mut r = json!({"operation":operation,"version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}")});
     r[if operation == "setBatteryPolicy" {
         "value"
     } else {
@@ -8857,7 +9081,7 @@ async fn an_unresolved_fan_submission_keeps_writes_blocked() {
     assert_eq!(out["result"]["status"], 2, "{out}");
     assert!(r.storage.pending());
     let after = r
-        .request(json!({"operation":"observeState","version":92,"requestId":"ffffffff-bbbb-cccc-dddd-000000000201","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000201","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(after["success"], true, "{after}");
     assert_eq!(after["status"]["writesBlocked"], true, "{after}");
@@ -8898,7 +9122,7 @@ async fn a_restart_over_a_pending_row_blocks_from_the_first_status() {
 #[tokio::test]
 async fn an_unresolved_battery_submission_keeps_writes_blocked() {
     let r = Rig::new(MemoryFiles::default());
-    let observe = |id: &'static str| json!({"operation":"observeState","version":92,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let observe = |id: &'static str| json!({"operation":"observeState","version":94,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
     let open = fresh_observe(&r).await;
     assert_eq!(open["status"]["writesBlocked"], false, "{open}");
     r.port.state.lock().unwrap().battery_bad_ack = true;
@@ -8973,6 +9197,34 @@ async fn battery_v1_failed_ack_other_invalid_failed_or_exhausted_reads_fence_wit
         r.stop().await;
     }
 }
+/// The last rows before a Stop may be another family's: battery rows are timed
+/// as the fan's own, and a handback that does not fit at their pace writes
+/// nothing.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn battery_v1_slow_battery_rows_are_what_the_next_fan_handback_charges() {
+    let append = Duration::from_millis(350);
+    let r = fan_rig(0, 0);
+    r.get().await;
+    let result = r.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    assert!(r.storage.append_pace().unwrap() < append);
+    *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+    let result = r
+        .request(battery_request(2, "setBatteryProtection", json!(false)))
+        .await;
+    *r.files.paced_replace.lock().unwrap() = None;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    assert!(r.storage.append_pace().unwrap() >= append);
+    let rows = fan_rows(&r).len();
+    r.origin.stop();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(r.source.lock().await.drain_by(deadline).await.is_err());
+    assert_eq!(r.port.state.lock().unwrap().fans, [1, 1]);
+    assert_eq!(fan_rows(&r).len(), rows);
+    assert!(r.storage.outstanding_fan());
+}
+
 #[cfg(feature = "service-battery-policy-v1")]
 #[tokio::test]
 async fn battery_v1_positive_fan_coexists_then_original_reserved_release_on_stop() {
@@ -9391,7 +9643,7 @@ async fn battery_correction_first_committed_intent_survives_final_authority_loss
         "{status}"
     );
     assert_eq!(r.port.state.lock().unwrap().writes, 1);
-    let foreign = r.request_as(json!({"operation":"getStatus","version":92,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000331"}), USER, "S-1-5-21-111-222-333-1002").await;
+    let foreign = r.request_as(json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000331"}), USER, "S-1-5-21-111-222-333-1002").await;
     assert_ne!(
         foreign["status"]["desiredState"]["battery"]["configuredPolicy"]["chargeLimitPercent"],
         70
@@ -9943,7 +10195,7 @@ async fn battery_publication_active_subscription_expires_at_unaligned_battery_de
     };
     let exercise = async {
         crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({
-            "operation":"subscribeStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000408"})).unwrap()).await.unwrap();
+            "operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000408"})).unwrap()).await.unwrap();
         let initial = crate::service_frame::read_payload(&mut client)
             .await
             .unwrap();
@@ -10385,7 +10637,10 @@ async fn tfc_v1_full_byte_guard_unknown_flags_and_noop_budget_are_fail_closed() 
         let response = r
             .request(battery_request(720, "setFullChargeOverride", json!(true)))
             .await;
-        assert_eq!(response["result"]["status"], 2, "{response}");
+        // A defined setting is named (managed's Failed); an undefined bit is
+        // not a readable byte.
+        let status = if flags < 16 { 3 } else { 2 };
+        assert_eq!(response["result"]["status"], status, "{response}");
         assert_eq!(r.port.state.lock().unwrap().writes, 0);
         r.stop().await;
     }
@@ -10692,7 +10947,13 @@ impl Rig {
 /// only keeps a descheduled thread from hanging the test. The arrival this sets
 /// is the budget start for a recipe that serves no request, such as a source
 /// cancellation; a request sets its own.
-#[cfg(feature = "service-temporary-charge-v1")]
+#[cfg(any(
+    feature = "service-temporary-charge-v1",
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
+))]
 async fn frozen<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     tokio::time::pause();
     let now = Some(tokio::time::Instant::now());
@@ -10937,6 +11198,15 @@ fn clock_is_paused() -> bool {
     }
     tokio::time::Instant::now() == mark
 }
+/// Lets a file replacement on a fixture job take `time`: on the job's paused
+/// clock, or really where its clock runs.
+fn spend_replace(time: Duration) {
+    if clock_is_paused() {
+        advance_paused_clock(time);
+    } else {
+        std::thread::sleep(time);
+    }
+}
 /// Runs the test clock again for a rig's Stop (`Rig::drain`), whose exchange
 /// then holds it. A test that paused the clock to age a result has it paused
 /// still, and the drain's bounds wait on OS threads: the status observer's
@@ -11001,7 +11271,13 @@ where
 /// directly, so a loaded host cannot turn a status-observer wait into
 /// hundreds of milliseconds of virtual time (each 5 ms poll of a slow thread
 /// would otherwise be auto-advanced by the idle runtime).
-#[cfg(feature = "service-battery-policy-v1")]
+#[cfg(any(
+    feature = "service-battery-policy-v1",
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
+))]
 async fn hold_clock<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     const PER_EXIT: u32 = 4;
     const POLL: Duration = Duration::from_millis(5);

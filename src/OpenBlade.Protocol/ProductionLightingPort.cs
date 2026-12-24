@@ -1785,14 +1785,6 @@ internal sealed class ProductionLightingPort : IProductionLightingPort, ILightin
         LightingKeyPulseTiming.ResolveElapsed(pulse, effectStartedTimestamp,
             fallbackElapsed, timeProvider);
 
-    private void SignalStreamCore()
-    {
-        lock (effectSync)
-        {
-            streamWake.TrySetResult(true);
-        }
-    }
-
     private static TaskCompletionSource<bool> NewStreamWake() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 

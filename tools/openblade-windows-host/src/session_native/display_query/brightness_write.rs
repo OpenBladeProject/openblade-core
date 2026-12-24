@@ -13,13 +13,13 @@
 //! operation holds the one display operation gate (`write::Gate`). A step
 //! keeps its own record in that checkpoint (`Recovery::begin_step`): no
 //! manual hold.
-#[cfg(openblade_function_row_brightness)]
-use super::write::begin_step;
 #[cfg(test)]
 use super::write::explicit_read;
 #[cfg(test)]
 pub(super) use super::write::{CHANGED_POWER, CHECKPOINT};
 pub(super) use super::write::{STALE_AFTER, UNCONFIRMED_POWER, UNREFRESHED};
+#[cfg(openblade_function_row_brightness)]
+use super::write::{begin_step, read_step_doubt};
 use super::{
     observation::{SharedBrightness, Snapshot},
     recovery::{CheckpointFile, Fields, Recovery, Status},
@@ -109,6 +109,9 @@ pub(super) fn set_brightness<F: CheckpointFile>(
 /// confirmed when the power context moves after admission, as managed's
 /// step checks none; only the source it recorded is dropped
 /// (`Recovery::complete_step`).
+///
+/// A step whose brightness an earlier unconfirmed step left in doubt first
+/// reads the display, which resolves that doubt or refuses the step.
 #[cfg(openblade_function_row_brightness)]
 pub(super) fn step_brightness<F: CheckpointFile>(
     host: &mut impl WriteHost,
@@ -122,6 +125,9 @@ pub(super) fn step_brightness<F: CheckpointFile>(
         Direction::Decrease => BrightnessRequest::StepDown,
         Direction::Increase => BrightnessRequest::StepUp,
     };
+    read_step_doubt(brightness, recovery, Fields::BRIGHTNESS, || {
+        host.query(brightness, canceled)
+    })?;
     operate(host, brightness, recovery, Journal::Step, request, canceled)
 }
 
@@ -150,16 +156,23 @@ fn operate<F: CheckpointFile>(
     let power = host.power();
     let (refused, expected) = match journal {
         Journal::Manual(expected) => (
-            begin(recovery, Fields::BRIGHTNESS, PAUSED, power, || {
-                host.query(brightness, canceled)
-            })?,
+            begin(
+                brightness,
+                recovery,
+                Fields::BRIGHTNESS,
+                PAUSED,
+                power,
+                || host.query(brightness, canceled),
+            )?,
             Some(expected),
         ),
         #[cfg(openblade_function_row_brightness)]
         Journal::Step => {
-            let refused = begin_step(recovery, PAUSED, power)?.map(|error| super::write::Refused {
-                error,
-                state: Snapshot::unavailable(error),
+            let refused = begin_step(recovery, Fields::BRIGHTNESS, PAUSED, power)?.map(|error| {
+                super::write::Refused {
+                    error,
+                    state: Snapshot::unavailable(error),
+                }
             });
             (refused, None)
         }

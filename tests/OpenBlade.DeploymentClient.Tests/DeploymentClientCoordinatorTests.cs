@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using OpenBlade.Contracts;
+using OpenBlade.Tray;
 
 namespace OpenBlade.DeploymentClient.Tests;
 
@@ -132,7 +133,7 @@ public sealed class DeploymentClientCoordinatorTests
     }
 
     [Fact]
-    public async Task ExactSuccess_NormalIntegrityAndVerifiedPaths_LaunchInRequiredOrder()
+    public async Task ExactSuccess_NormalIntegrityAndVerifiedPaths_LaunchesOnlyTheTray()
     {
         List<string> events = [];
         RecordingLegacyStartupCleanup cleanup = new(() => events.Add("cleanup"));
@@ -149,26 +150,15 @@ public sealed class DeploymentClientCoordinatorTests
         bool result = await coordinator.ApplyFixedInboxAsync(CancellationToken.None);
 
         Assert.True(result);
-        Assert.Collection(
-            processes.Plans,
-            session =>
-            {
-                Assert.Equal(Paths.SessionAgentExecutable, session.FileName);
-                Assert.Equal(Paths.InstallDirectory, session.WorkingDirectory);
-                Assert.True(session.CreateNoWindow);
-                Assert.Equal(ProcessWindowStyle.Hidden, session.WindowStyle);
-            },
-            tray =>
-            {
-                Assert.Equal(Paths.TrayExecutable, tray.FileName);
-                Assert.Equal(Paths.InstallDirectory, tray.WorkingDirectory);
-                Assert.False(tray.CreateNoWindow);
-                Assert.Equal(ProcessWindowStyle.Normal, tray.WindowStyle);
-            });
-        Assert.Equal(1, processes.SessionAliveChecks);
+        InstalledProcessLaunchPlan tray = Assert.Single(processes.Plans);
+        Assert.Equal(Paths.TrayExecutable, tray.FileName);
+        Assert.Equal(Paths.InstallDirectory, tray.WorkingDirectory);
+        Assert.False(tray.CreateNoWindow);
+        Assert.Equal(ProcessWindowStyle.Normal, tray.WindowStyle);
+        Assert.Equal(0, processes.SessionAliveChecks);
         Assert.Equal(1, processes.TrayAliveChecks);
         Assert.Equal(1, cleanup.Calls);
-        Assert.Equal(["cleanup", "launch", "launch"], events);
+        Assert.Equal(["cleanup", "launch"], events);
     }
 
     [Theory]
@@ -241,8 +231,9 @@ public sealed class DeploymentClientCoordinatorTests
             new InstalledProcessInventory(true, sessionAgents, trays),
             new InstalledProcessInventory(true, 0, 0),
             new InstalledProcessInventory(true, 0, 0),
-            new InstalledProcessInventory(true, 1, 0),
+            new InstalledProcessInventory(true, 0, 1),
             new InstalledProcessInventory(true, 1, 1));
+        SettlingClock clock = new();
         DeploymentClientCoordinator coordinator = new(
             broker,
             new FixedIntegritySource(elevated: false),
@@ -252,11 +243,14 @@ public sealed class DeploymentClientCoordinatorTests
             inventory,
             shutdown,
             processes,
-            new FixedRequestIdSource());
+            new FixedRequestIdSource(),
+            timeProvider: clock,
+            delay: clock.DelayAsync);
 
         Assert.True(await coordinator.ApplyFixedInboxAsync(CancellationToken.None));
         Assert.Equal(1, broker.Calls);
-        Assert.Equal(6, inventory.Calls);
+        // Three checks, one without the Agent, then one second of the exact family.
+        Assert.Equal(15, inventory.Calls);
         Assert.Equal(
             sessionAgents == 0
                 ? []
@@ -264,8 +258,8 @@ public sealed class DeploymentClientCoordinatorTests
             shutdown.Shapes);
         Assert.Equal(
             sessionAgents == 0
-                ? ["broker", "cleanup", "agent", "tray"]
-                : ["shutdown", "broker", "cleanup", "agent", "tray"],
+                ? ["broker", "cleanup", "tray"]
+                : ["shutdown", "broker", "cleanup", "tray"],
             events);
     }
 
@@ -449,19 +443,15 @@ public sealed class DeploymentClientCoordinatorTests
     }
 
     [Fact]
-    public async Task SessionAgentThatDoesNotRemainAlive_BlocksTrayLaunch()
+    public async Task RestoredSessionAgentThatDoesNotRemainAlive_Fails()
     {
-        RecordingProcessLauncher processes = new(sessionRemainsAlive: false);
-        DeploymentClientCoordinator coordinator = CreateCoordinator(
-            BrokerProtocolTests.Success(),
-            elevated: false,
-            Paths,
-            processes);
+        var context = FinalInventoryContext.ForAgentRestore(new InstalledProcessInventory(true, 1, 0));
+        context.Processes.SessionRemainsAlive = false;
 
-        Assert.False(await coordinator.ApplyFixedInboxAsync(CancellationToken.None));
-        InstalledProcessLaunchPlan session = Assert.Single(processes.Plans);
-        Assert.Equal(Paths.SessionAgentExecutable, session.FileName);
-        Assert.Equal(1, processes.SessionAliveChecks);
+        Assert.False(await context.RunAsync());
+        Assert.Equal(Paths.SessionAgentExecutable, Assert.Single(context.Processes.Plans).FileName);
+        Assert.Equal(1, context.Processes.SessionAliveChecks);
+        Assert.Equal("session-agent-relaunch-failed", context.Diagnostics[^1]);
     }
 
     [Fact]
@@ -481,12 +471,13 @@ public sealed class DeploymentClientCoordinatorTests
     [Theory]
     [InlineData(0, 0, 0)]
     [InlineData(1, 0, 1)]
-    [InlineData(1, 1, 2)]
+    [InlineData(1, 1, 1)]
     public async Task ExactRollback_RestoresOnlyOriginalShapeWithoutCleanup(
         int sessionAgents,
         int trays,
         int expectedLaunches)
     {
+        SettlingClock clock = new();
         DeploymentBrokerResponse rollback = BrokerProtocolTests.Success() with
         {
             Status = DeploymentBrokerResponseStatus.RolledBack,
@@ -498,14 +489,9 @@ public sealed class DeploymentClientCoordinatorTests
             new InstalledProcessInventory(true, 0, 0),
             new InstalledProcessInventory(true, 0, 0),
         ];
-        if (expectedLaunches >= 1)
+        if (expectedLaunches == 1)
         {
-            states.Add(new InstalledProcessInventory(true, 1, 0));
-        }
-
-        if (expectedLaunches == 2)
-        {
-            states.Add(new InstalledProcessInventory(true, 1, 1));
+            states.Add(new InstalledProcessInventory(true, sessionAgents, trays));
         }
 
         RecordingLegacyStartupCleanup cleanup = new();
@@ -521,10 +507,14 @@ public sealed class DeploymentClientCoordinatorTests
             new RecordingProcessShutdown(succeeds: true),
             processes,
             new FixedRequestIdSource(),
-            diagnostics.Add);
+            diagnostics.Add,
+            clock,
+            clock.DelayAsync);
 
         Assert.False(await coordinator.ApplyFixedInboxAsync(CancellationToken.None));
         Assert.Equal(expectedLaunches, processes.Plans.Count);
+        Assert.All(processes.Plans, plan => Assert.Equal(
+            trays == 0 ? Paths.SessionAgentExecutable : Paths.TrayExecutable, plan.FileName));
         Assert.Equal(0, cleanup.Calls);
         Assert.Equal(["broker-response:RolledBack:install-rolled-back"], diagnostics);
     }
@@ -800,26 +790,6 @@ public sealed class DeploymentClientCoordinatorTests
             FileSystemRights.WriteData));
     }
 
-    [Fact]
-    public void ExactInstalledProcessInAnotherSession_IsAmbiguous()
-    {
-        Assert.False(WindowsInstalledProcessInventory.ShouldInspectIntegrity(
-            Paths.TrayExecutable,
-            Paths.TrayExecutable,
-            currentSession: 1,
-            processSession: 2,
-            out bool ambiguous));
-        Assert.True(ambiguous);
-
-        Assert.False(WindowsInstalledProcessInventory.ShouldInspectIntegrity(
-            Paths.TrayExecutable,
-            @"C:\Users\Public\OpenBlade.Tray.exe",
-            currentSession: 1,
-            processSession: 2,
-            out bool unrelatedAmbiguous));
-        Assert.False(unrelatedAmbiguous);
-    }
-
     [Theory]
     [InlineData(false, 0, 0)]
     [InlineData(true, 0, 1)]
@@ -962,21 +932,21 @@ public sealed class DeploymentClientCoordinatorTests
             new(unambiguous, unambiguous ? 2 : 1, 1), new(true, 1, 1));
 
         Assert.True(await context.RunAsync());
-        Assert.Equal(7, context.Inventory.Calls);
-        Assert.Equal(TimeSpan.FromMilliseconds(200), context.Clock.Elapsed);
+        Assert.Equal(15, context.Inventory.Calls);
+        Assert.Equal(TimeSpan.FromMilliseconds(1100), context.Clock.Elapsed);
         Assert.Empty(context.Diagnostics);
         context.AssertNoReplay();
     }
 
     [Fact]
-    public async Task FinalInventory_AnAmbiguousObservationResetsConsecutiveAcceptance()
+    public async Task FinalInventory_AnAmbiguousObservationRestartsTheExactWindow()
     {
         var context = new FinalInventoryContext(
             new(true, 1, 1), new(false, 1, 1), new(true, 1, 1));
 
         Assert.True(await context.RunAsync());
-        Assert.Equal(8, context.Inventory.Calls);
-        Assert.Equal(TimeSpan.FromMilliseconds(300), context.Clock.Elapsed);
+        Assert.Equal(16, context.Inventory.Calls);
+        Assert.Equal(TimeSpan.FromMilliseconds(1200), context.Clock.Elapsed);
         Assert.Empty(context.Diagnostics);
         context.AssertNoReplay();
     }
@@ -993,8 +963,8 @@ public sealed class DeploymentClientCoordinatorTests
         var context = new FinalInventoryContext(new InstalledProcessInventory(unambiguous, agents, trays));
 
         Assert.False(await context.RunAsync());
-        Assert.Equal(TimeSpan.FromSeconds(10), context.Clock.Elapsed);
-        Assert.Equal(104, context.Inventory.Calls);
+        Assert.Equal(TimeSpan.FromSeconds(20), context.Clock.Elapsed);
+        Assert.Equal(203, context.Inventory.Calls);
         Assert.Equal(["final-inventory-timeout"], context.Diagnostics);
         context.AssertNoReplay();
     }
@@ -1002,34 +972,30 @@ public sealed class DeploymentClientCoordinatorTests
     [Fact]
     public async Task FinalInventory_AlternatingHealthyAndAmbiguousObservationsDoNotExtendDeadline()
     {
-        InstalledProcessInventory[] observations = Enumerable.Range(0, 100)
+        InstalledProcessInventory[] observations = Enumerable.Range(0, 200)
             .Select(index => new InstalledProcessInventory(index % 2 == 0, 1, 1))
             .Append(new InstalledProcessInventory(true, 1, 1)).ToArray();
         var context = new FinalInventoryContext(observations);
 
         Assert.False(await context.RunAsync());
-        Assert.Equal(TimeSpan.FromSeconds(10), context.Clock.Elapsed);
-        Assert.Equal(104, context.Inventory.Calls);
+        Assert.Equal(TimeSpan.FromSeconds(20), context.Clock.Elapsed);
+        Assert.Equal(203, context.Inventory.Calls);
         Assert.Equal(["final-inventory-timeout"], context.Diagnostics);
         context.AssertNoReplay();
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public async Task FinalInventory_OriginalChildExitCannotBeSatisfiedByAReplacement(
-        bool sessionAgent, bool duringObservation)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FinalInventory_OriginalChildExitCannotBeSatisfiedByAReplacement(bool duringObservation)
     {
         var context = new FinalInventoryContext(new InstalledProcessInventory(true, 1, 1));
-        void ExitOriginalChild() =>
-            context.Processes.StartedProcesses[sessionAgent ? 0 : 1].HasExited = true;
+        void ExitOriginalChild() => context.Processes.StartedProcesses[0].HasExited = true;
         if (duringObservation)
         {
             context.Inventory.BeforeInspect = call =>
             {
-                if (call == 6)
+                if (call == 5)
                 {
                     ExitOriginalChild();
                 }
@@ -1041,9 +1007,8 @@ public sealed class DeploymentClientCoordinatorTests
         }
 
         Assert.False(await context.RunAsync());
-        Assert.Equal(duringObservation ? 6 : 5, context.Inventory.Calls);
-        Assert.Equal([sessionAgent ? "session-agent-relaunch-failed" : "tray-relaunch-failed"],
-            context.Diagnostics);
+        Assert.Equal(duringObservation ? 5 : 4, context.Inventory.Calls);
+        Assert.Equal(["tray-relaunch-failed"], context.Diagnostics);
         context.AssertNoReplay();
     }
 
@@ -1065,7 +1030,7 @@ public sealed class DeploymentClientCoordinatorTests
         {
             context.Inventory.BeforeInspect = call =>
             {
-                if (call == 6)
+                if (call == 5)
                 {
                     ChangeContext();
                 }
@@ -1077,7 +1042,7 @@ public sealed class DeploymentClientCoordinatorTests
         }
 
         Assert.False(await context.RunAsync());
-        Assert.Equal(duringObservation ? 6 : 5, context.Inventory.Calls);
+        Assert.Equal(duringObservation ? 5 : 4, context.Inventory.Calls);
         Assert.Equal(["client-context-changed"], context.Diagnostics);
         context.AssertNoReplay();
     }
@@ -1090,7 +1055,7 @@ public sealed class DeploymentClientCoordinatorTests
         context.Clock.AfterDelay = cancellation.Cancel;
 
         Assert.False(await context.RunAsync(cancellation.Token));
-        Assert.Equal(5, context.Inventory.Calls);
+        Assert.Equal(4, context.Inventory.Calls);
         Assert.Equal(["client-operation-canceled"], context.Diagnostics);
         context.AssertNoReplay();
     }
@@ -1101,9 +1066,9 @@ public sealed class DeploymentClientCoordinatorTests
         var context = new FinalInventoryContext(new InstalledProcessInventory(true, 1, 1));
         context.Inventory.BeforeInspect = call =>
         {
-            if (call == 6)
+            if (call == 5)
             {
-                context.Clock.Advance(TimeSpan.FromSeconds(10));
+                context.Clock.Advance(TimeSpan.FromSeconds(20));
             }
         };
 
@@ -1119,7 +1084,7 @@ public sealed class DeploymentClientCoordinatorTests
         var context = new FinalInventoryContext(new InstalledProcessInventory(true, 1, 1));
         context.Inventory.BeforeInspect = call =>
         {
-            if (call == 6)
+            if (call == 5)
             {
                 cancellation.Cancel();
             }
@@ -1131,14 +1096,14 @@ public sealed class DeploymentClientCoordinatorTests
     }
 
     [Fact]
-    public async Task AgentInventory_TransientStartupCensusSettlesBeforeLaunchingTray()
+    public async Task AgentInventory_TransientStartupCensusSettles()
     {
-        var context = FinalInventoryContext.ForAgentStartup(
-            [new(false, 1, 0), new(true, 1, 0, 2)], [new(true, 1, 1, 2)]);
-        Assert.True(await context.RunAsync());
-        Assert.Equal(TimeSpan.FromMilliseconds(200), context.Clock.Elapsed);
-        Assert.Empty(context.Diagnostics);
-        context.AssertNoReplay();
+        var context = FinalInventoryContext.ForAgentRestore(new(false, 1, 0), new(true, 1, 0, 2));
+
+        Assert.False(await context.RunAsync());
+        Assert.Equal(TimeSpan.FromMilliseconds(100), context.Clock.Elapsed);
+        Assert.Equal(["broker-response:RolledBack:install-rolled-back"], context.Diagnostics);
+        context.AssertRestoredOnce();
     }
 
     [Theory]
@@ -1146,32 +1111,34 @@ public sealed class DeploymentClientCoordinatorTests
     [InlineData(true, 2, 0)]
     [InlineData(true, 1, 1)]
     [InlineData(true, 0, 0)]
-    public async Task AgentInventory_PersistentMismatchTimesOutWithoutTrayOrReplay(bool complete, int agents, int trays)
+    public async Task AgentInventory_PersistentMismatchTimesOutWithoutReplay(bool complete, int agents, int trays)
     {
-        var context = FinalInventoryContext.ForAgentStartup([new(complete, agents, trays)], []);
+        var context = FinalInventoryContext.ForAgentRestore(new InstalledProcessInventory(complete, agents, trays));
+
         Assert.False(await context.RunAsync());
         Assert.Equal(TimeSpan.FromSeconds(10), context.Clock.Elapsed);
-        Assert.Equal(["session-agent-inventory-timeout"], context.Diagnostics);
-        context.AssertNoReplay(trayExpected: false);
+        Assert.Equal("session-agent-inventory-timeout", context.Diagnostics[^1]);
+        context.AssertRestoredOnce();
     }
 
     [Fact]
     public async Task AgentInventory_ExitedOriginalCannotBeReplacedDuringSettling()
     {
-        var context = FinalInventoryContext.ForAgentStartup([new(false, 1, 0), new(true, 1, 0)], []);
+        var context = FinalInventoryContext.ForAgentRestore(new(false, 1, 0), new(true, 1, 0));
         context.Clock.AfterDelay = () => context.Processes.StartedProcesses[0].HasExited = true;
+
         Assert.False(await context.RunAsync());
-        Assert.Equal(["session-agent-relaunch-failed"], context.Diagnostics);
-        context.AssertNoReplay(trayExpected: false);
+        Assert.Equal("session-agent-relaunch-failed", context.Diagnostics[^1]);
+        context.AssertRestoredOnce();
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AgentInventory_CancellationOrContextLossDuringHealthyReadBlocksTray(bool canceled)
+    public async Task AgentInventory_CancellationOrContextLossDuringHealthyReadFails(bool canceled)
     {
         using var cancellation = new CancellationTokenSource();
-        var context = FinalInventoryContext.ForAgentStartup([new(true, 1, 0)], [new(true, 1, 1)]);
+        var context = FinalInventoryContext.ForAgentRestore(new InstalledProcessInventory(true, 1, 0));
         context.Inventory.BeforeInspect = _ =>
         {
             if (context.Processes.Plans.Count == 1)
@@ -1180,43 +1147,162 @@ public sealed class DeploymentClientCoordinatorTests
                 else { context.Caller.Active = false; }
             }
         };
+
         Assert.False(await context.RunAsync(cancellation.Token));
-        context.AssertNoReplay(trayExpected: false);
+        Assert.Equal(canceled ? "client-operation-canceled" : "client-context-changed", context.Diagnostics[^1]);
+        context.AssertRestoredOnce();
     }
 
     [Fact]
-    public async Task AgentInventory_DeadlineReachedDuringHealthyReadCannotSucceed()
+    public async Task AgentInventory_DeadlineReachedDuringHealthyReadFails()
     {
-        var context = FinalInventoryContext.ForAgentStartup([new(true, 1, 0)], [new(true, 1, 1)]);
+        var context = FinalInventoryContext.ForAgentRestore(new InstalledProcessInventory(true, 1, 0));
         context.Inventory.BeforeInspect = _ =>
         {
             if (context.Processes.Plans.Count == 1) { context.Clock.Advance(TimeSpan.FromSeconds(10)); }
         };
+
         Assert.False(await context.RunAsync());
-        Assert.Equal(["session-agent-inventory-timeout"], context.Diagnostics);
-        context.AssertNoReplay(trayExpected: false);
+        Assert.Equal("session-agent-inventory-timeout", context.Diagnostics[^1]);
+        context.AssertRestoredOnce();
+    }
+
+    [Fact]
+    public async Task NativeSelection_LaunchesTheTrayAndExpectsTheSelectedAgent()
+    {
+        var context = new FinalInventoryContext(new InstalledProcessInventory(true, 1, 1))
+        {
+            Selection = new(null, NativeAgent),
+        };
+
+        Assert.True(await context.RunAsync());
+        context.AssertNoReplay();
+        // Nothing was native before the install; the Tray's choice is read again after it.
+        Assert.Equal([null, null, NativeAgent, NativeAgent],
+            context.Inventory.Seen.Take(4).Select(paths => paths.NativeSessionAgentExecutable));
+        Assert.Equal(2, context.Selection.Calls);
+    }
+
+    [Fact]
+    public async Task NativeSelectionRefusedBeforeShutdown_StopsNothingAndNeverCallsBroker()
+    {
+        var context = new FinalInventoryContext(new InstalledProcessInventory(true, 1, 1))
+        {
+            Selection = new(Refused),
+        };
+
+        Assert.False(await context.RunAsync());
+        Assert.Equal(["session-agent-selection-unavailable"], context.Diagnostics);
+        Assert.Equal(0, context.Inventory.Calls);
+        context.AssertNothingStoppedOrStarted();
+    }
+
+    [Fact]
+    public async Task NativeSelectionRefusedAfterInstall_StartsNothing()
+    {
+        var context = new FinalInventoryContext(new InstalledProcessInventory(true, 1, 1))
+        {
+            Selection = new(null, Refused),
+        };
+
+        Assert.False(await context.RunAsync());
+        Assert.Equal(["session-agent-selection-unavailable"], context.Diagnostics);
+        Assert.Empty(context.Processes.Plans);
+    }
+
+    [Fact]
+    public async Task NativeSelection_RollbackDoesNotStartTheManagedAgentAlone()
+    {
+        var context = FinalInventoryContext.ForAgentRestore();
+        context.Selection = new(NativeAgent);
+
+        Assert.False(await context.RunAsync());
+        Assert.Empty(context.Processes.Plans);
+        Assert.Equal("session-agent-restore-unsupported", context.Diagnostics[^1]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConcreteShutdown_SignalsTheAgentThatIsRunning(bool native)
+    {
+        InstalledPayloadPaths expected = Assert.IsType<InstalledPayloadPaths>(
+            InstalledPayloadPathPolicy.GetExpectedPaths()) with
+        { NativeSessionAgentExecutable = NativeAgent };
+        string running = native ? NativeAgent : expected.SessionAgentExecutable;
+        List<string> events = [];
+        WindowsInstalledProcessShutdown shutdown = new(
+            new RecordingShutdownEventSource(events),
+            new SequenceProcessInventory(
+                new InstalledProcessInventory(true, 1, 1, SessionAgentExecutable: running),
+                new InstalledProcessInventory(true, 0, 0)));
+
+        Assert.True(await shutdown.ShutdownAsync(
+            expected, InstalledProcessShape.SessionAgentAndTray, CancellationToken.None));
+        Assert.Equal(
+            [
+                $"signal:{TrayShutdownEndpoint.ForExecutablePath(expected.TrayExecutable)}",
+                $"signal:{SessionAgentShutdownEndpoint.ForExecutablePath(running)}",
+            ],
+            events.Where(value => value.StartsWith("signal:", StringComparison.Ordinal)));
+        Assert.Null(InstalledShutdownEndpointPolicy.Create(
+            expected, InstalledProcessShape.SessionAgentAndTray, @"C:\Users\Public\OpenBlade.SessionAgent.exe"));
+    }
+
+    [Fact]
+    public void SelectedSessionAgentFailure_IsNotTheManagedInstallation()
+    {
+        SequenceSelectedSessionAgent selection = new(Refused);
+
+        Assert.Throws<SessionAgentUnavailableException>(() => selection.ReadNativePath(Paths));
+    }
+
+    private const string NativeAgent = @"C:\ProgramData\OpenBlade.NativeEpochs\epoch\app\OpenBlade.SessionAgent.exe";
+    private const string Refused = "refused";
+
+    // The last answer repeats.
+    private sealed class SequenceSelectedSessionAgent(params string?[] answers) : ISelectedSessionAgentSource
+    {
+        internal int Calls { get; private set; }
+
+        public string? ReadNativePath(InstalledPayloadPaths paths)
+        {
+            string? answer = answers[Math.Min(Calls++, answers.Length - 1)];
+            return answer == Refused
+                ? throw new SessionAgentUnavailableException(new IOException("Synthetic refusal."))
+                : answer;
+        }
     }
 
     private sealed class FinalInventoryContext
     {
         internal FinalInventoryContext(params InstalledProcessInventory[] finalObservations)
-            : this(([new(true, 1, 0)], finalObservations)) { }
+            : this(BrokerProtocolTests.Success(), new(true, 1, 1), finalObservations) { }
 
-        private FinalInventoryContext((InstalledProcessInventory[] Agent, InstalledProcessInventory[] Final) observations)
+        private FinalInventoryContext(DeploymentBrokerResponse response,
+            InstalledProcessInventory original, InstalledProcessInventory[] observations)
         {
-            Inventory = new([new(true, 1, 1), new(true, 0, 0), new(true, 0, 0), .. observations.Agent, .. observations.Final]);
+            broker = new(response);
+            Inventory = new([original, new(true, 0, 0), new(true, 0, 0), .. observations]);
         }
 
-        internal static FinalInventoryContext ForAgentStartup(
-            InstalledProcessInventory[] agentObservations, InstalledProcessInventory[] finalObservations) =>
-            new((agentObservations, finalObservations));
+        // A rolled-back install that found a Session Agent without a Tray.
+        internal static FinalInventoryContext ForAgentRestore(params InstalledProcessInventory[] observations) => new(
+            BrokerProtocolTests.Success() with
+            {
+                Status = DeploymentBrokerResponseStatus.RolledBack,
+                Code = "install-rolled-back",
+            },
+            new(true, 1, 0),
+            observations);
 
         internal SequenceProcessInventory Inventory { get; }
         internal SettlingClock Clock { get; } = new();
         internal MutableClientContext Caller { get; } = new();
         internal RecordingProcessLauncher Processes { get; } = new(sessionRemainsAlive: true);
         internal List<string> Diagnostics { get; } = [];
-        private readonly FixedBrokerChannel broker = new(BrokerProtocolTests.Success());
+        internal SequenceSelectedSessionAgent Selection { get; set; } = new([null]);
+        private readonly FixedBrokerChannel broker;
         private readonly RecordingProcessShutdown shutdown = new(succeeds: true);
         private readonly RecordingLegacyStartupCleanup cleanup = new();
 
@@ -1224,17 +1310,31 @@ public sealed class DeploymentClientCoordinatorTests
             new DeploymentClientCoordinator(
                 broker, Caller, Caller, cleanup, new FixedInstalledPayloadVerifier(Paths),
                 Inventory, shutdown, Processes, new FixedRequestIdSource(), Diagnostics.Add,
-                Clock, Clock.DelayAsync).ApplyFixedInboxAsync(cancellationToken);
+                Clock, Clock.DelayAsync, selectedAgent: Selection).ApplyFixedInboxAsync(cancellationToken);
 
-        internal void AssertNoReplay(bool trayExpected = true)
+        internal void AssertNoReplay()
         {
             Assert.Equal(1, broker.Calls);
             Assert.Equal(1, cleanup.Calls);
             Assert.Equal([InstalledProcessShape.SessionAgentAndTray], shutdown.Shapes);
-            string[] expected = trayExpected ? [Paths.SessionAgentExecutable, Paths.TrayExecutable] : [Paths.SessionAgentExecutable];
-            Assert.Equal(expected, Processes.Plans.Select(plan => plan.FileName));
+            Assert.Equal([Paths.TrayExecutable], Processes.Plans.Select(plan => plan.FileName));
+            Assert.Equal(0, Processes.SessionAliveChecks);
+            Assert.Equal(1, Processes.TrayAliveChecks);
+        }
+
+        internal void AssertRestoredOnce()
+        {
+            Assert.Equal(1, broker.Calls);
+            Assert.Equal(0, cleanup.Calls);
+            Assert.Equal([Paths.SessionAgentExecutable], Processes.Plans.Select(plan => plan.FileName));
             Assert.Equal(1, Processes.SessionAliveChecks);
-            Assert.Equal(trayExpected ? 1 : 0, Processes.TrayAliveChecks);
+        }
+
+        internal void AssertNothingStoppedOrStarted()
+        {
+            Assert.Equal(0, broker.Calls);
+            Assert.Empty(shutdown.Shapes);
+            Assert.Empty(Processes.Plans);
         }
     }
 
@@ -1389,7 +1489,7 @@ public sealed class DeploymentClientCoordinatorTests
                 new InstalledProcessInventory(true, 0, 0),
                 new InstalledProcessInventory(true, 0, 0),
                 new InstalledProcessInventory(true, 0, 0),
-                new InstalledProcessInventory(true, 1, 0),
+                new InstalledProcessInventory(true, 0, 1),
                 new InstalledProcessInventory(true, 1, 1),
             ]
             : values;
@@ -1399,9 +1499,12 @@ public sealed class DeploymentClientCoordinatorTests
 
         internal Action<int>? BeforeInspect { get; set; }
 
+        internal List<InstalledPayloadPaths> Seen { get; } = [];
+
         public InstalledProcessInventory Inspect(InstalledPayloadPaths paths)
         {
-            Assert.Equal(Paths, paths);
+            Seen.Add(paths);
+            Assert.Equal(Paths, paths with { NativeSessionAgentExecutable = null });
             BeforeInspect?.Invoke(next + 1);
             return sequence[Math.Min(next++, sequence.Length - 1)];
         }
@@ -1418,7 +1521,7 @@ public sealed class DeploymentClientCoordinatorTests
             InstalledProcessShape shape,
             CancellationToken cancellationToken)
         {
-            Assert.Equal(Paths, paths);
+            Assert.Equal(Paths, paths with { NativeSessionAgentExecutable = null });
             Shapes.Add(shape);
             onShutdown?.Invoke(shape);
             return Task.FromResult(succeeds);
@@ -1486,6 +1589,8 @@ public sealed class DeploymentClientCoordinatorTests
 
         internal List<RecordingProcess> StartedProcesses { get; } = [];
 
+        internal bool SessionRemainsAlive { get; set; } = sessionRemainsAlive;
+
         internal int SessionAliveChecks { get; private set; }
 
         internal int TrayAliveChecks { get; private set; }
@@ -1520,7 +1625,7 @@ public sealed class DeploymentClientCoordinatorTests
                 Paths.SessionAgentExecutable,
                 StringComparison.OrdinalIgnoreCase);
             var process = new RecordingProcess(
-                isSession ? sessionRemainsAlive : true,
+                isSession ? SessionRemainsAlive : true,
                 isSession ? () => SessionAliveChecks++ : () => TrayAliveChecks++);
             StartedProcesses.Add(process);
             return process;
