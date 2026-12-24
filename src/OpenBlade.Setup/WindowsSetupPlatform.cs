@@ -98,7 +98,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
     // The installation and the machine data, which only administrators may change.
     internal Func<string, WindowsNativeEpochFiles> OpenProtectedFolder { get; set; } = WindowsNativeEpochFiles.OpenProtected;
-    private SetupSwitchFromManaged SwitchFromManaged => new(paths.MachineDataDirectory, OpenProtectedFolder);
+    private SetupSwitchFromManaged SwitchFromManaged => new(paths.MachineDataDirectory, OpenProtectedFolder, SetupOwnerAccount.Windows);
     internal void BindExistingNativeSelection(WindowsNativeInstalledSelection? selection)
     {
         priorNativeSelection = selection;

@@ -12,7 +12,8 @@ internal enum UnfinishedManagedWork { None, HyperBoostRestore, HyperBoostNotOff,
 // of a release that knew one user only. The native Service does none of it. So
 // Setup switches from managed to native only when nothing of it is left. It
 // asks the managed Service's own readers and never writes these files.
-internal sealed class SetupSwitchFromManaged(string machineDataDirectory, Func<string, WindowsNativeEpochFiles> openFolder)
+internal sealed class SetupSwitchFromManaged(
+    string machineDataDirectory, Func<string, WindowsNativeEpochFiles> openFolder, SetupOwnerAccount accounts)
 {
     internal const string HyperBoostFile = "hyperboost-ownership.json";
     internal const string LaptopControlFile = "laptop-control-pending.json";
@@ -94,28 +95,28 @@ internal sealed class SetupSwitchFromManaged(string machineDataDirectory, Func<s
             : load.RequiresReconciliation ? UnfinishedManagedWork.LaptopControl : UnfinishedManagedWork.None;
     }
 
-    private static bool MoveIsPending(WindowsNativeEpochFiles folder)
+    private bool MoveIsPending(WindowsNativeEpochFiles folder)
     {
         if (!SingleUserSettings.Documents.Any(name => WindowsNativeEpochFiles.Present(Path.Combine(folder.Root, name)))
             || Read(folder, SingleUserSettings.OwnerFile) is not { } bytes)
         { return false; }
         using var text = new StreamReader(new MemoryStream(bytes));
         string owner = text.ReadToEnd();
-        // Then no start can move them.
-        if (!NamesAnAccount(owner)) { return false; }
+        // Then no start can move them: nobody signs in to that account.
+        if (Account(owner) is not { } account || accounts.WasDeleted(account)) { return false; }
         // The move leaves the old files in place and a marker in the owner's
         // folder. Without the marker, settings there still say that a start
         // has looked at the old ones: it never replaces the owner's own.
         string users = Path.Combine(folder.Root, SingleUserSettings.UsersFolder);
         return !WindowsNativeEpochFiles.Present(users)
-            || !Directory.GetDirectories(users).Any(account => SingleUserSettings.BelongTo(owner, Path.GetFileName(account))
-                && SingleUserSettings.Documents.Append(SingleUserSettings.MovedMarker).Any(name => WindowsNativeEpochFiles.Present(Path.Combine(account, name))));
+            || !Directory.GetDirectories(users).Any(user => SingleUserSettings.BelongTo(owner, Path.GetFileName(user))
+                && SingleUserSettings.Documents.Append(SingleUserSettings.MovedMarker).Any(name => WindowsNativeEpochFiles.Present(Path.Combine(user, name))));
     }
 
-    private static bool NamesAnAccount(string owner)
+    private static SecurityIdentifier? Account(string owner)
     {
-        try { return new SecurityIdentifier(owner.Trim()).IsAccountSid(); }
-        catch (ArgumentException) { return false; }
+        try { return new SecurityIdentifier(owner.Trim()) is var account && account.IsAccountSid() ? account : null; }
+        catch (ArgumentException) { return null; }
     }
 
     // Null when there is no such file. It may not be a link.

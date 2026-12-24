@@ -624,7 +624,12 @@ for three things in `ProgramData\OpenBlade`, in this order:
 | Move the settings of a release that knew one user only | `profiles.json`, `battery-preferences.json`, `battery-configuration.commit.json` or `manual-overrides.json` in the folder itself | The account in `authorized-user.sid` has neither the marker `.legacy-migration-complete` nor settings of its own in `users\<SID>` | Not asked: only a start moves them |
 
 A missing file passes. A record that is invalid or cannot be read is refused both
-times, and so is a data folder that others may change. An upgrade from one native
+times, and so is a data folder that others may change. A deleted owner account has nothing
+to move, because nobody can start OpenBlade in it again. Setup takes an account for
+deleted only when its SID belongs to this computer, Windows no longer maps it to a
+name, and `ProfileList` has no entry for it. Windows gives the same answer for a
+domain account while the domain cannot be reached, so such an owner is still
+refused, and so is one whose profile was left behind or cannot be looked up. An upgrade from one native
 version to the next asks nothing, because no managed Service ran in between.
 
 What finishes HyperBoost depends on its record. RestorePending needs **Retry

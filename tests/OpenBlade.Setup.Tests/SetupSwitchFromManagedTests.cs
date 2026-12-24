@@ -24,7 +24,10 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
     private const string Owner = "S-1-5-21-111-222-333-1001", Other = "S-1-5-21-111-222-333-1002";
     private string RecordFile => Path.Combine(folder.Root, "hyperboost-ownership.json");
     // A disposed fixture only lets go of its handles and can be read again.
-    private SetupSwitchFromManaged Open() => new(folder.Root, root => { Assert.Equal(folder.Root, root); return folder; });
+    private SetupSwitchFromManaged Open(SetupOwnerAccount? accounts = null) =>
+        new(folder.Root, root => { Assert.Equal(folder.Root, root); return folder; }, accounts ?? Accounts(lookup: 122));
+    private static SetupOwnerAccount Accounts(int lookup, bool profile = false, string computer = "S-1-5-21-111-222-333") =>
+        new(() => new(computer), account => { Assert.Equal(Owner, account.Value); return lookup; }, account => { Assert.Equal(Owner, account.Value); return profile; });
 
     // What the managed Service's store and the native reader say to the same
     // documents (NativeHyperBoostJournalVectorsTests and its Rust replay).
@@ -62,7 +65,7 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
         Assert.Null(Open().DescribeRefusalBeforeStop());
         Open().RequireFinishedAfterStop();
 
-        var missing = new SetupSwitchFromManaged(Path.Combine(folder.Root, "missing"), _ => throw new InvalidOperationException("There is no folder to open."));
+        var missing = new SetupSwitchFromManaged(Path.Combine(folder.Root, "missing"), _ => throw new InvalidOperationException("There is no folder to open."), Accounts(lookup: 122));
         Assert.Null(missing.DescribeRefusalBeforeStop());
         missing.RequireFinishedAfterStop();
     }
@@ -101,7 +104,7 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
     [Fact]
     public void ADataFolderThatIsNotProtectedIsRefused()
     {
-        var record = new SetupSwitchFromManaged(folder.Root, _ => throw new UnauthorizedAccessException("others may change it"));
+        var record = new SetupSwitchFromManaged(folder.Root, _ => throw new UnauthorizedAccessException("others may change it"), Accounts(lookup: 122));
         string expected = $"OpenBlade could not read its saved data ({Path.GetFileName(folder.Root)}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.";
         Assert.Equal(expected + NothingChanged, record.DescribeRefusalBeforeStop());
         Assert.Equal(expected, Assert.Throws<InvalidOperationException>(record.RequireFinishedAfterStop).Message);
@@ -190,6 +193,60 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
         File.WriteAllText(Path.Combine(owner, ".legacy-migration-complete"), "migrated");
         Assert.Null(Open().DescribeRefusalBeforeStop());
         Assert.True(File.Exists(Path.Combine(folder.Root, document)));
+    }
+
+    // A deleted account never starts OpenBlade again, so nothing can move its
+    // settings. An account that was created anew has another SID.
+    [Theory]
+    [InlineData("deleted", false)]
+    [InlineData("created anew", false)]
+    [InlineData("known", true)]
+    [InlineData("profile left behind", true)]
+    [InlineData("of a domain", true)]
+    [InlineData("domain not reachable", true)]
+    [InlineData("lookup refused", true)]
+    [InlineData("computer not read", true)]
+    [InlineData("profile not read", true)]
+    public void OnlyADeletedAccountHasNothingToMove(string account, bool refused)
+    {
+        var accounts = account switch
+        {
+            "known" => Accounts(lookup: 122),
+            "profile left behind" => Accounts(SetupOwnerAccount.ErrorNoneMapped, profile: true),
+            "of a domain" => Accounts(SetupOwnerAccount.ErrorNoneMapped, computer: "S-1-5-21-444-555-666"),
+            "domain not reachable" => Accounts(lookup: 1789),
+            "lookup refused" => Accounts(lookup: 5),
+            "computer not read" => Accounts(SetupOwnerAccount.ErrorNoneMapped) with { ComputerSid = () => throw new System.ComponentModel.Win32Exception(5) },
+            "profile not read" => Accounts(SetupOwnerAccount.ErrorNoneMapped) with { HasProfile = _ => throw new System.Security.SecurityException() },
+            _ => Accounts(SetupOwnerAccount.ErrorNoneMapped),
+        };
+        File.WriteAllText(Path.Combine(folder.Root, "profiles.json"), "{}");
+        File.WriteAllText(Path.Combine(folder.Root, "authorized-user.sid"), Owner);
+        if (account == "created anew")
+        {
+            string users = Path.Combine(folder.Root, "users", Other);
+            Directory.CreateDirectory(users);
+            File.WriteAllText(Path.Combine(users, "profiles.json"), "{}");
+        }
+        Assert.Equal(refused ? EarlierSettings + NothingChanged : null, Open(accounts).DescribeRefusalBeforeStop());
+    }
+
+    // Windows' own answers. Nothing is created or changed.
+    [Fact]
+    public void WindowsTellsADeletedAccountFromOneItKnowsOrCannotLookUp()
+    {
+        var windows = SetupOwnerAccount.Windows;
+        var computer = windows.ComputerSid();
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var user = identity.User!;
+        Assert.NotEqual(SetupOwnerAccount.ErrorNoneMapped, windows.LookupError(user));
+        Assert.False(windows.WasDeleted(user));
+        Assert.NotEqual(SetupOwnerAccount.ErrorNoneMapped, windows.LookupError(new(computer + "-500")));
+        // No account of this computer has this number, and Windows never reuses one.
+        Assert.True(windows.WasDeleted(new(computer + "-3999999999")));
+        Assert.False(windows.WasDeleted(new(Owner)));
+        using var profiles = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")!;
+        Assert.True(windows.HasProfile(new(profiles.GetSubKeyNames().First(name => name.StartsWith("S-1-5-", StringComparison.Ordinal)))));
     }
 
     [Fact]
