@@ -114,6 +114,7 @@ impl StatusOrigin for NoOrigin {
         Ok(())
     }
     fn revoke(&self) {}
+    fn end_records_by(&self, _: std::time::Instant) {}
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())
     }

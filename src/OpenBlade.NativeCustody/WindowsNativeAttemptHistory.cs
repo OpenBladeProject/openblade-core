@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace OpenBlade.NativeCustody;
 
 // Caller holds both the epoch writer and the service's SAME custody lock. This
@@ -6,11 +8,30 @@ namespace OpenBlade.NativeCustody;
 internal static class WindowsNativeAttemptHistory
 {
     internal const int MaximumAttempts = 4096;
-    // The custody lock, both records of each launch, and the sealed files with their stage.
-    internal const int MaximumEntries = 1 + 2 * MaximumAttempts + NativeSealedLaunches.MaximumFiles + 1;
+    // Where the Service writes a launch or drain record before it renames it. Never evidence.
+    internal const string StageName = "attempt.pending";
+    // The custody lock, both records of each launch, and the sealed files with both stages.
+    internal const int MaximumEntries = 1 + 2 * MaximumAttempts + NativeSealedLaunches.MaximumFiles + 2;
 
+    // A generation whose every process is known to have ended: its retirement
+    // proof and the exits that are proven but not yet recorded.
+    internal sealed record Ended(byte[] Proof, ImmutableArray<NativeProcessExit> Exits);
+
+    // Every launch has its drain or its exit record.
     internal static byte[] RequireDrained(WindowsNativeEpochFiles files, NativeEpochRecord record, string directory,
-        NativeArtifact service, NativeOwnerCustody.OwnerLease owner, uint? expectedPid = null, long? expectedCreated = null, byte[]? preparationOrigin = null)
+        NativeArtifact service, NativeOwnerCustody.OwnerLease owner, uint? expectedPid = null, long? expectedCreated = null, byte[]? preparationOrigin = null) =>
+        Judge(files, record, directory, service, owner, expectedPid, expectedCreated, preparationOrigin, heldCustody: false).Proof;
+
+    // For the caller that acquired this epoch's exact attempt custody, which
+    // proves that every process of the generation has ended. A launch without
+    // a drain is then an exit. The caller publishes Exits, after every refusal
+    // check of its own has passed.
+    internal static Ended RequireEnded(WindowsNativeEpochFiles files, NativeEpochRecord record, string directory,
+        NativeArtifact service, NativeOwnerCustody.OwnerLease owner, uint? expectedPid, long? expectedCreated) =>
+        Judge(files, record, directory, service, owner, expectedPid, expectedCreated, preparationOrigin: null, heldCustody: true);
+
+    private static Ended Judge(WindowsNativeEpochFiles files, NativeEpochRecord record, string directory, NativeArtifact service,
+        NativeOwnerCustody.OwnerLease owner, uint? expectedPid, long? expectedCreated, byte[]? preparationOrigin, bool heldCustody)
     {
         if (!service.HasStartupCustody)
         { throw new NativeRecoveryException(NativeRecoveryReason.LegacyLaunchEvidenceUnavailable, "This native artifact predates durable launch custody; stopped-state drain is unproven."); }
@@ -34,14 +55,14 @@ internal static class WindowsNativeAttemptHistory
         foreach (string path in entries)
         {
             string name = Path.GetFileName(path);
-            if (name is "custody.lock" or NativeSealedLaunches.StageName) { continue; }
+            if (name is "custody.lock" or StageName or NativeSealedLaunches.StageName) { continue; }
             if (NativeSealedLaunches.Number(name) is { } number) { sealedFiles.Add(number, path); continue; }
             if (name.StartsWith("launch-", StringComparison.Ordinal) && name.EndsWith(".bin", StringComparison.Ordinal)) { launches.Add(name[7..], Read(path)); }
             else if (name.StartsWith("drain-", StringComparison.Ordinal) && name.EndsWith(".bin", StringComparison.Ordinal)) { drains.Add(name[6..], Read(path)); }
             else if (name.StartsWith("exited-", StringComparison.Ordinal) && name.EndsWith(".bin", StringComparison.Ordinal)) { exits.Add(name[7..], Read(path)); }
             else { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "Unknown native attempt history was preserved."); }
         }
-        // The caller publishes a pending exit only after this proof and every
+        // The caller publishes the owner's pending exit only after this proof and every
         // other admission check succeed; until then it is checked as present.
         if (owner.PendingExit is { } pending && pending.Epoch == record.Epoch
             && !exits.TryAdd(Path.GetFileName(pending.Path)[7..], pending.Bytes))
@@ -108,6 +129,7 @@ internal static class WindowsNativeAttemptHistory
             || !submitted && all.Count != 0)
         { throw new NativeRecoveryException(NativeRecoveryReason.MissingAttemptDrain, "Native launch/submission/drain history is incomplete; no startup was replayed."); }
         var commitments = new List<string>();
+        var ended = ImmutableArray.CreateBuilder<NativeProcessExit>();
         bool matchedOriginal = expectedPid is null;
         bool abandoned = false;
         foreach (var (name, sealedLaunch) in all)
@@ -131,11 +153,21 @@ internal static class WindowsNativeAttemptHistory
             if (drained && !drain!.AsSpan().SequenceEqual(NativeCanonical.Lines(drainHeader,
                 record.Epoch, NativeCanonical.Digest(bytes), f[5], f[6])))
             { throw new NativeRecoveryException(NativeRecoveryReason.MissingAttemptDrain, "The exact native process drain is malformed or mismatched."); }
-            // An exit marker is published only under this epoch's reacquired
-            // custody for the terminal unretired owner process, after admission.
+            // An exit record is published only by a caller that holds this
+            // epoch's reacquired custody, after admission.
             bool exited = exits.TryGetValue(name, out byte[]? exit);
             if (exited && !exit!.AsSpan().SequenceEqual(Exited(record.Epoch, bytes, f[5], f[6])))
             { throw new NativeRecoveryException(NativeRecoveryReason.MissingAttemptDrain, "The exact native process exit record is malformed or mismatched."); }
+            // The owner history was admitted first, so a run that is still open
+            // is the last one and its process already has its exit above. Any
+            // other launch retired its run, was cut at its reservation or never
+            // opened one; its journal rows were judged with the owner history.
+            if (!drained && !exited && heldCustody && service.RequiresMailboxHandoff)
+            {
+                exit = Exited(record.Epoch, bytes, f[5], f[6]);
+                ended.Add(new(record.Epoch, Path.Combine(attempts, "exited-" + name), exit));
+                exited = true;
+            }
             if (!drained && !exited && !service.MetadataOnly)
             { throw new NativeRecoveryException(NativeRecoveryReason.MissingAttemptDrain, "This historical artifact cannot authenticate metadata abandonment."); }
             abandoned |= !drained;
@@ -158,10 +190,9 @@ internal static class WindowsNativeAttemptHistory
         if (owner.Thermal.Handback is { IsEmpty: false } handback && handback.Epoch == record.Epoch)
         {
             if (!service.ThermalMutation) { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "Native handback history has no thermal producer."); }
-            return NativeCanonical.Lines("OpenBlade.NativeRetirementProof.v4", [.. fields, thermal, handback.Commitment]);
+            return new(NativeCanonical.Lines("OpenBlade.NativeRetirementProof.v4", [.. fields, thermal, handback.Commitment]), ended.ToImmutable());
         }
-        return NativeCanonical.Lines(service.ThermalMutation ? "OpenBlade.NativeRetirementProof.v3" : "OpenBlade.NativeRetirementProof.v2", service.ThermalMutation ? [.. fields, thermal] : fields);
-
+        return new(NativeCanonical.Lines(service.ThermalMutation ? "OpenBlade.NativeRetirementProof.v3" : "OpenBlade.NativeRetirementProof.v2", service.ThermalMutation ? [.. fields, thermal] : fields), ended.ToImmutable());
     }
     internal static byte[] Exited(string epoch, byte[] launch, string pid, string created) =>
         NativeCanonical.Lines("OpenBlade.NativeAttemptExited.v1", epoch, NativeCanonical.Digest(launch), pid, created);

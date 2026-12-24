@@ -32,18 +32,22 @@ internal sealed class WindowsNativeThermalHistory
         var result = new WindowsNativeThermalHistory();
         var byNonce = owners.ToLookup(o => o.Nonce, StringComparer.Ordinal);
         string owner = Path.Combine(files.Root, "owner");
-        byte[]? Read(string name, int max)
+        byte[]? Read(string name, int max, bool mayBeEmpty = false)
         {
             string path = Path.Combine(owner, name);
             try { _ = File.GetAttributes(path); }
             catch (FileNotFoundException) { return null; }
             catch (DirectoryNotFoundException) { return null; }
             using var held = files.OpenFile(path);
-            return WindowsNativeEpochFiles.ReadBounded(held, max);
+            return mayBeEmpty && held.Length == 0 ? [] : WindowsNativeEpochFiles.ReadBounded(held, max);
         }
         // journal_replace renames .pending before its caller submits, so staging
         // is never-submitted evidence. Rollover recovery remains unsupported.
-        byte[]? staged = Read("thermal-mutation.journal.pending", SegmentBytes + 2048);
+        // Only this file may hold no bytes: a process that ends between creating
+        // and writing it, or a full disk, leaves it empty, and nothing reads its
+        // content, so any cut of it is handed back alike. Every other file here
+        // counts under its own name, where no bytes means damage.
+        byte[]? staged = Read("thermal-mutation.journal.pending", SegmentBytes + 2048, mayBeEmpty: true);
         if (staged is not null && exited is null || Read("thermal-mutation.journal.rollover", SegmentBytes + 2048) is not null) { throw Denied(); }
         byte[]? physical = Read("thermal-mutation.journal", SegmentBytes + 2048);
         byte[] tail = physical ?? [];

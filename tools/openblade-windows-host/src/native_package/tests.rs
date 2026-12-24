@@ -653,16 +653,21 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
         Some(&AttemptRefusal::HistoryOverLimit)
     );
     assert_eq!(records, oversized);
-    let mut malformed = before;
-    malformed.insert("launch-1-1.bin".into(), b"malformed".to_vec());
-    assert_eq!(
-        check(&malformed)
-            .unwrap_err()
-            .get_ref()
-            .unwrap()
-            .downcast_ref::<AttemptRefusal>(),
-        Some(&AttemptRefusal::MalformedHistory)
-    );
+    // Setup's record that a process ended is refused by its name alone, and
+    // Setup counts on that (`CanNoLongerStart` in C#).
+    for name in ["launch-1-1.bin", "exited-1-1.bin"] {
+        let mut malformed = early.clone();
+        malformed.insert(name.into(), b"malformed".to_vec());
+        assert_eq!(
+            check(&malformed)
+                .unwrap_err()
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<AttemptRefusal>(),
+            Some(&AttemptRefusal::MalformedHistory),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -3046,3 +3051,47 @@ mod guardian_role;
 /// this reader.
 #[path = "built_package_tests.rs"]
 mod built_package;
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl InstalledPackage {
+    /// A package of nothing but its directory, for a test that needs an
+    /// `Origin` and none of its admission. Every proof of it refuses.
+    pub(crate) fn unproven(root: File) -> Self {
+        let text = String::new;
+        Self {
+            root,
+            _ancestors: vec![],
+            directories: vec![],
+            held: vec![],
+            selection: vec![],
+            root_path: PathBuf::new(),
+            service_path: PathBuf::new(),
+            agent_path: PathBuf::new(),
+            commitment: [0; 32],
+            denied: true,
+            promotion: Promotion::default(),
+            epoch: Epoch {
+                phase: text(),
+                id: text(),
+                predecessor: text(),
+                ordinal: 0,
+                installation: text(),
+                package: text(),
+                request: text(),
+                service: text(),
+                agent: text(),
+                readiness: text(),
+                owner: text(),
+                guardian: None,
+            },
+            startup_owner: None,
+            service_identity: vec![],
+            agent_identity: vec![],
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            guardian_image: None,
+            committed_phase_retained: false,
+            service_custody: None,
+            service_attempt: None,
+        }
+    }
+}

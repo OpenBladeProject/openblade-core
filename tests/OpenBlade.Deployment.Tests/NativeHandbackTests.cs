@@ -162,6 +162,13 @@ public sealed partial class NativeHandbackTests : IDisposable
         var other = Original with { Nonce = new string('9', 64), Epoch = new string('4', 32) };
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original, other], other));
         string staging = Path.Combine(files.Root, "owner", "thermal-mutation.journal.pending");
+        // Without a proven exit a stage is refused, also over a settled journal and with no bytes.
+        Thermal(files, Performance(Original.Nonce, 5));
+        _ = WindowsNativeThermalHistory.Read(files, [Original]);
+        File.WriteAllBytes(staging, []);
+        Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
+        File.Delete(staging);
+        Thermal(files, Performance(Original.Nonce, 2));
         files.Publish(staging, Performance(Original.Nonce, 3));
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
         var handback = WindowsNativeThermalHistory.Read(files, [Original], Original).Handback!;
@@ -341,6 +348,9 @@ public sealed partial class NativeHandbackTests : IDisposable
     // unprivileged write right.
     [Theory]
     [InlineData("O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)", null)]
+    // The private recipe of a generation's attempts folder, and a record in it.
+    [InlineData("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", null)]
+    [InlineData("O:BAG:BAD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)", null)]
     [InlineData("O:BAG:BAD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;0x1200a9;;;BU)", null)]
     [InlineData("O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464G:BAD:P(A;;FA;;;SY)(A;;0x1200a9;;;BU)", null)]
     [InlineData("O:BAG:BAD:P(D;;FA;;;BU)(A;;FA;;;SY)", null)]
@@ -761,7 +771,6 @@ public sealed partial class NativeHandbackTests : IDisposable
     [InlineData("record-path-occupied", "RetirementPublicationFailed")]
     [InlineData("different-record", "RetirementPublicationFailed")]
     [InlineData("rollover", "FirmwareOwnerUnresolved")]
-    [InlineData("second-undrained-launch", "MissingAttemptDrain")]
     [InlineData("drained-but-active", "FirmwareOwnerUnresolved")]
     [InlineData("wrong-exit-marker", "FirmwareOwnerUnresolved")]
     [InlineData("exit-beside-drain", "MissingAttemptDrain")]
@@ -779,8 +788,6 @@ public sealed partial class NativeHandbackTests : IDisposable
             case "rollover":
                 File.WriteAllBytes(Path.Combine(crash.Epochs.Root, "owner", "thermal-mutation.journal.rollover"), "partial"u8.ToArray());
                 break;
-            // SCM restarted the generation and that instance also died undrained.
-            case "second-undrained-launch": NativeRecoveryTests.AddAttempt(crash.Epochs, crash.Record, 18, 2, false); break;
             case "drained-but-active": PublishDrain(crash, 17, 1); break;
             case "wrong-exit-marker":
                 crash.Epochs.Publish(Path.Combine(crash.Attempts, "exited-17-1.bin"), WindowsNativeAttemptHistory.Exited(crash.Record.Epoch,
@@ -852,7 +859,7 @@ public sealed partial class NativeHandbackTests : IDisposable
                 crash.Epochs.CreateDirectoryOnce(crash.Proofs);
                 crash.Epochs.Publish(Path.Combine(crash.Proofs, NativeCanonical.Digest(proof) + ".bin"), proof);
             }
-            if (completed == "marker") { owner.PublishExit(crash.Epochs); }
+            if (completed == "marker") { owner.PendingExit!.Publish(crash.Epochs); }
         }
         byte[] record = File.ReadAllBytes(crash.RecordPath);
         using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);

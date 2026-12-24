@@ -1354,6 +1354,7 @@ impl StatusOrigin for Origin {
         self.1.origin_revoked.store(true, Ordering::Release);
         self.0.lose_trust();
     }
+    fn end_records_by(&self, _: std::time::Instant) {}
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())
     }
@@ -6174,6 +6175,36 @@ async fn fan_v2_owned_stop_cleanup_without_a_console_user_hands_fans_back() {
         assert_eq!(stopped.is_ok(), composed, "{composed}");
         let fans = r.port.state.lock().unwrap().fans;
         assert_eq!(fans, if composed { [0, 0] } else { [1, 1] }, "{composed}");
+    }
+}
+
+/// The rows of an owned Stop's handback let the owner run they belong to
+/// retire, and the rows of a Stop that left the fans manual do not.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn an_owner_run_retires_over_the_rows_of_its_stops_handback_only() {
+    use crate::installed::readiness::ownership::durable::fixture::{OwnerRoot, reservation};
+    for composed in [true, false] {
+        let r = signed_out_fan_owner(composed).await;
+        r.origin.stop();
+        assert_eq!(r.drain().await.is_ok(), composed);
+        let rows = r.files.bytes.lock().unwrap()["thermal-mutation.journal"].clone();
+        let row = rows.split(|byte| *byte == b'\n').next().unwrap();
+        let row: Value = serde_json::from_slice(row).unwrap();
+        let root = OwnerRoot::new(&format!("stop-handback-{composed}"));
+        let mut store = root.store().unwrap();
+        store.battery_producer_fixture = Some(Arc::new(|_, _| Ok(())));
+        let mut owner = reservation('4');
+        owner.nonce = row["owner"].as_str().unwrap().into();
+        store.activate_injected(owner).unwrap();
+        store.journal_replace(None, &rows).unwrap();
+        match store.retire_unhurried() {
+            Ok(()) => assert!(composed),
+            Err(error) => assert!(
+                !composed && error.to_string().ends_with("FanOwned"),
+                "{error}"
+            ),
+        }
     }
 }
 

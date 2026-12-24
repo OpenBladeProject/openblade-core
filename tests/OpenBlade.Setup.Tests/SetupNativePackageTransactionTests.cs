@@ -8,7 +8,7 @@ using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed class SetupNativePackageTransactionTests : IDisposable
+public sealed partial class SetupNativePackageTransactionTests : IDisposable
 {
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();

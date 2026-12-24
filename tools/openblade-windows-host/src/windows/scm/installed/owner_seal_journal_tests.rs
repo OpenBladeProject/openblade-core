@@ -135,7 +135,7 @@ fn a_fold_or_its_failure_leaves_the_kept_head_for_the_next_run() {
         assert!(installation.holds(3));
         let spent = installation.opens(|| append(&store, &rows(6, 66, CONFIRMED)));
         assert_eq!(spent, row, "{failure:?}");
-        store.retire_active().unwrap();
+        store.retire_unhurried().unwrap();
         drop(store);
         let next = start(&installation.root);
         assert_eq!(next.files.sealed, 1);
@@ -215,7 +215,8 @@ fn the_rows_of_a_recipe_go_on_over_a_fold_between_them() {
                 failure.is_some(),
                 "{failure:?} reached"
             );
-            if let Err(error) = store.reload() {
+            let last = store.last.clone();
+            if let Err(error) = store.reload(last, record_end()) {
                 assert!(error.raw_os_error().is_some(), "{error}");
                 return None;
             }

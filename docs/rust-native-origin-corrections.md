@@ -66,8 +66,10 @@ Native retirement, missing historical drain and uncertain incoming startup retai
 explicit recovery; retired generations are never restarted.
 
 Only attempts/custody.lock gets a protected SYSTEM/Administrators-only DACL,
-created before publication. Both readers require that private policy. Public
-attempts, Agent evidence and neighboring files retain their existing access.
+created before publication. Both readers require that private policy. Agent
+evidence and neighboring files retain their existing access. The attempts folder
+was public in this stage; later Setup builds make it private too
+([origin status](windows-native-origin-status.md)).
 Legacy public-custody generations are refused and need explicit replacement;
 Setup does not change an uncertain old lock's ACL. This addresses a conflicting
 unprivileged read handle on that lock, not general local denial of service.

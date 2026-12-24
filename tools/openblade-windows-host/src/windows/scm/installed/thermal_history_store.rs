@@ -22,7 +22,7 @@ use super::*;
 use crate::thermal_history::{
     self as history, ACTIVE, Backend, Entry, SEGMENT, STAGING, Sealed, View,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, time::Instant};
 use windows_sys::{
     Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
     Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
@@ -252,6 +252,14 @@ impl Backend for History<'_> {
         self.namespace_checked(sequence, false)
     }
 }
+/// Whether a read of the history failed only because another program has open
+/// what it reads: the journal, the directory of the sealed files, or the owner
+/// record that each read proves first (`verify_journal_custody`).
+fn held_elsewhere(error: &io::Error) -> bool {
+    use crate::installed::readiness::{thermal_mutation, thermal_storage};
+    thermal_storage::is_release_read_unavailable(error)
+        || crate::held_file::is_held(thermal_mutation::fatal_cause(error).unwrap_or(error))
+}
 impl Store {
     pub(in crate::installed) fn journal_read_release(
         &self,
@@ -277,6 +285,34 @@ impl Store {
         b.namespace(view.sequence)?;
         self.keep(kept, b.0);
         Ok(view.physical.map(|_| view.tail))
+    }
+    /// The rows after the last roll, for an end that has no time to
+    /// authenticate the history. It publishes nothing and refuses a stage or
+    /// a roll that did not finish.
+    ///
+    /// A file that another program has open says nothing about the rows, and
+    /// the process that ends looks only once, so it looks again until `until`
+    /// while that is why it failed (`held_elsewhere`).
+    pub(super) fn journal_tail(&self, until: Instant) -> io::Result<Vec<u8>> {
+        loop {
+            let looked = self.look_at_tail();
+            let held = looked.as_ref().is_err_and(held_elsewhere);
+            if !held || crate::held_file::left(until).is_err() {
+                return looked;
+            }
+            std::thread::sleep(crate::sealed_files::HELD_RETRY);
+        }
+    }
+    fn look_at_tail(&self) -> io::Result<Vec<u8>> {
+        let b = ReleaseHistory(History::new(self));
+        if b.read("thermal-mutation.journal.pending", SEGMENT + 2048)?
+            .is_some()
+        {
+            return Err(deny());
+        }
+        let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
+        b.namespace(view.sequence)?;
+        Ok(view.tail)
     }
     pub(super) fn join_row(&self, entry: &Entry, _raw: &[u8]) -> io::Result<()> {
         let original = self.runs.owner(&entry.owner).ok_or_else(|| {

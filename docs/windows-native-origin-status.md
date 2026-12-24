@@ -182,11 +182,13 @@ admission avoids depending on such an open (#1022):
   data, hold them sharing nothing or lock a byte range. That does not stop an
   oplock: a principal that can list a lock's folder can open the lock for
   `FILE_READ_ATTRIBUTES` alone, whatever the lock's own DACL, and take an
-  oplock through that handle. The native root and each epoch's `attempts`
-  folder are Users-listable, so `writer.lock` and `custody.lock` can be held
-  that way; `owner\` and the handoff folders are private (see the table below
-  and #1041). Earlier
-  builds created the native root's `writer.lock` with the root's inherited
+  oplock through that handle. The native root is Users-listable, so
+  `writer.lock` can be held that way. `owner\`, the handoff folders and each
+  epoch's `attempts` folder are private (see the table below and #1041). Setup
+  makes `attempts` with the private recipe in the same call that creates it. An
+  epoch that an earlier build prepared keeps its Users-listable `attempts` and
+  loads as before; nothing changes it, and the exposure ends with that epoch.
+  Earlier builds created the native root's `writer.lock` with the root's inherited
   DACL, which grants Users read. Setup replaces exactly that inherited
   descriptor with the private one before it takes the lock. It opens the lock
   without data access, so no share mode refuses it, and with
@@ -320,8 +322,8 @@ means neither, because the entry's folder is private too.
 | `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
 | `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
 | `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
-| `<epoch>\attempts`, its launch/drain records and sealed launches | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames and deletes them, waiting one second at most for a holder and three seconds in all at a start | yes |
-| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | oplock (private DACL, listable folder) |
+| `<epoch>\attempts` and its launch, drain, exit and sealed-launch records | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames its records and deletes sealed ones, waiting one second at most for a holder, and three seconds in all for a record or for each fold at a start | no (private); yes in an epoch of an earlier build |
+| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | no (private); oplock in an epoch of an earlier build |
 | `writer.lock` | MS, SE | R, none | oplock (private DACL, listable folder); yes while legacy, until Setup migrates it |
 | `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |
 | `%ProgramData%\OpenBlade\ManagedHandoff` records and locks | MS, SE | R | no (private) |
@@ -349,29 +351,26 @@ fail its admission at once; SCM then restarts the Service. No admission open
 waits without a bound any more, and reading past a blocked record would admit
 custody on evidence nobody checked, so a blocked read stays fatal.
 
-The two "oplock" rows, the root's `writer.lock` and each epoch's
-`attempts\custody.lock`, have the same bounded effect through an oplock alone:
-`AcquireWriter` and `AcquireServiceCustody` report 742 after their 250 ms
-wait, the managed Service retries for about six seconds and then fails, and
-Setup fails the operation (#1041). They stay where they are for now, because
-moving them closes nothing while the same user can hold the root or
-`root.bin` with the same effect:
+The root's `writer.lock` has the same bounded effect through an oplock alone:
+`AcquireWriter` reports 742 after its 250 ms wait, the managed Service retries
+for about six seconds and then fails, and Setup fails the operation (#1041). It
+stays where it is for now, because moving it closes nothing while the same user
+can hold the root or `root.bin` with the same effect. It cannot leave the root,
+which must stay listable because the Agent enumerates the selection frontier
+there. It is also the lock that every managed build, including one Setup rolls
+back to, takes for Setup/Service mutual exclusion and expects in the root's
+exact entry checks, so a new location would have to be taken together with the
+old one, which keeps the exposure. It is to be revisited with the
+private-records layout at the cutover (#1014).
 
-- `writer.lock` cannot leave the root, which must stay listable because the
-  Agent enumerates the selection frontier there. It is also the lock that
-  every managed build, including one Setup rolls back to, takes for
-  Setup/Service mutual exclusion and expects in the root's exact entry
-  checks, so a new location would have to be taken together with the old
-  one, which keeps the exposure.
-- `custody.lock` could be made unholdable in place: only the two Services
-  and Setup open `<epoch>\attempts`, never the Agent, and the review on
-  #1041 found that every build admits
-  a private DACL on that folder and its records, so a protected private
-  `attempts` with a Setup migration of existing epochs (like
-  `ProtectLegacyWriterLock`) would do it.
-
-Both are to be revisited with the private-records layout at the cutover
-(#1014).
+The entries of `<epoch>\attempts` had a worse effect. The native Service opens
+or renames them at every start and Stop, so one oplock could hold up both. Its
+renames and deletes now wait one second at most for a holder (`held_file`), and
+a held stage sends a record through the second one. Only the two Services and
+Setup open that folder, never the Agent, so Setup also makes it private. A user
+can still open the folder itself for its attributes, but an oplock on it holds
+up nothing in it (`NobodyElseCanHoldAnEntryOfThePrivateAttemptsFolder`). An
+epoch of an earlier build keeps its listable folder until it is replaced.
 
 This bounded failure is an accepted known limit for now. Removing it needs
 the records and the public root to become unreadable by Users, and that is
@@ -478,14 +477,12 @@ Closing it would need `Publish` to return a handle on the published file.
 A user can still make Begin fail before its frontier write:
 
 - by holding the epoch or `app` folder when Begin creates it;
-- by holding the `attempts` folder between its creation and the pin that
-  publishes `attempts\custody.lock`;
 - by holding one of the kept records between its publication and Begin's
   open of it. The gap is short, but a holder that keeps retrying wins it
   nearly every time;
 - by holding any publication (`package.bin`, `startup-owner.bin`,
-  `startup-policy.bin`, `attempts\custody.lock`, `origin.bin`,
-  `Provisional.bin`) as bounded contention.
+  `startup-policy.bin`, `origin.bin`, `Provisional.bin`) as bounded
+  contention.
 
 Only the first of these, and a held `package.bin` publication, leave a
 preparation that stopped before `package.bin`.
