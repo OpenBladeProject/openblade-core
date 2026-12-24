@@ -43,7 +43,7 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
     public void EachRecordedDocumentIsJudgedAsTheServicesReadIt()
     {
         var rows = Rows();
-        Assert.Equal(51, rows.Length);
+        Assert.Equal(54, rows.Length);
         foreach (var row in rows)
         {
             string name = row.GetProperty("name").GetString()!;

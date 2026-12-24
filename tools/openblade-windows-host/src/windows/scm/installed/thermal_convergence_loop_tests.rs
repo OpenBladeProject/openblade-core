@@ -46,14 +46,16 @@ fn relinquished(schema: i64) -> Value {
 /// in a string at the top level (a settings record reads one, as managed
 /// does), a timestamp without its full time, offset or with more than
 /// seven fraction digits, or on the first or last day of the calendar, a
-/// recovery baseline in a schema that has none, and a Turbo base.
+/// recovery baseline in a schema that has none, GPU tuning without offsets in
+/// a schema that ignores it, and a Turbo base.
 #[test]
 fn managed_journal_vectors_replay_through_the_native_reader() {
-    const STRICTER: [&str; 14] = [
+    const STRICTER: [&str; 17] = [
         "written/turbo-battery",
         "duplicate/case-variant-later-relinquished",
         "duplicate/exact",
         "duplicate/nested-case-variant",
+        "duplicate/effective-offsets",
         "case/pascal-member",
         "unknown/member",
         "unknown/nested-member",
@@ -64,9 +66,11 @@ fn managed_journal_vectors_replay_through_the_native_reader() {
         "date/last-day",
         "date/eight-fraction-digits",
         "schema/3-recovery-baseline",
+        "schema/1-null-gpu-offsets",
+        "schema/2-null-gpu-offsets",
     ];
     let rows = journal_vectors();
-    assert_eq!(rows.len(), 51);
+    assert_eq!(rows.len(), 54);
     for (name, document, managed) in rows {
         let native = journal_safe(Some(document.as_bytes()));
         assert!(

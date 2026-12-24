@@ -648,7 +648,7 @@ its restore, or while a laptop control cannot be read back.
 The Service and Setup compile the same readers (`HyperBoostOwnershipJournal.cs`,
 `LaptopControlPending.cs`, `SingleUserSettings.cs`). After the stop the
 HyperBoost check is stricter (`IsRelinquishedForNative`): it accepts nothing the
-native reader refuses, such as a Turbo base. The managed Service removes a
+native reader refuses, such as a Turbo base or a member written twice at any depth. The managed Service removes a
 finished record when it starts, so the next run of the installer passes.
 
 ### After a refusal

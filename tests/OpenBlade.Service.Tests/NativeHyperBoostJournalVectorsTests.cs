@@ -47,7 +47,8 @@ public sealed class NativeHyperBoostJournalVectorsTests
             }
 
             string balanced = written[0].Document;
-            foreach ((string name, string document) in Edits(balanced).Concat(StatesAndSchemas(balanced)))
+            string gpu = written.Single(row => row.Name == "gpu-fixed-usbc").Document;
+            foreach ((string name, string document) in Edits(balanced).Concat(StatesAndSchemas(balanced)).Concat(GpuTuning(balanced, gpu)))
             {
                 rows.Add(await RowAsync(directory, name, document));
             }
@@ -189,6 +190,24 @@ public sealed class NativeHyperBoostJournalVectorsTests
             "\"recoveryBaseline\": null,",
             "\"recoveryBaseline\": {\"performance\": 1, \"fans\": 0, \"hyperBoostActive\": false},",
             With("\"schemaVersion\": 8,", "\"schemaVersion\": 3,", balanced)));
+    }
+
+    // Managed does not read the tuning of schemas 1 and 2, nor the effective
+    // offsets it writes.
+    private static IEnumerable<(string Name, string Document)> GpuTuning(string balanced, string gpu)
+    {
+        for (int schema = 1; schema <= 2; schema++)
+        {
+            JsonObject node = JsonNode.Parse(balanced)!.AsObject();
+            node["schemaVersion"] = schema;
+            if (schema == 1) { node["requiresCoolingPad"] = null; }
+            node["restoreGpuClockTuning"] = JsonNode.Parse("{\"enabled\": false, \"offsets\": null}");
+            yield return ($"schema/{schema}-null-gpu-offsets", node.ToJsonString());
+        }
+        int effective = gpu.IndexOf("\"effectiveOffsets\": {", StringComparison.Ordinal);
+        Assert.True(effective >= 0);
+        yield return ("duplicate/effective-offsets", gpu.Insert(
+            gpu.IndexOf('{', effective) + 1, "\"coreMegahertz\": 1,"));
     }
 
     private static string ReplaceFanControl(string document, string replacement)

@@ -276,8 +276,9 @@ internal static class HyperBoostOwnershipJournalReader
 
     // Whether the native Service admits the record as finished as well. Its
     // reader is stricter than Read (relinquished in hyperboost_journal.rs):
-    // each member once and as this class writes it, a full update time that is
-    // not on the first or last day, no recovery baseline and no Turbo base.
+    // each member once at every depth and as this class writes it, GPU offsets
+    // in any schema that names them, a full update time that is not on the first
+    // or last day, no recovery baseline and no Turbo base.
     // The shared vectors show that it admits every record this one does.
     internal static bool IsRelinquishedForNative(byte[] json)
     {
@@ -287,9 +288,11 @@ internal static class HyperBoostOwnershipJournalReader
         }
         try
         {
-            using JsonDocument text = JsonDocument.Parse(json);
+            // The serializer does not look for duplicates in a member it only
+            // writes, such as effectiveOffsets.
+            using JsonDocument text = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
             return JsonSerializer.Deserialize<HyperBoostOwnershipJournalDocument>(json, NativeSerializerOptions)
-                    is { RecoveryBaseline: null, UpdatedAtUtc.Year: > 1 and < 9999 }
+                    is { RecoveryBaseline: null, RestoreGpuClockTuning: null or { Offsets: not null }, UpdatedAtUtc.Year: > 1 and < 9999 }
                 && Regex.IsMatch(
                     text.RootElement.GetProperty("updatedAtUtc").GetString()!,
                     @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})\z",
