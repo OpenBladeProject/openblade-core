@@ -40,7 +40,7 @@ internal sealed class SetupSwitchFromManaged(
     private static string Describe(Finding finding) => finding.Work switch
     {
         UnfinishedManagedWork.HyperBoostRestore => SetupStrings.Get(
-            "HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again."),
+            "HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again. If Retry saved setting doesn't work, restart the computer, turn HyperBoost off, and try again."),
         // The managed Service drops these records once it reads HyperBoost off.
         // After a crash it may refuse to turn it off until it was started again.
         UnfinishedManagedWork.HyperBoostNotOff => SetupStrings.Get(

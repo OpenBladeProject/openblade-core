@@ -8,7 +8,7 @@ namespace OpenBlade.Setup.Tests;
 
 public sealed class SetupSwitchFromManagedTests : IDisposable
 {
-    internal const string Pending = "HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again.";
+    internal const string Pending = "HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again. If Retry saved setting doesn't work, restart the computer, turn HyperBoost off, and try again.";
     internal const string NotOff = "OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again.";
     internal const string LaptopControl = "OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again.";
     internal const string EarlierSettings = "OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again.";
