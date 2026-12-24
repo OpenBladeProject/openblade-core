@@ -184,12 +184,15 @@ internal sealed class WindowsThxAudioAdmissionSource : IThxAudioAdmissionSource
         return true;
     }
 
+    // THXRTAPO.inf OUT_FX_MODE_HOST_CLSID's in-process server.
+    internal const string LegacyApoKey = @"SOFTWARE\Classes\CLSID\{68650828-CA0F-4196-9096-5F50931AF10A}\InProcServer32";
+
     internal static string GetLegacyApoPath()
     {
-        // THXRTAPO.inf OUT_FX_MODE_HOST_CLSID. Read HKLM explicitly;
-        // per-user COM registration cannot supply the admitted audio effect.
+        // Read HKLM explicitly; per-user COM registration cannot supply the
+        // admitted audio effect.
         using RegistryKey machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-        using RegistryKey? key = machine.OpenSubKey(@"SOFTWARE\Classes\CLSID\{68650828-CA0F-4196-9096-5F50931AF10A}\InProcServer32");
+        using RegistryKey? key = machine.OpenSubKey(LegacyApoKey);
         return key?.GetValue(null) as string ?? string.Empty;
     }
 

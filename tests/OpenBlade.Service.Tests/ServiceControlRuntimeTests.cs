@@ -5,11 +5,14 @@ using OpenBlade.Contracts;
 using OpenBlade.Core.Native;
 using OpenBlade.Protocol;
 using OpenBlade.Service;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Service.Tests;
 
 public sealed partial class ServiceControlRuntimeTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+
     [Fact]
     public async Task PadlessLifecycle_NormalBuildRejectsRequestWithoutDeviceWrites()
     {
@@ -6163,6 +6166,30 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Assert.False(verified.UnsupportedLaptop);
     }
 
+    // Only the native Service has a cause that lasts until its process ends.
+    [Fact]
+    public async Task ControlsOffReason_StaysNoneWhileManagedBlocksWrites()
+    {
+        TestContext context = CreateContext(providerAvailable: true);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.Equal(ControlsOffReason.None, context.Runtime.GetStatus().ControlsOffReason);
+
+        context.Device.ReadStateFailure = new IOException("temporary read failure");
+        for (int read = 0; read < 3; read++)
+        {
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        ServiceStatusSnapshot unread = context.Runtime.GetStatus();
+        Assert.True(unread.WritesBlocked);
+        Assert.Equal(ControlsOffReason.None, unread.ControlsOffReason);
+
+        TestContext missing = CreateContext(providerAvailable: false);
+        await missing.Runtime.ObserveAsync(CancellationToken.None);
+        ServiceStatusSnapshot unverified = missing.Runtime.GetStatus();
+        Assert.True(unverified.WritesBlocked);
+        Assert.Equal(ControlsOffReason.None, unverified.ControlsOffReason);
+    }
+
     [Theory]
     [InlineData("SystemProductName")]
     [InlineData("SystemManufacturer")]
@@ -7150,6 +7177,28 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Assert.Equal(
             LightingRendererOwnershipState.None,
             context.Runtime.GetStatus().LightingRendererOwnership);
+    }
+
+    [Fact]
+    public async Task MachineRememberedLighting_PersistsThroughBoundAggregate()
+    {
+        var writer = new ScratchConfigurationWriter(directory);
+        int acquisitions = 0;
+        var binding = new MachineConfigurationWriterBinding(directory, (root, token) =>
+        {
+            acquisitions++;
+            return writer.Acquire(root, token);
+        });
+
+        TestContext context = await CreateOwnedStaticLightingContextAsync(machineWriter: binding);
+
+        // One lease for each store's initialization and one for the remembered
+        // lighting aggregate. This override lifetime writes no override document.
+        Assert.Equal(3, acquisitions);
+        using IDisposable successor = writer.Acquire();
+        Assert.Equal(context.Runtime.GetStatus().DesiredState.Lighting.Value,
+            (await context.Store.InspectAsync(CancellationToken.None)).Configuration.Preferences.LastKnownLighting);
+        Assert.False(File.Exists(binding.OverridePath));
     }
 
     [Fact]
@@ -20337,7 +20386,8 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
                 Task>? beforeActivation = null,
             bool requireAuthoritativeSeed = true,
             Func<TimeSpan, CancellationToken, Task>? transitionRetryDelay = null,
-            IHyperBoostOwnershipJournalStore? hyperBoostOwnershipJournalStore = null)
+            IHyperBoostOwnershipJournalStore? hyperBoostOwnershipJournalStore = null,
+            IFanStopBackend? fanStopBackend = null)
     {
         string machineRoot = Path.Combine(directory, name);
         var userSid = new System.Security.Principal.SecurityIdentifier(
@@ -20382,7 +20432,8 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
                 machineRoot,
                 validator),
             transitionRetryDelay: transitionRetryDelay,
-            hyperBoostOwnershipJournalStore: hyperBoostOwnershipJournalStore);
+            hyperBoostOwnershipJournalStore: hyperBoostOwnershipJournalStore,
+            fanStopBackend: fanStopBackend);
         context.Device.Capabilities = DeviceCapabilities.SafeTargetDefaults();
         PowerProfile active = initialPowerSource switch
         {
@@ -20645,7 +20696,8 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         LowPowerGate? lowPowerGate = null,
         IUserConfigurationRepository? userConfigurationRepository = null,
         bool explicitAction = true,
-        IHyperBoostOwnershipJournalStore? hyperBoostOwnershipJournalStore = null)
+        IHyperBoostOwnershipJournalStore? hyperBoostOwnershipJournalStore = null,
+        MachineConfigurationWriterBinding? machineWriter = null)
     {
         LightingSettings lighting = LightingSettingsFactory.Static(
             new RgbColor(0, 128, 255),
@@ -20664,7 +20716,8 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             transactionBoundary: transactionBoundary,
             lowPowerGate: lowPowerGate,
             userConfigurationRepository: userConfigurationRepository,
-            hyperBoostOwnershipJournalStore: hyperBoostOwnershipJournalStore);
+            hyperBoostOwnershipJournalStore: hyperBoostOwnershipJournalStore,
+            machineWriter: machineWriter);
         context.Device.Capabilities = DeviceCapabilities.SafeTargetDefaults() with
         {
             LightingEffects = capabilities.LightingEffects,
@@ -26209,6 +26262,102 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             journal.Journal?.State);
     }
 
+    // The next two tests are the steps Setup's refusal of a switch to the
+    // native Service names (SetupSwitchFromManaged): each one ends with no record.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PadlessHyperBoost_UnconfirmedEntryClearsAfterARestartOfTheLaptop(bool activeAfterRestart)
+    {
+        var journal = new RecordingHyperBoostOwnershipJournalStore
+        {
+            Journal = new HyperBoostOwnershipJournal(
+                HyperBoostOwnershipJournalState.EnablePending,
+                PerformancePreset.Balanced,
+                RequiresCoolingPad: false,
+                DateTimeOffset.UtcNow),
+        };
+        // The Service that wrote the record ended without a cleanup. The next
+        // one may not turn HyperBoost off.
+        TestContext crashed = await StartAsync(active: true, recoveringUnexpectedExit: true);
+        await crashed.Runtime.ReconcileUnexpectedExitAsync(CancellationToken.None);
+        Assert.Equal(
+            ControlOperationStatus.Blocked,
+            (await crashed.Runtime.SetHyperBoostAsync(false, CancellationToken.None)).Status);
+        // A restart stops it, and it clears its run marker.
+        ServiceStopCleanupResult stop = await crashed.Runtime.PrepareForServiceStopAsync(CancellationToken.None);
+        Assert.True(stop.LaptopStatus is ControlOperationStatus.Applied or ControlOperationStatus.Stored);
+        Assert.Equal(HyperBoostOwnershipJournalState.EnablePending, journal.Journal?.State);
+
+        TestContext restarted = await StartAsync(activeAfterRestart, recoveringUnexpectedExit: false);
+        if (activeAfterRestart)
+        {
+            Assert.Equal(
+                ControlOperationStatus.Applied,
+                (await restarted.Runtime.SetHyperBoostAsync(false, CancellationToken.None)).Status);
+            await restarted.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        Assert.False(restarted.Device.ConfirmedState.HyperBoostActive);
+        Assert.Null(journal.Journal);
+
+        async Task<TestContext> StartAsync(bool active, bool recoveringUnexpectedExit)
+        {
+            TestContext context = CreateContext(
+                providerAvailable: true,
+                initialize: false,
+                hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(
+                    CoolingPadConnectionState.Absent),
+                hyperBoostOwnershipJournalStore: journal);
+            ConfigurePadlessHyperBoost(context, active);
+            context.Runtime.Initialize(
+                await context.Store.LoadAsync(CancellationToken.None),
+                PowerSource.PluggedIn,
+                PersistentOverrideState.Empty,
+                recoveringUnexpectedExit);
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+            return context;
+        }
+    }
+
+    [Fact]
+    public async Task PadlessHyperBoost_RefusedExitClearsOnceTheOtherSoftwareIsClosed()
+    {
+        var journal = new RecordingHyperBoostOwnershipJournalStore
+        {
+            Journal = new HyperBoostOwnershipJournal(
+                HyperBoostOwnershipJournalState.OwnedConfirmed,
+                PerformancePreset.Balanced,
+                RequiresCoolingPad: false,
+                DateTimeOffset.UtcNow),
+        };
+        TestContext context = CreateContext(
+            providerAvailable: true,
+            initialize: false,
+            conflicts: ["RazerAppEngine"],
+            hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(
+                CoolingPadConnectionState.Absent),
+            hyperBoostOwnershipJournalStore: journal);
+        ConfigurePadlessHyperBoost(context, active: true);
+        context.Runtime.Initialize(
+            await context.Store.LoadAsync(CancellationToken.None),
+            PowerSource.PluggedIn,
+            PersistentOverrideState.Empty,
+            recoveringUnexpectedExit: true);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        await context.Runtime.ReconcileUnexpectedExitAsync(CancellationToken.None);
+        Assert.Equal(0, context.Device.HyperBoostSetCalls);
+        Assert.Equal(HyperBoostOwnershipJournalState.OwnedConfirmed, journal.Journal?.State);
+
+        context.Monitor.Current = new ControllerPresenceObservation([], null);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.Equal(
+            ControlOperationStatus.Applied,
+            (await context.Runtime.SetHyperBoostAsync(false, CancellationToken.None)).Status);
+
+        Assert.False(context.Device.ConfirmedState.HyperBoostActive);
+        Assert.Null(journal.Journal);
+    }
+
     [Fact]
     public async Task PadlessHyperBoost_PendingEntryReplacementRacePublishesNewerRestorePendingJournal()
     {
@@ -31703,7 +31852,9 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Func<PowerSource>? batterySaverFanStopPowerReader = null,
         IFanStopBackend? fanStopBackend = null,
         ICoolingPadDeviceProvider? coolingPadDeviceProvider = null,
-        string? coolingPadStateDirectory = null)
+        string? coolingPadStateDirectory = null,
+        MachineConfigurationWriterBinding? machineWriter = null,
+        NativeHandbackStore? nativeHandbackStore = null)
     {
         string profilePath = Path.Combine(directory, "profiles.json");
         string preferencesPath = Path.Combine(directory, "battery-preferences.json");
@@ -31722,13 +31873,10 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
                 .GetAwaiter()
                 .GetResult();
         }
-        var store = new BatteryConfigurationStore(
-            profilePath,
-            preferencesPath,
-            markerPath,
-            validator: profileValidator,
-            postCommitBoundary: null,
-            transactionBoundary: transactionBoundary);
+        BatteryConfigurationStore store = machineWriter is null
+            ? new(profilePath, preferencesPath, markerPath, profileValidator,
+                postCommitBoundary: null, transactionBoundary)
+            : new(machineWriter, profileValidator, transactionBoundary);
         BatteryConfiguration configuration = store.LoadAsync(CancellationToken.None)
             .GetAwaiter()
             .GetResult();
@@ -31774,11 +31922,10 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         var monitor = new FakeControllerPresenceMonitor(
             new ControllerPresenceObservation(conflicts ?? [], detectionFailure));
         var history = new DiagnosticHistory(timeProvider: timeProvider);
-        var overrideStore = new PersistentOverrideStore(
-            persistentOverridePath ?? Path.Combine(
-                directory,
-                $"manual-overrides-{Guid.NewGuid():N}.json"),
-            overrideWriteBoundary);
+        PersistentOverrideStore overrideStore = machineWriter is null
+            ? new(persistentOverridePath ?? Path.Combine(directory, $"manual-overrides-{Guid.NewGuid():N}.json"),
+                overrideWriteBoundary)
+            : new(machineWriter, overrideWriteBoundary);
         var firmwareSource = new FixedFirmwareVersionSource(
             firmwareVersions ?? FirmwareVersions.Unavailable());
         var runtime = new ServiceControlRuntime(
@@ -31806,10 +31953,11 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             batterySaverFanStopPowerReader: batterySaverFanStopPowerReader ?? (() => telemetry.Current.PowerSource),
             fanStopBackend: fanStopBackend,
             coolingPadDeviceProvider: coolingPadDeviceProvider,
-            coolingPadStateDirectory: coolingPadStateDirectory);
+            coolingPadStateDirectory: coolingPadStateDirectory,
+            nativeHandbackStore: nativeHandbackStore ?? NativeHandbackStore.Unbound);
         if (initialize)
         {
-            PersistentOverrideState overrides = loadPersistentOverrides
+            PersistentOverrideState overrides = loadPersistentOverrides || machineWriter is not null
                 ? overrideStore.LoadAsync(CancellationToken.None).GetAwaiter().GetResult().Overrides
                 : PersistentOverrideState.Empty;
             runtime.Initialize(configuration, initialPowerSource, overrides);
@@ -31878,6 +32026,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
     public void Dispose()
     {
+        fixtures.Dispose();
         if (Directory.Exists(directory))
         {
             Directory.Delete(directory, recursive: true);
@@ -32818,6 +32967,12 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
         public Action? AfterGpuClockSet { get; set; }
 
+        // Each GPU clock set throws the next of these instead of writing, as the
+        // provider's NVML half does: a known-not-applied refusal changes
+        // nothing, and any other write failure leaves the submission uncertain
+        // with no confirmed offsets (SetGpuClockOffsetsAndUpdateManagement).
+        public Queue<Exception> GpuClockFailures { get; } = new();
+
         // GPU management calls in order: "rearm", "relinquish" and "gpuSet".
         public List<string> GpuManagementCalls { get; } = [];
 
@@ -33365,6 +33520,20 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
                 return Task.FromException(
                     new CapabilityUnavailableException(
                         "GPU clock tuning is unavailable in this test device."));
+            }
+
+            if (GpuClockFailures.TryDequeue(out Exception? gpuFailure))
+            {
+                if (gpuFailure is BladeWriteException
+                    {
+                        SubmissionState: not WriteSubmissionState.KnownNotApplied,
+                    })
+                {
+                    GpuClockOffsetManagementState =
+                        GpuClockOffsetManagementState.SubmissionUncertain;
+                    ConfirmedState = ConfirmedState with { GpuClockOffsets = null };
+                }
+                return Task.FromException(gpuFailure);
             }
 
             GpuManagementCalls.Add("gpuSet");

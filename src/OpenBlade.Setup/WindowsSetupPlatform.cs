@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
 using OpenBlade.Contracts;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup;
 
@@ -39,13 +41,19 @@ public sealed record WindowsSetupPlatformOptions(
     string? BundleOwnerId = null,
     string? CurrentUserSid = null,
     ISetupGuardianQuiescenceGuard? GuardianQuiescenceGuard = null,
-    IPawnIoPrerequisite? PawnIoPrerequisite = null);
+    IPawnIoPrerequisite? PawnIoPrerequisite = null,
+    TimeSpan? GuardianExitTimeout = null);
 
 public sealed class WindowsSetupPlatform : ISetupPlatform
 {
     private const string ServiceName = OpenBladeWindowsService.Name;
+    private const int ServiceNotActive = 1062;
     private const int ServiceDoesNotExist = 1060;
+    private const int ServiceAlreadyRunning = 1056;
     private static readonly TimeSpan ServiceHealthTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CandidateServiceHealthTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan GuardianExitPoll = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan ServiceStatePoll = TimeSpan.FromMilliseconds(200);
     private readonly SetupPaths paths;
     private readonly string payloadDirectory;
     private readonly ISetupPayloadFileSystem payloadFileSystem;
@@ -57,6 +65,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private readonly ISetupFileOperations fileOperations;
     private readonly ISetupProcessOperations processOperations;
     private readonly ISetupGuardianQuiescenceGuard guardianQuiescenceGuard;
+    private readonly TimeSpan guardianExitTimeout;
     private readonly IMachineDataDirectorySecurity machineDataDirectorySecurity;
     private readonly IUninstallRegistration uninstallRegistration;
     private readonly IBundleOwnershipRegistration bundleOwnershipRegistration;
@@ -67,6 +76,85 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private readonly IPawnIoPrerequisite pawnIoPrerequisite;
     private readonly string setupExecutablePath;
     private readonly string currentUserSid;
+    private IAuthenticatedNativePackage? selectedNativePackage;
+    private Guid nativeRequest;
+    private SetupNativePackageTransaction? selectedNativeTransaction;
+    private WindowsNativeInstalledSelection? priorNativeSelection;
+    private WindowsManagedMailboxTransfer? managedTransfer;
+    // Staging consumes the selected package before the managed handoff runs, so
+    // the handoff keeps the incoming package's own identity and trust domain.
+    private sealed record IncomingMailbox(string Installation, string Package, INativePackageAuthenticator Trust);
+    private IncomingMailbox? incomingMailbox;
+    public SetupServiceTransition ServiceTransition { get; private set; }
+    // Tests substitute a scripted Windows for the installed Service and its
+    // running process.
+    internal Func<CancellationToken, Task<SetupCandidateServiceObservation>> ReadPredecessorService { get; set; } = WindowsSetupCandidateService.ReadAsync;
+    internal Func<SetupCandidateServiceObservation, string, string, ISetupOriginalManagedProcess> RetainPredecessorProcess { get; set; } = WindowsSetupRetainedNativeLaunch.Capture;
+    // Tests substitute private fixtures for the machine native and handoff stores.
+    internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
+    internal Func<string, WindowsNativeEpochFiles> ReadNativeStore { get; set; } = WindowsNativeEpochFiles.OpenProductForReading;
+    internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
+    internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
+        () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
+    // The installation and the machine data, which only administrators may change.
+    internal Func<string, WindowsNativeEpochFiles> OpenProtectedFolder { get; set; } = WindowsNativeEpochFiles.OpenProtected;
+    private SetupSwitchFromManaged SwitchFromManaged => new(paths.MachineDataDirectory, OpenProtectedFolder, SetupOwnerAccount.Windows);
+    internal void BindExistingNativeSelection(WindowsNativeInstalledSelection? selection)
+    {
+        priorNativeSelection = selection;
+        ServiceTransition = selection?.Record.Phase switch
+        {
+            null => SetupServiceTransition.Unchanged,
+            NativeEpochPhase.Committed when !selection.CanNoLongerStart => SetupServiceTransition.Unchanged,
+            NativeEpochPhase.Committed or NativeEpochPhase.Retired => SetupServiceTransition.NativeRetired,
+            // An earlier run left this epoch open. No Service may run from it.
+            _ => SetupServiceTransition.NativeRetirementPossible,
+        };
+    }
+    internal void BindSelectedNativeTransaction(SetupNativePackageTransaction selection)
+    {
+        if (selectedNativeTransaction is not null) { throw new InvalidOperationException("Native selection cannot be replaced."); }
+        selectedNativeTransaction = selection;
+    }
+    private async Task<ISetupOriginalManagedProcess?> CaptureNativeStopAsync(CancellationToken token)
+    {
+        if (priorNativeSelection is null || priorNativeSelection.Record.Phase == NativeEpochPhase.Retired) { return null; }
+        priorNativeSelection.RequireCurrent();
+        // Stopped/absent is not drain evidence. The recovery path below uses
+        // enforced original-attempt custody/history instead of a Running capture.
+        if (await serviceControl.GetStateAsync(ServiceName, token) != SetupServiceState.Running) { return null; }
+        return RetainPredecessorProcess(await ReadPredecessorService(token),
+            priorNativeSelection.ServicePath, priorNativeSelection.ServiceSha256);
+    }
+    private async Task ConfirmNativeStopAsync(ISetupOriginalManagedProcess? original, TimeSpan budget, CancellationToken token)
+    {
+        if (priorNativeSelection is null || priorNativeSelection.Record.Phase == NativeEpochPhase.Retired) { return; }
+        var handback = WindowsNativeHandbackWriter.ForMachineData(paths.MachineDataDirectory);
+        if (original is not null)
+        {
+            await original.WaitForExitAsync(budget, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+        }
+        // Until here nothing changed the epoch, and its Service may run again.
+        var before = ServiceTransition;
+        ServiceTransition = SetupServiceTransition.NativeRetirementPossible;
+        try { priorNativeSelection.RetireRecoverableSelection(original?.Launch.ProcessId, original?.Launch.CreationFileTimeUtc, handback); }
+        catch when (!priorNativeSelection.RetirementMayHaveBegun) { ServiceTransition = before; throw; }
+        ServiceTransition = SetupServiceTransition.NativeRetired;
+    }
+
+
+    // Internal typed selection only: no arbitrary executable path or public
+    // option/CLI switch. Default product construction stays managed.
+    internal WindowsSetupPlatform(WindowsSetupPlatformOptions? options, IAuthenticatedNativePackage package, Guid request) : this(options)
+    {
+        if (request == Guid.Empty) { throw new ArgumentException("A selected native transaction requires its authenticated request."); }
+        selectedNativePackage = package;
+        nativeRequest = request;
+        if (package.Service.RequiresMailboxHandoff)
+        { incomingMailbox = new(package.Installation, NativeCanonical.Digest(package.Record), package.Authenticator); }
+    }
+
 
     public WindowsSetupPlatform(WindowsSetupPlatformOptions? options = null)
     {
@@ -83,6 +171,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         processOperations = options.ProcessOperations ?? new WindowsSetupProcessOperations();
         guardianQuiescenceGuard = options.GuardianQuiescenceGuard ??
             new SetupGuardianQuiescenceGuard(paths, processOperations, payloadFileSystem.GetAttributes);
+        guardianExitTimeout = options.GuardianExitTimeout ?? TimeSpan.FromSeconds(10);
         machineDataDirectorySecurity = options.MachineDataDirectorySecurity
             ?? new WindowsMachineDataDirectorySecurity();
         uninstallRegistration = options.UninstallRegistration ?? new WindowsUninstallRegistration();
@@ -165,8 +254,44 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                 paths.InstallDirectory,
                 CurrentUserSid,
                 cancellationToken);
+        string? managedPath = null;
+        // A retired native selection is history. When Windows still runs the
+        // fixed managed Service, that Service is the predecessor, for example
+        // after an earlier native install failed and Setup restored it.
+        if (priorNativeSelection?.Record.Phase == NativeEpochPhase.Retired && state is not null
+            && IsManagedService(await ReadInstalledServiceAsync(cancellationToken)))
+        {
+            priorNativeSelection.Dispose();
+            priorNativeSelection = null;
+            ServiceTransition = SetupServiceTransition.Unchanged;
+        }
+        if (selectedNativeTransaction is not null && state is not null && priorNativeSelection is null)
+        {
+            // Only the fixed managed predecessor may be restarted on this path.
+            // Capture its exact SCM configuration before any transition mutation.
+            var observed = await ReadInstalledServiceAsync(cancellationToken);
+            managedPath = ManagedServicePath;
+            if (!IsManagedService(observed))
+            { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
+        }
+        // Without a store there is nothing native, and nothing more is read.
+        NativeStorePresence store = priorNativeSelection is null
+            ? WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) : NativeStorePresence.Absent;
+        bool nativeService = store != NativeStorePresence.Absent && state is not null && await IsNativeServiceAsync(cancellationToken);
         return new(
-            new(state is not null, state == SetupServiceState.Running),
+            new(state is not null, state == SetupServiceState.Running)
+            {
+                Kind = priorNativeSelection is not null ? SetupServicePredecessorKind.Native
+                    : state is null ? SetupServicePredecessorKind.Absent
+                    : nativeService ? SetupServicePredecessorKind.UnopenedNative
+                    : SetupServicePredecessorKind.Managed,
+                ExecutablePath = managedPath,
+                ManagedStartRefusal = DescribeManagedStartRefusal(store),
+                // Only a switch from managed. No managed Service ran since a
+                // native one took over, so an upgrade of that one skips this.
+                NativeSwitchRefusal = incomingMailbox is not null && priorNativeSelection is null && state is not null
+                    ? SwitchFromManaged.DescribeRefusalBeforeStop() : null,
+            },
             new(
                 tray,
                 sessionAgent,
@@ -182,23 +307,209 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         };
     }
 
-    public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
+    // Recognizes a native Service by where its image is, and nothing else, so
+    // a managed one that was reconfigured by hand is still replaced.
+    private async Task<bool> IsNativeServiceAsync(CancellationToken cancellationToken) =>
+        WindowsNativeEpochFiles.RunsFromStore(paths.NativeStoreDirectory, (await ReadInstalledServiceAsync(cancellationToken)).CommandLine);
+
+    // For the capture, which runs before any change. A failure there is all
+    // that the user sees of this Setup.
+    private async Task<SetupCandidateServiceObservation> ReadInstalledServiceAsync(CancellationToken cancellationToken)
     {
-        await StopServiceAndWaitForExitAsync(cancellationToken);
-        guardianQuiescenceGuard.EnsureClear();
+        try { return await ReadPredecessorService(cancellationToken); }
+        catch (Win32Exception failure)
+        {
+            throw new InvalidOperationException("Setup could not read the settings of the installed OpenBlade service. The installed version was not changed. "
+                + "Restart Windows, then try again.", failure);
+        }
     }
 
-    public Task<ISetupPayloadTransaction> StagePayloadAsync(CancellationToken cancellationToken)
+    private string? DescribeManagedStartRefusal(NativeStorePresence store) => store switch
+    {
+        NativeStorePresence.Absent => null,
+        NativeStorePresence.DeletePending => WindowsNativeEpochFiles.StoreIsBeingDeleted(paths.NativeStoreDirectory).Message,
+        _ when HoldsFencingSelection() => "This installer cannot start OpenBlade on this computer. "
+            + "A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again.",
+        _ => null,
+    };
+
+    // A released Setup can replace or remove a native Service without retiring
+    // its epoch. Every managed Service then refuses to start. Only a selection
+    // that was read and checked says so; whatever cannot be read does not.
+    private bool HoldsFencingSelection()
+    {
+        try
+        {
+            using var store = ReadNativeStore(paths.NativeStoreDirectory);
+            return store.ReadCurrent() is { } selected && NativeEpochRecord.FencesManagedService(selected);
+        }
+        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(HoldsFencingSelection), failure);
+            return false;
+        }
+    }
+
+    private string ManagedServicePath => Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
+    private bool IsManagedService(SetupCandidateServiceObservation observed) =>
+        observed.ServiceType == 0x10 && observed.StartType == 2 && observed.Account == "LocalSystem"
+        && observed.CommandLine == $"\"{ManagedServicePath}\"";
+
+    // A guardian ends by itself when its Service stops. While the Service runs,
+    // only the checks after its stop can tell whether one stayed, but a
+    // reservation that is not that Service's stays in any case.
+    public async Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken)
+    {
+        SetupServiceStatus? service = await serviceControl.GetStatusAsync(ServiceName, cancellationToken);
+        if (service?.State == SetupServiceState.Running) { guardianQuiescenceGuard.EnsureNoForeignReservation(service.ProcessId); }
+        else { guardianQuiescenceGuard.EnsureClear(); }
+    }
+
+    public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
+    {
+        long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
+        SetupServiceState? state = await serviceControl.GetStateAsync(ServiceName, cancellationToken);
+        // Rollback calls this again to confirm that nothing runs. The handoff
+        // was confirmed once, against a process that has exited since.
+        bool needsHandoff = incomingMailbox is not null && selectedNativeTransaction?.HasManagedHandoff != true;
+        if (needsHandoff && state != SetupServiceState.Running) { await CloseNeverStartedSelectionAsync(state, cancellationToken); }
+        using var managedStop = needsHandoff ? await CaptureManagedMailboxStopAsync(state, cancellationToken) : null;
+
+        await StopPredecessorServiceAsync(nativeStop, [ServiceNotActive], cancellationToken);
+        stopStarted += await WaitForGuardianExitAsync(cancellationToken);
+        if (managedStop is not null)
+        {
+            var transfer = managedTransfer ?? throw new IOException("Managed handoff request was not retained.");
+            await SetupManagedMailboxAdmission.ConfirmAsync(managedStop, transfer,
+                TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
+            // The stop itself may leave a HyperBoost restore or a laptop control
+            // unfinished. Not before the exit is confirmed: without that record
+            // the managed Service could not start again after this refusal.
+            SwitchFromManaged.RequireFinishedAfterStop();
+            (selectedNativeTransaction ?? throw new IOException("Native payload must be staged before managed handoff."))
+                .BindManagedHandoff(transfer);
+            managedTransfer = null;
+        }
+        await ConfirmNativeStopAsync(nativeStop, TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
+        ServiceTransition = priorNativeSelection is null ? SetupServiceTransition.ManagedPrepared : SetupServiceTransition.NativeRetired;
+    }
+
+    // An earlier run may have left its epoch open. The managed Service refuses
+    // to start behind it, so no handoff could ever follow. When nothing native
+    // started from that epoch it is closed here, and the run ends: the handoff
+    // still needs the managed Service running. The proof is custody's own, read
+    // from disk. Whatever it refuses leaves the selection to the handoff
+    // capture below, which refuses it as before.
+    private async Task CloseNeverStartedSelectionAsync(SetupServiceState? state, CancellationToken cancellationToken)
+    {
+        if (priorNativeSelection is null) { return; }
+        try { priorNativeSelection.RetireNeverStarted(); }
+        catch (Exception refusal) when (refusal is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(CloseNeverStartedSelectionAsync), refusal);
+            return;
+        }
+        ServiceTransition = SetupServiceTransition.NativeRetired;
+        if (state is not null) { await ReturnServiceFromClosedEpochAsync(priorNativeSelection, cancellationToken); }
+        throw new SetupNativeRecordsClosedException();
+    }
+
+    // The earlier run may have ended after it configured the Service for the
+    // closed epoch and before it asked Windows to start it. An ordinary Setup
+    // refuses to replace such a Service, so the managed path goes back here,
+    // without a start. The records are closed first, because closing them is
+    // the proof that nothing started. A run that ends in between is repeated:
+    // the closed epoch passes the same check again.
+    private async Task ReturnServiceFromClosedEpochAsync(WindowsNativeInstalledSelection closed, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string configured = (await ReadPredecessorService(cancellationToken)).CommandLine;
+            if (!WindowsNativeEpochFiles.RunsFromStore(closed.StoreRoot, configured)) { return; }
+            if (!string.Equals(configured, $"\"{closed.ServicePath}\"", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new SetupNativeRecordsClosedException($"Setup does not expect this file of the OpenBlade service: '{configured.Trim('"')}'. "
+                    + "Report this at https://github.com/OpenBladeProject/openblade-core/issues.");
+            }
+            // Also when that file is missing. The previous version's installer
+            // brings it back, but refuses a Service that names a native image.
+            await ConfigureServiceAsync(startService: false, cancellationToken, ManagedServicePath);
+        }
+        catch (Exception failure) when (failure is not (SetupNativeRecordsClosedException or OperationCanceledException))
+        {
+            throw new SetupNativeRecordsClosedException("OpenBlade is stopped. Setup closed the records of an install that did not finish, "
+                + "but could not return the OpenBlade service to the previous version. Run this installer again.", failure);
+        }
+    }
+
+    private async Task<ISetupOriginalManagedProcess> CaptureManagedMailboxStopAsync(SetupServiceState? state, CancellationToken token)
+    {
+        if (priorNativeSelection is { Record.Phase: not NativeEpochPhase.Retired })
+        { throw new IOException("Native mailbox observation requires a running handoff-capable managed upgrade first."); }
+        if (state != SetupServiceState.Running)
+        {
+            throw new InvalidOperationException("This installer takes over from a running version of OpenBlade, and OpenBlade is not running. "
+                + "Run the previous version's installer, then run this installer again.");
+        }
+        var files = OpenManagedHandoffStore();
+        ISetupOriginalManagedProcess? original = null;
+        IAuthenticatedManagedPackage? authenticated = null;
+        try
+        {
+            byte[] runBytes = files.ReadCurrent() ?? throw new IOException("Managed handoff upgrade prerequisite is missing.");
+            var run = ManagedMailboxRun.Parse(runBytes);
+            using var bound = files.OpenFile(Path.Combine(files.Root, "run-binding-" + run.Run + ".bin"));
+            var binding = ManagedMailboxBuildBinding.Parse(WindowsNativeEpochFiles.ReadBounded(bound));
+            var incoming = incomingMailbox ?? throw new IOException("Incoming mailbox package identity is unavailable.");
+            if (binding.RunDigest != NativeCanonical.Digest(runBytes) || binding.Installation != incoming.Installation)
+            { throw new IOException("Managed predecessor installation/run differs from the authenticated incoming package."); }
+            // The incoming package's trust domain authenticates its managed predecessor.
+            authenticated = incoming.Trust.OpenCachedManaged(files, binding.Package);
+            if (authenticated.Installation != binding.Installation || authenticated.EnrollmentDigest != binding.Enrollment)
+            { throw new IOException("Managed predecessor trust enrollment changed."); }
+            var identity = authenticated.AuthenticateInstalled(paths.InstallDirectory);
+            if (identity.Executable != run.Executable || identity.Closure != run.Assembly || identity.Module != run.Module)
+            { throw new IOException("Managed original build differs from its signed preserved package."); }
+            using var installed = OpenProtectedFolder(paths.InstallDirectory);
+            using var executable = installed.OpenFile(Path.Combine(installed.Root, "OpenBlade.Service.exe"));
+            string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(executable));
+            if (digest != run.Executable) { throw new IOException("Managed handoff build differs from the original run."); }
+            original = RetainPredecessorProcess(await ReadPredecessorService(token),
+                Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe"), digest);
+            if (run.Process != original.Launch.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":"
+                + original.Launch.CreationFileTimeUtc.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            { throw new IOException("Managed handoff run belongs to a different process instance."); }
+            managedTransfer = new(files, runBytes, new(NativeCanonical.Digest(runBytes),
+                incoming.Installation, nativeRequest.ToString("N"), incoming.Package), authenticated);
+            return original;
+        }
+        catch { authenticated?.Dispose(); original?.Dispose(); files.Dispose(); throw; }
+    }
+
+    public async Task<ISetupPayloadTransaction> StagePayloadAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         dotNetRuntimeAdmission.EnsureAvailable();
-        return SetupPayloadTransaction.StageAsync(
+        var payload = await SetupPayloadTransaction.StageAsync(
             paths,
             payloadDirectory,
             payloadFileSystem,
             cancellationToken,
             progressReporter,
             guardianQuiescenceGuard.EnsureClear);
+        if (selectedNativePackage is null) { return payload; }
+        try
+        {
+            BindSelectedNativeTransaction(new SetupNativePackageTransaction(payload,
+                OpenNativeProductStore(), selectedNativePackage, nativeRequest,
+                readiness: NativeReadiness, managedTransfer: managedTransfer));
+            managedTransfer = null;
+            selectedNativePackage = null;
+            return selectedNativeTransaction ?? throw new InvalidOperationException("Native selection was not bound.");
+        }
+        catch { await payload.DisposeAsync(); throw; }
+
     }
 
     public async Task RestoreServiceInstallStateAsync(
@@ -206,29 +517,95 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(priorState);
+        if (selectedNativeTransaction?.RequiresExplicitNativeRecovery == true
+            || priorState.Kind == SetupServicePredecessorKind.Native && priorNativeSelection is null
+            || ServiceTransition is SetupServiceTransition.NativeRetirementPossible or SetupServiceTransition.NativeRetired)
+        { throw new NativeRecoveryException(NativeRecoveryReason.PreStartTransitionInterrupted, "Native predecessor retirement requires explicit recovery; a retired or unprepared service path cannot be restored."); }
+        if (priorState.Kind == SetupServicePredecessorKind.Native)
+        {
+            await RestoreNativeServiceAsync(priorNativeSelection!, priorState.WasRunning, cancellationToken);
+            return;
+        }
         if (!priorState.Existed)
         {
             await RemoveServiceAsync(cancellationToken);
             return;
         }
 
-        SetupServiceState? current = await serviceControl.GetStateAsync(ServiceName, cancellationToken);
+        SetupServiceState? current = await ReadSettledServiceStateAsync(cancellationToken);
         if (priorState.WasRunning)
         {
-            if (current != SetupServiceState.Running)
+            bool stopped = current != SetupServiceState.Running;
+            if (stopped || selectedNativeTransaction is not null)
             {
-                await ConfigureServiceAsync(startService: true, cancellationToken);
+                await ConfigureServiceAsync(startService: false, cancellationToken, RestoreManagedPath(priorState));
             }
+            if (stopped) { await StartInstalledServiceAgainAsync(paths.InstallDirectory, cancellationToken); }
 
             await VerifyServiceHealthAsync("rollback", cancellationToken);
             return;
         }
 
         await StopServiceAndWaitForExitAsync(cancellationToken);
-        if (current is null)
+        if (current is null || selectedNativeTransaction is not null)
         {
-            await ConfigureServiceAsync(startService: false, cancellationToken);
+            // Configuration may already name the incoming native image even
+            // though StartService was never submitted. Restore the captured path
+            // for a stopped predecessor too, without starting it.
+            await ConfigureServiceAsync(startService: false, cancellationToken, RestoreManagedPath(priorState));
         }
+    }
+
+    // For an epoch that Setup did not change. Windows still names its Service.
+    private async Task RestoreNativeServiceAsync(WindowsNativeInstalledSelection selection, bool wasRunning, CancellationToken cancellationToken)
+    {
+        selection.RequireCurrent();
+        if (!wasRunning) { return; }
+        bool running = await ReadSettledServiceStateAsync(cancellationToken) == SetupServiceState.Running;
+        var (image, digest) = (selection.ServicePath, selection.ServiceSha256);
+        if ((await ReadPredecessorService(cancellationToken)).CommandLine != $"\"{image}\"")
+        { throw new InvalidDataException("Windows names another file for the OpenBlade service, so Setup did not start it."); }
+        // The Service starts as it does with Windows, when no Setup holds its files.
+        selection.Dispose();
+        if (!running) { await StartInstalledServiceAgainAsync(Path.GetDirectoryName(image)!, cancellationToken); }
+        await VerifyServiceHealthAsync("rollback", cancellationToken,
+            (token, _) => NativeReadiness.VerifyRunningAsync(image, digest, token), ServiceHealthTimeout);
+    }
+
+    // A Service that took longer to stop than Setup waits is still stopping, and
+    // Windows starts one again by itself after a crash.
+    private async Task<SetupServiceState?> ReadSettledServiceStateAsync(CancellationToken cancellationToken)
+    {
+        long started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            try { return await serviceControl.GetStateAsync(ServiceName, cancellationToken); }
+            catch (InvalidOperationException) when (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30)) { }
+            await Task.Delay(ServiceStatePoll, cancellationToken);
+        }
+    }
+
+    // After a run that stopped the Service and then refused. A Service that
+    // starts beside an open reservation blocks its own hardware access, but not
+    // the guardian that owns the fans, so Setup does not start one beside it.
+    private async Task StartInstalledServiceAgainAsync(string directory, CancellationToken cancellationToken)
+    {
+        // Windows can report the Service stopped before its process has ended.
+        // Until then the process keeps its locks and can still close the reservation.
+        await SetupServiceQuiescence.StopAsync(serviceControl, processOperations, directory, TimeSpan.FromSeconds(30), cancellationToken);
+        try { guardianQuiescenceGuard.EnsureNoFanOwner(); }
+        catch (InvalidOperationException refusal)
+        { throw new InvalidOperationException("OpenBlade was not started again, because Fan Stop may still control the fans. It starts when the computer restarts.", refusal); }
+        // Windows may have started it since Setup read its state.
+        await StartServiceAsync(cancellationToken, ServiceAlreadyRunning);
+    }
+
+    private string RestoreManagedPath(SetupServiceInstallState priorState)
+    {
+        string expected = Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
+        if (selectedNativeTransaction is not null && priorState.ExecutablePath != expected)
+        { throw new InvalidDataException("Managed rollback requires the exact captured predecessor path."); }
+        return priorState.ExecutablePath ?? expected;
     }
 
     public async Task WriteAuthorizedUserSidAsync(string sid, CancellationToken cancellationToken)
@@ -292,9 +669,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     private async Task ConfigureServiceAsync(
         bool startService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? restoredManagedPath = null)
     {
-        string serviceExecutable = Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
+        string serviceExecutable = restoredManagedPath ?? selectedNativeTransaction?.SelectedServicePath() ?? Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
         bool serviceExists = await serviceControl.ExistsAsync(ServiceName, cancellationToken);
         await serviceControl.RunAsync(
             [serviceExists ? "config" : "create", ServiceName, "binPath=", $"\"{serviceExecutable}\"", "start=", "auto", "obj=", "LocalSystem", "DisplayName=", "OpenBlade Service"],
@@ -308,26 +685,50 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         await serviceControl.RunAsync(["failureflag", ServiceName, "1"], Array.Empty<int>(), cancellationToken);
         if (startService)
         {
-            await serviceControl.RunAsync(["start", ServiceName], Array.Empty<int>(), cancellationToken);
-            await serviceControl.WaitForStateAsync(
-                ServiceName,
-                SetupServiceState.Running,
-                TimeSpan.FromSeconds(30),
-                cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (restoredManagedPath is null) { selectedNativeTransaction?.MarkNativeStartupPossible(); }
+            await StartServiceAsync(cancellationToken);
         }
+    }
+
+    private async Task StartServiceAsync(CancellationToken cancellationToken, params int[] acceptedStartErrors)
+    {
+        await serviceControl.RunAsync(["start", ServiceName], acceptedStartErrors, cancellationToken);
+        await serviceControl.WaitForStateAsync(
+            ServiceName,
+            SetupServiceState.Running,
+            TimeSpan.FromSeconds(30),
+            cancellationToken);
     }
 
     public Task VerifyServiceHealthAsync(CancellationToken cancellationToken)
         => VerifyServiceHealthAsync("install", cancellationToken);
 
-    private async Task VerifyServiceHealthAsync(string purpose, CancellationToken cancellationToken)
+    internal Task VerifyCandidateServiceHealthAsync(
+        SetupCandidateLaunch expectedLaunch,
+        ISetupRetainedCandidateLaunch retainedLaunch,
+        Func<CancellationToken, Task<SetupCandidateServiceObservation>> readService,
+        SetupServiceHealthProbe probe,
+        CancellationToken cancellationToken)
     {
+        var candidate = new SetupCandidateServiceVerification(expectedLaunch, retainedLaunch, readService);
+        return VerifyServiceHealthAsync("candidate", cancellationToken,
+            (token, timing) => probe.VerifyAsync(token, timing, candidate));
+    }
+
+    private async Task VerifyServiceHealthAsync(
+        string purpose,
+        CancellationToken cancellationToken,
+        Func<CancellationToken, SetupServiceHealthTiming, Task>? verifyCandidate = null,
+        TimeSpan? limit = null)
+    {
+        TimeSpan budget = limit ?? (verifyCandidate is null ? ServiceHealthTimeout : CandidateServiceHealthTimeout);
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         long deadlineArmedQpc = Stopwatch.GetTimestamp();
-        timeout.CancelAfter(ServiceHealthTimeout);
+        timeout.CancelAfter(budget);
         for (int attempt = 1; ; attempt++)
         {
-            var timing = new SetupServiceHealthTiming(purpose, ServiceHealthTimeout)
+            var timing = new SetupServiceHealthTiming(purpose, budget)
             {
                 DeadlineArmedQpc = deadlineArmedQpc,
             };
@@ -335,7 +736,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             string? cause = null;
             try
             {
-                await healthProbe.VerifyWithTimingAsync(timeout.Token, timing);
+                await (verifyCandidate ?? healthProbe.VerifyWithTimingAsync)(timeout.Token, timing);
                 return;
             }
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
@@ -343,10 +744,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                 outcome = nameof(TimeoutException);
                 cause = exception.GetType().Name;
                 throw new TimeoutException(
-                    $"The OpenBlade service did not respond to its health check within {ServiceHealthTimeout.TotalSeconds:0} seconds.",
+                    $"The OpenBlade service did not respond to its health check within {budget.TotalSeconds:0} seconds.",
                     exception);
             }
-            catch (IOException exception) when (attempt == 1
+            // Candidate identity and retained-generation failures can also be IOExceptions.
+            catch (IOException exception) when (verifyCandidate is null && attempt == 1
                 && timing.Connect.Succeeded && !timeout.IsCancellationRequested
                 && exception is not IpcProtocolVersionMismatchException)
             {
@@ -389,13 +791,14 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     }
 
     public Task InstallSessionAgentStartupAsync(CancellationToken cancellationToken)
+        => RegisterSessionAgentStartupAsync(selectedNativeTransaction?.SelectedAgentPath()
+            ?? Path.Combine(paths.InstallDirectory, "OpenBlade.SessionAgent.exe"), cancellationToken);
+
+    private Task RegisterSessionAgentStartupAsync(string executable, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         signInTaskScheduler.Register(new SignInTaskDefinition(
-            SignInTaskNames.SessionAgent,
-            Path.Combine(paths.InstallDirectory, "OpenBlade.SessionAgent.exe"),
-            paths.InstallDirectory,
-            null,
+            SignInTaskNames.SessionAgent, executable, Path.GetDirectoryName(executable)!, null,
             "Starts the OpenBlade Session Agent when you sign in."));
         DeleteSessionAgentStartupFiles();
         return Task.CompletedTask;
@@ -413,6 +816,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         SetupStartupRegistration prior,
         CancellationToken cancellationToken)
     {
+        RequireSafeStartupRestoration();
         switch (prior)
         {
             case SetupStartupRegistration.Shortcut:
@@ -434,20 +838,32 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         SetupStartupRegistration prior,
         CancellationToken cancellationToken)
     {
+        RequireSafeStartupRestoration();
+        string agent = InstalledAgentPath;
         switch (prior)
         {
             case SetupStartupRegistration.Shortcut:
                 await shortcutWriter.CreateAsync(
                     new ShortcutRequest(
                         paths.SessionAgentStartupFile,
-                        Path.Combine(paths.InstallDirectory, "OpenBlade.SessionAgent.exe"),
-                        paths.InstallDirectory),
+                        agent,
+                        Path.GetDirectoryName(agent)!),
                     cancellationToken).ConfigureAwait(false);
                 break;
             case SetupStartupRegistration.SignInTask:
-                await InstallSessionAgentStartupAsync(cancellationToken).ConfigureAwait(false);
+                await RegisterSessionAgentStartupAsync(agent, cancellationToken).ConfigureAwait(false);
                 break;
         }
+    }
+
+    private string InstalledAgentPath => priorNativeSelection?.AgentPath ?? Path.Combine(paths.InstallDirectory, "OpenBlade.SessionAgent.exe");
+
+    private void RequireSafeStartupRestoration()
+    {
+        if (selectedNativeTransaction?.RequiresExplicitNativeRecovery == true
+            || ServiceTransition is SetupServiceTransition.NativeRetirementPossible or SetupServiceTransition.NativeRetired)
+        { throw new NativeRecoveryException(NativeRecoveryReason.PreStartTransitionInterrupted, "Startup restoration requires a safe managed predecessor; native recovery remains fenced."); }
+        priorNativeSelection?.RequireCurrent();
     }
 
     private void DeleteTrayStartupFiles()
@@ -577,21 +993,63 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     public async Task RemoveServiceAsync(CancellationToken cancellationToken)
     {
-        await StopServiceAndWaitForExitAsync(cancellationToken);
+        long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
+        await StopPredecessorServiceAsync(nativeStop, [ServiceDoesNotExist, ServiceNotActive], cancellationToken);
         if (!await serviceControl.ExistsAsync(ServiceName, cancellationToken))
         {
             guardianQuiescenceGuard.EnsureClear();
+            await ConfirmNativeStopAsync(nativeStop, TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        guardianQuiescenceGuard.EnsureClear();
+        stopStarted += await WaitForGuardianExitAsync(cancellationToken);
+        await ConfirmNativeStopAsync(nativeStop, TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
+        ServiceTransition = SetupServiceTransition.RemovalPossible;
         await serviceControl.RunAsync(["delete", ServiceName], [ServiceDoesNotExist], cancellationToken);
         await serviceControl.WaitForDeletionAsync(ServiceName, TimeSpan.FromSeconds(30), cancellationToken);
+    }
+
+    // The guardian of a stopped Service returns the fans to Automatic and ends
+    // by itself, which can take a moment longer than the Service. Returns the
+    // time this took, which does not count against the Service's stop budget.
+    private async Task<long> WaitForGuardianExitAsync(CancellationToken cancellationToken)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (true)
+        {
+            try
+            {
+                guardianQuiescenceGuard.EnsureClear();
+                return System.Diagnostics.Stopwatch.GetTimestamp() - started;
+            }
+            catch (InvalidOperationException) when (System.Diagnostics.Stopwatch.GetElapsedTime(started) < guardianExitTimeout) { }
+            await Task.Delay(GuardianExitPoll, cancellationToken);
+        }
     }
 
     private Task StopServiceAndWaitForExitAsync(CancellationToken cancellationToken) =>
         SetupServiceQuiescence.StopAsync(serviceControl, processOperations,
             paths.InstallDirectory, TimeSpan.FromSeconds(30), cancellationToken);
+
+    // The managed quiescence above admits only the installed managed executable,
+    // so it refuses a running native predecessor. That predecessor's exact
+    // retained launch confirms its own exit later in ConfirmNativeStopAsync.
+    private async Task StopPredecessorServiceAsync(
+        ISetupOriginalManagedProcess? nativeStop, int[] acceptedStopErrors, CancellationToken cancellationToken)
+    {
+        if (nativeStop is null)
+        {
+            await StopServiceAndWaitForExitAsync(cancellationToken);
+            return;
+        }
+        await serviceControl.RunAsync(["stop", ServiceName], acceptedStopErrors, cancellationToken);
+        await serviceControl.WaitForStateAsync(
+            ServiceName,
+            SetupServiceState.Stopped,
+            TimeSpan.FromSeconds(30),
+            cancellationToken);
+    }
 
     public Task StopTrayAsync(CancellationToken cancellationToken)
     {
@@ -604,15 +1062,17 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             cancellationToken);
     }
 
-    public Task StopSessionAgentAsync(CancellationToken cancellationToken)
+    public async Task StopSessionAgentAsync(CancellationToken cancellationToken)
     {
-        string installedAgent = Path.Combine(paths.InstallDirectory, "OpenBlade.SessionAgent.exe");
-        return StopInstalledProcessAsync(
+        string installedAgent = InstalledAgentPath;
+        await StopInstalledProcessAsync(
             "OpenBlade.SessionAgent",
             installedAgent,
             SessionAgentShutdownEndpoint.ForExecutablePath(installedAgent),
             "session agent",
             cancellationToken);
+        priorNativeSelection?.Dispose();
+        priorNativeSelection = null;
     }
 
     private async Task StopInstalledProcessAsync(
@@ -677,9 +1137,13 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
     }
 
+    public bool HoldsReplacedVersion() => SetupPayloadLeftovers.AnyHoldsReplacedVersion(paths, payloadFileSystem);
+
     public Task RemoveBinariesAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        guardianQuiescenceGuard.EnsureClear();
+        SetupPayloadLeftovers.RemoveAll(paths, payloadFileSystem, guardianQuiescenceGuard.EnsureClear);
         guardianQuiescenceGuard.EnsureClear();
         DeleteOwnedDirectoryIfPresent(paths.InstallDirectory, paths.ProgramFilesRoot);
 

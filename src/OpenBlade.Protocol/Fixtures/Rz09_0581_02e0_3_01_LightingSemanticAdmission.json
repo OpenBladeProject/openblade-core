@@ -52,7 +52,9 @@
     "wheel",
     "ripple",
     "ambientAwareness",
-    "fire"
+    "audioMeter",
+    "fire",
+    "sequence"
   ],
   "supportedRefreshRates": [
     "thirtyHz",

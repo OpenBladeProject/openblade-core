@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/build/">
     <Project Path="build/tools/OpenBlade.LocalDevDeployment.Tool/OpenBlade.LocalDevDeployment.Tool.csproj" />
+    <Project Path="build/tools/OpenBlade.NativeInventory.Tool/OpenBlade.NativeInventory.Tool.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/OpenBlade.Capture/OpenBlade.Capture.csproj" />
@@ -14,6 +15,7 @@
     <Project Path="src/OpenBlade.FanStop.Core/OpenBlade.FanStop.Core.csproj" />
     <Project Path="src/OpenBlade.FanStop.Guardian/OpenBlade.FanStop.Guardian.csproj" />
     <Project Path="src/OpenBlade.FirmwareSmoke/OpenBlade.FirmwareSmoke.csproj" />
+    <Project Path="src/OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj" />
     <Project Path="src/OpenBlade.Platform/OpenBlade.Platform.csproj" />
     <Project Path="src/OpenBlade.PmSupervisor/OpenBlade.PmSupervisor.csproj" />
     <Project Path="src/OpenBlade.Protocol/OpenBlade.Protocol.csproj" />

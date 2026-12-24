@@ -1,0 +1,430 @@
+# Recorded by SnapTapDriverNativeVectorTests; regenerate with OPENBLADE_REGENERATE_NATIVE_SNAP_TAP_DRIVER_VECTORS set to this directory.
+# profile|name|id|automatic|validated|service|file|control prefix|control ancestor|keyboard hardware id|keyboard prefix|keyboard ancestor
+profile|Blade 16 - RZ09-0581|02E0|1|1|RzDev_02e0|RzDev_02e0.sys|RZCONTROL\VID_1532&PID_02E0&MI_00\|USB\VID_1532&PID_02E0&MI_02\|HID\VID_1532&PID_02E0&MI_01&COL01|HID\VID_1532&PID_02E0&MI_01&COL01\|USB\VID_1532&PID_02E0&MI_01\
+profile|Blade 16 - RZ09-0528|02C6|1|0|RzDev_02c6|RzDev_02c6.sys|RZCONTROL\VID_1532&PID_02C6&MI_00\|USB\VID_1532&PID_02C6&MI_02\|HID\VID_1532&PID_02C6&MI_01&COL01|HID\VID_1532&PID_02C6&MI_01&COL01\|USB\VID_1532&PID_02C6&MI_01\
+profile|Blade 16 - RZ09-0483|029F|1|0|RzDev_029f|RzDev_029f.sys|RZCONTROL\VID_1532&PID_029F&MI_00\|USB\VID_1532&PID_029F&MI_02\|HID\VID_1532&PID_029F&MI_01&COL01|HID\VID_1532&PID_029F&MI_01&COL01\|USB\VID_1532&PID_029F&MI_01\
+profile|Blade 14 - RZ09-0482|029D|1|0|RzDev_029d|RzDev_029d.sys|RZCONTROL\VID_1532&PID_029D&MI_00\|USB\VID_1532&PID_029D&MI_02\|HID\VID_1532&PID_029D&MI_01&COL01|HID\VID_1532&PID_029D&MI_01&COL01\|USB\VID_1532&PID_029D&MI_01\
+profile|Blade 14 - RZ09-0530|02C5|1|0|RzDev_02c5|RzDev_02c5.sys|RZCONTROL\VID_1532&PID_02C5&MI_00\|USB\VID_1532&PID_02C5&MI_02\|HID\VID_1532&PID_02C5&MI_01&COL01|HID\VID_1532&PID_02C5&MI_01&COL01\|USB\VID_1532&PID_02C5&MI_01\
+profile|Blade 15 Base Model (Early 2020) - RZ09-0328|0255|1|0|RzDev_0255|RzDev_0255.sys|RZCONTROL\VID_1532&PID_0255&MI_00\|USB\VID_1532&PID_0255&MI_02\|HID\VID_1532&PID_0255&MI_01&COL01|HID\VID_1532&PID_0255&MI_01&COL01\|USB\VID_1532&PID_0255&MI_01\
+profile|Blade 18 - RZ09-0484|02A0|1|0|RzDev_02a0|RzDev_02a0.sys|RZCONTROL\VID_1532&PID_02A0&MI_00\|USB\VID_1532&PID_02A0&MI_02\|HID\VID_1532&PID_02A0&MI_01&COL01|HID\VID_1532&PID_02A0&MI_01&COL01\|USB\VID_1532&PID_02A0&MI_01\
+# find|bios manufacturer|bios product|system manufacturer|system product|profile or ~
+find|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|Blade 16 - RZ09-0581
+find|Razer|Blade 16 - RZ09-0528|Razer|Blade 16 - RZ09-0528|Blade 16 - RZ09-0528
+find|Razer|Blade 16 - RZ09-0483|Razer|Blade 16 - RZ09-0483|Blade 16 - RZ09-0483
+find|Razer|Blade 14 - RZ09-0482|Razer|Blade 14 - RZ09-0482|Blade 14 - RZ09-0482
+find|Razer|Blade 14 - RZ09-0530|Razer|Blade 14 - RZ09-0530|Blade 14 - RZ09-0530
+find|Razer|Blade 15 Base Model (Early 2020) - RZ09-0328|Razer|Blade 15 Base Model (Early 2020) - RZ09-0328|Blade 15 Base Model (Early 2020) - RZ09-0328
+find|Razer|Blade 18 - RZ09-0484|Razer|Blade 18 - RZ09-0484|Blade 18 - RZ09-0484
+find|razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|~
+find|Razer|Blade 16 - RZ09-0581|RAZER|Blade 16 - RZ09-0581|~
+find|Razer |Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|~
+find|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0528|~
+find|Razer|BLADE 16 - RZ09-0581|Razer|BLADE 16 - RZ09-0581|~
+find|Razer|Blade 16 - RZ09-0581 |Razer|Blade 16 - RZ09-0581 |~
+find|Razer|Blade 15 - RZ09-0369|Razer|Blade 15 - RZ09-0369|~
+find|Razer|Blade 16 - RZ09-0581x|Razer|Blade 16 - RZ09-0581x|~
+find|Razer||Razer||~
+find|<null>|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|~
+find|Razer|<null>|Razer|<null>|~
+find|Razer|Blade 16 - RZ09-0581|<null>|Blade 16 - RZ09-0581|~
+find|<null>|<null>|<null>|<null>|~
+# constant|name|value
+constant|NotificationIoControlCode|88883018
+constant|SendInputIoControlCode|88883020
+constant|SetInputHookIoControlCode|88883024
+constant|ClearInputHookIoControlCode|8888302C
+constant|EnumInputHookIoControlCode|88883030
+constant|EnableInputHookIoControlCode|88883034
+constant|HookIndexLength|4
+constant|OutputLength|20
+constant|ClearHookLength|20
+constant|HookRecordLength|124
+constant|NotificationLength|130
+constant|EnumTerminalWin32ErrorCode|1F
+constant|MaximumHookEnumerationCount|100
+# encode|kind|purpose|scan|record or throw
+scans|SnapTap|1E,20
+encode|hook|SnapTap|00|throw
+encode|clear|SnapTap|00|throw
+encode|down|SnapTap|00|throw
+encode|up|SnapTap|00|throw
+encode|hook|SnapTap|1E|124,4=01,A=1E
+encode|clear|SnapTap|1E|20,4=01,A=1E
+encode|down|SnapTap|1E|20,4=01,A=1E
+encode|up|SnapTap|1E|20,4=01,A=1E,C=01
+encode|hook|SnapTap|1F|throw
+encode|clear|SnapTap|1F|throw
+encode|down|SnapTap|1F|throw
+encode|up|SnapTap|1F|throw
+encode|hook|SnapTap|20|124,4=01,A=20
+encode|clear|SnapTap|20|20,4=01,A=20
+encode|down|SnapTap|20|20,4=01,A=20
+encode|up|SnapTap|20|20,4=01,A=20,C=01
+encode|hook|SnapTap|3A|throw
+encode|clear|SnapTap|3A|throw
+encode|down|SnapTap|3A|throw
+encode|up|SnapTap|3A|throw
+encode|hook|SnapTap|3B|throw
+encode|clear|SnapTap|3B|throw
+encode|down|SnapTap|3B|throw
+encode|up|SnapTap|3B|throw
+encode|hook|SnapTap|40|throw
+encode|clear|SnapTap|40|throw
+encode|down|SnapTap|40|throw
+encode|up|SnapTap|40|throw
+encode|hook|SnapTap|44|throw
+encode|clear|SnapTap|44|throw
+encode|down|SnapTap|44|throw
+encode|up|SnapTap|44|throw
+encode|hook|SnapTap|45|throw
+encode|clear|SnapTap|45|throw
+encode|down|SnapTap|45|throw
+encode|up|SnapTap|45|throw
+encode|hook|SnapTap|56|throw
+encode|clear|SnapTap|56|throw
+encode|down|SnapTap|56|throw
+encode|up|SnapTap|56|throw
+encode|hook|SnapTap|57|throw
+encode|clear|SnapTap|57|throw
+encode|down|SnapTap|57|throw
+encode|up|SnapTap|57|throw
+encode|hook|SnapTap|58|throw
+encode|clear|SnapTap|58|throw
+encode|down|SnapTap|58|throw
+encode|up|SnapTap|58|throw
+encode|hook|SnapTap|59|throw
+encode|clear|SnapTap|59|throw
+encode|down|SnapTap|59|throw
+encode|up|SnapTap|59|throw
+encode|hook|SnapTap|11E|throw
+encode|clear|SnapTap|11E|throw
+encode|down|SnapTap|11E|throw
+encode|up|SnapTap|11E|throw
+encode|hook|SnapTap|FFFF|throw
+encode|clear|SnapTap|FFFF|throw
+encode|down|SnapTap|FFFF|throw
+encode|up|SnapTap|FFFF|throw
+scans|FunctionRow|3B,3C,3D,3E,3F,40,41,42,43,44,57,58
+encode|hook|FunctionRow|00|throw
+encode|clear|FunctionRow|00|throw
+encode|down|FunctionRow|00|throw
+encode|up|FunctionRow|00|throw
+encode|hook|FunctionRow|1E|throw
+encode|clear|FunctionRow|1E|throw
+encode|down|FunctionRow|1E|throw
+encode|up|FunctionRow|1E|throw
+encode|hook|FunctionRow|1F|throw
+encode|clear|FunctionRow|1F|throw
+encode|down|FunctionRow|1F|throw
+encode|up|FunctionRow|1F|throw
+encode|hook|FunctionRow|20|throw
+encode|clear|FunctionRow|20|throw
+encode|down|FunctionRow|20|throw
+encode|up|FunctionRow|20|throw
+encode|hook|FunctionRow|3A|throw
+encode|clear|FunctionRow|3A|throw
+encode|down|FunctionRow|3A|throw
+encode|up|FunctionRow|3A|throw
+encode|hook|FunctionRow|3B|124,4=01,A=3B
+encode|clear|FunctionRow|3B|20,4=01,A=3B
+encode|down|FunctionRow|3B|20,4=01,A=3B
+encode|up|FunctionRow|3B|20,4=01,A=3B,C=01
+encode|hook|FunctionRow|40|124,4=01,A=40
+encode|clear|FunctionRow|40|20,4=01,A=40
+encode|down|FunctionRow|40|20,4=01,A=40
+encode|up|FunctionRow|40|20,4=01,A=40,C=01
+encode|hook|FunctionRow|44|124,4=01,A=44
+encode|clear|FunctionRow|44|20,4=01,A=44
+encode|down|FunctionRow|44|20,4=01,A=44
+encode|up|FunctionRow|44|20,4=01,A=44,C=01
+encode|hook|FunctionRow|45|throw
+encode|clear|FunctionRow|45|throw
+encode|down|FunctionRow|45|throw
+encode|up|FunctionRow|45|throw
+encode|hook|FunctionRow|56|throw
+encode|clear|FunctionRow|56|throw
+encode|down|FunctionRow|56|throw
+encode|up|FunctionRow|56|throw
+encode|hook|FunctionRow|57|124,4=01,A=57
+encode|clear|FunctionRow|57|20,4=01,A=57
+encode|down|FunctionRow|57|20,4=01,A=57
+encode|up|FunctionRow|57|20,4=01,A=57,C=01
+encode|hook|FunctionRow|58|124,4=01,A=58
+encode|clear|FunctionRow|58|20,4=01,A=58
+encode|down|FunctionRow|58|20,4=01,A=58
+encode|up|FunctionRow|58|20,4=01,A=58,C=01
+encode|hook|FunctionRow|59|throw
+encode|clear|FunctionRow|59|throw
+encode|down|FunctionRow|59|throw
+encode|up|FunctionRow|59|throw
+encode|hook|FunctionRow|11E|throw
+encode|clear|FunctionRow|11E|throw
+encode|down|FunctionRow|11E|throw
+encode|up|FunctionRow|11E|throw
+encode|hook|FunctionRow|FFFF|throw
+encode|clear|FunctionRow|FFFF|throw
+encode|down|FunctionRow|FFFF|throw
+encode|up|FunctionRow|FFFF|throw
+scans|Combined|1E,20,3B,3C,3D,3E,3F,40,41,42,43,44,57,58
+encode|hook|Combined|00|throw
+encode|clear|Combined|00|throw
+encode|down|Combined|00|throw
+encode|up|Combined|00|throw
+encode|hook|Combined|1E|124,4=01,A=1E
+encode|clear|Combined|1E|20,4=01,A=1E
+encode|down|Combined|1E|20,4=01,A=1E
+encode|up|Combined|1E|20,4=01,A=1E,C=01
+encode|hook|Combined|1F|throw
+encode|clear|Combined|1F|throw
+encode|down|Combined|1F|throw
+encode|up|Combined|1F|throw
+encode|hook|Combined|20|124,4=01,A=20
+encode|clear|Combined|20|20,4=01,A=20
+encode|down|Combined|20|20,4=01,A=20
+encode|up|Combined|20|20,4=01,A=20,C=01
+encode|hook|Combined|3A|throw
+encode|clear|Combined|3A|throw
+encode|down|Combined|3A|throw
+encode|up|Combined|3A|throw
+encode|hook|Combined|3B|124,4=01,A=3B
+encode|clear|Combined|3B|20,4=01,A=3B
+encode|down|Combined|3B|20,4=01,A=3B
+encode|up|Combined|3B|20,4=01,A=3B,C=01
+encode|hook|Combined|40|124,4=01,A=40
+encode|clear|Combined|40|20,4=01,A=40
+encode|down|Combined|40|20,4=01,A=40
+encode|up|Combined|40|20,4=01,A=40,C=01
+encode|hook|Combined|44|124,4=01,A=44
+encode|clear|Combined|44|20,4=01,A=44
+encode|down|Combined|44|20,4=01,A=44
+encode|up|Combined|44|20,4=01,A=44,C=01
+encode|hook|Combined|45|throw
+encode|clear|Combined|45|throw
+encode|down|Combined|45|throw
+encode|up|Combined|45|throw
+encode|hook|Combined|56|throw
+encode|clear|Combined|56|throw
+encode|down|Combined|56|throw
+encode|up|Combined|56|throw
+encode|hook|Combined|57|124,4=01,A=57
+encode|clear|Combined|57|20,4=01,A=57
+encode|down|Combined|57|20,4=01,A=57
+encode|up|Combined|57|20,4=01,A=57,C=01
+encode|hook|Combined|58|124,4=01,A=58
+encode|clear|Combined|58|20,4=01,A=58
+encode|down|Combined|58|20,4=01,A=58
+encode|up|Combined|58|20,4=01,A=58,C=01
+encode|hook|Combined|59|throw
+encode|clear|Combined|59|throw
+encode|down|Combined|59|throw
+encode|up|Combined|59|throw
+encode|hook|Combined|11E|throw
+encode|clear|Combined|11E|throw
+encode|down|Combined|11E|throw
+encode|up|Combined|11E|throw
+encode|hook|Combined|FFFF|throw
+encode|clear|Combined|FFFF|throw
+encode|down|Combined|FFFF|throw
+encode|up|Combined|FFFF|throw
+index|0|4
+index|1|4,0=01
+index|255|4,0=FF
+index|256|4,1=01
+index|16909060|4,0=04,1=03,2=02,3=01
+index|4294967295|4,0=FF,1=FF,2=FF,3=FF
+enabled|1|4,0=01
+enabled|0|4
+# hook|case|record|reported length|type:scan or none|purpose:owned per purpose
+hook|owned-1E|124,4=01,A=1E|124|1:1E|11,00,11
+hook|owned-20|124,4=01,A=20|124|1:20|11,00,11
+hook|owned-3B|124,4=01,A=3B|124|1:3B|00,11,11
+hook|owned-3C|124,4=01,A=3C|124|1:3C|00,11,11
+hook|owned-3D|124,4=01,A=3D|124|1:3D|00,11,11
+hook|owned-3E|124,4=01,A=3E|124|1:3E|00,11,11
+hook|owned-3F|124,4=01,A=3F|124|1:3F|00,11,11
+hook|owned-40|124,4=01,A=40|124|1:40|00,11,11
+hook|owned-41|124,4=01,A=41|124|1:41|00,11,11
+hook|owned-42|124,4=01,A=42|124|1:42|00,11,11
+hook|owned-43|124,4=01,A=43|124|1:43|00,11,11
+hook|owned-44|124,4=01,A=44|124|1:44|00,11,11
+hook|owned-57|124,4=01,A=57|124|1:57|00,11,11
+hook|owned-58|124,4=01,A=58|124|1:58|00,11,11
+hook|released|124,4=01,A=1E,C=01|124|1:1E|10,00,10
+hook|extra-byte|124,4=01,A=1E,123=07|124|1:1E|10,00,10
+hook|leading-byte|124,0=01,4=01,A=1E|124|1:1E|10,00,10
+hook|mouse-type|124,4=02,A=1E|124|2:1E|00,00,00
+hook|type-high-byte|124,4=01,7=01,A=1E|124|16777217:1E|00,00,00
+hook|scan-high-byte|124,4=01,A=1E,B=01|124|1:11E|00,00,00
+hook|other-scan|124,4=01,A=10|124|1:10|00,00,00
+hook|short-reported|124,4=01,A=1E|123|none|-
+hook|long-reported|124,4=01,A=1E|125|none|-
+hook|short-buffer|123,4=01,A=1E|124|none|-
+hook|long-buffer|125,4=01,A=1E|124|1:1E|11,00,11
+hook|zero|124|124|0:00|00,00,00
+# input|case|purpose|record|reported length|decoded:scan:down
+input|down-1E|SnapTap|130,8=02,10=01,16=1E|130|Decoded:1E:1
+input|down-1E|FunctionRow|130,8=02,10=01,16=1E|130|Malformed
+input|down-1E|Combined|130,8=02,10=01,16=1E|130|Decoded:1E:1
+input|up-1E|SnapTap|130,8=02,10=01,16=1E,18=01|130|Decoded:1E:0
+input|up-1E|FunctionRow|130,8=02,10=01,16=1E,18=01|130|Malformed
+input|up-1E|Combined|130,8=02,10=01,16=1E,18=01|130|Decoded:1E:0
+input|down-20|SnapTap|130,8=02,10=01,16=20|130|Decoded:20:1
+input|down-20|FunctionRow|130,8=02,10=01,16=20|130|Malformed
+input|down-20|Combined|130,8=02,10=01,16=20|130|Decoded:20:1
+input|up-20|SnapTap|130,8=02,10=01,16=20,18=01|130|Decoded:20:0
+input|up-20|FunctionRow|130,8=02,10=01,16=20,18=01|130|Malformed
+input|up-20|Combined|130,8=02,10=01,16=20,18=01|130|Decoded:20:0
+input|down-3B|SnapTap|130,8=02,10=01,16=3B|130|Malformed
+input|down-3B|FunctionRow|130,8=02,10=01,16=3B|130|Decoded:3B:1
+input|down-3B|Combined|130,8=02,10=01,16=3B|130|Decoded:3B:1
+input|up-3B|SnapTap|130,8=02,10=01,16=3B,18=01|130|Malformed
+input|up-3B|FunctionRow|130,8=02,10=01,16=3B,18=01|130|Decoded:3B:0
+input|up-3B|Combined|130,8=02,10=01,16=3B,18=01|130|Decoded:3B:0
+input|down-58|SnapTap|130,8=02,10=01,16=58|130|Malformed
+input|down-58|FunctionRow|130,8=02,10=01,16=58|130|Decoded:58:1
+input|down-58|Combined|130,8=02,10=01,16=58|130|Decoded:58:1
+input|up-58|SnapTap|130,8=02,10=01,16=58,18=01|130|Malformed
+input|up-58|FunctionRow|130,8=02,10=01,16=58,18=01|130|Decoded:58:0
+input|up-58|Combined|130,8=02,10=01,16=58,18=01|130|Decoded:58:0
+input|down-1F|SnapTap|130,8=02,10=01,16=1F|130|Malformed
+input|down-1F|FunctionRow|130,8=02,10=01,16=1F|130|Malformed
+input|down-1F|Combined|130,8=02,10=01,16=1F|130|Malformed
+input|up-1F|SnapTap|130,8=02,10=01,16=1F,18=01|130|Malformed
+input|up-1F|FunctionRow|130,8=02,10=01,16=1F,18=01|130|Malformed
+input|up-1F|Combined|130,8=02,10=01,16=1F,18=01|130|Malformed
+input|down-00|SnapTap|130,8=02,10=01|130|Malformed
+input|down-00|FunctionRow|130,8=02,10=01|130|Malformed
+input|down-00|Combined|130,8=02,10=01|130|Malformed
+input|up-00|SnapTap|130,8=02,10=01,18=01|130|Malformed
+input|up-00|FunctionRow|130,8=02,10=01,18=01|130|Malformed
+input|up-00|Combined|130,8=02,10=01,18=01|130|Malformed
+input|flags-2|SnapTap|130,8=02,10=01,16=1E,18=02|130|Malformed
+input|flags-2|FunctionRow|130,8=02,10=01,16=1E,18=02|130|Malformed
+input|flags-2|Combined|130,8=02,10=01,16=1E,18=02|130|Malformed
+input|flags-high|SnapTap|130,8=02,10=01,16=1E,19=01|130|Malformed
+input|flags-high|FunctionRow|130,8=02,10=01,16=1E,19=01|130|Malformed
+input|flags-high|Combined|130,8=02,10=01,16=1E,19=01|130|Malformed
+input|kind-1|SnapTap|130,8=01,10=01,16=1E|130|Ignored
+input|kind-1|FunctionRow|130,8=01,10=01,16=1E|130|Ignored
+input|kind-1|Combined|130,8=01,10=01,16=1E|130|Ignored
+input|kind-1-garbage|SnapTap|130,8=01,10=07,16=1E,18=09|130|Ignored
+input|kind-1-garbage|FunctionRow|130,8=01,10=07,16=1E,18=09|130|Ignored
+input|kind-1-garbage|Combined|130,8=01,10=07,16=1E,18=09|130|Ignored
+input|kind-high|SnapTap|130,8=02,9=01,10=01,16=1E|130|Ignored
+input|kind-high|FunctionRow|130,8=02,9=01,10=01,16=1E|130|Ignored
+input|kind-high|Combined|130,8=02,9=01,10=01,16=1E|130|Ignored
+input|mouse-type|SnapTap|130,8=02,10=02,16=1E|130|Malformed
+input|mouse-type|FunctionRow|130,8=02,10=02,16=1E|130|Malformed
+input|mouse-type|Combined|130,8=02,10=02,16=1E|130|Malformed
+input|short-reported|SnapTap|130,8=02,10=01,16=1E|12F|Malformed
+input|short-reported|FunctionRow|130,8=02,10=01,16=1E|12F|Malformed
+input|short-reported|Combined|130,8=02,10=01,16=1E|12F|Malformed
+input|long-reported|SnapTap|130,8=02,10=01,16=1E|131|Malformed
+input|long-reported|FunctionRow|130,8=02,10=01,16=1E|131|Malformed
+input|long-reported|Combined|130,8=02,10=01,16=1E|131|Malformed
+input|short-buffer|SnapTap|12F,8=02,10=01,16=1E|130|Malformed
+input|short-buffer|FunctionRow|12F,8=02,10=01,16=1E|130|Malformed
+input|short-buffer|Combined|12F,8=02,10=01,16=1E|130|Malformed
+input|long-buffer|SnapTap|131,8=02,10=01,16=1E,130=05|130|Decoded:1E:1
+input|long-buffer|FunctionRow|131,8=02,10=01,16=1E,130=05|130|Malformed
+input|long-buffer|Combined|131,8=02,10=01,16=1E,130=05|130|Decoded:1E:1
+input|trailing-byte|SnapTap|130,8=02,10=01,16=1E,12F=09|130|Decoded:1E:1
+input|trailing-byte|FunctionRow|130,8=02,10=01,16=1E,12F=09|130|Malformed
+input|trailing-byte|Combined|130,8=02,10=01,16=1E,12F=09|130|Decoded:1E:1
+input|scan-in-hook-field|SnapTap|130,8=02,A=1E,10=01|130|Ignored
+input|scan-in-hook-field|FunctionRow|130,8=02,A=1E,10=01|130|Ignored
+input|scan-in-hook-field|Combined|130,8=02,A=1E,10=01|130|Ignored
+# session|case|purpose|baseline|script|calls|stages|ownership records|start|state|stage|reason|submitted|deferred|owned|stop|state|closed|failure after stop
+session|clean-snap|SnapTap|||read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|1|Active|-|-|0|0|1E,20|1|Stopped|1|-
+session|clean-row|FunctionRow|||read,set:3B,read,set:3C,read,set:3D,read,set:3E,read,set:3F,read,set:40,read,set:41,read,set:42,read,set:43,read,set:44,read,set:57,read,set:58,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2,3,4,5,6,7,8,9,10,11,12|1|Active|-|-|0|0|3B,3C,3D,3E,3F,40,41,42,43,44,57,58|1|Stopped|1|-
+session|clean-combined|Combined|||read,set:1E,read,set:20,read,set:3B,read,set:3C,read,set:3D,read,set:3E,read,set:3F,read,set:40,read,set:41,read,set:42,read,set:43,read,set:44,read,set:57,read,set:58,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2,3,4,5,6,7,8,9,10,11,12,13,14|1|Active|-|-|0|0|1E,20,3B,3C,3D,3E,3F,40,41,42,43,44,57,58|1|Stopped|1|-
+session|unrelated-kept|SnapTap|m1E,k10,m3B||read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|1|Active|-|-|0|0|1E,20|1|Stopped|1|-
+session|preexisting-owned|SnapTap|o1E||read,close|BaselineRead,BaselineValidation||0|Faulted|BaselineValidation|HookValidationFailed|0|0||0|Faulted|1|BaselineValidation:HookValidationFailed:0:-
+session|preexisting-other-feature|SnapTap|o3B||read,close|BaselineRead,BaselineValidation||0|Faulted|BaselineValidation|HookValidationFailed|0|0||0|Faulted|1|BaselineValidation:HookValidationFailed:0:-
+session|preexisting-released|FunctionRow|k20||read,close|BaselineRead,BaselineValidation||0|Faulted|BaselineValidation|HookValidationFailed|0|0||0|Faulted|1|BaselineValidation:HookValidationFailed:0:-
+session|room-exact|SnapTap|n254||read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|1|Active|-|-|0|0|1E,20|1|Stopped|1|-
+session|room-short|SnapTap|n255||read,close|BaselineRead,BaselineValidation||0|Faulted|BaselineValidation|HookValidationFailed|0|0||0|Faulted|1|BaselineValidation:HookValidationFailed:0:-
+session|room-combined|Combined|n243||read,close|BaselineRead,BaselineValidation||0|Faulted|BaselineValidation|HookValidationFailed|0|0||0|Faulted|1|BaselineValidation:HookValidationFailed:0:-
+session|room-combined-short|Combined|n243,m1||read,close|BaselineRead,BaselineValidation||0|Faulted|BaselineValidation|HookValidationFailed|0|0||0|Faulted|1|BaselineValidation:HookValidationFailed:0:-
+session|enumeration-over-bound|SnapTap|n257||read,close|BaselineRead||0|Faulted|BaselineRead|DriverRequestFailed|0|0||0|Faulted|1|BaselineRead:DriverRequestFailed:0:-
+session|baseline-read-fails|SnapTap||fail1|read,close|BaselineRead||0|Faulted|BaselineRead|DriverRequestFailed|0|0||0|Faulted|1|BaselineRead:DriverRequestFailed:0:-
+session|first-set-fails|SnapTap||fail2|read,set:1E,close|BaselineRead,BaselineValidation,HookMutation||0|Faulted|HookMutation|SetHookFailed|1|0||0|Faulted|1|HookMutation:SetHookFailed:1:-
+session|readback-fails|SnapTap||fail3|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback||0|Faulted|HookReadback|HookReadbackFailed|1|0||0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|second-set-fails|SnapTap||fail4|read,set:1E,read,set:20,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation|1|0|Faulted|HookMutation|SetHookFailed|1|0|1E|0|Faulted|1|HookMutation:SetHookFailed:1:-
+session|enable-fails|SnapTap||fail6|read,set:1E,read,set:20,read,enable,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription|1,2|0|Faulted|Subscription|EnableFailed|1|0|1E,20|0|Faulted|1|Subscription:EnableFailed:1:-
+session|subscription-readback-fails|SnapTap||fail7|read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|0|Faulted|SubscriptionReadback|HookReadbackFailed|1|0|1E,20|0|Faulted|1|SubscriptionReadback:HookReadbackFailed:1:-
+session|set-ignored|SnapTap||ignore-set|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback||0|Faulted|HookReadback|HookReadbackFailed|1|0||0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|set-duplicated|SnapTap||duplicate-set|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback||0|Faulted|HookReadback|HookReadbackFailed|1|0||0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|unrelated-added-at-readback|SnapTap|m10|add2|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback||0|Faulted|HookReadback|HookReadbackFailed|1|0||0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|baseline-dropped-at-readback|SnapTap|m10|drop3|read,set:1E,read,set:20,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback|1|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|unrelated-added-at-subscription|FunctionRow||add14|read,set:3B,read,set:3C,read,set:3D,read,set:3E,read,set:3F,read,set:40,read,set:41,read,set:42,read,set:43,read,set:44,read,set:57,read,set:58,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2,3,4,5,6,7,8,9,10,11,12|0|Faulted|SubscriptionReadback|HookReadbackFailed|1|0|3B,3C,3D,3E,3F,40,41,42,43,44,57,58|0|Faulted|1|SubscriptionReadback:HookReadbackFailed:1:-
+session|first-set-deferred|SnapTap||defer-set1|read,defer,close|BaselineRead,BaselineValidation,HookMutation||0|Faulted|HookMutation|SetHookFailed|0|1||0|Faulted|1|HookMutation:SetHookFailed:0:-
+session|second-set-deferred|Combined||defer-set2|read,set:1E,read,defer,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation|1|0|Faulted|HookMutation|SetHookFailed|0|1|1E|0|Faulted|1|HookMutation:SetHookFailed:0:-
+session|enable-deferred|SnapTap||defer-enable|read,set:1E,read,set:20,read,defer,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription|1,2|0|Faulted|Subscription|EnableFailed|0|1|1E,20|0|Faulted|1|Subscription:EnableFailed:0:-
+session|stop-before-first|SnapTap||stop-before1|read,close|BaselineRead,BaselineValidation,HookMutation||0|Faulted|HookMutation|SetHookFailed|0|1||0|Faulted|1|HookMutation:SetHookFailed:0:-
+session|stop-before-second|SnapTap||stop-before2|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation|1|0|Faulted|HookMutation|SetHookFailed|0|1|1E|0|Faulted|1|HookMutation:SetHookFailed:0:-
+session|record-fails-first|SnapTap||record-fails1|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord|1|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|record-fails-last|SnapTap||record-fails2|read,set:1E,read,set:20,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord|1,2|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E,20|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|record-fails-middle-combined|Combined||record-fails7|read,set:1E,read,set:20,read,set:3B,read,set:3C,read,set:3D,read,set:3E,read,set:3F,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord|1,2,3,4,5,6,7|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E,20,3B,3C,3D,3E,3F|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|record-fails-last-combined|Combined||record-fails14|read,set:1E,read,set:20,read,set:3B,read,set:3C,read,set:3D,read,set:3E,read,set:3F,read,set:40,read,set:41,read,set:42,read,set:43,read,set:44,read,set:57,read,set:58,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord|1,2,3,4,5,6,7,8,9,10,11,12,13,14|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E,20,3B,3C,3D,3E,3F,40,41,42,43,44,57,58|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|close-fails|SnapTap||close-fails|read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|1|Active|-|-|0|0|1E,20|0|Faulted|0|SubscriptionClose:CloseFailed:0:-
+session|close-fails-after-fault|SnapTap||fail6 close-fails|read,set:1E,read,set:20,read,enable,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription|1,2|0|Faulted|Subscription|EnableFailed|1|0|1E,20|0|Faulted|0|SubscriptionClose:CloseFailed:1:Subscription
+session|start-twice|SnapTap||start-twice|read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|1|Active|-|-|0|0|1E,20|1|Stopped|1|-
+session|restart-after-fault|SnapTap||fail2 start-twice|read,set:1E,close|BaselineRead,BaselineValidation,HookMutation||0|Faulted|HookMutation|SetHookFailed|1|0||0|Faulted|1|HookMutation:SetHookFailed:1:-
+session|stop-before-start|SnapTap||stop-first|close|||1:Stopped:0|Stopped|-|-|0|0||1|Stopped|1|-
+# admission|case|snapshot|failure|path|identity token
+admission|clean-02E0|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02E0&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|6E8B8F545EC9B95A8912761155A3963DE33A1AF52BA99B3934E05404E5ECB015
+admission|clean-02C6|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0528","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0528","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02C6"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02C6"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02C6\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02C6\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02C6\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02C6\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02c6"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02C6\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02C6&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|5928F96C675C2F3AB2100A90BB9E5863E6812E75A5973AD8EA55293BA14AEEFF
+admission|clean-029F|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0483","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0483","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-029F"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-029F"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_029F\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_029F\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_029F\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_029F\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_029f"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_029F\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_029F&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|9B37195B07EC31F46A97EF8A9922066AA067E250CACD6F6D359C44EA09B553AA
+admission|clean-029D|{"BiosManufacturer":"Razer","BiosProduct":"Blade 14 - RZ09-0482","SystemManufacturer":"Razer","SystemProduct":"Blade 14 - RZ09-0482","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-029D"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-029D"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_029D\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_029D\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_029D\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_029D\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_029d"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_029D\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_029D&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|7ABE336EEC2CE8EE295096DD028EDE5EF3F17725AF1DBEC9819A4D2D60C11B53
+admission|clean-02C5|{"BiosManufacturer":"Razer","BiosProduct":"Blade 14 - RZ09-0530","SystemManufacturer":"Razer","SystemProduct":"Blade 14 - RZ09-0530","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02C5"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02C5"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02C5\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02C5\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02C5\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02C5\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02c5"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02C5\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02C5&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|E3CC9C7DC002B7530484CEC99D26C4797E99D55C59FD92288EE6D66E308FC288
+admission|clean-0255|{"BiosManufacturer":"Razer","BiosProduct":"Blade 15 Base Model (Early 2020) - RZ09-0328","SystemManufacturer":"Razer","SystemProduct":"Blade 15 Base Model (Early 2020) - RZ09-0328","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-0255"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-0255"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_0255\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_0255\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_0255\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_0255\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_0255"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_0255\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_0255&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|301C3EF166E3BD144F3AF61B3256866C4086AFA678C353BF9FC9D46F5425A7D6
+admission|clean-02A0|{"BiosManufacturer":"Razer","BiosProduct":"Blade 18 - RZ09-0484","SystemManufacturer":"Razer","SystemProduct":"Blade 18 - RZ09-0484","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02A0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02A0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02A0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02A0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02A0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02A0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02a0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02A0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02A0&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|8D8B0B95BA05137B95D4AA1FEB70722E6ECD1A2A7662711813C49C66DC8F90BF
+admission|bios-lowercase|{"BiosManufacturer":"razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|UnsupportedModel|-|-
+admission|product-mismatch|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0528","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|UnsupportedModel|-|-
+admission|unknown-product|{"BiosManufacturer":"Razer","BiosProduct":"Blade 15 - RZ09-0369","SystemManufacturer":"Razer","SystemProduct":"Blade 15 - RZ09-0369","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|UnsupportedModel|-|-
+admission|null-identity|{"BiosManufacturer":null,"BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":null,"SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|UnsupportedModel|-|-
+admission|unsupported-before-console|{"BiosManufacturer":"razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":false}|UnsupportedModel|-|-
+admission|inactive-console|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":true,"Complete":false,"ActiveConsole":false}|InactiveConsoleSession|-|-
+admission|incomplete-observation|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":true,"Complete":false,"ActiveConsole":true}|IncompleteControllerObservation|-|-
+admission|competing-controller|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":false,"Trusted":false,"Identity":null},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":true,"Complete":true,"ActiveConsole":true}|CompetingController|-|-
+admission|both-missing|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":false,"Trusted":false,"Identity":null},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverSetupRequired|-|-
+admission|common-missing|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverSetupRequired|-|-
+admission|device-missing|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":false,"Trusted":false,"Identity":null},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverSetupRequired|-|-
+admission|missing-no-keyboard|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverFilesUnavailable|-|-
+admission|missing-empty-container|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"00000000-0000-0000-0000-000000000000","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverFilesUnavailable|-|-
+admission|missing-two-keyboards|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]},{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverFilesUnavailable|-|-
+admission|missing-no-ancestor|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverFilesUnavailable|-|-
+admission|missing-lowercase-keyboard|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"hid\\vid_1532\u0026pid_02e0\u0026mi_01\u0026col01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["usb\\vid_1532\u0026pid_02e0\u0026mi_01\\6\u00262","usb\\root_hub30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverSetupRequired|-|-
+admission|missing-other-filter|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":false,"Trusted":false,"Identity":null},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["kbdclass","other"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverSetupRequired|-|-
+admission|missing-with-untrusted|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":false,"Identity":null},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverFilesUnavailable|-|-
+admission|untrusted-with-missing|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":false,"Identity":null},"Device":{"Installed":false,"Trusted":false,"Identity":null},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverFilesUnavailable|-|-
+admission|common-untrusted|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":false,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverPackageUntrusted|-|-
+admission|device-untrusted|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":false,"Identity":null},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverPackageUntrusted|-|-
+admission|trusted-without-identity|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":null},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverPackageUntrusted|-|-
+admission|trusted-blank-identity|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":" \t"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverPackageUntrusted|-|-
+admission|installed-untrusted-with-identity|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":false,"Identity":"COMMON"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverPackageUntrusted|-|-
+admission|uninstalled-trusted-with-identity|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":true,"Identity":"COMMON"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverSetupRequired|-|-
+admission|uninstalled-trusted-no-keyboard|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":false,"Trusted":true,"Identity":"COMMON"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[],"Competing":false,"Complete":true,"ActiveConsole":true}|DriverFilesUnavailable|-|-
+admission|no-control|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|two-controls|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]},{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}2","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-empty-container|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"00000000-0000-0000-0000-000000000000","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-lowercase|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"rzcontrol\\vid_1532\u0026pid_02e0\u0026mi_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["usb\\vid_1532\u0026pid_02e0\u0026mi_02\\6\u00261","usb\\root_hub30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02E0&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|6E8B8F545EC9B95A8912761155A3963DE33A1AF52BA99B3934E05404E5ECB015
+admission|control-service-case|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"rzcommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-service-other|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzDev_02e0","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-no-ancestor|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\\5\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-other-model|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02C6\u0026MI_00\\1","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02C6\u0026MI_02\\6\u00262"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-other-instance|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02C6\u0026MI_00\\1","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-blank-path|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"  ","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|ControlIdentityMismatch|-|-
+admission|control-second-unmatched|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"x","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]},{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02E0&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|6E8B8F545EC9B95A8912761155A3963DE33A1AF52BA99B3934E05404E5ECB015
+admission|keyboard-other-container|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"00000000-0000-0000-0000-000000000001","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|KeyboardIdentityMismatch|-|-
+admission|keyboard-two-filters|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0","RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|KeyboardIdentityMismatch|-|-
+admission|keyboard-no-filter|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":[],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|KeyboardIdentityMismatch|-|-
+admission|keyboard-filter-case|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RZDEV_02E0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02E0&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|6E8B8F545EC9B95A8912761155A3963DE33A1AF52BA99B3934E05404E5ECB015
+admission|keyboard-other-filter|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02c6"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|KeyboardIdentityMismatch|-|-
+admission|keyboard-no-ancestor|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\7\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|KeyboardIdentityMismatch|-|-
+admission|keyboard-col02|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL02\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|KeyboardIdentityMismatch|-|-
+admission|keyboard-two|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]},{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u002612","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|KeyboardIdentityMismatch|-|-
+admission|keyboard-second-unmatched|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":[],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]},{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02E0&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|6E8B8F545EC9B95A8912761155A3963DE33A1AF52BA99B3934E05404E5ECB015
+admission|identity-case|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\rzcontrol#vid_1532\u0026pid_02e0\u0026mi_00#\u00DF-\u0131-\u00E9{e3be005d}","Instance":"rzcontrol\\vid_1532\u0026pid_02e0\u0026mi_00\\9\u00261\u017F","Service":"RzCommon","Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"hid\\vid_1532\u0026pid_02e0\u0026mi_01\u0026col01\\8\u00261","Filters":["RzDev_02e0"],"Container":"6c5a7b1e-0f3d-4e2a-9b8c-1d2e3f405162","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\rzcontrol#vid_1532&pid_02e0&mi_00#ß-ı-é{e3be005d}|AC9F6F21F60644C0687123D7EAC31653E7971A09D6E47371F79365B3A4313C00
+admission|identity-container|{"BiosManufacturer":"Razer","BiosProduct":"Blade 16 - RZ09-0581","SystemManufacturer":"Razer","SystemProduct":"Blade 16 - RZ09-0581","Common":{"Installed":true,"Trusted":true,"Identity":"RZCOMMON-02E0"},"Device":{"Installed":true,"Trusted":true,"Identity":"RZDEV-02E0"},"Controls":[{"Path":"\\\\?\\RZCONTROL#VID_1532\u0026PID_02E0\u0026MI_00#9\u00261#{e3be005d-d130-4910-88ff-09ae02f680e9}","Instance":"RZCONTROL\\VID_1532\u0026PID_02E0\u0026MI_00\\9\u00261","Service":"RzCommon","Container":"abcdef01-2345-6789-abcd-ef0123456789","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_02\\6\u00261","USB\\ROOT_HUB30\\4\u00261"]}],"Keyboards":[{"Instance":"HID\\VID_1532\u0026PID_02E0\u0026MI_01\u0026COL01\\8\u00261","Filters":["RzDev_02e0"],"Container":"abcdef01-2345-6789-abcd-ef0123456789","Ancestors":["USB\\VID_1532\u0026PID_02E0\u0026MI_01\\6\u00262","USB\\ROOT_HUB30\\4\u00261"]}],"Competing":false,"Complete":true,"ActiveConsole":true}|None|\\?\RZCONTROL#VID_1532&PID_02E0&MI_00#9&1#{e3be005d-d130-4910-88ff-09ae02f680e9}|5AA4DCEFC97572A67129641AC5773BC1991089298C54937C998DBDA2360AF6FA

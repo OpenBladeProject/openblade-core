@@ -1,0 +1,2125 @@
+# Recorded by SnapTapDriverWorkerNativeVectorTests; regenerate with OPENBLADE_REGENERATE_NATIVE_SNAP_TAP_DRIVER_WORKER_VECTORS set to this directory.
+processor default - e;A+;D+;D-;A- e1;P:1E+=1;h1E+=1;P:1E-=1;P:20+=1;h20+=1;P:20-,1E+=2;h20-=1;P:1E-=1;h1E-=1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor default - e;A+;D+;t40;r;t40;r;D-;t40;r;A- e1;P:1E+=1;h1E+=1;P:1E-=1;P:20+=1;h20+=1;t40;r;t40;r;P:20-,1E+=2;h20-=1;t40;P:1E+=1;r;P:1E-=1;h1E-=1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor default - A+;e;A-;e;D+;D- T:1E+=1;h1E+=1;e0;T:1E-=1;h1E-=1;e1;P:20+=1;h20+=1;P:20-=1;h20-=1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor default - e;A+;D+;A-;t400;r;D- e1;P:1E+=1;h1E+=1;P:1E-=1;P:20+=1;h20+=1;P:1E-=1;h1E-=1;t400;r;P:20-=1;h20-=1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor default - e;A+;x;D+;D-;A- e1;P:1E+=1;h1E+=1;P:1E-=1;x;T:20+=1;h20+=1;T:20-=1;h20-=1;T:1E-=1;h1E-=1 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor default - e;D+;p;D-;A+ e1;P:20+=1;h20+=1;p;h20-=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - e;F+;A+ e1;h3B+=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - A+;D+;A-;D-;e;A+;A- T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;e1;P:1E+=1;h1E+=1;P:1E-=1;h1E-=1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor default - r;D+;r;A+;x;t569;e;r;D+;A-;A+;p;r;r;D+;t471;r;r;D+;x;A+;x;A+ r;T:20+=1;h20+=1;r;T:1E+=1;h1E+=1;x;t569;e0;r;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;p;r;r;h20+=0;t471;r;r;h20+=0;x;h1E+=0;x;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 13 712643 x;p;A+;A+ x;p;h1E+=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 6 1278350 D+;D+;e;D+;r;r;p;x;r;A-;r;A-;D-;t458;t332;D+;x;D-;D+;A-;D+;r;t401;r;r;p T:20+=1;h20+=1;T:20+=1;h20+=1;e0;T:20+=1;h20+=1;r;r;p;x;r;h1E-=0;r;h1E-=0;h20-=0;t458;t332;h20+=0;x;h20-=0;h20+=0;h1E-=0;h20+=0;r;t401;r;r;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 28 365781 e;D+;A+;r;A+;D+ e1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;r;P:1E+=1;h1E+=1;h20+=1 en=1,fa=0,re=0,wi=1E,fl=-,su=0,dp=0
+processor default - D+;A-;t110;e;D-;r T:20+=1;h20+=1;T:1E-=1;h1E-=1;t110;e0;T:20-=1;h20-=1;r en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 10 879432 x;D-;A+;A+;A-;D+;e;t614;r;F+;p x;T:20-=1;h20-=1;T:1E+=1;h1E+=1;T:1E+=0;h1E+=0;h1E-=0;h20+=0;e0;t614;r;h3B+=0;p en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 9 953846 r;A+;A-;D+;D+;t255;t241;D-;A-;A+;D+;D+;r;t186;r;D-;D-;D+;D-;e;x;t153;e;x;D+;D- r;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:20+=1;h20+=1;t255;t241;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20+=1;h20+=1;r;t186;r;T:20-=1;h20-=1;T:20-=1;h20-=1;T:20+=1;h20+=1;T:20-=1;h20-=1;e0;x;t153;e0;x;T:20+=1;h20+=1;T:20-=1;h20-=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 3 1937500 t290;D-;e;D-;A-;A+;D+;D+;p;p;r;t367;D+;D-;r;x;D+;A+;e;A+ t290;T:20-=1;h20-=1;e1;P:20-=0;h20-=0;h1E-=0;h1E+=0;h20+=0;h20+=0;p;p;r;t367;h20+=0;h20-=0;r;x;h20+=0;h1E+=0;e0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - D+;A+;r;e;A+;r;A-;D+;A-;p;A-;D-;t210;D+;D-;D+;t151;x;x;A- T:20+=0;h20+=0;h1E+=0;r;e0;h1E+=0;r;h1E-=0;h20+=0;h1E-=0;p;h1E-=0;h20-=0;t210;h20+=0;h20-=0;h20+=0;t151;x;x;h1E-=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 15 632653 p;e;t305;p;t96 p;e0;t305;p;t96 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 24 420338 r;r;D+;p;A+;t220;A-;r;A+;e r;r;T:20+=1;h20+=1;p;h1E+=0;t220;h1E-=0;r;h1E+=0;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 12 760736 r;D-;A-;r;A+ r;T:20-=1;h20-=1;T:1E-=1;h1E-=1;r;T:1E+=1;h1E+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor default - A+;D-;A+;t412;D+;A+;r;A+;A+;e;A-;D+;D+;A-;r;A+;A- T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;t412;T:20+=1;h20+=1;T:1E+=1;h1E+=1;r;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;e0;T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;r;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 19 516666 e;r;A+;A+;D-;A+;A+;e;A-;A-;A+ e1;r;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;P:20-=1;h20-=1;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;e0;P:1E-=!;h1E-=0;h1E-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 0 4000000 A+;D-;D+;x;x;A-;e;A-;A-;e;t299;A+;D+;A+;t342;t410;x;t63;x;D-;r T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:20+=1;h20+=1;x;x;T:1E-=1;h1E-=1;e0;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;e0;t299;T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:1E+=1;h1E+=1;t342;t410;x;t63;x;T:20-=1;h20-=1;r en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 15 632653 D+;D-;r;e;D-;r;e;r;A+;p;D-;e;x;D+;t311;A+;D+;e;p;e;D-;x;A-;A- T:20+=1;h20+=1;T:20-=1;h20-=1;r;e1;P:20-=1;h20-=1;r;e1;r;P:1E+=1;h1E+=1;p;h20-=0;e0;x;h20+=0;t311;h1E+=0;h20+=0;e0;p;e0;h20-=0;x;h1E-=0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - t513;A+;A-;e t513;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;e1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor 22 454212 e;D+;x;e;t272;e;r;t84;e;p;r;A+ e1;P:20+=1;h20+=1;P:20-=1;x;e0;t272;e0;r;t84;e0;p;r;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 5 1441860 A+;t206;r;A-;r;D-;e;D-;r;D-;D+;A+;A-;A+;e;e;A-;e T:1E+=1;h1E+=1;t206;r;T:1E-=1;h1E-=1;r;T:20-=1;h20-=1;e1;P:20-=1;h20-=1;r;P:20-=1;h20-=1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;P:1E-,20+=2;h1E-=1;P:20-=1;P:1E+=1;h1E+=1;e0;e0;P:1E-,20+=2;h1E-=1;e0 en=1,fa=0,re=0,wi=20,fl=-,su=0,dp=0
+processor 27 378048 A-;e;e;D-;A+;D-;A+;D+;D+;D-;D-;A-;t101 T:1E-=1;h1E-=1;e1;e1;P:20-=0;h20-=0;h1E+=0;h20-=0;h1E+=0;h20+=0;h20+=0;h20-=0;h20-=0;h1E-=0;t101 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - t353;A-;t105;p;A+;x;A+;r;A-;t516;D+;D+;e;D- t353;T:1E-=1;h1E-=1;t105;p;h1E+=0;x;h1E+=0;r;h1E-=0;t516;h20+=0;h20+=0;e0;h20-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 17 568807 A+;p;A-;A+;e;r;A+;A+;A+;r;A+ T:1E+=1;h1E+=1;p;h1E-=0;h1E+=0;e0;r;h1E+=0;h1E+=0;h1E+=0;r;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 15 632653 D-;D-;A-;A-;D-;r;r;r;p;A+ T:20-=1;h20-=1;T:20-=1;h20-=1;T:1E-=0;h1E-=0;h1E-=0;h20-=0;r;r;r;p;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 31 333333 A-;A-;e;D-;A+;D+;p;A-;p;p;e;A+;A-;e;x;t597 T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;e1;P:20-=1;h20-=1;P:1E+=1;h1E+=1;P:1E-=1;P:20+=1;h20+=1;p;h1E-=0;p;p;e0;h1E+=0;h1E-=0;e0;x;t597 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - A+;A+;x;t595;A-;A-;D+;r;D+;r;D-;D-;p;D- T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;x;t595;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;r;T:20+=1;h20+=1;r;T:20-=1;h20-=1;T:20-=1;h20-=1;p;h20-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 17 568807 A-;x;x;r;e;A-;e;A-;A-;p;r;D-;A+ T:1E-=!;h1E-=0;x;x;r;e0;h1E-=0;e0;h1E-=0;h1E-=0;p;r;h20-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 6 1278350 r;D+;t225;r;D-;D+;A+;D+;A-;A+ r;T:20+=0;h20+=0;t225;r;h20-=0;h20+=0;h1E+=0;h20+=0;h1E-=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 2 2339622 p;p;A-;t242;t122;r;D+;e;p;p;A- p;p;h1E-=0;t242;t122;r;h20+=0;e0;p;p;h1E-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - e;x;p;A-;D+;e;e;D-;D-;D-;r e1;x;p;h1E-=0;h20+=0;e0;e0;h20-=0;h20-=0;h20-=0;r en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 28 365781 D+;x;D+;A-;r;A+;A-;A+;A-;A-;r;D+;A+;A-;e;p;e;D-;p;p T:20+=1;h20+=1;x;T:20+=1;h20+=1;T:1E-=1;h1E-=1;r;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:1E-=0;h1E-=0;h1E-=0;r;h20+=0;h1E+=0;h1E-=0;e0;p;e0;h20-=0;p;p en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 0 4000000 D+;t29;p;r;r;t391;D+;t298 T:20+=1;h20+=1;t29;p;r;r;t391;h20+=0;t298 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 1 2952380 D+;D-;e;p;A-;D-;x;A-;e;x T:20+=0;h20+=0;h20-=0;e0;p;h1E-=0;h20-=0;x;h1E-=0;e0;x en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - e;e;t354;t358;r;D+;D-;r;t334;D-;D+;A+;x;r e1;e1;t354;t358;r;P:20+=0;h20+=0;h20-=0;r;t334;h20-=0;h20+=0;h1E+=0;x;r en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 8 1042016 p;A-;D+;t509;A-;D-;D-;D+;x;D-;D+;e;A+;A+;D-;A+;A+;A+;A-;r;e;x;e;D+;p;D+;x p;h1E-=0;h20+=0;t509;h1E-=0;h20-=0;h20-=0;h20+=0;x;h20-=0;h20+=0;e0;h1E+=0;h1E+=0;h20-=0;h1E+=0;h1E+=0;h1E+=0;h1E-=0;r;e0;x;e0;h20+=0;p;h20+=0;x en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 7 1148148 r;D-;A-;A-;e;D+;A-;e;A-;p;D-;A+;A+;p;A+;x;r;D+;A-;p;x;D-;r;D+;r;A- r;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;e1;P:20+=1;h20+=1;P:1E-=1;h1E-=1;e0;P:1E-=1;h1E-=1;p;h20-=0;h1E+=0;h1E+=0;p;h1E+=0;x;r;h20+=0;h1E-=0;p;x;h20-=0;r;h20+=0;r;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 0 4000000 r;x;A-;D-;A+;p;A-;A+;e;D+;D-;D-;e;r;A+;x;r;e;e;D-;t21 r;x;T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;p;h1E-=0;h1E+=0;e0;h20+=0;h20-=0;h20-=0;e0;r;h1E+=0;x;r;e0;e0;h20-=0;t21 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - r;D-;D+;r;r;x;A+;e;e;e;D-;D+;D+;D+;e;e;t245;x;A+;A-;A-;D-;p;x;e r;T:20-=1;h20-=1;T:20+=1;h20+=1;r;r;x;T:1E+=1;h1E+=1;e0;e0;e0;T:20-=1;h20-=1;T:20+=1;h20+=1;T:20+=1;h20+=1;T:20+=1;h20+=1;e0;e0;t245;x;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;p;x;e0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 18 541484 D+;r;A-;D-;D-;D+;e;r T:20+=1;h20+=1;r;T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:20-=1;h20-=1;T:20+=1;h20+=1;e0;r en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 0 4000000 x;A-;D-;D-;A+;t193;p;e;r;e;A-;D+;e;D+;D+;r;D-;r;A-;p;D+;A+;p;A+;A-;x;p x;T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;t193;p;e0;r;e0;h1E-=0;h20+=0;e0;h20+=0;h20+=0;r;h20-=0;r;h1E-=0;p;h20+=0;h1E+=0;p;h1E+=0;h1E-=0;x;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 24 420338 D-;x;A-;D+;e;A+;r;A+;A-;D+;D-;A+;D-;r;D+;t136;A+;A-;r;r;D+;A+;D- T:20-=1;h20-=1;x;T:1E-=1;h1E-=1;T:20+=1;h20+=1;e0;T:1E+=1;h1E+=1;r;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;T:20-=1;h20-=1;r;T:20+=1;h20+=1;t136;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;r;r;T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:20-=1;h20-=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor default - D-;D+;D-;A+;e;t397;x;r;A-;x;A-;e;D-;D-;D-;p;A-;x;D-;e;r;r;e T:20-=1;h20-=1;T:20+=1;h20+=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;e0;t397;x;r;T:1E-=1;h1E-=1;x;T:1E-=1;h1E-=1;e1;P:20-=1;h20-=1;P:20-=1;h20-=1;P:20-=1;h20-=1;p;h1E-=0;x;h20-=0;e0;r;r;e0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 10 879432 r;A+;x;D-;D+;A+ r;T:1E+=1;h1E+=1;x;T:20-=1;h20-=1;T:20+=1;h20+=1;T:1E+=1;h1E+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 15 632653 A-;r;A+;A-;A-;D+;F+;t579;x;D+;r;p;D-;D-;r;r;A+;p;A-;D-;e;A-;x;D-;A+ T:1E-=1;h1E-=1;r;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;h3B+=0;t579;x;h20+=0;r;p;h20-=0;h20-=0;r;r;h1E+=0;p;h1E-=0;h20-=0;e0;h1E-=0;x;h20-=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 6 1278350 e;A-;D+;t510;A+;A+;A-;D-;D+;t389;D+;r;D+;D-;r;e;e e1;P:1E-=1;h1E-=1;P:20+=1;h20+=1;t510;P:20-=1;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;P:1E-,20+=2;h1E-=1;P:20-=1;h20-=1;P:20+=1;h20+=1;t389;P:20+=1;h20+=1;r;P:20+=1;h20+=1;P:20-=1;h20-=1;r;e1;e1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor default - D-;r;A+;r;e T:20-=!;h20-=0;r;h1E+=0;r;e0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 30 343490 D-;A+;A-;D-;p;r;t93;r;A+;r;D+;A+;e;D-;A-;A-;e;e;r;A+ T:20-=1;h20-=1;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;p;r;t93;r;h1E+=0;r;h20+=0;h1E+=0;e0;h20-=0;h1E-=0;h1E-=0;e0;e0;r;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 23 436619 D-;D-;A-;A-;A+;A+;A+;p;D-;t193;A-;x;D+;e;x;r;A-;t269 T:20-=1;h20-=1;T:20-=!;h20-=0;h1E-=0;h1E-=0;h1E+=0;h1E+=0;h1E+=0;p;h20-=0;t193;h1E-=0;x;h20+=0;e0;x;r;h1E-=0;t269 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 24 420338 r;e;e;x r;e1;e1;x en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor default - D+;A+;A+;r;e;D-;p;e;A-;r;r;r;t503;A-;A-;t644;A+;D+;e;D-;D-;r;x;A+;D-;A+ T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;r;e0;T:20-=1;h20-=1;p;e0;h1E-=0;r;r;r;t503;h1E-=0;h1E-=0;t644;h1E+=0;h20+=0;e0;h20-=0;h20-=0;r;x;h1E+=0;h20-=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 2 2339622 A-;x;A+;r;A-;r;A+;D-;x T:1E-=1;h1E-=1;x;T:1E+=1;h1E+=1;r;T:1E-=!;h1E-=0;r;h1E+=0;h20-=0;x en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 10 879432 A+;r;p;e;A+;D-;e;x;D-;D-;e;D-;D-;A-;A-;x;A+ T:1E+=1;h1E+=1;r;p;e0;h1E+=0;h20-=0;e0;x;h20-=0;h20-=0;e0;h20-=0;h20-=0;h1E-=0;h1E-=0;x;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 7 1148148 A-;A-;D-;A+;t422;D+;e;t152;A+;e;r;e;p;p;D-;r;x;D-;e;p;D+;p;t207;e;r T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;t422;T:20+=1;h20+=1;e0;t152;T:1E+=1;h1E+=1;e0;r;e0;p;p;h20-=0;r;x;h20-=0;e0;p;h20+=0;p;t207;e0;r en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - A+;D-;D+;A-;p;A-;e T:1E+=0;h1E+=0;h20-=0;h20+=0;h1E-=0;p;h1E-=0;e0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 11 815789 A+;A-;A+;A-;e;A+;A+;e;e;A+;D+;A-;A-;e;x;t250;r;p;r;e;e T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:1E-=!;h1E-=0;e0;h1E+=0;h1E+=0;e0;e0;h1E+=0;h20+=0;h1E-=0;h1E-=0;e0;x;t250;r;p;r;e0;e0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 14 670270 A+;r;r;x;r;D+;x T:1E+=1;h1E+=1;r;r;x;r;T:20+=1;h20+=1;x en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 25 405228 A+;D+;D-;r;e;x;r;p;r;p;D+;p;r;p;A-;A+;D-;p;D+;p T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20-=1;h20-=1;r;e0;x;r;p;r;p;h20+=0;p;r;p;h1E-=0;h1E+=0;h20-=0;p;h20+=0;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - D-;e;r;D+;e;D+;t447;t623 T:20-=1;h20-=1;e1;r;P:20+=1;h20+=1;e0;P:20+=1;h20+=1;t447;t623 en=1,fa=0,re=0,wi=20,fl=-,su=0,dp=0
+processor 31 333333 e;A-;D+;A+;t182;A-;D+;A+;p;A-;A+ e1;P:1E-=1;h1E-=1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;t182;P:1E-,20+=2;h1E-=1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;p;h1E-=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 24 420338 e;D-;p;D-;A+;D+;D+;D-;D+;D+;D+;r;t576;e;D+;x;A+;D- e1;P:20-=0;h20-=0;p;h20-=0;h1E+=0;h20+=0;h20+=0;h20-=0;h20+=0;h20+=0;h20+=0;r;t576;e0;h20+=0;x;h1E+=0;h20-=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 23 436619 D+;t298;r;A-;A-;p;A-;t92;A-;A+;e;A+;e;r;e;e;A+;A-;A+;t651;A+ T:20+=1;h20+=1;t298;r;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;p;h1E-=0;t92;h1E-=0;h1E+=0;e0;h1E+=0;e0;r;e0;e0;h1E+=0;h1E-=0;h1E+=0;t651;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - A+;D+;D-;A+;r;t371;D-;A-;D+;t427;p;e T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;r;t371;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;t427;p;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 18 541484 A-;r;t237;x;r;A+;t333;A+;D+;D+;A+;A-;D+;D+;r;A-;D+;D- T:1E-=1;h1E-=1;r;t237;x;r;T:1E+=0;h1E+=0;t333;h1E+=0;h20+=0;h20+=0;h1E+=0;h1E-=0;h20+=0;h20+=0;r;h1E-=0;h20+=0;h20-=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 4 1653333 A-;r;D+;D-;D+;A+;D+;A+;e;x;r;D+;x;D-;e;D+;A+;A+;D+;D- T:1E-=1;h1E-=1;r;T:20+=1;h20+=1;T:20-=1;h20-=1;T:20+=!;h20+=0;h1E+=0;h20+=0;h1E+=0;e0;x;r;h20+=0;x;h20-=0;e0;h20+=0;h1E+=0;h1E+=0;h20+=0;h20-=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 17 568807 D+;e;D-;D+;D+;e;x;D-;D-;r;D+;A-;D- T:20+=1;h20+=1;e0;T:20-=1;h20-=1;T:20+=1;h20+=1;T:20+=1;h20+=1;e0;x;T:20-=1;h20-=1;T:20-=1;h20-=1;r;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor default - r;A+;D+;e;D-;e;D-;A+;D+;t137;D-;e;r;D-;A- r;T:1E+=1;h1E+=1;T:20+=1;h20+=1;e0;T:20-=1;h20-=1;e0;T:20-=1;h20-=1;T:1E+=1;h1E+=1;T:20+=1;h20+=1;t137;T:20-=1;h20-=1;e0;r;T:20-=1;h20-=1;T:1E-=1;h1E-=1 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 17 568807 r;A+;A+;e;r;D-;D+;e;D-;D-;r;A-;t420;D+;D+;D+;t289;A+;p;A+;r;A+;r r;T:1E+=0;h1E+=0;h1E+=0;e0;r;h20-=0;h20+=0;e0;h20-=0;h20-=0;r;h1E-=0;t420;h20+=0;h20+=0;h20+=0;t289;h1E+=0;p;h1E+=0;r;h1E+=0;r en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 16 599033 t587;r;A+;D+;D+;e;x;D+ t587;r;T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20+=1;h20+=1;e0;x;T:20+=1;h20+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 18 541484 p;D-;t392;r;x;r;D+;D+;t142;A-;D+ p;h20-=0;t392;r;x;r;h20+=0;h20+=0;t142;h1E-=0;h20+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - r;x;p;D+;x;p;D-;x;t525;p r;x;p;h20+=0;x;p;h20-=0;x;t525;p en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 9 953846 A+;x;e;e;A+;D+;D-;e;A-;D- T:1E+=1;h1E+=1;x;e0;e0;T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20-=1;h20-=1;e0;T:1E-=1;h1E-=1;T:20-=1;h20-=1 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 15 632653 D-;A+;r;A-;t252;A-;D-;x;D+;D-;D-;D-;A-;D+;r;A-;D+;D-;D+;D-;A-;r;D-;p;D-;D+;r T:20-=1;h20-=1;T:1E+=1;h1E+=1;r;T:1E-=1;h1E-=1;t252;T:1E-=1;h1E-=1;T:20-=1;h20-=1;x;T:20+=1;h20+=1;T:20-=0;h20-=0;h20-=0;h20-=0;h1E-=0;h20+=0;r;h1E-=0;h20+=0;h20-=0;h20+=0;h20-=0;h1E-=0;r;h20-=0;p;h20-=0;h20+=0;r en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 26 391167 t675;x;A+;A+;e;D-;t347;A-;e;A+;D+;r;A-;A+;x;D+;D+;D+;A+;x;x;D+;D-;D+;A-;p t675;x;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;e0;T:20-=!;h20-=0;t347;h1E-=0;e0;h1E+=0;h20+=0;r;h1E-=0;h1E+=0;x;h20+=0;h20+=0;h20+=0;h1E+=0;x;x;h20+=0;h20-=0;h20+=0;h1E-=0;p en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor default - e;t367;D+;p;r;D+;D+;A+;e;r;D+;r;r;A-;x;A+;r;A+ e1;t367;P:20+=1;h20+=1;p;r;h20+=0;h20+=0;h1E+=0;e0;r;h20+=0;r;r;h1E-=0;x;h1E+=0;r;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 14 670270 A-;r;D+;A+;D+;D-;x;D-;p;D-;A+;A-;D+;D+;D+;x;x;t581;t14;D+;A-;p;D+;e;r;e;D+ T:1E-=1;h1E-=1;r;T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20-=1;h20-=1;x;T:20-=1;h20-=1;p;h20-=0;h1E+=0;h1E-=0;h20+=0;h20+=0;h20+=0;x;x;t581;t14;h20+=0;h1E-=0;p;h20+=0;e0;r;e0;h20+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 22 454212 A-;D-;D+;D-;e;A+;A+;e;A-;D-;D-;A+ T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:20+=1;h20+=1;T:20-=1;h20-=1;e1;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;e0;P:1E-=1;h1E-=1;P:20-=0;h20-=0;h20-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 23 436619 r;r;x;D+;t284;p;r;A+;t313;A+;e;e;D+;D+ r;r;x;T:20+=1;h20+=1;t284;p;r;h1E+=0;t313;h1E+=0;e0;e0;h20+=0;h20+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - A-;A-;D+;A-;A-;D+;e;A-;t645;p;A+;D+;A-;t429;A+;x;A-;p;D+;A+;A+ T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;e0;T:1E-=1;h1E-=1;t645;p;h1E+=0;h20+=0;h1E-=0;t429;h1E+=0;x;h1E-=0;p;h20+=0;h1E+=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 19 516666 D-;D-;x;x;t226;A-;D-;A-;x;e;r;e;D-;x;A-;D-;p;A+;e T:20-=1;h20-=1;T:20-=1;h20-=1;x;x;t226;T:1E-=1;h1E-=1;T:20-=!;h20-=0;h1E-=0;x;e0;r;e0;h20-=0;x;h1E-=0;h20-=0;p;h1E+=0;e0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 4 1653333 r;e;A+;A-;D-;A+;e;A-;p;r;x r;e1;P:1E+=1;h1E+=1;P:1E-=1;h1E-=1;P:20-=1;h20-=1;P:1E+=1;h1E+=1;e0;P:1E-=1;h1E-=1;p;r;x en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 7 1148148 F+;e;t390;x;A-;A+ h3B+=0;e0;t390;x;h1E-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - D+;D-;r;x;r;e;D+;e;e;A+;e;D-;D-;A-;D-;D+;e;t234;D+;D+;p;D-;x;A+;x T:20+=1;h20+=1;T:20-=1;h20-=1;r;x;r;e1;P:20+=1;h20+=1;e0;e0;P:20-=1;P:1E+=1;h1E+=1;e0;P:20-=1;h20-=1;P:20-=1;h20-=1;P:1E-=1;h1E-=1;P:20-=1;h20-=1;P:20+=0;h20+=0;e0;t234;h20+=0;h20+=0;p;h20-=0;x;h1E+=0;x en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 5 1441860 x;x;A+;r;r;r;A-;A+;D-;t530;x;x;D+;D+;e;D+;e;e;r;D+;A-;e x;x;T:1E+=1;h1E+=1;r;r;r;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:20-=1;h20-=1;t530;x;x;T:20+=1;h20+=1;T:20+=1;h20+=1;e0;T:20+=1;h20+=1;e0;e0;r;T:20+=1;h20+=1;T:1E-=1;h1E-=1;e0 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 10 879432 A+;A-;e;D-;D-;e;D+;A+;D-;D-;e;r;D+;r;e T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;e1;P:20-=1;h20-=1;P:20-=1;h20-=1;e1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;P:20-=1;h20-=1;P:20-=1;h20-=1;e0;r;P:1E-=!;h20+=0;r;e0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 22 454212 D+;A+;A+;D-;p;e;A+;p;A-;A-;D-;A+;t28;x;D+ T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;T:20-=!;h20-=0;p;e0;h1E+=0;p;h1E-=0;h1E-=0;h20-=0;h1E+=0;t28;x;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor default - e;D+;D+;t108;A-;A+;r;A+;A+;D-;A-;r;t250 e1;P:20+=1;h20+=1;P:20+=1;h20+=1;t108;P:1E-=1;h1E-=1;P:20-=1;P:1E+=1;h1E+=1;r;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;P:20-=1;h20-=1;P:1E-=1;h1E-=1;r;t250 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor 5 1441860 r;D-;A+;p;D-;t530;r;D-;t44;x;D+;r;t456;A+;D+;r;r;A+;e;t9;e;A+;D+;A+;e;A+ r;T:20-=1;h20-=1;T:1E+=!;h1E+=0;p;h20-=0;t530;r;h20-=0;t44;x;h20+=0;r;t456;h1E+=0;h20+=0;r;r;h1E+=0;e0;t9;e0;h1E+=0;h20+=0;h1E+=0;e0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 31 333333 e;D-;p;e e1;P:20-=0;h20-=0;p;e0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 19 516666 A-;r;D+;e;A-;x;r;A+;p;p;p;r;e T:1E-=1;h1E-=1;r;T:20+=1;h20+=1;e0;T:1E-=1;h1E-=1;x;r;T:1E+=1;h1E+=1;p;p;p;r;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - D+;A+;A+;r;A-;r;D+;t145;A-;A+;x T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;r;T:1E-=1;h1E-=1;r;T:20+=0;h20+=0;t145;h1E-=0;h1E+=0;x en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 0 4000000 r;r;x;x;A+;D-;D+;D+;e;r;t40;A-;D+;D+;A-;t555;r;x;A-;D-;t494;A-;r;A- r;r;x;x;T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:20+=1;h20+=1;T:20+=1;h20+=1;e0;r;t40;T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:20+=!;h20+=0;h1E-=0;t555;r;x;h1E-=0;h20-=0;t494;h1E-=0;r;h1E-=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 26 391167 A-;e;t435;A-;D+;D+;A+;A+;A+;r;A+;e;D+;A-;p;A+;D+;A-;D-;r;D+;D-;A- T:1E-=1;h1E-=1;e1;t435;P:1E-=1;h1E-=1;P:20+=1;h20+=1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;r;P:1E+=1;h1E+=1;e0;h20+=1;P:1E-,20+=2;h1E-=1;p;h1E+=0;h20+=0;h1E-=0;h20-=0;r;h20+=0;h20-=0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 3 1937500 r;D+;D-;D- r;T:20+=1;h20+=1;T:20-=0;h20-=0;h20-=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - r;e;e;D-;r;D-;A-;A-;t54;A-;A+;A-;D+;A-;r;A-;A-;D+;r;A+;r;A-;A+;p;r r;e1;e1;P:20-=!;h20-=0;r;h20-=0;h1E-=0;h1E-=0;t54;h1E-=0;h1E+=0;h1E-=0;h20+=0;h1E-=0;r;h1E-=0;h1E-=0;h20+=0;r;h1E+=0;r;h1E-=0;h1E+=0;p;r en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 24 420338 D-;p;x;D-;A-;A+;D-;p;D-;A-;p;A+;D+;x;A+ T:20-=1;h20-=1;p;x;h20-=0;h1E-=0;h1E+=0;h20-=0;p;h20-=0;h1E-=0;p;h1E+=0;h20+=0;x;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 4 1653333 A+;x;A-;D+;r;r T:1E+=1;h1E+=1;x;T:1E-=1;h1E-=1;T:20+=1;h20+=1;r;r en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 1 2952380 e;A-;x;D-;e;A+;A-;D+ e1;P:1E-=1;h1E-=1;x;T:20-=1;h20-=1;e1;P:1E+=1;h1E+=1;P:1E-=1;h1E-=1;P:20+=1;h20+=1 en=1,fa=0,re=0,wi=20,fl=-,su=0,dp=0
+processor default - t7;e;r;r;r t7;e1;r;r;r en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor 16 599033 x;r;D+;e;e;e;e;p;A+;r;A+;A+;D+;r;x;D+;D+;r;A+;e;p;e;D+;D+ x;r;T:20+=1;h20+=1;e0;e0;e0;e0;p;h1E+=0;r;h1E+=0;h1E+=0;h20+=0;r;x;h20+=0;h20+=0;r;h1E+=0;e0;p;e0;h20+=0;h20+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 3 1937500 p;A+;e;D-;t482;p;p;D-;r;x;e;p;D+;x;t571;A+;A+;r;A+;A+;A-;D+;e;r;t318;p p;h1E+=0;e0;h20-=0;t482;p;p;h20-=0;r;x;e0;p;h20+=0;x;t571;h1E+=0;h1E+=0;r;h1E+=0;h1E+=0;h1E-=0;h20+=0;e0;r;t318;p en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 25 405228 p;D+;x;r p;h20+=0;x;r en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - x;D+;r;e;A-;A+;t481;x;D-;D-;D-;A-;x;r;A-;D-;D-;r;D-;t93;r;D+ x;T:20+=0;h20+=0;r;e0;h1E-=0;h1E+=0;t481;x;h20-=0;h20-=0;h20-=0;h1E-=0;x;r;h1E-=0;h20-=0;h20-=0;r;h20-=0;t93;r;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 30 343490 A+;r;r;A- T:1E+=!;h1E+=0;r;r;h1E-=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 8 1042016 D-;D+;D+;D+;A-;A+;A-;p;A-;D+;A+;x;x;A+;r;e;A+;e T:20-=1;h20-=1;T:20+=1;h20+=1;T:20+=1;h20+=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;p;h1E-=0;h20+=0;h1E+=0;x;x;h1E+=0;r;e0;h1E+=0;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 15 632653 D+;D-;D-;D-;D-;D-;A+;r;D+;r;D+;D+;e;r;D+;A-;r;D+;D+ T:20+=1;h20+=1;T:20-=1;h20-=1;T:20-=0;h20-=0;h20-=0;h20-=0;h20-=0;h1E+=0;r;h20+=0;r;h20+=0;h20+=0;e0;r;h20+=0;h1E-=0;r;h20+=0;h20+=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - D+;A+;A-;t4;A-;t186;D+;t441;x;e;e;x T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;t4;T:1E-=1;h1E-=1;t186;T:20+=1;h20+=1;t441;x;e0;e0;x en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 10 879432 r;p;r;D-;D+;A+;r;A-;A+;D-;A+;r;A+;A-;A-;D-;A+ r;p;r;h20-=0;h20+=0;h1E+=0;r;h1E-=0;h1E+=0;h20-=0;h1E+=0;r;h1E+=0;h1E-=0;h1E-=0;h20-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 12 760736 D-;e;A+;e;A-;D+;p;t182;r;r;D-;r;A+;A+;t233;D+;D+;e T:20-=1;h20-=1;e1;P:1E+=1;h1E+=1;e0;P:1E-=1;h1E-=1;P:20+=1;h20+=1;p;t182;r;r;h20-=0;r;h1E+=0;h1E+=0;t233;h20+=0;h20+=0;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 24 420338 A-;D+;t557;A+;r;D+;A+;A-;t605;A-;A-;A+ T:1E-=1;h1E-=1;T:20+=1;h20+=1;t557;T:1E+=1;h1E+=1;r;T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;t605;T:1E-=0;h1E-=0;h1E-=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - A+;D-;A-;t600;p;A+;p;A+;D+;t532;A-;A-;A+;p;D-;e;A+;e;r;A+;D+;D-;r;t171 T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:1E-=1;h1E-=1;t600;p;h1E+=0;p;h1E+=0;h20+=0;t532;h1E-=0;h1E-=0;h1E+=0;p;h20-=0;e0;h1E+=0;e0;r;h1E+=0;h20+=0;h20-=0;r;t171 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 3 1937500 p;D-;D+;D-;e;A+;e;A+;r;A-;A-;t461;r;D+;t18;t684;p p;h20-=0;h20+=0;h20-=0;e0;h1E+=0;e0;h1E+=0;r;h1E-=0;h1E-=0;t461;r;h20+=0;t18;t684;p en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 24 420338 A-;A+;D-;r;e;t364 T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:20-=1;h20-=1;r;e0;t364 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 30 343490 D+;r;x;t557;A-;D+;p;x;r;D-;D+;e;A-;r;A+;r;e;D-;D+;A-;x;p;t246;x;D+ T:20+=1;h20+=1;r;x;t557;T:1E-=1;h1E-=1;T:20+=1;h20+=1;p;x;r;h20-=0;h20+=0;e0;h1E-=0;r;h1E+=0;r;e0;h20-=0;h20+=0;h1E-=0;x;p;t246;x;h20+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - r;D-;A-;A+;A+;A-;A-;D+;D+;p;A-;r;D+;x;A-;D-;x;D+;A+;D-;A- r;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:1E-=0;h1E-=0;h20+=0;h20+=0;p;h1E-=0;r;h20+=0;x;h1E-=0;h20-=0;x;h20+=0;h1E+=0;h20-=0;h1E-=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 27 378048 D-;D-;p;x T:20-=1;h20-=1;T:20-=1;h20-=1;p;x en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 15 632653 A+;A-;r;x;D-;r;p T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;r;x;T:20-=1;h20-=1;r;p en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 6 1278350 e;p;A+;A+;D+;D-;D+;D-;A+;D+;A-;p e1;p;h1E+=0;h1E+=0;h20+=0;h20-=0;h20+=0;h20-=0;h1E+=0;h20+=0;h1E-=0;p en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - x;D+;r;A+;x;D-;F+;e;r;A-;p;D-;D+;D+;A-;D+;p;D-;x;x;A-;r x;T:20+=1;h20+=1;r;T:1E+=1;h1E+=1;x;T:20-=1;h20-=1;h3B+=0;e0;r;h1E-=0;p;h20-=0;h20+=0;h20+=0;h1E-=0;h20+=0;p;h20-=0;x;x;h1E-=0;r en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 20 494023 A-;t231;D-;x T:1E-=1;h1E-=1;t231;T:20-=1;h20-=1;x en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 22 454212 D+;D-;r;D+;D+;D+;r;D-;D-;e;x;r;r;A-;r;x;x;e;A-;e;D-;A-;A+;A+;D- T:20+=1;h20+=1;T:20-=1;h20-=1;r;T:20+=1;h20+=1;T:20+=1;h20+=1;T:20+=1;h20+=1;r;T:20-=1;h20-=1;T:20-=1;h20-=1;e1;x;r;r;T:1E-=1;h1E-=1;r;x;x;e1;P:1E-=1;h1E-=1;e1;P:20-=1;h20-=1;P:1E-=1;h1E-=1;P:1E+=1;h1E+=1;P:1E+=0;h1E+=0;h20-=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 7 1148148 D-;A+;A-;D+;r;r;D+;r T:20-=1;h20-=1;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:20+=1;h20+=1;r;r;T:20+=1;h20+=1;r en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor default - D+;A+;D-;D-;e;r;r;e;r;A-;A-;r;r T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:20-=1;h20-=1;e0;r;r;e0;r;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;r;r en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 20 494023 D+;p;e;A-;t61;t676;x;A-;D+;r;x;x;D-;r;e;D-;t74;A-;t87;A-;A- T:20+=1;h20+=1;p;e0;h1E-=0;t61;t676;x;h1E-=0;h20+=0;r;x;x;h20-=0;r;e0;h20-=0;t74;h1E-=0;t87;h1E-=0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 28 365781 e;r;p;t374;A-;A+;A-;A+;D-;A+;e;D+;A+;p;A-;D-;e;r;e;A-;e;p e1;r;p;t374;h1E-=0;h1E+=0;h1E-=0;h1E+=0;h20-=0;h1E+=0;e0;h20+=0;h1E+=0;p;h1E-=0;h20-=0;e0;r;e0;h1E-=0;e0;p en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 6 1278350 t677;A+;e;D+;e;e;D+;A-;A+;p;e;A- t677;T:1E+=1;h1E+=1;e0;T:20+=1;h20+=1;e0;e0;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;p;e0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - D-;e;A+;D-;p;D-;D-;e;A-;A-;A+;r;A-;A-;r;A+;A+;r;D-;D-;e;D+;x;p;p;t514 T:20-=0;h20-=0;e0;h1E+=0;h20-=0;p;h20-=0;h20-=0;e0;h1E-=0;h1E-=0;h1E+=0;r;h1E-=0;h1E-=0;r;h1E+=0;h1E+=0;r;h20-=0;h20-=0;e0;h20+=0;x;p;p;t514 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 11 815789 A+;A-;A-;A+ T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:1E-=!;h1E-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 14 670270 e;A-;A+;D-;t177;e;t370;e;D+;A+;r;A-;r;e;A-;e;t294;r;r;D+;t87;A+;e;A-;A-;r;D- e1;P:1E-=1;h1E-=1;P:1E+=1;h1E+=1;P:20-=1;h20-=1;t177;e0;t370;e0;P:1E-=1;P:20+=1;h20+=1;h1E+=1;r;P:1E-=1;h1E-=1;r;e0;P:1E-=1;h1E-=1;e0;t294;r;r;P:20+=1;h20+=1;t87;P:20-=1;P:1E+=1;h1E+=1;e0;P:1E-,20+=2;h1E-=1;P:1E-=1;h1E-=1;r;P:20-=1;h20-=1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor 19 516666 r;D-;D+;x;e;D-;D-;A-;A+;D-;D-;D-;x;A-;A+;D-;A+ r;T:20-=1;h20-=1;T:20+=1;h20+=1;x;e0;T:20-=1;h20-=1;T:20-=!;h20-=0;h1E-=0;h1E+=0;h20-=0;h20-=0;h20-=0;x;h1E-=0;h1E+=0;h20-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor default - r;e;A+;D+;r r;e1;P:1E+=1;h1E+=1;P:1E-=1;P:20+=1;h20+=1;r en=1,fa=0,re=0,wi=20,fl=-,su=0,dp=0
+processor 0 4000000 t43;x;r;D+ t43;x;r;T:20+=1;h20+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 18 541484 A-;x;e;r;e;e;e;A-;r;A+;r;D+;x;r;D+;t334;A-;D-;x;t190;D-;t149 T:1E-=1;h1E-=1;x;e1;r;e1;e1;e1;P:1E-=1;h1E-=1;r;P:1E+=1;h1E+=1;r;P:1E-=1;P:20+=1;h20+=1;P:20-=1;x;r;T:20+=1;h20+=1;t334;T:1E-=1;h1E-=1;T:20-=1;h20-=1;x;t190;T:20-=1;h20-=1;t149 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 2 2339622 D+;D+;A+;D+;e;A+;x;A+;A-;A+;r;x;r;r;A-;p;D-;D+;D-;D+;D+ T:20+=1;h20+=1;T:20+=0;h20+=0;h1E+=0;h20+=0;e0;h1E+=0;x;h1E+=0;h1E-=0;h1E+=0;r;x;r;r;h1E-=0;p;h20-=0;h20+=0;h20-=0;h20+=0;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - A+;p;D+;D-;e;D-;e;r;A-;D-;x;t412;A+;A+;A+ T:1E+=1;h1E+=1;p;h20+=0;h20-=0;e0;h20-=0;e0;r;h1E-=0;h20-=0;x;t412;h1E+=0;h1E+=0;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 28 365781 A-;t199;e;A-;D-;D+;A-;D-;D+;A-;r;e;p;A-;D+;A- T:1E-=1;h1E-=1;t199;e1;P:1E-=1;h1E-=1;P:20-=1;h20-=1;P:20+=0;h20+=0;h1E-=0;h20-=0;h20+=0;h1E-=0;r;e0;p;h1E-=0;h20+=0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 28 365781 A+;e;D+;t390;D-;A+;t142;D-;D-;t371;D+;e;A+;x;D+;D-;A+;D-;D+ T:1E+=1;h1E+=1;e0;T:20+=1;h20+=1;t390;T:20-=1;h20-=1;T:1E+=1;h1E+=1;t142;T:20-=1;h20-=1;T:20-=1;h20-=1;t371;T:20+=0;h20+=0;e0;h1E+=0;x;h20+=0;h20-=0;h1E+=0;h20-=0;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 7 1148148 x;D-;r;A+;e;A-;D-;A-;D-;t448;t458;A-;D- x;T:20-=1;h20-=1;r;T:1E+=1;h1E+=1;e0;T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;t448;t458;T:1E-=1;h1E-=1;T:20-=1;h20-=1 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor default - A+;A-;r;A+;e;e;r;D-;r;D+;r;A+;A-;p;A+;p;e T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;r;T:1E+=1;h1E+=1;e0;e0;r;T:20-=1;h20-=1;r;T:20+=1;h20+=1;r;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;p;h1E+=0;p;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 4 1653333 t294;D+;A+;r;A+ t294;T:20+=0;h20+=0;h1E+=0;r;h1E+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 27 378048 D-;D-;D+;A-;A-;x;A-;D+;D-;D+;t698;A-;r T:20-=1;h20-=1;T:20-=1;h20-=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;x;T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:20-=1;h20-=1;T:20+=1;h20+=1;t698;T:1E-=1;h1E-=1;r en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 6 1278350 A-;r;r;e;r;x;e;r;D-;D+;p;D+;r;A+;D-;t176;A+ T:1E-=1;h1E-=1;r;r;e1;r;x;e1;r;P:20-=1;h20-=1;P:20+=1;h20+=1;p;h20+=0;r;h1E+=0;h20-=0;t176;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - A-;e;t258;r;x;t50;D-;r;e;A+;D+;A-;t627;e;p;r;e;D-;p;r;x;e T:1E-=1;h1E-=1;e1;t258;r;x;t50;T:20-=1;h20-=1;r;e1;P:1E+=1;h1E+=1;P:1E-=1;P:20+=1;h20+=1;P:1E-=1;h1E-=1;t627;e0;p;r;e0;h20-=0;p;r;x;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 30 343490 e;D+;r;p;A-;r;r;x;D+;r;t494;D-;r;A-;A+;x;A-;D-;e;r;e;e;A- e1;P:20+=1;h20+=1;r;p;h1E-=0;r;r;x;h20+=0;r;t494;h20-=0;r;h1E-=0;h1E+=0;x;h1E-=0;h20-=0;e0;r;e0;e0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 4 1653333 e;A-;t227;A-;A+ e1;P:1E-=!;h1E-=0;t227;h1E-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 7 1148148 e;A-;r;D-;r;A+;r;A+;t257;D+;p;D-;t675;x;A+;p;A+;e;A+;D-;p e1;P:1E-=1;h1E-=1;r;P:20-=!;h20-=0;r;h1E+=0;r;h1E+=0;t257;h20+=0;p;h20-=0;t675;x;h1E+=0;p;h1E+=0;e0;h1E+=0;h20-=0;p en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor default - D-;A-;D-;A-;e;D+;A+;D-;D-;e;r;e;e;e;t209;A-;D+;p T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:1E-=1;h1E-=1;e1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;P:20-=1;h20-=1;P:20-=1;h20-=1;e0;r;e0;e0;e0;t209;P:1E-=1;h1E-=1;P:20+=1;h20+=1;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 19 516666 r;A+;r;r;D+ r;T:1E+=1;h1E+=1;r;r;T:20+=1;h20+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 21 473282 A+;D+;D-;e;D+;A- T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20-=1;h20-=1;e0;T:20+=1;h20+=1;T:1E-=1;h1E-=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 1 2952380 A+;r;e;D+;x;A-;A-;A+;D+;D-;p;t232;D+;r;e;A-;x;D+;r;D+;e;D+ T:1E+=1;h1E+=1;r;e0;T:20+=1;h20+=1;x;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20-=1;h20-=1;p;t232;h20+=0;r;e0;h1E-=0;x;h20+=0;r;h20+=0;e0;h20+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - x;D+;p;r;A+;e;p;A-;e;D+;t297;D+;A+;e;D+ x;T:20+=1;h20+=1;p;r;h1E+=0;e0;p;h1E-=0;e0;h20+=0;t297;h20+=0;h1E+=0;e0;h20+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 1 2952380 x;p;p;D-;r;r;r;A+;A+;A-;r;A+;A-;D-;D-;A-;D-;e;D-;A+;p;x;A+;t420;A+;r x;p;p;h20-=0;r;r;r;h1E+=0;h1E+=0;h1E-=0;r;h1E+=0;h1E-=0;h20-=0;h20-=0;h1E-=0;h20-=0;e0;h20-=0;h1E+=0;p;x;h1E+=0;t420;h1E+=0;r en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 3 1937500 x;t417;D+;x;x;A-;e;e;r;A+;r;A+;D-;A+;r;A+;D-;A+;e;D-;A- x;t417;T:20+=1;h20+=1;x;x;T:1E-=1;h1E-=1;e0;e0;r;T:1E+=1;h1E+=1;r;T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;r;T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;e0;T:20-=1;h20-=1;T:1E-=1;h1E-=1 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 26 391167 e;p;e;A-;D-;D-;e;x;x;r;e;t651;x;x;r;A-;D-;r;D-;A+ e1;p;e0;h1E-=0;h20-=0;h20-=0;e0;x;x;r;e0;t651;x;x;r;h1E-=0;h20-=0;r;h20-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - D-;t4;A-;e;A-;r;A-;r;t525;r;D+;r;x;e;A-;A+ T:20-=1;h20-=1;t4;T:1E-=1;h1E-=1;e1;P:1E-=0;h1E-=0;r;h1E-=0;r;t525;r;h20+=0;r;x;e0;h1E-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 21 473282 A-;t189;p;D+;t308;D-;A+;F+;A+;r;A+;p;A-;A-;e;r;r;A+ T:1E-=1;h1E-=1;t189;p;h20+=0;t308;h20-=0;h1E+=0;h3B+=0;h1E+=0;r;h1E+=0;p;h1E-=0;h1E-=0;e0;r;r;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 22 454212 A+;D+;r;A-;p;D+;D-;t291;x;D+;e;r;t466;e;A-;D-;A+;D+;D+;D-;D-;e;r T:1E+=1;h1E+=1;T:20+=1;h20+=1;r;T:1E-=1;h1E-=1;p;h20+=0;h20-=0;t291;x;h20+=0;e0;r;t466;e0;h1E-=0;h20-=0;h1E+=0;h20+=0;h20+=0;h20-=0;h20-=0;e0;r en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 22 454212 r;D-;D-;e;r;t693;A+;A-;A-;e;p;A+;A-;p;p;D-;D-;A+;D-;A-;p r;T:20-=1;h20-=1;T:20-=1;h20-=1;e1;r;t693;P:1E+=0;h1E+=0;h1E-=0;h1E-=0;e0;p;h1E+=0;h1E-=0;p;p;h20-=0;h20-=0;h1E+=0;h20-=0;h1E-=0;p en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - r;D+;D-;r;x;A-;r r;T:20+=1;h20+=1;T:20-=1;h20-=1;r;x;T:1E-=1;h1E-=1;r en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 22 454212 r;D+;A+;A+;A-;e;A-;A-;e;D+;e;D-;A-;D-;p;D+;A-;A-;r;e;A-;r;D-;D+;x r;T:20+=!;h20+=0;h1E+=0;h1E+=0;h1E-=0;e0;h1E-=0;h1E-=0;e0;h20+=0;e0;h20-=0;h1E-=0;h20-=0;p;h20+=0;h1E-=0;h1E-=0;r;e0;h1E-=0;r;h20-=0;h20+=0;x en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 26 391167 D+;x;r;r;r;D+;r;e;D+;D-;r;r;A+;e;A+;e;A-;r;x;e;D-;D+ T:20+=1;h20+=1;x;r;r;r;T:20+=1;h20+=1;r;e0;T:20+=1;h20+=1;T:20-=1;h20-=1;r;r;T:1E+=1;h1E+=1;e0;T:1E+=!;h1E+=0;e0;h1E-=0;r;x;e0;h20-=0;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 9 953846 A+;A-;r;e;r;e;D-;A-;e;e;x;A-;t600;A+;A+ T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;r;e1;r;e1;P:20-=1;h20-=1;P:1E-=1;h1E-=1;e1;e1;x;T:1E-=1;h1E-=1;t600;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor default - A-;D-;t277;p;A+;r;e;A+;A-;r;A-;D+;x;r;A+;D+;t311;x;A+;x;A-;p;A+;A+;p;e T:1E-=1;h1E-=1;T:20-=1;h20-=1;t277;p;h1E+=0;r;e0;h1E+=0;h1E-=0;r;h1E-=0;h20+=0;x;r;h1E+=0;h20+=0;t311;x;h1E+=0;x;h1E-=0;p;h1E+=0;h1E+=0;p;e0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 13 712643 A-;D-;A+;D+;D+;A-;D+;p;A+;e;r;D-;r T:1E-=1;h1E-=1;T:20-=0;h20-=0;h1E+=0;h20+=0;h20+=0;h1E-=0;h20+=0;p;h1E+=0;e0;r;h20-=0;r en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 19 516666 A-;r;e;D+;D-;r;p;D+;D+;x;D-;D-;r;e;p;A+;r;e;x;e;e;e;A+;x T:1E-=1;h1E-=1;r;e1;P:20+=1;h20+=1;P:20-=1;h20-=1;r;p;h20+=0;h20+=0;x;h20-=0;h20-=0;r;e0;p;h1E+=0;r;e0;x;e0;e0;e0;h1E+=0;x en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 0 4000000 A+;p;e;r;x;r;D-;D+;t516;D+;D-;r T:1E+=1;h1E+=1;p;e0;r;x;r;h20-=0;h20+=0;t516;h20+=0;h20-=0;r en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - p;t498;x;D-;r;D+;r;D+;x;e;D+;e;r;A-;D-;r;D+;r;D- p;t498;x;h20-=0;r;h20+=0;r;h20+=0;x;e0;h20+=0;e0;r;h1E-=0;h20-=0;r;h20+=0;r;h20-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 30 343490 A+;e;x;x;x;D+;A+;r;e;A-;p;A+;r;A- T:1E+=1;h1E+=1;e0;x;x;x;T:20+=1;h20+=1;T:1E+=1;h1E+=1;r;e0;T:1E-=1;h1E-=1;p;h1E+=0;r;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 29 354285 D-;D-;x;e T:20-=0;h20-=0;h20-=0;x;e0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 4 1653333 A-;r;A+;A-;r T:1E-=1;h1E-=1;r;T:1E+=0;h1E+=0;h1E-=0;r en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - A-;D+;e;e;D+;A+;D-;A-;A+;D-;D+;A-;r;e;A+;A+;A+;x T:1E-=1;h1E-=1;T:20+=1;h20+=1;e0;e0;T:20+=1;h20+=1;T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;r;e0;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;x en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 28 365781 A-;p;A+;x;r;r;t605;A-;r;D+;e T:1E-=1;h1E-=1;p;h1E+=0;x;r;r;t605;h1E-=0;r;h20+=0;e0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 6 1278350 e;r;D-;D+;A+;e;A-;x;A-;p;A+ e1;r;P:20-=1;h20-=1;P:20+=1;h20+=1;P:20-=1;P:1E+=!;h1E+=0;e0;h1E-=0;x;h1E-=0;p;h1E+=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 23 436619 x;A-;r;D+;D+;A+;p x;T:1E-=1;h1E-=1;r;T:20+=1;h20+=1;T:20+=1;h20+=1;T:1E+=1;h1E+=1;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - p;e;x;A-;D+;x;D-;x;e;D+;D+;D-;D+;r;x;e;A-;r;e;p;x;A+;e p;e0;x;h1E-=0;h20+=0;x;h20-=0;x;e0;h20+=0;h20+=0;h20-=0;h20+=0;r;x;e0;h1E-=0;r;e0;p;x;h1E+=0;e0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 23 436619 A+;r;p;A+;A+;e;e;x T:1E+=1;h1E+=1;r;p;h1E+=0;h1E+=0;e0;e0;x en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 17 568807 p;D-;p;A+ p;h20-=0;p;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 6 1278350 t112;e;t674;r;p;D-;t526;A+ t112;e1;t674;r;p;h20-=0;t526;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - p;x;e;t619 p;x;e0;t619 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 19 516666 p;D+;e;p;p;D-;D-;x;e;r;D-;r;e;D-;D+ p;h20+=0;e0;p;p;h20-=0;h20-=0;x;e0;r;h20-=0;r;e0;h20-=0;h20+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 16 599033 p;A+;A-;p;A+;p;A-;r;A+;e;r;D+;A-;D-;x;A-;t550;r;D-;D+;D-;D+;D+;A- p;h1E+=0;h1E-=0;p;h1E+=0;p;h1E-=0;r;h1E+=0;e0;r;h20+=0;h1E-=0;h20-=0;x;h1E-=0;t550;r;h20-=0;h20+=0;h20-=0;h20+=0;h20+=0;h1E-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 4 1653333 D+;D-;D+;D-;D-;r;A-;D+;D-;t20;x T:20+=1;h20+=1;T:20-=1;h20-=1;T:20+=1;h20+=1;T:20-=1;h20-=1;T:20-=1;h20-=1;r;T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:20-=1;h20-=1;t20;x en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor default - r;D+;x;p;D+ r;T:20+=1;h20+=1;x;p;h20+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 9 953846 A+;e;r;e;r;A- T:1E+=1;h1E+=1;e0;r;e0;r;T:1E-=1;h1E-=1 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 28 365781 D+;D-;e;D+;D+;D-;r;p;D-;A+;D-;A+;D+;D-;e;r T:20+=1;h20+=1;T:20-=1;h20-=1;e1;P:20+=1;h20+=1;P:20+=1;h20+=1;P:20-=1;h20-=1;r;p;h20-=0;h1E+=0;h20-=0;h1E+=0;h20+=0;h20-=0;e0;r en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 18 541484 A+;t187;A+;D+;r;A-;D-;A+;r;A+;D-;r;D-;p;e;p;r;A+ T:1E+=1;h1E+=1;t187;T:1E+=1;h1E+=1;T:20+=1;h20+=1;r;T:1E-=1;h1E-=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;r;T:1E+=1;h1E+=1;T:20-=1;h20-=1;r;T:20-=1;h20-=1;p;e0;p;r;h1E+=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - e;e;t543;D+;x;e;r;D+;A-;t88;A-;D+;e;A- e1;e1;t543;P:20+=1;h20+=1;P:20-=1;x;e0;r;T:20+=1;h20+=1;T:1E-=1;h1E-=1;t88;T:1E-=0;h1E-=0;h20+=0;e0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 6 1278350 A-;D+;A+;A+;D+;D-;r T:1E-=0;h1E-=0;h20+=0;h1E+=0;h1E+=0;h20+=0;h20-=0;r en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 14 670270 D+;e;D+;e;r;r;x;r;D-;A+;r;x T:20+=1;h20+=1;e0;T:20+=1;h20+=1;e0;r;r;x;r;T:20-=1;h20-=1;T:1E+=1;h1E+=1;r;x en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 28 365781 D-;e;e;p;D-;A- T:20-=0;h20-=0;e0;e0;p;h20-=0;h1E-=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - A-;D+;r;t442;x;e;A+;e;D+;A- T:1E-=1;h1E-=1;T:20+=1;h20+=1;r;t442;x;e0;T:1E+=1;h1E+=1;e0;T:20+=1;h20+=1;T:1E-=1;h1E-=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 12 760736 r;p;r;t192;A-;e;e;A-;x;t311;D-;x;D-;r;D-;r;p;r;e;e;D+ r;p;r;t192;h1E-=0;e0;e0;h1E-=0;x;t311;h20-=0;x;h20-=0;r;h20-=0;r;p;r;e0;e0;h20+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 7 1148148 D+;D-;A-;A-;r;F+;A+;A-;A+;A-;t455;x T:20+=1;h20+=1;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;r;h3B+=0;h1E+=0;h1E-=0;h1E+=0;h1E-=0;t455;x en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 19 516666 p;D-;p;A-;r;A-;D+;A-;D+;r;p;r;e;D+;D-;A-;t140;D-;r;x;r;x;D+;A-;A+;r p;h20-=0;p;h1E-=0;r;h1E-=0;h20+=0;h1E-=0;h20+=0;r;p;r;e0;h20+=0;h20-=0;h1E-=0;t140;h20-=0;r;x;r;x;h20+=0;h1E-=0;h1E+=0;r en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - A+;A-;A+;A+;x;D-;A-;p;A-;p;A+;A+;A-;e;x;t474;A-;x;D+;D- T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:1E+=1;h1E+=1;x;T:20-=1;h20-=1;T:1E-=1;h1E-=1;p;h1E-=0;p;h1E+=0;h1E+=0;h1E-=0;e0;x;t474;h1E-=0;x;h20+=0;h20-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 25 405228 A-;r;D+;t669;r;e;e T:1E-=1;h1E-=1;r;T:20+=1;h20+=1;t669;r;e0;e0 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 14 670270 e;r;D-;D+;A+;r e1;r;P:20-=1;h20-=1;P:20+=1;h20+=1;P:20-=0;h1E+=0;r en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 19 516666 D+;A-;A-;D-;r;D+;D-;A-;p;D-;t375;A-;A+;D+;D-;e;p;r;D+;p;e;D+ T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;r;T:20+=1;h20+=1;T:20-=1;h20-=1;T:1E-=1;h1E-=1;p;h20-=0;t375;h1E-=0;h1E+=0;h20+=0;h20-=0;e0;p;r;h20+=0;p;e0;h20+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - D+;r;e;x;D-;p;p;A+;r;A-;t317;D-;A+ T:20+=1;h20+=1;r;e0;x;T:20-=1;h20-=1;p;p;h1E+=0;r;h1E-=0;t317;h20-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 21 473282 A+;D-;p;x;A-;r;x;A-;D-;r;A+;r;x;D-;r;A-;D+;A+;A-;r;e;e;p;r T:1E+=!;h1E+=0;h20-=0;p;x;h1E-=0;r;x;h1E-=0;h20-=0;r;h1E+=0;r;x;h20-=0;r;h1E-=0;h20+=0;h1E+=0;h1E-=0;r;e0;e0;p;r en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 20 494023 D-;e;x;A+;D+ T:20-=1;h20-=1;e1;x;T:1E+=1;h1E+=1;T:20+=1;h20+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 1 2952380 e;e;e;x;D-;p;A+;A-;A+;t297;A+;D+;A-;r;A-;r;D- e1;e1;e1;x;T:20-=1;h20-=1;p;h1E+=0;h1E-=0;h1E+=0;t297;h1E+=0;h20+=0;h1E-=0;r;h1E-=0;r;h20-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - r;A+;D-;r;e;p;p;A-;A-;p;e;p;D-;D-;t697;A-;D-;D-;e;D-;D+;e r;T:1E+=1;h1E+=1;T:20-=0;h20-=0;r;e0;p;p;h1E-=0;h1E-=0;p;e0;p;h20-=0;h20-=0;t697;h1E-=0;h20-=0;h20-=0;e0;h20-=0;h20+=0;e0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 14 670270 e;D+;r;r;p;A+;e;A+;D-;A-;A+;A+;x;e;r;D+;D-;e;e;A-;D-;D+;r;e;A+;p e1;P:20+=1;h20+=1;r;r;p;h1E+=0;e0;h1E+=0;h20-=0;h1E-=0;h1E+=0;h1E+=0;x;e0;r;h20+=0;h20-=0;e0;e0;h1E-=0;h20-=0;h20+=0;r;e0;h1E+=0;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 8 1042016 A-;D+;e;D-;D-;p;D+;x;D+;t604;A-;t150;e;r;D+;A-;p;e;r;r;A-;t69;A+;A-;A-;D+ T:1E-=1;h1E-=1;T:20+=1;h20+=1;e0;T:20-=!;h20-=0;h20-=0;p;h20+=0;x;h20+=0;t604;h1E-=0;t150;e0;r;h20+=0;h1E-=0;p;e0;r;r;h1E-=0;t69;h1E+=0;h1E-=0;h1E-=0;h20+=0 en=0,fa=1,re=1,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 12 760736 r;t97;D-;D+;r;D-;r;r;A+;p;D- r;t97;T:20-=1;h20-=1;T:20+=1;h20+=1;r;T:20-=1;h20-=1;r;r;T:1E+=1;h1E+=1;p;h20-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - r;e;e;A+;D-;A+;x;D+;D-;x;A+;D-;t220;D-;x;D-;x r;e1;e1;P:1E+=1;h1E+=1;P:20-=1;h20-=1;P:1E+=1;h1E+=1;P:1E-=1;x;T:20+=1;h20+=1;T:20-=1;h20-=1;x;T:1E+=1;h1E+=1;T:20-=1;h20-=1;t220;T:20-=1;h20-=1;x;T:20-=1;h20-=1;x en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 24 420338 r;t348;p;x;e;p;D+;r;p;p;D-;t35;x;A+;p;e;A+;r;A-;t696;t578;e r;t348;p;x;e0;p;h20+=0;r;p;p;h20-=0;t35;x;h1E+=0;p;e0;h1E+=0;r;h1E-=0;t696;t578;e0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 31 333333 t572;A+;e;A-;r;A-;e;r;t444;e;D+ t572;T:1E+=1;h1E+=1;e0;T:1E-=1;h1E-=1;r;T:1E-=1;h1E-=1;e1;r;t444;e1;P:20+=1;h20+=1 en=1,fa=0,re=0,wi=20,fl=-,su=0,dp=0
+processor 25 405228 r;e;D-;e;r;D+;D-;e;r;t668;A+;A+;e;A-;A+;A+;p;A-;A- r;e1;P:20-=1;h20-=1;e1;r;P:20+=1;h20+=1;P:20-=1;h20-=1;e1;r;t668;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;e0;P:1E-=1;h1E-=1;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;p;h1E-=0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - e;A-;r;D-;A+;x;A-;A+;D+;D-;A+;A+;D+;r;x;D+;D-;A-;t198;r e1;P:1E-=1;h1E-=1;r;P:20-=1;h20-=1;P:1E+=1;h1E+=1;P:1E-=1;x;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:20+=!;h20+=0;h20-=0;h1E+=0;h1E+=0;h20+=0;r;x;h20+=0;h20-=0;h1E-=0;t198;r en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 16 599033 x;D-;A+;e;t613;x;D+;D-;x;A+;x;D+;x;x;t264;r;A-;e;D-;x;t589;A- x;T:20-=1;h20-=1;T:1E+=1;h1E+=1;e0;t613;x;T:20+=1;h20+=1;T:20-=1;h20-=1;x;T:1E+=0;h1E+=0;x;h20+=0;x;x;t264;r;h1E-=0;e0;h20-=0;x;t589;h1E-=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 1 2952380 A-;e;D-;A-;x;D+;r;r;x;D+;D-;D-;D-;r;e;x;D+;x;D+;A-;D-;t362 T:1E-=1;h1E-=1;e1;P:20-=1;h20-=1;P:1E-=1;h1E-=1;x;T:20+=1;h20+=1;r;r;x;T:20+=1;h20+=1;T:20-=1;h20-=1;T:20-=1;h20-=1;T:20-=1;h20-=1;r;e1;x;T:20+=1;h20+=1;x;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;t362 en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 1 2952380 D-;D+;A-;r;x;D-;D+;x;D-;e T:20-=1;h20-=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;r;x;T:20-=1;h20-=1;T:20+=1;h20+=1;x;T:20-=1;h20-=1;e1 en=1,fa=0,re=1,wi=00,fl=-,su=1,dp=1
+processor default - A+;t363;e;A+;e;A-;A+;A-;r T:1E+=1;h1E+=1;t363;e0;T:1E+=1;h1E+=1;e0;T:1E-=1;h1E-=1;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;r en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 25 405228 t369;D+;e;e;p;A+;r;e;D-;A-;D-;A+;D+;t134;A+;r t369;T:20+=1;h20+=1;e0;e0;p;h1E+=0;r;e0;h20-=0;h1E-=0;h20-=0;h1E+=0;h20+=0;t134;h1E+=0;r en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 30 343490 e;D-;r;A+;r;A+;D+;e;A+;D+;A-;A-;D+;A+;A+;D+ e1;P:20-=1;h20-=1;r;P:1E+=1;h1E+=1;r;P:1E+=1;h1E+=1;P:1E-=0;h20+=0;e0;h1E+=0;h20+=0;h1E-=0;h1E-=0;h20+=0;h1E+=0;h1E+=0;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 28 365781 A+;A+;A+;D+;D+;e;x;A-;r;A+;r;e;t242;A+ T:1E+=0;h1E+=0;h1E+=0;h1E+=0;h20+=0;h20+=0;e0;x;h1E-=0;r;h1E+=0;r;e0;t242;h1E+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - x;D+;x;D-;D-;p;e;A-;A+;t279;A-;A-;D-;D-;A+ x;T:20+=1;h20+=1;x;T:20-=1;h20-=1;T:20-=1;h20-=1;p;e0;h1E-=0;h1E+=0;t279;h1E-=0;h1E-=0;h20-=0;h20-=0;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 16 599033 D-;e;x;r;x;r;e;D-;D+;e;p;p;e;r;e;A-;e;p T:20-=1;h20-=1;e1;x;r;x;r;e1;P:20-=1;h20-=1;P:20+=1;h20+=1;e0;p;p;e0;r;e0;h1E-=0;e0;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 19 516666 A-;r;A-;e;e;D+ T:1E-=1;h1E-=1;r;T:1E-=1;h1E-=1;e1;e1;P:20+=1;h20+=1 en=1,fa=0,re=0,wi=20,fl=-,su=0,dp=0
+processor 2 2339622 A-;D+;A-;r;e;p;D-;A+;e;A+;A+;D+;e;r;p;e;r;p;A-;r;D- T:1E-=1;h1E-=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;r;e0;p;h20-=0;h1E+=0;e0;h1E+=0;h1E+=0;h20+=0;e0;r;p;e0;r;p;h1E-=0;r;h20-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - r;D-;e;A+;e;A+;r;A-;A+;D- r;T:20-=1;h20-=1;e1;P:1E+=1;h1E+=1;e0;P:1E+=1;h1E+=1;r;P:1E-=0;h1E-=0;h1E+=0;h20-=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 21 473282 A-;A-;A-;x;e;p;r;x;p;A-;D-;A-;p;D- T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;x;e1;p;r;x;p;h1E-=0;h20-=0;h1E-=0;p;h20-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 16 599033 r;r;D+;p;D+;r;t7;D-;D-;A-;A- r;r;T:20+=1;h20+=1;p;h20+=0;r;t7;h20-=0;h20-=0;h1E-=0;h1E-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 11 815789 r;e;A+;A-;r;e;p;A-;A+;D+;r r;e1;P:1E+=1;h1E+=1;P:1E-=1;h1E-=1;r;e1;p;h1E-=0;h1E+=0;h20+=0;r en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor default - x;e;D+;A+;D-;D-;A-;r;x;A+;t589 x;e1;P:20+=1;h20+=1;P:20-=1;P:1E+=1;h1E+=1;P:20-=1;h20-=1;P:20-=1;h20-=1;P:1E-=1;h1E-=1;r;x;T:1E+=1;h1E+=1;t589 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 13 712643 r;p;A-;A+;t615;D+;e;r;t284;A-;D-;A+;r;A+;A-;D-;t387;e;e;p;r;A+;D-;e;A-;A-;r r;p;h1E-=0;h1E+=0;t615;h20+=0;e0;r;t284;h1E-=0;h20-=0;h1E+=0;r;h1E+=0;h1E-=0;h20-=0;t387;e0;e0;p;r;h1E+=0;h20-=0;e0;h1E-=0;h1E-=0;r en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 29 354285 x;x;p;D-;A-;x;D+;r;A+;D- x;x;p;h20-=0;h1E-=0;x;h20+=0;r;h1E+=0;h20-=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 28 365781 D+;A-;t563;D+;F+;r T:20+=0;h20+=0;h1E-=0;t563;h20+=0;h3B+=0;r en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor default - r;e;e;A+;t406;x;r;A+;D-;e;A+;A-;x;D-;D+;A+;t245;D+;A+;r;A-;A-;x;e;e;A+;D+ r;e1;e1;P:1E+=1;h1E+=1;t406;P:1E-=1;x;r;T:1E+=1;h1E+=1;T:20-=1;h20-=1;e0;T:1E+=1;h1E+=1;T:1E-=1;h1E-=1;x;T:20-=1;h20-=1;T:20+=1;h20+=1;T:1E+=1;h1E+=1;t245;T:20+=1;h20+=1;T:1E+=1;h1E+=1;r;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;x;e0;e0;T:1E+=1;h1E+=1;T:20+=1;h20+=1 en=0,fa=0,re=0,wi=00,fl=-,su=0,dp=0
+processor 30 343490 t579;e;r;x;r;D-;r t579;e1;r;x;r;T:20-=1;h20-=1;r en=0,fa=0,re=1,wi=00,fl=-,su=0,dp=1
+processor 11 815789 t674;r;p;A+ t674;r;p;h1E+=0 en=0,fa=1,re=1,wi=00,fl=-,su=0,dp=0
+processor 22 454212 A+;r;x;t655;x;e;D-;r;A+;D-;A+;D+;D+;A-;A-;p;D-;D-;r;p T:1E+=1;h1E+=1;r;x;t655;x;e0;T:20-=1;h20-=1;r;T:1E+=1;h1E+=1;T:20-=1;h20-=1;T:1E+=1;h1E+=1;T:20+=1;h20+=1;T:20+=1;h20+=1;T:1E-=1;h1E-=1;T:1E-=1;h1E-=1;p;h20-=0;h20-=0;r;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - D-;A+;r;A-;t233;A-;D+;e;D-;D-;e;t325;A-;A+;r;e;r;D+;t96;D-;D+ T:20-=1;h20-=1;T:1E+=1;h1E+=1;r;T:1E-=1;h1E-=1;t233;T:1E-=1;h1E-=1;T:20+=1;h20+=1;e0;T:20-=1;h20-=1;T:20-=1;h20-=1;e1;t325;P:1E-=1;h1E-=1;P:1E+=1;h1E+=1;r;e0;r;P:1E-=1;P:20+=1;h20+=1;t96;P:20-,1E+=2;h20-=1;P:1E-=!;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputSubmissionFailed:1,su=0,dp=0
+processor 4 1653333 A+;p;A-;D+;e;x;D+;D+;A+;x;x;r;D-;x;e;D+;D+;A-;x;A-;D-;D- T:1E+=1;h1E+=1;p;h1E-=0;h20+=0;e0;x;h20+=0;h20+=0;h1E+=0;x;x;r;h20-=0;x;e0;h20+=0;h20+=0;h1E-=0;x;h1E-=0;h20-=0;h20-=0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 22 454212 A+;p;D+;A+;D-;p;e;A-;D-;r;D+;D-;p T:1E+=1;h1E+=1;p;h20+=0;h1E+=0;h20-=0;p;e0;h1E-=0;h20-=0;r;h20+=0;h20-=0;p en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 7 1148148 e;D+;r;r;A-;A+;p;x;r;A-;r;t489;A+;r;A-;r;A+;e;e;r;A+;r e1;P:20+=1;h20+=1;r;r;P:1E-=1;h1E-=1;P:20-=1;P:1E+=1;h1E+=1;p;x;r;h1E-=0;r;t489;h1E+=0;r;h1E-=0;r;h1E+=0;e0;e0;r;h1E+=0;r en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor default - r;A+;e;e;t389;D+;A-;e;p;A+;A-;t50;A-;r;e;D-;D-;D+ r;T:1E+=1;h1E+=1;e0;e0;t389;T:20+=0;h20+=0;h1E-=0;e0;p;h1E+=0;h1E-=0;t50;h1E-=0;r;e0;h20-=0;h20-=0;h20+=0 en=0,fa=1,re=0,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+processor 6 1278350 D+;D-;D-;e;D+;A-;A+;A+;r;D-;r;e;p;A+;A+;D+;r;p;D-;A-;p;t276 T:20+=1;h20+=1;T:20-=1;h20-=1;T:20-=1;h20-=1;e1;P:20+=1;h20+=1;P:1E-=1;h1E-=1;P:20-=1;P:1E+=1;h1E+=1;P:1E+=1;h1E+=1;r;P:20-=1;h20-=1;r;e0;p;h1E+=0;h1E+=0;h20+=0;r;p;h20-=0;h1E-=0;p;t276 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 27 378048 t581;A-;D+;p;r;e;p;t85;e t581;T:1E-=1;h1E-=1;T:20+=1;h20+=1;p;r;e0;p;t85;e0 en=0,fa=1,re=0,wi=00,fl=-,su=0,dp=0
+processor 11 815789 A-;e;D-;A-;D+;r;r;x;D-;A-;D-;e;e;A-;x;A+;r;A+;D+;D+;D-;r;r;A+ T:1E-=1;h1E-=1;e1;P:20-=1;h20-=1;P:1E-=1;h1E-=1;P:20+=1;h20+=1;r;r;P:20-=1;x;T:20-=1;h20-=1;T:1E-=1;h1E-=1;T:20-=1;h20-=1;e1;e1;P:1E-=0;h1E-=0;x;h1E+=0;r;h1E+=0;h20+=0;h20+=0;h20-=0;r;r;h1E+=0 en=0,fa=1,re=1,wi=00,fl=OutputCountMismatch:0,su=0,dp=0
+delivery x1E+;k;t2000;u;u;u;u;k;u;k ok;ok;Sent=1|Delivered=0|Pending=1|OldestAgeMs=2000|Pumps=5|Overflow=False
+delivery x1E+;t1999;u;u;u;u;u;k;t1;k ok;Sent=1|Delivered=0|Pending=1|OldestAgeMs=2000|Pumps=5|Overflow=False
+delivery x1E+;x1E-;o1E+;k;u;u;u;u;u;t3000;k ok;Sent=2|Delivered=1|Pending=1|OldestAgeMs=3000|Pumps=5|Overflow=False
+delivery x1E+;t2500;b;u;u;u;u;u;k;t2000;k ok;Sent=1|Delivered=0|Pending=1|OldestAgeMs=2000|Pumps=5|Overflow=False
+delivery x20+;c;t5000;u;u;u;u;u;k ok
+delivery x1E+;f1E,0;d;n;m;d;n n0;n0
+delivery x1E+;F4097;d;n;m;d;k n0;ok
+delivery m;u;t154;b;n;x1E-;x1E-;f1E,3;f20,2;x3B-;k;b;u;k;k;f20,2;n;k;m;t893;d;k;t973;x20+;u;t208;m;m;x3B-;o20+;f1E,2;x1E-;k;t1017;u;n n0;ok;ok;ok;n3;ok;ok;ok;n4
+delivery f1E,2;f1E,0;x3B+;k;m;n ok;n1
+delivery k;k;x1E+;x20+;x3B-;b;x20+;t199;x3B-;d;x3B- ok;ok
+delivery n;x20-;k;k;m;x20+;b;t1097;f20,2;x1E-;u;n;o20+;n;k;t889;u;f1E,1;o1E+;n;f1E,1;d;x1E-;x20+;u;b n0;ok;ok;n3;n2;ok;n2
+delivery k;t462;n;o1E+;k;k;u;m;n ok;n0;ok;ok;n0
+delivery u;k;x1E+;b;t1191;d;n;x3B+;n;k;k;n;k;t211;o1E+;d;b;b;u;b;x1E- ok;n1;n2;ok;ok;n2;ok
+delivery f1E,1;o3B-;k;d;b;u;n;k;n;o1E-;k;d;x3B-;k;b;k;m;u;t27;f20,2;f3B,3;b;t236;u;u;n;t1068;x1E-;d;u ok;n0;ok;n0;ok;ok;ok;n1
+delivery m;b;f20,1;x1E-;x1E-;o20+;b;d;n;d;u;k;t829;f20,1;f20,1;u;d;n;f1E,1;k;k;f20,1;k;t1188;t94;t87;f1E,3;d;f1E,0;m;o3B-;u;o1E-;x3B-;x3B+;x20+;x1E-;x20-;b n2;ok;n2;ok;ok;ok
+delivery k;o20+;n;x3B+;x3B+;u;u;k;f20,0;t1092;n;n;k;o20+;d;x3B-;b;o1E+;k;u;u;u;n;x20+;o20-;k;m;t647;k;x3B- ok;n0;ok;n2;n2;ok;ok;n3;ok;ok
+delivery f20,3;b;u;t1007;n;t701;k;o1E-;x3B-;o20+;k;k;t913;m;x20-;m;f1E,0;m;f1E,1;o3B+;t439;t944;d;o1E+;n;b;k;o20+;u;t994;u;x3B-;k;n;k;x3B+;x3B+ n0;ok;ok;ok;n1;ok;ok;n2;ok
+delivery u;u;x20+;k;x3B+;u;o1E+;f3B,0;m;t548;n;f20,0;o20-;k;k;x1E-;d;f1E,1;f1E,1;x1E-;u;c;k;f20,0;u;t392;n;x20+;x3B+;n;o3B-;x1E-;b ok;n2;ok;ok;ok;n0;n2
+delivery u;d;m;d;u;t358;x1E-;m;f20,1;b;f3B,1;n;f3B,0;x1E-;k;d;d;f3B,1;t1090;k;o3B-;k;k;t250;k n1;ok;ok;ok;ok;ok
+delivery m;f3B,3;d;d;u;n;d;u;n;f1E,3;o20-;x20+;u;x1E+;o20-;x1E-;k;n;b;x20-;x20+;x1E-;n;d;u;b;n;x1E-;x3B-;n n0;n0;ok;n3;n6;n5;n7
+delivery u;k;x20+;u;o1E-;b;x20-;x1E+;x1E+;x1E+;k;k;k;x1E+;k;d;n;b;o20-;k;k;u;f1E,1;f20,1;n ok;ok;ok;ok;ok;n6;ok;ok;n5
+delivery k;u;t195;d;d;x20+;t592;f1E,1;n;u;u;x1E-;b;m;d;o3B-;n;x3B+;o1E-;x1E-;x20-;x1E-;f20,3;o3B+;t327;x3B-;x1E-;u;x20+;o3B-;u;x3B-;x1E-;u ok;n1;n1
+delivery b;f20,1;k;k;b;d ok;ok
+delivery m;f1E,1;x3B-;n;n;u;m;b;u n1;n1
+delivery u;t527;c;f20,3;m;b;u;n;m;n;u;m;x20-;u;x3B-;d;m;u;k;t85;t1112;u;x3B+;x20-;k;k;o3B+;k;o3B+ n0;n0;ok;ok;ok;ok
+delivery u;b;u;k;x20-;c;d ok
+delivery u;k;u;u;o3B-;x1E-;t1033;k;b;d;o3B-;k;d;k;d;t43;k;x1E-;k;f3B,2;k;u;t460;m ok;ok;ok;ok;ok;ok;ok
+delivery x20+;x1E-;u;b;b;m;k;t917;x3B-;k;x1E-;d;k;x3B+;x3B+;o20+;u;u;b;x3B-;n;o20-;b;x1E+;n;k;t690;u;u;c;x20-;f1E,3;f1E,1;u;x20+;k ok;ok;ok;n6;n7;ok;ok
+delivery m;u;d;m;u;m;x3B-;u;n;u;f1E,2;t1173;d;u;u;f20,1;k;f20,1;t561;o3B- n1;ok
+delivery d;m;o3B-;t44;u;n;m;n;b;n;b;m;f20,1;x20-;t1168;o20+;o3B-;o20+;t317;d;u;u;f20,0;n;m;x20+;k;x20-;f3B,2;u;c n0;n0;n0;n0;ok
+delivery x3B-;o20+;b;x20+;d;f1E,2;b;n;d;n;n;k;m;c;t74;x20+;m;d;u;t403;x20+;d;k;x3B+;x3B+;m;x1E+;u;o20+;t370;o1E-;f3B,0;k;u;u n2;n2;n2;ok;ok;ok
+delivery b;u;k;f3B,2;k;m;k;x3B+;u;x1E+;k;b;x1E-;u;u;x3B- ok;ok;ok;ok
+delivery t820;o3B-;m;n;b;n n0;n0
+delivery x3B-;b;d;t1066;u;x3B-;u;t318;u;o3B-;o3B-;c;k;u;n;m;o3B-;b;t212;x3B-;b;b ok;n0
+delivery m;k;x20-;u;m;m;t167;m;u;c;b;x3B-;x20-;n;n;b;x3B-;x1E+;b;u;n;u;n;o3B+;n;u;t839;k;t860;n;k;u;t77;o20+;b;x1E- ok;n2;n2;n4;n4;n4;ok;n4;ok
+delivery d;n;u;f1E,0;b;m;m;x3B+;x3B-;o3B-;u;x20-;x1E-;o3B+ n0
+delivery n;u;d;k;t121;d;b;d;t752;b;u;b;k;t104;c;x3B- n0;ok;ok
+delivery t67;d;o3B-;x3B-;u;n;n;t921;o20-;f20,0;x1E+;u;u;t889;c;f20,2;m;x1E-;b n1;n1
+delivery t1117;b;x20-;m;m;u;f1E,3;f20,1;o3B+;m;u;m;u;x1E-;t193;d;m;d;k;t814;m ok
+delivery k;u;k;b;u;f1E,0;m;o1E-;u;f1E,1;u;u;o20-;c;k;x3B+;n;u;o1E-;x1E-;k;u;x1E-;k;n;k;k;t547 ok;ok;ok;n1;ok;ok;n3;ok;ok
+delivery k;u;b;f3B,1;k;b;f3B,1;m;u;x1E-;m;t238;k;u;x20-;t452;n;d;u;u;n;u;k;t481;f3B,0;t931;d;k;u;o3B-;x3B-;u;b;u;c ok;ok;ok;n2;n2;ok;Sent=2|Delivered=0|Pending=2|OldestAgeMs=2102|Pumps=5|Overflow=False
+delivery d;t879;u;o1E+;d;u;f20,2;k;u;x3B-;u;t604 ok
+delivery d;u;f1E,1;u;u;m;d;c;x20-;m;u;f1E,2;u;o1E-;t647;d;k;t164;u ok
+delivery d;m;t50;b;t465;x1E+;x20+;m;u;u;b;t102;t481;x20-;d;m;k;u ok
+delivery u;x1E-;k;k;t1191;f3B,0;u;o1E-;k;n ok;ok;ok;n0
+delivery o20+;b;t897;m;d;u;n;k;d;b;m;o20+;n;u;t1095 n0;ok;n0
+delivery k;x1E+;x1E-;x1E+;f20,2;b;o1E+;n;u;o20+;b;f1E,2;t1109;t403;x1E+;f20,3;b;x20-;x3B+;n;x3B- ok;n2;n5
+delivery m;f3B,1;d;d;d;b;k;d;f20,0;u;b;k;k;m;x20-;u;x1E-;u;u;o20+;d;t7;u;k;u;d;b;x20+;x20+;k;f3B,3;f3B,3 ok;ok;ok;ok;ok
+delivery t120;k;k;t381;x20-;n;m;x3B+;f1E,0;k;x20+;k;u;t1148;t1164;t493;t912;f1E,2;t495;u;x20+;x20+;d;d;m;k;k;c;b;t410;b;t665;u;x1E-;m ok;ok;n1;ok;ok;ok;ok
+delivery d;f3B,1;d;u;t252;o1E+;o3B+;k;k;d;x3B-;b;o1E-;k;n;k;k;t342;c;x1E+;u;m;k;k;b;b;u;f3B,0;m;u;x20-;d ok;ok;ok;n1;ok;ok;ok;ok
+delivery x1E-;f20,2;u;u;t223;f3B,2;b;c;k;u;k;x1E-;n;u;o20+;d;m;o3B-;u ok;ok;n1
+delivery m;b;b;c;b;x3B+;n;b;f20,0;d;t742;u;u;x20+;x20-;t876;k;d;o20-;u;x3B-;u;x20+;t714 n1;ok
+delivery t1032;t969;d;t960;k;n;b ok;n0
+delivery k;o1E+;k;u;k;f1E,1;x3B-;d;k;k;m;u;x20-;k;x3B+;x3B-;o20-;k;o20+;x1E-;k;o3B-;u;k;x1E+;b;x3B+;n;n;u;t679;n;m;f20,0 ok;ok;ok;ok;ok;ok;ok;ok;ok;n5;n5;n5
+delivery b;m;k;n;u;t1075;k;m;d;k;t465;d;x20-;x3B-;u;o20-;d;x3B-;x1E-;x20-;k;d;x20-;t30;x3B+;b ok;n0;ok;ok;ok
+delivery k;m;f1E,2;x1E+;b;t632;o1E+;u;n;f3B,1;u;t267;x20+;u;m;u;k;o1E+;d;o20-;d;n;o3B-;u;x3B+;m;u;f1E,2;n;d;o20+;k ok;n0;ok;n1;n2;ok
+delivery t287;t232;o3B+;t192;u;u;t12;k;b;c;k ok;ok
+delivery x1E+;o20-;x1E-;m;k;x20+;d;b;x20-;k;k;x3B+;o3B+;b;f3B,1;f3B,2;m;d;o20+ ok;ok;ok
+delivery m;t320;m;d;u;n;b;o3B-;t404;d;n;k;o1E+;n;t75;t275;b n0;n0;ok;n0
+delivery t1064;o3B+;u;u;u;n;k;x3B-;x20+;x1E-;f20,3;u;d;k;m;o20+;t1187;x20-;t126;u;k n0;ok;ok;ok
+delivery m;k;k;k;k;c;x20+;b;m;m;x3B+;t322;u;u;d;x20+;o20-;f20,3;t158;u;d;x20-;x20-;b;u;u;u;f3B,1;m ok;ok;ok;ok
+delivery t112;m;m;f1E,2;x20+;t133;u;o3B-;o20+;m;u;b;m;k;x3B+;m;u;x20-;k;k;k ok;ok;ok;ok
+delivery m;f20,3;o20-;u;k;x3B-;b;u;o3B+;t985;d;f3B,3;k;b;x1E+;x3B-;t682;o3B+;b;d ok;ok
+delivery x3B+;t202;x1E+;t65;x1E+;f1E,0;f1E,3;u;k;f1E,0;u;u;f1E,1;u;b;f20,3;o20+;n;k;t1185;k;m;x3B+;u;c;k;x3B+;t83;m;u ok;n3;ok;ok;ok
+delivery u;t1060;u;d;n;k;d;o1E-;k;c;o20-;x1E+;d;x1E-;x1E-;o20-;t146;x3B-;d;k;d;o1E+;b;m;u;b;u;f20,1;o3B+ n0;ok;ok;ok
+delivery x20-;t1006;m;x20+;m;n;x3B-;o1E-;n;f1E,3;o20+;x20-;b;d;o3B-;n;t626;t137;u;t116;d;x3B-;u;f1E,1;t909;d;n;k;x20+;o1E-;u;t374;c n2;n3;n2;n3;ok
+delivery k;k;n;x20-;x1E+;n;m;m;x3B+;t162;c;k;u;d;x1E+;u ok;ok;n0;n2;ok
+delivery c;u;u;t366;u;k;u;u;f3B,3;x3B-;x1E-;u;f3B,0;d;b;f3B,3;o20+;k;m;u;x3B-;f20,0;f20,2;d;t1175;u;n;m;k;x20+;n;o3B-;n ok;ok;n1;ok;n2;n2
+delivery x3B-;u;u;f3B,3;u;n;u;x1E-;b;f1E,0;x1E-;u;d;b;u;k;f20,2;o20+;n;f1E,0;o3B+;x1E+;b;x20+;x3B-;t586;n;k;b;x20-;k;b;d n1;ok;n2;n5;ok;ok
+delivery t532;o20+;n;n;o1E-;x20-;x20+;k;b;x1E+;x20+;x20-;k;f1E,3;n;n;t580;x20+;u;d;m;t638;o20-;d;u;m;k;k;b;b;b n0;n0;ok;ok;n5;n5;ok;ok
+delivery x3B+;t552;x3B+;x20-;t332;t589;b;x20+;f1E,0;x20+;d;o1E+;b -
+delivery x20-;x3B-;b;o1E-;c;b;o20-;k ok
+delivery k;x20+;m;t243;n;k;t914;x20-;o1E+;x1E-;m;t193;n;n;x1E+;m;u;o3B+;k;b;u;x3B+;d;k;k;x20-;u;x20+ ok;n1;ok;n3;n3;ok;ok;ok
+delivery d;x3B+;f20,3;f20,0;n;u;f1E,0;u;m;m;x1E-;u;u n1
+delivery k;k;f20,1;x3B+;d;k;m;b;x3B-;n;k;m;x20-;k;u;o1E+;t15;o20-;x3B+;k;x3B-;k;u;k;u;m;m;k;n;b;n;x1E+;k;d;t459;k;k ok;ok;ok;n2;ok;ok;ok;ok;ok;ok;n4;n4;ok;ok;ok
+delivery u;t592;m;f3B,0;m;o1E-;o3B-;f3B,1;k;u;b;u;k;m;m;d;d;d;x3B+;u;u;u;u;x1E+;m;x3B-;x20+;u;x3B+;o20-;k;n;b ok;ok;ok;n5
+delivery t780;o3B-;x1E+;n;o1E+;m;d;o20+;x1E+;u;o3B-;b;o20-;b;k;x1E-;c;x1E+ n1;ok
+delivery k;o1E-;t870;m;c;c;b;o1E-;b;n;k;k;f1E,1;x20-;x3B-;m;x3B-;x1E+;x1E+;k ok;n0;ok;ok;ok
+delivery b;n;x1E+;d;n;m;u;x20-;c;u;m;u;m;f3B,1;d;k;b;k;x1E+;k;o20-;k;m;u;n;u;k;x3B- n0;n1;ok;ok;ok;ok;n1;ok
+delivery u;x3B-;n;u;d;u;o20+;x20+;f20,1;c;k;n;f3B,3;x3B+;o1E-;k;u;u;t94;o20-;x20+;f1E,1;u;x20+ n1;ok;n0;ok
+delivery b;t1080;f1E,0;k;b;t1174;f20,2;m;t107;k;f3B,1;o1E+;m;d;d;k;n;m;f20,2;m;x3B-;d;o3B-;k;x1E+;o3B+;t394;f20,0;n;u;x1E+;n;f20,2;k;u;t574;u;t331;n ok;ok;ok;n0;ok;n1;n2;ok;n2
+delivery f20,3;x1E+;c;n;c;b;x20-;f1E,3;x1E-;m;u;x1E-;o20+;k;b;u;t54;n;u;t254;n;k;t231;x1E-;u;d;u;f3B,0;o20+;b;t758;x1E+;o3B-;u;n;f20,2;n;t887 n0;ok;n3;n3;ok;n3;n3
+delivery k;k;b;n;u;f1E,3;d;n;d;k;d;o1E-;u;m;f20,0;m;x3B-;m;k ok;ok;n0;n0;ok;ok
+delivery k;u;k;x3B+;b;u;x20+;n;m;t198;f20,0;f1E,3;d;f3B,3;o20+;u;u;b;k;m;x3B+;t462;f20,1;o1E+;k;n;u;d;x1E- ok;ok;n2;ok;ok;n2
+delivery x20+;u;n;x1E-;f3B,3;t57;n;u;x3B+;f20,2;n;u;b;o1E+;u;b;x3B+;t268;k;u;x1E+;d;o1E+;x1E-;k;t107;c;m;k;x3B-;u;d;u;k;o3B-;n;d n1;n2;n3;ok;ok;ok;ok;n0
+delivery b;b;u;u;k;c;t830;u;d;u;t710;x3B-;f3B,2;k;m;f20,3;b;k;x1E-;f20,0;x1E-;x3B-;u;k;b;t719;u;d;d;o1E+;b;f20,3;x3B-;u;n ok;ok;ok;ok;n5
+delivery u;k;x3B-;u;n;n;f20,0;n;m;k;x3B-;x1E+;k;k;u;f3B,3;u;k;d;n;b;m;u;b;n;k;b;c;m;x1E-;f20,3;f3B,1;t695 ok;n1;n1;n1;ok;ok;ok;ok;n2;n2;ok
+delivery o20-;d;u;x20+;f20,0;x1E-;t94 -
+delivery f3B,0;u;t146;n;k;n;k;m;x1E+;b;c;u;f1E,3;m;f20,1;o3B+;u;k;u;n;k;n;x20-;f20,1;d;d;b;m;x20-;o3B+;m;u;u;x20-;t157;n;u n0;ok;n0;ok;ok;n0;ok;n0;n2
+delivery u;m;x3B-;u;u;u;d;f3B,3;x1E+;m;n;d;k;f20,1;x1E+;f20,1;n;u;x3B+;b;u;b;n;x20- n2;ok;n2;n3
+delivery t581;k;x20+;b;b;f3B,1;k;k;k;d;u;u;n;t343;u;u;f20,3;b;o1E-;x3B+;d;k;t307;n;k;u;b;u;t429;x20-;m;k;x20-;x3B+;o1E-;t132;u ok;ok;ok;ok;n1;ok;n2;ok;ok
+delivery f1E,0;k;b;o20-;m;k;d;o3B+;u;b;b;n;k ok;ok;n0;ok
+delivery k;c;f3B,0;u;k;k;t176;u ok;ok;ok
+delivery x20+;d;u;x1E-;n;d;t228;b;b;o1E-;n;x3B+;b;c;t130;x1E+;f3B,1;o20-;u;m;o1E+;t84;k;k;n;d;b;t847;x3B-;u;u;b;k;o20+;u n2;n1;ok;ok;n0;ok
+delivery x1E+;o20-;k;m;t986;m;f20,0;b;o20-;f1E,1;d;b;m;u;m;x1E-;d;u;u;u;b;m;u;t589;k;n;n;m;k ok;ok;n2;n2;ok
+delivery x1E+;k;k;d;x3B-;u;u;x3B-;d;u;d;k;n;k;t987;b;f1E,2;t303;b;n;t44;x1E+;t754;u;n;t665;t493;m;t163;n;d;b;o1E- ok;ok;ok;n3;ok;n3;n4;n4
+delivery x20+;d;u;x20+;o3B-;n;b;t294;d;t734;d;t853;k;c;u;b;d;x3B-;n;n;b;m;n;o20-;f20,1;u;x3B+;x3B-;u;d;d;k;u;d;b;t890;m;b n2;ok;n1;n1;n1;ok
+delivery u;k;k;u;d;x3B+;t554;n;x1E+;x3B+;x3B-;u;f3B,1;d;b;x1E-;d;u;f1E,0;m;b;k;m ok;ok;n1;ok
+delivery u;k;x3B-;o1E-;o20+;u;f20,3;x3B+;b;n;u;m;d;d;u;u;d;m ok;n2
+delivery m;u;o1E-;x1E-;u;f3B,0;t429;c;x3B-;c;f1E,2;o3B+;n;u;k;t971;k;o1E+;x1E+;c;u;m;o1E+;n;u;x1E-;u;m;u;x3B-;k;o3B-;d;o1E-;t171;n;k;t696 n0;ok;ok;n0;ok;n0;ok
+delivery u;u;k;k;b;c;u;x1E-;o3B-;b;f20,0;b;o1E-;d;d;b;t638;x3B+;u;x20+;d;b;x1E-;n;k;d;o1E-;x3B+ ok;ok;n3;ok
+delivery f1E,1;d;x3B-;k;c;f20,0;x3B+;d;u;o1E-;k;n;t606;x20+;x20+;m;x20-;t690;b;x20-;k;f20,2;u;f20,2;u;m;u;d;t536;b;x20-;d;u;k ok;ok;n1;ok;ok
+delivery x3B+;o1E+;d;n;k;k;x1E-;b;f3B,3;k;t142;u;t796;d;f1E,1;f3B,1;k;u;x3B-;u;x3B+;o1E-;k;x1E+;u;x20-;o1E-;t563;o1E+;u;x3B-;u;n;k;x20+;u n1;ok;ok;ok;ok;ok;n5;ok
+delivery u;b;x20+;x3B+;u;u;k;u;k;k;u;o1E+;x20-;o3B-;d;x3B-;n ok;ok;ok;n4
+delivery b;u;c;d;d;k;n;m;k;x3B-;k;x20-;x3B-;t807;m;b;f20,3;b;d;o3B+;n;f3B,1;x20+;b;k;t502;u;t581;d;n;x3B-;t1018;x3B+;u;o1E+;k;u ok;n0;ok;ok;n2;ok;n2;ok
+delivery c;k;f3B,3;o20-;k;k;u;b;o3B+;d;n;m;u;o20-;x3B-;t396;k;n;u;b;x20-;x3B-;k;c;u;d;t1104;u;b;d ok;ok;ok;n0;ok;n1;ok
+delivery f20,0;m;n;m;m;n;x1E-;k;c;n;u;o3B-;x20+;b n0;n0;ok;n0
+delivery u;d;d;x20-;d;b;x20-;c;u;k;k;u;b;d;u;u;t734;b;n;o1E+;u;o1E+;d;t7;m;k;n;x3B+;m;x1E+;d;b;o3B-;t214;d;x3B+;m;x3B-;u ok;ok;n0;ok;n0
+delivery m;x3B+;d;m;u;f3B,3;d;x3B+;x20-;o3B-;n;u;x20-;x3B-;k;d;u;x1E+;d;x3B+;n;n;f1E,3;u;m;b;o1E-;x1E-;x20-;m;m;x3B-;x3B+;o1E-;b n3;ok;n7;n7
+delivery x3B+;u;d;b;x20+;u;k;x3B-;k;k;n;n;u;k;n;f3B,0;u;t640;n;d;k;u;n;u;m;m;d;x1E+;u;x1E+;n ok;ok;ok;n3;n3;ok;n3;n3;ok;n2;n4
+delivery u;k;t587;t637;x3B-;o1E+;f1E,3;n;m;u;m;t992;d;m;u;f20,2;t487 ok;n1
+delivery x1E-;f3B,1;o3B-;u;f1E,0;k;k;b;x3B+;k;k;x20-;u;u;x20+;n;x20-;k;n;m ok;ok;ok;ok;n4;ok;n5
+delivery f1E,0;n;x1E+;u;f20,1;o3B-;d;t939;t385;u;f1E,0;x20-;k;u;u;t654;t969;u;m;b;x3B+;t811;o1E-;u;t740;d;d;k;x3B-;x1E+;u;u;d;x20+;d;k n0;ok;ok;ok
+delivery x20-;x20-;f1E,0;x1E+;x3B-;x3B-;x1E-;u;x3B+;m;o20-;x3B-;o3B+;d;n;x3B-;k;x20+;x20+;m;k;n;x3B-;k;o1E-;t946;b;x1E-;b;c;m;f1E,1;u n5;ok;ok;n8;ok
+delivery b;x1E+;d;x1E+;f3B,2;t490;k;k;x1E+;d;t608;u;m;x3B+;f3B,0;t1005;m;o1E+;x1E-;u;t189;x1E-;x1E+;x20-;u;k ok;ok;ok
+delivery t877;c;k;m;b;x3B-;b;k;d;o20+;u;t783;n;f20,0;k;o1E+;x20+;b ok;ok;n1;ok
+delivery t476;d;t679;u;u;u;d;u;u;n;o20-;b;n;d;k;d;m;t468;m;t426;m;m;b;m;d;n;o3B- n0;n0;ok;n0
+delivery o1E+;n;x3B-;u;x20-;x3B- n0
+delivery b;x3B-;m;t1038;b;u;x1E-;m;b;f1E,3;u;k;t129;u;x1E+ ok
+delivery c;n;x1E+;u;x3B-;d;n;n;x1E-;m;k n0;n2;n2;ok
+delivery k;t601;u;k;t426;d;x3B+;n;u;u ok;ok;n1
+delivery u;u;b;x3B-;o3B+;c;x20+;u;u;d;t397;t155;t513;u;n;b;t599;m;x20-;k;u;k;u;f20,3;b;u;m;d;f3B,2;x1E-;k;k n1;ok;ok;ok;ok
+delivery x20+;k;d;c;k;k;o1E-;f3B,3;k;x3B-;m;x1E-;u;k;o20-;o3B+;n;u;m;k;c;b;x1E-;o3B-;u;f1E,3;o3B-;d;d;x20-;m;u;u;t67;c;m;k;k;b ok;ok;ok;ok;ok;n2;ok;ok;ok
+delivery n;k;u;x20-;k;o20+;u;o3B-;o20+;x20-;b;x3B+;k;t471;n;c n0;ok;ok;ok;n3
+delivery x3B-;o1E+;t936;u;k;m;n;b;f3B,3;d;x20+;f20,3;k;x20+;u;m;m;o3B+;k;d;u ok;n1;ok;ok
+delivery k;x3B+;u;u;x3B+;b;t350;k;u;t320;t807;t134;m;k;k;u;u;m;t277;x3B+;k;u;k;u;f1E,1;t716;t735;k;k;n;u ok;ok;ok;ok;ok;ok;Sent=3|Delivered=0|Pending=3|OldestAgeMs=3339|Pumps=5|Overflow=False;Sent=3|Delivered=0|Pending=3|OldestAgeMs=3339|Pumps=5|Overflow=False;n3
+delivery t910;x1E-;c;f3B,1;x20-;x3B-;k;f20,2;b;x1E+;x3B-;k;c;k;k;m;t530;x1E+;o1E-;f1E,3;b;d;x3B+;m;f1E,0;b;n;f1E,3;x3B+;x20+;t329;u;f3B,3 ok;ok;ok;ok;n2
+delivery u;d;f20,1;k;n;f20,0;t1116 ok;n0
+delivery o3B-;m;n;x1E-;x3B+;m;m;k;x1E-;n;u;t1093;k;o20+;d;f3B,0;k;k n0;ok;n3;ok;ok;ok
+delivery u;f20,1;t110;o20-;o20+;x20+;b;k;f20,0;x20-;x20-;k;t640;b ok;ok
+delivery u;x20+;t491;u;m;u -
+delivery u;k;o3B+;k;u;m;u;n;u;u;k;f3B,3;d;m;b;t762;m;f1E,3;t371;o3B-;m;x1E+;o1E+;c ok;ok;n0;ok
+delivery o20-;m;n;u;d;b n0
+delivery k;k;x20+;x1E-;n;u;o3B-;b;x1E+;f1E,2 ok;ok;n2
+delivery b;o3B+;k;x3B-;f20,3;u;k;b;n;t742;m;k;f1E,0;t477;t304;o20+;b;k;b;u ok;ok;n1;ok;ok
+delivery u;f20,0;b;n;m;u;t799;m;t211;u;k;k;x1E-;m;b;b;t339;f20,0;x3B+;m;t586;b;f20,1;o1E-;x1E+;u;x20-;m;u;t898;o20+;n;k;x3B-;k;t614 n0;ok;ok;n3;ok;ok
+delivery u;o3B+;x1E+;k;d;x3B+;t984;b;d;t335;u;b;o3B-;u;k ok;ok
+delivery u;n;k;k;m;x3B+;x1E-;x3B+;u;k;u;c;o20-;b;d;o3B-;m;u;u;b;f20,2;u;x20+;c;x3B-;b;m;u n0;ok;ok;ok
+delivery k;f3B,2;n;u;x20-;u;u;t360;x20-;c;u;k;b;d;k;n;x3B-;x20-;x20+ ok;n0;ok;ok;n0
+delivery m;u;f1E,3;f20,1;o20+;f3B,2;t740;f3B,2;d;x3B-;f1E,0;m;u;d;k;b;b;n;f20,1;u;u;f1E,3;d;m;b;x20+;t197;x20-;x1E-;x1E-;x20-;x20-;b;x20+;k;n;o1E+;c;b ok;n1;ok;n8
+delivery k;f1E,0;f20,1;k;x3B+;x3B-;o1E+;n;k;k;u;b;b;k;b;k;t355;o3B-;k ok;ok;n2;ok;ok;ok;ok;ok
+delivery m;m;x20-;o1E-;k;f3B,2 ok
+delivery u;u;o1E-;x20-;t982;n;f3B,3;o3B-;d;n;n;x3B+;b;k;x3B-;c;b;f20,3;x20-;c;f1E,2;n;u;t67;n;n;x1E+;t302;b;x1E-;m;t487;m n1;n1;n1;ok;n0;n0;n0
+delivery o20+;x3B-;k;x20-;m;d;x20-;o1E+;x20-;t866;d;u;u ok
+delivery t353;u;b;x20+;o1E+;x1E+;x3B-;f20,3;x1E+;c;u;d;b;u;f3B,3;x20+;f1E,0;f20,2;m;d -
+delivery d;k;k;f20,2;f20,3;n;k;x20+ ok;ok;n0;ok
+delivery n;n;x1E-;c;x1E+;k;t156;t239;d;b;c;m;b;m;x1E-;t311;b;x20-;k;o20+;m;k n0;n0;ok;ok;ok
+delivery f3B,0;c;o1E-;b;x20+;t860;t562;b -
+delivery u;b;u;x20-;x3B-;f3B,2;f20,1;u;u;u;d;x1E-;k;k;k;x3B-;d;x3B-;m;o20-;c;x20+;x3B+;d;n;x1E-;c ok;ok;ok;n2
+delivery x1E-;b;m;t467;n;f3B,1;o3B-;b;t799;f20,3;x3B-;d;u;n;x20-;k;m;o20+;u;x20+;m;k;n;u;k;x1E+;f1E,0;u;d n1;n1;ok;ok;n3;ok
+delivery k;c;k;x1E-;x20-;o1E+;t1122;x20+;o20+;o1E-;o3B+;x3B+;k;d;x1E-;o20+;k;x3B+;b;o20-;o20+;u;o3B+ ok;ok;ok;ok
+delivery n;b;x20+;n;x1E-;d;x1E+;d;k;u;k;f20,3;o20-;u;f3B,1;o20-;d;k;d n0;n1;ok;ok;ok
+delivery m;k;u;x20-;u;b;o20+;x20+;u;u;n;f1E,3;o20+;o3B-;b;u;x3B-;b;m;f1E,2;u;k;k;b;c;n;n ok;n2;ok;ok;n0;n0
+delivery u;u;o3B-;x1E+;f1E,0;u;d;m;o1E+;x1E-;k;o3B- ok
+delivery u;u;u;u;k;f1E,3;d;b;u;k;x1E+;o1E-;x20-;o1E-;k;d;k;n;x20+ ok;ok;ok;ok;n2
+delivery k;u;d;u;t1173;m;b;t1169;x1E+;d;u;k;f1E,1;d;d;m;o20- ok;ok
+delivery b;u;b;n;o3B-;d;x1E+;f20,2;x1E+;b;u;t139;o20+;f1E,2;k;b;k;d;u;x1E+;x3B-;n;x3B-;k;t23;u;x3B+;o3B-;b;u;x1E-;c;u;b;n;d;d n0;ok;ok;n3;ok;n0
+delivery o3B-;x1E-;x3B+;x1E-;k;t230;f20,0;f20,1;u;u;t352;t33;f1E,0;o3B-;u;x1E-;x3B+;t248;k;k;u;u;f3B,2;u;b ok;ok;ok
+delivery m;t489;f20,0;o3B+;k;u;n;o3B-;x3B+;k;k;d;k;m;k;u;u;b;x3B+;b;u;u;x20+ ok;n0;ok;ok;ok;ok
+delivery f3B,0;x1E+;u;k;u;o20+;d;t919;x20+;k;u;t387;b;f1E,0;f1E,1;x3B+;n;f1E,1;k;f20,3;c;o1E+;u;m;m;n ok;ok;n3;ok;n0
+delivery f3B,3;n;k;c;m;f3B,1;k;f20,3;x3B-;x1E+;d;o20+;n;f20,2;f20,0;o20-;k;u;n;n;o20-;x20+;x20-;d n0;ok;ok;n1;ok;n1;n1
+delivery x20-;m;n;u;n;m;t146;x1E+;x1E-;o3B+;x3B+;x3B-;u;f1E,2;o20-;k;m;k;n;m;k;k;n;t1195;n;m;f20,0 n1;n1;ok;ok;n4;ok;ok;n4;n4
+delivery t972;d;m;t946;u;x1E-;o1E-;n;x1E-;x1E-;o3B+;k;k;k;n;k;u;f20,1;t589;k;n;n;u;b;x1E+;x3B-;n;c;k;b;x3B-;f20,1;k;m;x3B+;n;f20,0;u n0;ok;ok;ok;n2;ok;ok;n2;n2;n4;ok;ok;n2
+delivery b;f20,1;u;n;u;u;t1121;f20,3;m;f1E,3;u;n;k;x20-;n;x20+;b;k;m;f20,1;k;k;t680;u;f1E,0;b;u;n;c;u n0;n0;ok;n1;ok;ok;ok;n2
+delivery x1E-;t818;n;f20,3;f1E,0;b;b;b;u;o20-;t779;u;o3B+;o20+;d;f1E,2 n1
+delivery m;u;x3B+;d;k;x3B-;t546;b ok
+delivery n;k;x3B+;x1E-;u;u;u;x20-;t15;c;k;k;f1E,2;f3B,3;m;b;o1E-;u;k;f20,2;x1E-;u;u;d;t1058;d;d;u;k;d;k;x20-;f1E,3;m;k;b;x3B- n0;ok;ok;ok;ok;ok;ok;ok
+delivery o20-;d;b;d;b;k;o3B-;m;x20-;d;u;k;t583;n;k ok;ok;n1;ok
+delivery t637;u;t821;f1E,3;k;b;d;n;d;n;t665;m ok;n0;n0
+delivery u;d;x20-;x1E-;n;m;d;d;x20+;o3B-;o20-;u;x1E+;x20+;k;k;d;t130;b;m;k;d;k;u;u;x1E-;f3B,1;n;b;f20,0;o3B-;k;d;t712;t840;m n2;ok;ok;ok;ok;n5;ok
+delivery k;x1E+;x20-;b;b;n;u;k;t554;k;u;x20-;f20,3;k;x3B+;x3B- ok;n2;ok;ok;ok
+delivery n;o1E-;m;m;d;k;n;f1E,0;o3B+;b;t262;o20-;b;x1E+;x3B-;u n0;ok;n0
+delivery t498;o3B-;f1E,1;o3B+;k;d;b;x1E-;k;t374;t44;m;m;k;x20-;c;u;x20-;b;u;d;u;n;x1E-;d;k;u;x3B+;k;k;x3B+;o20+;b;m;o1E-;k;b;f3B,1 ok;ok;ok;n1;ok;ok;ok;ok
+delivery m;x20+;x1E-;n;u;u;b;t1062;x3B-;u;d;d;c;f20,0;t404;t330;m;k;u n2;ok
+delivery u;x20-;x20+;o3B-;u;u;d;k;k;o1E-;k;x1E+;c;d;x3B+;x1E+;k;o3B+;k;u;n;u;u;f3B,2 ok;ok;ok;ok;ok;n1
+delivery o1E+;t954;b;n;t768;n;n;m;d;u;k;u;c;k;d;x3B-;m;u;d;o20+;d;o3B- n0;n0;n0;ok;ok
+delivery f3B,3;b;u;d;n;d;k;u;t768;t692;m;b;m;t29;d;b;x1E-;b;o20-;f1E,0;x3B-;f1E,3;m;f1E,3;m;t859;m;m;m;x3B-;u;t288;u;m;u;t138;f1E,2 n0;ok
+delivery n;x1E+;o3B+;k;o20-;x20-;n;k;u;n;b;o1E+;o1E-;k;u n0;ok;n2;ok;n2;ok
+delivery k;k;k;d;u;t404;o20-;m;f1E,2;m;o1E+;x1E-;x3B-;u;t31;d;t319;u;x3B+;u;b;x1E+;b;n;m;u;d ok;ok;ok;n4
+delivery k;o3B+;m;x3B-;n;o1E-;u;t713;k;b;k;f20,2;d;o3B-;n ok;n1;ok;ok;n0
+delivery o20-;k;b;k;d;m;n;k;u;k;d;o1E-;u;b;n;n;d;m;d;d;u;b ok;ok;n0;ok;ok;n0;n0
+delivery k;k;m;n;u;m;t125;d;b;k;d;u;c;x3B-;o20-;d;u;k;u;n ok;ok;n0;ok;ok;n1
+delivery n;b;x3B+;o20+;u;t841;m;n;b;n;x3B-;x20-;k;f1E,3;n;b;f1E,3;n;n;k;b;t655;m;c n0;n1;n1;ok;n3;n3;n3;ok
+delivery k;x1E-;x3B+;d;n;n;f3B,1;n;b;k;f1E,1;o20+;u;k;d;f3B,0;f20,1;n;u;x1E+;o3B+;t839;u;n;u;f3B,3;f20,3;o1E+;m;o1E+;k;n;x3B-;m;d;x1E+;k ok;n2;n2;n2;ok;ok;n1;n1;ok;n0;ok
+delivery x1E-;u;x3B+;u;t1051;k;k;t187;f1E,2;x3B+;u;u;u;k;o1E+;f3B,3;u;k;u;b;k;u;f3B,1;f3B,0 ok;ok;ok;ok;ok
+delivery d;b;k;x3B-;m;m;t745;n;o3B-;u;u;k;k;x3B+;k;k;u;x3B+;m;u;d;b;k;f20,1;k;k;b;t696;f20,1;k;x3B-;x1E-;b;b;x3B-;n;k ok;n1;ok;ok;ok;ok;ok;ok;ok;ok;n5;ok
+delivery x3B-;x20+;o3B+;t697;u;t1039;x1E+;t1052;f1E,0;m;k;u;t893;t470;k ok;ok
+delivery u;o20-;o20-;b;t1052;u;x3B-;n;f20,0;x20+;d;x3B+;k;f1E,3;n;o20-;b;o1E+;d;m;d;b;u;x20+;u;n;k;k;u;k;t84;n;x1E+;u;x3B+;n;o1E-;u;m n1;ok;n2;n3;ok;ok;ok;n3;n5
+delivery t1173;x20-;k;m;o20+;f1E,0;t606;b;d;x20-;k;d;k;m;m;x20+;x20+;n;x3B+;n;o20-;t974;u;k;b ok;ok;ok;n4;n5;ok
+delivery o3B+;u;d;o1E+;x20+;u;x1E-;m;u;k;o1E+;o20+;u;t968;x1E+;n;o1E+;n;t1019;x1E+;n;x1E-;x3B-;d;u;f1E,1;k;u;d;u;b;u;k;f3B,0;o20-;x1E-;k;x1E- ok;n2;n1;n2;ok;ok;ok
+delivery b;n;t706;n;d;n;d;k;o1E+;u;b;u;t420;b;n;x20+;k;u;k;x1E-;t551;m;m;n;m;b;k;c;x3B-;f20,3;t290;u;k;x1E- n0;n0;n0;ok;n0;ok;ok;n2;ok;ok
+delivery t362;n;t31;m;o20+;k;u;n;o3B- n0;ok;n0
+delivery b;u;d;x1E+;o1E+;b;d;x3B-;t608;m;o1E-;k;b;m;c;k;k;u;t1031;o1E-;t34;f20,1;m;k;m;u ok;ok;ok;ok
+delivery f20,1;o20-;b;t420;k;m;o3B+;u;f1E,2;b;m;u;k;d;o3B-;u;k;t427;x3B+;d;n;o20+;u;d;u;n;t49;u ok;ok;ok;n1;n1
+delivery n;u;x1E+;o20-;u;u;t631;m;b;m;k;b;m;m;x3B-;o20+;t640;o1E-;o3B+;f3B,0;o3B-;f1E,3;m;m;o20-;u;t1146;o20+;t279;f20,2;u n0;ok
+delivery u;f20,1;d;x3B-;t24;m;x3B+;k;k;n;m;n;x1E+;t681;n;m;n;m;t683;t461;t635;t389;o3B-;t574;o3B-;m;x1E+;m;t480;x1E+;k;x20-;d ok;ok;n2;n2;n3;n3;ok
+delivery f20,0;k;f3B,2;o20+;t543;x1E+;n;k;o1E+ ok;n1;ok
+delivery u;b;d;t969;o3B-;n;m;f20,1;x1E+;k;k;n;k;x3B-;t156;o3B+;u;u;d;d;f3B,0;n n0;ok;ok;n1;ok;n2
+delivery o3B-;x3B-;o1E-;c;b;x1E+;o1E-;f20,0;m;f1E,0;x20+;m;b;d;k;o1E-;u;t114;f3B,0;u;x20-;m;k;t1197;x20+;t1054;x20+;x1E-;u;d;n;x3B+;m;o3B-;t904;t592;n;d;u ok;ok;n4;n5
+delivery m;b;c;x20+;d;f3B,2;k;x3B+;k;x20+;k;d;u;u;b;k;u;k;u;d;m;k;u ok;ok;ok;ok;ok;ok
+delivery t1001;n;x1E+;m;u;k;x20+;m n0;ok
+delivery c;d;o1E-;n;u;m;c;f3B,2;m;f3B,0;n;u;x3B+;u;b;f1E,1;x20+;b;u;u;m;u;t356 n0;n0
+delivery f20,0;k;u;m;x1E+;x20+;o20+;u;k;o3B-;n;o20+;k;x1E-;k;u;u;u;n;x1E+;x1E-;n;d;b;f1E,3;k ok;ok;n1;ok;ok;n2;n4;ok
+delivery b;b;k;k;d;x3B-;x1E+;d;b;b;x3B+;d;x1E-;o20+;n;n;d;n;k;m;f1E,1;n;x20-;x20+;n;n;c;x3B- ok;ok;n4;n4;n4;ok;n4;n6;n6
+delivery n;x3B-;u;x20+;c;f20,3;f3B,3;k;m;u n0;ok
+delivery d;x1E-;f3B,1;n;t708;u;b;d;n;f20,3;x1E+;f1E,2;u;x1E+;x3B-;m;t551;u;b;f20,3;x1E-;o3B+;o20-;o3B-;k;n;x20-;c;k;x20+;n;o1E- n1;n1;ok;n4;ok;n1
+delivery x3B+;b;b;t548;n;b;x3B+;f1E,3;f3B,3;n;d;t112;k;f20,1;b;t561;x3B+;f1E,0;t545;u;k;k;c;o20-;x20+;k;d;d;o3B-;k;k;x3B-;b;u;k;t200;o3B- n1;n2;ok;ok;ok;ok;ok;ok;ok
+delivery n;k;x1E+;f20,1;t728;u;t918 n0;ok
+delivery d;o20+;x3B+;d;n;u;u;u;b;d;t1134;b;t1123;t13;k;x3B+;b;t716;n;k;o20+;n;x3B+;t1183;n;d;k;k;k;t73;u;x1E-;m n1;ok;n2;ok;n2;n3;ok;ok;ok
+delivery k;x1E+;n;x3B-;o3B-;d;f20,3;n;u;n;x20-;u;k;b;t463;n;o1E-;b;o1E+;b;k;d;k;k;o3B+;t167;c;b;o20-;b;u;x1E+;b;t789;o1E-;m ok;n1;n1;n1;ok;n2;ok;ok;ok
+delivery u;o20-;x1E+;o1E-;n;k;n;f1E,1;d;n;f3B,1;m;m;b;x1E+ n1;ok;n1;n1
+delivery o20-;u;b;k;k;u;o3B-;k;t875;f20,3;u;c;n;t285;t238;n;k;f20,3;o20-;m;u;f1E,1;b;x3B+;o20+;u;x1E+ ok;ok;ok;n0;n0;ok
+delivery n;d;u;x1E-;o3B-;k;n;x1E+;u;d;k;n;x3B-;m;t370;x1E+;u;m;m;t1193;k;k;b;d;d;k n0;ok;n1;ok;n2;ok;ok;ok
+delivery n;o3B-;n;x3B+;b;k;o20+;t625;k;b;o1E-;x20-;f3B,0;u;f1E,2;x20+;d;k;b;k;x1E+;d;n;u;k n0;n0;ok;ok;ok;ok;n3;ok
+delivery o1E-;k;m;f1E,2;n;o20-;n;x20-;k;u;t612;b;u;o1E-;d;k;m;x1E+;t944;b;t844;u;x1E+;d;n;u;k;o20-;x20-;k ok;n0;n0;ok;ok;n3;ok;ok
+delivery k;x3B-;d;d;t271;u;o1E-;k;k;u;n;t65;u;t551;d;d;k ok;ok;ok;n1;ok
+delivery x20-;b;m;n;m;c;f3B,3;t820;u;k;k;x20+;k;u;m;b;u;n;x20-;u;b;x3B-;x3B+;u;u n1;ok;ok;ok;n1
+delivery n;m;m;x20+;k;f3B,1;d;t570;d;n;k;o1E- n0;ok;n1;ok
+delivery m;n;u;x20+;x1E-;t345;u;d;u;n;k;k;m;x3B-;n;f20,3;f1E,3;n;b;t691;d;x1E+;o20+;t146;n;m;o1E- n0;n2;ok;ok;n3;n3;n2
+delivery x20-;o1E+;u;f20,1;o1E+;x20-;x20+;n;o20-;x20-;m;k;x3B+;u;u;o1E-;m;u;m n3;ok
+delivery k;c;u;u;f1E,3;k;k;m;o20+;t406;k ok;ok;ok;ok
+delivery o1E+;b;m;m;b;x1E- -
+delivery t229;k;f3B,0;x3B+;k;k;k;m;o20+;u;k ok;ok;ok;ok;ok
+delivery m;f20,1;m;x1E-;k;x1E+;t882;c;u;n;f20,2;t227;k;t886;u;t944;o1E-;t904;f20,0;n;f3B,2;u;o1E+;f20,0;x3B-;k;x3B-;m;o3B-;o1E+;n;u;t1000;t990;k;k;m;x20- ok;n0;ok;n0;ok;n1;ok;ok
+delivery x20-;k;x3B+;k;d;n;k;b;n;k;n;n;x20- ok;ok;n2;ok;n2;ok;n2;n2
+delivery b;u;t373;c;b;d;c;x20+;k;d;u;d;f20,0;d;x1E-;x1E+;m;t375;k;u;u;k;x3B-;u;u;t697;k;o1E+;t98;u;m;u;m;d ok;ok;ok;ok
+delivery o20-;x3B+;b;x1E-;d;x20+;k;b;o3B+;x1E-;u;m;d;t552;u;k;d;d;m;f1E,3;u;o3B-;m;u;f20,2;f20,2;o1E-;m;b;x3B-;x1E-;b ok;ok
+delivery m;b;b;x1E+;x3B+;k;t251;f20,0;u;o20-;x3B+;u;t370;d;x3B-;m;b;x3B+;u;x1E+;n;x1E-;u;m;u;u;x1E+;n;m;k ok;n6;n8;ok
+delivery o20+;n;x3B-;t250;d;f3B,1;x3B+;u;c;u;f3B,3;o20+;n;u;b;u;n;x20+;d;n;x20-;x20+;m;c;m;u;x1E+;n;n;t1143;k;m;f20,2;u n0;n0;n0;n1;n1;n1;ok
+delivery o1E+;d;k;f1E,2;b;b;u;o20+;f3B,1;k;b;x3B- ok;ok
+delivery x20-;x1E-;x3B-;b;x3B+;u;x3B+;d;x20-;o1E+;u;u;x1E+;f1E,2;u;u;b;f3B,1;m;m;t37;o1E-;o3B-;x1E-;n;x20+;m;f20,0;b n6
+delivery x3B+;d;x3B+;b;u;u;f1E,2;m;u -
+delivery n;t180;k;u;k;m;u;k;u;t679;k;c;x1E-;d;b;k;k;f20,2 n0;ok;ok;ok;ok;ok;ok
+delivery o1E-;x20+;m;u;d;k;t830;n;n ok;n1;n1
+delivery t538;b;f20,1;x3B-;n;o1E+;o20+;n;u;u;t557;f3B,2;u;x3B-;u;f1E,3;m;u;k;u;d;k;m;k n1;n1;ok;ok;ok
+delivery b;x20+;b;f3B,2;m;f3B,1;m;u;o20-;b;o3B+;u;d;f20,3;b;n;f20,3;n n1;n1
+delivery k;k;n;b;n;n;d;o20-;x1E-;x20+;d;x20+;o1E-;u;u;o1E+;u;f1E,3;u;d;d;m;m;f3B,0 ok;ok;n0;n0;n0
+delivery x20+;x3B+;k;o20+;o20+;x3B+;u;u;k;n;o20+;n;n;u;f3B,2;c;k;k;m;u;u ok;ok;n2;n2;n2;ok;ok
+delivery m;b;b;x1E+;u;m;u;f20,3;n;b;f3B,2;u;u;u;n;d;t569;o20+;f1E,2;t619;x20+;k;m;t916;k;o3B+;c;u;x1E-;b;x3B-;c;x3B+;x3B-;k;m;x1E-;u;u n1;n1;ok;ok;ok
+delivery b;m;x1E+;x1E+;u;x3B+;x1E-;t709;f20,0;t835;x3B-;n;d;u;x1E-;x3B+;t1020;x20-;o1E-;f20,1;t149;k;c;x20-;b;u;u;t80;x1E+;k;n;t405;d;n;m;b;t546 n5;ok;ok;n2;n1
+delivery n;n;t613;b;t924;m;k;k n0;n0;ok;ok
+delivery m;k;m;m;t41;x20+;x1E+;m;x20-;u;x1E-;k;f3B,0;n;o1E-;f1E,2;x1E+;k;x1E+;x1E+;x1E- ok;ok;n4;ok
+delivery x3B-;b;x1E+;m;n;k;m;k;d;n;x20- n2;ok;ok;n2
+delivery n;x3B-;t193;k;x3B+;t52;o1E+;u;u;u;k;x1E+;k;x3B+;t956;n;b;m;d;o3B-;t748;k;d;t94;x1E+ n0;ok;ok;ok;n4;ok
+delivery t974;t989;o3B+;d;k;u;k;d;k;d;n;f1E,2;u;m;x20-;x3B-;d;u;u;n;t209;x3B-;m;k;o1E+;f20,2;d;b;o1E-;f1E,0;m;o1E+;n ok;ok;ok;n0;n2;ok;n3
+delivery f1E,2;u;t387;k;u;m;x1E+;k;x3B-;x20-;m;k;d;u;x3B-;u;c;x3B-;d;n;u;u;t544;o3B-;o3B-;x3B-;n;x1E+;d;k;n;t1186;d;f20,1;o20-;d ok;ok;ok;n1;n1;ok;n2
+delivery x1E+;u;m;n;x1E+;f3B,1;d;u;d;u n1
+delivery x3B-;m;u;k;f3B,3;m;n;x20-;x20+;d;k;u;m;m;x1E+;o20+;u;b;k;f1E,3;t576;t529;x1E-;o3B- ok;n1;ok;ok
+delivery k;u;u;o3B+;u;u;k;t878;u;k;m;d;x20-;t859;x20-;f1E,2;t667;x1E+;x20+;n;u;d ok;ok;ok;n4
+delivery b;u;k;x1E+;k;o3B-;m;k;b;u;n;o1E-;b;d;n;d;b;d;x3B-;k ok;ok;ok;n1;n1;ok
+delivery f20,2;d;u;o1E-;t358;f1E,2;n;x1E+;o20-;b;d;u;k;f1E,1;u;b;f1E,1;t172;k;x1E+;t915;x3B+;f1E,1;k;t451;k;n;u;o1E-;t918;m;x1E+;u;k n0;ok;ok;ok;ok;n2;ok
+delivery d;b;d;d;x3B-;d;f1E,1;k;d;t507;n;b;x3B-;d;o1E+;k;t1129;u;u;o20-;n;x20+;t996;k;x1E-;u;m;b;u ok;n1;ok;n2;ok
+delivery t418;u;n;x20+;o3B-;f1E,1;m;o1E-;d;x3B-;n;u;f20,3;d;k;u;d;d;u;u;b;n;n;d;x3B-;u;x1E-;k;t570;m n0;n2;ok;n2;n2;ok
+delivery k;x1E+;u;x3B-;d;x3B+;u;k;u;u ok;ok
+delivery x1E-;k;o20+;o20-;u;f3B,2;d;d;t251;t1192;t373;k;m;t486;x3B+;t109;x20+;m;x20+;o20+;u;x3B+;t176;k;x20+ ok;ok;ok
+delivery k;u;f1E,2;d;b;f1E,1;o3B+;t264 ok
+delivery u;k;o3B-;x1E-;t795;u;x3B-;d;f20,1;u;u;o20+;c;m;n;d;b;k;t734;x1E+;x1E+;k;n;t830;u;x3B+;u;u;x1E+;u;o20- ok;n0;ok;ok;n2
+delivery f20,1;n;u;d;c;n;t1008;u;x1E-;b;m;u;o3B+;k;f3B,3;f1E,1;x1E+;o3B-;b;o20-;d;x20+;k;u;x3B-;k;o1E-;f1E,1;k;d;c;t74;f3B,2;k;t953;u n0;n0;ok;ok;ok;ok;ok
+delivery d;b;d;d;m;k;k;n;o20-;o1E-;d;t500;k;b;d;t832;o3B-;x3B+;m;k;m;b;f3B,0;m;x1E+;x3B-;b;f20,0;u;x3B-;x20-;o1E+ ok;ok;n0;ok;ok
+delivery b;t174;d;m;b;o1E-;k;f20,0;u;t843;n;x20-;x20+;x20+ ok;n0
+delivery u;n;k;u;b;n;x3B+;k;u;d;d;k;x20+;u;k;t835;d;m;d;b;m;n;t971;k;m;u;x3B+;x1E-;d;u;o1E-;t419;m n0;ok;n0;ok;ok;ok;n2;ok
+delivery k;o20-;b;u;n;b;t584;m;u;u;n;b;k;u;x1E- ok;n0;n0;ok
+delivery k;m;u;u;f1E,2;c;m;x1E-;m ok
+delivery u;x3B-;x3B-;f1E,3;t579;x20-;u;m;m;f3B,1;d;x1E+;m;x3B+;b;f1E,2;x3B-;o1E-;k;k;x20+;u;u;d;n;t373;m;o20+;k;d;f20,3;u;u;k;u;m;n ok;ok;n5;ok;ok;n4
+delivery x20-;k;u;n;b;b;x1E+;k;m;u;x3B+;b;t1008;k;x3B+;f3B,0;u;t364;m;x20-;o1E-;k;f3B,2;d;b;x3B-;n;k;o20+;x1E-;k;d ok;n1;ok;ok;ok;n4;ok;ok
+delivery n;x1E-;b;n;u;x3B+;b;k;k;u;o20-;k;f3B,1;b;u;d;t539;n;o3B+;f1E,0;m;d;k;f3B,1;u n0;n1;ok;ok;ok;n2;ok
+delivery t144;m;f1E,1;b;t231;k;t861;t529;f1E,3;o3B+;n;x20+;n ok;n0;n1
+delivery x1E+;x20-;u;k;f20,1;x3B+;n;k;x20+;d;m;u;t120;n;f1E,2;o3B-;x3B+;n;k;t361;f3B,0;n;m;k;f3B,0;n;b;n;f20,2;f3B,1;t611;b;d;n;o3B-;m;d;x1E+;n ok;n3;ok;n3;n4;ok;n4;ok;n4;n4;n0;n1
+delivery d;d;f3B,1;m;f1E,0;m -
+delivery c;m;m;u;u;k;b;x3B+;b;x3B+;k;m;x3B-;m;u;u;m;k;o20+;u;k ok;ok;ok;ok
+delivery x3B-;d;f1E,1;u;k;d;x3B+;x20-;x20-;d;o1E+;k;b;m;n;u;d;d;k;u;b;o1E-;t251 ok;ok;n4;ok
+delivery c;k;m;d;x1E-;o3B+;u;b;x1E+;u;b;k;k;b;f20,3;b;n;o3B-;c;x3B-;u;f1E,2;x1E+ ok;ok;ok;n2
+delivery m;k;k;f3B,2;x3B-;x20-;x20-;u;k;k;f20,2;x1E-;f20,2;x3B-;x3B-;o20+;f20,0 ok;ok;ok;ok
+delivery x1E+;o1E+;x20-;x1E+;u;u;t873;d;x20+;f20,3;d;u;x20+;m;f20,3;u;f20,0;x20+;x1E-;k;b;n;k;t139 ok;n5;ok
+delivery d;x1E+;f3B,3;u;f3B,1;f20,0;c;b;t820;f20,0;u;u;x3B-;k;f3B,2;u;o20+;d;t706 ok
+delivery u;t404;m;k;d;m;t104;m;x3B-;k;o20+;c;x1E-;b;x3B-;f20,3;x3B-;x1E+;t531;k ok;ok;ok
+delivery f1E,0;t919;b;o20+;f3B,3;n;b;k;t1181;u;u;u;o3B+;x20-;u;k;n;c;u;k;n;d;k;d;x3B-;x1E+;t837;k;d;m;m;k;d;m;m;u;u n0;ok;ok;n1;ok;n0;ok;ok;ok
+delivery b;m;k;u;d;u;o3B-;f3B,3;f1E,3;o20-;k;m;m;d;m;o3B-;x3B-;t1171;m;b;d;d;n ok;ok;n1
+delivery d;n;x1E+;d;f3B,1;o20+;m;u;n n0;n1
+delivery f1E,3;n;o20+;u;m;k;b;f1E,2;f1E,2;m;x1E+;k;k;x1E-;x1E-;t755;t376;n;d;f20,2;f20,2;b;b;b;k;b;o20-;t1095 n0;ok;ok;ok;n3;ok
+delivery u;x20+;m;u;n;u;u;m;x1E-;o3B+;x3B+;f1E,3;u;d;x20+;x1E-;c;m;x3B-;d;f1E,2;c;b;x3B-;f20,0;m;u;d;o3B-;x1E+;u n1
+delivery n;t94;d;m;o3B-;k;m;m;m;u;u;f20,2;u;d;x20-;n;o20+;f1E,0;b;f20,1;x20+;k;u;k;u;f1E,2;d;m;u;k;u;k;u n0;ok;n1;ok;ok;ok;ok
+delivery u;b;x3B+;x3B+;k;u;m;k;d;o20-;u;c;u;o1E-;x20+;n;x3B+;t455;n;c;x20-;x1E-;t800;b;k;m;x1E+;k;x3B+;f1E,2;x3B+;t930;u;k;u;k;b ok;ok;n1;n2;ok;ok;ok;ok
+delivery k;k;n;f3B,2;n;u;b;u;n;b;b;m;u;m;k;n;u;k;n;n;x20+;x1E-;u;u;x3B+;k;o20+;k;k;n;t145;d;m;k ok;ok;n0;n0;n0;ok;n0;ok;n0;n0;ok;ok;ok;n2;ok
+delivery x1E+;d;f3B,2;x20+;t642;u;b;x3B-;t421;o1E+;n;n;d;t234;t591;x1E-;f3B,2;f1E,0 n2;n2
+delivery k;k;n;u;d;t1109 ok;ok;n0
+delivery c;t280;u;k;u;m;k;u;m;o20+;x20+;t247;k;u;f20,1;o1E+;n;x20-;u;x20-;u ok;ok;ok;n1
+delivery n;u;k;x1E-;u;d;t508;c;u;o1E-;o20-;k;k;x1E-;x1E-;x1E-;u;f20,2;o3B-;o1E-;b;u;x3B-;u;x20-;k;u;n;b;u;u n0;ok;ok;ok;ok;n4
+delivery m;n;b;o1E-;b;o3B-;k;f20,2;x20-;o1E-;k;b;d;u;d;m;m;k;n;o1E-;o3B-;o1E-;t880;x20+;t835;m;x20+;m;x1E-;d;o1E-;b;n n0;ok;ok;ok;n1;n3
+delivery o3B+;o20-;x1E-;x1E-;d;n;b;m;o1E+;o1E+;d;d n2
+delivery x1E-;m;x20+;b;u;f20,1;u;x20+;t813;k;d;o3B-;m;b;d;f20,2;f20,0;x3B+;n;n;t1019;t1146;t890;m;u;b ok;n4;n4
+delivery c;m;f1E,1;b;f1E,3;k;b ok
+delivery n;d;o20+;u;c;d;f20,0;f20,1;x3B-;x3B+;k;n;x3B-;f20,3;b;u;n n0;ok;n2;n3
+delivery n;c;o1E-;k;m;k;d;x3B+;u n0;ok;ok
+delivery x1E-;o20+;o20+;u;d;x3B-;t381;u;x1E+;u;d;n;k;b;u;k;u;b;d;n;f20,3;f20,1;o20+;m;k;u;t180;u;x1E+;n;x1E-;t877;t580;u;k;x1E+ n3;ok;ok;n3;ok;n4;ok
+delivery k;u;o20+;m;x1E+;t134;x1E+;n;k;m;x20-;u;t1019;b;x20+;k;m;m;x3B-;f20,3;u;k;c;u;t832;k;b;o20-;d;c;u;x1E-;u;n;k;u;f3B,2;f3B,0 ok;n2;ok;ok;ok;ok;n1;ok
+delivery d;u;c;b;k;d;b;t940;u;b;o3B+;b;m;u;u;f20,1;k;m;f1E,2;u;x3B-;x1E+;c;x20+;k;m;x20-;o20-;t118;u;b;x1E+ ok;ok;ok
+delivery u;t955;t517;m;m;k;k;o3B+;x1E+;b;n;x20-;t549;f3B,3;b;o20-;m;u;u;t23;k;c ok;ok;n1;ok
+delivery t1138;t597;x3B+;o1E-;x1E+;c;u;o3B- -
+delivery f3B,0;f1E,1;x1E+;d;u;k;m;x3B-;x20-;u;b ok
+delivery k;f20,0;o20-;k;f1E,2;k;n;o1E-;m;x3B+;k;d;u;u;d;f1E,1;f1E,2;n;f20,3;o3B+;f3B,2;u;x3B+;m;f20,1;f1E,3;k;k;k;m;b;x1E- ok;ok;ok;n0;ok;n1;ok;ok;ok
+delivery t751;d;c;t431;m;d;t758;m;b;x3B+;u;b;k;o3B-;k;x20+;n;k;x20+;x1E+;m;x3B+;k;f20,2;u;t1121;o1E-;x3B-;o1E+;k;n;k;x3B-;u;k;x20+;x20+ ok;ok;n2;ok;ok;ok;n5;ok;ok
+delivery u;f3B,2;c;o1E+;t637;b;t711;d;k;k;f3B,0;u;x20+;m;c;o3B-;n;b;t741;n;b;k;k;x1E+;d;t890;x20-;u;x20+;b;n ok;ok;n0;n0;ok;ok;n3
+delivery f20,0;x1E-;o1E-;f3B,1;o20-;x3B-;c;u;m;b;o20+;b;k;k;b;n;c;m;t52;t652;u;t171;f1E,2;k;k;n ok;ok;n0;ok;ok;n0
+delivery k;f3B,2;m;x1E+;u;b;k;x3B-;t108;k;u;m;x20-;b;d;x3B+;x3B-;u;m;n;c;k;d;b;u;u;u;d ok;ok;ok;n5;ok
+delivery b;d;f1E,1;x3B+;u;d;t1001;u;x1E+;k;k;m;u;t1134;d;o20-;c;b;n;n;u;f3B,0;x20-;d ok;ok;n0;n0
+delivery x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;x1E+;k;t1;k Sent=257|Delivered=0|Pending=257|OldestAgeMs=0|Pumps=0|Overflow=True;Sent=257|Delivered=0|Pending=257|OldestAgeMs=1|Pumps=0|Overflow=True
+output b1E+;f3B+;PS;b20+;r;PA;r sP1E+;=1;sQ3B+;=ok;=0;sQ3B-;r0;sP1E-;r1 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output QS;f3B+;f3B-;QA;f3C+;QS;r =refused;=refused;sQ3C+;=ok;r0 dc=1,del=3C,ru=0,ss=0,fs=1,fd=3B
+output b1E+,20-;sdef;PT;b20+,1E-;PA;b20+;serr;r sP1E+;sP20-;=2;=0;sP20+;=0;sP1E-;r0 dc=1,del=1E,ru=1,ss=0,fs=0,fd=-
+output t1E+;PT;r;QT;r sQ1E+;=1;sQ1E-;r1;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output sdef;QS;f3B+;QA;f3B+ =refused;sQ3B+;=refused dc=0,del=-,ru=0,ss=0,fs=1,fd=3B
+output b1E+;PS;b20+,1E-;b20+ sP1E+;=1;=0;=0 dc=1,del=1E,ru=0,ss=1,fs=0,fd=-
+output PS;PT;f3C-;f20+;t3B+;t1E+;b20-;f3B+;b20+,3B- sQ3C-;=ok;sQ20+;=ok;sQ3B+;=1;sQ1E+;=1;=0;sQ3B+;=ok;=0 dc=3,del=1E,20,3B,ru=0,ss=0,fs=0,fd=-
+output sok;t20-;b20-;r;b3B+ sQ20-;=1;sP20-;=1;r1;sP3B+;=1 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output b3C+,1E+;r;f3C-;serr;b3B-;sok;r;b20+;b1E- sP3C+;sP1E+;=2;sP1E-;sP3C-;r1;sQ3C-;=ok;sP3B-;=!;r1;sP20+;=1;sP1E-;=1 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output f3B+;QA;r;b1E+ sQ3B+;=ok;sQ3B-;r1;sP1E+;=1 dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output b3C-;t1E+;b3B+;b3C-;f20+ sP3C-;=1;sQ1E+;=1;sP3B+;=1;sP3C-;=1;sQ20+;=ok dc=3,del=1E,20,3B,ru=0,ss=0,fs=0,fd=-
+output t20-;b1E-;b3B+;b20-;QA;f1E+;b1E+;f3C-;QT;t3B-;r;b3C-,20+;QA;b20+,3B-;b3C+;f3B+;r;PT;b20-;serr;b3B- sQ20-;=1;sP1E-;=1;sP3B+;=1;sP20-;=1;sQ1E+;=ok;sP1E+;=1;sQ3C-;=ok;=0;sP1E-;sP3B-;r1;sP3C-;sP20+;=2;sP20+;sP3B-;=2;sP3C+;=1;sQ3B+;=ok;sP20-;sQ3B-;sP3C-;r1;=0;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C-;f3C-;r;b20+;b1E+;b1E-;b20-,1E-;t3B-;f3B+;b3C+,3C-;QT;b20- sP3C-;=1;sQ3C-;=ok;r1;sP20+;=1;sP1E+;=1;sP1E-;=1;sP20-;sP1E-;=2;sQ3B-;=1;sQ3B+;=ok;sP3C+;sP3C-;=2;sP20-;=1 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output f1E-;f3C+;b3B+;sok;t3C-;sdef;b3B+;b20+,1E-;r;b3B-;b3B-;b20-;b3C-;f3B-;sok;b1E+,3B-;b1E-;sok;t3C-;r;sok;QS;t3C- sQ1E-;=ok;sQ3C+;=ok;sP3B+;=1;sQ3C-;=1;sP3B+;=0;sP20+;=0;sP3B-;r0;sP3B-;=0;sP3B-;=0;sP20-;=0;sP3C-;=0;sQ3B-;=refused;sP1E+;sP3B-;=2;sP1E-;=1;sQ3C-;=1;r1;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output sdef;b3B-,3C-;b3B+;r;f1E+;PA;f20+;b1E-;f1E+;b20-;QT;PS;b20-;QS;b20-,1E-;b20+,1E+;PA;b3C+,3C+;b3B+,3C+ sP3B-;=0;sP3B+;=0;r1;sQ1E+;=refused;sQ20+;=refused;sP1E-;=0;sQ1E+;=refused;sP20-;=0;=0;=0;=0;sP3C+;=0;sP3B+;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output PS;b3B+;QA;b20+;QT;QS;r =0;=0;r1 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output t3C-;b3C-;b3B+,3C-;b3B-;f3C-;PS;PA;f3B-;f20- sQ3C-;=1;sP3C-;=1;sP3B+;sP3C-;=2;sP3B-;=1;sQ3C-;=ok;sQ3B-;=ok;sQ20-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output sok;b3B+;f20-;f3C-;QA sP3B+;=1;sQ20-;=ok;sQ3C-;=ok dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output f20+;QT;QS;b3C-;sdef;PT;b3B+;PS;f20+;r;b3B-;b20-,20+;PA;b20-;b1E+;f20+;QS;r;b1E+ sQ20+;=ok;sP3C-;=1;=0;=refused;r0;=0;=0;sP20-;=0;sP1E+;=0;=refused;r0;sP1E+;=0 dc=1,del=20,ru=0,ss=1,fs=1,fd=20
+output b3C+;PT;b3C+;b1E-;b3C-;b3C-,1E-;b1E-;r;b3B-,3B-;PT;f3B+;f20+;b3B-;f3C+;b1E+;PS sP3C+;=1;=0;=0;=0;=0;=0;r0;=0;sQ3B+;=ok;sQ20+;=ok;=0;sQ3C+;=ok;=0 dc=3,del=20,3B,3C,ru=0,ss=0,fs=0,fd=-
+output f1E-;t20+;PS;f3C-;b3B+;f1E+;serr;QT;sok;sok;r;b3C-;f3B- sQ1E-;=ok;sQ20+;=1;sQ3C-;=ok;=0;sQ1E+;=ok;r0;=0;=refused dc=2,del=1E,20,ru=0,ss=1,fs=0,fd=-
+output b3C-;r;r;b20-,3B+;t3B+;b1E- sP3C-;=1;r1;r1;sP20-;sP3B+;=2;sQ3B+;=1;sP1E-;=1 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output r;b3C-,1E-;t3B-;f1E+;f3B+;QT;b20+,20+;b3B-,20+;serr;QT;f20-;b3B+;QS;PS;PT;f20-;sdef;b3C+;QT r1;sP3C-;sP1E-;=2;sQ3B-;=1;sQ1E+;=ok;sQ3B+;=ok;sP20+;sP20+;=2;sP3B-;sP20+;=2;=refused;sP3B+;=!;=refused;=0 dc=2,del=1E,20,ru=0,ss=0,fs=1,fd=-
+output f20+;r;QT;r;b3C-;PT;serr;r;sok;b1E-;f3B-;b3B+,20- sQ20+;=ok;sQ20-;r1;r1;sP3C-;=1;r1;=0;=refused;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C+;b1E-;QT;b3B+;QA;sdef;f3B- sP3C+;=1;sP1E-;=1;sP3B+;=1;sQ3B-;=refused dc=2,del=3B,3C,ru=0,ss=0,fs=0,fd=-
+output t3C-;f20+;PT;PA;QS;b3B-;b3C+;f1E- sQ3C-;=1;sQ20+;=ok;sP3B-;=1;sP3C+;=1;=refused dc=2,del=20,3C,ru=0,ss=0,fs=1,fd=-
+output r;sdef;QA;b20+,20+;b20+,1E-;f20-;f3C-;f20+;b3C-;sok;f20+;f1E-;r r1;sP20+;=0;sP20+;=0;sQ20-;=refused;sQ3C-;=refused;sQ20+;=refused;sP3C-;=0;sQ20+;=ok;sQ1E-;=ok;sQ20-;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b1E-;b1E+;b20+,1E+;b3C+;sok;t20+;b20+;r;b3B+;t3C+;PS;b3B+;b1E+;b3B-;b3B-;t3B-;b3B+ sP1E-;=1;sP1E+;=1;sP20+;sP1E+;=2;sP3C+;=1;sQ20+;=1;sP20+;=1;sP1E-;sP20-;sP3C-;r1;sP3B+;=1;sQ3C+;=1;=0;=0;=0;=0;sQ3B-;=1;=0 dc=1,del=3C,ru=0,ss=1,fs=0,fd=-
+output f3C+;b1E+;f20-;f1E-;PA;t3B-;PS;f3B-;b1E- sQ3C+;=ok;sP1E+;=1;sQ20-;=ok;sQ1E-;=ok;sQ3B-;=1;sQ3B-;=ok;=0 dc=1,del=3C,ru=0,ss=1,fs=0,fd=-
+output t3B+;b1E+;b3B+;b3C+ sQ3B+;=1;sP1E+;=1;sP3B+;=1;sP3C+;=1 dc=3,del=1E,3B,3C,ru=0,ss=0,fs=0,fd=-
+output PT;b3B-,3B+;t20+ =0;sQ20+;=1 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output t3C-;b3B-;sok;b3C+,20+;QT;b3B-;b20-;b3B-;b3C-;f1E+;b20- sQ3C-;=1;sP3B-;=1;sP3C+;sP20+;=2;sP3B-;=1;sP20-;=1;sP3B-;=1;sP3C-;=1;=refused;sP20-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f20-;b1E-;t3B-;r;b3B-;b1E+;t20+;b3C-,20+;sdef;b3B-;f3B-;f3C+;b20+,20-;sdef;b3B+,3C-;b3C+,1E+;t1E-;sdef;serr;f3B+ sQ20-;=ok;sP1E-;=1;sQ3B-;=1;r1;sP3B-;=1;sP1E+;=1;sQ20+;=1;sP3C-;sP20+;=2;sP3B-;=0;sQ3B-;=refused;sQ3C+;=refused;sP20+;=0;sP3B+;=0;sP3C+;=0;sQ1E-;=0;sQ3B+;=! dc=2,del=1E,20,ru=0,ss=0,fs=0,fd=-
+output b1E-,3B-;b3C+;b3B-;b20-;f3C+;t3C-;PT;t1E-;b20+;f3B+;f20-;r;QS;b3B-,1E+;f3B-;b3B-;f3C-;r;f1E-;f20-;sdef;r;t20- sP1E-;sP3B-;=2;sP3C+;=1;sP3B-;=1;sP20-;=1;sQ3C+;=ok;sQ3C-;=1;sQ1E-;=1;=0;sQ3B+;=ok;sQ20-;=ok;sQ3B-;r1;=0;=refused;=0;=refused;r1;=refused;=refused;r1;=0 dc=0,del=-,ru=0,ss=1,fs=1,fd=-
+output PT;r;b3B-;b3C-,3C+;b1E-;PA;b3B-;b20+;b20+;f1E-;QS;b20- r1;=0;=0;=0;sP3B-;=1;sP20+;=1;sP20+;=1;sQ1E-;=ok;sP20-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output PA;r;b3B- r1;sP3B-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C-,3C+;PA;b20+;b1E+;PA;f3C+;b3C-;b1E-;f20+;PA sP3C-;sP3C+;=2;sP20+;=1;sP1E+;=1;sQ3C+;=ok;sP3C-;=1;sP1E-;=1;sQ20+;=ok dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output b3B-;t20+;f3B-;b20-,1E+;b3C-;t1E+;f3C+;b3B-;PT;b3B-;QS;t20+;r;b1E- sP3B-;=1;sQ20+;=1;sQ3B-;=ok;sP20-;sP1E+;=2;sP3C-;=1;sQ1E+;=1;sQ3C+;=ok;sP3B-;=1;=0;=0;r0;=0 dc=2,del=1E,3C,ru=0,ss=1,fs=0,fd=-
+output PT;r;t3C-;f20- r1;sQ3C-;=1;sQ20-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f3B-;b3C+,1E+;b1E+;b1E+;b3C+;r;b3B-;b20-;f20+;sdef;r;f1E+;f20+;r;PA;b3C+;b20-;sok;r;PA sQ3B-;=ok;sP3C+;sP1E+;=2;sP1E+;=1;sP1E+;=1;sP3C+;=1;sP1E-;sP3C-;r1;sP3B-;=1;sP20-;=1;sQ20+;=ok;sQ20-;r0;sQ1E+;=refused;sQ20+;=refused;sQ20-;r0;sP3C+;=0;sP20-;=0;sQ20-;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b20+;b3B-;PA;PS;b3B+,3C+;f3B+;r;f3B+;b20-;PS;r;b3B-;b3C+;sdef;b3B+;f1E+;QS;b20- sP20+;=1;sP3B-;=1;=0;sQ3B+;=ok;sQ3B-;r0;sQ3B+;=ok;=0;sQ3B-;r0;=0;=0;=0;sQ1E+;=refused;=0 dc=1,del=20,ru=0,ss=1,fs=0,fd=-
+output b1E+;r;b3C+;b1E+;b3B-;f20-;b1E-;f1E-;f1E+ sP1E+;=1;sP1E-;r1;sP3C+;=1;sP1E+;=1;sP3B-;=1;sQ20-;=ok;sP1E-;=1;sQ1E-;=ok;sQ1E+;=ok dc=2,del=1E,3C,ru=0,ss=0,fs=0,fd=-
+output b3C+,20+;serr;f1E-;r;PS;b3C-,3C+;b20-;b20+;b3C-;r;serr;b3C-;PS;b20-,1E+;b1E-;r;b3B+ sP3C+;sP20+;=2;sQ1E-;=!;sP20-;r0;=0;=0;=0;=0;r0;=0;=0;=0;r0;=0 dc=2,del=20,3C,ru=1,ss=1,fs=0,fd=-
+output b20+;QS;b1E+;f20+;f20-;PA;t3C+;QS;r;f3B-;f20-;f3B-;b1E-;sok;f20-;f3B- sP20+;=1;sP1E+;=1;=refused;=refused;=0;sP1E-;sP20-;r1;=refused;=refused;=refused;sP1E-;=1;=refused;=refused dc=0,del=-,ru=0,ss=1,fs=1,fd=20
+output b20+,3C+;QA;PS;b3B-;b20-;b1E+,20+;sdef;r;b3B-;serr;b3B-,3C+ sP20+;sP3C+;=2;=0;=0;=0;r0;=0;=0 dc=2,del=20,3C,ru=0,ss=1,fs=0,fd=-
+output f3C+;f3B-;t20+;b20- sQ3C+;=ok;sQ3B-;=ok;sQ20+;=1;sP20-;=1 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output f3C+;QT;r;serr;b20+;b3C-;PA sQ3C+;=ok;r0;sP20+;=!;sP3C-;=! dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output b3C+;PA;b20-;f3C+;b3C-;f3B-;r;b1E+;b3B-;t20-;b20-;b20+;sdef;b1E-;f1E+;PT;b20- sP3C+;=1;sP20-;=1;sQ3C+;=ok;sP3C-;=1;sQ3B-;=ok;r1;sP1E+;=1;sP3B-;=1;sQ20-;=1;sP20-;=1;sP20+;=1;sP1E-;=0;sQ1E+;=refused;=0 dc=2,del=1E,20,ru=0,ss=0,fs=0,fd=-
+output b1E+,3B-;b3C-;b20-;t20-;b20-;serr;t3C+;b3C+ sP1E+;sP3B-;=2;sP3C-;=1;sP20-;=1;sQ20-;=1;sP20-;=1;sQ3C+;=!;sP3C+;=! dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output b1E+,1E-;b1E-,20+;PS;t3B+;f3C+;f3C+;b3C-;QS;PA;b1E+;b20+;b20-;r;r;b1E-;serr;b3C+,3B+;b3B+;b1E+;f3C- sP1E+;sP1E-;=2;sP1E-;sP20+;=2;sQ3B+;=1;sQ3C+;=ok;sQ3C+;=ok;=0;sP1E+;=1;sP20+;=1;sP20-;=1;sP1E-;r0;r0;sP1E-;=1;sP3C+;=!;sP3B+;=!;sP1E+;=!;=refused dc=2,del=3B,3C,ru=0,ss=1,fs=1,fd=-
+output b3C+;QA;b20-;f3B-;f1E-;sok;b3C-;sok;b3B+;b3C-;b3C-,20+;b1E-,3B+;r;QT;b1E+,1E+;PA;f20-;b3B-;b3B-;b20+ sP3C+;=1;sP20-;=1;sQ3B-;=ok;sQ1E-;=ok;sP3C-;=1;sP3B+;=1;sP3C-;=1;sP3C-;sP20+;=2;sP1E-;sP3B+;=2;sP20-;sP3B-;r1;sP1E+;sP1E+;=2;=refused;sP3B-;=1;sP3B-;=1;sP20+;=1 dc=2,del=1E,20,ru=0,ss=0,fs=0,fd=-
+output sdef;f3B-;b20+;PS;serr;sok;f3C+;b3B+;PA;b3C- sQ3B-;=refused;sP20+;=0;sQ3C+;=ok;=0;sP3C-;=1 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output f3C+;b20+;r;sdef;b3C- sQ3C+;=ok;sP20+;=1;sP20-;sQ3C-;r1;sP3C-;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C-,3B+;sdef;b20+;b20+;b3B+,1E-;sdef;b20-,1E-;b20- sP3C-;sP3B+;=2;sP20+;=0;sP20+;=0;sP3B+;=0;sP20-;=0;sP20-;=0 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output b3B+;b3C+,3C-;QS;b3B-;b20-;b1E- sP3B+;=1;sP3C+;sP3C-;=2;sP3B-;=1;sP20-;=1;sP1E-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B+;b1E+,1E-;sdef;r;b3C-;PS;PT;b3B-,1E-;PT;b20-;b1E+,20-;QA;t3C-;QS;PS;f3B+;f3C-;f1E+;b3B-;sdef;b3C+;f3C- sP3B+;=1;sP1E+;sP1E-;=2;sP3B-;r0;sP3C-;=0;=0;=0;=0;sQ3C-;=0;=refused;=refused;=refused;=0;=0;=refused dc=1,del=3B,ru=0,ss=1,fs=1,fd=1E
+output b1E+;b20+;b3C-;b1E+,3B-;PS;b3B+;b20+,1E+;sdef;PT sP1E+;=1;sP20+;=1;sP3C-;=1;sP1E+;sP3B-;=2;=0;=0 dc=2,del=1E,20,ru=0,ss=1,fs=0,fd=-
+output PT;QA;f3B+;QS;r;b3C-,3C+ sQ3B+;=ok;r0;=0 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output b1E+;PS;b3C-;f3B-;serr;f3C+;serr;b3B+;f20-;b1E+;b20+,3B+;b3B+;b1E-;t3B+;b20-;b3C-;f3B+;sdef sP1E+;=1;=0;sQ3B-;=ok;sQ3C+;=!;=0;sQ20-;=!;=0;=0;=0;=0;sQ3B+;=!;=0;=0;sQ3B+;=! dc=1,del=1E,ru=0,ss=1,fs=0,fd=-
+output b1E+;b3B-;t1E-;f3B+;QA;t3B+;b20-,1E+;f3C-;b1E-,1E+;serr;f3B-;t3C-;b3B+;b3C-,3C+;r;f1E+;b1E+;b3C+;b3C+,3B+;serr sP1E+;=1;sP3B-;=1;sQ1E-;=1;sQ3B+;=ok;sQ3B+;=1;sP20-;sP1E+;=2;sQ3C-;=ok;sP1E-;sP1E+;=2;sQ3B-;=!;sQ3C-;=!;sP3B+;=!;sP3C-;=!;sP1E-;r0;sQ1E+;=!;sP1E+;=!;sP3C+;=!;sP3C+;=! dc=2,del=1E,3B,ru=1,ss=0,fs=0,fd=-
+output b20-,20-;f20+;b3B+;t3B+;serr;b1E-;f3C-;b3B-;QA;b3B-;b20- sP20-;sP20-;=2;sQ20+;=ok;sP3B+;=1;sQ3B+;=1;sP1E-;=!;sQ3C-;=!;sP3B-;=!;sP3B-;=!;sP20-;=! dc=2,del=20,3B,ru=0,ss=0,fs=0,fd=-
+output b3B+;f3B+;PT;b1E+;f3B+;QT;b1E+,3B+;b20-;r;f3B-;b3C+;b1E+;sok;PA;QA;r;f20-;sdef sP3B+;=1;sQ3B+;=ok;=0;sQ3B+;=ok;=0;=0;r0;=refused;=0;=0;sQ3B-;r1;sQ20-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output QT;r;r;t1E+;f1E+;b1E-;PS;PA r1;r1;=0;=refused;sP1E-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C+,3C+;t1E+;sdef;f20-;sdef sP3C+;sP3C+;=2;sQ1E+;=1;sQ20-;=refused dc=2,del=1E,3C,ru=0,ss=0,fs=0,fd=-
+output b3B-;b3B+;b1E-;t3B-;r;b3B+;b3B+;sdef sP3B-;=1;sP3B+;=1;sP1E-;=1;sQ3B-;=1;r1;sP3B+;=1;sP3B+;=1 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output f1E-;b20-,3C+;r sQ1E-;=ok;sP20-;sP3C+;=2;sP3C-;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C-;b3B+;r;f3B-;r;f3C+;sok;QT;t20-;QS;b3C-;r sP3C-;=1;sP3B+;=1;sP3B-;r1;sQ3B-;=ok;r1;sQ3C+;=ok;=0;sP3C-;=1;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B-;QS;f3B+;r;r;sok;f20+ sP3B-;=1;=refused;r1;r1;=refused dc=0,del=-,ru=0,ss=0,fs=1,fd=20
+output f20+;b3B-;b1E-;b20+;b3C+;b3C+ sQ20+;=ok;sP3B-;=1;sP1E-;=1;sP20+;=1;sP3C+;=1;sP3C+;=1 dc=2,del=20,3C,ru=0,ss=0,fs=0,fd=-
+output PS;b1E+,20-;f20+;f3C-;b3B-,3B-;f3B-;PT;b3B-;b20+;f1E- =0;sQ20+;=ok;sQ3C-;=ok;=0;sQ3B-;=ok;=0;=0;sQ1E-;=ok dc=1,del=20,ru=0,ss=1,fs=0,fd=-
+output f3B+;b3B-;t3B+;sok;b3B+;b3C-;serr;b20-;b3C+,3B-;f3C-;QS;QS;f3B+;b20-;r;b3C- sQ3B+;=ok;sP3B-;=1;sQ3B+;=1;sP3B+;=1;sP3C-;=1;sP20-;=!;sP3C+;=!;sQ3C-;=!;=refused;sP20-;=!;sP3B-;r0;sP3C-;=! dc=1,del=3B,ru=1,ss=0,fs=1,fd=3B
+output PT;QT;r;f20-;b3B-,1E-;b3C-;f1E-;b3B+ r1;=refused;=0;=0;=refused;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output QT;f1E+;f3C-;f3C+ =refused;=refused;=refused dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output QA;b3B-;b3C+;b20-,1E-;t20+;QT;f3B-;t1E+;f1E-;b1E- sP3B-;=1;sP3C+;=1;sP20-;sP1E-;=2;sQ20+;=1;=refused;=0;=refused;sP1E-;=1 dc=2,del=20,3C,ru=0,ss=0,fs=0,fd=-
+output b3B-;b3C+,3B-;serr;t3C-;f20-;b3B-,3B-;f20+;PT;b1E-;f20-;b20-;b3B-,3C-;r;QA sP3B-;=1;sP3C+;sP3B-;=2;sQ3C-;=!;sQ20-;=!;sP3B-;=!;sQ20+;=!;=0;sQ20-;=!;=0;=0;r0 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output b1E-;b3B+;r;f20+;sdef;r;f3C-;PA;t3B-;sdef;t3B-;r;r;sok;t3C+;QS;PA;f3B+;b3C+,3C-;sdef sP1E-;=1;sP3B+;=1;sP3B-;r1;sQ20+;=ok;sQ20-;r0;sQ3C-;=refused;sQ3B-;=0;sQ3B-;=0;sQ20-;r0;sQ20-;r0;sQ3C+;=1;=refused;sP3C+;sP3C-;=2 dc=1,del=20,ru=0,ss=0,fs=1,fd=3B
+output t1E-;b3B-;b3B+;b3B-;b20- sQ1E-;=1;sP3B-;=1;sP3B+;=1;sP3B-;=1;sP20-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output PA;sdef;QS - dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b1E+;QA;b1E+;b1E+;QT;QS;f20+;f3C+;r;b3C+;r;b3B-;f1E+;b3C-;r;t3C-;b20+ sP1E+;=1;sP1E+;=1;sP1E+;=1;=refused;=refused;sP1E-;r1;sP3C+;=1;sP3C-;r1;sP3B-;=1;=refused;sP3C-;=1;r1;=0;sP20+;=1 dc=1,del=20,ru=0,ss=1,fs=1,fd=1E
+output QT;b3C-;b20-,20+ sP3C-;=1;sP20-;sP20+;=2 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output b1E-,20+;b20+;b3C-;b1E-;r;b1E+;t3B+;QS;PS;f20-;f3C+;b1E-;b1E+;t1E-;sok;b3B+ sP1E-;sP20+;=2;sP20+;=1;sP3C-;=1;sP1E-;=1;sP20-;r1;sP1E+;=1;sQ3B+;=1;=refused;=refused;=0;=0;=0;=0 dc=2,del=1E,3B,ru=0,ss=1,fs=1,fd=3C
+output t20-;QA;f3B+;QA sQ20-;=1;sQ3B+;=ok dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output t3C-;sdef;PA;f20+;PS sQ3C-;=1;sQ20+;=refused dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output QT;b3B-,1E+;PT;PA;f1E+;sdef;r;sok;b3C+;f3C-;r;PA;f20+;PA;b3B-;b3C+ sP3B-;sP1E+;=2;=refused;sP1E-;r0;sP3C+;=1;=refused;sP1E-;sP3C-;r1;=refused;sP3B-;=1;sP3C+;=1 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output t1E-;b1E+;r;f3C-;f3C+;b1E+,1E+;sok;t1E-;r;QT;b3C+;r;QA;t1E-;t20-;b1E-,1E+;QS;b3B-;b20-;b3B+;t3C+ sQ1E-;=1;sP1E+;=1;sP1E-;r1;sQ3C-;=ok;sQ3C+;=ok;sP1E+;sP1E+;=2;sQ1E-;=1;sQ3C-;r1;sP3C+;=1;sP3C-;r1;sQ1E-;=1;sQ20-;=1;sP1E-;sP1E+;=2;sP3B-;=1;sP20-;=1;sP3B+;=1;=0 dc=2,del=1E,3B,ru=0,ss=1,fs=0,fd=-
+output f1E+;QA;b3B+;sok;f1E+;serr;b3C+;b1E-;r;f3B+;b3B+;f3B-;sok;sdef;t3B-;t20-;b3C-;f20-;b1E- sQ1E+;=ok;sP3B+;=1;sQ1E+;=ok;sP3C+;=!;sP1E-;=!;sQ1E-;r0;sQ3B+;=!;sP3B+;=!;sQ3B-;=!;sQ3B-;=0;sQ20-;=0;sP3C-;=0;sQ20-;=refused;sP1E-;=0 dc=2,del=1E,3B,ru=1,ss=0,fs=0,fd=-
+output PT;b20+,3B-;b20+;f20+;b20-;t3B+;b1E- =0;=0;sQ20+;=ok;=0;sQ3B+;=1;=0 dc=2,del=20,3B,ru=0,ss=0,fs=0,fd=-
+output b3C-;r;sdef;b3C-;b3B+;b3C-;b3C+;b3C+;b20-,20+;PA;PT sP3C-;=1;r1;sP3C-;=0;sP3B+;=0;sP3C-;=0;sP3C+;=0;sP3C+;=0;sP20-;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f1E+;sok;sok;f1E-;b1E-;QS;b20-;PS;f20-;b3C+;b3C-;f3C+;PA;r;b3B+ sQ1E+;=ok;sQ1E-;=ok;sP1E-;=1;sP20-;=1;=refused;=0;=0;=refused;r1;sP3B+;=1 dc=1,del=3B,ru=0,ss=1,fs=1,fd=3C
+output sok;r;f20- r1;sQ20-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f3C-;f3C-;b20-,20-;r;b3C-;r;sdef;b20+;t1E-;f3C+;b20+;b3C-;f1E-;f3B-;sok;b20-,20+;b3C+ sQ3C-;=ok;sQ3C-;=ok;sP20-;sP20-;=2;r1;sP3C-;=1;r1;sP20+;=0;sQ1E-;=0;sQ3C+;=refused;sP20+;=0;sP3C-;=0;sQ1E-;=refused;sQ3B-;=refused;sP20-;sP20+;=2;sP3C+;=1 dc=2,del=20,3C,ru=0,ss=0,fs=0,fd=-
+output t20-;b3B+;b20+;b3C- sQ20-;=1;sP3B+;=1;sP20+;=1;sP3C-;=1 dc=2,del=20,3B,ru=0,ss=0,fs=0,fd=-
+output r;b1E-,3C+;b3C-,3C+;t3C-;b20+,3B-;b3C-;sok;PT;f1E-;PS r1;sP1E-;sP3C+;=2;sP3C-;sP3C+;=2;sQ3C-;=1;sP20+;sP3B-;=2;sP3C-;=1;sQ1E-;=ok dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output QT;r;sok;f3C-;b3B+;t3C+;b20-;f1E+;QS;sok;f3C-;r;b20-,1E+ r1;=refused;sP3B+;=1;=0;sP20-;=1;=refused;=refused;sP3B-;r1;sP20-;sP1E+;=2 dc=1,del=1E,ru=0,ss=0,fs=1,fd=-
+output PS;b20-;QS;f1E-;t3B-;b3B+,3C-;b20+;r;PS;b3C-;sdef;b3C-;sok;b3B+;QA;sdef;b3C-,1E-;f1E-;b1E-,3B-;f3C+;t20+;t20-;PA =0;=refused;=0;=0;=0;r1;=0;=0;=0;=0;sQ1E-;=refused;=0;sQ3C+;=refused;sQ20+;=0;sQ20-;=0 dc=0,del=-,ru=0,ss=1,fs=1,fd=-
+output f3B-;r;b1E+,3B-;sok;b3C-;t3B-;sok;b3B+,20+;t1E- sQ3B-;=ok;r1;sP1E+;sP3B-;=2;sP3C-;=1;sQ3B-;=1;sP3B+;sP20+;=2;sQ1E-;=1 dc=2,del=20,3B,ru=0,ss=0,fs=0,fd=-
+output b3C+,1E-;b3B-;b3C+;b1E+,20-;b3B-;f3C-;t20-;b3C-;b1E-;sdef;f20- sP3C+;sP1E-;=2;sP3B-;=1;sP3C+;=1;sP1E+;sP20-;=2;sP3B-;=1;sQ3C-;=ok;sQ20-;=1;sP3C-;=1;sP1E-;=1;sQ20-;=refused dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b20+;b3B+;b3B-;t3B+;b3C-;b1E+ sP20+;=1;sP3B+;=1;sP3B-;=1;sQ3B+;=1;sP3C-;=1;sP1E+;=1 dc=3,del=1E,20,3B,ru=0,ss=0,fs=0,fd=-
+output f1E-;f1E-;f1E-;QA;QA;b1E+;b20-;QS;f20+;b20+;PT;f1E-;b1E-;t20+;b20-;QA;b1E+,3C-;b1E-;f3B-;QA;t1E- sQ1E-;=ok;sQ1E-;=ok;sQ1E-;=ok;sP1E+;=1;sP20-;=1;=refused;sP20+;=1;=refused;=0;=0;=0;=0;=0;sQ3B-;=ok;sQ1E-;=1 dc=1,del=20,ru=0,ss=1,fs=1,fd=20
+output b20+;b20-,20-;QT sP20+;=1;sP20-;sP20-;=2 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f20+;b3B-,3C+;b3B-;b3C+;sok;b3B-;QA;t3C+;r;PA;b1E-,3C-;f3B+;b20+;f20-;b1E+;t3B- sQ20+;=ok;sP3B-;sP3C+;=2;sP3B-;=1;sP3C+;=1;sP3B-;=1;sQ3C+;=1;sQ20-;sQ3C-;r1;sP1E-;sP3C-;=2;sQ3B+;=ok;sP20+;=1;sQ20-;=ok;sP1E+;=1;sQ3B-;=1 dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output b1E+;PA;f3C-;b3C+;f1E+;b20-,20- sP1E+;=1;sQ3C-;=ok;sP3C+;=1;sQ1E+;=ok;sP20-;sP20-;=2 dc=2,del=1E,3C,ru=0,ss=0,fs=0,fd=-
+output b3B+;b1E+;b3B+,1E+;b3B+,3C-;b3C-;QS;f20-;f3B+;QT;b3B-;b1E-;b1E+;b3B+;r;r;b3B-;QA;b3C+;r;b3B-;b20-;b3B-;f3C+ sP3B+;=1;sP1E+;=1;sP3B+;sP1E+;=2;sP3B+;sP3C-;=2;sP3C-;=1;=refused;=refused;sP3B-;=1;sP1E-;=1;sP1E+;=1;sP3B+;=1;sP1E-;sP3B-;r1;r1;sP3B-;=1;sP3C+;=1;sP3C-;r1;sP3B-;=1;sP20-;=1;sP3B-;=1;sQ3C+;=ok dc=1,del=3C,ru=0,ss=0,fs=1,fd=3B
+output r;b3B+;f3C-;b1E+ r1;sP3B+;=1;sQ3C-;=ok;sP1E+;=1 dc=2,del=1E,3B,ru=0,ss=0,fs=0,fd=-
+output t3C-;b3B-;b3C+;b1E-;f3C-;b3C-;b1E+;f3B-;sok;f1E+;t20+;b20+;PT;b3B+,1E-;f1E+;b20+;f1E+;b1E+;t3C-;r sQ3C-;=1;sP3B-;=1;sP3C+;=1;sP1E-;=1;sQ3C-;=ok;sP3C-;=1;sP1E+;=1;sQ3B-;=ok;sQ1E+;=ok;sQ20+;=1;sP20+;=1;=0;sQ1E+;=ok;=0;sQ1E+;=ok;=0;sQ3C-;=1;sQ1E-;r0 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output b3C-;t20-;QT sP3C-;=1;sQ20-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output r;b3B+;b20+;r;f3B-;f20+ r1;sP3B+;=1;sP20+;=1;sP20-;sP3B-;r1;sQ3B-;=ok;sQ20+;=ok dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output f3C+;b3C-,3B-;b3B+;sdef;b3C-;PA;t20+;f3B+;b3B-;f3C+;b1E-;b3C-;t1E+;PS sQ3C+;=ok;sP3C-;sP3B-;=2;sP3B+;=1;sP3C-;=0;sQ20+;=0;sQ3B+;=refused;sP3B-;=0;sQ3C+;=refused;sP1E-;=0;sP3C-;=0;sQ1E+;=0 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output r;sok;b3C+;t3C-;f3C+;QS;b3B+;f20-;sdef;PT;PT;b3B-;b3C+;r;b1E-,3C- r1;sP3C+;=1;sQ3C-;=1;sQ3C+;=ok;sP3B+;=1;=refused;=0;=0;r0;=0 dc=2,del=3B,3C,ru=0,ss=0,fs=1,fd=-
+output b3B-,1E+;f20-;b1E-;f1E+;b20-,3B+;r;b1E+;b1E+;t3C-;QS;f3B+;b3B+;r;r;t20-;f3B+;b1E+;b3C-;PS;b1E-,3C+;t20- sP3B-;sP1E+;=2;sQ20-;=ok;sP1E-;=1;sQ1E+;=ok;sP20-;sP3B+;=2;sQ1E-;sP3B-;r1;sP1E+;=1;sP1E+;=1;sQ3C-;=1;=refused;sP3B+;=1;sP1E-;sP3B-;r1;r1;=0;=refused;sP1E+;=1;sP3C-;=1;=0;=0 dc=1,del=1E,ru=0,ss=1,fs=1,fd=3B
+output f20+;QA;b1E-;b3B+,20+;sdef sQ20+;=ok;sP1E-;=1;sP3B+;sP20+;=2 dc=2,del=20,3B,ru=0,ss=0,fs=0,fd=-
+output f1E+;PS;f20-;b3C+ sQ1E+;=ok;sQ20-;=ok;=0 dc=1,del=1E,ru=0,ss=1,fs=0,fd=-
+output b20-;b3B-;b3C-;QS sP20-;=1;sP3B-;=1;sP3C-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output QS;b1E+;b1E-,1E-;f3B-;QT;sdef;b1E+;b20+;b3B-;r;b3C+;f3B+;f20-;t3B-;b3C+;PA;sok;r;f20+ sP1E+;=1;sP1E-;sP1E-;=2;=refused;sP1E+;=0;sP20+;=0;sP3B-;=0;r1;sP3C+;=0;=refused;=refused;=0;sP3C+;=0;r1;=refused dc=0,del=-,ru=0,ss=0,fs=1,fd=-
+output QA;PS;PT;f3B-;QS;f3B+;t1E-;b3B+;b20-,3B-;QS;PA;QS;b3C+;QS;f3B+;b3B-,3C+;sok;b3B+;b1E- sQ3B-;=ok;=refused;=0;=0;=0;sP3C+;=1;=refused;sP3B-;sP3C+;=2;sP3B+;=1;sP1E-;=1 dc=2,del=3B,3C,ru=0,ss=1,fs=1,fd=3B
+output t3B+;b3B+;r;b20+,3B-;b1E-,3B-;t3B-;r sQ3B+;=1;sP3B+;=1;sP3B-;r1;sP20+;sP3B-;=2;sP1E-;sP3B-;=2;sQ3B-;=1;sP20-;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C-,20+;sok;QT;PS;PS;sdef;b3B+;b3C+;b20-;b3C+,3C-;f1E+;b3B-;b1E-;f3C+;serr;t3B-;b20+;b20- sP3C-;sP20+;=2;=0;=0;=0;=0;=refused;=0;=0;=refused;=0;=0;=0 dc=1,del=20,ru=0,ss=1,fs=0,fd=-
+output b3C+;PT;f20+;b20+ sP3C+;=1;sQ20+;=ok;=0 dc=2,del=20,3C,ru=0,ss=0,fs=0,fd=-
+output serr;t20+;f3B-;b3C+;b1E+ sQ20+;=!;sQ3B-;=!;sP3C+;=!;sP1E+;=! dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f3B+;b3C-;b3C-;b20+;t3B- sQ3B+;=ok;sP3C-;=1;sP3C-;=1;sP20+;=1;sQ3B-;=1 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output PS;f20+;b3B+;b20+;b1E+;PA;t20-;sok;b3C-;t3B+;r sQ20+;=ok;=0;=0;=0;sQ20-;=1;sP3C-;=1;sQ3B+;=1;sQ3B-;r1 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output QA;b20-;QA;b1E+;b20+;f20+;sdef;b3C-;b3B+;t3B+;f20-;f3B-;b3C+,3C-;sok sP20-;=1;sP1E+;=1;sP20+;=1;sQ20+;=ok;sP3C-;=0;sP3B+;=0;sQ3B+;=0;sQ20-;=refused;sQ3B-;=refused;sP3C+;=0 dc=2,del=1E,20,ru=0,ss=0,fs=0,fd=-
+output f3B+;b3B-;sdef;f3C+;b3C-;QT;PS;f1E+;sdef;b20+;b3B+,3C+;sok;b20-,3C+;b1E+ sQ3B+;=ok;sP3B-;=1;sQ3C+;=refused;sP3C-;=0;=refused;=0;=0;=0;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output b3C+;PS;b20+;f20+;b3C+ sP3C+;=1;=0;sQ20+;=ok;=0 dc=2,del=20,3C,ru=0,ss=1,fs=0,fd=-
+output f3C-;b1E+;PA sQ3C-;=ok;sP1E+;=1 dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output PA;t1E-;t3C+;b20+;sok;PT;t3B+;r;b1E-;b3C-,3C+;serr;sdef sQ1E-;=1;sQ3C+;=1;sP20+;=1;sQ3B+;=1;sQ3B-;sQ3C-;r0;=0;=0 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output r;b20-,3B+;b3B+;sdef;f1E-;serr;PA;QT;QA;b3C-;PT;f1E-;f3B+;b1E+;t3C-;t1E+;PA;b3B-,20- r1;sP20-;sP3B+;=2;sP3B+;=1;sQ1E-;=refused;sP3C-;=!;sQ1E-;=!;sQ3B+;=!;=0;sQ3C-;=!;sQ1E+;=!;sP3B-;=! dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output b3C-;r;QA;PS sP3C-;=1;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B-,20-;b3B+;sok sP3B-;sP20-;=2;sP3B+;=1 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output f3B-;QA;sdef;b20+;PA;f3B- sQ3B-;=ok;sP20+;=0;sQ3B-;=refused dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output r;b3C+;t20-;f1E-;f20-;b3C- r1;sP3C+;=1;sQ20-;=1;sQ1E-;=ok;sQ20-;=ok;sP3C-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output r;b3C+,3B-;b20+;QS;b3C-;f20+;b3B-;PA;b3C+;b20+;r;b3B+;f3C+;r;PS;t3C+;t1E-;b20+;QA;b1E- r1;sP3C+;sP3B-;=2;sP20+;=1;sP3C-;=1;=refused;sP3B-;=1;sP3C+;=1;sP20+;=1;sP20-;sP3C-;r1;sP3B+;=1;=refused;sP3B-;r1;=0;=0;=0;=0 dc=0,del=-,ru=0,ss=1,fs=1,fd=3C
+output b1E-,1E-;sdef;b3B+;b3C-;b3B-;b1E+;f1E-;QA;PT sP1E-;sP1E-;=2;sP3B+;=0;sP3C-;=0;sP3B-;=0;sP1E+;=0;sQ1E-;=refused dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output t3B-;f1E-;PS;b3C+,3C-;sdef;f20+;f3B+;b1E-;b3C+;t3C-;t20+;sok sQ3B-;=1;sQ1E-;=ok;=0;sQ20+;=refused;sQ3B+;=refused;=0;=0;sQ3C-;=0;sQ20+;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output t1E-;b1E+;b3B+;b1E-;r;b1E+;f3C+;b3C-;f3B+;r;f3C-;r;r;PT sQ1E-;=1;sP1E+;=1;sP3B+;=1;sP1E-;=1;sP3B-;r1;sP1E+;=1;sQ3C+;=ok;sP3C-;=1;sQ3B+;=ok;sP1E-;sQ3B-;r1;sQ3C-;=ok;r1;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B-;b3C+;b3C-,3C+;b1E+;sdef;f1E+;b1E+;b3B+,3C+;f1E+ sP3B-;=1;sP3C+;=1;sP3C-;sP3C+;=2;sP1E+;=1;sQ1E+;=refused;sP1E+;=0;sP3B+;=0;sQ1E+;=refused dc=2,del=1E,3C,ru=0,ss=0,fs=0,fd=-
+output PS;PS;QS;b3B-,1E-;b1E+;PS;r;PS;b3C+;b1E+ =0;=0;r1;=0;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output b3C+;PT;b3B-,3C-;b3B+;serr;r;f20+;b3B-;b1E+;b3B+;f3B-;sok;b3B+;r;b1E+,3C+;f3C+;t20-;sdef sP3C+;=1;=0;=0;r0;sQ20+;=!;=0;=0;=0;sQ3B-;=!;=0;r0;=0;sQ3C+;=ok;sQ20-;=1 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output b3C-;f20+;PA;b3C-;b1E-;b1E-,1E-;b1E+,3C+;f3C-;f3C+;PS;f20+;r;QT;f3B-;b3B+;b3B+;b3B- sP3C-;=1;sQ20+;=ok;sP3C-;=1;sP1E-;=1;sP1E-;sP1E-;=2;sP1E+;sP3C+;=2;sQ3C-;=ok;sQ3C+;=ok;sQ20+;=ok;sQ20-;sQ3C-;r0;=refused;=0;=0;=0 dc=1,del=1E,ru=0,ss=1,fs=0,fd=-
+output t1E-;b3B-;PT;t1E-;b20+;PT;r;b3C-,1E-;b3B-;QT;PA sQ1E-;=1;sP3B-;=1;sQ1E-;=1;=0;r1;=0;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output t20-;b20+;QS;QA;b3B+;b1E+,3C-;b3C-;r;b3B- sQ20-;=1;sP20+;=1;sP3B+;=1;sP1E+;sP3C-;=2;sP3C-;=1;sP1E-;sP20-;sP3B-;r1;sP3B-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output QT;b3B+,3B+;b1E-;QA;b3C+,20+;f3C+;b1E-;f1E+;b3B+;r;b20+;b1E+;f20-;r sP3B+;sP3B+;=2;sP1E-;=1;sP3C+;sP20+;=2;sQ3C+;=ok;sP1E-;=1;sQ1E+;=ok;sP3B+;=1;sQ1E-;sP20-;sP3B-;sQ3C-;r1;sP20+;=1;sP1E+;=1;sQ20-;=ok;sP1E-;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f1E-;b20+;sok;b20+;QS;b20+ sQ1E-;=ok;sP20+;=1;sP20+;=1;sP20+;=1 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output sok;b20-;b3B+;b3B-,3B-;t3C+;b20+;sdef;r;f3C-;f1E-;b20-;b3B-,20+;b1E+;f20-;f1E+;t3B+;b1E-;f3B-;t3B- sP20-;=1;sP3B+;=1;sP3B-;sP3B-;=2;sQ3C+;=1;sP20+;=1;sP20-;sQ3C-;r0;sQ3C-;=refused;sQ1E-;=refused;sP20-;=0;sP3B-;=0;sP1E+;=0;sQ20-;=refused;sQ1E+;=refused;sQ3B+;=0;sP1E-;=0;sQ3B-;=refused;sQ3B-;=0 dc=2,del=20,3C,ru=0,ss=0,fs=0,fd=-
+output r;f20+;PS;t20+;QS;PS;f1E+;f3B-;b3C+;QA;r;b3C-;b20+;sdef;QT;PT;b20+ r1;sQ20+;=ok;sQ20+;=1;=refused;=refused;=0;sQ20-;r1;=0;=0;=0 dc=0,del=-,ru=0,ss=1,fs=1,fd=1E
+output QT;t1E+;b20+,20-;sok;QS;QA;b1E+;b1E+;QA;QA;f3C+;r;f20+;b3B+;b3C-;b3C-;b20+;b1E+,20-;PA;t3B+;b3C-;f3C+ =0;sP20+;sP20-;=2;sP1E+;=1;sP1E+;=1;sQ3C+;=ok;sP1E-;sQ3C-;r1;sQ20+;=ok;sP3B+;=1;sP3C-;=1;sP3C-;=1;sP20+;=1;sP1E+;sP20-;=2;sQ3B+;=1;sP3C-;=1;sQ3C+;=ok dc=3,del=1E,3B,3C,ru=0,ss=0,fs=0,fd=-
+output PA;b20-;b1E+;b3B+;f3C-;r;b20+;b3C+;f1E+;b20-;t3C-;sdef;QA sP20-;=1;sP1E+;=1;sP3B+;=1;sQ3C-;=ok;sP1E-;sP3B-;r1;sP20+;=1;sP3C+;=1;sQ1E+;=ok;sP20-;=1;sQ3C-;=1 dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output r;b20-,1E+;b20+;t3C+;sok;PS;sok;sok;r;b3C-;b1E-;b3B-;QS;t3B- r1;sP20-;sP1E+;=2;sP20+;=1;sQ3C+;=1;sQ3C-;r0;=0;=0;=0;=0 dc=2,del=1E,20,ru=0,ss=1,fs=0,fd=-
+output b3C-;b1E-;QA;QA;f3B-;t3B-;QA;sdef;b3B+;PA;b1E-;f20-;b3B+;b3B-;t3B+;b3C+ sP3C-;=1;sP1E-;=1;sQ3B-;=ok;sQ3B-;=1;sP3B+;=0;sP1E-;=0;sQ20-;=refused;sP3B+;=0;sP3B-;=0;sQ3B+;=0;sP3C+;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output t1E+;t3B-;QA;f3B-;b3B-;sok;b3C+;f20+;f1E- sQ1E+;=1;sQ3B-;=1;sQ3B-;=ok;sP3B-;=1;sP3C+;=1;sQ20+;=ok;sQ1E-;=ok dc=2,del=20,3C,ru=0,ss=0,fs=0,fd=-
+output b1E-,1E-;t3C+;f3C-;b1E+;QA;b20+;f3C+;f1E+;b3B+;b3B+,3B+;QT;b3B-;b20+ sP1E-;sP1E-;=2;sQ3C+;=1;sQ3C-;=ok;sP1E+;=1;sP20+;=1;sQ3C+;=ok;sQ1E+;=ok;sP3B+;=1;sP3B+;sP3B+;=2;sP3B-;=1;sP20+;=1 dc=3,del=1E,20,3C,ru=0,ss=0,fs=0,fd=-
+output r;r;b3B-;sdef;QA;serr;f3C-;b20-;b3B-;b3B+,1E+;f20+;f3C+;QS;PS;b3C-;sdef;b1E+;b1E+;QS;b20-,1E+;QA;r r1;r1;sP3B-;=1;sQ3C-;=!;sP20-;=!;sP3B-;=!;sP3B+;=!;sQ20+;=!;sQ3C+;=!;=0;=0;=0;=0;r1 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output QS;sok;sdef;b1E-;b3B+;b3B-;b3C+;QT;b3C-,20+;r;b1E-,3B-;QT;PA;f3B-;b20-,1E+ sP1E-;=0;sP3B+;=0;sP3B-;=0;sP3C+;=0;sP3C-;=0;r1;sP1E-;=0;=refused;sP20-;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C+;QA;r;b3C-;f20+;b3C+,3B-;b1E-;QT;t3B+;f3C+ sP3C+;=1;sP3C-;r1;sP3C-;=1;sQ20+;=ok;sP3C+;sP3B-;=2;sP1E-;=1;=0;=refused dc=2,del=20,3C,ru=0,ss=0,fs=0,fd=-
+output QT;b3C-;PT;QT;b1E+,20+;sok;b1E+;b1E-;PA;PA;b3B- sP3C-;=1;=0;=0;=0;sP3B-;=1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output t3C+;t3B+;f20+;b3B-;r;b3B-;sok;b1E+;b3B+,3C+;b3B-;QT;b20-;b20-;PS sQ3C+;=1;sQ3B+;=1;sQ20+;=ok;sP3B-;=1;sQ20-;sQ3C-;r1;sP3B-;=1;sP1E+;=1;sP3B+;sP3C+;=2;sP3B-;=1;sP20-;=1;sP20-;=1 dc=2,del=1E,3C,ru=0,ss=0,fs=0,fd=-
+output b3C-;b1E+;f1E+;r;b3C-,3B+;r sP3C-;=1;sP1E+;=1;sQ1E+;=ok;sQ1E-;r1;sP3C-;sP3B+;=2;sP3B-;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b20-;t3B+;f1E+;b1E+;PS;f1E-;t3C-;PS;b1E+,20+;b3C+;b3C+;PA;f3C+ sP20-;=1;sQ3B+;=1;sQ1E+;=ok;sP1E+;=1;sQ1E-;=ok;sQ3C-;=1;=0;=0;=0;sQ3C+;=ok dc=2,del=3B,3C,ru=0,ss=1,fs=0,fd=-
+output r;b20+;b1E-;f3C-;f3B+;r;f3B-;QS;f20+;b3B-;f1E+;b3C-;t20+;f1E+;t3C+;b1E+;b20- r1;sP20+;=1;sP1E-;=1;sQ3C-;=ok;sQ3B+;=ok;sP20-;sQ3B-;r1;sQ3B-;=ok;=refused;sP3B-;=1;=refused;sP3C-;=1;=0;=refused;=0;sP1E+;=1;sP20-;=1 dc=1,del=1E,ru=0,ss=1,fs=1,fd=1E
+output t3B-;b3B+,20+;b20-;f20-;f1E-;b1E+;t3C+;QS;b3C+;QT;t20-;b3C+;f3C-;b3B+;b3C-;sok;f1E+;b20- sQ3B-;=1;sP3B+;sP20+;=2;sP20-;=1;sQ20-;=ok;sQ1E-;=ok;sP1E+;=1;sQ3C+;=1;sP3C+;=1;=0;sP3C+;=1;=refused;sP3B+;=1;sP3C-;=1;=refused;sP20-;=1 dc=2,del=1E,3B,ru=0,ss=0,fs=0,fd=-
+output b1E+;f3C+;QA;b3B+;b3C-;r;b3C-;b20-;f3B- sP1E+;=1;sQ3C+;=ok;sP3B+;=1;sP3C-;=1;sP1E-;sP3B-;r1;sP3C-;=1;sP20-;=1;sQ3B-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B-;f1E+;f1E+;r;PT;f20-;t3C-;b3C-;PS;b3B+;b3C+;t20+;QT;sdef;b20+;t3C-;b3C-;PT;f1E- sP3B-;=1;sQ1E+;=ok;sQ1E+;=ok;sQ1E-;r1;sQ20-;=ok;sQ3C-;=1;=0;=0;=0;sQ20+;=1;=0;=0;=0;=refused dc=1,del=20,ru=0,ss=1,fs=0,fd=-
+output r;t3B+;b20+;b1E-,20+;PS;sok;b3C-;QA;sok;t1E-;sok;QS;f20-;f3C-;b1E-;b3C+;sok;PT;b20+,3B+;b1E-;b3C-;f20- r1;sQ3B+;=1;sP20+;=1;sP1E-;sP20+;=2;=0;sQ1E-;=1;=refused;=refused;=0;=0;=0;=0;=0;=refused dc=2,del=20,3B,ru=0,ss=1,fs=1,fd=-
+output f3B+;t3C+;r;b3C+;r;b1E-;b3B-;b3C+,20+;f1E+;b1E-,3B+;b3B+,3B-;f3C-;f1E-;b3C- sQ3B+;=ok;sQ3C+;=1;sQ3B-;sQ3C-;r1;sP3C+;=1;sP3C-;r1;sP1E-;=1;sP3B-;=1;sP3C+;sP20+;=2;sQ1E+;=ok;sP1E-;sP3B+;=2;sP3B+;sP3B-;=2;sQ3C-;=ok;sQ1E-;=ok;sP3C-;=1 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output PT;b3C+;b20- =0;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f20-;QT;f1E-;t20+;t1E+;PT;t3C+;QT;r;f20-;b1E-;f1E+;f20+;b3B-,3B-;sok;f20+;b3C+,20+;f20-;t3B+;b3B-,1E-;r;b3B+ sQ20-;=ok;=refused;=0;=0;=0;r1;=refused;=0;=refused;=refused;=0;=refused;=0;=refused;=0;=0;r1;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output r;f20-;serr;QT;b3B-,3C-;b3C+,20+;f20-;f3C-;b3B-,3B-;b3B+;QT;b20- r1;sQ20-;=ok;sP3B-;=!;sP3C+;=!;=refused;=refused;sP3B-;=!;sP3B+;=!;sP20-;=! dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output r;b3B+;r;sok;b20+;PA;b20-,20+ r1;sP3B+;=1;sP3B-;r1;sP20+;=1;sP20-;sP20+;=2 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output f3B-;QS;b3B+;sok;b3C-,3C+;t1E-;f20+;b20+,3B+;serr;t1E- sQ3B-;=ok;sP3B+;=1;sP3C-;sP3C+;=2;=0;=refused;sP20+;sP3B+;=2;=0 dc=3,del=20,3B,3C,ru=0,ss=1,fs=1,fd=20
+output t20-;f3B-;r;b3B+;sok;f20-;t1E+;f20+;f3C-;PA;t1E-;sdef;PS;PA;f3B+ sQ20-;=1;sQ3B-;=ok;r1;sP3B+;=1;sQ20-;=ok;sQ1E+;=1;sQ20+;=ok;sQ3C-;=ok;sQ1E-;=1;sQ3B+;=refused dc=2,del=20,3B,ru=0,ss=0,fs=0,fd=-
+output QS;QT;b20+;b20-;f1E-;PT;f3B+;QT;b3B-;r;QS;b20+;PA;r sP20+;=1;sP20-;=1;=refused;=refused;=0;r1;=0;r1 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output sok;b1E+;b1E-;b3C-;serr;t3B+;b3B-;b3C+;b20+;r;b3B-,3B-;QS;b3C+,3C+;f3C-;f20-;b20+,1E-;b3C-;r;PS;b3C-;r;f3B-;b3C- sP1E+;=1;sP1E-;=1;sP3C-;=1;sQ3B+;=!;sP3B-;=!;sP3C+;=!;sP20+;=!;r1;sP3B-;=!;sP3C+;=!;=refused;=refused;sP20+;=!;sP3C-;=!;r1;=0;r1;=refused;=0 dc=0,del=-,ru=0,ss=1,fs=1,fd=-
+output b20+;f20-;PT;f1E+ sP20+;=1;sQ20-;=ok;sQ1E+;=ok dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output b20-;r;QS;PS;f3B+;b3C-,3C+;sdef;b1E+;t3C+;b20-,1E-;sdef sP20-;=1;r1;=refused;=0;=0;=0;=0 dc=0,del=-,ru=0,ss=1,fs=1,fd=3B
+output QA;PS;r;f20+;b1E-;r r1;sQ20+;=ok;=0;sQ20-;r1 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output QS;f20-;b1E+;b3B+;QA;t1E+ =refused;sP1E+;=1;sP3B+;=1;sQ1E+;=1 dc=2,del=1E,3B,ru=0,ss=0,fs=1,fd=-
+output f20+;sok;b20+;f1E+;r;sok;b3B+;serr;PT;PA;f3B-;b20+;t20+;t3C+;b3B+ sQ20+;=ok;sP20+;=1;sQ1E+;=ok;sQ1E-;sP20-;r1;sP3B+;=1;sQ3B-;=!;sP20+;=!;sQ20+;=!;sQ3C+;=!;sP3B+;=! dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output PT;b3C-,3B+;b20-;b3C-;r;f3B+;b3C-,1E-;b3B-;b3C-;PT;b3B+ =0;=0;=0;r1;sQ3B+;=ok;=0;=0;=0;=0 dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output b20-;b20-;QA;r;b3C+;serr;sdef;sok;b20-;r;PS;f1E+;b3B+;f20+;b3C- sP20-;=1;sP20-;=1;r1;sP3C+;=1;sP20-;=1;sP3C-;r1;sQ1E+;=ok;=0;sQ20+;=ok;=0 dc=2,del=1E,20,ru=0,ss=1,fs=0,fd=-
+output f20+;sok;b3C+;b3C- sQ20+;=ok;sP3C+;=1;sP3C-;=1 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output b20-;b3B-;f3C+;PA;b3C-;f20+;r;r;b20+;PA;QT;r;b1E-;b3B+;QS;f3B+;f20+;b20-;b3C-,1E+;f3B-;PT sP20-;=1;sP3B-;=1;sQ3C+;=ok;sP3C-;=1;sQ20+;=ok;sQ20-;r1;r1;sP20+;=1;sP20-;r1;sP1E-;=1;sP3B+;=1;=refused;=refused;sP20-;=1;sP3C-;sP1E+;=2;=refused dc=2,del=1E,3B,ru=0,ss=0,fs=1,fd=20
+output QS;PA;sdef;b20-;t20-;b1E+;b3C-;t3B-;t1E-;b3C+ sP20-;=0;=0;sP1E+;=0;sP3C-;=0;=0;=0;sP3C+;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output b1E+;QS;r;b3C-;b3B-,20+;b3B+;r;b3B-;QT;PT;b1E+;b3B+;b3B+;b3C+;b3B+;b1E-;t1E-;t1E- sP1E+;=1;sP1E-;r1;sP3C-;=1;sP3B-;sP20+;=2;sP3B+;=1;sP20-;sP3B-;r1;sP3B-;=1;=0;=0;=0;=0;=0;=0;=0;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output f20+;sdef;b3B-;b3C+;QA;f1E+;f1E+;QT;b20+;b20+;PT;b20+;t20+;f20-;b3C-,3B+;b1E+;b3C-;b3C-,3B- sQ20+;=ok;sP3B-;=0;sP3C+;=0;sQ1E+;=refused;sQ1E+;=refused;sP20+;=0;sP20+;=0;=0;=0;=refused;=0;=0;=0;=0 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output QS;b3C-;b3C-;t3C+;f1E+;b20+,3C+;f1E-;PA;sok;sok;sdef;f1E+;f3C-;f3C-;r;t20-;QS;QT sP3C-;=1;sP3C-;=1;=0;=refused;sP20+;sP3C+;=2;=refused;=refused;=refused;=refused;sP20-;sP3C-;r0;=0 dc=2,del=20,3C,ru=0,ss=1,fs=1,fd=1E
+output b1E-,20-;QT;f3C+ sP1E-;sP20-;=2;=refused dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B-;f3C+;b20-;b20-;b3C+;b1E+,3C+;PT;b20+;PT;f1E-;b3C-,3B+;QS;sdef;b20+;t20-;b1E+;QA;PT;b1E+,1E- sP3B-;=1;sQ3C+;=ok;sP20-;=1;sP20-;=1;sP3C+;=1;sP1E+;sP3C+;=2;=0;sQ1E-;=ok;=0;=0;=0;=0;=0 dc=1,del=3C,ru=0,ss=1,fs=0,fd=-
+output sdef;QS;PS - dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output QT;b1E-;serr;QT;b1E+;b1E-;f3C-;b3C+;sdef;b3C- sP1E-;=1;sP1E+;=!;sP1E-;=!;=refused;sP3C+;=!;sP3C-;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B+;b3B-;f1E+;PS;r;b1E-;b1E+;f3C+;b3B-;sok;t3C+ sP3B+;=1;sP3B-;=1;sQ1E+;=ok;sQ1E-;r1;=0;=0;sQ3C+;=ok;=0;sQ3C+;=1 dc=1,del=3C,ru=0,ss=1,fs=0,fd=-
+output b3C-;r;sok;b3C-;PS;r;t1E+;b3C-,20-;b1E+;b3B+;b20+,1E-;b3C-;b3B+ sP3C-;=1;r1;sP3C-;=1;r1;sQ1E+;=1;=0;=0;=0;=0;=0;=0 dc=1,del=1E,ru=0,ss=1,fs=0,fd=-
+output r;b20+;b1E+;r;b1E-;f3B-;f1E+;b20+;r;f3C+;serr r1;sP20+;=1;sP1E+;=1;sP1E-;sP20-;r1;sP1E-;=1;sQ3B-;=ok;sQ1E+;=ok;sP20+;=1;sQ1E-;sP20-;r1;sQ3C+;=ok dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output r;b1E-;b20+;b3C-,3C-;f3B-;f3C+;t3C+;f3B-;b1E-;b20+;QT;f3B-;b3B+;b1E+;QT;b3C-;b3C-;b3C-;b1E+;b3C-,3C+;t20+;sdef;f3C+ r1;sP1E-;=1;sP20+;=1;sP3C-;sP3C-;=2;sQ3B-;=ok;sQ3C+;=ok;sQ3C+;=1;sQ3B-;=ok;sP1E-;=1;sP20+;=1;=refused;sP3B+;=1;sP1E+;=1;sP3C-;=1;sP3C-;=1;sP3C-;=1;sP1E+;=1;sP3C-;sP3C+;=2;=0;=refused dc=4,del=1E,20,3B,3C,ru=0,ss=0,fs=0,fd=-
+output f1E+;QT;r;f1E+;f1E-;b3B-;f1E-;r;b20-,3B-;sdef;b3B-;b1E+;t1E+;QT;b20+ sQ1E+;=ok;r0;=refused;=refused;sP3B-;=1;=refused;r0;sP20-;sP3B-;=2;sP3B-;=0;sP1E+;=0;=0;sP20+;=0 dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output f1E-;sdef;t20-;r;b20-;t20-;b3C+;f3B-;f20+;b3C-;b3C-;serr;b20+;f20- sQ1E-;=ok;sQ20-;=0;r1;sP20-;=0;sQ20-;=0;sP3C+;=0;sQ3B-;=refused;sQ20+;=refused;sP3C-;=0;sP3C-;=0;sP20+;=!;sQ20-;=! dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output serr;b1E+,20-;b3C+,3C-;b3B+,1E+;b3C- sP1E+;=!;sP3C+;=!;sP3B+;=!;sP3C-;=! dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C+;QA;b20+,3C-;b3B-,3C-;b1E+;f1E-;sok;QT;f3B-;t20-;f20-;t3B+;QA;QT sP3C+;=1;sP20+;sP3C-;=2;sP3B-;sP3C-;=2;sP1E+;=1;sQ1E-;=ok;=refused;=0;=refused;=0 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output b3B+;PS;f3B-;b20-;r;f20-;b3B-;f1E-;r sP3B+;=1;sQ3B-;=ok;=0;r1;sQ20-;=ok;=0;sQ1E-;=ok;r1 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output b20-;b3B+;b20-,3B-;f3B+ sP20-;=1;sP3B+;=1;sP20-;sP3B-;=2;sQ3B+;=ok dc=1,del=3B,ru=0,ss=0,fs=0,fd=-
+output b1E+,1E-;r;f20-;b3C+;b1E-,3B-;sdef;b1E-;b3B+;b3C-;b1E+;b3C+;f1E- sP1E+;sP1E-;=2;r1;sQ20-;=ok;sP3C+;=1;sP1E-;sP3B-;=2;sP1E-;=0;sP3B+;=0;sP3C-;=0;sP1E+;=0;sP3C+;=0;sQ1E-;=refused dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output b3B-,3C+;f3B+;t3C-;b3B-;b20+;b3B+;b20-;b1E+;b3C-;QA;f1E-;b20+;f1E-;b1E+ sP3B-;sP3C+;=2;sQ3B+;=ok;sQ3C-;=1;sP3B-;=1;sP20+;=1;sP3B+;=1;sP20-;=1;sP1E+;=1;sP3C-;=1;sQ1E-;=ok;sP20+;=1;sQ1E-;=ok;sP1E+;=1 dc=3,del=1E,20,3B,ru=0,ss=0,fs=0,fd=-
+output b20+;b3C-;b3B- sP20+;=1;sP3C-;=1;sP3B-;=1 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output b3B+;b1E+;r;QS;b3C-;t1E-;t3B-;PA;b3C-;b3B+;b1E-;t1E-;b20-,3B+;b3C- sP3B+;=1;sP1E+;=1;sP1E-;sP3B-;r1;sP3C-;=1;=0;=0;sP3C-;=1;sP3B+;=1;sP1E-;=1;=0;sP20-;sP3B+;=2;sP3C-;=1 dc=1,del=3B,ru=0,ss=1,fs=0,fd=-
+output sok;QT;QA;b20+;b1E+;r;b3B-;b3C+;t3C+;b3C+;sdef sP20+;=1;sP1E+;=1;sP1E-;sP20-;r1;sP3B-;=1;sP3C+;=1;sQ3C+;=1;sP3C+;=1 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output f3B+;b1E+;t3C+;t3C+;PA;QA;b1E-,3C-;t20-;f1E+;f1E-;PA;b3C+;PT;r;b1E-;r;b20-,20+;b3B-;f20-;PS;QS;PT;b20- sQ3B+;=ok;sP1E+;=1;sQ3C+;=1;sQ3C+;=1;sP1E-;sP3C-;=2;sQ20-;=1;sQ1E+;=ok;sQ1E-;=ok;sP3C+;=1;sQ3B-;r0;=0;r0;=0;=0;sQ20-;=ok;=0 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output PA;b20-;sdef;b1E+;r;b1E+;b1E+;PS;f20+;t3C+;b3B- sP20-;=1;sP1E+;=0;r1;sP1E+;=0;sP1E+;=0;sQ20+;=refused;sQ3C+;=0;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output r;serr;r;PT;serr;sok;f1E+;QT;t20-;r;r;b1E-,1E+;QT;b3B+;QA;QA;f3B+;b1E+;b3C-,20+ r1;r1;sQ1E+;=ok;=0;r0;r0;=0;=0;sQ3B+;=ok;=0;=0 dc=2,del=1E,3B,ru=0,ss=0,fs=0,fd=-
+output QS;QS;QA;PA;t3C+;sdef;QT;r;r;b3C-;QA;b1E+;b20-,20+;b3C-;b3B+;b3B-;t20-;b3B+;QS;b3C-;t3B+ sQ3C+;=1;r0;r0;sP3C-;=0;sP1E+;=0;sP20-;=0;sP3C-;=0;sP3B+;=0;sP3B-;=0;sQ20-;=0;sP3B+;=0;sP3C-;=0;=0 dc=1,del=3C,ru=0,ss=1,fs=0,fd=-
+output b20-;b1E+;f3C+;b20+;QS;b1E+;f20-;b1E+;f3B+;b20-;sdef;f1E-;b1E+;QA;b1E+;r sP20-;=1;sP1E+;=1;sQ3C+;=ok;sP20+;=1;sP1E+;=1;=refused;sP1E+;=1;=refused;sP20-;=1;=refused;sP1E+;=0;sP1E+;=0;sP1E-;sQ3C-;r0 dc=2,del=1E,3C,ru=0,ss=0,fs=1,fd=3B
+output PA;b3C-;f3B-;f1E+;b3B+;b3B-;b3B+;sdef;b3B+;f3B-;b3B+,20-;sok;f1E-;t20-;t3B-;r;t1E-;serr;b1E+;b1E- sP3C-;=1;sQ3B-;=ok;sQ1E+;=ok;sP3B+;=1;sP3B-;=1;sP3B+;=1;sP3B+;=0;sQ3B-;=refused;sP3B+;=0;sQ1E-;=ok;sQ20-;=1;sQ3B-;=1;r1;sQ1E-;=1;sP1E+;=!;sP1E-;=! dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output t20-;PS;f20-;f1E+ sQ20-;=1;sQ20-;=ok;sQ1E+;=ok dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output sdef;sdef;b1E-;f1E-;f1E-;t20-;b20-;PT;f3B+;b3C-;QT;QA;t1E-;b3B-;f1E-;sdef;b3B+;b20+;f20-;b1E- sP1E-;=0;sQ1E-;=refused;sQ1E-;=refused;sQ20-;=0;sP20-;=0;sQ3B+;=refused;=0;sQ1E-;=0;=0;sQ1E-;=refused;=0;=0;sQ20-;=refused;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output PT;b20+;f1E-;f20-;b3B+;b3B+;f1E-;r;PT;f3B-;f20+;r;QS;b20-;f1E- =0;sQ1E-;=ok;sQ20-;=ok;=0;=0;sQ1E-;=ok;r1;sQ3B-;=ok;sQ20+;=ok;sQ20-;r1;=0;=refused dc=0,del=-,ru=0,ss=0,fs=1,fd=-
+output b3C+;b3C-;sok;QA;QT;r;r;f20+ sP3C+;=1;sP3C-;=1;r1;r1;=refused dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C+,20+;PA;t1E+ sP3C+;sP20+;=2;sQ1E+;=1 dc=3,del=1E,20,3C,ru=0,ss=0,fs=0,fd=-
+output PT;f20+;b3B+;serr;f20-;t1E-;t1E-;PS;t1E+;t1E+;b20-;b1E+;t20+;QT;b20-;r;t3B+ sQ20+;=ok;=0;sQ20-;=!;sQ1E-;=!;sQ1E-;=!;sQ1E+;=!;sQ1E+;=!;=0;=0;sQ20+;=!;=0;r0;=0 dc=1,del=20,ru=0,ss=1,fs=0,fd=-
+output f3B+;b20-;b20+;f1E-;f3C-;b1E+;b3B-;b1E-;b3C-,20-;b3C+;sok;f20+;t3C-;b3C+,3B+;PA;QT;r sQ3B+;=ok;sP20-;=1;sP20+;=1;sQ1E-;=ok;sQ3C-;=ok;sP1E+;=1;sP3B-;=1;sP1E-;=1;sP3C-;sP20-;=2;sP3C+;=1;sQ20+;=ok;sQ3C-;=1;sP3C+;sP3B+;=2;sP3B-;sP3C-;r0 dc=1,del=20,ru=0,ss=0,fs=0,fd=-
+output r;PT;b20-;b3B+,20-;t3B+;t3C+;b1E-;b3B+;b3C+;QS;b20+;b1E+;b1E-;b3C+,20+;f3B-;b3B-;f3B- r1;=0;=0;sQ3B+;=1;sQ3C+;=1;=0;=0;=0;=0;=0;=0;=0;=refused;=0;=refused dc=2,del=3B,3C,ru=0,ss=0,fs=1,fd=-
+output QA;QS;b3C-;b1E-;f3C+;t20-;b3B-,3C+;f3C+;f3B-;b20-;f3B-;f3B+ sP3C-;=1;sP1E-;=1;=refused;=0;sP3B-;sP3C+;=2;=refused;=refused;sP20-;=1;=refused;=refused dc=1,del=3C,ru=0,ss=1,fs=1,fd=3B
+output b1E-;b3C+,1E+;QA;f20+;PT;b3B+ sP1E-;=1;sP3C+;sP1E+;=2;sQ20+;=ok;=0 dc=3,del=1E,20,3C,ru=0,ss=0,fs=0,fd=-
+output r;b1E-;b1E-,20+;r;f20-;b1E+;b1E+;sok;b3B-;b3C+;r;b3C+;b20-;b1E+;b3B-;r;b3C+;f3C- r1;sP1E-;=1;sP1E-;sP20+;=2;sP20-;r1;sQ20-;=ok;sP1E+;=1;sP1E+;=1;sP3B-;=1;sP3C+;=1;sP1E-;sP3C-;r1;sP3C+;=1;sP20-;=1;sP1E+;=1;sP3B-;=1;sP1E-;sP3C-;r1;sP3C+;=1;sQ3C-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output PA;b20+;f3C+;b1E-;b3C-,3C+;f20+;b20-;sdef;b1E+;PA;r;sok;PT;QT;b20+;r;f20-;QA;f3B- sP20+;=1;sQ3C+;=ok;sP1E-;=1;sP3C-;sP3C+;=2;sQ20+;=ok;sP20-;=1;sP1E+;=0;sP3C-;r0;=0;r0;=refused;sQ3B-;=ok dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output serr;b3B+;r;QS;sok;QS;b1E-;b3B+,3B-;b3C+;PT;b20-;f1E-;QA;b20-;r;b3B-;f20+;b3B+;t3C-;b3C- sP3B+;=!;r1;sP1E-;=1;sP3B+;sP3B-;=2;sP3C+;=1;=0;=refused;=0;r0;=0;sQ20+;=ok;=0;sQ3C-;=1;=0 dc=1,del=20,ru=0,ss=0,fs=1,fd=-
+output t3C-;f3B+;sok;r;b3B-;f20+;b3C+,20-;b3B+;b1E+;sok;b3B-;f3C+;QA;b3B- sQ3C-;=1;sQ3B+;=ok;sQ3B-;r1;sP3B-;=1;sQ20+;=ok;sP3C+;sP20-;=2;sP3B+;=1;sP1E+;=1;sP3B-;=1;sQ3C+;=ok;sP3B-;=1 dc=2,del=1E,3C,ru=0,ss=0,fs=0,fd=-
+output t20+;QA;r;f1E+;b3B+;b3C+;sok;r;b1E+;b3C+;QA;b3B-;PA;r;b1E-,1E- sQ20+;=1;sQ20-;r1;sQ1E+;=ok;sP3B+;=1;sP3C+;=1;sQ1E-;sP3B-;sP3C-;r1;sP1E+;=1;sP3C+;=1;sP3B-;=1;sP1E-;sP3C-;r1;sP1E-;sP1E-;=2 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B-;QA;b20+;b3B-;t1E+;sdef;t3B-;b20+ sP3B-;=1;sP20+;=1;sP3B-;=1;sQ1E+;=1;sQ3B-;=0;sP20+;=0 dc=2,del=1E,20,ru=0,ss=0,fs=0,fd=-
+output b20-;b20-;b1E+;PA;PS;r;b3C+;b1E+;b3C-;b3C-;QT;sok;b20+;f1E+;b20-;PA;b1E+;b20+;b3C+ sP20-;=1;sP20-;=1;sP1E+;=1;r0;=0;=0;=0;=0;=0;=refused;=0;sP1E+;=1;sP20+;=1;sP3C+;=1 dc=3,del=1E,20,3C,ru=0,ss=1,fs=0,fd=-
+output r;b3C-;r;f1E+ r1;sP3C-;=1;r1;sQ1E+;=ok dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output sok;PA;QA;PT;f1E+;f3C-;t20+;PT;b20-;r;f1E+;b3B+;f3C-;b1E- sQ1E+;=ok;sQ3C-;=ok;sQ20+;=1;=0;sQ1E-;sQ20-;r1;sQ1E+;=ok;=0;sQ3C-;=ok;=0 dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output b3C-;b3B-;t1E+;b20-,3C+;f3C+;r;f1E-;b3C+;b20-;b3C-;PA;QS;t1E+;b3B-;b3C-;b20-;b1E+,20-;b3C+;b20-;f3B+ sP3C-;=1;sP3B-;=1;sQ1E+;=1;sP20-;sP3C+;=2;sQ3C+;=ok;sQ1E-;sQ3C-;r1;sQ1E-;=ok;sP3C+;=1;sP20-;=1;sP3C-;=1;=0;sP3B-;=1;sP3C-;=1;sP20-;=1;sP1E+;sP20-;=2;sP3C+;=1;sP20-;=1;=refused dc=2,del=1E,3C,ru=0,ss=1,fs=1,fd=3B
+output f1E+;t20+;b3C+;f1E-;f20+;PT;t1E+;b20+;b3B- sQ1E+;=ok;sQ20+;=1;sP3C+;=1;sQ1E-;=ok;sQ20+;=ok;sQ1E+;=1;=0;=0 dc=3,del=1E,20,3C,ru=0,ss=0,fs=0,fd=-
+output PT;t3C+;QT;b1E+;f3B-;b1E-;PT;b3B- sQ3C+;=1;=0;=refused;=0;=0 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output b3B-;f1E+;b1E+;b3C-,20-;b3B-;serr sP3B-;=1;sQ1E+;=ok;sP1E+;=1;sP3C-;sP20-;=2;sP3B-;=1 dc=1,del=1E,ru=0,ss=0,fs=0,fd=-
+output QA;r;sdef;f20-;r;f3C+;sok;f3B-;b3B-;b3C-,3B-;PT;PT;f1E- r1;sQ20-;=refused;r1;sQ3C+;=refused;sQ3B-;=ok;sP3B-;=1;sP3C-;sP3B-;=2;sQ1E-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b1E+,3C-;f1E-;t3B-;f20+;PT;PA;PS;QS;f3C+;f20-;f20-;b3B-;b20-;PS;b20+;f3B-;QT;b3B+,3B+ sP1E+;sP3C-;=2;sQ1E-;=ok;sQ3B-;=1;sQ20+;=ok;=refused;=refused;=refused;=0;=0;=0;=refused;=0 dc=1,del=20,ru=0,ss=1,fs=1,fd=3C
+output b3C-;b3B+;b20-;b1E-,20+;b3C-;b20-;PS;t20+;t20-;b20+;b1E+,1E-;f1E+;b1E+;t1E-;b20+;t3B+ sP3C-;=1;sP3B+;=1;sP20-;=1;sP1E-;sP20+;=2;sP3C-;=1;sP20-;=1;sQ20+;=1;sQ20-;=1;=0;=0;sQ1E+;=ok;=0;sQ1E-;=1;=0;sQ3B+;=1 dc=1,del=3B,ru=0,ss=1,fs=0,fd=-
+output b3B-;b3B+;QT;b20+;PA;b1E+;f3C-;sdef sP3B-;=1;sP3B+;=1;sP20+;=1;sP1E+;=1;=refused dc=3,del=1E,20,3B,ru=0,ss=0,fs=0,fd=-
+output QS;b3C-;f20+;t3B+;sok;r;b3B+;t1E-;b1E-;t3C+;r;b3B+,3C+;r;QS;t20- sP3C-;=1;=refused;=0;r1;sP3B+;=1;=0;sP1E-;=1;=0;sP3B-;r1;sP3B+;sP3C+;=2;sP3B-;sP3C-;r1;=0 dc=0,del=-,ru=0,ss=1,fs=1,fd=20
+output b3B+;t3B-;b3B+;f3C-;b3C+;b20+;t3B+;PT;QS;f3B+;b3B-,3C+;b20-,20+ sP3B+;=1;sQ3B-;=1;sP3B+;=1;sQ3C-;=ok;sP3C+;=1;sP20+;=1;sQ3B+;=1;=refused;=0;=0 dc=3,del=20,3B,3C,ru=0,ss=0,fs=1,fd=3B
+output PA;f3C-;PS sQ3C-;=ok dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3B+;f20-;b3B-;PA;f20+;b3C-,3C+;f1E-;b20-,3C+ sP3B+;=1;sQ20-;=ok;sP3B-;=1;sQ20+;=ok;sP3C-;sP3C+;=2;sQ1E-;=ok;sP20-;sP3C+;=2 dc=1,del=3C,ru=0,ss=0,fs=0,fd=-
+output b20+;b3B+;b20-;serr;b3C+;b1E+;sdef;PS;QA;r;b3C+;b3B+;f20+ sP20+;=1;sP3B+;=1;sP20-;=1;sP3C+;=!;sP1E+;=!;r0;=0;=0;sQ20+;=refused dc=1,del=3B,ru=0,ss=1,fs=0,fd=-
+output b3C+;QT;f3C-;f20+;b3C+,3C+;b3C-;r;b1E+;r;b1E+,3C+;b3C+;PA;b3B+;b20+;t20-;b3B-;r;serr;f1E+;f3B-;b1E- sP3C+;=1;=refused;=refused;sP3C+;sP3C+;=2;sP3C-;=1;r1;sP1E+;=1;sP1E-;r1;sP1E+;sP3C+;=2;sP3C+;=1;sP3B+;=1;sP20+;=1;=0;sP3B-;=1;sP1E-;sP20-;sP3C-;r1;=refused;=refused;sP1E-;=! dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output sdef;QT;sdef;r;QS;QA;r;b3C-;b3B+;QA;sdef r1;r1;sP3C-;=0;sP3B+;=0 dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+output b3C-;b3B-;f3C-;PT;QA;b3C-;b1E+;f1E-;b20-;PS;r;f3B-;f3C-;b20+;f3C-;sdef;b20- sP3C-;=1;sP3B-;=1;sQ3C-;=ok;=0;=0;sQ1E-;=ok;=0;r1;sQ3B-;=ok;sQ3C-;=ok;=0;sQ3C-;=ok;=0 dc=0,del=-,ru=0,ss=1,fs=0,fd=-
+output sdef;b3C-;b20-;b3C-,1E+;serr;b3B+;r;b20+;f20+;PA;QA;QT;QS;QA;QS sP3C-;=0;sP20-;=0;sP3C-;=0;sP3B+;=!;r1;sP20+;=!;sQ20+;=! dc=0,del=-,ru=0,ss=0,fs=0,fd=-
+progress R;B WorkerStage=None|StageElapsedMs=0|HooksSet=0|LastAdmissionMs=0|SlowestStage=None|SlowestMs=0;00000000000000000000000000000000000000000000000000000000000000000000000000000000
+progress c100;EAdmission;c160;R;ETransportOpen;c400;R;B WorkerStage=None|StageElapsedMs=0|HooksSet=0|LastAdmissionMs=0|SlowestStage=None|SlowestMs=0;WorkerStage=None|StageElapsedMs=0|HooksSet=0|LastAdmissionMs=0|SlowestStage=None|SlowestMs=0;00000000000000000000000000000000000000000000000000000000000000000000000000000000
+progress c5;EAdmission;H3;A42;c90;EHookSetup;c95;EInputLoop;c2000;R;B WorkerStage=InputLoop|StageElapsedMs=1905|HooksSet=3|LastAdmissionMs=42|SlowestStage=None|SlowestMs=0;09000000030000005F000000000000002A0000000000000000000000000000000000000000000000
+progress c0;ENone;EUnknown;R;EAdmission;c10;EAdmission;c11;R;Z;R;B WorkerStage=None|StageElapsedMs=0|HooksSet=0|LastAdmissionMs=0|SlowestStage=None|SlowestMs=0;WorkerStage=None|StageElapsedMs=0|HooksSet=0|LastAdmissionMs=0|SlowestStage=None|SlowestMs=0;WorkerStage=None|StageElapsedMs=0|HooksSet=0|LastAdmissionMs=0|SlowestStage=None|SlowestMs=0;00000000000000000000000000000000000000000000000000000000000000000000000000000000
+progress c-50;EWaitingForRelease;c-10;ECleanup;c30;R;H-1;A-7;B WorkerStage=Cleanup|StageElapsedMs=40|HooksSet=0|LastAdmissionMs=0|SlowestStage=WaitingForRelease|SlowestMs=40;0A000000FFFFFFFFF6FFFFFFFFFFFFFFF9FFFFFFFFFFFFFF01000000000000002800000000000000
+outdec 0 0 0 0 0 0 TargetChanged
+outdec 0 0 0 0 0 1 TargetChanged
+outdec 0 0 0 0 1 0 TargetChanged
+outdec 0 0 0 0 1 1 TargetChanged
+outdec 0 0 0 1 0 0 TargetChanged
+outdec 0 0 0 1 0 1 TargetChanged
+outdec 0 0 0 1 1 0 TargetChanged
+outdec 0 0 0 1 1 1 TargetChanged
+outdec 0 0 0 2 0 0 TargetChanged
+outdec 0 0 0 2 0 1 TargetChanged
+outdec 0 0 0 2 1 0 TargetChanged
+outdec 0 0 0 2 1 1 TargetChanged
+outdec 0 0 1 0 0 0 TargetChanged
+outdec 0 0 1 0 0 1 TargetChanged
+outdec 0 0 1 0 1 0 TargetChanged
+outdec 0 0 1 0 1 1 TargetChanged
+outdec 0 0 1 1 0 0 TargetChanged
+outdec 0 0 1 1 0 1 TargetChanged
+outdec 0 0 1 1 1 0 TargetChanged
+outdec 0 0 1 1 1 1 TargetChanged
+outdec 0 0 1 2 0 0 TargetChanged
+outdec 0 0 1 2 0 1 TargetChanged
+outdec 0 0 1 2 1 0 TargetChanged
+outdec 0 0 1 2 1 1 TargetChanged
+outdec 0 0 2 0 0 0 TargetChanged
+outdec 0 0 2 0 0 1 TargetChanged
+outdec 0 0 2 0 1 0 TargetChanged
+outdec 0 0 2 0 1 1 TargetChanged
+outdec 0 0 2 1 0 0 TargetChanged
+outdec 0 0 2 1 0 1 TargetChanged
+outdec 0 0 2 1 1 0 TargetChanged
+outdec 0 0 2 1 1 1 TargetChanged
+outdec 0 0 2 2 0 0 TargetChanged
+outdec 0 0 2 2 0 1 TargetChanged
+outdec 0 0 2 2 1 0 TargetChanged
+outdec 0 0 2 2 1 1 TargetChanged
+outdec 0 1 0 0 0 0 TargetChanged
+outdec 0 1 0 0 0 1 TargetChanged
+outdec 0 1 0 0 1 0 TargetChanged
+outdec 0 1 0 0 1 1 TargetChanged
+outdec 0 1 0 1 0 0 TargetChanged
+outdec 0 1 0 1 0 1 TargetChanged
+outdec 0 1 0 1 1 0 TargetChanged
+outdec 0 1 0 1 1 1 TargetChanged
+outdec 0 1 0 2 0 0 TargetChanged
+outdec 0 1 0 2 0 1 TargetChanged
+outdec 0 1 0 2 1 0 TargetChanged
+outdec 0 1 0 2 1 1 TargetChanged
+outdec 0 1 1 0 0 0 TargetChanged
+outdec 0 1 1 0 0 1 TargetChanged
+outdec 0 1 1 0 1 0 TargetChanged
+outdec 0 1 1 0 1 1 TargetChanged
+outdec 0 1 1 1 0 0 TargetChanged
+outdec 0 1 1 1 0 1 TargetChanged
+outdec 0 1 1 1 1 0 TargetChanged
+outdec 0 1 1 1 1 1 TargetChanged
+outdec 0 1 1 2 0 0 TargetChanged
+outdec 0 1 1 2 0 1 TargetChanged
+outdec 0 1 1 2 1 0 TargetChanged
+outdec 0 1 1 2 1 1 TargetChanged
+outdec 0 1 2 0 0 0 TargetChanged
+outdec 0 1 2 0 0 1 TargetChanged
+outdec 0 1 2 0 1 0 TargetChanged
+outdec 0 1 2 0 1 1 TargetChanged
+outdec 0 1 2 1 0 0 TargetChanged
+outdec 0 1 2 1 0 1 TargetChanged
+outdec 0 1 2 1 1 0 TargetChanged
+outdec 0 1 2 1 1 1 TargetChanged
+outdec 0 1 2 2 0 0 TargetChanged
+outdec 0 1 2 2 0 1 TargetChanged
+outdec 0 1 2 2 1 0 TargetChanged
+outdec 0 1 2 2 1 1 TargetChanged
+outdec 0 2 0 0 0 0 TargetChanged
+outdec 0 2 0 0 0 1 TargetChanged
+outdec 0 2 0 0 1 0 TargetChanged
+outdec 0 2 0 0 1 1 TargetChanged
+outdec 0 2 0 1 0 0 TargetChanged
+outdec 0 2 0 1 0 1 TargetChanged
+outdec 0 2 0 1 1 0 TargetChanged
+outdec 0 2 0 1 1 1 TargetChanged
+outdec 0 2 0 2 0 0 TargetChanged
+outdec 0 2 0 2 0 1 TargetChanged
+outdec 0 2 0 2 1 0 TargetChanged
+outdec 0 2 0 2 1 1 TargetChanged
+outdec 0 2 1 0 0 0 TargetChanged
+outdec 0 2 1 0 0 1 TargetChanged
+outdec 0 2 1 0 1 0 TargetChanged
+outdec 0 2 1 0 1 1 TargetChanged
+outdec 0 2 1 1 0 0 TargetChanged
+outdec 0 2 1 1 0 1 TargetChanged
+outdec 0 2 1 1 1 0 TargetChanged
+outdec 0 2 1 1 1 1 TargetChanged
+outdec 0 2 1 2 0 0 TargetChanged
+outdec 0 2 1 2 0 1 TargetChanged
+outdec 0 2 1 2 1 0 TargetChanged
+outdec 0 2 1 2 1 1 TargetChanged
+outdec 0 2 2 0 0 0 TargetChanged
+outdec 0 2 2 0 0 1 TargetChanged
+outdec 0 2 2 0 1 0 TargetChanged
+outdec 0 2 2 0 1 1 TargetChanged
+outdec 0 2 2 1 0 0 TargetChanged
+outdec 0 2 2 1 0 1 TargetChanged
+outdec 0 2 2 1 1 0 TargetChanged
+outdec 0 2 2 1 1 1 TargetChanged
+outdec 0 2 2 2 0 0 TargetChanged
+outdec 0 2 2 2 0 1 TargetChanged
+outdec 0 2 2 2 1 0 TargetChanged
+outdec 0 2 2 2 1 1 TargetChanged
+outdec 1 0 0 0 0 0 TargetChanged
+outdec 1 0 0 0 0 1 TargetChanged
+outdec 1 0 0 0 1 0 TargetChanged
+outdec 1 0 0 0 1 1 TargetChanged
+outdec 1 0 0 1 0 0 TargetChanged
+outdec 1 0 0 1 0 1 TargetChanged
+outdec 1 0 0 1 1 0 TargetChanged
+outdec 1 0 0 1 1 1 TargetChanged
+outdec 1 0 0 2 0 0 TargetChanged
+outdec 1 0 0 2 0 1 TargetChanged
+outdec 1 0 0 2 1 0 TargetChanged
+outdec 1 0 0 2 1 1 TargetChanged
+outdec 1 0 1 0 0 0 TargetChanged
+outdec 1 0 1 0 0 1 TargetChanged
+outdec 1 0 1 0 1 0 TargetChanged
+outdec 1 0 1 0 1 1 TargetChanged
+outdec 1 0 1 1 0 0 TargetChanged
+outdec 1 0 1 1 0 1 TargetChanged
+outdec 1 0 1 1 1 0 TargetChanged
+outdec 1 0 1 1 1 1 TargetChanged
+outdec 1 0 1 2 0 0 TargetChanged
+outdec 1 0 1 2 0 1 TargetChanged
+outdec 1 0 1 2 1 0 TargetChanged
+outdec 1 0 1 2 1 1 TargetChanged
+outdec 1 0 2 0 0 0 TargetChanged
+outdec 1 0 2 0 0 1 TargetChanged
+outdec 1 0 2 0 1 0 TargetChanged
+outdec 1 0 2 0 1 1 TargetChanged
+outdec 1 0 2 1 0 0 TargetChanged
+outdec 1 0 2 1 0 1 TargetChanged
+outdec 1 0 2 1 1 0 TargetChanged
+outdec 1 0 2 1 1 1 TargetChanged
+outdec 1 0 2 2 0 0 TargetChanged
+outdec 1 0 2 2 0 1 TargetChanged
+outdec 1 0 2 2 1 0 TargetChanged
+outdec 1 0 2 2 1 1 TargetChanged
+outdec 1 1 0 0 0 0 TargetChanged
+outdec 1 1 0 0 0 1 TargetChanged
+outdec 1 1 0 0 1 0 TargetChanged
+outdec 1 1 0 0 1 1 TargetChanged
+outdec 1 1 0 1 0 0 TargetChanged
+outdec 1 1 0 1 0 1 TargetChanged
+outdec 1 1 0 1 1 0 TargetChanged
+outdec 1 1 0 1 1 1 TargetChanged
+outdec 1 1 0 2 0 0 TargetChanged
+outdec 1 1 0 2 0 1 TargetChanged
+outdec 1 1 0 2 1 0 TargetChanged
+outdec 1 1 0 2 1 1 TargetChanged
+outdec 1 1 1 0 0 0 TargetChanged
+outdec 1 1 1 0 0 1 TargetChanged
+outdec 1 1 1 0 1 0 TargetChanged
+outdec 1 1 1 0 1 1 TargetChanged
+outdec 1 1 1 1 0 0 Allowed
+outdec 1 1 1 1 0 1 StopRequested
+outdec 1 1 1 1 1 0 Allowed
+outdec 1 1 1 1 1 1 Allowed
+outdec 1 1 1 2 0 0 TargetChanged
+outdec 1 1 1 2 0 1 TargetChanged
+outdec 1 1 1 2 1 0 TargetChanged
+outdec 1 1 1 2 1 1 TargetChanged
+outdec 1 1 2 0 0 0 TargetChanged
+outdec 1 1 2 0 0 1 TargetChanged
+outdec 1 1 2 0 1 0 TargetChanged
+outdec 1 1 2 0 1 1 TargetChanged
+outdec 1 1 2 1 0 0 TargetChanged
+outdec 1 1 2 1 0 1 TargetChanged
+outdec 1 1 2 1 1 0 TargetChanged
+outdec 1 1 2 1 1 1 TargetChanged
+outdec 1 1 2 2 0 0 TargetChanged
+outdec 1 1 2 2 0 1 TargetChanged
+outdec 1 1 2 2 1 0 TargetChanged
+outdec 1 1 2 2 1 1 TargetChanged
+outdec 1 2 0 0 0 0 TargetChanged
+outdec 1 2 0 0 0 1 TargetChanged
+outdec 1 2 0 0 1 0 TargetChanged
+outdec 1 2 0 0 1 1 TargetChanged
+outdec 1 2 0 1 0 0 TargetChanged
+outdec 1 2 0 1 0 1 TargetChanged
+outdec 1 2 0 1 1 0 TargetChanged
+outdec 1 2 0 1 1 1 TargetChanged
+outdec 1 2 0 2 0 0 TargetChanged
+outdec 1 2 0 2 0 1 TargetChanged
+outdec 1 2 0 2 1 0 TargetChanged
+outdec 1 2 0 2 1 1 TargetChanged
+outdec 1 2 1 0 0 0 TargetChanged
+outdec 1 2 1 0 0 1 TargetChanged
+outdec 1 2 1 0 1 0 TargetChanged
+outdec 1 2 1 0 1 1 TargetChanged
+outdec 1 2 1 1 0 0 TargetChanged
+outdec 1 2 1 1 0 1 TargetChanged
+outdec 1 2 1 1 1 0 TargetChanged
+outdec 1 2 1 1 1 1 TargetChanged
+outdec 1 2 1 2 0 0 Allowed
+outdec 1 2 1 2 0 1 StopRequested
+outdec 1 2 1 2 1 0 Allowed
+outdec 1 2 1 2 1 1 Allowed
+outdec 1 2 2 0 0 0 TargetChanged
+outdec 1 2 2 0 0 1 TargetChanged
+outdec 1 2 2 0 1 0 TargetChanged
+outdec 1 2 2 0 1 1 TargetChanged
+outdec 1 2 2 1 0 0 TargetChanged
+outdec 1 2 2 1 0 1 TargetChanged
+outdec 1 2 2 1 1 0 TargetChanged
+outdec 1 2 2 1 1 1 TargetChanged
+outdec 1 2 2 2 0 0 TargetChanged
+outdec 1 2 2 2 0 1 TargetChanged
+outdec 1 2 2 2 1 0 TargetChanged
+outdec 1 2 2 2 1 1 TargetChanged
+outdec 2 0 0 0 0 0 TargetChanged
+outdec 2 0 0 0 0 1 TargetChanged
+outdec 2 0 0 0 1 0 TargetChanged
+outdec 2 0 0 0 1 1 TargetChanged
+outdec 2 0 0 1 0 0 TargetChanged
+outdec 2 0 0 1 0 1 TargetChanged
+outdec 2 0 0 1 1 0 TargetChanged
+outdec 2 0 0 1 1 1 TargetChanged
+outdec 2 0 0 2 0 0 TargetChanged
+outdec 2 0 0 2 0 1 TargetChanged
+outdec 2 0 0 2 1 0 TargetChanged
+outdec 2 0 0 2 1 1 TargetChanged
+outdec 2 0 1 0 0 0 TargetChanged
+outdec 2 0 1 0 0 1 TargetChanged
+outdec 2 0 1 0 1 0 TargetChanged
+outdec 2 0 1 0 1 1 TargetChanged
+outdec 2 0 1 1 0 0 TargetChanged
+outdec 2 0 1 1 0 1 TargetChanged
+outdec 2 0 1 1 1 0 TargetChanged
+outdec 2 0 1 1 1 1 TargetChanged
+outdec 2 0 1 2 0 0 TargetChanged
+outdec 2 0 1 2 0 1 TargetChanged
+outdec 2 0 1 2 1 0 TargetChanged
+outdec 2 0 1 2 1 1 TargetChanged
+outdec 2 0 2 0 0 0 TargetChanged
+outdec 2 0 2 0 0 1 TargetChanged
+outdec 2 0 2 0 1 0 TargetChanged
+outdec 2 0 2 0 1 1 TargetChanged
+outdec 2 0 2 1 0 0 TargetChanged
+outdec 2 0 2 1 0 1 TargetChanged
+outdec 2 0 2 1 1 0 TargetChanged
+outdec 2 0 2 1 1 1 TargetChanged
+outdec 2 0 2 2 0 0 TargetChanged
+outdec 2 0 2 2 0 1 TargetChanged
+outdec 2 0 2 2 1 0 TargetChanged
+outdec 2 0 2 2 1 1 TargetChanged
+outdec 2 1 0 0 0 0 TargetChanged
+outdec 2 1 0 0 0 1 TargetChanged
+outdec 2 1 0 0 1 0 TargetChanged
+outdec 2 1 0 0 1 1 TargetChanged
+outdec 2 1 0 1 0 0 TargetChanged
+outdec 2 1 0 1 0 1 TargetChanged
+outdec 2 1 0 1 1 0 TargetChanged
+outdec 2 1 0 1 1 1 TargetChanged
+outdec 2 1 0 2 0 0 TargetChanged
+outdec 2 1 0 2 0 1 TargetChanged
+outdec 2 1 0 2 1 0 TargetChanged
+outdec 2 1 0 2 1 1 TargetChanged
+outdec 2 1 1 0 0 0 TargetChanged
+outdec 2 1 1 0 0 1 TargetChanged
+outdec 2 1 1 0 1 0 TargetChanged
+outdec 2 1 1 0 1 1 TargetChanged
+outdec 2 1 1 1 0 0 TargetChanged
+outdec 2 1 1 1 0 1 TargetChanged
+outdec 2 1 1 1 1 0 TargetChanged
+outdec 2 1 1 1 1 1 TargetChanged
+outdec 2 1 1 2 0 0 TargetChanged
+outdec 2 1 1 2 0 1 TargetChanged
+outdec 2 1 1 2 1 0 TargetChanged
+outdec 2 1 1 2 1 1 TargetChanged
+outdec 2 1 2 0 0 0 TargetChanged
+outdec 2 1 2 0 0 1 TargetChanged
+outdec 2 1 2 0 1 0 TargetChanged
+outdec 2 1 2 0 1 1 TargetChanged
+outdec 2 1 2 1 0 0 Allowed
+outdec 2 1 2 1 0 1 StopRequested
+outdec 2 1 2 1 1 0 Allowed
+outdec 2 1 2 1 1 1 Allowed
+outdec 2 1 2 2 0 0 TargetChanged
+outdec 2 1 2 2 0 1 TargetChanged
+outdec 2 1 2 2 1 0 TargetChanged
+outdec 2 1 2 2 1 1 TargetChanged
+outdec 2 2 0 0 0 0 TargetChanged
+outdec 2 2 0 0 0 1 TargetChanged
+outdec 2 2 0 0 1 0 TargetChanged
+outdec 2 2 0 0 1 1 TargetChanged
+outdec 2 2 0 1 0 0 TargetChanged
+outdec 2 2 0 1 0 1 TargetChanged
+outdec 2 2 0 1 1 0 TargetChanged
+outdec 2 2 0 1 1 1 TargetChanged
+outdec 2 2 0 2 0 0 TargetChanged
+outdec 2 2 0 2 0 1 TargetChanged
+outdec 2 2 0 2 1 0 TargetChanged
+outdec 2 2 0 2 1 1 TargetChanged
+outdec 2 2 1 0 0 0 TargetChanged
+outdec 2 2 1 0 0 1 TargetChanged
+outdec 2 2 1 0 1 0 TargetChanged
+outdec 2 2 1 0 1 1 TargetChanged
+outdec 2 2 1 1 0 0 TargetChanged
+outdec 2 2 1 1 0 1 TargetChanged
+outdec 2 2 1 1 1 0 TargetChanged
+outdec 2 2 1 1 1 1 TargetChanged
+outdec 2 2 1 2 0 0 TargetChanged
+outdec 2 2 1 2 0 1 TargetChanged
+outdec 2 2 1 2 1 0 TargetChanged
+outdec 2 2 1 2 1 1 TargetChanged
+outdec 2 2 2 0 0 0 TargetChanged
+outdec 2 2 2 0 0 1 TargetChanged
+outdec 2 2 2 0 1 0 TargetChanged
+outdec 2 2 2 0 1 1 TargetChanged
+outdec 2 2 2 1 0 0 TargetChanged
+outdec 2 2 2 1 0 1 TargetChanged
+outdec 2 2 2 1 1 0 TargetChanged
+outdec 2 2 2 1 1 1 TargetChanged
+outdec 2 2 2 2 0 0 Allowed
+outdec 2 2 2 2 0 1 StopRequested
+outdec 2 2 2 2 1 0 Allowed
+outdec 2 2 2 2 1 1 Allowed
+frdec 0 0 Allowed
+frdec 0 1 StopRequested
+frdec 1 0 Allowed
+frdec 1 1 Allowed
+focus 0 0 0 DesktopPause 1
+focus 0 0 1 DesktopPause 1
+focus 0 1 0 Keep 1
+focus 0 1 1 SuspendPriority 1
+focus 1 0 0 Keep 0
+focus 1 0 1 Keep 0
+focus 1 1 0 Keep 0
+focus 1 1 1 Keep 0
+desktop 0 0 0 0 0 0 0
+desktop 1 0 0 0 0 0 1
+desktop 0 1 0 0 0 0 0
+desktop 1 1 0 0 0 0 0
+desktop 0 0 1 0 0 0 0
+desktop 1 0 1 0 0 0 0
+desktop 0 1 1 0 0 0 0
+desktop 1 1 1 0 0 0 0
+desktop 0 0 0 1 0 0 0
+desktop 1 0 0 1 0 0 0
+desktop 0 1 0 1 0 0 0
+desktop 1 1 0 1 0 0 0
+desktop 0 0 1 1 0 0 0
+desktop 1 0 1 1 0 0 0
+desktop 0 1 1 1 0 0 0
+desktop 1 1 1 1 0 0 0
+desktop 0 0 0 0 1 0 0
+desktop 1 0 0 0 1 0 0
+desktop 0 1 0 0 1 0 0
+desktop 1 1 0 0 1 0 0
+desktop 0 0 1 0 1 0 0
+desktop 1 0 1 0 1 0 0
+desktop 0 1 1 0 1 0 0
+desktop 1 1 1 0 1 0 0
+desktop 0 0 0 1 1 0 0
+desktop 1 0 0 1 1 0 0
+desktop 0 1 0 1 1 0 0
+desktop 1 1 0 1 1 0 0
+desktop 0 0 1 1 1 0 0
+desktop 1 0 1 1 1 0 0
+desktop 0 1 1 1 1 0 0
+desktop 1 1 1 1 1 0 0
+desktop 0 0 0 0 0 2 0
+desktop 1 0 0 0 0 2 0
+desktop 0 1 0 0 0 2 0
+desktop 1 1 0 0 0 2 0
+desktop 0 0 1 0 0 2 0
+desktop 1 0 1 0 0 2 0
+desktop 0 1 1 0 0 2 0
+desktop 1 1 1 0 0 2 0
+desktop 0 0 0 1 0 2 0
+desktop 1 0 0 1 0 2 0
+desktop 0 1 0 1 0 2 0
+desktop 1 1 0 1 0 2 0
+desktop 0 0 1 1 0 2 0
+desktop 1 0 1 1 0 2 0
+desktop 0 1 1 1 0 2 0
+desktop 1 1 1 1 0 2 0
+desktop 0 0 0 0 1 2 0
+desktop 1 0 0 0 1 2 0
+desktop 0 1 0 0 1 2 0
+desktop 1 1 0 0 1 2 0
+desktop 0 0 1 0 1 2 0
+desktop 1 0 1 0 1 2 0
+desktop 0 1 1 0 1 2 0
+desktop 1 1 1 0 1 2 0
+desktop 0 0 0 1 1 2 0
+desktop 1 0 0 1 1 2 0
+desktop 0 1 0 1 1 2 0
+desktop 1 1 0 1 1 2 0
+desktop 0 0 1 1 1 2 0
+desktop 1 0 1 1 1 2 0
+desktop 0 1 1 1 1 2 0
+desktop 1 1 1 1 1 2 0
+frpause 0 0 0 0 0 0 0 0 0
+frpause 1 0 0 0 0 0 0 0 0
+frpause 0 1 0 0 0 0 0 0 0
+frpause 1 1 0 0 0 0 0 0 0
+frpause 0 0 1 0 0 0 0 0 0
+frpause 1 0 1 0 0 0 0 0 0
+frpause 0 1 1 0 0 0 0 0 0
+frpause 1 1 1 0 0 0 0 0 0
+frpause 0 0 0 1 0 0 0 0 0
+frpause 1 0 0 1 0 0 0 0 0
+frpause 0 1 0 1 0 0 0 0 0
+frpause 1 1 0 1 0 0 0 0 0
+frpause 0 0 1 1 0 0 0 0 0
+frpause 1 0 1 1 0 0 0 0 0
+frpause 0 1 1 1 0 0 0 0 0
+frpause 1 1 1 1 0 0 0 0 0
+frpause 0 0 0 0 1 0 0 0 0
+frpause 1 0 0 0 1 0 0 0 0
+frpause 0 1 0 0 1 0 0 0 0
+frpause 1 1 0 0 1 0 0 0 0
+frpause 0 0 1 0 1 0 0 0 0
+frpause 1 0 1 0 1 0 0 0 0
+frpause 0 1 1 0 1 0 0 0 0
+frpause 1 1 1 0 1 0 0 0 0
+frpause 0 0 0 1 1 0 0 0 0
+frpause 1 0 0 1 1 0 0 0 0
+frpause 0 1 0 1 1 0 0 0 0
+frpause 1 1 0 1 1 0 0 0 0
+frpause 0 0 1 1 1 0 0 0 0
+frpause 1 0 1 1 1 0 0 0 0
+frpause 0 1 1 1 1 0 0 0 0
+frpause 1 1 1 1 1 0 0 0 0
+frpause 0 0 0 0 0 1 0 0 0
+frpause 1 0 0 0 0 1 0 0 0
+frpause 0 1 0 0 0 1 0 0 0
+frpause 1 1 0 0 0 1 0 0 0
+frpause 0 0 1 0 0 1 0 0 0
+frpause 1 0 1 0 0 1 0 0 0
+frpause 0 1 1 0 0 1 0 0 0
+frpause 1 1 1 0 0 1 0 0 0
+frpause 0 0 0 1 0 1 0 0 0
+frpause 1 0 0 1 0 1 0 0 0
+frpause 0 1 0 1 0 1 0 0 0
+frpause 1 1 0 1 0 1 0 0 0
+frpause 0 0 1 1 0 1 0 0 0
+frpause 1 0 1 1 0 1 0 0 0
+frpause 0 1 1 1 0 1 0 0 0
+frpause 1 1 1 1 0 1 0 0 0
+frpause 0 0 0 0 1 1 0 0 0
+frpause 1 0 0 0 1 1 0 0 0
+frpause 0 1 0 0 1 1 0 0 0
+frpause 1 1 0 0 1 1 0 0 0
+frpause 0 0 1 0 1 1 0 0 0
+frpause 1 0 1 0 1 1 0 0 0
+frpause 0 1 1 0 1 1 0 0 0
+frpause 1 1 1 0 1 1 0 0 0
+frpause 0 0 0 1 1 1 0 0 0
+frpause 1 0 0 1 1 1 0 0 0
+frpause 0 1 0 1 1 1 0 0 0
+frpause 1 1 0 1 1 1 0 0 0
+frpause 0 0 1 1 1 1 0 0 0
+frpause 1 0 1 1 1 1 0 0 0
+frpause 0 1 1 1 1 1 0 0 0
+frpause 1 1 1 1 1 1 0 0 0
+frpause 0 0 0 0 0 0 1 0 0
+frpause 1 0 0 0 0 0 1 0 0
+frpause 0 1 0 0 0 0 1 0 0
+frpause 1 1 0 0 0 0 1 0 0
+frpause 0 0 1 0 0 0 1 0 0
+frpause 1 0 1 0 0 0 1 0 0
+frpause 0 1 1 0 0 0 1 0 0
+frpause 1 1 1 0 0 0 1 0 0
+frpause 0 0 0 1 0 0 1 0 0
+frpause 1 0 0 1 0 0 1 0 0
+frpause 0 1 0 1 0 0 1 0 0
+frpause 1 1 0 1 0 0 1 0 0
+frpause 0 0 1 1 0 0 1 0 0
+frpause 1 0 1 1 0 0 1 0 0
+frpause 0 1 1 1 0 0 1 0 0
+frpause 1 1 1 1 0 0 1 0 0
+frpause 0 0 0 0 1 0 1 0 0
+frpause 1 0 0 0 1 0 1 0 0
+frpause 0 1 0 0 1 0 1 0 0
+frpause 1 1 0 0 1 0 1 0 0
+frpause 0 0 1 0 1 0 1 0 0
+frpause 1 0 1 0 1 0 1 0 0
+frpause 0 1 1 0 1 0 1 0 0
+frpause 1 1 1 0 1 0 1 0 0
+frpause 0 0 0 1 1 0 1 0 0
+frpause 1 0 0 1 1 0 1 0 0
+frpause 0 1 0 1 1 0 1 0 0
+frpause 1 1 0 1 1 0 1 0 0
+frpause 0 0 1 1 1 0 1 0 0
+frpause 1 0 1 1 1 0 1 0 0
+frpause 0 1 1 1 1 0 1 0 0
+frpause 1 1 1 1 1 0 1 0 0
+frpause 0 0 0 0 0 1 1 0 0
+frpause 1 0 0 0 0 1 1 0 0
+frpause 0 1 0 0 0 1 1 0 0
+frpause 1 1 0 0 0 1 1 0 0
+frpause 0 0 1 0 0 1 1 0 0
+frpause 1 0 1 0 0 1 1 0 0
+frpause 0 1 1 0 0 1 1 0 0
+frpause 1 1 1 0 0 1 1 0 0
+frpause 0 0 0 1 0 1 1 0 0
+frpause 1 0 0 1 0 1 1 0 0
+frpause 0 1 0 1 0 1 1 0 0
+frpause 1 1 0 1 0 1 1 0 0
+frpause 0 0 1 1 0 1 1 0 0
+frpause 1 0 1 1 0 1 1 0 0
+frpause 0 1 1 1 0 1 1 0 0
+frpause 1 1 1 1 0 1 1 0 0
+frpause 0 0 0 0 1 1 1 0 0
+frpause 1 0 0 0 1 1 1 0 0
+frpause 0 1 0 0 1 1 1 0 0
+frpause 1 1 0 0 1 1 1 0 0
+frpause 0 0 1 0 1 1 1 0 0
+frpause 1 0 1 0 1 1 1 0 0
+frpause 0 1 1 0 1 1 1 0 0
+frpause 1 1 1 0 1 1 1 0 0
+frpause 0 0 0 1 1 1 1 0 0
+frpause 1 0 0 1 1 1 1 0 0
+frpause 0 1 0 1 1 1 1 0 0
+frpause 1 1 0 1 1 1 1 0 0
+frpause 0 0 1 1 1 1 1 0 0
+frpause 1 0 1 1 1 1 1 0 0
+frpause 0 1 1 1 1 1 1 0 0
+frpause 1 1 1 1 1 1 1 0 0
+frpause 0 0 0 0 0 0 0 1 0
+frpause 1 0 0 0 0 0 0 1 0
+frpause 0 1 0 0 0 0 0 1 1
+frpause 1 1 0 0 0 0 0 1 0
+frpause 0 0 1 0 0 0 0 1 0
+frpause 1 0 1 0 0 0 0 1 0
+frpause 0 1 1 0 0 0 0 1 0
+frpause 1 1 1 0 0 0 0 1 0
+frpause 0 0 0 1 0 0 0 1 0
+frpause 1 0 0 1 0 0 0 1 0
+frpause 0 1 0 1 0 0 0 1 0
+frpause 1 1 0 1 0 0 0 1 0
+frpause 0 0 1 1 0 0 0 1 0
+frpause 1 0 1 1 0 0 0 1 0
+frpause 0 1 1 1 0 0 0 1 0
+frpause 1 1 1 1 0 0 0 1 0
+frpause 0 0 0 0 1 0 0 1 0
+frpause 1 0 0 0 1 0 0 1 0
+frpause 0 1 0 0 1 0 0 1 0
+frpause 1 1 0 0 1 0 0 1 0
+frpause 0 0 1 0 1 0 0 1 0
+frpause 1 0 1 0 1 0 0 1 0
+frpause 0 1 1 0 1 0 0 1 0
+frpause 1 1 1 0 1 0 0 1 0
+frpause 0 0 0 1 1 0 0 1 0
+frpause 1 0 0 1 1 0 0 1 0
+frpause 0 1 0 1 1 0 0 1 0
+frpause 1 1 0 1 1 0 0 1 0
+frpause 0 0 1 1 1 0 0 1 0
+frpause 1 0 1 1 1 0 0 1 0
+frpause 0 1 1 1 1 0 0 1 0
+frpause 1 1 1 1 1 0 0 1 0
+frpause 0 0 0 0 0 1 0 1 0
+frpause 1 0 0 0 0 1 0 1 0
+frpause 0 1 0 0 0 1 0 1 0
+frpause 1 1 0 0 0 1 0 1 0
+frpause 0 0 1 0 0 1 0 1 0
+frpause 1 0 1 0 0 1 0 1 0
+frpause 0 1 1 0 0 1 0 1 0
+frpause 1 1 1 0 0 1 0 1 0
+frpause 0 0 0 1 0 1 0 1 0
+frpause 1 0 0 1 0 1 0 1 0
+frpause 0 1 0 1 0 1 0 1 0
+frpause 1 1 0 1 0 1 0 1 0
+frpause 0 0 1 1 0 1 0 1 0
+frpause 1 0 1 1 0 1 0 1 0
+frpause 0 1 1 1 0 1 0 1 0
+frpause 1 1 1 1 0 1 0 1 0
+frpause 0 0 0 0 1 1 0 1 0
+frpause 1 0 0 0 1 1 0 1 0
+frpause 0 1 0 0 1 1 0 1 0
+frpause 1 1 0 0 1 1 0 1 0
+frpause 0 0 1 0 1 1 0 1 0
+frpause 1 0 1 0 1 1 0 1 0
+frpause 0 1 1 0 1 1 0 1 0
+frpause 1 1 1 0 1 1 0 1 0
+frpause 0 0 0 1 1 1 0 1 0
+frpause 1 0 0 1 1 1 0 1 0
+frpause 0 1 0 1 1 1 0 1 0
+frpause 1 1 0 1 1 1 0 1 0
+frpause 0 0 1 1 1 1 0 1 0
+frpause 1 0 1 1 1 1 0 1 0
+frpause 0 1 1 1 1 1 0 1 0
+frpause 1 1 1 1 1 1 0 1 0
+frpause 0 0 0 0 0 0 1 1 0
+frpause 1 0 0 0 0 0 1 1 0
+frpause 0 1 0 0 0 0 1 1 0
+frpause 1 1 0 0 0 0 1 1 0
+frpause 0 0 1 0 0 0 1 1 0
+frpause 1 0 1 0 0 0 1 1 0
+frpause 0 1 1 0 0 0 1 1 0
+frpause 1 1 1 0 0 0 1 1 0
+frpause 0 0 0 1 0 0 1 1 0
+frpause 1 0 0 1 0 0 1 1 0
+frpause 0 1 0 1 0 0 1 1 0
+frpause 1 1 0 1 0 0 1 1 0
+frpause 0 0 1 1 0 0 1 1 0
+frpause 1 0 1 1 0 0 1 1 0
+frpause 0 1 1 1 0 0 1 1 0
+frpause 1 1 1 1 0 0 1 1 0
+frpause 0 0 0 0 1 0 1 1 0
+frpause 1 0 0 0 1 0 1 1 0
+frpause 0 1 0 0 1 0 1 1 0
+frpause 1 1 0 0 1 0 1 1 0
+frpause 0 0 1 0 1 0 1 1 0
+frpause 1 0 1 0 1 0 1 1 0
+frpause 0 1 1 0 1 0 1 1 0
+frpause 1 1 1 0 1 0 1 1 0
+frpause 0 0 0 1 1 0 1 1 0
+frpause 1 0 0 1 1 0 1 1 0
+frpause 0 1 0 1 1 0 1 1 0
+frpause 1 1 0 1 1 0 1 1 0
+frpause 0 0 1 1 1 0 1 1 0
+frpause 1 0 1 1 1 0 1 1 0
+frpause 0 1 1 1 1 0 1 1 0
+frpause 1 1 1 1 1 0 1 1 0
+frpause 0 0 0 0 0 1 1 1 0
+frpause 1 0 0 0 0 1 1 1 0
+frpause 0 1 0 0 0 1 1 1 0
+frpause 1 1 0 0 0 1 1 1 0
+frpause 0 0 1 0 0 1 1 1 0
+frpause 1 0 1 0 0 1 1 1 0
+frpause 0 1 1 0 0 1 1 1 0
+frpause 1 1 1 0 0 1 1 1 0
+frpause 0 0 0 1 0 1 1 1 0
+frpause 1 0 0 1 0 1 1 1 0
+frpause 0 1 0 1 0 1 1 1 0
+frpause 1 1 0 1 0 1 1 1 0
+frpause 0 0 1 1 0 1 1 1 0
+frpause 1 0 1 1 0 1 1 1 0
+frpause 0 1 1 1 0 1 1 1 0
+frpause 1 1 1 1 0 1 1 1 0
+frpause 0 0 0 0 1 1 1 1 0
+frpause 1 0 0 0 1 1 1 1 0
+frpause 0 1 0 0 1 1 1 1 0
+frpause 1 1 0 0 1 1 1 1 0
+frpause 0 0 1 0 1 1 1 1 0
+frpause 1 0 1 0 1 1 1 1 0
+frpause 0 1 1 0 1 1 1 1 0
+frpause 1 1 1 0 1 1 1 1 0
+frpause 0 0 0 1 1 1 1 1 0
+frpause 1 0 0 1 1 1 1 1 0
+frpause 0 1 0 1 1 1 1 1 0
+frpause 1 1 0 1 1 1 1 1 0
+frpause 0 0 1 1 1 1 1 1 0
+frpause 1 0 1 1 1 1 1 1 0
+frpause 0 1 1 1 1 1 1 1 0
+frpause 1 1 1 1 1 1 1 1 0
+loopstate 0 0 0 0 Armed
+loopstate 1 0 0 0 Armed
+loopstate 0 1 0 0 Armed
+loopstate 1 1 0 0 Armed
+loopstate 0 0 1 0 Armed
+loopstate 1 0 1 0 WaitingForRelease
+loopstate 0 1 1 0 Armed
+loopstate 1 1 1 0 Armed
+loopstate 0 0 0 1 Active
+loopstate 1 0 0 1 Active
+loopstate 0 1 0 1 Active
+loopstate 1 1 0 1 Active
+loopstate 0 0 1 1 Active
+loopstate 1 0 1 1 WaitingForRelease
+loopstate 0 1 1 1 Active
+loopstate 1 1 1 1 Active
+released 00 0 0 0 0 1 0 0
+released 00 0 0 1 0 1 0 0
+released 00 0 1 0 0 1 0 0
+released 00 0 1 1 0 1 0 0
+released 00 1 0 0 0 2 255 0
+released 00 1 0 1 0 2 255 0
+released 00 1 1 0 0 2 255 1
+released 00 1 1 1 1 2 255 1
+released 01 0 0 0 0 1 0 0
+released 01 0 0 1 0 1 0 0
+released 01 0 1 0 0 1 0 0
+released 01 0 1 1 0 1 0 0
+released 01 1 0 0 0 1 1 0
+released 01 1 0 1 0 1 1 0
+released 01 1 1 0 0 1 1 0
+released 01 1 1 1 0 1 1 0
+released 10 0 0 0 0 1 0 0
+released 10 0 0 1 0 1 0 0
+released 10 0 1 0 0 1 0 0
+released 10 0 1 1 0 1 0 0
+released 10 1 0 0 0 1 16 0
+released 10 1 0 1 0 1 16 0
+released 10 1 1 0 0 1 16 0
+released 10 1 1 1 0 1 16 0
+released 41 0 0 0 0 1 0 0
+released 41 0 0 1 0 1 0 0
+released 41 0 1 0 0 1 0 0
+released 41 0 1 1 0 1 0 0
+released 41 1 0 0 0 1 65 0
+released 41 1 0 1 0 1 65 0
+released 41 1 1 0 0 1 65 0
+released 41 1 1 1 0 1 65 0
+released FF 0 0 0 0 1 0 0
+released FF 0 0 1 0 1 0 0
+released FF 0 1 0 0 1 0 0
+released FF 0 1 1 0 1 0 0
+released FF 1 0 0 0 1 255 0
+released FF 1 0 1 0 1 255 0
+released FF 1 1 0 0 1 255 0
+released FF 1 1 1 0 1 255 0
+failure lost SnapTapWorker;Run;InputLoop;OutputNotDelivered;1;Sent=2|Delivered=1|Pending=1|OldestAgeMs=2000|Pumps=7|Overflow=False
+failure desktop 0 SnapTapWorker;Run;InputLoop;InputDesktopUnavailable;0;PhysicallyReleased=False
+failure desktop 1 SnapTapWorker;Run;InputLoop;InputDesktopUnavailable;0;PhysicallyReleased=True
+failure deferred SnapTapWorker;Run;HookSetup;SubscriptionDeferred;0;-
+failure context 0 SnapTapWorker;Run;InputLoop;FunctionRowContextFailed;0;Condition=Pump
+failure context 1 SnapTapWorker;Run;InputLoop;FunctionRowContextFailed;1;Condition=Pump
+stop 1 1 0 0 1 - 1 0 - 1 0 00000000
+stop 1 0 0 0 1 - 1 0 snap 1 0 00000000
+stop 1 1 0 0 0 s 0 1 function 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 snap 1 1 00000001
+stop 1 0 0 0 1 s 1 0 - 1 0 00000000
+stop 1 0 0 1 0 m0 0 0 function 1 0 00000000
+stop 0 1 0 0 0 s 0 0 function 1 0 00000000
+stop 0 0 0 1 1 m0 0 1 function 1 0 00000000
+stop 1 0 0 0 0 - 1 0 function 1 0 00000000
+stop 1 1 0 0 0 m0 1 1 other 1 0 00000000
+stop 0 0 0 0 0 s 1 1 other 1 0 00000000
+stop 0 0 1 0 0 m0 1 0 other 1 0 00000000
+stop 1 1 0 0 0 - 0 0 - 1 1 00000001
+stop 0 1 0 0 0 s 0 0 other 0 0 00000000
+stop 0 1 0 0 0 m1 1 0 other 1 0 00000000
+stop 0 0 0 0 0 - 1 0 function 1 0 00000000
+stop 0 0 1 1 1 s 1 0 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 other 1 0 00000000
+stop 1 0 0 0 0 m1 1 0 snap 1 0 00000000
+stop 1 1 0 0 1 m1 1 0 other 0 0 00000000
+stop 1 1 0 0 0 m1 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 snap 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 function 0 0 00000000
+stop 1 0 0 0 0 m1 1 0 - 1 0 00000000
+stop 0 0 0 0 1 - 0 0 function 1 0 00000000
+stop 1 0 0 1 1 - 0 1 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 snap 0 0 00000000
+stop 1 1 0 1 0 - 0 1 - 1 0 00000000
+stop 0 0 0 0 1 s 0 0 function 1 0 00000000
+stop 1 0 1 0 1 - 1 0 function 1 0 00000000
+stop 0 1 0 0 1 m1 0 0 snap 1 0 00000000
+stop 0 0 1 0 0 s 0 0 - 1 0 00000000
+stop 1 1 0 0 1 m0 0 1 other 1 0 00000000
+stop 1 1 0 0 0 s 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 s 0 0 - 1 0 00000000
+stop 1 1 0 1 1 - 1 0 - 1 0 00000000
+stop 0 0 0 0 1 m1 1 0 snap 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 function 1 0 00000000
+stop 1 1 0 0 0 m0 0 1 - 1 0 00000000
+stop 1 1 0 0 1 m1 1 0 - 1 0 00000000
+stop 1 0 0 0 1 - 0 0 other 1 0 00000000
+stop 1 1 0 0 1 - 0 1 function 0 0 00000000
+stop 1 1 0 0 0 m0 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 m1 0 0 - 1 0 00000000
+stop 0 1 1 0 0 m1 0 1 - 0 0 00000000
+stop 1 1 0 0 0 m1 0 1 snap 1 0 00000000
+stop 1 0 0 0 0 s 0 0 - 1 0 00000000
+stop 0 1 0 0 0 m1 1 0 snap 0 0 00000000
+stop 1 0 0 0 1 s 0 0 function 1 0 00000000
+stop 1 0 1 0 1 - 0 0 function 1 0 00000000
+stop 0 0 0 0 0 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 1 m0 0 1 function 1 0 00000000
+stop 1 0 0 0 1 m0 1 0 other 1 0 00000000
+stop 0 0 0 0 0 m1 0 1 snap 1 0 00000000
+stop 1 0 0 0 0 s 1 0 snap 1 0 00000000
+stop 1 1 0 1 1 m0 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 snap 1 0 00000000
+stop 0 1 1 0 1 s 0 1 function 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 other 1 0 00000000
+stop 0 0 0 0 0 - 0 0 other 1 0 00000000
+stop 0 1 0 1 1 - 0 0 function 1 0 00000000
+stop 1 0 0 0 1 - 0 0 function 1 0 00000000
+stop 0 0 0 0 1 s 0 1 snap 1 0 00000000
+stop 1 0 0 0 0 s 0 0 function 1 0 00000000
+stop 1 0 0 1 1 m0 1 0 snap 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 other 1 0 00000000
+stop 0 0 1 0 1 m1 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 m0 1 0 other 1 0 00000000
+stop 1 1 0 0 1 s 0 0 function 1 0 00000000
+stop 0 0 0 0 0 s 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m0 0 1 other 0 0 00000000
+stop 1 1 0 1 0 - 1 0 - 1 0 00000000
+stop 0 1 0 0 0 - 1 1 - 1 1 00000001
+stop 1 0 0 0 1 - 0 1 other 1 0 00000000
+stop 0 1 0 0 0 s 1 0 snap 1 0 00000000
+stop 1 1 0 0 1 m1 0 1 - 1 0 00000000
+stop 0 0 0 1 0 - 1 0 other 1 0 00000000
+stop 1 1 0 0 1 - 0 0 other 1 0 00000000
+stop 1 0 0 0 1 - 0 1 - 1 0 00000000
+stop 0 0 0 0 0 s 1 0 other 1 0 00000000
+stop 1 0 1 0 1 m0 0 1 snap 1 0 00000000
+stop 0 0 0 0 0 s 0 0 other 1 0 00000000
+stop 0 1 0 0 1 s 1 0 function 1 0 00000000
+stop 1 0 0 0 1 - 0 0 - 1 0 00000000
+stop 1 0 0 0 1 m1 1 0 snap 1 0 00000000
+stop 0 0 0 0 1 m1 0 0 snap 1 0 00000000
+stop 0 1 0 0 1 - 1 1 snap 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 other 1 0 00000000
+stop 1 0 0 0 1 m0 1 0 - 1 0 00000000
+stop 1 0 0 0 0 - 1 0 function 1 0 00000000
+stop 1 1 0 0 1 m0 1 0 function 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 snap 0 0 00000000
+stop 1 1 0 0 1 - 0 0 snap 1 0 00000000
+stop 1 1 0 0 1 m0 1 1 function 0 0 00000000
+stop 0 0 1 0 1 - 0 0 function 1 0 00000000
+stop 1 1 0 0 1 m0 0 0 other 0 0 00000000
+stop 1 1 0 0 1 - 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m0 1 0 function 0 0 00000000
+stop 1 0 0 0 1 - 0 1 other 1 0 00000000
+stop 1 0 0 0 1 - 1 1 snap 1 0 00000000
+stop 1 1 0 1 1 m0 1 1 function 0 0 00000000
+stop 0 1 0 0 0 - 0 0 other 0 0 00000000
+stop 1 0 0 0 0 s 1 0 - 1 0 00000000
+stop 1 1 1 0 1 m0 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 s 0 0 other 1 0 00000000
+stop 1 0 0 0 0 - 0 1 snap 1 0 00000000
+stop 0 1 1 0 0 - 1 1 snap 1 0 00000000
+stop 0 0 0 0 0 s 0 0 snap 1 0 00000000
+stop 1 0 0 0 1 s 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 s 0 0 snap 1 0 00000000
+stop 1 0 0 0 1 m1 0 1 snap 1 0 00000000
+stop 0 1 0 0 1 m1 0 0 other 1 0 00000000
+stop 1 0 0 0 0 - 0 0 - 1 1 00000001
+stop 1 0 0 0 0 - 1 1 snap 1 0 00000000
+stop 1 1 0 0 1 m1 0 1 - 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 other 1 0 00000000
+stop 0 0 1 0 1 m0 0 0 - 1 0 00000000
+stop 1 0 0 1 1 - 0 0 function 1 0 00000000
+stop 0 1 0 0 1 m0 0 1 other 1 0 00000000
+stop 1 1 0 1 0 m1 0 0 - 1 0 00000000
+stop 1 1 1 0 0 s 1 0 other 1 0 00000000
+stop 0 0 0 0 1 s 0 1 function 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 function 1 0 00000000
+stop 1 0 0 0 0 s 1 0 - 1 0 00000000
+stop 0 1 0 0 1 - 1 0 other 1 0 00000000
+stop 0 1 0 0 1 - 0 0 snap 1 0 00000000
+stop 1 0 0 1 0 m0 0 0 function 1 0 00000000
+stop 1 0 1 0 0 m0 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 m1 0 1 other 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 function 1 0 00000000
+stop 1 1 0 0 0 - 0 0 function 1 0 00000000
+stop 1 1 1 0 0 - 0 1 other 1 0 00000000
+stop 1 1 0 0 1 s 1 0 - 1 0 00000000
+stop 1 0 0 1 0 - 0 0 - 1 0 00000000
+stop 1 1 0 0 0 - 0 1 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 other 0 0 00000000
+stop 1 0 0 0 1 - 1 1 snap 1 0 00000000
+stop 0 1 1 0 1 m0 0 0 other 1 0 00000000
+stop 0 1 1 0 0 s 0 1 snap 0 0 00000000
+stop 1 0 0 1 1 s 0 0 function 1 0 00000000
+stop 1 0 0 1 1 m0 0 1 function 1 0 00000000
+stop 0 0 0 0 0 s 0 0 function 1 0 00000000
+stop 0 1 0 0 1 m1 0 1 - 0 0 00000000
+stop 1 1 0 0 0 s 0 0 - 1 0 00000000
+stop 0 0 0 0 0 m0 1 0 snap 1 0 00000000
+stop 0 0 0 0 1 s 0 1 function 1 0 00000000
+stop 1 0 0 0 0 - 0 0 - 1 1 00000001
+stop 0 0 0 0 1 m0 0 0 function 0 0 00000000
+stop 1 0 0 0 0 m1 0 0 - 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 function 1 0 00000000
+stop 1 0 0 0 1 - 1 1 other 1 0 00000000
+stop 1 0 0 0 1 s 0 0 function 0 0 00000000
+stop 1 0 0 0 1 m1 0 1 - 1 0 00000000
+stop 1 0 0 0 0 - 0 0 - 1 1 00000001
+stop 1 1 0 0 1 - 0 0 function 1 0 00000000
+stop 1 0 0 0 1 m1 0 1 snap 1 0 00000000
+stop 1 1 0 1 0 s 1 0 other 1 0 00000000
+stop 1 0 0 0 0 - 1 0 other 1 0 00000000
+stop 1 0 0 0 1 s 0 0 function 1 0 00000000
+stop 1 1 0 0 1 - 0 0 function 1 0 00000000
+stop 0 1 0 0 0 s 0 1 function 0 0 00000000
+stop 1 1 0 0 1 m1 0 1 function 1 0 00000000
+stop 1 0 1 1 0 m0 0 0 function 1 0 00000000
+stop 1 1 0 0 0 m0 1 0 other 1 0 00000000
+stop 1 1 0 0 1 - 0 0 - 1 0 00000000
+stop 1 1 0 0 1 m0 1 0 - 1 0 00000000
+stop 1 0 0 0 1 m0 0 1 function 1 0 00000000
+stop 1 0 0 1 1 - 1 0 function 1 0 00000000
+stop 1 0 0 1 0 m1 0 0 - 1 0 00000000
+stop 0 0 0 0 0 s 0 0 snap 0 0 00000000
+stop 1 0 0 0 1 s 0 1 function 0 0 00000000
+stop 0 0 0 0 0 - 0 0 - 1 0 00000000
+stop 1 0 0 1 0 - 0 0 - 1 0 00000000
+stop 0 0 0 0 1 s 1 0 other 0 0 00000000
+stop 1 0 0 0 1 m0 1 1 function 1 0 00000000
+stop 1 0 1 1 0 m1 0 1 snap 1 0 00000000
+stop 0 1 1 0 0 - 0 0 snap 0 0 00000000
+stop 1 0 0 1 0 m1 1 0 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 other 1 0 00000000
+stop 1 0 0 0 1 m1 0 1 snap 0 0 00000000
+stop 1 0 0 0 0 s 0 1 snap 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 snap 1 1 00000001
+stop 1 0 0 0 1 - 1 0 other 0 0 00000000
+stop 0 0 0 0 0 m0 0 0 function 1 0 00000000
+stop 0 0 0 0 1 m1 0 0 other 1 0 00000000
+stop 1 1 0 0 0 m1 0 0 - 1 0 00000000
+stop 1 1 0 0 0 m1 0 0 - 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 - 1 0 00000000
+stop 1 0 0 0 0 - 0 0 - 0 0 00000000
+stop 1 1 0 1 1 - 0 0 other 1 0 00000000
+stop 1 0 0 1 0 m0 1 0 function 1 0 00000000
+stop 1 1 0 0 1 - 0 0 function 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 function 0 0 00000000
+stop 0 1 0 0 1 m1 1 0 snap 0 0 00000000
+stop 1 0 0 0 0 m0 1 0 other 0 0 00000000
+stop 1 0 0 0 0 - 1 0 function 1 0 00000000
+stop 0 1 0 0 0 m0 1 0 - 1 0 00000000
+stop 1 1 0 0 0 m1 0 0 snap 0 0 00000000
+stop 0 0 1 0 0 m0 0 0 other 1 0 00000000
+stop 1 0 0 0 0 m1 1 0 snap 1 0 00000000
+stop 0 0 0 0 1 - 1 0 snap 1 0 00000000
+stop 1 0 1 0 1 - 1 0 other 1 0 00000000
+stop 0 1 0 0 0 - 0 0 function 0 0 00000000
+stop 1 1 1 1 0 s 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 - 0 0 function 1 0 00000000
+stop 1 1 0 1 1 s 0 0 snap 1 0 00000000
+stop 1 1 0 1 1 m0 0 1 function 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 - 1 0 00000000
+stop 0 1 0 0 0 m0 0 1 other 1 0 00000000
+stop 0 1 0 1 0 s 1 0 snap 1 0 00000000
+stop 1 0 0 1 1 m0 0 1 other 1 0 00000000
+stop 0 0 0 0 0 m1 1 0 function 0 0 00000000
+stop 1 1 0 0 1 m1 0 0 other 0 0 00000000
+stop 1 0 0 0 0 m1 0 1 function 1 0 00000000
+stop 1 0 1 0 0 - 0 0 - 0 0 00000000
+stop 1 0 0 0 1 m0 0 0 function 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 s 0 1 - 0 0 00000000
+stop 1 1 0 1 1 - 0 0 - 0 0 00000000
+stop 0 0 0 0 0 - 0 1 function 0 0 00000000
+stop 0 0 1 0 0 m0 1 1 function 1 0 00000000
+stop 0 1 0 1 0 m1 0 0 other 1 0 00000000
+stop 1 1 0 0 1 s 0 0 other 1 0 00000000
+stop 1 1 0 1 0 s 1 0 - 1 0 00000000
+stop 1 0 0 0 1 - 0 0 snap 1 0 00000000
+stop 0 1 0 0 0 s 1 0 function 1 0 00000000
+stop 0 0 1 1 0 s 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 snap 1 0 00000000
+stop 0 1 0 0 0 - 0 1 snap 1 0 00000000
+stop 1 0 0 0 1 - 0 0 - 0 0 00000000
+stop 1 0 0 0 0 m1 0 1 - 1 0 00000000
+stop 1 1 0 0 1 s 0 0 function 1 0 00000000
+stop 0 0 0 0 1 s 0 0 function 0 0 00000000
+stop 0 0 0 0 1 m0 0 0 other 1 0 00000000
+stop 0 0 0 0 1 m1 1 1 other 1 0 00000000
+stop 1 1 0 0 1 - 1 0 snap 0 0 00000000
+stop 0 0 0 1 0 s 0 1 snap 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 other 1 0 00000000
+stop 1 0 0 0 1 - 0 0 - 0 0 00000000
+stop 0 0 0 0 0 s 1 0 function 1 0 00000000
+stop 1 1 0 0 1 - 0 0 other 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m1 1 0 - 1 0 00000000
+stop 0 0 0 0 0 m0 0 0 other 1 0 00000000
+stop 1 1 0 0 1 - 1 0 snap 1 0 00000000
+stop 0 0 0 0 1 m0 0 1 function 1 0 00000000
+stop 0 0 0 0 1 - 1 1 - 1 0 00000000
+stop 1 1 0 0 1 m0 1 0 other 1 0 00000000
+stop 1 1 0 0 0 m0 0 1 snap 1 0 00000000
+stop 0 0 0 0 1 m1 0 1 snap 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 snap 1 0 00000000
+stop 1 1 0 1 1 s 0 1 function 1 0 00000000
+stop 1 1 0 0 0 - 0 1 snap 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 1 0 0 0 0 s 0 0 snap 0 0 00000000
+stop 0 0 0 0 1 s 0 0 function 0 0 00000000
+stop 1 0 0 0 0 m0 1 0 function 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 - 1 0 00000000
+stop 1 0 0 0 0 - 0 0 - 1 1 00000001
+stop 0 1 0 1 1 m0 0 1 other 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 snap 1 1 00000001
+stop 1 0 0 0 1 s 0 0 function 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 snap 1 1 00000001
+stop 1 1 0 0 1 m0 1 0 function 1 0 00000000
+stop 1 1 1 0 1 m1 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 snap 0 0 00000000
+stop 0 0 0 1 1 m0 0 0 function 0 0 00000000
+stop 1 0 0 0 0 m1 0 0 other 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 1 m1 0 1 other 1 0 00000000
+stop 1 0 0 0 0 s 0 0 snap 1 0 00000000
+stop 1 1 0 0 1 - 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 1 other 0 0 00000000
+stop 0 0 0 0 1 s 1 0 - 1 0 00000000
+stop 1 1 1 1 0 m0 0 0 snap 0 0 00000000
+stop 0 1 0 1 1 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 snap 1 0 00000000
+stop 0 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 function 0 0 00000000
+stop 0 0 0 0 0 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 1 - 0 0 other 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 function 0 0 00000000
+stop 1 1 1 0 0 s 0 0 other 1 0 00000000
+stop 1 0 0 0 0 s 0 1 other 1 0 00000000
+stop 1 1 0 0 1 - 0 1 snap 1 0 00000000
+stop 1 0 0 0 0 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 1 - 1 0 function 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 snap 1 0 00000000
+stop 1 1 0 0 1 m0 1 0 other 1 0 00000000
+stop 1 0 0 0 1 s 0 1 snap 1 0 00000000
+stop 1 1 0 0 1 - 1 0 snap 1 0 00000000
+stop 1 0 0 0 0 - 0 1 other 1 0 00000000
+stop 1 1 0 0 1 - 0 0 snap 1 0 00000000
+stop 1 0 0 1 1 m0 0 0 snap 1 0 00000000
+stop 0 1 0 0 0 s 0 0 function 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 m1 0 1 snap 1 0 00000000
+stop 1 1 0 0 1 m0 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 function 1 0 00000000
+stop 1 0 1 0 0 s 0 0 other 1 0 00000000
+stop 1 0 0 0 1 - 1 1 other 1 0 00000000
+stop 0 1 0 0 0 m1 0 0 snap 1 0 00000000
+stop 1 0 0 1 1 s 1 0 function 1 0 00000000
+stop 1 0 0 0 0 - 0 0 snap 1 0 00000000
+stop 0 0 0 0 1 s 1 1 function 1 0 00000000
+stop 0 0 0 0 0 m0 0 0 snap 0 0 00000000
+stop 0 0 0 0 0 m0 1 0 - 1 0 00000000
+stop 0 0 1 0 1 m0 0 1 other 1 0 00000000
+stop 1 0 1 0 1 - 0 0 - 1 0 00000000
+stop 1 0 0 0 0 s 0 1 snap 1 0 00000000
+stop 1 1 1 0 0 - 0 0 snap 1 0 00000000
+stop 1 1 0 0 1 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 1 snap 1 0 00000000
+stop 1 0 1 0 0 m1 1 0 other 1 0 00000000
+stop 1 0 0 0 0 - 0 1 - 1 0 00000000
+stop 1 0 0 1 0 s 1 0 other 1 0 00000000
+stop 0 1 0 0 1 - 0 0 snap 1 0 00000000
+stop 0 0 1 0 0 - 1 0 snap 1 0 00000000
+stop 0 0 0 0 0 - 1 1 - 1 0 00000000
+stop 1 0 0 1 1 m0 0 1 - 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 1 0 0 1 0 m1 0 1 function 0 0 00000000
+stop 0 0 0 0 0 m1 0 0 other 1 0 00000000
+stop 1 1 0 0 1 m0 0 0 other 1 0 00000000
+stop 1 0 0 0 0 s 0 0 snap 1 0 00000000
+stop 0 0 0 1 0 s 0 1 - 1 0 00000000
+stop 1 0 0 0 1 s 1 0 function 1 0 00000000
+stop 1 0 0 1 1 - 0 0 other 1 0 00000000
+stop 0 0 0 1 1 s 0 0 other 1 0 00000000
+stop 1 0 1 0 1 m0 0 0 - 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 other 1 0 00000000
+stop 0 0 0 0 0 m0 0 0 - 1 0 00000000
+stop 1 0 0 1 0 s 0 0 function 1 0 00000000
+stop 1 1 0 1 0 s 0 0 other 1 0 00000000
+stop 1 0 0 0 1 s 0 0 other 1 0 00000000
+stop 1 1 0 0 0 s 0 1 - 1 0 00000000
+stop 0 0 0 0 0 - 0 1 function 1 0 00000000
+stop 1 1 0 0 0 m1 0 0 function 0 0 00000000
+stop 0 1 0 0 1 m1 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 - 0 0 other 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 other 0 0 00000000
+stop 1 0 0 1 1 s 1 0 function 0 0 00000000
+stop 1 0 0 0 1 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 s 1 0 other 1 0 00000000
+stop 1 1 0 0 1 m1 1 0 snap 1 0 00000000
+stop 0 0 0 0 0 m1 0 0 other 1 0 00000000
+stop 0 0 0 0 0 s 0 0 function 0 0 00000000
+stop 1 1 0 0 1 m0 1 0 snap 1 0 00000000
+stop 1 0 0 0 0 - 1 0 function 1 0 00000000
+stop 0 0 1 0 0 - 0 0 other 1 0 00000000
+stop 0 1 1 0 0 m1 0 1 snap 1 0 00000000
+stop 1 0 0 0 1 m0 0 1 function 1 0 00000000
+stop 1 0 0 0 0 - 1 1 - 1 0 00000000
+stop 1 0 0 0 1 m1 0 1 other 1 0 00000000
+stop 0 0 0 0 1 s 0 0 - 1 0 00000000
+stop 1 1 0 0 0 m0 1 0 snap 1 0 00000000
+stop 1 0 0 1 1 m1 0 1 other 1 0 00000000
+stop 1 1 0 0 1 m1 0 1 snap 1 0 00000000
+stop 0 0 0 0 0 m1 1 0 - 0 0 00000000
+stop 1 0 0 1 1 m0 1 1 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 snap 0 0 00000000
+stop 1 1 1 0 1 - 0 1 function 1 0 00000000
+stop 1 1 1 0 1 - 0 1 function 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 other 0 0 00000000
+stop 1 1 0 0 1 m1 0 0 function 1 0 00000000
+stop 1 1 0 0 1 m1 0 0 - 1 0 00000000
+stop 0 0 0 0 1 s 0 0 function 1 0 00000000
+stop 0 0 1 0 1 - 0 1 function 1 0 00000000
+stop 1 0 0 0 1 m1 1 0 function 1 0 00000000
+stop 1 1 0 0 0 - 1 0 function 1 0 00000000
+stop 1 1 0 0 0 - 0 0 other 1 0 00000000
+stop 0 0 0 0 0 - 1 0 snap 1 0 00000000
+stop 1 0 0 1 1 m0 0 0 function 1 0 00000000
+stop 0 0 0 1 0 s 1 0 snap 1 0 00000000
+stop 1 1 0 0 1 s 0 1 function 1 0 00000000
+stop 1 1 0 0 0 m0 1 0 function 1 0 00000000
+stop 0 1 0 1 0 m1 1 1 function 1 0 00000000
+stop 0 0 0 0 1 m0 1 1 function 1 0 00000000
+stop 1 0 1 0 0 - 1 0 - 1 0 00000000
+stop 1 1 1 0 0 m0 1 0 other 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 function 1 0 00000000
+stop 0 1 0 0 1 m0 1 0 - 1 0 00000000
+stop 1 0 0 1 1 s 0 1 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 - 1 0 00000000
+stop 1 0 0 0 1 m1 1 0 snap 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 - 1 0 00000000
+stop 0 0 1 0 0 m0 0 0 other 1 0 00000000
+stop 1 0 0 0 0 s 1 1 function 1 0 00000000
+stop 1 0 0 0 0 s 0 1 other 0 0 00000000
+stop 1 1 0 0 1 m0 0 0 other 0 0 00000000
+stop 1 0 0 1 0 m0 1 0 snap 0 0 00000000
+stop 0 0 0 0 0 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 0 m1 0 1 other 1 0 00000000
+stop 0 0 0 0 1 - 1 0 function 0 0 00000000
+stop 1 0 0 0 0 s 0 0 snap 1 0 00000000
+stop 1 1 0 0 1 - 0 0 - 1 0 00000000
+stop 1 1 0 0 0 m1 0 0 - 1 0 00000000
+stop 0 1 0 1 0 m0 0 0 other 0 0 00000000
+stop 1 0 0 0 0 - 1 0 function 1 0 00000000
+stop 1 1 0 0 1 m0 0 0 - 1 1 00000001
+stop 1 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 0 0 0 1 1 m0 0 1 other 1 0 00000000
+stop 1 0 0 0 1 s 0 0 other 1 0 00000000
+stop 1 1 0 0 0 - 0 0 function 1 0 00000000
+stop 1 0 0 0 0 s 0 0 - 1 0 00000000
+stop 0 0 1 0 0 m1 0 0 snap 0 0 00000000
+stop 1 1 0 0 1 - 0 1 snap 0 0 00000000
+stop 1 0 0 0 1 m1 0 0 function 1 0 00000000
+stop 1 0 1 0 1 s 0 1 - 0 0 00000000
+stop 1 1 0 0 0 m0 0 0 snap 1 0 00000000
+stop 1 1 0 0 0 m0 1 0 - 1 0 00000000
+stop 0 0 0 1 1 m0 1 1 function 1 0 00000000
+stop 0 1 0 0 1 m1 0 0 other 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 snap 1 0 00000000
+stop 1 0 1 0 1 - 0 1 - 0 0 00000000
+stop 0 1 1 0 1 - 1 0 other 1 0 00000000
+stop 1 0 0 0 0 - 0 0 - 0 0 00000000
+stop 1 1 0 0 0 s 1 0 snap 1 0 00000000
+stop 0 0 0 0 0 - 0 0 - 1 0 00000000
+stop 0 0 1 0 1 - 0 0 function 1 0 00000000
+stop 1 0 0 0 1 s 1 1 - 1 0 00000000
+stop 0 0 0 0 1 - 0 0 other 1 0 00000000
+stop 1 0 0 0 0 s 1 1 other 1 0 00000000
+stop 0 0 1 0 0 s 0 0 function 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 other 1 0 00000000
+stop 1 0 0 0 1 s 0 0 - 1 0 00000000
+stop 1 1 0 0 0 m1 0 0 - 1 0 00000000
+stop 1 1 0 1 1 s 0 0 - 1 0 00000000
+stop 0 0 1 0 1 m1 0 0 other 1 0 00000000
+stop 1 1 0 0 0 s 0 0 other 0 0 00000000
+stop 1 0 0 0 1 m0 0 0 other 1 0 00000000
+stop 1 1 0 0 1 - 1 0 snap 1 0 00000000
+stop 0 0 0 0 1 m0 0 1 - 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 other 1 0 00000000
+stop 0 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 1 snap 1 0 00000000
+stop 1 1 0 0 1 m1 1 0 other 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 snap 1 0 00000000
+stop 1 0 1 0 0 m1 0 0 other 1 0 00000000
+stop 1 0 0 1 0 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 s 0 0 - 1 0 00000000
+stop 0 0 0 0 1 m0 1 1 snap 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 function 0 0 00000000
+stop 1 1 0 0 1 s 0 0 other 1 0 00000000
+stop 0 0 0 0 1 - 1 0 function 1 0 00000000
+stop 0 0 1 0 1 s 1 0 snap 1 0 00000000
+stop 1 0 0 0 1 s 1 0 snap 1 0 00000000
+stop 0 0 0 0 1 - 0 1 function 0 0 00000000
+stop 0 0 0 0 1 m1 1 0 function 1 0 00000000
+stop 1 0 0 0 0 m0 1 1 other 1 0 00000000
+stop 0 1 0 0 1 m0 0 0 other 0 0 00000000
+stop 1 0 1 0 0 m1 1 0 - 1 0 00000000
+stop 1 0 0 0 0 m0 0 0 other 1 0 00000000
+stop 0 1 0 0 0 - 0 0 function 1 0 00000000
+stop 1 0 0 0 0 s 0 0 function 1 0 00000000
+stop 1 0 1 0 0 m0 0 1 function 0 0 00000000
+stop 0 1 0 0 1 - 0 0 snap 1 0 00000000
+stop 1 0 1 0 0 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 1 m1 0 1 function 1 0 00000000
+stop 0 0 0 0 0 s 0 1 snap 1 0 00000000
+stop 0 0 0 0 1 s 0 0 snap 1 0 00000000
+stop 0 1 0 0 1 m1 1 0 other 1 0 00000000
+stop 1 0 0 0 0 - 0 0 other 1 0 00000000
+stop 0 1 0 0 0 s 0 1 other 1 0 00000000
+stop 1 0 0 1 0 - 1 1 - 1 0 00000000
+stop 1 0 0 1 1 m1 0 1 other 0 0 00000000
+stop 0 0 0 0 0 s 0 0 snap 1 0 00000000
+stop 1 1 0 0 0 - 0 1 - 1 0 00000000
+stop 1 0 0 1 0 m1 0 0 snap 1 0 00000000
+stop 0 0 0 0 1 m1 0 1 snap 1 0 00000000
+stop 1 0 0 0 1 s 0 0 - 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 other 1 0 00000000
+stop 0 1 1 0 1 - 0 1 snap 0 0 00000000
+stop 1 0 0 0 1 m0 0 0 other 0 0 00000000
+stop 0 1 0 0 0 s 0 1 function 1 0 00000000
+stop 1 0 0 0 0 m1 0 1 snap 0 0 00000000
+stop 0 0 0 0 1 - 0 0 - 1 0 00000000
+stop 1 0 0 0 0 - 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 - 0 1 other 1 0 00000000
+stop 1 0 0 0 1 s 0 0 other 1 0 00000000
+stop 0 1 0 0 1 - 0 0 - 1 0 00000000
+stop 1 0 0 1 0 - 0 0 - 1 0 00000000
+stop 1 0 0 0 0 s 0 0 function 1 0 00000000
+stop 1 1 1 0 1 s 0 0 snap 1 0 00000000
+stop 1 1 0 0 0 m0 1 0 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 1 - 1 0 00000000
+stop 0 0 0 0 0 s 0 1 - 1 0 00000000
+stop 0 0 0 0 0 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 0 s 1 0 other 1 0 00000000
+stop 1 0 0 0 0 s 1 0 snap 1 0 00000000
+stop 1 0 0 1 0 m1 0 0 other 1 0 00000000
+stop 1 1 1 0 0 m1 1 1 snap 0 0 00000000
+stop 1 1 0 0 1 m1 0 0 other 1 0 00000000
+stop 0 1 0 0 0 s 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 m1 0 0 snap 0 0 00000000
+stop 1 1 0 0 0 s 0 0 function 1 0 00000000
+stop 1 1 0 0 1 m1 1 0 - 1 0 00000000
+stop 0 0 0 1 1 m0 0 0 - 1 0 00000000
+stop 0 0 0 0 1 - 1 0 snap 1 0 00000000
+stop 1 0 1 0 0 s 0 0 function 1 0 00000000
+stop 1 0 0 0 0 s 0 1 snap 1 0 00000000
+stop 1 1 0 0 0 m1 0 0 other 0 0 00000000
+stop 1 0 0 0 1 m1 0 0 snap 0 0 00000000
+stop 1 1 0 0 1 - 1 0 - 1 0 00000000
+stop 1 0 0 0 1 - 1 1 snap 1 0 00000000
+stop 1 0 0 0 1 s 0 0 snap 0 0 00000000
+stop 1 0 0 0 0 m0 0 0 snap 1 0 00000000
+stop 1 0 0 0 1 m1 0 0 - 0 0 00000000
+stop 1 0 0 0 0 - 0 1 other 1 0 00000000
+stop 1 0 0 0 0 m1 0 0 - 0 0 00000000
+stop 1 0 0 0 1 m1 0 0 - 1 0 00000000
+stop 1 1 0 0 0 - 0 1 function 1 0 00000000
+stop 1 1 0 0 1 s 1 0 other 1 0 00000000
+stop 0 0 0 0 1 m1 0 1 - 0 0 00000000
+stop 0 0 0 0 1 m0 0 1 - 1 0 00000000
+stop 1 0 0 0 1 s 0 1 function 1 0 00000000
+stop 1 0 1 0 1 m1 0 0 - 0 0 00000000
+stop 1 0 0 0 0 - 1 0 snap 1 0 00000000
+stop 1 1 0 0 0 s 0 0 function 1 0 00000000
+stop 0 1 0 0 0 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 other 1 0 00000000
+stop 1 0 0 0 1 m0 1 1 function 1 0 00000000
+stop 1 0 0 0 0 m0 1 0 function 1 0 00000000
+stop 1 0 0 0 1 m1 1 0 function 0 0 00000000
+stop 1 0 1 0 0 m0 0 0 snap 1 0 00000000
+stop 0 0 0 0 1 m1 1 1 - 1 0 00000000
+stop 1 0 0 0 0 s 0 0 function 1 0 00000000
+stop 0 0 0 0 0 - 0 0 snap 1 0 00000000
+stop 1 0 0 1 1 s 0 1 other 1 0 00000000
+stop 1 1 0 0 1 m1 1 0 snap 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 other 0 0 00000000
+stop 1 0 0 0 0 m0 0 1 snap 0 0 00000000
+stop 1 0 0 0 1 - 0 0 snap 1 0 00000000
+stop 1 0 0 0 0 m0 1 0 other 1 0 00000000
+stop 1 0 0 0 1 - 0 0 other 1 0 00000000
+stop 1 0 0 0 0 s 0 1 snap 1 0 00000000
+stop 0 1 0 0 1 - 0 0 other 1 0 00000000
+stop 0 1 0 0 1 m0 0 0 other 0 0 00000000
+stop 1 0 0 0 1 - 0 1 function 1 0 00000000
+stop 0 1 0 0 0 m1 0 0 function 1 0 00000000
+stop 0 1 0 0 1 m1 0 1 - 1 0 00000000
+stop 0 0 0 0 1 m1 0 1 - 1 0 00000000
+stop 1 0 0 0 1 m0 0 0 - 1 1 00000001
+stop 1 1 0 1 0 s 0 0 snap 1 0 00000000
+stop 1 0 0 1 0 - 0 0 snap 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 other 0 0 00000000
+stop 1 0 0 0 0 - 0 1 snap 1 0 00000000
+stop 1 0 0 0 1 s 0 0 - 1 0 00000000
+stop 1 0 0 0 1 - 0 0 function 1 0 00000000
+stop 1 0 0 0 1 m0 0 1 snap 1 0 00000000
+stop 1 0 0 0 1 m0 0 1 function 1 0 00000000
+stop 1 0 0 0 0 m1 1 0 function 1 0 00000000
+stop 0 0 0 0 1 s 1 0 other 1 0 00000000
+stop 0 0 0 0 0 s 0 0 - 1 0 00000000
+stop 1 0 0 0 1 s 1 1 function 1 0 00000000
+stop 0 0 0 0 1 m1 0 1 function 1 0 00000000
+stop 0 1 0 0 1 m1 0 0 other 1 0 00000000
+stop 0 1 0 0 1 m1 0 0 snap 1 0 00000000
+stop 1 1 0 0 0 m0 1 0 - 0 0 00000000
+stop 1 1 0 0 0 m0 0 0 function 1 0 00000000
+stop 1 0 0 0 1 - 0 0 function 1 0 00000000
+stop 1 1 0 0 1 s 1 1 - 1 0 00000000
+stop 1 0 0 0 1 s 0 0 other 1 0 00000000
+stop 0 0 0 0 0 - 0 1 function 1 0 00000000
+stop 1 1 1 0 1 m1 0 1 snap 1 0 00000000
+stop 0 0 0 0 1 m1 0 0 function 1 0 00000000
+stop 0 0 0 0 1 s 0 0 snap 1 0 00000000
+stop 0 1 0 0 0 m0 0 1 snap 1 0 00000000
+stop 0 0 0 0 0 s 1 1 function 1 0 00000000
+stop 1 1 0 0 1 m0 1 0 other 1 0 00000000
+stop 0 0 0 0 0 s 1 1 other 1 0 00000000
+stop 1 1 0 0 1 m0 1 0 other 1 0 00000000
+stop 1 1 1 0 0 - 0 1 snap 1 0 00000000
+stop 0 0 0 1 1 m0 1 0 snap 1 0 00000000
+stop 1 0 0 0 1 m1 0 1 - 0 0 00000000
+stop 0 0 0 0 1 s 0 0 snap 1 0 00000000
+stop 0 0 0 0 0 m1 1 0 other 1 0 00000000
+stop 0 0 0 1 0 s 0 0 other 1 0 00000000
+stop 0 0 0 0 1 m0 0 0 function 1 0 00000000
+stop 1 0 1 0 0 s 1 1 - 1 0 00000000
+stop 1 0 0 0 0 s 0 0 function 1 0 00000000
+stop 0 0 0 0 1 s 0 0 other 0 0 00000000
+stop 1 1 0 0 1 m0 0 0 function 1 0 00000000
+stop 1 0 1 0 1 s 1 0 snap 1 0 00000000
+stop 1 0 1 0 1 - 1 0 snap 1 0 00000000
+stop 0 0 0 1 0 - 0 1 snap 1 0 00000000
+stop 1 0 0 1 0 m0 0 0 - 1 0 00000000
+stop 1 0 0 0 0 - 1 0 other 1 0 00000000
+stop 0 0 0 0 0 m1 1 0 snap 1 0 00000000
+stop 1 1 0 0 1 - 0 0 function 0 0 00000000
+stop 1 0 0 0 1 m1 0 0 function 1 0 00000000

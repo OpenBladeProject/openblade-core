@@ -36,7 +36,8 @@ flowchart LR
 | `OpenBlade.Display` | Display discovery and Windows refresh rate, HDR, and color profile changes |
 | `OpenBlade.Platform` | Windows NVIDIA GPU activity counters, GPU-app cleanup, and processor efficiency policy |
 | `OpenBlade.Tray.Core` / `OpenBlade.Tray` | Presentation policy and the WinUI 3 tray interface |
-| `OpenBlade.Deployment` | Manifest parsing and signature verification for enrolled local-development deployments |
+| `OpenBlade.NativeCustody` | Native epoch, managed-mailbox, recovery, handback, and history custody. Callers supply package trust, and builds without a trust domain refuse retained history |
+| `OpenBlade.Deployment` | Manifest parsing, signature verification, and the native package trust domain for enrolled local-development deployments |
 | `OpenBlade.Setup` | Transactional install, repair, shutdown, and uninstall |
 | `OpenBlade.Capture` / `OpenBlade.FirmwareSmoke` | Developer-only protocol and firmware validation |
 | `OpenBlade.DeploymentBroker` / `OpenBlade.DeploymentClient` | Local-development installation of locally built payloads, after explicit enrollment |
@@ -473,6 +474,14 @@ The installed-product firmware workflow starts with a read-only baseline:
 ```powershell
 .\scripts\Test-FirmwareUpdate.ps1 -Phase Baseline
 ```
+
+The snapshot lists the version and size of the installed Service, Session Agent
+and Tray. While a native installation is selected, the Service and Session Agent
+are its verified images, not the managed files beside the Tray. They show no
+version when the selection cannot be verified, and HyperBoost validation then
+refuses to start. The snapshot counts running processes by name and does not
+compare their files with those images, so it also counts a process that was
+started from the managed files.
 
 New protocol semantics come from the exact model's Synapse files, MCU firmware
 and BIOS images, pinned by version and SHA-256. Keep vendor binaries, serial
