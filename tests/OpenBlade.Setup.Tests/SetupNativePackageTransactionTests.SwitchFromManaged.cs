@@ -12,7 +12,8 @@ namespace OpenBlade.Setup.Tests;
 // view of the managed Service is scripted.
 public sealed partial class SetupNativePackageTransactionTests
 {
-    // Before the first change. Only a switch from managed reads the record.
+    // Before the first change. Only a switch from managed reads the record. A
+    // managed Service that does not run left it behind all the same.
     [Theory]
     [InlineData("state/restore-pending", SetupSwitchFromManagedTests.Pending)]
     [InlineData("state/enable-pending", SetupSwitchFromManagedTests.NotOff)]
@@ -23,13 +24,18 @@ public sealed partial class SetupNativePackageTransactionTests
     [InlineData("laptop-control", SetupSwitchFromManagedTests.LaptopControl)]
     public async Task ASwitchToNativeStartsOnlyWhenTheStopCanFinishHyperBoost(string? record, string? refusal)
     {
-        using var world = await SwitchWorld.CreateAsync();
-        world.WriteRecord(record);
-        await using var staged = await world.Platform.StagePayloadAsync(CancellationToken.None);
-        var lifecycle = await world.Platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
-        Assert.Equal(SetupServicePredecessorKind.Managed, lifecycle.Service.Kind);
-        Assert.Equal(refusal is null ? null : refusal + SetupSwitchFromManagedTests.NothingChanged, lifecycle.Service.NativeSwitchRefusal);
-        Assert.Empty(world.Scm.Commands);
+        foreach (var state in (SetupServiceState[])[SetupServiceState.Running, SetupServiceState.Stopped])
+        {
+            using var world = await SwitchWorld.CreateAsync();
+            world.WriteRecord(record);
+            world.Scm.State = state;
+            await using var staged = await world.Platform.StagePayloadAsync(CancellationToken.None);
+            var lifecycle = await world.Platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+            Assert.Equal(SetupServicePredecessorKind.Managed, lifecycle.Service.Kind);
+            Assert.Equal(state == SetupServiceState.Running, lifecycle.Service.WasRunning);
+            Assert.Equal(refusal is null ? null : refusal + SetupSwitchFromManagedTests.NothingChanged, lifecycle.Service.NativeSwitchRefusal);
+            Assert.Empty(world.Scm.Commands);
+        }
     }
 
     [Theory]
@@ -90,12 +96,14 @@ public sealed partial class SetupNativePackageTransactionTests
         world.OnExit = () => world.WriteRecord(left);
         var staged = Assert.IsType<SetupNativePackageTransaction>(await world.Platform.StagePayloadAsync(CancellationToken.None));
         string[] before = Directory.GetFileSystemEntries(world.Epochs.Root, "*", SearchOption.AllDirectories);
+        var installed = (await world.Platform.CaptureInstallLifecycleStateAsync(CancellationToken.None)).Service;
         var platform = new RecordingSetupPlatform
         {
             PayloadOverride = staged,
             ServiceExists = true,
             Transaction = new RecordingPayloadTransaction(true),
             PrepareService = world.Platform.PrepareServiceForInstallAsync,
+            RestoreService = token => world.Platform.RestoreServiceInstallStateAsync(installed, token),
             ReadTransition = () => world.Platform.ServiceTransition,
         };
 
@@ -105,6 +113,11 @@ public sealed partial class SetupNativePackageTransactionTests
         Assert.Equal("Setup did not finish. The previous version of OpenBlade was restored. Reason: " + reason, reported.Message);
         Assert.True(platform.ServiceRunning);
         Assert.Contains("service-restore", platform.Operations);
+        // The real platform put the managed image back, started it and asked it.
+        Assert.Equal(["stop", "config", "description", "failure", "failureflag", "start"], world.Scm.Commands.Select(command => command[0]));
+        Assert.Equal($"\"{installed.ExecutablePath}\"", world.Scm.Commands[1][3]);
+        Assert.Equal(SetupServiceState.Running, world.Scm.State);
+        Assert.Equal(1, world.HealthChecks);
         Assert.False(staged.HasManagedHandoff);
         Assert.False(staged.IsActivated);
         // No epoch was opened, and the managed Service is admitted again: its
@@ -131,6 +144,7 @@ public sealed partial class SetupNativePackageTransactionTests
         internal StoppableScm Scm { get; } = new();
         internal WindowsSetupPlatform Platform { get; private set; } = null!;
         internal int RecordReads { get; private set; }
+        internal int HealthChecks { get; private set; }
         // Runs when the old process ends, which is later than its Stopped state.
         internal Action? OnExit { get; set; }
         internal static (string File, byte[] Bytes) Record(string row) => row == "laptop-control"
@@ -167,7 +181,8 @@ public sealed partial class SetupNativePackageTransactionTests
             IAuthenticatedNativePackage? incoming = managedPackage ? null
                 : new Incoming(await OpenPackage(packages.Native, world.source), new Trust(packages.Managed, run));
             var platform = world.Platform = WindowsSetupPlatformTestFactory.Create(serviceControl: world.Scm, paths: tree.Paths, payloadDirectory: tree.Payload,
-                fileOperations: new InertNativeFiles(), nativePackage: incoming, nativeRequest: Guid.NewGuid());
+                fileOperations: new InertNativeFiles(), nativePackage: incoming, nativeRequest: Guid.NewGuid(),
+                healthProbe: new InertNativeHealth { Verified = () => world.HealthChecks++ });
             platform.OpenNativeProductStore = world.Epochs.RetainFixtureView;
             platform.OpenManagedHandoffStore = world.Handoff.RetainFixtureView;
             platform.OpenProtectedFolder = folder =>
@@ -201,6 +216,7 @@ public sealed partial class SetupNativePackageTransactionTests
         private readonly InertNativeScm inert = new() { Exists = true, State = SetupServiceState.Running };
         internal Action? Stopping { get; set; }
         internal bool Exists { set => inert.Exists = value; }
+        internal SetupServiceState State { get => inert.State; set => inert.State = value; }
         internal List<string[]> Commands => inert.Commands;
         public Task<bool> ExistsAsync(string name, CancellationToken token) => inert.ExistsAsync(name, token);
         public Task<SetupServiceState?> GetStateAsync(string name, CancellationToken token) => inert.GetStateAsync(name, token);
@@ -209,6 +225,7 @@ public sealed partial class SetupNativePackageTransactionTests
         public Task RunAsync(IReadOnlyList<string> arguments, IReadOnlyCollection<int> codes, CancellationToken token)
         {
             if (arguments[0] == "stop") { Stopping?.Invoke(); inert.State = SetupServiceState.Stopped; }
+            if (arguments[0] == "start") { inert.State = SetupServiceState.Running; }
             return inert.RunAsync(arguments, codes, token);
         }
         public Task WaitForStateAsync(string name, SetupServiceState state, TimeSpan timeout, CancellationToken token) => Task.CompletedTask;

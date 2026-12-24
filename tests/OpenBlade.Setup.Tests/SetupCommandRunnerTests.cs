@@ -1465,6 +1465,7 @@ public sealed class SetupCommandRunnerTests
         public string CurrentBuildIdentity { get; set; } = "0.1.0+current";
         public string? FailurePoint { get; set; }
         public Func<CancellationToken, Task>? PrepareService { get; init; }
+        public Func<CancellationToken, Task>? RestoreService { get; init; }
         public Exception? RecoveryShutdownFailure { get; init; }
         public Exception? RecoveryRemovalFailure { get; init; }
         public CancellationTokenSource? Cancellation { get; init; }
@@ -1582,7 +1583,8 @@ public sealed class SetupCommandRunnerTests
             serviceRegistered = priorState.Existed;
             serviceRunning = priorState.Existed && priorState.WasRunning;
             ServiceRestoreToken = cancellationToken;
-            return AddAsync("service-restore", cancellationToken);
+            Task restored = AddAsync("service-restore", cancellationToken);
+            return RestoreService is null ? restored : RestoreService(cancellationToken);
         }
 
         public Task WriteAuthorizedUserSidAsync(string sid, CancellationToken cancellationToken)
