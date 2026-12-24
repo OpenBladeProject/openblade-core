@@ -289,7 +289,7 @@ impl Runtime {
             .filter(|subsystem| external.contains(subsystem))
             .collect();
         let performance = targets.contains(&PERFORMANCE);
-        if performance && manual && next_manual || targets == [BATTERY] {
+        if performance && manual && next_manual {
             let results: Vec<(i32, Outcome)> = targets
                 .iter()
                 .map(|&subsystem| {

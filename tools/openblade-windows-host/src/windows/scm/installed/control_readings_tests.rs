@@ -104,7 +104,8 @@ fn an_incomplete_getter_backs_off_alone_and_ends_for_its_admission() {
         cadence.settle(Some(&result), now);
         cadence.accept(ADMITTED, &result, now);
         let others = PUBLISHED & !failing.bit();
-        assert!(second % 10 != 0 || wanted & others == others, "{second}");
+        let due = if second % 10 == 0 { others } else { 0 };
+        assert_eq!(wanted & others, due, "{second}");
     }
     assert_eq!(asked, [0, 10, 30, 70, 150, 310]);
     let later = start + Duration::from_secs(3600);
