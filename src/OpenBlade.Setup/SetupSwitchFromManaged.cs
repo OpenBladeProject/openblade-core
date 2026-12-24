@@ -5,7 +5,7 @@ using OpenBlade.Service;
 
 namespace OpenBlade.Setup;
 
-internal enum UnfinishedManagedWork { None, HyperBoostRestore, LaptopControl, EarlierSettings, UnreadableRecord }
+internal enum UnfinishedManagedWork { None, HyperBoostRestore, HyperBoostNotOff, LaptopControl, EarlierSettings, UnreadableRecord }
 
 // Some work only the managed Service can finish: restore the settings from
 // before HyperBoost, confirm a laptop control it wrote, and move the settings
@@ -39,7 +39,11 @@ internal sealed class SetupSwitchFromManaged(string machineDataDirectory, Func<s
     private static string Describe(Finding finding) => finding.Work switch
     {
         UnfinishedManagedWork.HyperBoostRestore => SetupStrings.Get(
-            "HyperBoost has a saved setting that was not restored. Open OpenBlade, choose Retry saved setting, then run this installer again."),
+            "HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again."),
+        // The managed Service drops these records once it reads HyperBoost off.
+        // After a crash it may refuse to turn it off until it was started again.
+        UnfinishedManagedWork.HyperBoostNotOff => SetupStrings.Get(
+            "OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again."),
         UnfinishedManagedWork.LaptopControl => SetupStrings.Get(
             "OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again."),
         UnfinishedManagedWork.EarlierSettings => SetupStrings.Get(
@@ -77,7 +81,8 @@ internal sealed class SetupSwitchFromManaged(string machineDataDirectory, Func<s
             null => UnfinishedManagedWork.UnreadableRecord,
             HyperBoostOwnershipJournalState.Relinquished => stopped ? UnfinishedManagedWork.UnreadableRecord : UnfinishedManagedWork.None,
             HyperBoostOwnershipJournalState.OwnedConfirmed when !stopped => UnfinishedManagedWork.None,
-            _ => UnfinishedManagedWork.HyperBoostRestore,
+            HyperBoostOwnershipJournalState.RestorePending => UnfinishedManagedWork.HyperBoostRestore,
+            _ => UnfinishedManagedWork.HyperBoostNotOff,
         };
     }
 

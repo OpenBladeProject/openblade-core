@@ -40,8 +40,11 @@
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>Для OpenBlade требуется 64-разрядная среда выполнения .NET 10 Desktop Runtime ({0} или более новый выпуск 10.0). Установите или восстановите .NET 10 Desktop Runtime и повторите попытку.</value>
   </data>
-  <data name="HyperBoost has a saved setting that was not restored. Open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
-    <value>Сохранённая настройка HyperBoost не восстановлена. Откройте OpenBlade, нажмите «Повторить сохранённую настройку», затем снова запустите этот установщик.</value>
+  <data name="HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
+    <value>Сохранённая настройка HyperBoost не восстановлена. Подключите зарядное устройство, откройте OpenBlade, нажмите «Повторить сохранённую настройку», затем снова запустите этот установщик.</value>
+  </data>
+  <data name="OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again." xml:space="preserve">
+    <value>OpenBlade не удалось подтвердить, что HyperBoost выключен. Закройте Razer Synapse и другие программы для управления вентиляторами или производительностью, выключите HyperBoost в OpenBlade, затем снова запустите этот установщик. Если выключить HyperBoost не удаётся, перезагрузите компьютер и повторите попытку.</value>
   </data>
   <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
     <value>OpenBlade ещё не подтвердил одно из предыдущих изменений настроек ноутбука. Откройте OpenBlade, дождитесь, пока элементы управления станут доступны, затем снова запустите этот установщик.</value>

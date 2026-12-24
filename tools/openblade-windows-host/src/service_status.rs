@@ -589,7 +589,7 @@ impl HyperBoostStatus {
     /// failed read neither hides a pending restore nor invents one. With no
     /// earlier answer it reports the restore pending, as managed's recovery
     /// does for a journal it cannot inspect (4057-4069) and as every native
-    /// HyperBoost request treats that journal (`JOURNAL_PENDING`).
+    /// HyperBoost request treats that journal (`JOURNAL_UNREADABLE`).
     pub(crate) fn resolved(mut self, prior: &Self) -> Self {
         self.restore_pending = self
             .restore_pending

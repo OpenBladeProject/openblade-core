@@ -40,8 +40,11 @@
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>OpenBlade 需要 64 位 .NET 10 桌面运行时（{0} 或更新的 10.0 补丁版本）。请安装或修复 .NET 10 桌面运行时，然后重试。</value>
   </data>
-  <data name="HyperBoost has a saved setting that was not restored. Open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
-    <value>HyperBoost 有一项保存的设置尚未恢复。请打开 OpenBlade，选择“重试保存的设置”，然后重新运行此安装程序。</value>
+  <data name="HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
+    <value>HyperBoost 有一项保存的设置尚未恢复。请连接电源适配器，打开 OpenBlade，选择“重试保存的设置”，然后重新运行此安装程序。</value>
+  </data>
+  <data name="OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again." xml:space="preserve">
+    <value>OpenBlade 无法确认 HyperBoost 已关闭。请关闭 Razer Synapse 及其他风扇或性能控制软件，在 OpenBlade 中关闭 HyperBoost，然后重新运行此安装程序。如果无法关闭 HyperBoost，请重启电脑后重试。</value>
   </data>
   <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
     <value>OpenBlade 尚未确认之前的某项笔记本控制更改。请打开 OpenBlade，等到控制功能可用后，再重新运行此安装程序。</value>

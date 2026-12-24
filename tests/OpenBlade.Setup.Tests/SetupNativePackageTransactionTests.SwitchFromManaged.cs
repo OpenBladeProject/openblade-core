@@ -15,7 +15,7 @@ public sealed partial class SetupNativePackageTransactionTests
     // Before the first change. Only a switch from managed reads the record.
     [Theory]
     [InlineData("state/restore-pending", SetupSwitchFromManagedTests.Pending)]
-    [InlineData("state/enable-pending", SetupSwitchFromManagedTests.Pending)]
+    [InlineData("state/enable-pending", SetupSwitchFromManagedTests.NotOff)]
     [InlineData("state/undefined", SetupSwitchFromManagedTests.Invalid)]
     [InlineData("state/owned-confirmed", null)]
     [InlineData("written/balanced", null)]
@@ -79,7 +79,7 @@ public sealed partial class SetupNativePackageTransactionTests
 
     [Theory]
     [InlineData("state/restore-pending", SetupSwitchFromManagedTests.Pending)]
-    [InlineData("state/owned-confirmed", SetupSwitchFromManagedTests.Pending)]
+    [InlineData("state/owned-confirmed", SetupSwitchFromManagedTests.NotOff)]
     [InlineData("state/undefined", SetupSwitchFromManagedTests.Invalid)]
     [InlineData("written/turbo-battery", SetupSwitchFromManagedTests.Invalid)]
     [InlineData("laptop-control", SetupSwitchFromManagedTests.LaptopControl)]

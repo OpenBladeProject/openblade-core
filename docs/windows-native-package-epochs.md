@@ -627,6 +627,13 @@ A missing file passes. A record that is invalid or cannot be read is refused bot
 times, and so is a data folder that others may change. An upgrade from one native
 version to the next asks nothing, because no managed Service ran in between.
 
+What finishes HyperBoost depends on its record. RestorePending needs **Retry
+saved setting**, which works only on external power. The other states end once
+the managed Service reads HyperBoost off: close Synapse and other software that
+controls fans or performance, because it blocks the exit, then turn HyperBoost
+off. A Service that finds EnablePending after a crash changes nothing while
+HyperBoost is on. After a restart of the computer it can turn HyperBoost off.
+
 The first refusal changes nothing. After the second one nothing is activated and
 no epoch exists: Setup puts the installed version back and starts it again, so
 the managed Service can finish. Setup never writes these files. A laptop stays on
@@ -939,7 +946,8 @@ What Setup reports:
 | "Setup did not finish removing OpenBlade" | OpenBlade "may be stopped", or it "can no longer start", as in the two rows above. Restart the computer, then remove OpenBlade again. |
 | "Fan Stop has not finished" | The reservation is pending. When the message returns after a restart, the reservation has to be resolved by hand. |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
-| "HyperBoost has a saved setting that was not restored" | The managed Service still has a restore to finish. Choose **Retry saved setting** there, then run the native installer again. |
+| "HyperBoost has a saved setting that was not restored" | The managed Service still has a restore to finish. Connect the charger, choose **Retry saved setting** there, then run the native installer again. |
+| "OpenBlade could not confirm that HyperBoost is off" | The managed Service did not turn HyperBoost off, or could not read whether it is on. Close Synapse and other fan or performance software, turn HyperBoost off, then run the native installer again. If it cannot be turned off, restart the computer first. |
 | "OpenBlade has not confirmed an earlier change to a laptop control" | The managed Service still has to read a control back. Open OpenBlade, wait until its controls are available, then run the native installer again. |
 | "OpenBlade has not moved the settings of an earlier version yet" | An account from a single-user release never started a later version. Sign in to it and start OpenBlade once, then run the native installer again. |
 | "OpenBlade could not read its saved data" | The named file or folder is invalid, cannot be read, or is one the native Service would refuse. The managed version stays. |

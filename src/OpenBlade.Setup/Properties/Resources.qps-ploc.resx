@@ -42,8 +42,11 @@ Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>[!! OpenBlade réqúírés thé 64-bít .NÉT 10 Désktóp Rúntímé ({0} ór á néwér 10.0 pátch). Ínstáll ór répáír .NÉT 10 Désktóp Rúntímé, thén trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="HyperBoost has a saved setting that was not restored. Open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
-    <value>[!! HýpérBóóst hás á sávéd séttíng thát wás nót réstóréd. Ópén OpenBlade, chóósé Rétrý sávéd séttíng, thén rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again." xml:space="preserve">
+    <value>[!! HýpérBóóst hás á sávéd séttíng thát wás nót réstóréd. Cónnéct thé chárgér, ópén OpenBlade, chóósé Rétrý sávéd séttíng, thén rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again." xml:space="preserve">
+    <value>[!! OpenBlade cóúld nót cónfírm thát HýpérBóóst ís óff. Clósé Razer Sýnápsé ánd óthér fán ór pérfórmáncé sóftwáré, túrn HýpérBóóst óff ín OpenBlade, thén rún thís ínstállér ágáín. Íf HýpérBóóst cán't bé túrnéd óff, réstárt thé cómpútér ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
     <value>[!! OpenBlade hás nót cónfírméd án éárlíér chángé tó á láptóp cóntról. Ópén OpenBlade, wáít úntíl íts cóntróls áré áváíláblé, thén rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>

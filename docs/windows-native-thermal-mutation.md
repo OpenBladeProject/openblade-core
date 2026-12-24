@@ -700,12 +700,15 @@ and native never writes a file whose recovery managed owns:
   when it is absent or a recognized Relinquished document
   (`hyperboost_journal::journal_safe`, managed
   `IsSafeMaintainHyperBoostJournalBaseline`). Anything else, or a read that
-  fails, replies Blocked with a text that says what to do: uninstall but keep
-  saved profiles, install the previous version, open it and choose **Retry
-  saved setting**, then install this version again. Nothing shorter works: the
-  previous version's installer refuses to replace a native one, and only an
-  uninstall that keeps the data keeps the record. Setup refuses the switch before that can happen (see
-  [the switch from managed](windows-native-package-epochs.md#unfinished-work-at-the-switch-from-managed)).
+  fails, replies Blocked with a text for the state (`Probes::journal_refusal`).
+  RestorePending: uninstall but keep saved profiles, install the previous
+  version, connect the charger, choose **Retry saved setting**, then install
+  this version again. EnablePending and OwnedConfirmed: the same way, but close
+  Synapse and other fan or performance software and turn HyperBoost off there.
+  Nothing shorter works: the previous version's installer refuses to replace a
+  native one, and only an uninstall that keeps the data keeps the record. A
+  document that cannot be read asks for a restart and then a report. Setup refuses the
+  switch before any of this can happen (see [the switch from managed](windows-native-package-epochs.md#unfinished-work-at-the-switch-from-managed)).
   The reader fails closed: managed matches member names in any case,
   takes the last of duplicate members, ignores unknown members and reads
   numbers from strings, so native accepts only the camelCase members managed

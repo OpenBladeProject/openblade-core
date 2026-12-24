@@ -107,7 +107,13 @@ pub(super) const ENTRY_BASE: &str = "HyperBoost requires confirmed Balanced perf
 /// Native replies with no managed counterpart.
 #[cfg(not(feature = "service-cooling-pad-v1"))]
 pub(super) const PAD_PRESENT: &str = "HyperBoost with the cooling pad connected is not available in this build. Disconnect the cooling pad to use pad-less HyperBoost.";
-pub(super) const JOURNAL_PENDING: &str = "HyperBoost is unavailable because the previous version of OpenBlade did not finish restoring its saved setting. Uninstall OpenBlade but keep saved profiles, install the previous version, open it and choose Retry saved setting, then install this version again.";
+/// Managed's journal refuses every native HyperBoost write until managed has
+/// finished with it (`Probes::journal_refusal`). Each text names what ends
+/// that state in managed: its restore, a confirmed exit, or nothing a user
+/// can do.
+pub(super) const JOURNAL_PENDING: &str = "HyperBoost is unavailable because the previous version of OpenBlade did not finish restoring its saved setting. Uninstall OpenBlade but keep saved profiles, install the previous version, connect the charger, open OpenBlade and choose Retry saved setting, then install this version again.";
+pub(super) const JOURNAL_NOT_OFF: &str = "HyperBoost is unavailable because the previous version of OpenBlade could not confirm that HyperBoost was off. Uninstall OpenBlade but keep saved profiles and install the previous version. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then install this version again. If HyperBoost can't be turned off there, restart the computer and try again.";
+pub(super) const JOURNAL_UNREADABLE: &str = "HyperBoost is unavailable because OpenBlade could not read its saved data (hyperboost-ownership.json). Restart the computer. If this happens again, select Export diagnostics in About, then Report a problem and attach the file.";
 /// An exit refused while a fan change this Service owns is outstanding. A
 /// HyperBoost reading reports Automatic fans, so owned Stop closes that
 /// change without a setter, and the exit is admitted after a restart.
@@ -160,6 +166,22 @@ impl Probes {
     /// fails admits nothing.
     pub(super) fn journal_safe(&self) -> bool {
         (self.journal)().is_ok_and(|bytes| hyperboost_journal::journal_safe(bytes.as_deref()))
+    }
+    /// The reply for a journal that admits no write (`journal_safe`), by the
+    /// state it names. A Relinquished document native does not admit, one
+    /// that names no state and a failed read say that it cannot be read.
+    fn journal_refusal(&self) -> Option<&'static str> {
+        let Ok(bytes) = (self.journal)() else {
+            return Some(JOURNAL_UNREADABLE);
+        };
+        if hyperboost_journal::journal_safe(bytes.as_deref()) {
+            return None;
+        }
+        Some(match bytes.as_deref().and_then(hyperboost_journal::state) {
+            Some(hyperboost_journal::RESTORE_PENDING) => JOURNAL_PENDING,
+            Some(hyperboost_journal::RELINQUISHED) | None => JOURNAL_UNREADABLE,
+            Some(_) => JOURNAL_NOT_OFF,
+        })
     }
     /// Managed `CanAdmitUnclassifiedExternalControl`'s journal clauses
     /// (`!hyperBoostJournalSafetyBlock`, `!hyperBoostRestorePending`): the
@@ -404,8 +426,8 @@ impl RequestPermit {
         // (`ReconcileUnexpectedExitAsync`, 11456-11648), and native makes no
         // write on its behalf, so a journal managed has not relinquished
         // refuses entry and exit alike.
-        if !step.probes.journal_safe() {
-            return refuse(JOURNAL_PENDING, 2);
+        if let Some(message) = step.probes.journal_refusal() {
+            return refuse(message, 2);
         }
         let active = baseline == ObservedPerformance::HyperBoostObserved;
         // 6965-7002: already in the requested state. Nothing is read from the
@@ -583,11 +605,8 @@ impl RequestPermit {
     /// on (`requiredPadStatePerCommand`). Managed's journal is read
     /// again before every setter of either direction.
     pub(super) fn hyperboost_admits_setter(&self, step: &Step, cancelled: &AtomicBool) -> bool {
-        if !step.probes.journal_safe() {
-            self.set_cause(Cause::HyperBoost {
-                message: JOURNAL_PENDING,
-                status: 2,
-            });
+        if let Some(message) = step.probes.journal_refusal() {
+            self.set_cause(Cause::HyperBoost { message, status: 2 });
             return false;
         }
         let path = step.path();
@@ -987,7 +1006,8 @@ impl Runtime {
     /// | native only | Not the active interactive user | Blocked, `ACTIVE_USER` |
     /// | 4082-4091 | Absent | Stored, `NO_RESTORE` |
     /// | 4093-4104 | EnablePending, OwnedConfirmed or Relinquished | Blocked, `NOT_AWAITING_RETRY` |
-    /// | 4053-4080, 4108-4555 | RestorePending, unreadable, or a document that names no state | Blocked, `JOURNAL_PENDING`: managed retries, inspects or preserves its own journal |
+    /// | 4053-4080, 4108-4555 | RestorePending | Blocked, `JOURNAL_PENDING`: managed retries or preserves its own journal |
+    /// | 4053-4080 | Unreadable, or a document that names no state | Blocked, `JOURNAL_UNREADABLE` |
     ///
     /// The state is the one the document names (`hyperboost_journal::state`).
     /// Managed also answers `NOT_AWAITING_RETRY` for a RestorePending journal
@@ -1021,9 +1041,9 @@ impl Runtime {
             Err(_) => None,
         };
         Ok(Outcome::blocked(match state {
-            // A pending restore, a document that names no state or a failed
-            // read: the journal is managed's to finish.
-            Some(hyperboost_journal::RESTORE_PENDING) | None => JOURNAL_PENDING,
+            // The journal is managed's to finish.
+            Some(hyperboost_journal::RESTORE_PENDING) => JOURNAL_PENDING,
+            None => JOURNAL_UNREADABLE,
             Some(_) => NOT_AWAITING_RETRY,
         }))
     }
