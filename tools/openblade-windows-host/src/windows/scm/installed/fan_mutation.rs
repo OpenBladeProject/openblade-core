@@ -71,6 +71,9 @@ const FAN_DEADLINE_CLEARED: &str = "Fan override was cleared. Hardware result: T
 /// after its intent was saved: managed `ScopedThermalWriteBlockReason`.
 const FAN_PENDING_STORED: &str = "Fan override intent was stored. Hardware result: A thermal write requires read-only reconciliation before another command can be submitted.";
 const FAN_PENDING_CLEARED: &str = "Fan override was cleared. Hardware result: A thermal write requires read-only reconciliation before another command can be submitted.";
+/// A return to Automatic whose performance mode or manual flag changed before
+/// its first setter (`Refusal::SelectorChanged`).
+const FAN_SELECTOR_CHANGED: &str = "The performance mode or the fans changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
 pub(super) struct FanPermit {
     storage: Arc<Storage>,
     fresh: Arc<dyn Fresh>,
@@ -147,9 +150,10 @@ pub(super) struct FanPermit {
     // (`Refusal::ThermalPending`): a GPU clock submission is outstanding or
     // uncertain.
     thermal_pending: AtomicBool,
-    // Managed's reason why no fan recipe reaches the intent from the observed
-    // state (`Refusal::NoFanRecipe`).
-    no_recipe: OnceLock<&'static str>,
+    // Why nothing was sent, as the reply states it: managed's reason why no
+    // fan recipe reaches the intent from the observed state
+    // (`Refusal::NoFanRecipe`), or `FAN_SELECTOR_CHANGED`.
+    unsent: OnceLock<&'static str>,
     gpu_fence: GpuFence,
     // The GPU clock lane's observer when the Service composes one, for a
     // reconciliation's drift decision (`observe_gpu`).
@@ -646,7 +650,10 @@ impl Permit for FanPermit {
             Refusal::Deadline => self.deadline.store(true, Ordering::Release),
             Refusal::ThermalPending => self.thermal_pending.store(true, Ordering::Release),
             Refusal::NoFanRecipe(Some(reason)) => {
-                let _ = self.no_recipe.set(reason);
+                let _ = self.unsent.set(reason);
+            }
+            Refusal::SelectorChanged => {
+                let _ = self.unsent.set(FAN_SELECTOR_CHANGED);
             }
             _ => {}
         }
@@ -1973,7 +1980,7 @@ impl Runtime {
             custom_unsupported: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
             thermal_pending: AtomicBool::new(false),
-            no_recipe: OnceLock::new(),
+            unsent: OnceLock::new(),
             gpu_fence: self.gpu_fence(),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu: self.gpu.get().map(|lane| {
@@ -2130,7 +2137,7 @@ impl Runtime {
                 FAN_DEADLINE_STORED
             }
         } else if permit.accepted.load(Ordering::Acquire)
-            && let Some(reason) = permit.no_recipe.get()
+            && let Some(reason) = permit.unsent.get()
         {
             let stored = if permit.value.is_none() {
                 "Fan override was cleared."
