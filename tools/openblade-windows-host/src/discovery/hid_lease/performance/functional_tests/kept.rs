@@ -267,20 +267,22 @@ async fn alternating_candidate_sets_keep_their_own_pauses() {
     }
 }
 
-/// Time that this host used up is no failure of the collection while every
+/// Time that this host used up once is no failure of the collection while every
 /// getter was answered: it starts no pause, and leaves an earlier one as long
 /// as it was.
 #[tokio::test(start_paused = true)]
 async fn a_host_that_runs_out_of_time_starts_and_grows_no_pause() {
     let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT]));
-    let kept = Kept::new();
     // The discovery's scans outlast its limit: before the first getter and
     // after an answer.
     for scan in [2, 4, 6, 7] {
+        let kept = Kept::new();
         let stalled = laptop.scans.get() + scan;
         laptop.stall.set((stalled, Duration::from_secs(60)));
         assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut), "{scan}");
+        assert_eq!(laptop.found(&kept).await, Ok(()), "{scan}");
     }
+    let kept = Kept::new();
     assert_eq!(laptop.found(&kept).await, Ok(()));
     // The kept collection's: before the first getter, after both selectors.
     for (scan, sent) in [(1, 0), (2, 0), (3, 2)] {
@@ -289,8 +291,8 @@ async fn a_host_that_runs_out_of_time_starts_and_grows_no_pause() {
         let before = laptop.sent_ids().len();
         assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut), "{scan}");
         assert_eq!(laptop.sent_ids().len() - before, sent);
+        assert_eq!(laptop.found(&kept).await, Ok(()));
     }
-    assert_eq!(laptop.found(&kept).await, Ok(()));
 
     // One silence, then a read without time, then the second silence.
     laptop.collections[0].answer.set(Answer::Silence);
@@ -303,6 +305,33 @@ async fn a_host_that_runs_out_of_time_starts_and_grows_no_pause() {
     assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut));
+}
+
+/// A host whose scans stay too slow never completes the read. From the second
+/// attempt in a row on, it waits as after any other failure, and loses no ID.
+#[tokio::test(start_paused = true)]
+async fn a_host_that_stays_too_slow_waits_longer_each_time() {
+    let laptop = Rc::new(super::reading::maximum_fans("RZ09-0510"));
+    let kept = Kept::new();
+    let read = || async { laptop.read(&kept, || false).await.map(|_| ()) };
+    assert_eq!(read().await, Ok(()));
+    let free = laptop.transactions.free();
+    for _ in 0..2 {
+        laptop.stall.set((0, Duration::from_millis(700)));
+        assert_eq!(read().await, Err(Refusal::TimedOut));
+        for pause in [15, 30, 60, 120, 240, 300, 300] {
+            assert_eq!(read().await, Err(Refusal::TimedOut), "{pause}");
+            tokio::time::sleep(Duration::from_secs(pause - 1)).await;
+            let sent = laptop.sent_ids().len();
+            assert_eq!(read().await, Err(Refusal::Paused), "{pause}");
+            assert_eq!(laptop.sent_ids().len(), sent);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(laptop.transactions.free(), free);
+        // One whole read ends it.
+        laptop.stall.set((usize::MAX, Duration::ZERO));
+        assert_eq!(read().await, Ok(()));
+    }
 }
 
 /// The caller cancels its job when it leaves at its deadline. That is no

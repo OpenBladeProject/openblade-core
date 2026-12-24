@@ -146,9 +146,10 @@ The mutation workers never look for a collection.
   only after a pause of 15 s, which doubles with each failure in a row up to
   5 minutes. A kept collection that stays silent waits the same way, and the
   others are not asked in its place. An attempt that ends because of a session or
-  power notice, a stop or a mutation starts no pause and does not lengthen one,
-  nor does one whose time ran out with every getter answered. A completed
-  rejection is an answer, as it is for its ID. Each of the last
+  power notice, a stop or a mutation starts no pause and does not lengthen one.
+  Nor does one whose time ran out with every getter answered, unless the attempt
+  before it ended that way too: a host that stays too slow waits like the others.
+  A completed rejection is an answer, as it is for its ID. Each of the last
   four candidate sets that failed has its own pause, so a collection that comes
   and goes cannot reset it.
 - **Time.** Asking the kept collection is an ordinary job with the 3 s limit. It
@@ -156,8 +157,11 @@ The mutation workers never look for a collection.
   the comparison with the kept candidates, one before the first getter, one after
   the two selectors and one after the levels. A getter goes out only while 130 ms
   and one more scan, as long as the last one took, still fit. So a slow host ends
-  a read between two getters, with none left unanswered. With scans of 375 ms the
-  largest read completes. A discovery gets 3 s for each candidate, 160 ms, and
+  a read between two getters, with none left unanswered. The largest read, Custom
+  with maximum fans, completes with scans of up to 550 ms, and one without Custom
+  with up to about 710 ms. On a slower host that state is never read, and nothing
+  of it is published. How long a scan takes on real laptops has not been measured.
+  A discovery gets 3 s for each candidate, 160 ms, and
   375 ms for each of its `2n + 7` scans. Its caller still leaves after 3 s and
   releases the read lane. The discovery runs on without it on the firmware thread,
   and other reads are refused until it ends, as beside any running job. It then

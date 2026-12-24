@@ -298,7 +298,7 @@ fn slow(laptop: &Laptop, scan: u64) {
 }
 
 /// The Custom replies of a row with maximum fans, the largest read of all.
-fn maximum_fans(model: &str) -> Laptop {
+pub(super) fn maximum_fans(model: &str) -> Laptop {
     let mut trace = CUSTOM.to_vec();
     trace.push("G 07/8F 00 > 00");
     scripted(row(model), &trace)
@@ -364,6 +364,8 @@ async fn no_getter_is_sent_that_the_callers_time_does_not_cover() {
     }
     // The first scan time at which so many getters go out. Up to 687 ms the 3 s
     // hold four scans, four settles and the 130 ms that the last getter needs.
+    // The installed job's fifth scan, for the refused RZ09-0581 open, is not in
+    // these: with it the limit is 550 ms.
     assert_eq!(
         sent,
         BTreeMap::from([(5, 375), (4, 688), (3, 696), (2, 703), (1, 947), (0, 957)])

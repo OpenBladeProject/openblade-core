@@ -11,7 +11,8 @@
 //! doubles with each failure in a row, as after the installed read source's
 //! other unconfirmed queries (`query_backoff`). An attempt that this host ended
 //! itself, by a lost admission or a stopped worker, is no failure of theirs. Nor
-//! is one that ran out of time with every getter it sent answered.
+//! is one that ran out of time with every getter it sent answered, unless the
+//! attempt before it did too: then this host is too slow for the read.
 use super::*;
 use crate::discovery::hid_lease::performance::worker::Job;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -36,6 +37,8 @@ struct State {
 struct Failed {
     candidates: Arc<Candidates>,
     count: u32,
+    /// The last one ran out of time with every getter answered.
+    ran_out: bool,
     until: Instant,
 }
 
@@ -97,7 +100,8 @@ impl Kept {
     /// or a mutation says nothing about the device. A caller that leaves at its
     /// own deadline (`time`; a discovery has none) cancels too, and then a
     /// silent collection used up its time. When every getter was answered, this
-    /// host's scans did, and no ID was lost.
+    /// host's scans did, and no ID was lost: one slow scan is no failure, but a
+    /// host that stays too slow gets no reading and waits like the others.
     pub(super) fn ended<A: ObservationProof>(
         &self,
         candidates: Arc<Candidates>,
@@ -109,12 +113,12 @@ impl Kept {
         let stopped = refusal == Refusal::Canceled && time.is_none_or(|time| Instant::now() < time);
         let ran_out = matches!(refusal, Refusal::Canceled | Refusal::TimedOut)
             && !candidates.unanswered.load(Ordering::Relaxed);
-        if !stopped && !ran_out && verify_admission(authorize, admission).is_ok() {
-            self.refused(candidates, refusal);
+        if !stopped && verify_admission(authorize, admission).is_ok() {
+            self.refused(candidates, refusal, ran_out);
         }
     }
 
-    fn refused(&self, candidates: Arc<Candidates>, refusal: Refusal) {
+    fn refused(&self, candidates: Arc<Candidates>, refusal: Refusal, ran_out: bool) {
         let mut state = self.state();
         // The path opens another collection than the one that answered, so
         // this is another candidate set. Nothing was sent to it.
@@ -122,16 +126,24 @@ impl Kept {
             state.chosen = None;
             return;
         }
-        let count = state.failed(&candidates).map_or(0, |failed| failed.count);
-        let pause = FIRST_PAUSE.saturating_mul(1 << count.min(16));
+        let (count, ran_out_before) = state
+            .failed(&candidates)
+            .map_or((0, false), |failed| (failed.count, failed.ran_out));
+        let (count, pause) = if ran_out && !ran_out_before {
+            (count, Duration::ZERO)
+        } else {
+            let pause = FIRST_PAUSE.saturating_mul(1 << count.min(16));
+            (count.saturating_add(1), pause.min(MAX_PAUSE))
+        };
         state.forget(&candidates);
         if state.failed.len() == FAILED_SETS {
             state.failed.remove(0);
         }
         state.failed.push(Failed {
             candidates,
-            count: count.saturating_add(1),
-            until: Instant::now() + pause.min(MAX_PAUSE),
+            count,
+            ran_out,
+            until: Instant::now() + pause,
         });
     }
 }
