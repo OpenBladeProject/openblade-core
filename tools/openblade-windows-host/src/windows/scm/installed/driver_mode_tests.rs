@@ -398,7 +398,8 @@ async fn a_refresh_without_a_read_keeps_the_confirmed_mode() {
 #[tokio::test]
 async fn each_loss_of_the_confirmation_makes_the_published_mode_unknown() {
     const UNKNOWN: [Value; 2] = [Value::Null, Value::Null];
-    let losses: [(&str, fn(&Rig)); 6] = [
+    type Loss = (&'static str, fn(&Rig));
+    let losses: [Loss; 6] = [
         // A session or power notice, a suspend included.
         ("lifecycle", |rig| {
             rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);

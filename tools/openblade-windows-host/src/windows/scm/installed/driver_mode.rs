@@ -87,7 +87,7 @@ impl Cadence {
     }
 
     /// Dates the held result `by` earlier, as if that much time had passed.
-    #[cfg(all(test, feature = "service-keyboard-driver-mode-v1"))]
+    #[cfg(test)]
     pub(super) fn age(&self, by: Duration) {
         if let Some(mut observed) = self.0.get() {
             observed.at = observed.at.checked_sub(by).unwrap_or(observed.at);

@@ -11,6 +11,10 @@
 //! Neither type has an accessor, a conversion back to `Snapshot` or `Debug`,
 //! so a retained value reaches no admission: the Service can attach one, hand
 //! it display values and serialize it, and nothing else.
+#[cfg(any(
+    all(test, feature = "installed-service-candidate"),
+    feature = "service-mailbox-observation-v1"
+))]
 use std::io;
 
 use serde::Serialize;
@@ -103,6 +107,7 @@ impl Snapshot {
     /// Whether `other` is the same publication: the same current status and
     /// the same one for clients. A retained observation that ends changes the
     /// second alone.
+    #[cfg(any(test, feature = "service-mailbox-observation-v1"))]
     pub(crate) fn publishes_as(&self, other: &Self) -> io::Result<bool> {
         let client = |status: &Self| serde_json::to_vec(&ClientStatus::of(status.clone()));
         Ok(serde_json::to_vec(self)? == serde_json::to_vec(other)?
@@ -223,8 +228,11 @@ impl Snapshot {
         mut self,
         would_stop: impl FnOnce(&Self) -> bool,
     ) -> Self {
-        let evident = |retained: &Box<Retained>| retained.fan_stop_evident;
-        if self.retained.as_ref().is_some_and(evident) {
+        if self
+            .retained
+            .as_ref()
+            .is_some_and(|retained| retained.fan_stop_evident)
+        {
             let offered = would_stop(&self);
             self.project_retained_fan_stop(|observed| observed.with_fan_stop_can_stop(offered));
         }
