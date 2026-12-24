@@ -118,7 +118,8 @@ impl FanRecord {
     ///   (2) and Silent (5) in either direction, and a return to Automatic may
     ///   also write Custom (4) with admitted levels
     ///   (`thermal_mutation::Destination`). The battery selectors (3 and 6)
-    ///   are admitted in either direction, never on unclassified power.
+    ///   are admitted in either direction on classified power, and on
+    ///   unclassified power only for a return to Automatic.
     /// - Battery (1): Balanced and the battery selectors in either direction,
     ///   and new targets over fans already manual under Performance or Silent.
     ///   No curve record exists there.
@@ -138,7 +139,7 @@ impl FanRecord {
         }
         match (self.selector, self.custom) {
             (0 | 2 | 5, None) => true,
-            (3 | 6, None) => self.source != UNCLASSIFIED_EXTERNAL,
+            (3 | 6, None) => automatic || self.source != UNCLASSIFIED_EXTERNAL,
             (crate::thermal_mutation::CUSTOM_SELECTOR, Some([cpu, gpu])) => {
                 automatic
                     && crate::thermal_mutation::Destination::custom(cpu.into(), gpu.into(), false)
