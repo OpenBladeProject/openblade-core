@@ -9,14 +9,13 @@ use std::{
     io,
     mem::size_of,
     os::windows::{
-        fs::{FileExt, MetadataExt, OpenOptionsExt},
+        fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
     ptr::{null, null_mut},
 };
 
 use openblade_domain::ordinal_case::same_ordinal_ignoring_case;
-use sha2::{Digest, Sha256};
 use windows_sys::{
     Win32::{
         Devices::DeviceAndDriverInstallation::SetupGetInfDriverStoreLocationW,
@@ -640,33 +639,9 @@ fn content_identity(files: &[LockedFile]) -> io::Result<String> {
             Ok(Content {
                 path: &file.path,
                 length: file.length,
-                hash: hash_file(file)?,
+                hash: super::content_hash(&file.file, file.length)?,
             })
         })
         .collect::<io::Result<Vec<_>>>()?;
     Ok(super::content_identity(&contents))
-}
-
-fn hash_file(file: &LockedFile) -> io::Result<[u8; 32]> {
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    let mut offset = 0u64;
-    while offset < file.length {
-        let wanted = buffer.len().min((file.length - offset) as usize);
-        let read = file.file.seek_read(&mut buffer[..wanted], offset)?;
-        if read == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "A locked driver API file changed while its identity was read.",
-            ));
-        }
-        hash.update(&buffer[..read]);
-        offset += read as u64;
-    }
-    if file.file.metadata()?.len() != file.length {
-        return Err(other(
-            "A locked driver API file changed during verification.",
-        ));
-    }
-    Ok(hash.finalize().into())
 }

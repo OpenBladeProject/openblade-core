@@ -261,9 +261,15 @@ writers, so the bytes cannot change between two reads. A lock on a record, a
 package file or an image therefore delays neither a start nor a running process.
 
 The files of a Razer driver package (`driver_trust::package`) are read the same
-way, since every user may read them too. Windows' own signature check of the
-package cannot read past a lock. It is repeated once a minute at most, so a
-lock that is there then refuses the driver until a check without it succeeds.
+way, since every user may read them too. So is OpenBlade's own hash of them
+when the package is verified. Two things can still refuse the driver:
+
+- Windows' own signature and catalog check cannot read past a lock, so a lock
+  that is there when the package is verified refuses it. A verified package is
+  trusted for a minute and then verified again. A refused one is not
+  remembered: the next use verifies it again.
+- A user can open one of these files sharing nothing. OpenBlade's own open then
+  fails (32) for as long as that handle is open.
 
 Machine data, `%ProgramData%\OpenBlade`, needs neither these reads nor the
 bounded renames of `held_file`. Setup gives it to SYSTEM and Administrators

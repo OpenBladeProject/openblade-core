@@ -23,7 +23,7 @@ use super::paths::{
     resolve_image, resolve_service_image,
 };
 use super::{
-    MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, inf,
+    MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, content_hash, inf,
     matches_publisher, matches_publisher_identity, reject, require_signature_from,
     validate_publishers, verify_member_algorithms,
 };
@@ -1412,18 +1412,46 @@ fn package_file(path: &Path) -> Result<Opened, Reject> {
     )
 }
 
-/// Any user may lock a driver file, which refuses an ordinary read of it.
+/// `path` locked as any user may lock a driver file, which refuses an
+/// ordinary read of it.
+fn locked_file(path: &Path) -> File {
+    let holder = File::open(path).unwrap();
+    holder.try_lock().unwrap();
+    assert_eq!(
+        File::open(path)
+            .unwrap()
+            .read(&mut [0; 1])
+            .unwrap_err()
+            .raw_os_error(),
+        Some(ERROR_LOCK_VIOLATION as i32)
+    );
+    holder
+}
+
+/// The verification's own hash of the same files.
+#[test]
+fn a_locked_file_has_its_content_hash() {
+    use sha2::{Digest, Sha256};
+    let fixture = Fixture::new();
+    let path = fixture.file("driver.sys");
+    let opened = package_file(&path).unwrap();
+    let file = opened.hold.as_ref().unwrap();
+    let hash = content_hash(file, 6).unwrap();
+    assert_eq!(hash, <[u8; 32]>::from(Sha256::digest(b"record")));
+    let holder = locked_file(&path);
+    assert_eq!(content_hash(file, 6).unwrap(), hash);
+    // A length the file no longer has is refused either way.
+    for length in [5, 7] {
+        assert!(content_hash(file, length).is_err());
+    }
+    drop(holder);
+}
+
 #[test]
 fn a_locked_package_file_is_read_like_any_other() {
     let fixture = Fixture::new();
     let path = fixture.file("driver.inf");
-    let holder = File::open(&path).unwrap();
-    holder.try_lock().unwrap();
-    let mut other = File::open(&path).unwrap();
-    assert_eq!(
-        other.read(&mut [0; 1]).unwrap_err().raw_os_error(),
-        Some(ERROR_LOCK_VIOLATION as i32)
-    );
+    let _holder = locked_file(&path);
     let opened = package_file(&path).unwrap();
     assert_eq!(opened.data, b"record");
     // The file stays open and denies writers.
