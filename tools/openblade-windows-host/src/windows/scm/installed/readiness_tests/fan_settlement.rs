@@ -250,16 +250,20 @@ async fn an_unproven_state_stays_open_and_says_why() {
 /// conclude nothing.
 #[tokio::test]
 async fn a_reading_that_changes_or_fails_concludes_nothing() {
-    for answers in [true, false] {
+    // Either fan of the first reading differs, or neither answers.
+    for replies in [
+        Some([[0, 0], [0, 1], [0, 1], [0, 1]]),
+        Some([[0, 1], [0, 0], [0, 1], [0, 1]]),
+        None,
+    ] {
+        let answers = replies.is_some();
         let rig = interrupted(BALANCED, 2).await;
         let rows = fan_rows(&rig);
         {
             let mut s = rig.port.state.lock().unwrap();
-            if answers {
-                // Fan 1 of the second reading differs.
-                s.zone_replies = [[0, 1], [0, 1], [0, 0], [0, 1]].into();
-            } else {
-                s.final_read_timeout = true;
+            match replies {
+                Some(replies) => s.zone_replies = replies.into(),
+                None => s.final_read_timeout = true,
             }
         }
         look(&rig).await;
