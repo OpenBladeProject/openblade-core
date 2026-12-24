@@ -330,11 +330,8 @@ async fn saved_members_are_shown_to_their_owner_alone() {
     let rig = Rig::new(files());
     let wire = |status: &Snapshot| serde_json::to_value(status).unwrap();
     rig.get().await;
-    let base = {
-        let status = rig.source.lock().await.publications().unwrap();
-        let status = status.borrow().active.without_private_policy();
-        status
-    };
+    let status = rig.source.lock().await.publications().unwrap();
+    let base = status.borrow().active.without_private_policy();
     let filled = |base: Snapshot| {
         base.with_battery_overrides(Some(60), Some(false))
             .waiting_fan_override(Some(json!({"mode":1,"fixedSpeedRpm":3700})))
