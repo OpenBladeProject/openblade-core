@@ -77,13 +77,6 @@ use std::{cell::Cell, time::Duration};
 
 #[path = "driver_mode_ledger.rs"]
 mod ledger;
-/// The suspend exit of owned HyperBoost leaves a row this much too
-/// (`hyperboost::cleanup`).
-#[cfg(all(
-    feature = "service-hyperboost-v1",
-    feature = "service-profile-triggers-v1"
-))]
-pub(super) use ledger::REPLACE_FLOOR;
 
 /// Managed `ServicePeriodicObservationLoop.ObservationInterval`, the read
 /// job's own 00/84 cadence.
