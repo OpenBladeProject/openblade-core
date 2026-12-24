@@ -1730,6 +1730,10 @@ Native differs from managed in these ways, each failing safe:
   keyboard Driver-mode owner (`service-keyboard-driver-mode-v1`). Without it,
   a usage held across a suspend is released by the next request or by Stop.
 - SYSTEM is refused as "The active interactive Windows user is required."
+- A release that no press of this Service process owes, such as the key-up of
+  a press the process before it sent, is refused while this process may not
+  write yet. The driver cannot say whether the usage is still asserted, so the
+  release is otherwise sent as managed sends it.
 - A Stop or a confirmed suspend ends a brightness request still waiting, and
   its release does not take the operation gate.
 - A pending neutralization is retried once every 15 s, also while the

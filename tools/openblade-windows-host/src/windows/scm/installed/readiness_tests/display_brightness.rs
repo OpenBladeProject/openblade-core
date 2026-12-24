@@ -194,20 +194,31 @@ async fn a_refused_fresh_admission_blocks_before_the_lane() {
     assert_eq!(usages(&rig), [0, 0x6F, 0]);
 }
 
-/// A release that no press of this process owes takes the press's fresh
-/// admission: it sends nothing while the mailbox custody admits nothing, as
-/// on a provisional epoch or another device, nor beside a controller or for
-/// another console session.
+/// The key-up of a press that an earlier Service process sent: no press of
+/// this one owes it. As in managed it goes beside a controller, for another
+/// console session and without a power context, which refuse a press. It
+/// sends nothing while the mailbox custody admits nothing, as in a
+/// provisional epoch.
 #[tokio::test]
-async fn a_release_nobody_owes_is_refused_without_a_fresh_admission() {
+async fn a_release_nobody_owes_goes_whatever_refuses_a_press() {
     let rig = Rig::new(MemoryFiles::default());
     rig.get().await;
     let files = rig.files.bytes.lock().unwrap().clone();
     let custody = &rig.custody;
     let session = custody.current_session.load(Ordering::Acquire);
+    custody.live.store(false, Ordering::Release);
+    for (n, request) in [(20, 0), (21, 0x70)] {
+        assert_eq!(
+            rig.request(usage(n, request)).await["result"],
+            result(2, DEVICE_REQUIRED),
+            "custody {request}"
+        );
+    }
+    assert!(usages(&rig).is_empty(), "custody");
+    custody.live.store(true, Ordering::Release);
     let refusals: [(&str, &dyn Fn(bool)); 3] = [
-        ("custody", &|refuse| {
-            custody.live.store(!refuse, Ordering::Release);
+        ("capture", &|refuse| {
+            custody.fresh_refuse.store(refuse, Ordering::Release);
         }),
         ("controller", &|refuse| {
             custody.controller.store(refuse, Ordering::Release);
@@ -221,18 +232,19 @@ async fn a_release_nobody_owes_is_refused_without_a_fresh_admission() {
     for (n, (name, refuse)) in refusals.into_iter().enumerate() {
         refuse(true);
         assert_eq!(
-            rig.request(usage(n as u8, 0)).await["result"],
+            rig.request(usage(n as u8, 0x70)).await["result"],
             result(2, DEVICE_REQUIRED),
             "{name}"
         );
-        assert!(usages(&rig).is_empty(), "{name}");
+        assert_eq!(usages(&rig).len(), n, "{name}");
+        assert_eq!(
+            rig.request(usage(10 + n as u8, 0)).await["result"],
+            result(1, SUBMITTED),
+            "{name}"
+        );
         refuse(false);
     }
-    assert_eq!(
-        rig.request(usage(9, 0)).await["result"],
-        result(1, SUBMITTED)
-    );
-    assert_eq!(usages(&rig), [0]);
+    assert_eq!(usages(&rig), [0, 0, 0]);
     untouched(&rig, &files);
     rig.stop().await;
 }
@@ -254,6 +266,18 @@ async fn a_fatal_capture_fails_closed_and_is_retained() {
     assert!(!served && reply.is_empty());
     assert!(usages(&rig).is_empty());
     untouched(&rig, &files);
+}
+
+/// A release nobody owes checks the custody, so it finds a lost journal
+/// custody as a press does: the Service fails and nothing is sent.
+#[tokio::test]
+async fn a_release_nobody_owes_fails_closed_on_lost_custody() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.get().await;
+    rig.custody.integrity_lost.store(true, Ordering::Release);
+    let (served, reply) = exchange_as(&rig, &usage(1, 0), USER).await;
+    assert!(!served && reply.is_empty());
+    assert!(usages(&rig).is_empty());
 }
 
 #[tokio::test]
@@ -493,9 +517,9 @@ async fn a_caller_without_access_is_refused_as_a_client_fault() {
 }
 
 /// A pending one-shot record refuses a press with managed's device reply,
-/// as its `WritesBlocked` does (ServiceControlRuntime.cs 3451-3459), and a
-/// release that no press of this process owes: nothing reaches the lane.
-/// Once the record is read the press goes.
+/// as its `WritesBlocked` does (ServiceControlRuntime.cs 3451-3459), and
+/// lets a release go, which managed sends before that check. Once the record
+/// is read the press goes.
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[tokio::test]
 async fn a_pending_one_shot_record_refuses_a_press_until_read() {
@@ -508,9 +532,9 @@ async fn a_pending_one_shot_record_refuses_a_press_until_read() {
     );
     assert_eq!(
         rig.request(usage(2, 0)).await["result"],
-        result(2, DEVICE_REQUIRED)
+        result(1, SUBMITTED)
     );
-    assert!(usages(&rig).is_empty());
+    assert_eq!(usages(&rig), [0]);
     reconcile(&rig).await;
     assert_eq!(
         rig.request(usage(3, 0x70)).await["result"],

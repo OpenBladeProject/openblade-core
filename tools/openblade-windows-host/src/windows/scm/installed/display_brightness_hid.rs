@@ -811,26 +811,31 @@ impl Drop for Pressing<'_> {
 }
 
 /// Managed `SetDisplayBrightnessHidUsageAsync` after its operation gate. The
-/// caller holds the gate. `admit` is managed's device check at the same
-/// point: `None` refuses, and the check it returns is asked again just
-/// before the press, after any neutralizing release. A repeat of the held
-/// usage and the release that this process's own press owes come before it,
-/// as in managed: that press was admitted, and a key must not stay held
-/// because a controller started or the session changed since. A release that
-/// no press of this process owes is a write like any other and is admitted
-/// first, which managed does not ask. Native has no Fan Stop guardian, so
-/// managed's guardian block does not arise.
+/// caller holds the gate and has refused every usage for a Fan Stop pause.
+/// `admit` is managed's device check at the same point: `None` refuses, and
+/// the check it returns is asked again just before the press, after any
+/// neutralizing release. A repeat of the held usage and every release come
+/// before it, as in managed: a key must not stay held because a controller
+/// started or the session changed since it went down.
+///
+/// The release that this process's own press owes goes at once. Any other,
+/// such as the key-up of a press an earlier Service process sent, first asks
+/// `may_write`, which managed does not: whether this process may write at all
+/// (`Runtime::may_release_display_brightness`). It cannot ask whether the
+/// usage is asserted, since the driver has no such read; a release of a usage
+/// that is not asserted changes nothing.
 pub(crate) async fn set_usage<A: Fn() -> bool>(
     held: &RefCell<Held>,
     lane: Option<&Lane>,
     usage: Usage,
     deadline: Instant,
+    may_write: impl FnOnce() -> bool,
     admit: impl FnOnce() -> io::Result<Option<A>>,
 ) -> io::Result<Outcome> {
     reconcile(held, lane);
     let current = *held.borrow();
     if usage == Usage::Released {
-        if !current.release_required && !admit()?.is_some_and(|authorized| authorized()) {
+        if !current.release_required && !may_write() {
             return Ok(Outcome::blocked(DEVICE_REQUIRED));
         }
         return Ok(release(held, lane, deadline).await);

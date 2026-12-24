@@ -11,10 +11,17 @@
 //! competing-controller admission at the current lifecycle epoch) at
 //! managed's device check and asks it again just before the IOCTL. That
 //! capture needs no profile store, as managed's device check needs none. The
-//! package and device binding is the transport's, before every write. A
-//! release takes the same admission unless a press of this process owes it
-//! (`hid::set_usage`), so a provisional Service, or one on another device,
-//! sends nothing; managed asks a release for no device check at all.
+//! package and device binding is the transport's, before every write.
+//!
+//! A release takes no press-only check, as managed's does not (3435-3437 and
+//! 3499-3520, before the device check at 3451-3460): a Razer app, a session
+//! that changed, the power context and a pending laptop-control record refuse
+//! presses only. It asks for what managed asks (a defined usage, the
+//! operation gate and no Fan Stop guardian, 3415-3433) and the exact device
+//! and driver package before the write. Unless a press of this process owes
+//! it, it also needs this process's own write authority
+//! (`Runtime::may_release_display_brightness`), so a provisional Service or
+//! one without its mailbox custody sends nothing.
 //!
 //! Managed persists nothing for this input, and neither does native: the
 //! held usage lives in memory, and a restarted Service neutralizes before
@@ -180,6 +187,19 @@ impl Runtime {
         }
     }
 
+    /// Whether a release that no press of this process owes may be written:
+    /// this process's committed native epoch, its unretired mailbox custody
+    /// and an active lifecycle, which every native write needs. None of a
+    /// press's own checks (`admit_display_brightness`). The exact device is
+    /// the transport's check, before the write. So a key that an earlier
+    /// Service process left asserted comes up as soon as this process may
+    /// write.
+    /// Lost custody integrity is retained by the check itself
+    /// (`GuardedReadCustody`), and the request then fails.
+    fn may_release_display_brightness(mailbox: &MailboxSource) -> bool {
+        matches!(mailbox, MailboxSource::Reader(reader) if reader.custody().authorize().is_some())
+    }
+
     /// Managed `SetDisplayBrightnessHidUsageAsync`.
     pub(in super::super) async fn set_display_brightness_hid_usage(
         &self,
@@ -237,6 +257,7 @@ impl Runtime {
             return Ok(Outcome::blocked(pause));
         }
         let lane = self.brightness.lane.get().map(Arc::as_ref);
+        let may_write = || Self::may_release_display_brightness(&mailbox);
         // A fatal admission is retained, as every other mutation retains it,
         // so later requests refuse before reaching the lane.
         let admit = || -> io::Result<Option<Box<dyn Fn() -> bool>>> {
@@ -249,8 +270,8 @@ impl Runtime {
                 .inspect_err(|error| remember_failure(&self.fatal, error))?;
             // Managed refuses a press while `WritesBlocked`, the pending
             // laptop-control record's pause included, with its device reply
-            // (ServiceControlRuntime.cs 3451-3459), after the release that an
-            // earlier press owes, which `set_usage` sends before it admits.
+            // (ServiceControlRuntime.cs 3451-3459), after a release, which
+            // `set_usage` sends before it admits.
             if reader.laptop_control_pause().is_some() {
                 return Ok(None);
             }
@@ -266,7 +287,8 @@ impl Runtime {
                 Err(_) => Ok(None),
             }
         };
-        let outcome = hid::set_usage(&self.brightness.held, lane, usage, deadline, admit).await?;
+        let held = &self.brightness.held;
+        let outcome = hid::set_usage(held, lane, usage, deadline, may_write, admit).await?;
         verify_retained_failure(&self.fatal)?;
         Ok(outcome)
     }
