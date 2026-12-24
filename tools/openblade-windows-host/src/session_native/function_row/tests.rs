@@ -1974,13 +1974,19 @@ fn the_hook_installs_after_the_prime_wait_without_a_signal_or_with_a_lost_worker
 /// Managed re-creates a source whose hook could not be kept after one second
 /// (`ObserveSourceCompletionAsync`): a run that retired cleanly because
 /// Windows kept removing its hook, or because a new one could not be
-/// installed, starts again after the backoff.
+/// installed, starts again after the backoff. It left nothing to settle, so it
+/// waits for no input.
 #[test]
 fn a_run_that_lost_its_hook_is_recreated_after_the_backoff() {
     for error in [HookError::HookLost, HookError::Replace(5)] {
         let now = Instant::now();
         let rig = Rig::new();
         rig.status("RZ09-0581", now);
+        {
+            let mut state = rig.hooks.0.lock().unwrap();
+            state.settle = Some(true);
+            state.down = true;
+        }
         let mut supervisor = rig.supervisor(local, ignore);
         supervisor.step(now, false).unwrap();
         rig.finish(Retirement {
@@ -1994,6 +2000,7 @@ fn a_run_that_lost_its_hook_is_recreated_after_the_backoff() {
         let state = rig.hooks.0.lock().unwrap();
         assert_eq!(state.starts.len(), 2, "{error:?}");
         assert!(state.starts[1].previous_windows_hook_retired);
+        assert_eq!(state.settled, 0, "{error:?}");
     }
 }
 

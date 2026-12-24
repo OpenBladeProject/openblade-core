@@ -1684,6 +1684,15 @@ fn a_layer_key_held_at_a_recovery_ends_with_its_release() {
                 return Ok(true);
             };
             time += 1;
+            // A repeat is no release, nor is one Raw Input cannot pair.
+            if now - at == Duration::from_millis(50) {
+                for key in [VOLUME_DOWN, VOLUME_UP] {
+                    assert!(edge(callback, key, true, time, now));
+                    if release != Release::Seen {
+                        feed.key(key.scan_code, 0, time + 100, Some(modern()));
+                    }
+                }
+            }
             // One key, then the other.
             let key = match now - at {
                 after if after == Duration::from_millis(100) => VOLUME_DOWN,
