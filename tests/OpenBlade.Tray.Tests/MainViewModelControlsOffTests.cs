@@ -9,7 +9,7 @@ namespace OpenBlade.Tray.Tests;
 public sealed partial class MainViewModelTests
 {
     private const string FansNotReturnedMessage =
-        "Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem.";
+        "Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file.";
 
     // A restart is offered only where the next start can find the cause gone.
     [Theory]
@@ -26,7 +26,7 @@ public sealed partial class MainViewModelTests
         string message = ControlsOffPresentation.Message((ControlsOffReason)value);
 
         Assert.StartsWith("Laptop controls are off because OpenBlade", message, StringComparison.Ordinal);
-        Assert.Contains("select Export diagnostics, then Report a problem.", message, StringComparison.Ordinal);
+        Assert.Contains("select Export diagnostics, then Report a problem and attach the file.", message, StringComparison.Ordinal);
         Assert.Equal(restartCanHelp, message.Contains("Restart the laptop. If controls stay off,", StringComparison.Ordinal));
         Assert.Equal(!restartCanHelp, message.Contains("Restarting won’t turn them back on.", StringComparison.Ordinal));
     }

@@ -10,19 +10,19 @@ internal static class ControlsOffPresentation
     {
         ControlsOffReason.None => string.Empty,
         ControlsOffReason.SessionInterrupted => TrayText.Get(
-            "Laptop controls are off because OpenBlade didn’t shut down properly earlier. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem."),
+            "Laptop controls are off because OpenBlade didn’t shut down properly earlier. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.SessionRecordUnreadable => TrayText.Get(
-            "Laptop controls are off because OpenBlade couldn’t read its record of earlier changes. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem."),
+            "Laptop controls are off because OpenBlade couldn’t read its record of earlier changes. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.SessionRecordFull => TrayText.Get(
-            "Laptop controls are off because OpenBlade’s record of earlier sessions is full. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem."),
+            "Laptop controls are off because OpenBlade’s record of earlier sessions is full. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.ChangeUnconfirmed => TrayText.Get(
-            "Laptop controls are off because OpenBlade couldn’t confirm an earlier change. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem."),
+            "Laptop controls are off because OpenBlade couldn’t confirm an earlier change. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.FansNotReturned => TrayText.Get(
-            "Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem."),
+            "Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.LaptopReadUnavailable => TrayText.Get(
-            "Laptop controls are off because OpenBlade couldn’t read the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem."),
+            "Laptop controls are off because OpenBlade couldn’t read the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.SavedSettingsUnreadable => TrayText.Get(
-            "Laptop controls are off because OpenBlade couldn’t read or save your settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem."),
+            "Laptop controls are off because OpenBlade couldn’t read or save your settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.InstallationUnverified => TrayText.Get(
             "Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation."),
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null),
