@@ -159,40 +159,64 @@ A process that cannot read an owner record gets no reader
 (`MailboxSource::NoReader`). Its status reports `writesBlocked` too and says
 that OpenBlade could not start reading the laptop.
 
-The laptop's owner does not see these texts yet. The reason travels only as
-English text in `message`, which the Tray must not interpret, so the Tray
-turns its controls off for `writesBlocked` and shows its own general
-sentence. That sentence advises Check current state, which cannot help in
-such a process.
-
-The Tray side is ready for a typed reason. `ControlsOffPresentation` in
-`OpenBlade.Tray.Core` holds one translated text for each reason: what is off,
-why, and what to do. Every page that offers a laptop control and the quick
-controls show it, and Check current state is hidden while it shows. Only the
-delegate `MainViewModel.ReadControlsOffReason` is still open: it answers
-`None` until the status carries the reason. The status member needs its own
-protocol version, with this mapping:
+The Tray does not read these texts, which stay for logs. It reads
+`ServiceStatusSnapshot.ControlsOffReason` (protocol 95) and shows its own
+translated text for each value: what is off, why, and what to do
+(`ControlsOffPresentation` in `OpenBlade.Tray.Core`). Every page that offers a
+laptop control and the quick controls show it, and Check current state is
+hidden while it shows, because it cannot help. A reason always comes with
+`writesBlocked` and never decides whether a write is allowed.
 
 | Value | Name | Native source |
 | --- | --- | --- |
-| 0 | `None` | Controls are not off for a lasting reason. The managed service always sends this. |
+| 0 | `None` | Nothing lasting keeps the controls off. The managed service always sends this. |
 | 1 | `SessionInterrupted` | `Unclean::UndrainedLaunch`, `Unclean::UnretiredOwner` |
 | 2 | `SessionRecordUnreadable` | `Unclean::OwnerSeal`, `Unclean::ThermalStage`, `Unclean::ThermalHistory` |
 | 3 | `SessionRecordFull` | `Unclean::OwnerBudget` |
 | 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled` |
 | 5 | `FansNotReturned` | `Unclean::FanOwned` |
-| 6 | `LaptopReadUnavailable` | `MailboxSource::NoReader` |
-| 7 | `SavedSettingsUnreadable` | Saved settings that could not be read at start |
+| 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
+| 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, or another program changed them (`Storage::configuration_held`) |
+| 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 
-A write gate that pauses later is not in the table. It reports
-`unconfirmedWrites`, and the Tray already asks for Check current state there.
+`Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
+causes hold, it names 8 before 6, then what the last process left, then 7:
+what went wrong in this process says what to do now.
 
-The texts send the owner to Export diagnostics in About. The Tray offers that
-command for as long as the Service answers, also when all controls are off,
-and the native Service answers the same request. No admitted package serves
-it yet (`service-diagnostics-export-v1`); the command then reports that the
-export failed. Before cutover the status has to carry the reason, and a
-package has to serve the export.
+Only a cause that stays until the process ends gives a reason. These block
+writes without one:
+
+- A write in doubt. It reports `unconfirmedWrites`, and Check current state
+  can settle it.
+- A read that failed or is too old, low power, a locked or remote session and
+  another controller. Each ends by itself or with the next read.
+- Saved settings that could not be opened. The same refusal comes from a
+  session change or a file that is open for a moment, and the next request
+  opens them again.
+- A journal record that could not be stored. It lasts until the next start, as a
+  reason would, but no value describes it yet: the Tray shows its general text,
+  or asks for Check current state when a write is in doubt.
+- A Stop that is running. It ends the custody too, but not because the
+  installation changed.
+
+Value 7 belongs to the signed-in user's settings. Another caller does not get
+it, and settings opened for another user start without it. The Service process
+usually ends as soon as its own files or its registration no longer verify, so
+the Tray then shows that the Service is not running. Value 8 is what is left:
+the Service still answers, but the handoff record it was admitted by can no
+longer be read or no longer matches.
+
+The texts, except the one for value 8, send the owner to Export diagnostics in
+About. The Tray offers that command for as long as the Service answers, also
+when all controls are off.
+
+Before cutover:
+
+- A package has to serve the diagnostics export. The native Service has it as
+  `service-diagnostics-export-v1`, and both package readers refuse that
+  feature. Until one is admitted, the command reports that the export failed,
+  and the texts for values 1 to 7 name a step that does not work. Admitting it
+  needs its own review.
 
 The journal is part of the rule because its rows belong to the run that
 wrote them. Setup's exit classification
