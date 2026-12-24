@@ -3,8 +3,9 @@
 //! `PersistHealth`). The Tray's diagnostics export reads it, and marks the log
 //! writers incomplete when one of the expected records is missing.
 //!
-//! The record is written when the log opens and again after each event the log
-//! could not keep, under the log's own lock. It carries counts, times, this
+//! The record is written when the log opens or cannot be opened, and again after
+//! each event the log could not keep, under the log's own lock. So an earlier
+//! record never stands for an Agent without a log. It carries counts, times, this
 //! build's version and fixed names: never an event, a path or a message. The
 //! failures an earlier Agent counted, managed or native, are kept.
 //!
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::time::{self, Ticks};
+use openblade_platform_windows::agent_diagnostics::{self, LogState, StoreObserver};
 
 /// The component name the export expects of either Agent.
 const COMPONENT: &str = "OpenBlade.SessionAgent";
@@ -52,13 +54,16 @@ struct Record {
 }
 
 /// Opens the Agent's log and keeps its record.
-pub(crate) fn register() -> Option<openblade_platform_windows::agent_diagnostics::Registration> {
-    let mut health = LogHealth::current_user().ok();
-    openblade_platform_windows::agent_diagnostics::register(Box::new(move |failure| {
-        if let Some(health) = &mut health {
-            health.update(failure);
-        }
-    }))
+pub(crate) fn register() -> Option<agent_diagnostics::Registration> {
+    agent_diagnostics::register(match LogHealth::current_user() {
+        Ok(health) => observer(health),
+        // The user's folder is unknown, so there is no log either.
+        Err(_) => Box::new(|_| ()),
+    })
+}
+
+fn observer(mut health: LogHealth) -> StoreObserver {
+    Box::new(move |state| health.update(state))
 }
 
 /// One Agent's writer of its record.
@@ -92,15 +97,21 @@ impl LogHealth {
         }
     }
 
-    /// The log opened (`None`) or failed to keep one event. Best effort: a
-    /// record that cannot be written is only counted, and the next one says so.
-    fn update(&mut self, failure: Option<&io::Error>) {
-        if self.write(failure, time::now()).is_err() {
+    /// Best effort: a record that cannot be written is only counted, and the
+    /// next one says so.
+    fn update(&mut self, state: LogState<'_>) {
+        if self.write(state, time::now()).is_err() {
             self.unwritten += 1;
         }
     }
 
-    fn write(&self, failure: Option<&io::Error>, now: Ticks) -> io::Result<()> {
+    fn write(&self, state: LogState<'_>, now: Ticks) -> io::Result<()> {
+        // Managed's stages.
+        let failure = match state {
+            LogState::Opened => None,
+            LogState::NotOpened(error) => Some(("Initialize", error)),
+            LogState::NotKept(error) => Some(("Append", error)),
+        };
         let mut record = self.read()?.unwrap_or(Record {
             component: COMPONENT.into(),
             failed_writes: 0,
@@ -114,12 +125,12 @@ impl LogHealth {
             last_failure_version: None,
         });
         let now = now.offset_text();
-        if let Some(error) = failure {
+        if let Some((stage, error)) = failure {
             record.failed_writes = record.failed_writes.saturating_add(1);
             record.last_failure = Some(json!({
                 "Component": "Diagnostics",
                 "Operation": "PersistentLog",
-                "Stage": "Append",
+                "Stage": stage,
                 "Reason": "LogWriteFailed",
                 "MayHaveSubmitted": false,
                 "NativeErrorCode": error.raw_os_error(),
@@ -194,7 +205,7 @@ mod tests {
         let scratch = Scratch::new("log-health");
         let (health, path) = agent(&scratch);
         health
-            .write(None, at("2026-12-23T10:00:00.0000000Z"))
+            .write(LogState::Opened, at("2026-12-23T10:00:00.0000000Z"))
             .unwrap();
         assert!(path.ends_with(r"health\OpenBlade.SessionAgent.health.json"));
         assert_eq!(
@@ -241,7 +252,7 @@ mod tests {
         });
         fs::write(&path, serde_json::to_vec(&managed).unwrap()).unwrap();
         health
-            .write(None, at("2026-12-23T10:00:00.0000000Z"))
+            .write(LogState::Opened, at("2026-12-23T10:00:00.0000000Z"))
             .unwrap();
         let started = record(&path);
         for member in [
@@ -261,7 +272,7 @@ mod tests {
         health.unwritten = 1;
         health
             .write(
-                Some(&io::Error::from_raw_os_error(112)),
+                LogState::NotKept(&io::Error::from_raw_os_error(112)),
                 at("2026-12-23T10:05:00.5000000Z"),
             )
             .unwrap();
@@ -274,11 +285,34 @@ mod tests {
         let (health, path) = agent(&scratch);
         let named = io::Error::other(r"C:\Users\someone\report.xml");
         health
-            .write(Some(&named), at("2026-12-23T10:00:00.0000000Z"))
+            .write(
+                LogState::NotKept(&named),
+                at("2026-12-23T10:00:00.0000000Z"),
+            )
             .unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("someone"));
         assert_eq!(record(&path)["LastFailure"]["NativeErrorCode"], Value::Null);
         assert_eq!(record(&path)["FailedWrites"], 1);
+    }
+
+    /// What `register` hands to the log. A healthy record of an earlier Agent
+    /// does not stand for one that has no log.
+    #[test]
+    fn the_observer_replaces_a_healthy_record_when_the_log_does_not_open() {
+        let scratch = Scratch::new("log-health");
+        let (health, path) = agent(&scratch);
+        let mut observer = observer(health);
+        observer(LogState::Opened);
+        assert_eq!(record(&path)["FailedWrites"], 0);
+        observer(LogState::NotOpened(&io::Error::from_raw_os_error(5)));
+        let replaced = record(&path);
+        assert_eq!(replaced["FailedWrites"], 1);
+        assert_eq!(replaced["LastFailure"]["Stage"], "Initialize");
+        assert_eq!(replaced["LastFailure"]["NativeErrorCode"], 5);
+        assert_eq!(replaced["LastFailureVersion"], "0.93.3");
+        observer(LogState::NotKept(&io::Error::from_raw_os_error(112)));
+        assert_eq!(record(&path)["FailedWrites"], 2);
+        assert_eq!(record(&path)["LastFailure"]["Stage"], "Append");
     }
 
     #[test]
@@ -292,12 +326,12 @@ mod tests {
             let (mut health, path) = agent(&scratch);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, foreign).unwrap();
-            health.update(None);
+            health.update(LogState::Opened);
             assert_eq!(fs::read(&path).unwrap(), foreign);
             assert_eq!(health.unwritten, 1);
             // The next record that can be written says so.
             fs::remove_file(&path).unwrap();
-            health.update(None);
+            health.update(LogState::Opened);
             assert_eq!(record(&path)["HealthPersistenceFailures"], 1);
         }
     }

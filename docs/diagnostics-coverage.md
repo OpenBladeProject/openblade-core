@@ -58,9 +58,9 @@ append and truncation failures, their source version and process, and missing
 required logging sources. Health survives a healthy helper restart. Its entry
 list describes the payload before the inventory and final manifest are added.
 The native Session Agent writes the same record as the managed one when its log
-opens and after each event the log could not keep. It keeps the counts and the
-last failure that are already there, and adds only the Windows error code of its
-own.
+opens or cannot be opened, and after each event the log could not keep. It keeps
+the counts and the last failure that are already there, and adds only the
+Windows error code of its own.
 An unavailable supplementary collector does not discard healthy evidence.
 Exact-identity exports continue to preserve their original bytes.
 

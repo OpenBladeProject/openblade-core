@@ -509,9 +509,19 @@ const FILES: [&str; 2] = [
 ];
 const LIMIT: u64 = 1024 * 1024;
 
-/// Told once that the log opened (`None`), and then of each event the log could
-/// not keep. It runs under the log's lock, so it must not record an event.
-pub type StoreObserver = Box<dyn FnMut(Option<&io::Error>) + Send>;
+/// How the log fares.
+#[derive(Clone, Copy, Debug)]
+pub enum LogState<'a> {
+    Opened,
+    /// This process has no log.
+    NotOpened(&'a io::Error),
+    /// The log did not keep one event.
+    NotKept(&'a io::Error),
+}
+
+/// Told once whether the log opened, and then of each event it could not keep.
+/// It runs under the log's lock, so it must not record an event.
+pub type StoreObserver = Box<dyn FnMut(LogState<'_>) + Send>;
 
 /// The open log: its directory handle and who hears whether it works.
 struct Sink {
@@ -520,18 +530,26 @@ struct Sink {
 }
 
 impl Sink {
-    fn open(directory: File, mut observer: StoreObserver) -> Self {
-        observer(None);
-        Self {
-            directory,
-            observer,
+    fn open(directory: io::Result<File>, mut observer: StoreObserver) -> Option<Self> {
+        match directory {
+            Ok(directory) => {
+                observer(LogState::Opened);
+                Some(Self {
+                    directory,
+                    observer,
+                })
+            }
+            Err(error) => {
+                observer(LogState::NotOpened(&error));
+                None
+            }
         }
     }
 
     fn store(&mut self, event: Event, limit: u64) -> io::Result<()> {
         let stored = store(&self.directory, event, limit);
         if let Err(error) = &stored {
-            (self.observer)(Some(error));
+            (self.observer)(LogState::NotKept(error));
         }
         stored
     }
@@ -554,11 +572,11 @@ pub fn register(observer: StoreObserver) -> Option<Registration> {
     if logs.is_some() {
         return None;
     }
-    *logs = Some(Sink::open(
-        open_logs(&custody::local_data().ok()?).ok()?,
+    *logs = Sink::open(
+        custody::local_data().and_then(|root| open_logs(&root)),
         observer,
-    ));
-    Some(Registration { _private: () })
+    );
+    logs.is_some().then_some(Registration { _private: () })
 }
 
 impl Drop for Registration {
@@ -761,10 +779,23 @@ mod tests {
         let previous = dir.join(FILES[1]);
         let limit = 220;
         let heard = Arc::new(Mutex::new(Vec::new()));
-        let mut sink = Sink::open(open_logs(&root).unwrap(), {
+        let observer = || -> StoreObserver {
             let heard = Arc::clone(&heard);
-            Box::new(move |failure| heard.lock().unwrap().push(failure.is_some()))
-        });
+            Box::new(move |state| {
+                heard.lock().unwrap().push(match state {
+                    LogState::Opened => "opened",
+                    LogState::NotOpened(_) => "not opened",
+                    LogState::NotKept(_) => "not kept",
+                });
+            })
+        };
+        // A file where the folder belongs.
+        fs::write(root.join("OpenBlade"), b"").unwrap();
+        assert!(Sink::open(open_logs(&root), observer()).is_none());
+        assert_eq!(*heard.lock().unwrap(), ["not opened"]);
+        fs::remove_file(root.join("OpenBlade")).unwrap();
+        heard.lock().unwrap().clear();
+        let mut sink = Sink::open(open_logs(&root), observer()).unwrap();
         for _ in 0..8 {
             sink.store(Event::BatteryCleanup, limit).unwrap();
         }
@@ -773,7 +804,7 @@ mod tests {
             limit,
         )
         .unwrap();
-        assert_eq!(*heard.lock().unwrap(), [false], "only that the log opened");
+        assert_eq!(*heard.lock().unwrap(), ["opened"], "and nothing else");
         for path in [&current, &previous] {
             assert!((1..=limit).contains(&fs::metadata(path).unwrap().len()));
         }
@@ -792,7 +823,7 @@ mod tests {
         fs::write(&other, b"original").unwrap();
         fs::hard_link(&other, &current).unwrap();
         assert!(sink.store(Event::BatteryCleanup, limit).is_err());
-        assert_eq!(*heard.lock().unwrap(), [false, true]);
+        assert_eq!(*heard.lock().unwrap(), ["opened", "not kept"]);
         assert_eq!(fs::read(&other).unwrap(), b"original");
         fs::remove_file(&current).unwrap();
         fs::remove_file(&other).unwrap();
