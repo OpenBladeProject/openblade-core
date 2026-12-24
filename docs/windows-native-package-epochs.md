@@ -176,7 +176,7 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled`, or a journal row this process left unsettled (`Storage::row_left_open`) |
 | 5 | `FansNotReturned` | `Unclean::FanOwned` |
 | 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
-| 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, or another program changed them (`Storage::configuration_held`) |
+| 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 | 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
 

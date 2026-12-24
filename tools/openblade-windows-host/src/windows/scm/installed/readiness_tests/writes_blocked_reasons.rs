@@ -180,6 +180,38 @@ async fn an_owner_run_that_may_not_be_recorded_is_named_until_the_process_ends()
     }
 }
 
+/// A battery change that is confirmed and recorded, and whose saved settings
+/// then cannot be read, is no missing record and leaves nothing unconfirmed.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn settings_unread_after_a_recorded_change_are_named_as_settings() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.files.fail_settings_after.store(62, Ordering::Release);
+    let limit = json!({"chargeLimitPercent": 70});
+    let request = |id| battery_request(id, "setBatteryPolicy", limit.clone());
+    let refused = rig.request(request(91)).await;
+    assert_eq!(refused["result"]["status"], 2);
+    let message = refused["result"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("The change is confirmed and recorded"),
+        "{message}"
+    );
+    for _ in 0..2 {
+        let held = answered(&rig).await;
+        assert_eq!(reason(&held), ControlsOff::SavedSettingsUnreadable as i32);
+        assert!(blocked(&held));
+        let held = serde_json::to_value(&held).unwrap();
+        assert_eq!(held["unconfirmedWrites"], json!([]));
+    }
+    assert_eq!(rig.request(request(92)).await["result"]["status"], 2);
+    let writes = rig.port.state.lock().unwrap().writes;
+    rig.stop().await;
+    let restarted = Rig::restarted(rig.files.clone());
+    assert_eq!(reason(&answered(&restarted).await), 0);
+    assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+    restarted.stop().await;
+}
+
 /// Another user's request opens another store, and this user's next one a
 /// third: each reads the files afresh. A reason ends there only with its cause.
 /// Unstored settings and records end and writes are admitted again. An unsettled

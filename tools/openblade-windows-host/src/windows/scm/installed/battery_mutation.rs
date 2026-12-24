@@ -520,8 +520,9 @@ impl Permit for BatteryPermit {
                 (None, Some(r)) => (r.source, r.desired),
                 _ => return Err(io::ErrorKind::PermissionDenied.into()),
             };
+            // It only reads the saved settings: the row above is stored.
             if let Err(e) = self.storage.commit_battery(source, desired) {
-                self.storage.quarantine_settlement()?;
+                self.storage.hold_unread_settings()?;
                 return Err(e);
             }
             if matches!(progress, 72 | 73) && desired.temporary {

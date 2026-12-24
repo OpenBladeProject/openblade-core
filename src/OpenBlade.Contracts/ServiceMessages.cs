@@ -522,7 +522,8 @@ public enum ControlsOffReason
     FansNotReturned = 5,
     // The service has no working reader for this laptop.
     LaptopReadUnavailable = 6,
-    // Saved settings were not stored, or changed outside the service.
+    // Saved settings were not stored, could not be read after a change, or changed
+    // outside the service.
     SavedSettingsUnreadable = 7,
     // The installed files of the running service no longer verify.
     InstallationUnverified = 8,

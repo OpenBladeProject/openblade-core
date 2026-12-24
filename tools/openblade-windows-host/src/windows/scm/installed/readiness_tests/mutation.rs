@@ -156,6 +156,10 @@ struct MemoryFiles {
     release_read_notify: Arc<tokio::sync::Notify>,
     fail_terminal: Arc<AtomicBool>,
     fail_battery_settled: Arc<AtomicBool>,
+    // Fails the first read of the saved battery configuration after the journal
+    // ends in a row of this progress, 0 for none.
+    #[cfg(feature = "service-battery-policy-v1")]
+    fail_settings_after: Arc<AtomicU8>,
     fail_prepared: Arc<AtomicU8>,
     fail_first_intent: Arc<AtomicU8>,
     /// The progress of a journal row whose publication fails, 0 for none. It
@@ -334,7 +338,19 @@ impl Files for MemoryFiles {
                 }
             }
         }
-        Ok(self.bytes.lock().unwrap().get(name).cloned())
+        let files = self.bytes.lock().unwrap();
+        #[cfg(feature = "service-battery-policy-v1")]
+        if name.starts_with("battery-configuration") {
+            let after = self.fail_settings_after.load(Ordering::Acquire);
+            let last = files
+                .get(CUSTODY_JOURNAL)
+                .and_then(|rows| last_progress(rows));
+            if after != 0 && last == Some(after.into()) {
+                self.fail_settings_after.store(0, Ordering::Release);
+                return Err(io::Error::other("injected configuration read failure"));
+            }
+        }
+        Ok(files.get(name).cloned())
     }
     #[cfg(feature = "service-profiles-v1")]
     fn remove(&self, name: &str, expected: &[u8]) -> io::Result<()> {
