@@ -93,12 +93,8 @@ impl WindowsInstalledServiceAuthority {
         let registration = Registration::open("OpenBlade")?;
         let first = registration.query(&command, SERVICE_AUTO_START)?;
         let pid = classify_service(first, None)?;
-        let process = opened(open_process(pid), || {
-            registration.query(&command, SERVICE_AUTO_START)
-        })?;
-        wait(&process)?;
-        let (actual, created, image) = metadata(&process)?;
-        wait(&process)?;
+        let (process, (actual, created, image)) =
+            open_service(pid, || registration.query(&command, SERVICE_AUTO_START))?;
         if actual != pid.get() || image != package.service_path || created == 0 {
             return Err(ServiceAuthorityError::Denied(deny()));
         }
@@ -122,22 +118,34 @@ impl WindowsInstalledServiceAuthority {
         Ok(generation)
     }
 }
-/// The one and only PID open. Inheritance is false and no token rights or
-/// process QUERY_INFORMATION are requested by this readonly supplier.
-fn open_process(pid: NonZeroU32) -> io::Result<OwnedHandle> {
+/// The Service's process under the PID the SCM just named, with what identifies
+/// it. This is the one and only PID open. Inheritance is false and no token
+/// rights or process QUERY_INFORMATION are requested by this readonly supplier.
+fn open_service(
+    pid: NonZeroU32,
+    registration: impl FnOnce() -> io::Result<crate::scm_identity::ScmEvidence>,
+) -> Result<(OwnedHandle, Identity), ServiceAuthorityError> {
     // SAFETY: a plain open by PID; a non-null result is an owned handle.
-    unsafe {
+    let process = unsafe {
         let raw = OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
             0,
             pid.get(),
         );
         if raw.is_null() {
-            return Err(io::Error::last_os_error());
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(OwnedHandle::from_raw_handle(raw))
         }
-        Ok(OwnedHandle::from_raw_handle(raw))
-    }
+    };
+    let process = opened(process, registration)?;
+    wait(&process)?;
+    let identity = metadata(&process)?;
+    wait(&process)?;
+    Ok((process, identity))
 }
+/// A process's PID, creation time and image path.
+type Identity = (u32, u64, std::path::PathBuf);
 /// The Service's process can end after the SCM named it and before this open.
 /// Windows then answers that no process has this PID (error 87: with these
 /// fixed rights and a nonzero PID it has no other meaning), so the Service is
@@ -271,7 +279,7 @@ fn wait(process: &OwnedHandle) -> Result<(), ServiceAuthorityError> {
         _ => Err(ServiceAuthorityError::Denied(deny())),
     }
 }
-fn metadata(process: &OwnedHandle) -> io::Result<(u32, u64, std::path::PathBuf)> {
+fn metadata(process: &OwnedHandle) -> io::Result<Identity> {
     let mut created = FILETIME::default();
     let mut exit = FILETIME::default();
     let mut kernel = FILETIME::default();
@@ -351,23 +359,35 @@ mod tests {
     #[test]
     fn a_process_that_ended_before_its_open_is_unavailable() {
         // Windows gives no process a PID this high.
-        let gone = open_process(NonZeroU32::new(u32::MAX - 3).unwrap());
-        assert_eq!(
-            gone.as_ref().unwrap_err().raw_os_error(),
-            Some(ERROR_INVALID_PARAMETER as i32)
-        );
-        assert!(open_process(NonZeroU32::new(std::process::id()).unwrap()).is_ok());
+        let gone = NonZeroU32::new(u32::MAX - 3).unwrap();
         // Whether the SCM has noticed yet makes no difference.
-        assert!(matches!(
-            opened(gone, || Ok(scm(SERVICE_RUNNING, 17, true))),
-            Err(ServiceAuthorityError::Unavailable)
-        ));
-        for state in [SERVICE_START_PENDING, SERVICE_STOP_PENDING, SERVICE_STOPPED] {
+        for (state, pid) in [
+            (SERVICE_RUNNING, gone.get()),
+            (SERVICE_START_PENDING, 0),
+            (SERVICE_STOP_PENDING, gone.get()),
+            (SERVICE_STOPPED, 0),
+        ] {
             assert!(matches!(
-                opened(ended(), || Ok(scm(state, 0, true))),
+                open_service(gone, || Ok(scm(state, pid, true))),
                 Err(ServiceAuthorityError::Unavailable)
             ));
         }
+        assert!(matches!(
+            open_service(gone, || Ok(scm(SERVICE_STOPPED, 0, false))),
+            Err(ServiceAuthorityError::Denied(_))
+        ));
+    }
+
+    #[test]
+    fn a_running_process_is_opened_and_identified() {
+        let own = NonZeroU32::new(std::process::id()).unwrap();
+        let Ok((process, (pid, created, image))) = open_service(own, || panic!("it runs")) else {
+            panic!("own process");
+        };
+        assert_eq!(pid, own.get());
+        assert_ne!(created, 0);
+        assert_eq!(image, std::env::current_exe().unwrap());
+        assert!(wait(&process).is_ok());
     }
 
     #[test]
