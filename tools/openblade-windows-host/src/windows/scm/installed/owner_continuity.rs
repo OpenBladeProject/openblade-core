@@ -160,10 +160,13 @@ pub(in crate::installed) struct Lasting {
     /// The saved settings were not stored, or changed outside this process
     /// (`Storage::configuration_held`).
     pub(in crate::installed) settings_held: bool,
-    /// A record of a change was not stored or settled (`Storage::journal_held`).
+    /// A record of a change was not stored or settled (`Storage::journal_held`),
+    /// or the owner run's own, which the first change opens
+    /// (`ActivationFailure::Uncertain`): no command was sent, and Stop closes
+    /// that run where it can.
     /// It stays set beside `row_open` and `settings_held`, which name the cause
     /// then. Alone it means that nothing known was left behind.
-    pub(in crate::installed) journal_held: bool,
+    pub(in crate::installed) record_unstored: bool,
 }
 impl Lasting {
     /// The one mapping to the contract's reasons. What went wrong in this
@@ -188,7 +191,9 @@ impl Lasting {
             Some(Unclean::FanOwned) => Some(ControlsOff::FansNotReturned),
             None if self.row_open => Some(ControlsOff::ChangeUnconfirmed),
             None if self.settings_held => Some(ControlsOff::SavedSettingsUnreadable),
-            None => self.journal_held.then_some(ControlsOff::ChangeNotRecorded),
+            None => self
+                .record_unstored
+                .then_some(ControlsOff::ChangeNotRecorded),
         }
     }
 }

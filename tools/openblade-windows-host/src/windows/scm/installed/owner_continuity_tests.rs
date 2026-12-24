@@ -831,7 +831,7 @@ fn every_lasting_cause_has_one_reason() {
             unclean: Some(unclean),
             row_open: true,
             settings_held: true,
-            journal_held: true,
+            record_unstored: true,
             ..Lasting::default()
         }
         .reason()
@@ -853,7 +853,7 @@ fn every_lasting_cause_has_one_reason() {
     }
     assert_eq!(Lasting::default().reason(), None);
     let mut lasting = Lasting {
-        journal_held: true,
+        record_unstored: true,
         ..Lasting::default()
     };
     assert_eq!(lasting.reason(), Some(ControlsOff::ChangeNotRecorded));

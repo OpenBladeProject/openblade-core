@@ -155,6 +155,31 @@ async fn a_passing_refusal_gives_no_reason() {
     rig.stop().await;
 }
 
+/// The first change opens the owner run. When its record may not have been
+/// stored, this process never writes and never reads the laptop again, so the
+/// same reason holds. A run that was certainly not opened can be opened by the
+/// next change.
+#[tokio::test]
+async fn an_owner_run_that_may_not_be_recorded_is_named_until_the_process_ends() {
+    for (refusal, expected) in [(1, 0), (2, ControlsOff::ChangeNotRecorded as i32)] {
+        let rig = Rig::new(MemoryFiles::default());
+        rig.custody
+            .activation_refusal
+            .store(refusal, Ordering::Release);
+        assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+        rig.custody.activation_refusal.store(0, Ordering::Release);
+        for _ in 0..2 {
+            let status = answered(&rig).await;
+            assert_eq!(reason(&status), expected);
+            assert_eq!(blocked(&status), expected != 0);
+        }
+        let next = rig.set(92, value(1, 1)).await;
+        assert_eq!(next["result"]["status"], if expected == 0 { 1 } else { 2 });
+        let writes = rig.port.state.lock().unwrap().writes;
+        assert_eq!(writes == 0, expected != 0);
+    }
+}
+
 /// How a change of the test below ends.
 #[derive(Clone, Copy, Debug)]
 enum Ends {

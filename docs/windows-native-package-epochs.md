@@ -178,7 +178,7 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
 | 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
-| 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`) |
+| 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
 
 `Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
 causes hold, it names 8 before 6, then what the last process left, then a row
@@ -194,6 +194,11 @@ writes without one:
   opens them again.
 - A Stop that is running. It ends the custody too, but not because the
   installation changed.
+- Fan Stop that needs recovery (`Startup::fenced`). It lasts until the process
+  ends too, but none of the values is true for it: the fans may already be back
+  under automatic control, and a restart can clear it. `fanStopStatus` names it
+  with the state `RecoveryRequired` and its own text, which the Tray shows on
+  the fan page.
 
 A change that stopped after its first journal row leaves that row unsettled: a
 write whose result the laptop did not confirm, or a later row that could not be
@@ -203,10 +208,11 @@ status gives value 4 once that change has ended, and so does the next start,
 which finds the same row. When the intent row was left as a half-written stage,
 the next start gives value 2 instead.
 
-Value 9 means that nothing known was left behind: the first row of a change
-could not be stored, and no command was sent. The Tray asks for a restart, and
-the controls come back when the failure left no stage and no row. If it did
-leave one, the next start names it with value 2 or 4.
+Value 9 means that nothing known was left behind. The first row of a change
+could not be stored, or the record that opens the owner run for it, and no
+command was sent. The Tray asks for a restart, and the controls come back when
+the failure left no stage, no row and no open run. If it did leave one, the
+next start names it with value 1, 2 or 4.
 
 An interrupted fan change is an unsettled row too, and today value 4 names it at
 once. A Service that reads the fans again after an interruption may close that

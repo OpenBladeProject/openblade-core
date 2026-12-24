@@ -1813,6 +1813,10 @@ pub(super) struct ReadSource {
     // A read job ended in an error, and its custody was revoked for it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     reader_lost: Rc<std::cell::Cell<bool>>,
+    // The owner run's record, which the first change opens, may not have been
+    // stored: this process never writes.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    run_unrecorded: Rc<std::cell::Cell<bool>>,
     // Whether the journal ended in an unsettled row before the running write
     // job (`job_started`).
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -2016,6 +2020,8 @@ impl ReadSource {
             activated: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             reader_lost: Rc::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            run_unrecorded: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             row_open_before: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3452,7 +3458,7 @@ impl ReadSource {
             unclean,
             row_open: fence.row_open && !running,
             settings_held: fence.settings_held && !running,
-            journal_held: fence.journal_held && !running,
+            record_unstored: (fence.journal_held && !running) || self.run_unrecorded.get(),
         };
         value
             .with_recovery_only(unclean.map(Unclean::message))
@@ -3954,8 +3960,11 @@ impl ReadSource {
         if !self.activated.get() {
             self.phase.set(MutationPhase::Fenced);
             if let Err(failure) = self.lease.activate_mutation() {
-                if matches!(&failure, ActivationFailure::KnownUnpublished(_)) {
-                    self.phase.set(MutationPhase::ReaderDrain);
+                match &failure {
+                    ActivationFailure::KnownUnpublished(_) => {
+                        self.phase.set(MutationPhase::ReaderDrain);
+                    }
+                    ActivationFailure::Uncertain(_) => self.run_unrecorded.set(true),
                 }
                 return Err(failure.error());
             }
