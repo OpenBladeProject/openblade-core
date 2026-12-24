@@ -332,6 +332,10 @@ pub(crate) enum Refusal {
     /// power class, with managed's reason when managed refuses it too
     /// (`fan_recipe::Plan::refusal`); nothing was prepared or submitted.
     NoFanRecipe(Option<&'static str>),
+    /// The performance selector or a manual flag changed before the first
+    /// setter of a return to Automatic that rereads them
+    /// (`fan_recipe::return_stage_holds`): only the Prepared row was written.
+    SelectorChanged,
 }
 
 /// The journal rows each setter appends after the pace check: its intent row

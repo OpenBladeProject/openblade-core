@@ -4002,7 +4002,7 @@ impl Permit for RequestPermit {
             }
             Refusal::ThermalPending => Cause::ThermalPending(PENDING_PERFORMANCE),
             // Only a fan request selects a fan recipe.
-            Refusal::NoFanRecipe(_) => return,
+            Refusal::NoFanRecipe(_) | Refusal::SelectorChanged => return,
         });
     }
     fn retired(&self) -> io::Result<Settlement> {
