@@ -1180,13 +1180,20 @@ async fn the_entry_supply_follows_windows_power_after_the_job() {
 /// is discarded, whatever it read, so the Stop is refused, as unobserved
 /// once its 07/8C query was sent. A Stop starts only once the controller
 /// appears after that check.
+///
+/// Each Stop runs on a frozen clock: a status observer a loaded host starts
+/// more than `status_source::REFRESH_BUDGET` late leaves the request no
+/// evidence, which refuses the Stop with its admission intact.
 #[tokio::test]
 async fn admission_lost_at_each_authorization_never_admits_a_discarded_reading() {
     let mut discarded = 0;
     for n in 1..=64usize {
         let guarded = guarded();
-        fresh_observe(&guarded.rig).await;
-        let (reads, sent) = guarded.since();
+        let (reads, sent) = frozen(&guarded.rig.port, async {
+            fresh_observe(&guarded.rig).await;
+            guarded.since()
+        })
+        .await;
         // Whether the entry job's result is discarded: its admission was
         // lost by its retirement, or is lost at the worker's check that
         // follows it, the next fresh authorization. Unset while nothing
@@ -1200,7 +1207,7 @@ async fn admission_lost_at_each_authorization_never_admits_a_discarded_reading()
             );
         }));
         guarded.rig.custody.refuse_at.store(n, Ordering::Release);
-        let reply = guarded.stop(1).await;
+        let reply = frozen(&guarded.rig.port, guarded.stop(1)).await;
         let lost = guarded.rig.custody.fresh_refuse.load(Ordering::Acquire);
         let queried = guarded.power_reads() > reads;
         {
@@ -1223,7 +1230,7 @@ async fn admission_lost_at_each_authorization_never_admits_a_discarded_reading()
         }
         guarded.rig.port.state.lock().unwrap().on_mutation_retired = None;
         if !lost {
-            assert_eq!(guarded.starts(), 1, "{n}");
+            assert_eq!(guarded.starts(), 1, "{n} {reply}");
             break;
         }
         assert!(n < 64, "admission was still lost at {n}");
