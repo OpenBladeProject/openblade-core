@@ -83,23 +83,24 @@ async fn a_controller_dropped_startup_pauses_the_next_power_change() {
 }
 
 /// A report's or a save's capture refused for a competing controller drops
-/// the pair's debt and ends startup, as the lifecycle's does, though the save
-/// is stored. Once the
-/// controller leaves, a renewal writes nothing over a change recorded
+/// the pair's debt and ends startup, as the lifecycle's does, whether or not
+/// the save is stored. Once the controller leaves, a renewal writes nothing over a change recorded
 /// outside OpenBlade, and a changed report compares that change and pauses.
 #[tokio::test]
 async fn a_capture_refused_for_a_controller_ends_startup() {
-    for save in [false, true] {
+    for (save, locked) in [(false, false), (true, false), (true, true)] {
         let rig = rig_at(files_with_game(json!({"pluggedIn":{"performance":0}})), 0);
         rig.custody.controller.store(true, Ordering::Release);
+        rig.custody.console_locked.store(locked, Ordering::Release);
         let (reply, status) = if save {
             let update = update(1, &with_game_performance(&rig.files, 0));
-            (rig.request(update).await, 0)
+            (rig.request(update).await, if locked { 2 } else { 0 })
         } else {
             (report(&rig, 1, Some(r"C:\Tools\Other.exe")).await, 2)
         };
         assert_eq!(reply["result"]["status"], status, "{save}: {reply}");
         assert_eq!(owed(&rig), None, "{save}");
+        rig.custody.console_locked.store(false, Ordering::Release);
         rig.custody.controller.store(false, Ordering::Release);
         observe(&rig, 1).await;
         // Performance, outside OpenBlade.

@@ -3845,10 +3845,9 @@ Native differs from managed in these ways:
 - Power. Without that feature AC is classified only from this user's last
   step, as described above; managed reads the adapter itself.
 - Absent member. The member is absent, where managed publishes a Paused
-  row, under a fence held by another user and for a preserved aggregate,
-  since the saved-intent reads before it fail. Where the write capture is
-  refused it comes from the [saved view](#saved-settings-while-writes-are-refused)
-  and is always Paused.
+  row, for a preserved aggregate, since the saved-intent reads before it
+  fail. Where the write capture is refused it comes from the
+  [saved view](#saved-settings-while-writes-are-refused) and is always Paused.
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from
   the confirmed state the status already carries.

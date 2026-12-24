@@ -1680,7 +1680,7 @@ impl Runtime {
     }
     /// Whether another user's fan write has not joined or is pending, or that
     /// user still owes a manual-fan release: that user's store must stay cached.
-    pub(super) fn fan_cross_user(&self, sid: &str, session: u32) -> bool {
+    fn fan_cross_user(&self, sid: &str, session: u32) -> bool {
         let pending = self.fan_pending.borrow().clone();
         let owner = self.fan_owner.borrow().clone();
         pending.iter().chain(owner.iter()).any(|p| {

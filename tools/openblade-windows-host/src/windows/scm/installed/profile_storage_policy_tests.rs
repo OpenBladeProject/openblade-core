@@ -581,3 +581,28 @@ fn defaults_an_earlier_run_did_not_finish_are_written_or_stay_closed() {
         }
     }
 }
+
+/// Defaults the store reads back as other bytes are taken out again and held,
+/// as a migration is: nothing is written for that account until a restart.
+#[test]
+fn defaults_the_store_does_not_hold_are_quarantined_until_a_restart() {
+    let mut quarantined = 0;
+    for write in 0..8 {
+        forget_mismatches();
+        let model = Model::default();
+        model.fail(write, Fault::Padded);
+        let write_defaults = || model.storage().materialise_defaults(|| Ok(()));
+        match write_defaults() {
+            Err(error) if error.to_string() == QUARANTINE_BLOCKED => quarantined += 1,
+            _ => continue,
+        }
+        assert!(model.snapshot().is_empty(), "{write}");
+        let writes = model.writes.load(Ordering::Acquire);
+        let error = write_defaults().unwrap_err();
+        assert_eq!(error.to_string(), QUARANTINE_BLOCKED, "{write}");
+        assert_eq!(model.writes.load(Ordering::Acquire), writes, "{write}");
+        forget_mismatches();
+        write_defaults().unwrap();
+    }
+    assert!(quarantined > 0);
+}

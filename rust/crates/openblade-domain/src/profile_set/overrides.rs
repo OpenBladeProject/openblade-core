@@ -190,7 +190,8 @@ fn normalize(mut state: Overrides, schema: i32) -> Overrides {
 }
 
 /// Managed `PersistentOverrideStore.Validate`. The decoder already bound the
-/// Custom levels, the clock offsets and the fan details.
+/// Custom levels, the clock offsets and the fan details, so an undefined fan
+/// mode has no details that match it.
 fn validate(state: &Overrides) -> Result<(), Invalid> {
     if state.performance.is_some_and(|value| !value.is_defined()) {
         return Err(invalid("The persistent performance override is undefined."));
@@ -210,9 +211,6 @@ fn validate(state: &Overrides) -> Result<(), Invalid> {
         return Err(invalid(
             "The persistent GPU clock tuning override is invalid.",
         ));
-    }
-    if state.fans.is_some_and(|fans| !fans.is_defined()) {
-        return Err(invalid("The persistent fan override is undefined."));
     }
     if state.fans != state.fan_control.as_ref().map(|control| control.mode) {
         return Err(invalid(

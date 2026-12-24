@@ -267,6 +267,8 @@ fn nothing_is_migrated_unless_the_rest_of_the_store_is_admitted() {
     model.fail(0, Fault::Before);
     assert!(open(&model).is_err());
     assert_eq!(model.snapshot()[OVERRIDES], prior);
+    let touched = |entry: &String| entry.contains(OVERRIDES);
+    assert!(!model.log.lock().unwrap().iter().any(touched));
     model.faults.lock().unwrap().clear();
     open(&model).unwrap();
     let after = model.snapshot();

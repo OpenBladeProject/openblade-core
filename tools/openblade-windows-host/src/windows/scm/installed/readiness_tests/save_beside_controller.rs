@@ -41,9 +41,10 @@ async fn a_changed_profile_is_stored_and_never_applied() {
     rig.custody.controller.store(false, Ordering::Release);
     let renewed = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
     assert_eq!(renewed["result"]["status"], 0, "{renewed}");
-    let port = rig.port.state.lock().unwrap();
-    assert_eq!((port.writes, port.sent.len()), (written, sent));
-    drop(port);
+    {
+        let port = rig.port.state.lock().unwrap();
+        assert_eq!((port.writes, port.sent.len()), (written, sent));
+    }
     rig.stop().await;
 }
 
@@ -94,4 +95,39 @@ async fn every_other_refusal_stands_beside_a_controller() {
         assert_eq!(*rig.files.bytes.lock().unwrap(), prior, "{n}");
         rig.stop().await;
     }
+}
+
+/// A fatal admission error in the save's own capture ends the exchange as
+/// every other capture's does.
+#[tokio::test]
+async fn a_fatal_error_beside_a_controller_ends_the_exchange() {
+    let rig = rig_at(files_with_game(json!({"pluggedIn":{"performance":2}})), 0);
+    report_game(&rig).await;
+    let request = update(1, &with_game_performance(&rig.files, 0));
+    rig.custody.controller.store(true, Ordering::Release);
+    rig.custody.storage_fatal.store(true, Ordering::Release);
+    let (mut client, server) = duplex(65536);
+    let source = rig.source.clone();
+    let publications = source.lock().await.publications();
+    let served = serve_connection(
+        Box::new(SidStream {
+            inner: test_stream(server, USER, Fault::None),
+            sid: SID.to_owned(),
+        }),
+        source,
+        publications,
+        Rc::new(Subscriptions::new(2)),
+    );
+    let exchange = async {
+        crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&request).unwrap())
+            .await
+            .unwrap();
+        crate::service_frame::read_payload(&mut client).await
+    };
+    let (served, reply) = tokio::join!(served, exchange);
+    assert!(
+        matches!(served, Err(ExchangeError::Runtime(_))),
+        "{served:?}"
+    );
+    assert!(reply.is_err());
 }

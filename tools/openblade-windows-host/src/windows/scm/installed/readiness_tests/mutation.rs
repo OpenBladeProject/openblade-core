@@ -143,7 +143,8 @@ struct MemoryFiles {
     roll_settled: Arc<AtomicBool>,
     fail_quota_read: Arc<AtomicBool>,
     // Fails the next read of the saved preferences once: 1 with an
-    // ordinary I/O error, 2 with fatal admission evidence.
+    // ordinary I/O error, 2 with fatal admission evidence. 3 fails
+    // every read with an ordinary I/O error until it is cleared.
     #[cfg(feature = "service-profile-triggers-v1")]
     fail_preferences_read: Arc<AtomicU8>,
     // Counts the reads of the saved preferences.
@@ -316,9 +317,13 @@ impl Files for MemoryFiles {
         #[cfg(feature = "service-profile-triggers-v1")]
         if name == "battery-preferences.json" {
             self.preferences_reads.fetch_add(1, Ordering::AcqRel);
-            match self.fail_preferences_read.swap(0, Ordering::AcqRel) {
+            let fault = self.fail_preferences_read.load(Ordering::Acquire);
+            if fault != 3 {
+                self.fail_preferences_read.store(0, Ordering::Release);
+            }
+            match fault {
                 0 => {}
-                1 => return Err(io::Error::other("injected preferences read failure")),
+                1 | 3 => return Err(io::Error::other("injected preferences read failure")),
                 _ => {
                     return Err(
                         crate::installed::readiness::thermal_mutation::fatal_admission(
@@ -1761,6 +1766,7 @@ impl Rig {
             }
             // Production's view capture checks the same and nothing else.
             if admission == crate::installed::readiness::thermal_mutation::Capture::View {
+                #[cfg(feature = "service-profile-triggers-v1")]
                 if fresh.storage_fatal.load(Ordering::Acquire) {
                     return Err(
                         crate::installed::readiness::thermal_mutation::fatal_admission(
@@ -2994,7 +3000,14 @@ async fn installed_later_submission_readback_and_custody_failures_never_publish_
         } else {
             // Authority loss cannot publish even the independently confirmed
             // late result as current private state. Reading does not replay it.
-            assert!(status["status"]["performanceOverride"].is_null());
+            // The saved view shows what is stored, and confirms nothing.
+            let stored = rig.files.read("manual-overrides.json").unwrap();
+            let stored: Value =
+                stored.map_or(Value::Null, |bytes| serde_json::from_slice(&bytes).unwrap());
+            let saved = &stored["overrides"]["performance"];
+            assert_eq!(saved, &json!(1));
+            assert_eq!(&status["status"]["performanceOverride"]["value"], saved);
+            assert!(status["status"]["confirmedState"].is_null());
             assert_eq!(rig.get().await["status"]["writesBlocked"], true);
         }
         {

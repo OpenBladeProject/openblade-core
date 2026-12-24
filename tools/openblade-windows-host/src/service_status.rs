@@ -2986,6 +2986,14 @@ pub(crate) use openblade_domain::thermal_history::validate_gpu_tuning;
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 impl Snapshot {
+    /// The saved battery settings alone, in a status that confirms no device
+    /// reading.
+    pub(crate) fn saved_battery_settings(
+        self,
+        saved: openblade_domain::battery_history::Desired,
+    ) -> Self {
+        self.battery_projection(Some(saved), None, "")
+    }
     pub(crate) fn battery_projection(
         mut self,
         desired: Option<openblade_domain::battery_history::Desired>,

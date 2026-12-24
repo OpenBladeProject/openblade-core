@@ -70,17 +70,14 @@ impl Runtime {
         }
     }
 
-    /// The store of `Capture::View`, behind the fences that keep another
-    /// user's store while it still owes the device something.
+    /// The store of `Capture::View`. Another user's store that still owes the
+    /// device something does not matter here: this neither evicts nor uses it.
     fn saved_view(
         &self,
         sid: &str,
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<Arc<Storage>> {
-        if self.fan_cross_user(sid, session) || self.temporary_cross_user(sid, session) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
         let (storage, fresh) = (self.factory)(sid, session, custody, Capture::View)?;
         fresh.verify_health()?;
         Ok(storage)
@@ -175,7 +172,7 @@ impl Runtime {
         };
         let (desired, limit, protection) = store.saved_battery(source)?;
         Ok(projected
-            .battery_projection(Some(desired), None, "")
+            .saved_battery_settings(desired)
             .with_battery_overrides(limit, protection))
     }
 }

@@ -327,9 +327,10 @@ async fn unreadable_preferences_count_as_the_policy_off() {
     let rig = rig_with(files.clone()).await;
     rig.start_static_renderer().await;
     competitor(&rig, true, false);
-    files.fail_preferences_read.store(1, Ordering::Release);
+    // The status of the exchange reads the saved settings too.
+    files.fail_preferences_read.store(3, Ordering::Release);
     assert_ne!(set(&rig, 2, STATIC).await.0, 1);
-    assert_eq!(files.fail_preferences_read.load(Ordering::Acquire), 0);
+    files.fail_preferences_read.store(0, Ordering::Release);
     assert!(rig.runtime.keepalive_due_for_tests().is_none(), "retired");
     assert!(!rig.runtime.explicit_lighting_for_tests());
     rig.stop().await;

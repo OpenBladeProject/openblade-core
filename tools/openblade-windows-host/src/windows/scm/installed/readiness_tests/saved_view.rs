@@ -140,6 +140,26 @@ async fn saved_settings_stay_shown_when_writes_become_refused() {
     }
 }
 
+/// The policy a fan request retains is admitted by that request's own capture,
+/// which ends when anything refuses a write.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn saved_settings_stay_shown_after_a_fan_request() {
+    let rig = fan_rig_with(0, 0, 2);
+    rig.get().await;
+    let reply = rig.request(fan_request(101, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let saved = rig.get().await["status"]["fanOverride"].clone();
+    assert!(!saved.is_null());
+    rig.custody.controller.store(true, Ordering::Release);
+    let status = rig.get().await["status"].clone();
+    assert_eq!(status["fanOverride"], saved, "{status}");
+    assert_eq!(status["writesBlocked"], true);
+    // The owned fans go back once it leaves.
+    rig.custody.controller.store(false, Ordering::Release);
+    rig.stop().await;
+}
+
 /// The settings are the console user's. Another signed-in user, whose store
 /// this Service has not opened, is shown the defaults, and so is everyone
 /// where the store cannot be read.
@@ -165,14 +185,35 @@ async fn only_the_console_users_settings_are_shown() {
     let status = changed.get().await["status"].clone();
     assert_eq!(shown(&status), defaults(), "{status}");
     changed.stop().await;
+
+    // The console changes hands after the user's own request.
+    let console = Arc::new(std::sync::Mutex::new(SID));
+    let switched = Rig::new(self::files());
+    let now = console.clone();
+    switched
+        .runtime
+        .read_console(move || Some((now.lock().unwrap().to_string(), 7)));
+    assert_eq!(switched.set(1, value(2, 1)).await["result"]["status"], 1);
+    Refused::Controller.enter(&switched);
+    let status = switched.get().await["status"].clone();
+    assert_eq!(shown(&status), json!([70, 2, 2, 70, false]), "{status}");
+    *console.lock().unwrap() = OTHER;
+    let status = switched.get().await["status"].clone();
+    assert_eq!(shown(&status), defaults(), "{status}");
+    switched.stop().await;
 }
 
 /// A temporary override another class ended is not shown, and showing the
 /// rest at that class retires nothing: only power evidence does.
-#[test]
-fn showing_the_battery_settings_retires_nothing() {
+#[tokio::test]
+async fn showing_the_battery_settings_retires_nothing() {
     use openblade_domain::battery_history::Desired;
-    let storage = Storage::open(Box::new(files()), SID).unwrap();
+    let files = files();
+    let mut document = files.document("profiles.json");
+    document["profiles"]["battery"]["batteryProtectionEnabled"] = json!(false);
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let storage = Storage::open(Box::new(files.clone()), SID).unwrap();
     let temporary = Desired {
         limit: 60,
         protection: true,
@@ -180,8 +221,20 @@ fn showing_the_battery_settings_retires_nothing() {
     };
     storage.commit_battery(0, temporary).unwrap();
     let (shown, limit, protection) = storage.saved_battery(1).unwrap();
-    assert!(!shown.temporary);
+    assert!(!shown.temporary && !shown.protection);
     assert_eq!((shown.limit, limit, protection), (60, Some(60), None));
+    let rig = Rig::new(files);
+    rig.get().await;
+    let status = rig.source.lock().await.publications().unwrap();
+    let on_battery = status
+        .borrow()
+        .active
+        .clone()
+        .thermal_intent(None, None, "", Some(1));
+    rig.runtime
+        .project_saved(on_battery, &storage, SID, 7)
+        .unwrap();
+    rig.stop().await;
     let (shown, limit, protection) = storage.saved_battery(0).unwrap();
     assert!(shown.temporary && shown.protection);
     assert_eq!((limit, protection), (Some(60), Some(true)));

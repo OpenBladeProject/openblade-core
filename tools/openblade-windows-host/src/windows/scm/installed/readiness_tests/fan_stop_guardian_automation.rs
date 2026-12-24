@@ -114,6 +114,26 @@ async fn a_resume_arms_a_paused_stop_once_managed_s_checks_pass() {
     guarded.rig.stop().await;
 }
 
+/// A resume acts on the fans, so unlike a save of the settings a competing
+/// controller refuses it and nothing arms.
+#[tokio::test]
+async fn a_resume_beside_a_competing_controller_is_refused() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    guarded.rig.request(settings(1, enabled(json!({})))).await;
+    guarded.rig.request(mode(2, 0)).await;
+    let paused = view(&guarded);
+    guarded
+        .rig
+        .custody
+        .controller
+        .store(true, Ordering::Release);
+    let reply = guarded.rig.request(resume(3)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert_eq!(view(&guarded), paused);
+    guarded.rig.stop().await;
+}
+
 /// Managed `ResumeAutomaticFanStopAsync` (`ServiceControlRuntime.FanStopAutomation.cs`
 /// 141-143): a resume is refused while the guardian requires recovery,
 /// while its backend is unavailable and while the configuration is not

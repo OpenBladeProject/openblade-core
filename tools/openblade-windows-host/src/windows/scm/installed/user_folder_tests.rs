@@ -184,6 +184,11 @@ fn only_a_folder_as_private_as_setup_makes_it_is_trusted() {
             "O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIIO;FA;;;CO)",
             false,
         ),
+        ("O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BU)", false),
+        (
+            "O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)",
+            false,
+        ),
         // Not both of them, or not everything, or not passed on.
         ("O:BAD:AI(A;OICIID;FA;;;SY)", false),
         ("O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;SY)", false),
