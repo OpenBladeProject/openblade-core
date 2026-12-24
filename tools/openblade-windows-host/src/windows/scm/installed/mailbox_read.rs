@@ -3537,6 +3537,7 @@ impl ReadSource {
     /// blocks every write and says why. `controlsOffReason` names whatever
     /// keeps the controls off until this process ends.
     pub(super) fn derive_writes_blocked(&self, value: Snapshot) -> Snapshot {
+        use openblade_domain::model::served::serves_any;
         let fence = self.write_fence();
         let running = self.runs_its_row(fence);
         let unclean = self.lease.unclean_end();
@@ -3549,10 +3550,9 @@ impl ReadSource {
             record_unstored: (fence.journal_held && !running)
                 || self.run_unrecorded.get()
                 || self.unsettled.borrow().is_some(),
-            // Every laptop this Service reads has a writer. A reading of one
-            // without (a source-reviewed model that serves no write area) sets
-            // it here, once such readings exist.
-            no_writer: false,
+            // The last reading is of a source-reviewed model that serves no
+            // write area. `project_device` blocks its writes.
+            no_writer: self.reviewed.get().is_some_and(|model| !serves_any(model)),
         };
         value
             .with_recovery_only(unclean.map(Unclean::message))

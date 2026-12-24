@@ -269,10 +269,20 @@ fn a_reviewed_status_fits_the_measured_profile_frame() {
 /// `tests/data/reviewed-status.json` holds what the packaged Service publishes
 /// on a reviewed laptop, for the app's tests of how it is shown: after a read of
 /// Silent with automatic fans, of Performance with manual fans, of HyperBoost,
-/// and once a reading expired. A larger composition publishes more members beside
-/// these. A mismatch prints the statuses to record.
+/// and once a reading expired. It runs in that composition alone, since other
+/// features add their own members. A mismatch prints the statuses to record.
 #[test]
-#[cfg(feature = "service-temporary-charge-v1")]
+#[cfg(all(
+    feature = "service-temporary-charge-v1",
+    not(any(
+        feature = "service-profiles-v1",
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-v1",
+        feature = "service-live-readings-v1",
+        feature = "service-keyboard-driver-mode-read-v1",
+        feature = "service-diagnostics-export-v1"
+    ))
+))]
 fn the_recorded_reviewed_statuses_are_the_published_ones() {
     let contract = reviewed().find(|row| row.model == "RZ09-0483").unwrap();
     let of = |mode, manual_fans| ModelObservation {
@@ -289,7 +299,9 @@ fn the_recorded_reviewed_statuses_are_the_published_ones() {
         ("expired", expired),
     ]
     .map(|(name, status)| {
-        let mut status = value(&status);
+        // As `ReadSource::derive_writes_blocked` gives it for this laptop.
+        let reason = super::super::observation::ControlsOff::ChangesNotSupported;
+        let mut status = value(&status.with_controls_off(Some(reason)));
         // Not of this build, so a release changes nothing here.
         status["serviceVersion"] = "0.0.0".into();
         (name, status)
@@ -298,19 +310,10 @@ fn the_recorded_reviewed_statuses_are_the_published_ones() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/data/reviewed-status.json"
     ));
-    let recorded: Map<String, Value> = serde_json::from_str(recorded).unwrap();
-    let same = published.iter().all(|(name, status)| {
-        let members = recorded.get(*name).and_then(Value::as_object);
-        members.is_some_and(|members| {
-            members.contains_key("confirmedState")
-                && members
-                    .iter()
-                    .all(|(key, value)| status.get(key) == Some(value))
-        })
-    });
     // One status per line keeps the shared file reviewable in a diff.
     let lines = published.map(|(name, status)| format!("\"{name}\":{status}"));
-    assert!(same, "{{\n{}\n}}", lines.join(",\n"));
+    let published = format!("{{\n{}\n}}\n", lines.join(",\n"));
+    assert!(recorded == published, "{published}");
 }
 
 /// Another status that takes over a reviewed read's confirmed state takes its

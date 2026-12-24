@@ -76,6 +76,11 @@ public sealed partial class MainViewModelTests
             Assert.False(viewModel.HasThermalProfileDifference);
             Assert.False(viewModel.IsPerformanceVisible);
             Assert.False(viewModel.IsFanControlVisible);
+            // Why the controls are off, beside a check that still reads the laptop.
+            Assert.Equal(
+                ControlsOffPresentation.Message(ControlsOffReason.ChangesNotSupported),
+                viewModel.ControlsOffMessage);
+            Assert.True(viewModel.ShowHardwareControlStateCheck);
             // The labels are computed, so only their own notifications update a binding.
             Assert.Contains(nameof(MainViewModel.ActivePerformanceLabel), changed);
             Assert.Contains(nameof(MainViewModel.ActiveFanModeLabel), changed);

@@ -60,6 +60,9 @@ fn assert_reviewed(status: &Value, contract: &ModelContract) {
     assert_eq!(status["isExperimentalDevice"], true, "{name}");
     assert_eq!(status["experimentalWritesPaused"], false, "{name}");
     assert_eq!(status["writesBlocked"], true, "{name}");
+    // It has no writer, which is why its controls stay off.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    assert_eq!(status["controlsOffReason"], 10, "{name}");
     let capabilities = &status["capabilities"];
     assert_ne!(
         *capabilities,
@@ -156,6 +159,9 @@ async fn a_reading_under_a_lost_admission_is_dropped() {
         assert_eq!(status["deviceVerified"], false);
         assert!(status["confirmedState"].is_null());
         assert!(status.get("isExperimentalDevice").is_none());
+        // Nor is a laptop that was never read one without a writer.
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        assert_eq!(status["controlsOffReason"], 0);
     }
     let _ = status(0);
 }

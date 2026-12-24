@@ -24,7 +24,7 @@ use openblade_domain::{
             BytePlan, Charging, FullChargeReading, LocalDimming, MAXIMUM_FANS,
             TEMPORARY_FULL_CHARGE, TemporaryFullCharge,
         },
-        served::{Area, NATIVE_SERVED, serves},
+        served::{Area, NATIVE_SERVED, serves, serves_any},
         thermal::{Mode, PowerSource, Preset, Readback, Reading},
         wire::Acknowledgement,
     },
@@ -1226,10 +1226,12 @@ fn only_rz09_0581_is_served() {
     assert_eq!((served.model, served.product_id), ("RZ09-0581", 0x02E0));
     assert_eq!(served.areas, &AREAS[..9]);
     for row in &ALL {
+        let served = row.model == "RZ09-0581" && row.product_id == 0x02E0;
+        assert_eq!(serves_any(row), served, "{}", row.model);
         for area in AREAS {
             assert_eq!(
                 serves(row, area),
-                row.model == "RZ09-0581" && row.product_id == 0x02E0 && area != Area::LocalDimming,
+                served && area != Area::LocalDimming,
                 "{} {area:?}",
                 row.model
             );

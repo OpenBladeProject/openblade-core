@@ -256,8 +256,10 @@ updates every client and expires after 5 s. On top of it:
 - `isExperimentalDevice` and `allowExperimentalFeatures` are true,
   `experimentalWritesPaused` is false, and `experimentalSupportSource` names the
   model's source.
-- `writesBlocked` stays true, and the message says that controls for this laptop
-  are not available yet. `served::NATIVE_SERVED` still lists RZ09-0581 only.
+- `writesBlocked` stays true, `controlsOffReason` is `ChangesNotSupported` (10)
+  once the first reading completed, and the message says that controls for this
+  laptop are not available yet. `served::NATIVE_SERVED` still lists RZ09-0581
+  only.
 - The battery limit, lighting, logo and fan speeds stay unknown. Nothing is
   filled in from RZ09-0581.
 

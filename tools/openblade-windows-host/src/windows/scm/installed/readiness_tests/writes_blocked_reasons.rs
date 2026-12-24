@@ -84,8 +84,9 @@ async fn statuses() -> Vec<(&'static str, Snapshot)> {
     assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
     all.push(("a change was not recorded", answered(&rig).await));
     rig.stop().await;
-    // No laptop this Service reads is without a writer, so the mapping is
-    // projected on a healthy status (`derive_writes_blocked`).
+    // This rig reads the RZ09-0581, which has a writer, so the mapping is
+    // projected on a healthy status. `reviewed_model_tests` derives the reason
+    // from a reading of each laptop without one (`derive_writes_blocked`).
     let no_writer = Lasting {
         no_writer: true,
         ..Lasting::default()

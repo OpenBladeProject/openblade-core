@@ -58,9 +58,18 @@ pub static NATIVE_SERVED: [Served; 1] = [Served {
 /// Whether the native Service has a writer for an area on this exact model.
 #[must_use]
 pub fn serves(contract: &ModelContract, area: Area) -> bool {
-    NATIVE_SERVED.iter().any(|served| {
-        served.model == contract.model
-            && served.product_id == contract.product_id
-            && served.areas.contains(&area)
-    })
+    areas(contract).contains(&area)
+}
+
+/// Whether the native Service has any writer for this exact model.
+#[must_use]
+pub fn serves_any(contract: &ModelContract) -> bool {
+    !areas(contract).is_empty()
+}
+
+fn areas(contract: &ModelContract) -> &'static [Area] {
+    NATIVE_SERVED
+        .iter()
+        .find(|served| served.model == contract.model && served.product_id == contract.product_id)
+        .map_or(&[], |served| served.areas)
 }
