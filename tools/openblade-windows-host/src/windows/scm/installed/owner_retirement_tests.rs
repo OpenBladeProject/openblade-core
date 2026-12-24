@@ -450,6 +450,85 @@ fn a_stop_outlives_a_moments_holder() {
     }
 }
 
+/// A Stop outlives a moment's holder of `thermal-history` too, the directory
+/// that the look lists once the journal has rolled. A reader that shares
+/// everything never keeps it.
+#[test]
+fn a_stop_outlives_a_moments_holder_of_the_sealed_directory() {
+    use std::{os::windows::fs::OpenOptionsExt, time::Duration};
+    use windows_sys::Win32::{
+        Foundation::GENERIC_READ,
+        Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES},
+    };
+    let rows = Ends::read().rows("confirmed", &"4".repeat(64), 1);
+    let everything = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    for (at, (access, share)) in [
+        (GENERIC_READ, 0),
+        (DELETE | FILE_READ_ATTRIBUTES, everything),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = OwnerRoot::new(&format!("retire-sealed-{at}"));
+        let mut store = root.active('4');
+        append(&store, &rows);
+        let rolled = store.journal_reserve(Some(&rows), crate::thermal_history::SEGMENT);
+        assert_eq!(rolled.unwrap(), Some(vec![]));
+        let holder = std::fs::OpenOptions::new()
+            .access_mode(access)
+            .share_mode(share)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(root.path("thermal-history"))
+            .unwrap();
+        // One that stays ends the Stop with its time, and the run is as it was.
+        let time = Duration::from_millis(200);
+        let started = Instant::now();
+        store.retire_active(started + time).unwrap_err();
+        assert!(started.elapsed() >= time, "{at}: it was tried once");
+        assert_eq!(last_on_disk(&root), Some(Phase::Active), "{at}");
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(time);
+            drop(holder);
+        });
+        store.retire_unhurried().unwrap();
+        letting_go.join().unwrap();
+        drop(store);
+        assert_eq!(next_start(&root), None, "{at}");
+    }
+}
+
+/// A holder of the last owner record that lets go right after the look that
+/// it spoiled was the reason all the same, so the Stop looks again.
+#[test]
+fn a_stop_looks_again_when_its_holder_has_just_let_go() {
+    use std::sync::Mutex;
+    let holder: Arc<Mutex<Option<File>>> = Arc::default();
+    let checks = Arc::new(Mutex::new(0));
+    let (held, counted) = (holder.clone(), checks.clone());
+    let root = OwnerRoot::new("retire-let-go");
+    let mut store = root
+        .store_verified(Arc::new(move |_| {
+            let mut held = held.lock().unwrap();
+            if held.is_some() {
+                // The directory and the lock are checked before the record,
+                // so the third check comes after the look that failed.
+                let mut count = counted.lock().unwrap();
+                *count += 1;
+                if *count == 3 {
+                    held.take();
+                }
+            }
+            Ok(())
+        }))
+        .unwrap();
+    store.activate_injected(reservation('4')).unwrap();
+    append(&store, &Ends::read().rows("confirmed", &"4".repeat(64), 1));
+    *holder.lock().unwrap() = Some(File::open(root.path(&record_name(2))).unwrap());
+    store.retire_unhurried().unwrap();
+    assert_eq!(*checks.lock().unwrap(), 3);
+    assert_eq!(last_on_disk(&root), Some(Phase::Retired));
+}
+
 /// The records of a Stop share its end: after it none is begun, and the next
 /// try finds the run as it was.
 #[test]

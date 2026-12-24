@@ -14,7 +14,7 @@ const SESSION_REQUIRED: &str = "The active interactive Windows user is required.
 fn usage(n: u8, usage: u16) -> Value {
     json!({
         "operation": "setDisplayBrightnessHidUsage",
-        "version": 94,
+        "version": 95,
         "requestId": format!("aaaaaaaa-bbbb-cccc-ffff-{n:012}"),
         "usage": usage,
     })
@@ -477,7 +477,7 @@ async fn a_caller_without_access_is_refused_as_a_client_fault() {
     };
     let thermal = json!({
         "operation": "setPerformanceOverride",
-        "version": 94,
+        "version": 95,
         "requestId": "aaaaaaaa-bbbb-cccc-ffff-000000000101",
         "value": {"value": 1, "lifetime": 1, "customPerformance": null, "gpuClockTuning": null},
     });

@@ -10,7 +10,10 @@
 //!
 //! Only the rows after the last roll are read. A roll closes nothing but
 //! settled rows (`thermal_history::Sealed`), and authenticating the
-//! whole history does not fit the time a Stop has.
+//! whole history does not fit the time a Stop has. The one exception is a roll
+//! that failed in this process. Nothing after the failure reads the journal
+//! again, and beside the files of a cut roll no run can retire, so the Stop
+//! finishes that roll first, in the same time (`Store::finish_roll`).
 //!
 //! A process has one Stop, and a run it leaves open keeps every later process
 //! from writing. What another program holds for a moment is therefore tried
@@ -32,13 +35,17 @@ impl Store {
         if !self.activated_here || phase == Some(Phase::Retired) {
             return Ok(());
         }
+        let unfinished = self.finish_roll(until).err();
         let doubt = self
             .journal_tail(until)
             .map_or(Some(continuity::Unclean::ThermalHistory), |tail| {
                 continuity::rows_in_doubt(&tail)
             });
         if let Some(doubt) = doubt {
-            return Err(unretired(&format!("{doubt:?}")));
+            let roll = unfinished
+                .map(|error| format!(", as a roll of the journal was not finished: {error}"))
+                .unwrap_or_default();
+            return Err(unretired(&format!("{doubt:?}{roll}")));
         }
         if phase != Some(Phase::Retiring) {
             self.advance(Phase::Retiring, until)?;

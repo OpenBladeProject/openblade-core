@@ -353,8 +353,9 @@ pub enum FunctionRowNotice {
     DriverOwnerHoldsRow { recovery_required: bool },
     /// The per-user preferences could not be read; the last value read stays.
     PreferencesUnreadable,
-    /// A hook run ended. An unclean retirement leaves ownership uncertain, so
-    /// the role never installs again in this Agent's lifetime.
+    /// A hook run ended. After an unclean retirement the role installs again
+    /// only once the hook is known to be gone with no key held and Windows
+    /// reports every input released; otherwise not in this Agent's lifetime.
     HookRetired {
         clean: bool,
         error: Option<crate::function_row_hook::HookError>,
@@ -509,7 +510,53 @@ const FILES: [&str; 2] = [
 ];
 const LIMIT: u64 = 1024 * 1024;
 
-static LOGS: Mutex<Option<File>> = Mutex::new(None);
+/// How the log fares.
+#[derive(Clone, Copy, Debug)]
+pub enum LogState<'a> {
+    Opened,
+    /// This process has no log.
+    NotOpened(&'a io::Error),
+    /// The log did not keep one event.
+    NotKept(&'a io::Error),
+}
+
+/// Told once whether the log opened, and then of each event it could not keep.
+/// It runs under the log's lock, so it must not record an event.
+pub type StoreObserver = Box<dyn FnMut(LogState<'_>) + Send>;
+
+/// The open log: its directory handle and who hears whether it works.
+struct Sink {
+    directory: File,
+    observer: StoreObserver,
+}
+
+impl Sink {
+    fn open(directory: io::Result<File>, mut observer: StoreObserver) -> Option<Self> {
+        match directory {
+            Ok(directory) => {
+                observer(LogState::Opened);
+                Some(Self {
+                    directory,
+                    observer,
+                })
+            }
+            Err(error) => {
+                observer(LogState::NotOpened(&error));
+                None
+            }
+        }
+    }
+
+    fn store(&mut self, event: Event, limit: u64) -> io::Result<()> {
+        let stored = store(&self.directory, event, limit);
+        if let Err(error) = &stored {
+            (self.observer)(LogState::NotKept(error));
+        }
+        stored
+    }
+}
+
+static LOGS: Mutex<Option<Sink>> = Mutex::new(None);
 
 #[must_use]
 pub struct Registration {
@@ -518,7 +565,7 @@ pub struct Registration {
 
 /// Only the selected installed entry registers a sink. Keep the exact logs
 /// directory handle for its lifetime; subsequent opens are relative to it.
-pub fn register() -> Option<Registration> {
+pub fn register(observer: StoreObserver) -> Option<Registration> {
     if !ordinary_session() {
         return None;
     }
@@ -526,8 +573,11 @@ pub fn register() -> Option<Registration> {
     if logs.is_some() {
         return None;
     }
-    *logs = Some(open_logs(&custody::local_data().ok()?).ok()?);
-    Some(Registration { _private: () })
+    *logs = Sink::open(
+        custody::local_data().and_then(|root| open_logs(&root)),
+        observer,
+    );
+    logs.is_some().then_some(Registration { _private: () })
 }
 
 impl Drop for Registration {
@@ -542,7 +592,7 @@ pub fn record(event: Event) {
     let stored = LOGS
         .lock()
         .ok()
-        .and_then(|logs| logs.as_ref().map(|dir| store(dir, event, LIMIT)));
+        .and_then(|mut logs| logs.as_mut().map(|sink| sink.store(event, LIMIT)));
     fallback(event, stored, &mut io::stderr());
 }
 
@@ -561,7 +611,10 @@ fn fallback(event: Event, stored: Option<io::Result<()>>, stderr: &mut impl Writ
         let _ = stderr.write_all(&buffer[..count]);
     }
 }
-fn ordinary_session() -> bool {
+
+/// Whether this process may write the signed-in user's files: not elevated, and
+/// not in the services' session.
+pub fn ordinary_session() -> bool {
     let mut raw = null_mut();
     // SAFETY: read only the current process token. Windows returns an owned handle.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) } == 0 {
@@ -662,7 +715,7 @@ fn store(parent: &File, event: Event, limit: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, sync::Arc};
     use windows_sys::{Win32::System::Com::CoCreateGuid, core::GUID};
 
     #[test]
@@ -726,16 +779,33 @@ mod tests {
         let current = dir.join(FILES[0]);
         let previous = dir.join(FILES[1]);
         let limit = 220;
-        let parent = open_logs(&root).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let observer = || -> StoreObserver {
+            let heard = Arc::clone(&heard);
+            Box::new(move |state| {
+                heard.lock().unwrap().push(match state {
+                    LogState::Opened => "opened",
+                    LogState::NotOpened(_) => "not opened",
+                    LogState::NotKept(_) => "not kept",
+                });
+            })
+        };
+        // A file where the folder belongs.
+        fs::write(root.join("OpenBlade"), b"").unwrap();
+        assert!(Sink::open(open_logs(&root), observer()).is_none());
+        assert_eq!(*heard.lock().unwrap(), ["not opened"]);
+        fs::remove_file(root.join("OpenBlade")).unwrap();
+        heard.lock().unwrap().clear();
+        let mut sink = Sink::open(open_logs(&root), observer()).unwrap();
         for _ in 0..8 {
-            store(&parent, Event::BatteryCleanup, limit).unwrap();
+            sink.store(Event::BatteryCleanup, limit).unwrap();
         }
-        store(
-            &parent,
+        sink.store(
             Event::AgentFailure(io::ErrorKind::PermissionDenied, Some(5)),
             limit,
         )
         .unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["opened"], "and nothing else");
         for path in [&current, &previous] {
             assert!((1..=limit).contains(&fs::metadata(path).unwrap().len()));
         }
@@ -753,12 +823,13 @@ mod tests {
         let other = root.join("untouched");
         fs::write(&other, b"original").unwrap();
         fs::hard_link(&other, &current).unwrap();
-        assert!(store(&parent, Event::BatteryCleanup, limit).is_err());
+        assert!(sink.store(Event::BatteryCleanup, limit).is_err());
+        assert_eq!(*heard.lock().unwrap(), ["opened", "not kept"]);
         assert_eq!(fs::read(&other).unwrap(), b"original");
         fs::remove_file(&current).unwrap();
         fs::remove_file(&other).unwrap();
         fs::remove_file(&previous).unwrap();
-        drop(parent);
+        drop(sink);
         fs::remove_dir(&dir).unwrap();
         fs::remove_dir(dir.parent().unwrap()).unwrap();
         fs::remove_dir(&root).unwrap();

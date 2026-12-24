@@ -3081,3 +3081,48 @@ mod guardian_role;
 /// this reader.
 #[path = "built_package_tests.rs"]
 mod built_package;
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl InstalledPackage {
+    /// A package of nothing but its directory, for a test that needs an
+    /// `Origin` and none of its admission. Every proof of it refuses.
+    pub(crate) fn unproven(root: File) -> Self {
+        let text = String::new;
+        Self {
+            root_selection: Selection::unproven(&root),
+            mapping: KeptRecord::new("managed-handoff.bin"),
+            root,
+            _ancestors: vec![],
+            directories: vec![],
+            held: vec![],
+            selection: vec![],
+            root_path: PathBuf::new(),
+            service_path: PathBuf::new(),
+            agent_path: PathBuf::new(),
+            commitment: [0; 32],
+            denied: true,
+            epoch: Epoch {
+                phase: text(),
+                id: text(),
+                predecessor: text(),
+                ordinal: 0,
+                installation: text(),
+                package: text(),
+                request: text(),
+                service: text(),
+                agent: text(),
+                readiness: text(),
+                owner: text(),
+                guardian: None,
+            },
+            startup_owner: None,
+            service_identity: vec![],
+            agent_identity: vec![],
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            guardian_image: None,
+            service_custody: None,
+            service_attempt: None,
+            unprotected: false,
+        }
+    }
+}

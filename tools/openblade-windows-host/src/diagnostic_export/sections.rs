@@ -702,6 +702,10 @@ pub(crate) fn configuration(
         bool_text(flag(status, "writesBlocked", false)),
     );
     put(
+        "status.controlsOffReason",
+        enum_or(status, "controlsOffReason", "ControlsOffReason", 0)?,
+    );
+    put(
         "status.hyperBoostRestorePending",
         bool_text(flag(status, "hyperBoostRestorePending", false)),
     );

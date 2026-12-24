@@ -128,8 +128,10 @@ decision. The end before a process is clean when all of these hold:
 - A whole run, four records, still fits the bound on record files after old
   runs are sealed (Sealed runs below).
 - The thermal journal has no `.pending` stage, authenticates whole, ends in
-  a settled row and holds no fan change that is still owned. An interrupted
-  rollover does not authenticate here, as managed's retirement refuses it.
+  a settled row and holds no fan change that is still owned. A roll that was
+  cut off leaves the journal as it was, but the run that rolled is still open,
+  and that decides
+  ([unfinished rolls](windows-rust-thermal-history.md#publication-and-metadata-recovery)).
 
 A launch without its drain record (`require_launch_budget`) is not an unclean
 end. A process that opened no owner run sent no setter to the laptop's
@@ -150,22 +152,109 @@ Service starts again, and the next start reads the same history afresh. The
 rule is the same for the first process of a generation and for every later
 one. The decision writes
 nothing, and only a clean end is followed by sealing. A recovery-only process
-adds its own launch, drain and read-run records. It also finishes a roll of
-the journal whose files are all written, when the first status reads the
-journal (`journal_view`). That is a file operation and sends nothing to the
-laptop. Every status of such a process reports `writesBlocked` and adds to
+adds its own launch, drain and read-run records. It changes no file of the
+journal: beside an unfinished roll it reads the old journal
+(`journal_observed`), so Setup finds the same files before and after it. Every
+status of such a process reports `writesBlocked` and adds to
 `message` that the controls are off, why, and what to do (`Unclean::message`).
 A process that cannot read an owner record gets no reader
 (`MailboxSource::NoReader`). Its status reports `writesBlocked` too and says
 that OpenBlade could not start reading the laptop.
 
-The laptop's owner does not see these texts yet. The Tray turns its controls
-off for `writesBlocked`, but shows its own general sentence, which advises
-Check current state and a diagnostics export. The check cannot help in such a
-process, and no admitted package serves the export
-(`service-diagnostics-export-v1`), so the texts ask for a report of the
-message instead. Before cutover the Tray has to show the message, and a
-package has to serve the export.
+The Tray does not read these texts, which stay for logs. It reads
+`ServiceStatusSnapshot.ControlsOffReason` (protocol 95) and shows its own
+translated text for each value: what is off, why, and what to do
+(`ControlsOffPresentation` in `OpenBlade.Tray.Core`). Every page that offers a
+laptop control and the quick controls show it, and Check current state is
+hidden while it shows, because it cannot help. A reason always comes with
+`writesBlocked` and never decides whether a write is allowed.
+
+| Value | Name | Native source |
+| --- | --- | --- |
+| 0 | `None` | Nothing lasting keeps the controls off. The managed service always sends this. |
+| 1 | `SessionInterrupted` | `Unclean::UndrainedLaunch`, `Unclean::UnretiredOwner` |
+| 2 | `SessionRecordUnreadable` | `Unclean::OwnerSeal`, `Unclean::ThermalStage`, `Unclean::ThermalHistory` |
+| 3 | `SessionRecordFull` | `Unclean::OwnerBudget` |
+| 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled`, or a journal row this process left unsettled (`Storage::row_left_open`) |
+| 5 | `FansNotReturned` | `Unclean::FanOwned` |
+| 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
+| 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
+| 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
+| 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
+| 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`). Nothing sets it yet |
+
+`Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
+causes hold, it names 8 before 6, then what the last process left, then a row
+this process left unsettled, then 7 before 9, and 10 last.
+
+Value 10 is the one reason where nothing went wrong. The Tray keeps Check
+current state for it, because the check still reads the laptop. The code that
+reads the other laptops sets `no_writer` in `ReadSource::derive_writes_blocked`
+when the last reading is of a model without a served write area. It must report
+`writesBlocked` as well, because the Tray shows no reason without that.
+
+Only a cause that stays until the process ends gives a reason. These block
+writes without one:
+
+- A read that failed or is too old, low power, a locked or remote session and
+  another controller. Each ends by itself or with the next read.
+- Saved settings that could not be opened. The same refusal comes from a
+  session change or a file that is open for a moment, and the next request
+  opens them again.
+- A Stop that is running. It ends the custody too, but not because the
+  installation changed.
+- Fan Stop that needs recovery (`Startup::fenced`). It lasts until the process
+  ends too, but none of the values is true for it: the fans may already be back
+  under automatic control, and a restart can clear it. `fanStopStatus` names it
+  with the state `RecoveryRequired` and its own text, which the Tray shows on
+  the fan page.
+
+A change that stopped after its first journal row leaves that row unsettled: a
+write whose result the laptop did not confirm, or a later row that could not be
+stored. The Service never repeats it and refuses every later change. Check
+current state does not end that either, so the Tray does not offer it. The
+status gives value 4 once that change has ended, and so does the next start,
+which finds the same row. When the intent row was left as a half-written stage,
+the next start gives value 2 instead.
+
+Value 9 means that nothing known was left behind. The first row of a change
+could not be stored, or the record that opens the owner run for it, and no
+command was sent. The Tray asks for a restart, and the controls come back when
+the failure left no stage, no row and no open run. If it did leave one, the
+next start names it with value 1, 2 or 4.
+
+An interrupted fan change is an unsettled row too, and today value 4 names it at
+once. A Service that reads the fans again after an interruption may close that
+row within about 15 seconds. While such a reading is due, the row must not give a
+reason, or the message would appear and go away again. `Storage::row_left_open`
+is the place for that: it leaves out a fan row until a reading has looked at the
+fans and left the row open. Until then the status has `writesBlocked` and
+`unconfirmedWrites` without a reason. A later reading that closes the row also
+ends the reason.
+
+Value 7 belongs to the signed-in user's settings, and another caller does not
+get it. The Service keeps one user's settings open, together with the journal.
+When another user's request replaces them, the files are read afresh, as at the
+next start. Value 7 ends with that, and so does value 9 for a record of a change
+that was not stored: the refusal of writes ends too. Value 4 stays, because the
+unsettled row is in the journal, which all users share. The Service process
+usually ends as soon as its own files or its registration no longer verify, so
+the Tray then shows that the Service is not running. Value 8 is what is left:
+the Service still answers, but the handoff record it was admitted by can no
+longer be read or no longer matches.
+
+The texts, except the one for value 8, send the owner to Export diagnostics in
+About. The Tray offers that command for as long as the Service answers, also
+when all controls are off. `configuration.json` in the archive names the reason
+as `status.controlsOffReason`.
+
+Before cutover:
+
+- A package has to serve the diagnostics export. The native Service has it as
+  `service-diagnostics-export-v1`, and both package readers refuse that
+  feature. Until one is admitted, the command reports that the export failed,
+  and the texts for every value but 8 name a step that does not work.
+  Admitting it needs its own review.
 
 The journal is part of the rule because its rows belong to the run that
 wrote them. Setup's exit classification
@@ -193,8 +282,11 @@ settled row and own no fan change (`Store::retire_active`,
 `owner_retirement.rs`). A temporary full charge that is still on is settled, so
 the run retires over it and Setup hands nothing back for it. A roll closes
 nothing else, so those rows decide for the whole journal, and authenticating
-all of it does not fit the time a Stop has. A journal stage, an unfinished roll and a tail that cannot be read count
-as doubt. Every other step of the Stop runs as usual, but the process
+all of it does not fit the time a Stop has. When a roll failed in this process,
+its Stop first finishes that roll in the same time
+([unfinished rolls](windows-rust-thermal-history.md#publication-and-metadata-recovery)).
+A journal stage, a roll that stays unfinished and a tail that cannot be read
+count as doubt. Every other step of the Stop runs as usual, but the process
 publishes neither Retired nor its read-run retirement nor its drain, and what
 it leaves is what a crash leaves. Such a Stop is reported to Windows as a
 failure, so Windows starts the Service again after five seconds, recovery-only.
@@ -219,7 +311,8 @@ custody refuses such a launch.
 | Several launches without a drain, in any mix of the above | Recovery-only if the last run is still open | As above, with one exit for each. |
 | Any of the above, and a stage beside the records: a cut inside one, or before its first byte | As without the stage | As without the stage. |
 | A run that is Retired over an unsettled row or an owned fan change; a drain beside a run that is Active or Retiring; a record that is torn or missing under its own name. The Service leaves none of these. | Recovery-only, or no start | Refuses and changes nothing. |
-| An interrupted roll of the journal | Recovery-only. Its first status finishes a roll whose files are all written. | Refuses and changes nothing, until a later start has finished the roll. |
+| No drain, a run that is still Active or Retiring, and a roll of the journal that was cut off anywhere | Recovery-only. It reads the old journal and leaves the roll as it is. | Records the exit and retires. The old journal still holds every row, so nothing is handed back for the roll, and its files stay as they are. |
+| Files of a roll that the journal does not explain: out of order, not what follows from the journal, beside a journal stage, over an open row or an owned fan change, or beside a run that is Retired | Recovery-only | Refuses and changes nothing. |
 
 Each row assumes a settled journal. A journal in doubt keeps every later start
 recovery-only, and it is the reason the status gives, before an open run. Both
@@ -278,11 +371,14 @@ would leave part of it under its own name, which both readers refuse for good.
 
 The records of a Stop share one end instead (`Origin::records_end`): Retiring,
 Retired, the read-run retirement and the drain, and the look at the journal
-before them, which is tried again while another program has the journal or the
-last owner record open. They come after the keyboard release and the fan
-handback and get what those left of the source drain's 2.9 seconds, or of its
-2 seconds without the keyboard, and 0.1 seconds more
-(`drain_plan::STOP_RECORDS`). Without a holder they take a few
+before them, which is tried again while another program has the journal, the
+`thermal-history` directory or the last owner record open. They come after the
+keyboard release and the fan handback and get what those left of the source
+drain's 2.9 seconds, or of its 2 seconds without the keyboard, and 0.1 seconds
+more (`drain_plan::STOP_RECORDS`). In a build with the cooling pad, the drain's
+record also comes after the wait for the pad, which ends 2 seconds after the
+drain began and so leaves that record a second unless the steps before it took
+longer (`drain_plan::PAD_HANDBACK`). Without a holder they take a few
 hundredths of a second. A stage that is held costs a second for each record
 that meets the holder, so somebody who keeps the owner stage costs a Stop two
 seconds. A Stop whose time ends first fails without its drain. If its run is
@@ -726,6 +822,50 @@ Setup asks again before it moves the payload folders, configures the Service for
 the version it installs, or removes files or data. Before it starts the previous
 Service again it asks a narrower question, which the next section describes.
 
+### Unfinished work at the switch from managed
+
+Some work only the managed Service can finish. The native Service never does it,
+and a switch in the middle would leave it undone for good. When a native package
+that takes over the mailbox replaces a managed Service, Setup therefore looks
+for three things in `ProgramData\OpenBlade`, in this order:
+
+| Work | Where | Refused before the first change | Refused after the managed Service has stopped and its exit is confirmed |
+| --- | --- | --- | --- |
+| Restore the settings from before HyperBoost | `hyperboost-ownership.json` | EnablePending and RestorePending. OwnedConfirmed passes: HyperBoost is on, and the stop turns it off | Everything but a Relinquished record that the native Service accepts too |
+| Confirm a laptop control by reading it back | `laptop-control-pending.json` | An entry that is not confirmed. The microphone light has no reading and never counts | The same: the stop can cancel a control that was just written |
+| Move the settings of a release that knew one user only | `profiles.json`, `battery-preferences.json`, `battery-configuration.commit.json` or `manual-overrides.json` in the folder itself | The account in `authorized-user.sid` has neither the marker `.legacy-migration-complete` nor settings of its own in `users\<SID>` | Not asked: only a start moves them |
+
+A missing file passes. A record that is invalid or cannot be read is refused both
+times, and so is a data folder that others may change. An upgrade from one native
+version to the next asks nothing, because no managed Service ran in between.
+
+A deleted owner account has nothing to move, because nobody can start OpenBlade
+in it again. Setup takes an account for deleted only when its SID belongs to this
+computer, Windows no longer maps it to a name, and `ProfileList` has no entry for
+it (`SetupOwnerAccount`). Windows gives the same answer for a domain account while
+the domain cannot be reached, so such an owner is still refused. So is one whose
+profile was left behind, and one that cannot be looked up.
+
+What finishes HyperBoost depends on its record. RestorePending needs **Retry
+saved setting**, which works only on external power. The other states end once
+the managed Service reads HyperBoost off: close Synapse and other software that
+controls fans or performance, because it blocks the exit, then turn HyperBoost
+off. A Service that finds EnablePending after a crash changes nothing while
+HyperBoost is on. After a restart of the computer it can turn HyperBoost off.
+
+The first refusal changes nothing. After the second one nothing is activated and
+no epoch exists: Setup puts the installed version back and starts it again, so
+the managed Service can finish. Setup never writes these files. A laptop stays on
+the managed version while a record is invalid, while the managed Service refuses
+its restore, or while a laptop control cannot be read back.
+
+The Service and Setup compile the same readers (`HyperBoostOwnershipJournal.cs`,
+`LaptopControlPending.cs`, `SingleUserSettings.cs`). After the stop the
+HyperBoost check is stricter (`IsRelinquishedForNative`): it accepts nothing the
+native reader refuses, such as a Turbo base or a member written twice at any
+depth. The managed Service removes a finished record when it starts, so the next
+run of the installer passes.
+
 ### After a refusal
 
 An install or uninstall can stop after it removed the sign-in tasks and
@@ -1026,6 +1166,12 @@ What Setup reports:
 | "Setup did not finish removing OpenBlade" | OpenBlade "may be stopped", or it "can no longer start", as in the two rows above. Restart the computer, then remove OpenBlade again. |
 | "Fan Stop has not finished" | The reservation is pending. When the message returns after a restart, the reservation has to be resolved by hand. |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
+| "HyperBoost has a saved setting that was not restored" | The managed Service still has a restore to finish. Connect the charger, choose **Retry saved setting** there, then run the native installer again. Retry is refused while HyperBoost is on, for example after a crash: restart the computer and turn HyperBoost off first. |
+| "OpenBlade could not confirm that HyperBoost is off" | The managed Service did not turn HyperBoost off, or could not read whether it is on. Close Synapse and other fan or performance software, turn HyperBoost off, then run the native installer again. If it cannot be turned off, restart the computer first. |
+| "OpenBlade has not confirmed an earlier change to a laptop control" | The managed Service still has to read a control back. Open OpenBlade, wait until its controls are available, then run the native installer again. |
+| "OpenBlade has not moved the settings of an earlier version yet" | An account from a single-user release never started a later version. Sign in to it and start OpenBlade once, then run the native installer again. |
+| "OpenBlade could not read its saved data" | The named file is invalid, cannot be read, or is one the native Service would refuse. Run the installer again: another program may have held the file, and the managed Service removes a finished HyperBoost record when it starts. The managed version stays. Its diagnostics export says what it read. It does not contain `laptop-control-pending.json`, so ask for that file when the message names it. |
+| "OpenBlade could not open its data folder" | `ProgramData\OpenBlade` cannot be read, or others may change it. Run the installer again. The managed version stays. |
 | "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
 | "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
 | "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |

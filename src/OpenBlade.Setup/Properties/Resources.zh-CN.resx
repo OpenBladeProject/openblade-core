@@ -40,4 +40,25 @@
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>OpenBlade 需要 64 位 .NET 10 桌面运行时（{0} 或更新的 10.0 补丁版本）。请安装或修复 .NET 10 桌面运行时，然后重试。</value>
   </data>
+  <data name="HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again. If Retry saved setting doesn't work, restart the computer, turn HyperBoost off, and try again." xml:space="preserve">
+    <value>HyperBoost 有一项保存的设置尚未恢复。请连接电源适配器，打开 OpenBlade，选择“重试保存的设置”，然后重新运行此安装程序。如果无法使用“重试保存的设置”，请重启电脑，关闭 HyperBoost，然后重试。</value>
+  </data>
+  <data name="OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again." xml:space="preserve">
+    <value>OpenBlade 无法确认 HyperBoost 已关闭。请关闭 Razer Synapse 及其他风扇或性能控制软件，在 OpenBlade 中关闭 HyperBoost，然后重新运行此安装程序。如果无法关闭 HyperBoost，请重启电脑后重试。</value>
+  </data>
+  <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
+    <value>OpenBlade 尚未确认之前的某项笔记本控制更改。请打开 OpenBlade，等到控制功能可用后，再重新运行此安装程序。</value>
+  </data>
+  <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
+    <value>OpenBlade 尚未迁移早期版本的设置。请登录安装 OpenBlade 时使用的帐户，启动一次 OpenBlade，然后重新运行此安装程序。</value>
+  </data>
+  <data name="OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade 无法读取其保存的数据（{0}）。请重新运行此安装程序。如果问题再次出现，请打开 OpenBlade，在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
+  </data>
+  <data name="OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade 无法打开其数据文件夹（{0}）。请重新运行此安装程序。如果问题再次出现，请打开 OpenBlade，在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
+  </data>
+  <data name="{0} Nothing was changed." xml:space="preserve">
+    <value>{0}未进行任何更改。</value>
+  </data>
 </root>

@@ -706,7 +706,7 @@ pub(super) trait StatusOrigin: Send + Sync {
     #[cfg_attr(feature = "service-mailbox-observation-v1", allow(dead_code))]
     fn confirm_metadata_drain(&self) -> io::Result<()>;
     /// Tells every record of the Stop that begins when it must be in place.
-    fn end_records_by(&self, _end: std::time::Instant) {}
+    fn end_records_by(&self, end: std::time::Instant);
     fn confirm_transport_drain(&self) -> io::Result<()>;
 }
 impl StatusOrigin for crate::loaded_origin::Origin {
@@ -1051,6 +1051,7 @@ impl StatusSource for GuardedStatus {
         if let Some(runtime) = &self.mutation {
             sources.history = runtime.diagnostic_history();
         }
+        sources.thermal_segments = self.mailbox.sealed_segments();
         #[cfg(all(
             not(test),
             any(

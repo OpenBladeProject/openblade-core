@@ -5,7 +5,7 @@
 //! asks for the wrong form refuses here, and in every test of an owned Stop.
 use super::*;
 use crate::installed::readiness::{
-    mailbox_read::owned_stop_admission,
+    mailbox_read::{INSTALLATION_LOST, owned_stop_admission},
     thermal_native::{CleanupGuard, CleanupSuppliers, Denial},
 };
 use crate::loaded_origin::{MUTATION_CAPABILITIES, TrustedOrigin};
@@ -198,6 +198,38 @@ fn each_missing_proof_refuses_an_owned_stop_capture() {
     assert_eq!(guard.authorize(), None, "a later session notice");
 }
 
+/// An owned Stop's cleanup in flight keeps the admission it was captured with
+/// through a notice that changes nothing, and none through a new power source
+/// or a suspend. The capture samples the source first, so a change Windows
+/// made before it is no change since.
+#[test]
+fn an_owned_stop_in_flight_passes_a_notice_that_changes_nothing() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    const SESSION_LOGOFF: (u32, u32) = (14, 6);
+    const STATUS: (u32, u32) = (POWER, 10);
+    const SUSPEND: (u32, u32) = (POWER, 4);
+    for (source, (code, event), carried) in [
+        (1, SESSION_LOGOFF, true),
+        (1, STATUS, true),
+        (2, STATUS, false),
+        (1, SUSPEND, false),
+    ] {
+        let custody = custody();
+        custody.lifecycle.observe_power_kind(Some(2));
+        custody.port.lock().unwrap().windows_on_battery = Some(Some(true));
+        custody.origin.stop();
+        let evidence = Evidence::intact(custody.clone());
+        let guard = capture(evidence, custody.clone(), CleanupScope::OwnedStop).unwrap();
+        let captured = guard.authorize();
+        assert!(captured.is_some());
+        guard.enter_flight();
+        custody.lifecycle.observe_power_kind(Some(source));
+        custody.lifecycle.ingress(code, event);
+        let expected = captured.filter(|_| carried);
+        assert_eq!(guard.authorize(), expected, "{source}: {code}/{event}");
+    }
+}
+
 /// Evidence that fails at any reading of an owned Stop's capture refuses it
 /// and ends the trust, so no later capture of that Stop is admitted.
 #[test]
@@ -253,7 +285,7 @@ fn the_original_custody_admits_an_owned_stop_on_its_own_trust() {
         }
     });
     assert_eq!(admitted(lost), None);
-    assert_eq!(state.load(Ordering::Acquire), 1);
+    assert_eq!(state.load(Ordering::Acquire), INSTALLATION_LOST);
     assert_eq!(admitted(intact()), None);
 }
 
@@ -404,5 +436,59 @@ mod low_power {
         assert!(captured(scope.in_flight()).is_err(), "live");
         custody.origin.stop();
         assert!(captured(scope.in_flight()).is_err(), "stopped");
+    }
+
+    /// The exits a clear gate admits compare their own gate generation, in
+    /// flight or not, which `InFlight` never replaces: a user's return more
+    /// than two seconds after the resume opens a new one and ends them, while
+    /// a power status or a lock does not. The guard refuses them by itself.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[test]
+    fn a_late_user_return_ends_an_exit_in_flight_at_a_clear_gate() {
+        /// Admits every cleanup at the fence it was pinned at, so only the
+        /// guard's own checks can refuse.
+        struct Admitting(ReadAdmission);
+        impl ReadCustody for Admitting {
+            fn unclean_end(
+                &self,
+            ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean>
+            {
+                None
+            }
+            fn authorize(&self) -> Option<ReadAdmission> {
+                None
+            }
+            fn authorize_cleanup(&self, _: CleanupScope) -> Option<ReadAdmission> {
+                Some(self.0)
+            }
+            fn revoke(&self) {}
+            fn retire(&self) -> io::Result<()> {
+                Ok(())
+            }
+            fn confirm_drained(&self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        const SECOND: i64 = 10_000_000;
+        for (custody, scope) in live().into_iter().skip(1) {
+            let evidence = Evidence::intact(custody.clone());
+            let admitting = Admitting(ReadCustody::authorize_cleanup(&*custody, scope).unwrap());
+            let guard = capture(evidence, Arc::new(admitting), scope).unwrap();
+            guard.enter_flight();
+            custody.lifecycle.ingress(POWER, 10);
+            custody.lifecycle.ingress(14, 7);
+            assert!(guard.authorize_in_flight().is_some(), "{scope:?}");
+            let resumed = custody.lifecycle.low_power().unwrap();
+            let returned = resumed.timestamp + 3 * SECOND;
+            custody.lifecycle.ingress_at(POWER, 7, returned);
+            let now = custody.lifecycle.low_power().unwrap();
+            assert_eq!(now.generation, resumed.generation + 2);
+            assert_eq!(guard.authorize(), None, "{scope:?}");
+            assert_eq!(guard.authorize_in_flight(), None, "{scope:?}");
+        }
     }
 }

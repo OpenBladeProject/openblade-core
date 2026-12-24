@@ -48,6 +48,8 @@ public sealed record SetupServiceInstallState(bool Existed, bool WasRunning)
     // Why a managed Service could not start beside the native store, which this
     // Setup did not open. Null when nothing is known to stop it.
     public string? ManagedStartRefusal { get; init; }
+    // What the managed Service has to finish before a native one may replace it.
+    public string? NativeSwitchRefusal { get; init; }
 }
 
 public enum SetupStartupRegistration
@@ -205,6 +207,7 @@ public sealed class SetupCommandRunner(
                         + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.");
                 }
                 if (priorLifecycle.Service.ManagedStartRefusal is { } refusal) { throw new InvalidOperationException(refusal); }
+                if (priorLifecycle.Service.NativeSwitchRefusal is { } unfinished) { throw new InvalidOperationException(unfinished); }
                 if (priorLifecycle.Service.Existed && !transaction.HadExistingInstall)
                 {
                     throw new InvalidOperationException(
