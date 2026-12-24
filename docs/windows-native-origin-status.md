@@ -274,6 +274,10 @@ nothing, and there is no later open that an oplock could hold up.
   seconds after the first one (`PROMOTION_BUDGET`); a record that is still held
   then denies the process. A committed epoch has no next record, so it does not
   wait.
+- Setup ends right after its commit, and a provisional epoch whose Setup is gone
+  is denied. While a record is held, the Service cannot see whether Setup has
+  committed, so only then does it not ask whether Setup still runs. The next
+  verification that can read the records follows the commit or denies.
 
 ### Store presence
 
@@ -380,8 +384,10 @@ Every "yes" row above is still Users-readable, because the native Session
 Agent verifies its package by reading them as the signed-in user. A standard
 user who holds one of them sharing nothing, or with an oplock, makes the managed
 Service retry and then fail within its bound, and makes the native Service or
-Agent fail its admission at once; SCM then restarts the Service. A process that
-has started is no longer exposed (see
+Agent fail its admission at once; SCM then restarts the Service. A process on a
+committed epoch is no longer exposed. A Service that waits for Setup's commit is
+exposed only while the commit is published, and only to a hold that outlasts
+its four seconds (see
 [above](#what-a-users-hold-on-a-record-does-to-a-running-process)). No admission
 open waits without a bound any more, and starting without a record that cannot
 be opened would admit custody on evidence nobody checked, so that stays fatal.

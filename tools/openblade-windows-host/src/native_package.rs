@@ -36,7 +36,7 @@ mod sealed_launches;
 use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
 #[path = "native_package/root_selection.rs"]
 mod root_selection;
-use root_selection::{Selection, Store};
+use root_selection::{Selection, Store, Verified};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "native_package/guardian_image.rs"]
 mod guardian_image;
@@ -1939,6 +1939,9 @@ pub(crate) struct InstalledPackage {
     guardian_image: Option<GuardianImage>,
     service_custody: Option<File>,
     service_attempt: Option<ServiceAttempt>,
+    /// Files of a test, which cannot have the owner and DACL of a package.
+    #[cfg(test)]
+    unprotected: bool,
 }
 /// This process's launch in its generation's attempt history.
 struct ServiceAttempt {
@@ -2235,29 +2238,49 @@ impl InstalledPackage {
         self.epoch.phase == "Committed"
     }
 
+    /// Requires the owner and DACL of everything held open.
+    fn require_protection(&self) -> io::Result<()> {
+        #[cfg(test)]
+        if self.unprotected {
+            return Ok(());
+        }
+        for (i, d) in self._ancestors.iter().enumerate() {
+            paths::verify_security(
+                d,
+                if i + 1 == self._ancestors.len() {
+                    Policy::PROGRAM_DATA
+                } else {
+                    Policy::ANCESTOR
+                },
+            )?;
+        }
+        paths::verify_descriptor(&self.root, paths::accepts_public_native_root)?;
+        for d in &self.directories {
+            paths::verify_security(d, Policy::Directory { extra_rights: 0 })?;
+        }
+        for file in &self.held {
+            paths::check_regular_file(file)?;
+            paths::verify_security(file, Policy::Record)?;
+        }
+        Ok(())
+    }
+    fn record_check(&self) -> fn(&File) -> io::Result<()> {
+        #[cfg(test)]
+        if self.unprotected {
+            return |_| Ok(());
+        }
+        verify_record
+    }
+
     pub(crate) fn require_current(&mut self) -> io::Result<()> {
+        self.require_current_at(Instant::now())
+    }
+    fn require_current_at(&mut self, now: Instant) -> io::Result<()> {
         if self.denied {
             return Err(deny());
         }
         let result = (|| {
-            for (i, d) in self._ancestors.iter().enumerate() {
-                paths::verify_security(
-                    d,
-                    if i + 1 == self._ancestors.len() {
-                        Policy::PROGRAM_DATA
-                    } else {
-                        Policy::ANCESTOR
-                    },
-                )?;
-            }
-            paths::verify_descriptor(&self.root, paths::accepts_public_native_root)?;
-            for d in &self.directories {
-                paths::verify_security(d, Policy::Directory { extra_rights: 0 })?;
-            }
-            for file in &self.held {
-                paths::check_regular_file(file)?;
-                paths::verify_security(file, Policy::Record)?;
-            }
+            self.require_protection()?;
             require_no_retirement(&self.directories[0])?;
             // Setup commits phase -> frontier -> current. Treat only this exact
             // authenticated live-attempt interval as typed pending promotion.
@@ -2265,15 +2288,16 @@ impl InstalledPackage {
             let store = Store {
                 root: &self.root,
                 path: &self.root_path,
-                check: verify_record,
+                check: self.record_check(),
             };
-            if self.root_selection.verify(
+            let verified = self.root_selection.verify(
                 &store,
                 &self.directories[0],
                 &mut self.epoch,
                 &mut self.selection,
-                Instant::now(),
-            )? {
+                now,
+            )?;
+            if verified == Verified::Committed {
                 self.commitment = Sha256::digest(&self.selection).into();
                 self.startup_owner = None;
             }
@@ -2281,7 +2305,13 @@ impl InstalledPackage {
                 self.service_path.parent().ok_or_else(deny)?,
                 self.epoch.recipe(),
             )?;
-            if let Some(owner) = &mut self.startup_owner {
+            // Setup ends right after its commit. While somebody holds a record,
+            // this process cannot see whether there is one, so Setup's end says
+            // nothing yet. The next verification that reads the records follows
+            // the commit or finds Setup gone.
+            if verified != Verified::Held
+                && let Some(owner) = &mut self.startup_owner
+            {
                 owner
                     .check_live()
                     .map_err(crate::retained_process::instance_io)?;
@@ -2556,6 +2586,8 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         startup_owner,
         service_custody: None,
         service_attempt: None,
+        #[cfg(test)]
+        unprotected: false,
     };
     result.require_current()?;
     Ok(result)

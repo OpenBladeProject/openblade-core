@@ -63,6 +63,18 @@ impl RootRecord {
     }
 }
 
+/// What a verification found, when it refused nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Verified {
+    /// The selection is the one it was.
+    Unchanged,
+    /// Setup has committed the provisional epoch.
+    Committed,
+    /// Somebody holds a record that Setup has published, so whether it has
+    /// committed is not known yet.
+    Held,
+}
+
 /// The files that say which epoch is selected.
 pub(super) struct Selection {
     current: RootRecord,
@@ -93,8 +105,8 @@ impl Selection {
 
     /// Requires that the root still selects `epoch`, whose record is
     /// `selected`. Only Setup's commit of a provisional epoch is followed:
-    /// both then become the committed one's, and the result is true. A
-    /// replaced, changed or missing record is an error.
+    /// both then become the committed one's. A replaced, changed or missing
+    /// record is an error.
     pub(super) fn verify(
         &mut self,
         store: &Store,
@@ -102,18 +114,18 @@ impl Selection {
         epoch: &mut Epoch,
         selected: &mut Vec<u8>,
         now: Instant,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Verified> {
         match self.advance(store, generation, epoch, selected, now) {
             Ok(Some((next, bytes))) => {
                 *epoch = next;
                 *selected = bytes;
-                Ok(true)
+                Ok(Verified::Committed)
             }
-            Ok(None) => Ok(false),
+            Ok(None) => Ok(Verified::Unchanged),
             // Only a file that is not held here yet can be refused.
             Err(error) if held_file::is_held(&error) => {
                 self.promotion.held(epoch, now)?;
-                Ok(false)
+                Ok(Verified::Held)
             }
             Err(error) => Err(error),
         }

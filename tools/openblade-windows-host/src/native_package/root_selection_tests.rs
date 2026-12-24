@@ -13,6 +13,7 @@ use std::{
 const PROVISIONAL: &str = "selection-00000000000000000001-0.bin";
 const COMMITTED: &str = "selection-00000000000000000001-1.bin";
 const PHASE: &str = "epoch/Committed.bin";
+const TICK: Duration = Duration::from_millis(1);
 
 /// The record of the epoch at `phase`, of the package `package`.
 fn record_of(phase: &str, package: &str) -> Vec<u8> {
@@ -97,7 +98,12 @@ impl Root {
         root.load().unwrap();
         root
     }
-    fn verify_with(&mut self, check: fn(&File) -> io::Result<()>) -> io::Result<bool> {
+    fn publish_all(&self, names: &[&str], bytes: &[u8]) {
+        for name in names {
+            self.publish(name, bytes);
+        }
+    }
+    fn verify_with(&mut self, check: fn(&File) -> io::Result<()>) -> io::Result<Verified> {
         let root = self.files.parent();
         let store = Store {
             root: &root,
@@ -113,7 +119,7 @@ impl Root {
             self.now,
         )
     }
-    fn verify(&mut self) -> io::Result<bool> {
+    fn verify(&mut self) -> io::Result<Verified> {
         self.verify_with(|_| Ok(()))
     }
     /// Stands in for a changed DACL, which another check reads.
@@ -145,6 +151,9 @@ fn open_folder(path: &Path) -> File {
         .unwrap()
 }
 
+#[path = "require_current_tests.rs"]
+mod require_current_tests;
+
 #[test]
 fn locks_taken_before_the_start_refuse_neither_it_nor_a_verification() {
     let mut root = Root::new("Committed");
@@ -152,7 +161,7 @@ fn locks_taken_before_the_start_refuse_neither_it_nor_a_verification() {
     assert!(fs::read(root.path(CURRENT)).is_err());
     root.load().unwrap();
     for _ in 0..3 {
-        assert!(!root.verify().unwrap());
+        assert_eq!(root.verify().unwrap(), Verified::Unchanged);
     }
 }
 
@@ -163,7 +172,7 @@ fn a_loaded_selection_cannot_be_held_against_its_process() {
         assert!(root.sharing_nothing(name).is_err(), "{name}");
         // A lock does come, and is read past.
         let _lock = root.locked(name);
-        assert!(!root.verify().unwrap(), "{name}");
+        assert_eq!(root.verify().unwrap(), Verified::Unchanged, "{name}");
     }
 }
 
@@ -225,12 +234,12 @@ fn a_record_that_loses_its_protection_is_refused() {
     for name in [PHASE, COMMITTED, CURRENT] {
         root.publish(name, &record("Committed"));
     }
-    assert!(root.verify().unwrap());
+    assert_eq!(root.verify().unwrap(), Verified::Committed);
     for name in [PHASE, COMMITTED, CURRENT] {
         root.protect(name, true);
         assert!(root.verify_with(writable).is_err(), "{name}");
         root.protect(name, false);
-        assert!(!root.verify_with(writable).unwrap(), "{name}");
+        assert!(root.verify_with(writable).is_ok(), "{name}");
     }
 }
 
@@ -242,12 +251,12 @@ fn setups_commit_is_followed_past_a_lock_on_each_record() {
     for name in [PHASE, COMMITTED] {
         root.publish(name, &committed);
         locks.push(root.locked(name));
-        assert!(!root.verify().unwrap(), "{name}");
+        assert_eq!(root.verify().unwrap(), Verified::Unchanged, "{name}");
         assert_eq!(root.epoch.phase, "Provisional");
     }
     root.publish(CURRENT, &committed);
     locks.push(root.locked(CURRENT));
-    assert!(root.verify().unwrap());
+    assert_eq!(root.verify().unwrap(), Verified::Committed);
     assert_eq!(root.epoch.phase, "Committed");
     assert_eq!(root.selected, committed);
     // The new records are held from here on.
@@ -255,7 +264,7 @@ fn setups_commit_is_followed_past_a_lock_on_each_record() {
     for name in [PHASE, COMMITTED, CURRENT] {
         assert!(root.sharing_nothing(name).is_err(), "{name}");
     }
-    assert!(!root.verify().unwrap());
+    assert_eq!(root.verify().unwrap(), Verified::Unchanged);
 }
 
 #[test]
@@ -271,23 +280,23 @@ fn a_record_of_the_commit_that_is_held_delays_it_for_a_bounded_time() {
         }
         let holder = root.sharing_nothing(name).unwrap();
         let start = root.now;
-        for wait in [Duration::ZERO, PROMOTION_BUDGET - Duration::from_millis(1)] {
+        for wait in [Duration::ZERO, PROMOTION_BUDGET - TICK] {
             root.now = start + wait;
-            assert!(!root.verify().unwrap(), "{name}");
+            assert_eq!(root.verify().unwrap(), Verified::Held, "{name}");
             assert_eq!(root.epoch.phase, "Provisional", "{name}");
         }
         drop(holder);
         for name in later {
             root.publish(name, &committed);
         }
-        assert!(root.verify().unwrap(), "{name}");
+        assert_eq!(root.verify().unwrap(), Verified::Committed, "{name}");
 
         let mut root = Root::loaded("Provisional");
         for name in &publications {
             root.publish(name, &committed);
         }
         let _holder = root.sharing_nothing(name).unwrap();
-        assert!(!root.verify().unwrap(), "{name}");
+        assert_eq!(root.verify().unwrap(), Verified::Held, "{name}");
         root.now += PROMOTION_BUDGET;
         assert!(root.verify().is_err(), "{name}");
     }
