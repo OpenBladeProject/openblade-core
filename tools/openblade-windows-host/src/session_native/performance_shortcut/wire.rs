@@ -1,4 +1,4 @@
-//! The managed v94 requests of the performance shortcuts, all served by the
+//! The managed v95 requests of the performance shortcuts, all served by the
 //! Service already: `setPerformanceOverride`, `cyclePerformanceShortcut` and
 //! `setPerformanceShortcutPreview`. Members are written in managed order: the
 //! operation, the body, then the version and request id every request

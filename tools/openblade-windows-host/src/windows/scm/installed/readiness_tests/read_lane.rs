@@ -6,7 +6,7 @@ use super::read_worker_restart::release_held_read;
 use super::*;
 
 fn observe_state(n: u32) -> Value {
-    json!({"operation":"observeState","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+    json!({"operation":"observeState","version":95,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
 }
 
 /// The observation readiness creates for an ObserveState, with a deadline the

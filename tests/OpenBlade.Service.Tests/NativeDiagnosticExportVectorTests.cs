@@ -46,6 +46,7 @@ public sealed class NativeDiagnosticExportVectorTests
     [
         typeof(BladeSupportBasis),
         typeof(BreathingColorMode),
+        typeof(ControlsOffReason),
         typeof(CustomPerformanceLevel),
         typeof(DeviceFeatureAccess),
         typeof(DeviceSubsystem),

@@ -48,7 +48,7 @@
 //! runs, `CleanEnd` for the others, `fold_earlier`), so nothing in doubt is
 //! ever folded.
 use super::*;
-use crate::native_package::Undrained;
+use crate::{native_package::Undrained, service_status::observation::ControlsOff};
 use openblade_domain::thermal_mutation::settled;
 
 /// Why a process may not open the next owner run.
@@ -135,6 +135,72 @@ impl Unclean {
             Self::FanOwned => {
                 controls_off!(lasting "OpenBlade closed without returning the fans to automatic control.")
             }
+        }
+    }
+}
+
+/// What keeps every control off until this process ends, for the typed
+/// `controlsOffReason` beside the message, which the read source projects.
+/// `row_open`, `settings_held` and part of `record_unstored` belong to the
+/// open store. Another user's first request opens another one, which reads the
+/// files afresh as the next start does: `settings_held` and an unstored record
+/// end there, together with the refusal of writes, and `row_open` does not,
+/// because the row is in the journal all users share. A refusal that a later
+/// request, read or wake-up can end is not here: the status names it otherwise
+/// (`unconfirmedWrites`, `observationReason`) or not at all.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::installed) struct Lasting {
+    /// The custody lost the package it was admitted by
+    /// (`ReadCustody::installation_lost`).
+    pub(in crate::installed) installation_lost: bool,
+    /// A read job ended in an error and the reader was given up.
+    pub(in crate::installed) reader_lost: bool,
+    /// The process found an unclean end before it.
+    pub(in crate::installed) unclean: Option<Unclean>,
+    /// This process left the journal's last row unsettled and runs no write
+    /// (`Storage::row_left_open`): what the next start calls
+    /// `Unclean::ThermalUnsettled`.
+    pub(in crate::installed) row_open: bool,
+    /// The saved settings were not stored, or changed outside this process
+    /// (`Storage::configuration_held`).
+    pub(in crate::installed) settings_held: bool,
+    /// A record of a change was not stored (`Storage::journal_held`) or not
+    /// settled (`ReadSource::unsettled`, which no other store replaces),
+    /// or the owner run's own, which the first change opens
+    /// (`ActivationFailure::Uncertain`): no command was sent, and Stop closes
+    /// that run where it can.
+    /// It stays set beside `row_open` and `settings_held`, which name the cause
+    /// then. Alone it means that nothing known was left behind.
+    pub(in crate::installed) record_unstored: bool,
+    /// The laptop was read and no writer serves it.
+    pub(in crate::installed) no_writer: bool,
+}
+impl Lasting {
+    /// The one mapping to the contract's reasons. What went wrong in this
+    /// process comes first where it says what to do now. A row it left open
+    /// comes with what the last process left: a restart does not close it. A
+    /// laptop without a writer comes last, because nothing went wrong there.
+    pub(in crate::installed) fn reason(self) -> Option<ControlsOff> {
+        if self.installation_lost {
+            return Some(ControlsOff::InstallationUnverified);
+        }
+        if self.reader_lost {
+            return Some(ControlsOff::LaptopReadUnavailable);
+        }
+        match self.unclean {
+            Some(Unclean::UndrainedLaunch | Unclean::UnretiredOwner) => {
+                Some(ControlsOff::SessionInterrupted)
+            }
+            Some(Unclean::OwnerSeal | Unclean::ThermalStage | Unclean::ThermalHistory) => {
+                Some(ControlsOff::SessionRecordUnreadable)
+            }
+            Some(Unclean::OwnerBudget) => Some(ControlsOff::SessionRecordFull),
+            Some(Unclean::ThermalUnsettled) => Some(ControlsOff::ChangeUnconfirmed),
+            Some(Unclean::FanOwned) => Some(ControlsOff::FansNotReturned),
+            None if self.row_open => Some(ControlsOff::ChangeUnconfirmed),
+            None if self.settings_held => Some(ControlsOff::SavedSettingsUnreadable),
+            None if self.record_unstored => Some(ControlsOff::ChangeNotRecorded),
+            None => self.no_writer.then_some(ControlsOff::ChangesNotSupported),
         }
     }
 }
@@ -231,7 +297,7 @@ impl Store {
 /// What the rows after the last roll leave in doubt. A roll closes only a
 /// settled segment with no owned fan (`thermal_history::Sealed`), so
 /// they decide for the whole journal.
-pub(super) fn rows_in_doubt(tail: &[u8]) -> Option<Unclean> {
+pub(in crate::installed) fn rows_in_doubt(tail: &[u8]) -> Option<Unclean> {
     let Ok((_, last, owners)) = crate::thermal_history::rows_with_owners(tail, |_, _| Ok(()))
     else {
         return Some(Unclean::ThermalHistory);

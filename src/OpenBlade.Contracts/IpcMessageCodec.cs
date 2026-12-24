@@ -22,7 +22,8 @@ public static class OpenBladeIpc
     // Protocol 93 adds the read-only firmware GPU mode and native panel mode readouts.
     // Protocol 94 admits GPU Boost in Custom levels and combinations, and a confirmed Custom
     // state whose levels are unknown; fields and types are unchanged.
-    public const int ProtocolVersion = 94;
+    // Protocol 95 adds the reason why every laptop control stays off while the service runs.
+    public const int ProtocolVersion = 95;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -474,6 +475,11 @@ public static class IpcMessageCodec
         if (!Enum.IsDefined(status.ObservationReason))
         {
             throw InvalidStatus("observation reason is invalid");
+        }
+
+        if (!Enum.IsDefined(status.ControlsOffReason))
+        {
+            throw InvalidStatus("controls-off reason is invalid");
         }
 
         if (status.FanStopStatus is not { } fanStop
@@ -1124,6 +1130,7 @@ public static class IpcMessageCodec
             ThermalConvergence = null,
             HyperBoostBlockingControllers = null,
             ObservationReason = DeviceObservationReason.None,
+            ControlsOffReason = ControlsOffReason.None,
             UnsupportedLaptop = false,
             CpuTuning = null,
             GpuMode = null,
@@ -1410,6 +1417,9 @@ public static class IpcMessageCodec
                         "observationReason",
                         StringComparison.OrdinalIgnoreCase));
                 observationReason.ShouldSerialize = static (_, _) => false;
+                typeInfo.Properties.Single(property => string.Equals(
+                    property.Name, "controlsOffReason", StringComparison.OrdinalIgnoreCase))
+                    .ShouldSerialize = static (_, _) => false;
                 typeInfo.Properties.Single(property => string.Equals(
                     property.Name, "externalPowerPresent", StringComparison.OrdinalIgnoreCase))
                     .ShouldSerialize = static (_, _) => false;

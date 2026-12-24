@@ -1078,7 +1078,7 @@ impl Rig {
     fn request(mask: u8) -> crate::service_status::StatusRequest {
         serde_json::from_value(json!({
             "operation": "observeState",
-            "version": 94,
+            "version": 95,
             "requestId": "11111111-2222-4333-8444-555555555555",
             "includeLiveReadings": mask != 0,
             "requestedLiveReadings": mask,
@@ -1314,7 +1314,7 @@ async fn every_refresh_carries_the_model_verified_only_with_an_admitted_read() {
 const FRAMES: &str = "firmware-version-native-frames.json";
 const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_FIRMWARE_FRAMES";
 
-/// Records production snapshots as v94 status events for the managed codec
+/// Records production snapshots as v95 status events for the managed codec
 /// test (`NativeFirmwareVersionFrames_DecodeThroughTheManagedCodec`): an
 /// ObserveState reply and the subscription feed with the complete record,
 /// both again after the read job read the MCU version, and a feed whose
@@ -1501,7 +1501,7 @@ fn fake_of(row: &Json) -> Fake {
 }
 
 /// The record `WindowsFirmwareVersionSource.Capture()` produced for each
-/// scenario, written through the managed v94 status codec, is the record the
+/// scenario, written through the managed v95 status codec, is the record the
 /// native capture produces over the same Windows reads.
 #[test]
 fn the_capture_matches_the_managed_vectors() {

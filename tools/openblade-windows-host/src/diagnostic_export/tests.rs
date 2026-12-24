@@ -462,6 +462,25 @@ fn an_archive_reads_back_with_the_managed_entry_order() {
     );
 }
 
+/// The configuration names why the controls are off, and None for a status
+/// that carries no reason.
+#[test]
+fn an_archive_names_why_the_controls_are_off() {
+    let named = |status| {
+        let archive = build(request(status, Snapshot::default()), &Cancel::default()).unwrap();
+        let (_, text) = read::entries(&archive.bytes)
+            .into_iter()
+            .find(|(name, _)| name == "configuration.json")
+            .unwrap();
+        let configuration: Value = serde_json::from_slice(&text).unwrap();
+        configuration["status.controlsOffReason"].clone()
+    };
+    assert_eq!(named(native_status()), "None");
+    let mut off = native_status();
+    off["controlsOffReason"] = json!(4);
+    assert_eq!(named(off), "ChangeUnconfirmed");
+}
+
 #[test]
 fn an_archive_carries_the_ownership_record_it_was_given() {
     let mut request = request(native_status(), Snapshot::default());

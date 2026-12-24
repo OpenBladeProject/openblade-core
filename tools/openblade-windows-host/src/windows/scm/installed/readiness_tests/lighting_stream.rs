@@ -22,7 +22,7 @@ const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"bri
 
 fn request(n: u8, settings: &str) -> Vec<u8> {
     format!(
-        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
+        r#"{{"operation":"setLightingOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
     )
     .into_bytes()
 }
@@ -943,11 +943,11 @@ async fn a_suspend_refuses_every_frame_through_the_pinned_epoch() {
 fn undefined_step_and_refresh_values_are_refused_by_the_codec() {
     use crate::service_status::StatusRequest;
     for request in [
-        json!({"operation":"stepKeyboardBrightness","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":2,"lifetime":0}),
-        json!({"operation":"stepKeyboardBrightness","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000002","direction":0,"lifetime":2}),
-        json!({"operation":"stepKeyboardBrightness","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000003","direction":-1,"lifetime":1}),
-        json!({"operation":"setLightingRefreshRate","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000004","refreshRate":2}),
-        json!({"operation":"setLightingRefreshRate","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000005","refreshRate":"60"}),
+        json!({"operation":"stepKeyboardBrightness","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":2,"lifetime":0}),
+        json!({"operation":"stepKeyboardBrightness","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000002","direction":0,"lifetime":2}),
+        json!({"operation":"stepKeyboardBrightness","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000003","direction":-1,"lifetime":1}),
+        json!({"operation":"setLightingRefreshRate","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000004","refreshRate":2}),
+        json!({"operation":"setLightingRefreshRate","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000005","refreshRate":"60"}),
     ] {
         assert!(
             StatusRequest::decode(&serde_json::to_vec(&request).unwrap()).is_err(),
@@ -955,8 +955,8 @@ fn undefined_step_and_refresh_values_are_refused_by_the_codec() {
         );
     }
     for request in [
-        json!({"operation":"stepKeyboardBrightness","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000006","direction":1,"lifetime":1}),
-        json!({"operation":"setLightingRefreshRate","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000007","refreshRate":1}),
+        json!({"operation":"stepKeyboardBrightness","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000006","direction":1,"lifetime":1}),
+        json!({"operation":"setLightingRefreshRate","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000007","refreshRate":1}),
     ] {
         let decoded = StatusRequest::decode(&serde_json::to_vec(&request).unwrap());
         assert_eq!(
@@ -975,7 +975,7 @@ mod controls {
         let response = rig
             .request(json!({
                 "operation": "stepKeyboardBrightness",
-                "version": 94,
+                "version": 95,
                 "requestId": format!("dddddddd-bbbb-cccc-dddd-{n:012}"),
                 "direction": u8::from(increase),
                 "lifetime": lifetime,
@@ -987,7 +987,7 @@ mod controls {
         let response = rig
             .request(json!({
                 "operation": "setLightingRefreshRate",
-                "version": 94,
+                "version": 95,
                 "requestId": format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),
                 "refreshRate": rate,
             }))
@@ -1261,7 +1261,7 @@ mod controls {
         files.commit_configuration();
         let rig = Rig::new(files);
         lit(&rig, [0, 1, 0]);
-        let report = rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+        let report = rig.request(json!({"operation":"reportApplicationContext","version":95,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
         // Recorded (0), or also applied where profile triggers run (1).
         assert!(
             matches!(report["result"]["status"].as_i64(), Some(0 | 1)),
