@@ -158,8 +158,8 @@ struct MemoryFiles {
     fail_battery_settled: Arc<AtomicBool>,
     fail_prepared: Arc<AtomicU8>,
     fail_first_intent: Arc<AtomicU8>,
-    /// The progress of a journal row whose publication fails and leaves
-    /// nothing, 0 for none.
+    /// The progress of a journal row whose publication fails, 0 for none. It
+    /// leaves nothing, or the whole row with `ROW_PUBLISHED` added.
     fail_row: Arc<AtomicU8>,
     first_intent_bytes: Arc<StdMutex<Option<Vec<u8>>>>,
     prepared_attempts: Arc<AtomicUsize>,
@@ -179,6 +179,7 @@ struct MemoryFiles {
     /// The progress of the next journal row that takes this long, once.
     paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
 }
+const ROW_PUBLISHED: u8 = 100;
 impl MemoryFiles {
     fn put(&self, name: &str, value: Value) {
         self.bytes
@@ -376,7 +377,13 @@ impl Files for MemoryFiles {
                 spend_replace(time);
             }
             let cut = self.fail_row.load(Ordering::Acquire);
-            if cut != 0 && progress == Some(cut.into()) {
+            if cut != 0 && progress == Some((cut % ROW_PUBLISHED).into()) {
+                if cut > ROW_PUBLISHED {
+                    self.bytes
+                        .lock()
+                        .unwrap()
+                        .insert(name.into(), bytes.to_vec());
+                }
                 return Err(io::Error::other("injected journal row failure"));
             }
             // A HyperBoost exit to a battery preset journals its first submission

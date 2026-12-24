@@ -1568,8 +1568,9 @@ impl Storage {
         Ok(())
     }
     /// Whether this store failed to replace the saved configuration or saw it
-    /// change. Nothing in this process releases that, and every write waits
-    /// (`pending`); the next start reads the files afresh.
+    /// change. Nothing releases this store, and every write waits (`pending`).
+    /// Another store reads the files afresh: the next start's, and the one a
+    /// request opens after another user's took this one's place.
     pub(super) fn configuration_held(&self) -> bool {
         self.state
             .lock()
@@ -1578,8 +1579,9 @@ impl Storage {
     /// Whether this store gave its journal up, because a record of a change was
     /// not stored or settled. `row_left_open` or `configuration_held` says more
     /// where it holds as well; alone, this leaves nothing known behind.
-    /// Nothing in this process releases that either: another read finds the
-    /// same store, and only the next start reads the journal afresh.
+    /// Nothing releases this store either, as `configuration_held` says. Another
+    /// one opens only over a whole journal without a stage, and holds writes
+    /// again when its last row is not settled.
     pub(super) fn journal_held(&self) -> bool {
         self.state.lock().is_ok_and(|s| s.quarantined)
     }

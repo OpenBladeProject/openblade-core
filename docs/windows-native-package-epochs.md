@@ -223,8 +223,12 @@ fans and left the row open. Until then the status has `writesBlocked` and
 `unconfirmedWrites` without a reason. A later reading that closes the row also
 ends the reason.
 
-Value 7 belongs to the signed-in user's settings. Another caller does not get
-it, and settings opened for another user start without it. The Service process
+Value 7 belongs to the signed-in user's settings, and another caller does not
+get it. The Service keeps one user's settings open, together with the journal.
+When another user's request replaces them, the files are read afresh, as at the
+next start. Value 7 ends with that, and so does value 9 for a record of a change
+that was not stored: the refusal of writes ends too. Value 4 stays, because the
+unsettled row is in the journal, which all users share. The Service process
 usually ends as soon as its own files or its registration no longer verify, so
 the Tray then shows that the Service is not running. Value 8 is what is left:
 the Service still answers, but the handoff record it was admitted by can no

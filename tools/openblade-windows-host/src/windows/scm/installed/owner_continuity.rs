@@ -141,8 +141,12 @@ impl Unclean {
 
 /// What keeps every control off until this process ends, for the typed
 /// `controlsOffReason` beside the message, which the read source projects.
-/// Each field stays as it is once it is set. A refusal that a later request,
-/// read or wake-up can end is not here: the status names it otherwise
+/// `row_open`, `settings_held` and part of `record_unstored` belong to the
+/// open store. Another user's first request opens another one, which reads the
+/// files afresh as the next start does: `settings_held` and an unstored record
+/// end there, together with the refusal of writes, and `row_open` does not,
+/// because the row is in the journal all users share. A refusal that a later
+/// request, read or wake-up can end is not here: the status names it otherwise
 /// (`unconfirmedWrites`, `observationReason`) or not at all.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::installed) struct Lasting {
@@ -160,7 +164,8 @@ pub(in crate::installed) struct Lasting {
     /// The saved settings were not stored, or changed outside this process
     /// (`Storage::configuration_held`).
     pub(in crate::installed) settings_held: bool,
-    /// A record of a change was not stored or settled (`Storage::journal_held`),
+    /// A record of a change was not stored (`Storage::journal_held`) or not
+    /// settled (`ReadSource::unsettled`, which no other store replaces),
     /// or the owner run's own, which the first change opens
     /// (`ActivationFailure::Uncertain`): no command was sent, and Stop closes
     /// that run where it can.

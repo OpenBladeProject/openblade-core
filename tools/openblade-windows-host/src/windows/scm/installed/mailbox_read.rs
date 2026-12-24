@@ -1757,7 +1757,7 @@ pub(super) struct WriteFence {
     /// settle it (`Storage::row_left_open`). A write that is still running
     /// leaves such a row too (`ReadSource::derive_writes_blocked`).
     pub(super) row_open: bool,
-    /// The saved settings hold every write until this process ends
+    /// The saved settings hold every write through this store
     /// (`Storage::configuration_held`).
     pub(super) settings_held: bool,
     /// So does the journal (`Storage::journal_held`).
@@ -3458,7 +3458,9 @@ impl ReadSource {
             unclean,
             row_open: fence.row_open && !running,
             settings_held: fence.settings_held && !running,
-            record_unstored: (fence.journal_held && !running) || self.run_unrecorded.get(),
+            record_unstored: (fence.journal_held && !running)
+                || self.run_unrecorded.get()
+                || self.unsettled.borrow().is_some(),
         };
         value
             .with_recovery_only(unclean.map(Unclean::message))

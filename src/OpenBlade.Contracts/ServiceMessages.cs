@@ -502,8 +502,10 @@ public enum DeviceObservationReason
 }
 
 // Why every laptop control is off for as long as this service runs. Only a cause
-// that no request, refresh or retry can end is one; a write that pauses for a while
-// is not. The managed service has none and always sends None.
+// that no refresh or retry can end is one; a write that pauses for a while is not.
+// Two causes are in one user's open files, saved settings and an unstored record, and
+// can end when another user uses the laptop. The managed service has none and always
+// sends None.
 public enum ControlsOffReason
 {
     None = 0,

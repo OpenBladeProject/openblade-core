@@ -180,6 +180,70 @@ async fn an_owner_run_that_may_not_be_recorded_is_named_until_the_process_ends()
     }
 }
 
+/// Another user's request opens another store, and this user's next one a
+/// third: each reads the files afresh. A reason ends there only with its cause.
+/// Unstored settings and records end and writes are admitted again. An unsettled
+/// row is in the journal of every user, and a settlement that failed holds this
+/// process whatever its row reads now.
+#[tokio::test]
+async fn a_reason_outlives_its_store_only_with_its_cause() {
+    use ControlsOff::{ChangeNotRecorded, ChangeUnconfirmed, SavedSettingsUnreadable};
+    type Fault = fn(&Rig, bool);
+    let settings: Fault = |rig, on| rig.files.fail.store(on, Ordering::Release);
+    let prepared: Fault = |rig, on| rig.files.fail_prepared.store(on.into(), Ordering::Release);
+    let confirmed: Fault = |rig, on| {
+        let row = if on { 5 } else { 0 };
+        rig.files.fail_row.store(row, Ordering::Release);
+    };
+    // The power class changes under the job, which then sends nothing.
+    let retirement: Fault = |rig, on| {
+        rig.port.state.lock().unwrap().change_power = on.then_some((2, 0));
+        let row = if on { ROW_PUBLISHED + 6 } else { 0 };
+        rig.files.fail_row.store(row, Ordering::Release);
+    };
+    for (name, fault, before, after) in [
+        ("settings", settings, SavedSettingsUnreadable, None),
+        ("record", prepared, ChangeNotRecorded, None),
+        ("row", confirmed, ChangeUnconfirmed, Some(ChangeUnconfirmed)),
+        (
+            "settlement",
+            retirement,
+            ChangeUnconfirmed,
+            Some(ChangeNotRecorded),
+        ),
+    ] {
+        let rig = Rig::new(MemoryFiles::default());
+        fault(&rig, true);
+        assert_eq!(
+            rig.set(91, value(1, 1)).await["result"]["status"],
+            2,
+            "{name}"
+        );
+        fault(&rig, false);
+        let held = answered(&rig).await;
+        assert_eq!(reason(&held), before as i32, "{name}");
+        assert!(blocked(&held), "{name}");
+
+        rig.custody.other_storage.store(true, Ordering::Release);
+        for _ in 0..2 {
+            let reopened = answered(&rig).await;
+            assert_eq!(
+                reason(&reopened),
+                after.map_or(0, |after| after as i32),
+                "{name}"
+            );
+            assert_eq!(blocked(&reopened), after.is_some(), "{name}");
+        }
+        if after.is_none() {
+            assert_eq!(
+                rig.set(92, value(1, 1)).await["result"]["status"],
+                1,
+                "{name}"
+            );
+        }
+    }
+}
+
 /// How a change of the test below ends.
 #[derive(Clone, Copy, Debug)]
 enum Ends {
