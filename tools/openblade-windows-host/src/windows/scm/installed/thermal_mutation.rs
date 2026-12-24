@@ -2245,7 +2245,15 @@ impl Runtime {
             self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
         }
         // A reconciliation step writes, so it never takes a storage capture.
-        let captured = if stores_nothing {
+        // Only the Service's own exit of owned HyperBoost takes a refused store
+        // (`hyperboost::Step::lifecycle`).
+        #[cfg(feature = "service-hyperboost-v1")]
+        let lifecycle_exit = hyperboost.as_ref().is_some_and(|step| step.lifecycle);
+        #[cfg(not(feature = "service-hyperboost-v1"))]
+        let lifecycle_exit = false;
+        let captured = if lifecycle_exit {
+            self.capture_status(&sid, caller.session, reader.custody())
+        } else if stores_nothing {
             self.capture(&sid, caller.session, reader.custody())
         } else {
             self.capture_intent(&sid, caller.session, reader.custody())
@@ -2697,16 +2705,31 @@ impl Runtime {
             } else {
                 status
             };
+            let profiles = if accepted {
+                permit.storage.admitted(Storage::profiles)
+            } else {
+                Ok(None)
+            };
+            // A lifecycle exit is accepted over a refused configuration, and
+            // another writer may damage the files after a request was
+            // accepted. The status says so, and the reply keeps its outcome.
+            let refused = profiles.as_ref().is_err_and(is_configuration_refused);
+            let profiles = if refused { None } else { profiles? };
             let status = if accepted {
-                status.thermal_profiles(permit.storage.profiles()?)?
+                status.thermal_profiles(profiles)?
             } else {
                 status
             };
             Ok(accepted.then(|| {
-                status
+                let status = status
                     .thermal_intent(intent_value.as_ref(), projected, &outcome.message, power)
                     .bind_private_user(&sid)
-                    .thermal_provenance(selected_source)
+                    .thermal_provenance(selected_source);
+                if refused {
+                    status.with_configuration_refused(&sid)
+                } else {
+                    status
+                }
             }))
         };
         let unchanged = matches!(

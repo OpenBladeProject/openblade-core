@@ -912,8 +912,8 @@ Native differs from managed here in these ways:
     rolls the journal over, which only the ordinary admission may do.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
-    captured no store reads no ownership: it exits nothing and its Stop
-    succeeds. An entry another user than the latest capture's made is
+    captured no store exits nothing. Its Stop fails when the journal says that
+    OpenBlade owns HyperBoost, or can't be read. An entry another user than the latest capture's made is
     refused, since that store cannot write its rows, and so is the exit of a
     process whose mailbox lease never activated, as for the other cleanups.
   - Firmware already out of HyperBoost is settled read-only, as at the
@@ -1092,9 +1092,9 @@ Native differs from managed here in these ways:
     ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
     Its journal reads the same as when HyperBoost was turned off and entered
     outside OpenBlade while the Service was down. Ending it at the first
-    reading could end that one, so the start exits nothing. The next battery
-    boundary or explicit exit does, and so does a suspend or Stop once this
-    process has activated its write lease. A display-off does not.
+    reading could end that one, so the start exits nothing. It only takes the
+    write lease, for the exit the next battery boundary, suspend or Stop makes,
+    or an explicit one. A display-off does not exit it.
   - A Stop whose exit left an unsettled row is not a clean end. The next
     process reads through a recovery-only lease, as after a crash: it writes
     nothing at any boundary and refuses an explicit exit, and HyperBoost
@@ -2630,7 +2630,8 @@ aggregate is current, absent, refused, or one this service could not read back
 once migrated, keeps the order it had before migration existed: the aggregate,
 then the override document, then the journal. A refused aggregate, or a
 recovery-required record, opens as a
-[refused configuration](#a-refused-configuration), and the journal is not read.
+[refused configuration](#a-refused-configuration) whatever the override document
+or the journal holds, except a fatal journal failure, which still fails the open.
 `a_refused_aggregate_is_answered_before_the_override_or_the_journal` pins that
 on every lane, and
 `an_aggregate_no_migration_writes_is_refused_before_the_override_or_journal`
@@ -2810,8 +2811,7 @@ admits, and every admitted one resolves at every power class.
 Managed quarantines a saved configuration it cannot use: it leaves the files
 alone, runs on its default profiles, and reads the files again only after a
 Service restart or a user switch. Native does the same. `Storage::open_with`
-opens the store with `refused` set, without reading the thermal journal, and
-the store admits no write.
+opens the store with `refused` set, and the store admits no request.
 
 - A request replies Blocked with managed's text, `OpenBlade preserved an
   unsupported or invalid configuration. Thermal settings are read-only until
@@ -2830,6 +2830,33 @@ the store admits no write.
   Stop: that release needs whole documents, not usable settings.
 - A Fan Stop request is refused, and an Automatic request still hands an owned
   Stop back.
+- HyperBoost that OpenBlade turned on still ends when managed ends it: at Stop,
+  at a suspend and when the laptop goes to battery, also after a restart over
+  the refused files. Native reads the thermal journal for this, because only the
+  journal says whether OpenBlade owns HyperBoost. At a display-off or a cooling
+  pad change it ends only where the same process turned it on, as with files
+  that read. The laptop goes to Balanced with Automatic fans, managed's
+  `HyperBoostRestoreIntent.BalancedAutomatic`, and no refused setting is used.
+  A HyperBoost request itself, on or off, is refused.
+- A restarted Service that finds such a HyperBoost, or keyboard Driver mode an
+  earlier process claimed, takes its write lease when it first activates the
+  user, before any request or write (`Runtime::take_owed_lease`). The exits at a
+  suspend and at Stop can't take it themselves, because ordinary admission has
+  ended by then. Nothing else takes the lease early, and with nothing to hand
+  back it stays untaken. Manual fans are never handed back this way: a journal
+  that still holds a fan change leaves the next process recovery-only, and an
+  earlier process's Fan Stop is ended by its guardian.
+  [Restart continuity](windows-native-package-epochs.md#restart-continuity)
+  says what the next process may do after such a run.
+- When the lease could not be taken (another controller, nobody signed in, a
+  recovery-only process) or the release was refused, Stop hands nothing back,
+  keeps the journal and the record, and fails. Its error names HyperBoost, the
+  keyboard's Driver mode, or both.
+- If the journal can't be read either, native does not know whose HyperBoost it
+  is. It writes nothing, and Stop fails with `HyperBoost was not exited at
+  Stop: the journal that says whether OpenBlade turned it on can't be read;
+  evidence is retained.` A reading that already showed HyperBoost off ends that
+  doubt.
 - A file that cannot be read is an I/O error, not a refused configuration, and
   the next request opens the store again.
 
@@ -2837,7 +2864,8 @@ Differences from managed: native also refuses lighting, battery and one-shot
 requests, where managed's quarantine blocks thermal and lighting ones only, and
 it reports `writesBlocked`, because every native write needs the saved
 configuration. For the same reason native does not take keyboard Driver mode
-then; a mode it already holds is still released. Three recorded documents make managed's load throw instead of
+then. A mode OpenBlade already holds, in this process or an earlier one, is
+still released at a suspend and at Stop. Three recorded documents make managed's load throw instead of
 quarantining; native treats them as refused.
 
 Packaging refuses this composition. `build.rs` gives a build with
@@ -4203,9 +4231,8 @@ the disposition is not Clear, as managed's `RequiresRecovery` and
   `MaintainDriverModeAsync` does;
 - the owned HyperBoost exit at Stop and at a low-power boundary is refused
   before it reads, as managed `SetHyperBoostCoreAsync` is Blocked: nothing is
-  sent and the journal keeps the ownership for the next start. Once a
-  capture in this process has loaded that ownership, Stop reports the exit
-  as not made. The owned cleanup lane refuses every other
+  sent and the journal keeps the ownership for the next start. Stop
+  reports the exit as not made. The owned cleanup lane refuses every other
   cleanup but the fan handback as well (`ReadSource::mutate_cleanup_in`);
   managed's fan handback has no such check, and no fan is owned while fenced.
 
@@ -4225,11 +4252,6 @@ it is created, and nothing clears a disposition that was not Clear.
   grant of GENERIC_ALL or GENERIC_WRITE counts as a mutation right, which
   managed's `FileSystemRights` mask does not name. A stricter refusal gives
   Unknown, which fences, so it can only fence more.
-- Native knows owned HyperBoost only from a capture of the owner's store in
-  this process. Until a request captures that store, a fenced Stop finds
-  nothing owned, exits nothing and succeeds, where managed reports its exit
-  Blocked. Nothing is sent either way and the journal keeps the ownership;
-  only the Stop's reported outcome differs.
 - At stop, managed refuses the mailbox handoff while the fence holds
   (`RequireMailboxGuardianQuiescent`); native's transport retirement is
   unchanged.

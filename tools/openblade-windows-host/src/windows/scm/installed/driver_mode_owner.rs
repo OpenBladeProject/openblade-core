@@ -416,6 +416,13 @@ impl Runtime {
         Ok(ledger)
     }
 
+    /// Whether the record says a claim of Driver mode is still to be handed
+    /// back (`Standing::owns`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn driver_mode_owed(&self, reader: &ReadSource) -> io::Result<bool> {
+        Ok(self.driver_mode_ledger(reader)?.standing().owns())
+    }
+
     /// When the release doubt the record holds began, `None` without one: no
     /// earlier than the setter it doubts, so only a read that started after
     /// that setter resolves it. A release that leaves a `ReleaseIntent`
@@ -780,15 +787,53 @@ impl Runtime {
 
     /// The shutdown release before the fan handback (managed
     /// `ReleaseDriverModeCoreAsync("shutdown")`), within its share of the
-    /// drain from its start. The outcome is a diagnostic; only fatal
-    /// admission evidence is an error, so a refusal never fails the Stop.
+    /// drain from its start. The outcome is a diagnostic, and a refusal fails
+    /// the Stop only when it left an earlier process's Driver mode
+    /// (`driver_mode_left`).
     pub(in super::super) async fn release_driver_mode(
         &self,
         mailbox: &MailboxSource,
     ) -> io::Result<()> {
-        self.release_driver_mode_for(mailbox, Boundary::Shutdown, SHUTDOWN_BUDGET)
-            .await
-            .map(drop)
+        let release = self
+            .release_driver_mode_for(mailbox, Boundary::Shutdown, SHUTDOWN_BUDGET)
+            .await?;
+        self.driver_mode_left(mailbox, release)
+    }
+
+    /// Fails a Stop whose `release` left a Driver mode this process only had
+    /// to hand back: it never took the write lease, or its saved configuration
+    /// is refused, so it does not maintain the mode. A record that could not
+    /// be read may hold such a claim.
+    fn driver_mode_left(&self, mailbox: &MailboxSource, release: Release) -> io::Result<()> {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(());
+        };
+        let ended = matches!(
+            release,
+            Release::Restored | Release::NotDriver | Release::ForeignChange
+        );
+        let refused = self
+            .captured
+            .borrow()
+            .as_ref()
+            .is_some_and(|storage| storage.refused());
+        if ended {
+            return Ok(());
+        }
+        let ledger = self.driver_mode_ledger(reader)?;
+        if ledger.unread() {
+            return Err(io::Error::other(
+                "The keyboard's Driver mode was not released at Stop: the record that says whether OpenBlade turned it on can't be read; evidence is retained.",
+            ));
+        }
+        let maintained = reader.mutation_activated() && !refused;
+        // A record write that failed closed the record over a claim.
+        if maintained || ledger.standing() != Standing::Closed && !ledger.standing().owns() {
+            return Ok(());
+        }
+        Err(io::Error::other(
+            "The keyboard's Driver mode was not released at Stop; its record is retained.",
+        ))
     }
 
     /// One boundary's release within `share` from its start. The share ends
@@ -823,8 +868,12 @@ impl Runtime {
     }
 
     /// The shutdown release after origin loss, which cannot authorize it.
-    pub(in super::super) fn refuse_release_driver_mode(&self) {
+    pub(in super::super) fn refuse_release_driver_mode(
+        &self,
+        mailbox: &MailboxSource,
+    ) -> io::Result<()> {
         self.keyboard.release.set(Some(Release::OriginLost));
+        self.driver_mode_left(mailbox, Release::OriginLost)
     }
 
     /// The release from `start`. The job it starts stays in

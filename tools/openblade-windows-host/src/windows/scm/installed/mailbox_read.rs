@@ -3424,6 +3424,17 @@ impl ReadSource {
             .and_then(|fence| fence())
             .unwrap_or_else(|| self.journal_fence())
     }
+    /// Whether native owns HyperBoost by the durable journal, for a Stop before
+    /// any capture. `None` when the journal cannot be read.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn journal_owns_hyperboost(&self) -> Option<bool> {
+        let fence = self.journal_fence();
+        // No row leaves every journaled subsystem in doubt.
+        (fence.unconfirmed != subsystem::JOURNALED).then_some(fence.owns_hyperboost)
+    }
     fn journal_fence(&self) -> WriteFence {
         if let Some(kept) = *self.journal_verdict.borrow() {
             return kept;
@@ -3834,6 +3845,60 @@ impl ReadSource {
         self.drain_mutation(false).await?;
         self.stop_reader().await
     }
+    /// Activates the write lease once, with the reader stopped.
+    fn activate_lease(&self) -> io::Result<()> {
+        if self.activated.get() {
+            return Ok(());
+        }
+        self.phase.set(MutationPhase::Fenced);
+        if let Err(failure) = self.lease.activate_mutation() {
+            if matches!(&failure, ActivationFailure::KnownUnpublished(_)) {
+                self.phase.set(MutationPhase::ReaderDrain);
+            }
+            return Err(failure.error());
+        }
+        self.activated.set(true);
+        Ok(())
+    }
+    /// Activates the write lease with no job, under `fresh`, the ordinary
+    /// admission, for a handback an earlier process left (`Runtime::take_owed_lease`).
+    /// `mutate_cleanup_in` needs an activated lease and cannot activate one at
+    /// a Stop or a suspend, where that admission has ended. Nothing is read
+    /// from firmware or sent, and the next observation restarts the reader.
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        any(
+            feature = "service-hyperboost-v1",
+            feature = "service-keyboard-driver-mode-v1"
+        )
+    ))]
+    pub(super) async fn activate_for_cleanup(
+        &self,
+        fresh: &dyn super::thermal_mutation::Fresh,
+    ) -> io::Result<()> {
+        // A recovery-only lease activates for nobody.
+        if self.recovery_only() {
+            return Ok(());
+        }
+        let _serial = self.operation.lock().await;
+        if self.activated.get() {
+            return Ok(());
+        }
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.fan_stop_startup.delegated() {
+            return Err(deny());
+        }
+        self.lease.verify_integrity()?;
+        self.drain_mutation(false).await?;
+        self.stop_reader().await?;
+        // Checked after the awaits, as `mutate` checks its permit.
+        if fresh.authorize() != self.lease.authorize() || fresh.authorize().is_none() {
+            return Err(deny());
+        }
+        self.activate_lease()?;
+        self.phase.set(MutationPhase::ReaderDrain);
+        Ok(())
+    }
     pub(super) async fn mutate(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -3867,16 +3932,7 @@ impl ReadSource {
         if permit.authorize() != self.lease.authorize() || permit.authorize().is_none() {
             return Err(deny());
         }
-        if !self.activated.get() {
-            self.phase.set(MutationPhase::Fenced);
-            if let Err(failure) = self.lease.activate_mutation() {
-                if matches!(&failure, ActivationFailure::KnownUnpublished(_)) {
-                    self.phase.set(MutationPhase::ReaderDrain);
-                }
-                return Err(failure.error());
-            }
-            self.activated.set(true);
-        }
+        self.activate_lease()?;
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));

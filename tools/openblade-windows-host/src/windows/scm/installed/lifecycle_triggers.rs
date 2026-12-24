@@ -572,6 +572,52 @@ impl Runtime {
         )
     }
 
+    /// Takes the write lease at the first activation of a process that
+    /// inherited a handback from an earlier one: HyperBoost the journal says
+    /// native owns, or keyboard Driver mode its record says OpenBlade claimed.
+    /// Only a cleanup makes those, at the battery boundary, a suspend or the
+    /// Stop, and it needs a lease taken while the ordinary admission held
+    /// (`ReadSource::mutate_cleanup_in`). The process's own first write takes
+    /// it too, but none comes beside a refused saved configuration. Nothing
+    /// else takes the lease early: it opens an owner run, and a process that
+    /// ends without retiring one leaves every later process recovery-only
+    /// (`continuity::clean_end`). Owned manual fans are never inherited, since
+    /// a journal that holds one is no clean end, and an earlier process's Fan
+    /// Stop is its guardian's to end.
+    ///
+    /// A refusal, a Fan Stop fence, an unsettled journal or a record that
+    /// cannot be read leaves the lease untaken. The Stop then names what was not handed back.
+    #[cfg(any(
+        feature = "service-hyperboost-v1",
+        feature = "service-keyboard-driver-mode-v1"
+    ))]
+    async fn take_owed_lease(
+        &self,
+        reader: &crate::installed::readiness::mailbox_read::ReadSource,
+        storage: &Storage,
+        fresh: &dyn Fresh,
+    ) -> io::Result<()> {
+        if reader.mutation_activated() || storage.pending() || reader.fan_stop_blocks() {
+            return Ok(());
+        }
+        let mut owed = false;
+        #[cfg(feature = "service-hyperboost-v1")]
+        {
+            owed |= self.owns_hyperboost(storage);
+        }
+        #[cfg(feature = "service-keyboard-driver-mode-v1")]
+        {
+            owed |= self.driver_mode_owed(reader)?;
+        }
+        if !owed {
+            return Ok(());
+        }
+        match reader.activate_for_cleanup(fresh).await {
+            Err(error) if is_fatal_admission(&error) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     /// One attempt for `pair`'s debt, with how it treats confirmed drift and
     /// whether it applies a power change seen at a resume (`Pending`).
     async fn attempt(
@@ -596,7 +642,9 @@ impl Runtime {
         // A reconciliation writes, so it takes the write capture, which
         // refuses in low power and checks the console session, its unlocked
         // state and the primary token's SID afresh.
-        let (storage, fresh) = match self.capture(&sid, session, reader.custody()) {
+        // A refused saved configuration owes nothing to apply, and the battery
+        // boundary still exits owned HyperBoost over it, below.
+        let (storage, fresh) = match self.capture_status(&sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             // Another controller may own the device: the cause is dropped
@@ -614,12 +662,18 @@ impl Runtime {
             // native Service never creates it, so only a Service switch,
             // which starts a new runtime, provides one, and meanwhile each
             // epoch move costs one refused capture and no firmware read.
-            Err(error) => {
-                // A refused saved configuration also shows in the status.
-                self.publish_refusal(reader, (&sid, session), &error);
-                return Ok(Attempt::Refused);
-            }
+            Err(_) => return Ok(Attempt::Refused),
         };
+        // The status names a refused configuration from here on.
+        if storage.refused() {
+            self.publish_refusal(reader, (&sid, session), &configuration_refused());
+        }
+        #[cfg(any(
+            feature = "service-hyperboost-v1",
+            feature = "service-keyboard-driver-mode-v1"
+        ))]
+        self.take_owed_lease(reader, &storage, fresh.as_ref())
+            .await?;
         // As a report's: a fenced store, unclassified power or a pending GPU
         // clock confirmation runs nothing and leaves the debt as it was. The
         // cause is kept, as for a refused session: the fence is OpenBlade's
@@ -655,21 +709,51 @@ impl Runtime {
                 _ if paused => return Ok(Attempt::Paused),
                 _ => return Ok(Attempt::Refused),
             };
+        // An interactive user controlling `session`: the reporter as its last
+        // report was admitted, or the console user, whose token
+        // `console_user` classified as interactive. It submits nothing
+        // itself; each step's capture and every write's authorization
+        // re-check that session and user.
+        let caller = Caller {
+            pid: Some(pid),
+            logon: Logon::Interactive,
+            session,
+            control_session: Some(session),
+        };
+        // Managed's transition runs its battery boundary's exit of owned
+        // HyperBoost whether or not the configuration is admitted
+        // (`ExitOwnedHyperBoostForPowerSourceTransitionAsync`,
+        // ServiceControlRuntime.cs 16477), and nothing saved is applied after
+        // it. What the pair owes stays owed for the store a restart reads.
+        if storage.refused() {
+            #[cfg(feature = "service-hyperboost-v1")]
+            if classes.contains(BATTERY)
+                && !storage.pending()
+                && self.gate() != Gate::Low
+                && let Some(exit) = self
+                    .exit_owned_hyperboost_locked(
+                        mailbox,
+                        super::hyperboost::Exit {
+                            caller,
+                            sid: &sid,
+                            request: &lifecycle_request(),
+                            storage: &storage,
+                            deadline,
+                            bound: deadline + crate::service_frame::RECONCILE_MARGIN,
+                            status: status(),
+                        },
+                    )
+                    .await?
+            {
+                return Ok(Attempt::Owed(exit.stepped.snapshot));
+            }
+            return Ok(Attempt::Refused);
+        }
         let reconciled = self
             .reconcile_locked(
                 mailbox,
                 Reconcile {
-                    // An interactive user controlling `session`: the reporter
-                    // as its last report was admitted, or the console user,
-                    // whose token `console_user` classified as interactive.
-                    // It submits nothing itself; each step's capture and every
-                    // write's authorization re-check that session and user.
-                    caller: Caller {
-                        pid: Some(pid),
-                        logon: Logon::Interactive,
-                        session,
-                        control_session: Some(session),
-                    },
+                    caller,
                     sid,
                     request: lifecycle_request(),
                     storage: &storage,

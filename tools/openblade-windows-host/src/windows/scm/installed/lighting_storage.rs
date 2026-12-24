@@ -112,7 +112,7 @@ impl Storage {
     ) -> io::Result<()> {
         self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.closed() {
             return Err(denied());
         }
         let persisted = value

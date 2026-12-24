@@ -58,6 +58,15 @@ mod read_lane;
 mod read_worker_restart;
 #[path = "refused_configuration.rs"]
 mod refused_configuration;
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    any(
+        all(feature = "service-hyperboost-v1", feature = "service-fan-mutation-v2"),
+        feature = "service-keyboard-driver-mode-v1"
+    )
+))]
+#[path = "refused_stores.rs"]
+mod refused_stores;
 #[path = "saved_automation.rs"]
 mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -2149,6 +2158,14 @@ impl Rig {
     }
     async fn stop(&self) {
         self.drain().await.unwrap();
+        self.source.lock().await.confirm_drained().unwrap();
+    }
+    /// `stop` of a process whose record says, or may say, that an earlier one
+    /// claimed Driver mode, which this one can't release: the Stop says so.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    async fn stop_in_driver_mode(&self) {
+        let error = self.drain().await.unwrap_err().to_string();
+        assert!(error.contains("Driver mode was not released"), "{error}");
         self.source.lock().await.confirm_drained().unwrap();
     }
     /// The source's drain (`StatusSource::drain`) on a test clock held as a

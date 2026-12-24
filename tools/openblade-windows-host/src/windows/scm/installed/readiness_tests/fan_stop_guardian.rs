@@ -643,6 +643,25 @@ async fn a_supply_query_that_is_not_read_backs_off_and_projects_no_stop() {
     }
 }
 
+/// A store whose saved configuration is refused refuses every Stop request,
+/// so its status projects none, though the supply admits one.
+#[tokio::test]
+async fn a_refused_store_projects_no_stop() {
+    let files = MemoryFiles::default();
+    files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    let guarded = guarded_over(files);
+    bind(&guarded).await;
+    fresh_observe(&guarded.rig).await;
+    assert!(guarded.rig.storage.refused());
+    assert_eq!(guarded.kept(), Some(power::USB_C));
+    assert_eq!(guarded.can_stop().await, false);
+    assert!(guarded.client.calls().is_empty());
+    guarded.rig.stop().await;
+}
+
 /// A kept USB-C class projects a Stop only while it is younger than
 /// `MAXIMUM_AGE` and Windows power is still at the generation it was read
 /// at; a projection itself queries nothing. The next query restores it.

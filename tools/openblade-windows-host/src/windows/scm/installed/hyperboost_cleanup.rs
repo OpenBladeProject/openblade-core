@@ -51,6 +51,15 @@
 //!   (`Lifecycle::in_flight_fence`) or its share of the Stop drain
 //!   (`Runtime::join_hyperboost_exit`), whichever is first.
 //!
+//! A refused saved configuration refuses none of this
+//! (`Storage::refused`): the exit reads the journal and no saved setting, so
+//! it restores the same Balanced with Automatic fans. Managed exits then too
+//! (`!ConfigurationIsAdmitted && !ownedLifecycleRestore`, 6983) and restores
+//! the entry's own journaled intent, or `BalancedAutomatic` where it holds
+//! none (7147-7149); native's journal holds no such intent. When the journal
+//! itself cannot be read, nothing is exited and a Stop reports it
+//! (`CleanupExit::Unknown`).
+//!
 //! The rows are journaled for the session that entered, which the owning
 //! entry row names (`Storage::hyperboost_owner`): the Service has no caller
 //! of its own, and the history admits no row without a user session. The
@@ -123,6 +132,12 @@ pub(in super::super::super) enum CleanupExit {
     /// submitted unconfirmed, or an earlier row already fenced the store.
     /// Nothing more is written and nothing is replayed.
     Unresolved,
+    /// The journal could not be read, beside a refused configuration
+    /// (`Storage::ownership_unknown`) or at a Stop before any capture, and no
+    /// reading showed firmware out of HyperBoost: whether native owns one is
+    /// not known. Nothing was read
+    /// from firmware or sent.
+    Unknown,
 }
 
 /// The exit's permit. It holds the cleanup admission and can journal one row
@@ -401,9 +416,21 @@ impl Runtime {
         // Nothing is verified before there is an exit to make: a Stop with
         // nothing owned reports no failure of its own, as the fan handback
         // returns before its checks when no fan is owned.
+        // Without a capture no admission has held to exit anything, and a Stop
+        // reports what the durable journal says an earlier process left on.
         let Some(storage) = self.captured.borrow().clone() else {
-            return Ok(CleanupExit::NotOwned);
+            if scope != CleanupScope::OwnedStop || self.left_hyperboost() {
+                return Ok(CleanupExit::NotOwned);
+            }
+            return Ok(match reader.journal_owns_hyperboost() {
+                None => CleanupExit::Unknown,
+                Some(true) => CleanupExit::Refused,
+                Some(false) => CleanupExit::NotOwned,
+            });
         };
+        if self.hyperboost_unknown(&storage) {
+            return Ok(CleanupExit::Unknown);
+        }
         if !storage.owns_hyperboost() {
             return Ok(CleanupExit::NotOwned);
         }
@@ -539,6 +566,13 @@ impl Runtime {
         )
     }
 
+    /// Whether native may own a HyperBoost its unread journal cannot confirm.
+    /// A reading that showed firmware out of HyperBoost leaves nothing in
+    /// doubt.
+    fn hyperboost_unknown(&self, storage: &Storage) -> bool {
+        storage.ownership_unknown() && !self.left_hyperboost()
+    }
+
     /// The diagnostics line of an exit no request asked for.
     #[cfg(any(
         feature = "service-lighting-policy-v1",
@@ -628,18 +662,25 @@ impl Runtime {
             CleanupExit::Exhausted | CleanupExit::Refused => Err(io::Error::other(
                 "Owned HyperBoost was not exited at Stop; its ownership is retained.",
             )),
+            CleanupExit::Unknown => Err(io::Error::other(
+                "HyperBoost was not exited at Stop: the journal that says whether OpenBlade turned it on can't be read; evidence is retained.",
+            )),
         }
     }
 
     /// Owned Stop after origin loss, which cannot authorize the exit.
-    pub(in super::super::super) fn refuse_stop_hyperboost(&self) -> io::Result<()> {
-        if self.hyperboost.get().is_some()
-            && self
-                .captured
-                .borrow()
-                .as_ref()
-                .is_some_and(|storage| self.owns_hyperboost(storage))
-        {
+    pub(in super::super::super) fn refuse_stop_hyperboost(
+        &self,
+        mailbox: &MailboxSource,
+    ) -> io::Result<()> {
+        let owed = match (&*self.captured.borrow(), mailbox) {
+            (Some(storage), _) => self.owns_hyperboost(storage) || self.hyperboost_unknown(storage),
+            (None, MailboxSource::Reader(reader)) => {
+                !self.left_hyperboost() && reader.journal_owns_hyperboost() != Some(false)
+            }
+            _ => false,
+        };
+        if self.hyperboost.get().is_some() && owed {
             Err(io::Error::other(
                 "Unexpected origin loss cannot authorize the owned HyperBoost exit.",
             ))

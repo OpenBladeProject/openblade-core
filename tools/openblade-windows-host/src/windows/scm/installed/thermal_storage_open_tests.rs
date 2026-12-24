@@ -14,6 +14,7 @@ use std::{
 
 const SID: &str = "S-1-5-21-111-222-333-1001";
 const JOURNAL: &str = "thermal-mutation.journal";
+const STAGE: &str = "thermal-mutation.journal.pending";
 const REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
 
 /// In-memory files that fail the journal read as an owner-binding failure
@@ -62,20 +63,17 @@ impl Files for Memory {
     }
 }
 
-/// A refused aggregate beside a journal that would fail fatally is a
-/// non-fatal refusal, and the journal is never read.
+/// A refused aggregate is answered as one whatever the override document and
+/// the journal beside it hold. Only fatal journal evidence, such as a failed
+/// owner binding, fails the open, as it does beside a valid one.
 #[test]
 fn a_refused_aggregate_is_answered_before_the_override_or_the_journal() {
-    let reads = Arc::new(AtomicUsize::new(0));
     let files = Memory {
         fatal_journal: true,
-        journal_reads: reads.clone(),
         ..Memory::refused()
     };
     let error = Storage::open(Box::new(files), SID).err().unwrap();
-    assert!(!is_fatal_admission(&error));
-    assert_eq!(error.to_string(), REFUSED);
-    assert_eq!(reads.load(Ordering::Acquire), 0);
+    assert!(is_fatal_admission(&error));
 
     for (name, bytes) in [
         (JOURNAL, &b"not a journal\n"[..]),
@@ -84,35 +82,61 @@ fn a_refused_aggregate_is_answered_before_the_override_or_the_journal() {
             &br#"{"schemaVersion":10,"overrides":{"performance":null,"fans":null,"lighting":{"effect":0}}}"#[..],
         ),
     ] {
-        let reads = Arc::new(AtomicUsize::new(0));
-        let files = Memory {
-            journal_reads: reads.clone(),
-            ..Memory::refused()
-        };
+        let files = Memory::refused();
         files.put(name, bytes);
         let error = Storage::open(Box::new(files), SID).err().unwrap();
         assert_eq!(error.to_string(), REFUSED, "{name}");
-        assert_eq!(reads.load(Ordering::Acquire), 0, "{name}");
     }
 }
 
-/// Production's open keeps a refused store for the status, which admits
-/// nothing: its journal stays unread, and it stores nothing even once the
-/// file that was refused is gone.
+/// Production's open keeps a refused store for the status and the Service's
+/// own cleanups, with its journal, and it stores nothing even once the file
+/// that was refused is gone. A journal it cannot read, or one with a stage no
+/// one published, is a doubt that fences it.
 #[test]
-fn a_refused_store_opens_without_its_journal() {
-    let reads = Arc::new(AtomicUsize::new(0));
-    let files = Memory {
-        fatal_journal: true,
-        journal_reads: reads.clone(),
-        ..Memory::refused()
-    };
+fn a_refused_store_opens_with_its_journal() {
+    let open = |files| Storage::open_with(Box::new(files), SID, str::eq_ignore_ascii_case).unwrap();
+    for (name, unreadable, stage) in [
+        ("read", None, None),
+        ("unreadable", Some(JOURNAL), None),
+        ("invalid", None, Some((JOURNAL, &b"not a journal\n"[..]))),
+        ("staged", None, Some((STAGE, &b"{}"[..]))),
+        ("unreadable stage", Some(STAGE), None),
+    ] {
+        let files = Memory {
+            unreadable,
+            ..Memory::refused()
+        };
+        if let Some((file, bytes)) = stage {
+            files.put(file, bytes);
+        }
+        let reads = files.journal_reads.clone();
+        let storage = open(files);
+        assert!(storage.refused(), "{name}");
+        assert_eq!(storage.pending(), name != "read", "{name}");
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        assert_eq!(storage.ownership_unknown(), name != "read", "{name}");
+        if name == "read" {
+            assert_eq!(reads.load(Ordering::Acquire), 1);
+        }
+    }
+    // Beside a valid configuration a stage still refuses the open.
+    let staged = Memory::default();
+    staged.put(STAGE, b"{}");
+    assert!(Storage::open_with(Box::new(staged), SID, str::eq_ignore_ascii_case).is_err());
+
+    let files = Memory::refused();
     let bytes = files.bytes.clone();
-    let storage = Storage::open_with(Box::new(files), SID, str::eq_ignore_ascii_case).unwrap();
-    assert!(storage.refused());
-    assert_eq!(reads.load(Ordering::Acquire), 0);
+    let storage = open(files);
     bytes.lock().unwrap().clear();
     assert!(storage.save(None, 0).is_err());
+    #[cfg(feature = "service-fan-mutation-v2")]
+    assert!(storage.save_fan(None, None, 0).is_err());
+    #[cfg(feature = "service-lighting-v1")]
+    assert!(storage.save_lighting(None, 0).is_err());
     assert!(bytes.lock().unwrap().is_empty());
     assert!(
         !Storage::open(Box::new(Memory::default()), SID)

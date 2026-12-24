@@ -1588,6 +1588,10 @@ mod under_a_stalled_observer {
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
 
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "hyperboost_refused.rs"]
+mod refused;
+
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "hyperboost_pad.rs"]
 mod pad;

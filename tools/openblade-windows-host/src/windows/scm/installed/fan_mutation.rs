@@ -1697,10 +1697,11 @@ impl Runtime {
         self.capture_any(sid, session, custody, false, Capture::Storage)
             .map(|(store, _)| store)
     }
-    /// The write capture of a status read and of an Automatic request that
-    /// hands an owned Fan Stop back. Unlike any other request's, it also
-    /// returns a store whose saved configuration was refused at open
-    /// (`Storage::refused`), whose status says so.
+    /// The write capture of a status read, of an Automatic request that hands
+    /// an owned Fan Stop back and of the battery boundary's exit of owned
+    /// HyperBoost. Unlike any other's, it also returns a store whose saved
+    /// configuration was refused at open (`Storage::refused`), whose status
+    /// says so.
     pub(super) fn capture_status(
         &self,
         sid: &str,
@@ -1761,16 +1762,13 @@ impl Runtime {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        // No writer reads through a refused store. Its journal is unread, so
-        // it never becomes the one the Service's own cleanups check
-        // (`Runtime::captured`).
-        if captured.0.refused() {
-            return Ok(captured);
-        }
         // Every store a writer reads through reports its steps' adapter
         // readings to automatic Fan Stop's power boundary.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         self.report_fan_stop_power(&captured.0);
+        // A refused store too: no request writes through it
+        // (`capture_scoped`), and its journal still tells the Service's own
+        // cleanups what native owns.
         *self.captured.borrow_mut() = Some(captured.0.clone());
         Ok(captured)
     }

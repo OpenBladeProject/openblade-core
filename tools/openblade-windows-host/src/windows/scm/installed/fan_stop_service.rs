@@ -1393,6 +1393,7 @@ impl Runtime {
             return false;
         };
         service.stop_possible()
+            && !store.refused()
             && !store.pending()
             && projected
                 .confirmed_preset()

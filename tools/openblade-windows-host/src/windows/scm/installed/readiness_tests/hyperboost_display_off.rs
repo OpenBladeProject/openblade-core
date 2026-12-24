@@ -531,6 +531,42 @@ async fn an_earlier_generations_entry_is_left_on_at_a_display_off() {
     assert!(!owns(&rig));
 }
 
+/// Beside a refused configuration the same rule holds: a store the entering
+/// process opens again over refused files still exits its own entry, once, to
+/// Balanced, and an earlier process's entry stays on.
+#[tokio::test]
+async fn a_display_off_exits_its_own_entry_beside_a_refused_store() {
+    for own in [true, false] {
+        let entered = owned().await;
+        let files = entered.files.clone();
+        entered.stop_in_hyperboost().await;
+        files.put(
+            "battery-configuration.commit.json.recovery-required",
+            json!({}),
+        );
+        let rig = if own {
+            restarted_at(files, SELECTOR_HYPERBOOST).await
+        } else {
+            next_generation(files, SELECTOR_HYPERBOOST).await
+        };
+        assert!(rig.storage.refused());
+        watched(&rig).await;
+        let (rows, before) = (journal(&rig).len(), writes(&rig));
+        display(&rig, 0);
+        origin_tick(&rig).await;
+        if own {
+            assert_eq!(rows_after(&rig, rows), EXIT_ROWS);
+            assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
+            assert_eq!(writes(&rig), before + 2);
+        } else {
+            assert_eq!((journal(&rig).len(), writes(&rig)), (rows, before));
+            assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+        }
+        stop(&rig).await.unwrap();
+        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
+    }
+}
+
 /// Each point a process can end at inside the exit, as a process that may
 /// write finds it in the journal: before its first row the entry is still an
 /// earlier generation's; any unsettled row, the Prepared one with no setter

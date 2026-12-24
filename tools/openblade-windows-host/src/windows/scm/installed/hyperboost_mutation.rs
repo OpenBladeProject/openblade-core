@@ -242,6 +242,9 @@ pub(super) enum Skipped {
     Gpu,
     /// No saved destination at this class (`Cause::NoEligiblePolicy`).
     NoPolicy,
+    /// The saved configuration is one managed quarantines, at a lifecycle
+    /// exit (`RequestPermit::resolve_hyperboost`).
+    Refused,
 }
 impl Skipped {
     /// The saved-intent cause `select` blocked the destination with, when
@@ -273,6 +276,9 @@ impl Skipped {
                 "No saved performance setting applies to this power source, so none was applied."
                     .to_owned()
             }
+            Self::Refused => {
+                return "HyperBoost is off and the laptop stays in Balanced. The saved profiles can't be read, so no saved setting was applied.".to_owned();
+            }
         };
         format!(
             "HyperBoost is off and the laptop stays in Balanced until the power source changes. {reason}"
@@ -286,6 +292,9 @@ const RESTORE_BASE: Destination =
 /// One HyperBoost request, carried by its permit.
 pub(super) struct Step {
     pub(super) enable: bool,
+    /// The Service's own exit at the battery boundary, which a refused saved
+    /// configuration does not refuse (managed `ownedLifecycleRestore`).
+    pub(super) lifecycle: bool,
     probes: Probes,
     /// The saved destination at the fresh reading's class, which the status
     /// projects as desired: neither an entry nor a restore-only exit
@@ -311,6 +320,7 @@ impl Step {
     pub(super) fn new(enable: bool, probes: Probes) -> Self {
         Self {
             enable,
+            lifecycle: false,
             probes,
             saved: Mutex::new(None),
             skipped: Mutex::new(None),
@@ -325,7 +335,10 @@ impl Step {
     /// A lifecycle exit, with the `Exited` slot its caller keeps.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn lifecycle(probes: Probes) -> (Self, Exited) {
-        let step = Self::new(false, probes);
+        let step = Self {
+            lifecycle: true,
+            ..Self::new(false, probes)
+        };
         let exited = step.exited.clone();
         (step, exited)
     }
@@ -420,7 +433,22 @@ impl RequestPermit {
             }
             return refuse(if active { ALREADY_ACTIVE } else { ALREADY_OFF }, 1);
         }
-        let layer = self.storage.profile_layer(&self.application)?;
+        let layer = self
+            .storage
+            .admitted(|storage| storage.profile_layer(&self.application));
+        // The Service's own exit leaves HyperBoost over a refused saved
+        // configuration too, without its settings: managed restores the
+        // entry's journaled intent, or `BalancedAutomatic` where it holds
+        // none (7147-7149), and native's journal holds no such intent.
+        if step.lifecycle && layer.as_ref().is_err_and(is_configuration_refused) {
+            if self.storage.outstanding_fan() {
+                return refuse(FAN_HANDBACK_EXIT, 2);
+            }
+            *step.skipped.lock().map_err(|_| io::ErrorKind::Other)? = Some(Skipped::Refused);
+            self.accept(power, step, baseline, RESTORE_BASE, None)?;
+            return Ok(Some(RESTORE_BASE));
+        }
+        let layer = layer?;
         let profile = layer.at(power)?;
         if !step.enable {
             // Exit: the saved destination at this fresh class, as managed's
@@ -707,7 +735,7 @@ impl Runtime {
     /// managed's ownership journal, GPU fence, power class and readback, and
     /// the saved destination at the fresh class (`Plan::RestoreThenBattery`
     /// on battery, or managed's Balanced restore when the saved intent cannot
-    /// be restored). Nothing is retried: a step that may have submitted
+    /// be restored or read). Nothing is retried: a step that may have submitted
     /// leaves its row unsettled, which fences the store.
     ///
     /// When the exit's fresh reading shows firmware already out of
@@ -866,7 +894,9 @@ impl Runtime {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(false);
         };
-        let (storage, fresh) = match self.capture(sid, caller.session, reader.custody()) {
+        // A refused configuration ends no ownership of its own, so its store
+        // settles one as well.
+        let (storage, fresh) = match self.capture_status(sid, caller.session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(_) => return Ok(false),

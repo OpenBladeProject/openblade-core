@@ -515,9 +515,19 @@ async fn a_restart_over_a_release_intent_resolves_it_by_a_later_read() {
             Settled::Clear
         };
         assert_eq!(prior, expected_prior, "{case}");
-        // A later Stop over the intent sends nothing.
+        // A later Stop over the intent sends nothing, and fails when an
+        // earlier process's claim stays behind it.
         let stopped = restarted(&rig, firmware).await;
-        assert_eq!(release(&stopped).await, Some(Release::Uncertain), "{case}");
+        assert_eq!(
+            release_fails(&stopped).await,
+            prior == Settled::Owned,
+            "{case}"
+        );
+        assert_eq!(
+            stopped.runtime.driver_mode_release(),
+            Some(Release::Uncertain),
+            "{case}"
+        );
         assert!(keyboard(&stopped).is_empty(), "{case}");
         assert_eq!(held(&stopped), Some((State::ReleaseIntent, ids)), "{case}");
         // A later step resolves it with one read-only job of its own, and
@@ -688,10 +698,14 @@ async fn a_release_without_a_written_claim_sends_no_setter() {
         .unwrap()
         .insert(RECORD.into(), b"not a record".to_vec());
     let (corrupt, _) = wired(Rig::restarted(files.clone()), DRIVER).await;
-    assert_eq!(release(&corrupt).await, Some(Release::Unrecorded));
+    assert!(release_fails(&corrupt).await);
+    assert_eq!(
+        corrupt.runtime.driver_mode_release(),
+        Some(Release::Unrecorded)
+    );
     assert!(keyboard(&corrupt).is_empty());
     assert!(corrupt.custody.driver_mode.writes().is_empty());
-    corrupt.stop().await;
+    corrupt.stop_in_driver_mode().await;
     assert_eq!(files.read(RECORD).unwrap(), Some(b"not a record".to_vec()));
     // A claim that cannot be written.
     for fault in [Fault::Refused, Fault::Written] {
@@ -897,7 +911,7 @@ async fn a_fast_startup_order_releases_with_nobody_signed_in() {
 /// G3, a known limit: a process whose write lease never activated, because
 /// nobody signed in since it started, refuses the shutdown release over a
 /// loaded `Owned` record and a keyboard in Driver mode. Nothing is sent,
-/// and the record stays `Owned` and open. Only a console-captured mutation
+/// the record stays `Owned` and open, and the Stop says what it left on. Only a console-captured mutation
 /// activates the lease, and the record custody refuses writes until it
 /// has, so a release that went ahead could not write its claim. Managed
 /// would release a fresh Driver read here, whoever set it.
@@ -908,7 +922,7 @@ async fn an_unactivated_process_refuses_the_shutdown_release() {
     let (state, ids) = held(&rig).unwrap();
     assert_eq!(state, State::Owned);
     let restarted = restarted(&rig, DRIVER).await;
-    shutdown(&restarted).await.unwrap();
+    restarted.stop_in_driver_mode().await;
     assert_eq!(
         restarted.runtime.driver_mode_release(),
         Some(Release::Unadmitted)

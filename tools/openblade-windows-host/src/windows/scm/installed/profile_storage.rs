@@ -491,7 +491,7 @@ impl Storage {
         status: &Snapshot,
     ) -> io::Result<ProfileSave> {
         let mut state = self.state.lock().map_err(|_| denied())?;
-        if state.quarantined {
+        if state.closed() {
             return Ok(ProfileSave::Blocked(QUARANTINE_BLOCKED));
         }
         let (capabilities, validator) = validator();

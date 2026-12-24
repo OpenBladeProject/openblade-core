@@ -744,11 +744,19 @@ fn live<T>(slot: &Option<(T, i32)>, power: i32) -> Option<&T> {
         .map(|(value, _)| value)
 }
 struct State {
+    /// What the store or the journal holds is in doubt, so nothing is written
+    /// until a restart reads them again. A refused configuration is not such a
+    /// doubt (`refused`).
     quarantined: bool,
     /// The saved configuration was one managed quarantines when the store
     /// opened. As managed's quarantine, it lasts as long as the store: a
-    /// restart, or another user's store in between, reads it again.
+    /// restart, or another user's store in between, reads it again. It admits
+    /// no request (`closed`), and the exit of HyperBoost the journal says
+    /// native owns (`exits_owned_hyperboost`).
     refused: bool,
+    /// The journal beside a refused configuration could not be read, so what
+    /// native owns is unknown (`Storage::ownership_unknown`).
+    journal_unread: bool,
     configuration_failed: bool,
     configuration_changed: bool,
     preparation_failed: bool,
@@ -802,6 +810,45 @@ struct State {
     ledger: convergence::Ledger,
 }
 impl State {
+    /// Whether no request may store or journal anything: a doubt, or a refused
+    /// configuration (managed `ConfigurationQuarantineBlocked`).
+    fn closed(&self) -> bool {
+        self.quarantined || self.refused
+    }
+    /// Whether a row of `destination` may be journaled beside a refused
+    /// configuration: only one of the exit of HyperBoost the journal says
+    /// native owns, which restores Balanced and resolves no saved setting, or
+    /// of its settlement (`Storage::settle_hyperboost`). Managed admits the
+    /// same one write (`ownedLifecycleRestore`, ServiceControlRuntime.cs
+    /// 6967-6985).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn exits_owned_hyperboost(
+        &self,
+        destination: Destination,
+        requested: &Option<Override>,
+        progress: Progress,
+    ) -> bool {
+        let settles = matches!(progress, Progress::Prepared | Progress::KnownNotSubmitted);
+        let exits = destination == Destination::Preset(Preset::Balanced)
+            || destination == Destination::HyperBoost && settles;
+        // A later row follows its own Prepared row (`Storage::append`).
+        let owned = progress != Progress::Prepared
+            || crate::thermal_history::hyperboost_owned(
+                self.journal.as_deref().unwrap_or_default(),
+            )
+            .unwrap_or(false);
+        requested.is_none() && exits && owned
+    }
+    #[cfg(not(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    )))]
+    fn exits_owned_hyperboost(&self, _: Destination, _: &Option<Override>, _: Progress) -> bool {
+        false
+    }
     /// Managed's `Automation.PowerSource` for a reading of `power`: a reading
     /// that classified nothing leaves the class held for its Windows power
     /// generation (managed `lastClassifiedExternalSource`), and without a held
@@ -865,7 +912,10 @@ impl Storage {
     }
     /// Opens `user_sid`'s store. One whose saved configuration managed would
     /// quarantine opens too, as managed activates the user with it: it holds
-    /// the saved overrides for the status and admits nothing (`refused`).
+    /// the saved overrides for the status and admits no request (`refused`).
+    /// It holds the journal as well, since managed still exits a HyperBoost
+    /// session its ownership journal names (`ReconcileUnexpectedExitAsync`,
+    /// ServiceControlRuntime.cs 11554).
     pub(super) fn open_with(
         files: Box<dyn Files>,
         user_sid: &str,
@@ -878,13 +928,8 @@ impl Storage {
         {
             return Err(denied());
         }
-        for name in [
-            "manual-overrides.json.pending",
-            "thermal-mutation.journal.pending",
-        ] {
-            if files.read(name)?.is_some() {
-                return Err(denied());
-            }
+        if files.read("manual-overrides.json.pending")?.is_some() {
+            return Err(denied());
         }
         // Managed migrates an older aggregate when it loads it. An open that
         // writes no migration keeps this order: the aggregate, then the
@@ -922,11 +967,31 @@ impl Storage {
             Err(_) if refused => saved_overrides(None)?,
             saved => saved?,
         };
-        // A refused configuration admits no write, so its journal, whose read
-        // authenticates rows and may publish a roll, stays unread.
-        let journal = if refused { None } else { files.read(JOURNAL)? };
-        let last =
-            crate::thermal_history::rows(journal.as_deref().unwrap_or_default(), |_, _| Ok(()))?.1;
+        let read_journal = || -> io::Result<_> {
+            if files.read("thermal-mutation.journal.pending")?.is_some() {
+                return Err(denied());
+            }
+            let journal = files.read(JOURNAL)?;
+            let last = crate::thermal_history::rows(
+                journal.as_deref().unwrap_or_default(),
+                |_, _| Ok(()),
+            )?
+            .1;
+            Ok((journal, last))
+        };
+        // Beside a refused configuration a journal that cannot be read is a
+        // doubt instead of a store that does not open: the status still names
+        // the refusal, and a Stop reports the HyperBoost it cannot tell
+        // OpenBlade's (`ownership_unknown`). Fatal evidence stays fatal.
+        let (journal, last, journal_unread) = match read_journal() {
+            Err(error) if refused && !super::thermal_mutation::is_fatal_admission(&error) => {
+                (None, None, true)
+            }
+            read => {
+                let (journal, last) = read?;
+                (journal, last, false)
+            }
+        };
         #[cfg(feature = "service-profiles-v1")]
         if let Some(migration) = migration {
             let written = migration
@@ -952,8 +1017,9 @@ impl Storage {
             user_sid: user_sid.into(),
             files,
             state: Mutex::new(State {
-                quarantined: refused,
+                quarantined: journal_unread,
                 refused,
+                journal_unread,
                 configuration_failed: false,
                 configuration_changed: false,
                 preparation_failed: false,
@@ -998,6 +1064,23 @@ impl Storage {
     /// admits nothing either.
     pub(super) fn refused(&self) -> bool {
         self.state.lock().map_or(true, |s| s.refused)
+    }
+    /// `read` of the saved configuration, refused where it was refused at
+    /// open, whatever the files hold since.
+    pub(super) fn admitted<T>(&self, read: impl FnOnce(&Self) -> io::Result<T>) -> io::Result<T> {
+        if self.refused() {
+            return Err(configuration_refused());
+        }
+        read(self)
+    }
+    /// Whether the journal that says what native owns could not be read, so
+    /// neither yes nor no is known (`State::journal_unread`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn ownership_unknown(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.journal_unread)
     }
     /// Whether the saved configuration reads as refused now, by whichever
     /// writer damaged it.
@@ -1136,7 +1219,7 @@ impl Storage {
         }
         self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
+        if s.closed() || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
             return Err(denied());
         }
         let mut next = s.document.clone();
@@ -1639,7 +1722,7 @@ impl Storage {
         )?;
         self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
+        if s.closed() || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
             return Err(denied());
         }
         let resolved = value.as_ref().map(|v| resolved_fan(v, settings));
@@ -1812,7 +1895,7 @@ impl Storage {
     ) -> io::Result<()> {
         let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.closed() {
             return Err(denied());
         }
         entry.user_sid = self.user_sid.clone();
@@ -2146,7 +2229,8 @@ impl Storage {
         } = row;
         let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.quarantined || s.refused && !s.exits_owned_hyperboost(destination, requested, progress)
+        {
             return Err(denied());
         }
         // The history refuses a performance row while a fan change this

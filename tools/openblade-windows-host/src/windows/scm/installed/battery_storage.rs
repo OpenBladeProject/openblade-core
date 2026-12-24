@@ -305,7 +305,7 @@ impl Storage {
         }
         let started = tokio::time::Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.closed() {
             return Err(denied());
         }
         match (&entry.battery, &entry.tfc) {
