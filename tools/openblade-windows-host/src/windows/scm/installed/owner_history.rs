@@ -40,8 +40,9 @@ pub(super) fn record_name(sequence: u64) -> String {
 
 impl Store {
     /// Reads the whole history from the directory in place of what this
-    /// store held.
+    /// store held, and keeps its last record open (`custody`).
     pub(super) fn load_history(&mut self) -> io::Result<()> {
+        self.last_file.release();
         let mut segments = Vec::new();
         let mut names = Vec::new();
         for entry in std::fs::read_dir(&self.path)? {
@@ -94,8 +95,10 @@ impl Store {
         if files.sealed != 0 && names.peek().is_none() {
             return Err(deny());
         }
+        let mut last_file = None;
         for name in names {
-            let bytes = bounded(&mut self.open_record(&name)?)?;
+            let mut file = self.open_record(&name)?;
+            let bytes = bounded(&mut file)?;
             let record = Record::parse(&bytes)?;
             // A sealed file ends in a whole run, so a run starts after it.
             if name != record_name(record.sequence)
@@ -104,7 +107,9 @@ impl Store {
                 return Err(deny());
             }
             chain.admit(record, digest(&bytes))?;
+            last_file = Some(file);
         }
+        self.last_file.read(last_file);
         self.last = chain.last;
         self.runs = chain.runs;
         self.files = files;

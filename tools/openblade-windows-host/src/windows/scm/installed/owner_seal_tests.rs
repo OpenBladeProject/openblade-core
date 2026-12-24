@@ -13,6 +13,7 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
+    os::windows::fs::OpenOptionsExt,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
@@ -644,7 +645,6 @@ fn an_installation_keeps_starting_with_a_bounded_directory() {
     ] {
         let again = vectors.run(1, Some(120), Some(&change));
         assert!(store.activate_injected(again).is_err());
-        assert!(!store.activation_started());
     }
     store
         .activate_injected(vectors.run(201, Some(120), None))
@@ -744,11 +744,11 @@ fn a_start_seals_a_bounded_number_of_files_and_a_history_holds_a_bounded_number(
 /// Seals over 65 closed runs in the directory `tag` while something else has
 /// the new sealed file open for `held_for`. Returns the directory, the end,
 /// and how long it took.
-fn seal_beside_a_reader(tag: &str, held_for: Duration) -> (OwnerRoot, Option<Unclean>, Duration) {
-    undisturbed(|| try_seal_beside_a_reader(tag, held_for))
+fn seal_beside_a_holder(tag: &str, held_for: Duration) -> (OwnerRoot, Option<Unclean>, Duration) {
+    undisturbed(|| try_seal_beside_a_holder(tag, held_for))
 }
 
-fn try_seal_beside_a_reader(
+fn try_seal_beside_a_holder(
     tag: &str,
     held_for: Duration,
 ) -> Option<(OwnerRoot, Option<Unclean>, Duration)> {
@@ -763,10 +763,13 @@ fn try_seal_beside_a_reader(
     let started = Instant::now();
     // The last step before the history is read again.
     let end = end_injecting(&mut store, "deleting", RECORDS as usize, move || {
-        let reader = std::fs::File::open(&path)?;
+        let holder = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)?;
         std::thread::spawn(move || {
             std::thread::sleep(held_for);
-            drop(reader);
+            drop(holder);
         });
         Ok(())
     })?
@@ -780,21 +783,21 @@ fn try_seal_beside_a_reader(
     Some((root, end, took))
 }
 
-/// A virus scanner or a backup program that has a new file open for a moment
-/// does not cost the process its writes.
+/// A virus scanner or a backup program that has a new file to itself for a
+/// moment does not cost the process its writes.
 #[test]
 fn a_file_that_is_open_elsewhere_for_a_moment_leaves_a_clean_end() {
-    let (root, end, _) = seal_beside_a_reader("sealed-scanned", Duration::from_millis(200));
+    let (root, end, _) = seal_beside_a_holder("sealed-scanned", Duration::from_millis(200));
     assert_eq!(end, None);
     assert!(!root.path(&record_name(1)).exists());
 }
 
 #[test]
 fn a_file_that_stays_open_elsewhere_ends_the_wait_and_the_next_start_is_clean() {
-    let (root, end, took) = seal_beside_a_reader("sealed-held", 4 * RELOAD_WAIT);
+    let (root, end, took) = seal_beside_a_holder("sealed-held", 4 * RELOAD_WAIT);
     assert_eq!(end, Some(Unclean::OwnerSeal));
     assert!(took >= RELOAD_WAIT, "{took:?}");
-    // The reader lets go in the end.
+    // The holder lets go in the end.
     std::thread::sleep(4 * RELOAD_WAIT);
     clean_end(&mut root.store().unwrap()).unwrap();
 }

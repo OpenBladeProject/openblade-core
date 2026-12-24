@@ -48,9 +48,10 @@ impl Store {
             return Err(unretired(&format!("{doubt:?}{roll}")));
         }
         if phase != Some(Phase::Retiring) {
-            self.advance(Phase::Retiring, until)?;
+            self.advance(Phase::Retiring, until, Holder::Await)?;
         }
-        self.advance(Phase::Retired, until)
+        self.advance(Phase::Retired, until, Holder::Await)
+            .map_err(Into::into)
     }
 
     /// Goes on from the record whose publication ended in doubt, if there is
@@ -62,6 +63,10 @@ impl Store {
         let Some(record) = &self.in_doubt else {
             return Ok(());
         };
+        // A reservation alone opened nothing, in place or not.
+        if record.phase == Phase::Reserved {
+            return Ok(());
+        }
         self.reload(Some(record.clone()), until)
             .map_err(|_| unretired("an owner record may not have been published"))?;
         self.in_doubt = None;

@@ -644,9 +644,8 @@ fn a_stop_finishes_the_roll_that_a_request_could_not() {
             );
             assert_eq!(own.last.as_ref().unwrap().phase, Phase::Active);
         } else {
-            // Or it has the owner record open, which every read proves first.
-            let record = super::super::history::record_name(2);
-            *holder.lock().unwrap() = Some(File::open(root.path(&record)).unwrap());
+            // Or it has the journal open as the process stops.
+            *holder.lock().unwrap() = Some(File::open(root.path(ACTIVE)).unwrap());
         }
         // It lets go while the Stop still has time.
         let letting_go = std::thread::spawn(move || {

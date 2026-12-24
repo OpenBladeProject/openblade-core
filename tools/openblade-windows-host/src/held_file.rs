@@ -152,6 +152,24 @@ pub(crate) fn left(until: Instant) -> io::Result<Duration> {
     Ok(left)
 }
 
+/// What `step` returns once nobody holds a file that it opens, or its error
+/// at `until`. `held` says whether a holder was the reason. A `step` that may
+/// have published something does not belong here, whatever it returned.
+pub(crate) fn while_held<T>(
+    until: Instant,
+    held: impl Fn(&io::Error) -> bool,
+    mut step: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    loop {
+        match step() {
+            Err(error) if held(&error) && left(until).is_ok() => {
+                thread::sleep(crate::sealed_files::HELD_RETRY);
+            }
+            ended => return ended,
+        }
+    }
+}
+
 /// The caller's time was over before a change began.
 #[derive(Debug)]
 struct TimeOver;

@@ -8,7 +8,7 @@ use crate::native_owner_record::{
 };
 use crate::{
     loaded_origin::Origin,
-    sealed_files::record_end,
+    sealed_files::{Folder, Unpublished, record_end},
     windows_protected_path::{self as paths, Policy},
 };
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -28,9 +28,11 @@ use windows_sys::{
     Wdk::Storage::FileSystem::{
         FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
     },
-    Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE},
+    Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ},
 };
 
+#[path = "owner_custody.rs"]
+mod custody;
 #[path = "owner_history.rs"]
 mod history;
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -82,6 +84,17 @@ type OwnerCheck =
 #[cfg(test)]
 type BoundaryCheck = Arc<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
+/// What the publication of an owner record does about a program that holds
+/// its stages.
+#[derive(Clone, Copy)]
+enum Holder {
+    /// Waits for it (`Folder::publish_record`).
+    Await,
+    /// Leaves the wait to the caller, whom others are waiting for
+    /// (`Folder::publish_once`).
+    Leave,
+}
+
 /// Where `Store::replace_staged` publishes.
 #[cfg(feature = "service-thermal-mutation-v1")]
 struct Staged {
@@ -103,6 +116,7 @@ pub(in crate::installed) struct Store {
     /// This process created files of a roll and has not finished it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     rolling: std::cell::Cell<bool>,
+    last_file: custody::LastRecord,
     root: File,
     _ancestors: Vec<File>,
     lock: File,
@@ -117,10 +131,8 @@ pub(in crate::installed) struct Store {
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fold_time: std::time::Duration,
     activated_here: bool,
-    activation_started: bool,
-    /// The owner record later than a reservation that this process tried to
-    /// publish and that may be in place or not, so that the phase of its run
-    /// on disk is not known.
+    /// The owner record that this process tried to publish and that may be in
+    /// place or not. Nothing is published after it.
     in_doubt: Option<Record>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     battery_producers:
@@ -169,6 +181,7 @@ impl Store {
             lock,
             path,
             last: None,
+            last_file: Default::default(),
             runs: Runs::default(),
             files: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -176,7 +189,6 @@ impl Store {
             #[cfg(feature = "service-thermal-mutation-v1")]
             fold_time: crate::sealed_files::FOLD_TIME,
             activated_here: false,
-            activation_started: false,
             in_doubt: None,
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
@@ -219,6 +231,7 @@ impl Store {
             lock,
             path,
             last: None,
+            last_file: Default::default(),
             runs: Runs::default(),
             files: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -226,7 +239,6 @@ impl Store {
             #[cfg(feature = "service-thermal-mutation-v1")]
             fold_time: std::time::Duration::from_secs(60),
             activated_here: false,
-            activation_started: false,
             in_doubt: None,
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
@@ -239,27 +251,28 @@ impl Store {
         Ok(store)
     }
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
-    pub(in crate::installed) fn activate_injected(&mut self, record: Record) -> io::Result<()> {
+    pub(in crate::installed) fn activate_injected(
+        &mut self,
+        record: Record,
+    ) -> Result<(), Unpublished> {
         self.activate_bound(record)
     }
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(in crate::installed) fn activation_started(&self) -> bool {
-        self.activation_started
-    }
-    // Only authenticated ReadLease custody calls this after actual reader drain.
-    // It opens a run only with the proof of a clean end before this process.
+    /// Opens the owner run of this process, or goes on opening it. Only
+    /// authenticated ReadLease custody calls this after actual reader drain.
+    /// It needs the proof of a clean end before this process. A failure that
+    /// leaves nothing in doubt may be tried again.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn activate_first(
         &mut self,
         origin: &Origin,
         nonce: String,
         _clean: &continuity::CleanEnd,
-    ) -> io::Result<()> {
-        origin.verify()?;
-        let artifact = origin.mutation_artifact()?;
-        if !origin.committed()? {
-            return Err(deny());
-        }
+    ) -> Result<(), Unpublished> {
+        let artifact = origin
+            .verify()
+            .and_then(|()| origin.mutation_artifact())
+            .and_then(|artifact| origin.committed()?.then_some(artifact).ok_or_else(deny))
+            .map_err(Unpublished::certainly)?;
         self.activate_bound(Record {
             phase: Phase::Reserved,
             sequence: 1,
@@ -271,8 +284,53 @@ impl Store {
             nonce,
         })
     }
+    /// Takes the steps of an activation that this process has not taken yet:
+    /// Reserved, Active, and the proof of that last record. Each waits for no
+    /// holder longer than one try does, and a step that certainly changed
+    /// nothing may be taken again. None follows a record in doubt. The thread
+    /// that waits has requests to answer, so both records share one time.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    fn activate_bound(&mut self, mut reservation: Record) -> io::Result<()> {
+    fn activate_bound(&mut self, reservation: Record) -> Result<(), Unpublished> {
+        if self.in_doubt.is_some() {
+            return Err(Unpublished::perhaps(deny()));
+        }
+        let until = record_end();
+        if !self.continues(&reservation) {
+            let reservation = self
+                .admit_reservation(reservation)
+                .map_err(Unpublished::certainly)?;
+            self.publish(reservation, until, Holder::Leave)?;
+        }
+        if !self.activated_here {
+            self.advance(Phase::Active, until, Holder::Leave)?;
+            self.activated_here = true;
+        }
+        self.hold_last().map_err(Unpublished::certainly)
+    }
+    /// Whether the history ends in the run that `reservation` opens and this
+    /// process is still activating it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn continues(&self, reservation: &Record) -> bool {
+        self.last.as_ref().is_some_and(|last| {
+            let reached = if self.activated_here {
+                Phase::Active
+            } else {
+                Phase::Reserved
+            };
+            last.phase == reached
+                && reservation.phase == Phase::Reserved
+                && *last
+                    == Record {
+                        phase: reached,
+                        sequence: last.sequence,
+                        predecessor: last.predecessor.clone(),
+                        ..reservation.clone()
+                    }
+        })
+    }
+    /// `reservation` as the next record of the history, if it may be one.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn admit_reservation(&self, mut reservation: Record) -> io::Result<Record> {
         if self.activated_here
             || reservation.phase != Phase::Reserved
             || !hex(&reservation.nonce, 64)
@@ -282,19 +340,13 @@ impl Store {
         if let Some(prior) = &self.last {
             reservation.sequence = prior.sequence.checked_add(1).ok_or_else(deny)?;
             reservation.predecessor = digest(&prior.bytes());
-            // What `publish` would refuse is refused here, before anything
-            // counts as a started activation.
             require_transition(prior, &reservation)?;
         }
         if !self.run_fits() || self.reserved_before(&reservation) {
             return Err(deny());
         }
         Record::parse(&reservation.bytes())?;
-        self.activation_started = true;
-        self.publish(reservation, record_end())?;
-        self.advance(Phase::Active, record_end())?;
-        self.activated_here = true;
-        Ok(())
+        Ok(reservation)
     }
     /// Ends the runs of this process at Stop, by `until`: its owner run, then
     /// its read run, whose record `publish` writes. An owner run left in doubt
@@ -344,17 +396,22 @@ impl Store {
             process: format!("{}:{}", origin.pid, origin.created),
             nonce,
         };
-        self.publish(next, record_end())
+        self.publish(next, record_end(), Holder::Await)
+            .map_err(Into::into)
     }
-    fn advance(&mut self, phase: Phase, until: Instant) -> io::Result<()> {
+    fn advance(&mut self, phase: Phase, until: Instant, holder: Holder) -> Result<(), Unpublished> {
+        let next = self.next(phase).map_err(Unpublished::certainly)?;
+        self.publish(next, until, holder)
+    }
+    /// The record that takes the last run to `phase`.
+    fn next(&self, phase: Phase) -> io::Result<Record> {
         let prior = self.last.as_ref().ok_or_else(deny)?;
-        let next = Record {
+        Ok(Record {
             phase,
             sequence: prior.sequence.checked_add(1).ok_or_else(deny)?,
             predecessor: digest(&prior.bytes()),
             ..prior.clone()
-        };
-        self.publish(next, until)
+        })
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn verify_journal_custody(&self) -> io::Result<()> {
@@ -365,19 +422,7 @@ impl Store {
             )
         })
     }
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    fn owner_custody(&self) -> io::Result<()> {
-        self.check(&self.root, Policy::ROOT)?;
-        paths::check_regular_file(&self.lock)?;
-        self.check(&self.lock, Policy::Record)?;
-        if let Some(last) = &self.last {
-            let mut file = self.open_record(&history::record_name(last.sequence))?;
-            if bounded(&mut file)? != last.bytes() {
-                return Err(deny());
-            }
-        }
-        Ok(())
-    }
+
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
         use crate::thermal_history::Backend;
@@ -545,12 +590,15 @@ impl Store {
         }
         paths::verify_security(file, policy)
     }
+    /// The record `name`, open while nobody can write, rename or delete it.
+    /// Others may read it, so a program that only does that is in nobody's
+    /// way.
     fn open_record(&self, name: &str) -> io::Result<File> {
         let file = paths::open_relative(
             &self.root,
             OsStr::new(name),
-            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
-            0,
+            FILE_GENERIC_READ,
+            FILE_SHARE_READ,
             FILE_OPEN,
             FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
         )?;
@@ -568,7 +616,35 @@ impl Store {
         });
         protection
     }
-    fn publish(&mut self, next: Record, until: Instant) -> io::Result<()> {
+    fn publish(&mut self, next: Record, until: Instant, holder: Holder) -> Result<(), Unpublished> {
+        self.admit_next(&next).map_err(Unpublished::certainly)?;
+        let folder = Folder {
+            directory: &self.root,
+            check: &|file| self.check_record(file),
+            until,
+            boundary: &|stage| self.boundary("owner", stage),
+        };
+        let (stages, name) = (history::RECORD_STAGES, history::record_name(next.sequence));
+        let published = match holder {
+            Holder::Await => folder.publish_record(stages, &name, &next.bytes()),
+            Holder::Leave => folder.publish_once(stages, &name, &next.bytes()),
+        };
+        if published.as_ref().is_err_and(|failure| !failure.in_doubt) {
+            // The history is what it was.
+            return published;
+        }
+        // The record may be in place, so it counts, and its phase with it.
+        self.files.records += 1;
+        self.in_doubt = Some(next.clone());
+        published?;
+        self.runs.admit(&next).map_err(Unpublished::perhaps)?;
+        self.last = Some(next);
+        self.last_file.published();
+        self.in_doubt = None;
+        Ok(())
+    }
+    /// Whether the history may go on with `next`.
+    fn admit_next(&self, next: &Record) -> io::Result<()> {
         // Nothing follows a record that may be in place or not: the history
         // is read again first (`retire_active`).
         if self.in_doubt.is_some() {
@@ -576,40 +652,17 @@ impl Store {
         }
         // Nothing is written that the loader would then refuse: a nonce of an
         // earlier owner, or a run an earlier reservation opened.
-        // `activate_bound` refuses both first, so no caller reaches this today.
+        // `admit_reservation` refuses both first, so no caller reaches this
+        // today.
         if next.phase == Phase::Active && self.runs.owner(&next.nonce).is_some()
-            || next.phase == Phase::Reserved && self.runs.opened(&next)
+            || next.phase == Phase::Reserved && self.runs.opened(next)
         {
             return Err(deny());
         }
         self.check(&self.root, Policy::ROOT)?;
-        if let Some(prior) = &self.last {
-            require_transition(prior, &next)?;
-        }
-        let published = crate::sealed_files::Folder {
-            directory: &self.root,
-            check: &|file| self.check_record(file),
-            until,
-            boundary: &|stage| self.boundary("owner", stage),
-        }
-        .publish_record(
-            history::RECORD_STAGES,
-            &history::record_name(next.sequence),
-            &next.bytes(),
-        );
-        if published.as_ref().is_err_and(|failure| !failure.in_doubt) {
-            // The history is what it was.
-            return published.map_err(Into::into);
-        }
-        // The record may be in place, so it counts, and its phase with it. A
-        // reservation alone opened nothing.
-        self.files.records += 1;
-        self.in_doubt = (next.phase != Phase::Reserved).then(|| next.clone());
-        published?;
-        self.runs.admit(&next)?;
-        self.last = Some(next);
-        self.in_doubt = None;
-        Ok(())
+        self.last
+            .as_ref()
+            .map_or(Ok(()), |prior| require_transition(prior, next))
     }
 }
 
@@ -756,7 +809,7 @@ impl DurableLease {
         {
             return Err(deny());
         }
-        store.advance(Phase::Active, record_end())?; // flush+readback before any worker can be reached
+        store.advance(Phase::Active, record_end(), Holder::Await)?; // flush+readback before any worker can be reached
         Ok(Arc::new(Self {
             origin,
             epoch,
@@ -787,11 +840,11 @@ impl OwnerLease for DurableLease {
         }
         match prior.phase {
             Phase::Active => {
-                store.advance(Phase::Retiring, record_end())?;
-                store.advance(Phase::Retired, record_end())?;
+                store.advance(Phase::Retiring, record_end(), Holder::Await)?;
+                store.advance(Phase::Retired, record_end(), Holder::Await)?;
             }
             Phase::Retiring => {
-                store.advance(Phase::Retired, record_end())?;
+                store.advance(Phase::Retired, record_end(), Holder::Await)?;
             }
             Phase::Retired => (),
             Phase::Reserved => return Err(deny()), // never-started reservation retirement stays private

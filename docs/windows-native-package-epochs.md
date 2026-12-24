@@ -146,9 +146,11 @@ authenticate. When all owner records and all journal rows of a run are lost,
 nothing here notices it, although its launch may still have no drain. A
 journal in doubt is reported before an open run, because it says more.
 
-A read that fails counts as an unclean end, also when another program only had
-the file open at that moment. Such a process stays recovery-only until the
-Service starts again, and the next start reads the same history afresh. The
+A read that fails counts as an unclean end. A file that another program has
+open is read again for up to three seconds first (`sealed_files::START_TIME`),
+because the process looks only once. A process that still cannot read it stays
+recovery-only until the Service starts again, and the next start reads the
+same history afresh. The
 rule is the same for the first process of a generation and for every later
 one. The decision writes
 nothing, and only a clean end is followed by sealing. A recovery-only process
@@ -159,7 +161,14 @@ status of such a process reports `writesBlocked` and adds to
 `message` that the controls are off, why, and what to do (`Unclean::message`).
 A process that cannot read an owner record gets no reader
 (`MailboxSource::NoReader`). Its status reports `writesBlocked` too and says
-that OpenBlade could not start reading the laptop.
+that OpenBlade could not start reading the laptop. Opening the managed handoff
+and the owner history changes nothing, so a holder of one of those files is
+waited for in the same way (`Handoff::open`).
+
+From then on the process keeps the record that ends the owner history open
+(`owner_custody.rs`). It proves that record before every authorization, and a
+proof that fails denies the process for as long as it lives. Other programs
+can read the file meanwhile. None can write, rename or delete it.
 
 The Tray does not read these texts, which stay for logs. It reads
 `ServiceStatusSnapshot.ControlsOffReason` (protocol 95) and shows its own
@@ -354,25 +363,40 @@ the next publication replaces it.
 A publication that fails before its rename took effect left the history as it
 was. When Active, Retiring or Retired fails later than that, the record may be
 in place (`Unpublished::in_doubt`), and the process publishes no other owner
-record. Its Stop reads the history again. If that ends in exactly the record
-in question, the Stop goes on from there: an Active record of this process is
-retired, although the process never wrote after an activation that failed. If
-it does not, the record could still appear, so the run stays open and the
-process does not drain.
+record. The same holds for Reserved, which opened nothing: the Stop has nothing
+to do for it. After one of the others the Stop reads the history again. If that
+ends in exactly the record in question, the Stop goes on from there: an Active
+record of this process is retired, although the process never wrote after an
+activation that failed. If it does not, the record could still appear, so the
+run stays open and the process does not drain.
 
-A publication waits for whoever holds its stage as a fold does (`held_file`,
-Sealed runs below), one second for each holder. While its stage is held, the
-record goes through the stage of the sealed files beside it instead,
-`owner-runs.pending` or `launches.pending`, which no reader takes as evidence
-either and which nothing else uses at that moment. While both are held it
-tries them in turn. A record has three seconds for all of that
+The first change opens the owner run: Reserved, Active, and then the open
+handle on the Active record. The read thread does not wait in these steps for
+another program that has a stage or the record open: each step tries both
+stages once, and the request sleeps between the tries, for one second at most
+(`ReadSource::activate`, `ACTIVATION_WAIT`). Every try needs the admission
+afresh, so a Stop or a suspend ends the wait. One try waits a second for a
+holder of an oplock, and has three seconds for both records. A step that certainly published
+nothing is taken again, and one that is done is not (`Store::activate_bound`).
+If the holder outlasts that, the change is refused, nothing was sent to the
+laptop, and the next change goes on from the same step. A run that a process
+leaves Reserved was never opened. Only a record in doubt ends this for the
+process (`ActivationFailure::Uncertain`, value 9 above): no later try
+publishes anything.
+
+Any other publication waits for whoever holds its stage as a fold does
+(`held_file`, Sealed runs below), one second for each holder. While its stage
+is held, the record goes through the stage of the sealed files beside it
+instead, `owner-runs.pending` or `launches.pending`, which no reader takes as
+evidence either and which nothing else uses at that moment. While both are held
+it tries them in turn. A record has three seconds for all of that
 (`sealed_files::RECORD_TIME`). A record is never written in place: a cut there
 would leave part of it under its own name, which both readers refuse for good.
 
 The records of a Stop share one end instead (`Origin::records_end`): Retiring,
 Retired, the read-run retirement and the drain, and the look at the journal
-before them, which is tried again while another program has the journal, the
-`thermal-history` directory or the last owner record open. They come after the
+before them, which is tried again while another program has the journal or the
+`thermal-history` directory open. They come after the
 keyboard release and the fan handback and get what those left of the source
 drain's 2.9 seconds, or of its 2 seconds without the keyboard, and 0.1 seconds
 more (`drain_plan::STOP_RECORDS`). In a build with the cooling pad, the drain's

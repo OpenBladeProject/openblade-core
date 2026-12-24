@@ -9,6 +9,7 @@ use crate::discovery::performance::{
     mutation::{Permit, Settlement},
 };
 use openblade_domain::thermal_mutation::{Destination, Progress};
+use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
 
 /// Whether an observeState request runs a read job on the port and confirms
 /// state. The retained observation is expired first, so only a running reader
@@ -478,4 +479,65 @@ async fn an_observe_state_waits_for_the_owed_verification_read() {
     let reply = observed_behind(&rig, verify).await;
     assert!(!reply["status"]["confirmedState"].is_null(), "{reply}");
     rig.stop().await;
+}
+
+/// What ends the wait of `a_suspend_or_a_stop_ends_the_wait_for_a_held_owner_run`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Interruption {
+    /// It drops the request.
+    Stop,
+    Suspend,
+    /// The laptop is awake again before the next try, which then has another
+    /// admission than the request.
+    SuspendAndResume,
+}
+
+/// Any end of the request's admission ends the wait for a program that has
+/// the files of the owner run open. Nothing tries again after it, and
+/// nothing is left in doubt.
+#[tokio::test]
+async fn a_suspend_or_a_stop_ends_the_wait_for_a_held_owner_run() {
+    use Interruption::*;
+    for interruption in [Stop, Suspend, SuspendAndResume] {
+        let rig = Rig::new(MemoryFiles::default());
+        rig.custody
+            .activation_held
+            .store(usize::MAX, Ordering::Release);
+        assert!(reads(&rig).await);
+        let current = ReadCustody::authorize(rig.custody.as_ref());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut change = Box::pin(rig.reader.mutate(Arc::new(Refused(current)), deadline));
+        let tries = || rig.custody.activation_tries.load(Ordering::Acquire);
+        let waits = async {
+            while tries() < 2 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            ended = &mut change => panic!("it did not wait: {ended:?}"),
+            () = waits => {}
+        }
+        // Whoever held the files has let go by now.
+        rig.custody.activation_held.store(0, Ordering::Release);
+        let before = tries();
+        let notices: &[u32] = match interruption {
+            Stop => &[],
+            Suspend => &[4],
+            SuspendAndResume => &[4, 18],
+        };
+        for notice in notices {
+            let lifecycle = &rig.custody.lifecycle;
+            lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, *notice);
+        }
+        if interruption == Stop {
+            drop(change);
+        } else {
+            let refused = change.await.unwrap_err().kind();
+            assert_eq!(refused, io::ErrorKind::PermissionDenied, "{interruption:?}");
+        }
+        rig.stop().await;
+        assert_eq!(tries(), before, "{interruption:?}");
+        assert_eq!(rig.custody.activations.load(Ordering::Acquire), 0);
+        assert_eq!(retired_writes(&rig), 0);
+    }
 }

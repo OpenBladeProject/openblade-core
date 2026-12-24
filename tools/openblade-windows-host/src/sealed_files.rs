@@ -41,6 +41,9 @@ pub(crate) const FOLD_TIME: Duration = Duration::from_secs(3);
 /// included. Without a holder it takes milliseconds. The records of a Stop
 /// share the time of the Stop instead (`Origin::records_end`).
 pub(crate) const RECORD_TIME: Duration = Duration::from_secs(3);
+/// How long a start tries again to read what somebody else has open. What it
+/// cannot read then keeps the laptop's controls off until the next start.
+pub(crate) const START_TIME: Duration = Duration::from_secs(3);
 /// How long a file that somebody else has open is left alone before it is
 /// tried again.
 pub(crate) const HELD_RETRY: Duration = Duration::from_millis(25);
@@ -59,17 +62,21 @@ pub(crate) struct Unpublished {
     pub(crate) in_doubt: bool,
 }
 impl Unpublished {
-    fn certainly(cause: io::Error) -> Self {
+    pub(crate) fn certainly(cause: io::Error) -> Self {
         Self {
             cause,
             in_doubt: false,
         }
     }
-    fn perhaps(cause: io::Error) -> Self {
+    pub(crate) fn perhaps(cause: io::Error) -> Self {
         Self {
             cause,
             in_doubt: true,
         }
+    }
+    /// Whether somebody held a file and nothing was published.
+    fn held(&self) -> bool {
+        !self.in_doubt && held_file::is_held(&self.cause)
     }
 }
 impl From<Unpublished> for io::Error {
@@ -104,10 +111,9 @@ impl Folder<'_> {
         target: &str,
         bytes: &[u8],
     ) -> Result<(), Unpublished> {
-        let mut tried = 0;
         loop {
-            match self.publish(stages[tried % stages.len()], target, bytes) {
-                Err(failure) if !failure.in_doubt && held_file::is_held(&failure.cause) => {
+            match self.publish_once(stages, target, bytes) {
+                Err(failure) if failure.held() => {
                     std::thread::sleep(HELD_RETRY);
                     // The holder is the reason, not the time that it took.
                     if held_file::left(self.until).is_err() {
@@ -116,7 +122,22 @@ impl Folder<'_> {
                 }
                 ended => return ended,
             }
-            tried += 1;
+        }
+    }
+
+    /// [`Folder::publish_record`] for a caller that waits elsewhere: it tries
+    /// each of `stages` once.
+    pub(crate) fn publish_once(
+        &self,
+        [first, second]: [&str; 2],
+        target: &str,
+        bytes: &[u8],
+    ) -> Result<(), Unpublished> {
+        match self.publish(first, target, bytes) {
+            Err(failure) if failure.held() && held_file::left(self.until).is_ok() => {
+                self.publish(second, target, bytes)
+            }
+            ended => ended,
         }
     }
 

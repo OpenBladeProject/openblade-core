@@ -193,6 +193,54 @@ async fn an_owner_run_that_may_not_be_recorded_is_named_until_the_process_ends()
     }
 }
 
+/// Another program that has the owner run's files open for a moment delays
+/// the first change and turns nothing off: no status names a reason before,
+/// during or after. `writesBlocked` is set beside every change under way.
+#[tokio::test]
+async fn an_owner_run_that_was_held_for_a_moment_is_opened_by_the_same_change() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.custody.activation_held.store(4, Ordering::Release);
+    assert_eq!(reason(&answered(&rig).await), 0);
+    let during = async {
+        let started = std::time::Instant::now();
+        while rig.custody.activation_tries.load(Ordering::Acquire) < 2 {
+            assert!(started.elapsed() < HANG_GUARD, "nothing tried again");
+            tokio::task::yield_now().await;
+        }
+        rig.get().await["status"].clone()
+    };
+    let (reply, during) = tokio::join!(rig.set(91, value(1, 1)), during);
+    assert_eq!(during["controlsOffReason"], 0, "{during}");
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(rig.custody.activation_tries.load(Ordering::Acquire), 5);
+    let after = answered(&rig).await;
+    assert_eq!(reason(&after), 0);
+    assert!(!blocked(&after));
+    rig.stop().await;
+}
+
+/// One that keeps them costs the change it was asked for, which sends nothing.
+/// The next change tries again, so there is no lasting reason to name.
+#[tokio::test]
+async fn an_owner_run_that_stays_held_refuses_only_the_change() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.custody
+        .activation_held
+        .store(usize::MAX, Ordering::Release);
+    let started = tokio::time::Instant::now();
+    assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert!(rig.custody.activation_tries.load(Ordering::Acquire) > 2);
+    assert_eq!(rig.port.state.lock().unwrap().writes, 0);
+    let after = answered(&rig).await;
+    assert_eq!(reason(&after), 0);
+    assert!(!blocked(&after));
+    rig.custody.activation_held.store(0, Ordering::Release);
+    assert_eq!(rig.set(92, value(1, 1)).await["result"]["status"], 1);
+    rig.stop().await;
+}
+
 /// A battery change that is confirmed and recorded, and whose saved settings
 /// then cannot be read, is no missing record and leaves nothing unconfirmed.
 #[cfg(feature = "service-battery-policy-v1")]

@@ -719,6 +719,10 @@ struct Custody {
     // that asks (`Custody::stall_owned_stop`).
     owned_stop_stall: StdMutex<Option<(usize, std::time::Duration)>>,
     activation_refusal: AtomicU8,
+    /// How many tries to open the owner run meet a file that another program
+    /// has open, from now, and the tries there were.
+    activation_held: AtomicUsize,
+    activation_tries: AtomicUsize,
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
     retired: AtomicBool,
@@ -795,6 +799,8 @@ impl Custody {
             read_refuse_at: AtomicUsize::new(0),
             owned_stop_stall: StdMutex::new(None),
             activation_refusal: AtomicU8::new(0),
+            activation_held: AtomicUsize::new(0),
+            activation_tries: AtomicUsize::new(0),
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             retired: AtomicBool::new(false),
@@ -1025,6 +1031,22 @@ impl ReadCustody for Custody {
             "activation before actual fake native port retirement"
         );
         drop(port);
+        self.activation_tries.fetch_add(1, Ordering::AcqRel);
+        if self
+            .activation_held
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(
+                crate::installed::readiness::mailbox_read::ActivationFailure::KnownUnpublished(
+                    io::Error::from_raw_os_error(
+                        windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32,
+                    ),
+                ),
+            );
+        }
         match self.activation_refusal.load(Ordering::Acquire) {
             // 3 is a recovery-only lease, which refuses every activation.
             1 | 3 => {

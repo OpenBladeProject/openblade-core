@@ -300,7 +300,7 @@ impl Backend for History<'_> {
 /// Whether a read of the history failed only because another program has open
 /// what it reads: the journal, the directory of the sealed files, or the owner
 /// record that each read proves first (`verify_journal_custody`).
-fn held_elsewhere(error: &io::Error) -> bool {
+pub(super) fn held_elsewhere(error: &io::Error) -> bool {
     use crate::installed::readiness::{thermal_mutation, thermal_storage};
     thermal_storage::is_release_read_unavailable(error)
         || crate::held_file::is_held(thermal_mutation::fatal_cause(error).unwrap_or(error))

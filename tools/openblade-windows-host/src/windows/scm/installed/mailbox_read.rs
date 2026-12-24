@@ -4,15 +4,19 @@ use super::ownership::durable::continuity::{CleanEnd, Lasting, Unclean, fold_ear
 use super::{Observation, Snapshot, subscription::Publication};
 #[cfg(feature = "service-thermal-mutation-v1")]
 use crate::loaded_origin::{Trust, TrustedOrigin};
-#[cfg(feature = "service-thermal-mutation-v1")]
-use crate::service_status::observation::subsystem;
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
+    held_file::{is_held, while_held},
     loaded_origin::Origin,
     native_package::{create_attempt_record, digest, encode, encode64, lines},
-    sealed_files::record_end,
+    sealed_files::{START_TIME, record_end},
     service_status::observation::ControlsOff,
     windows_protected_path::{self as paths, Policy},
+};
+#[cfg(feature = "service-thermal-mutation-v1")]
+use crate::{
+    sealed_files::{HELD_RETRY, Unpublished},
+    service_status::observation::subsystem,
 };
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 use openblade_domain::driver_mode_history::Record as DriverModeRecord;
@@ -140,17 +144,27 @@ struct ReadLease {
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Debug)]
 pub(super) enum ActivationFailure {
+    /// No owner record is in doubt, so a later try may open the run or go on
+    /// opening it.
     KnownUnpublished(io::Error),
+    /// An owner record may be in place or not.
     Uncertain(io::Error),
 }
 #[cfg(feature = "service-thermal-mutation-v1")]
-impl ActivationFailure {
-    fn error(self) -> io::Error {
-        match self {
-            Self::KnownUnpublished(e) | Self::Uncertain(e) => e,
+impl From<Unpublished> for ActivationFailure {
+    fn from(failure: Unpublished) -> Self {
+        if failure.in_doubt {
+            Self::Uncertain(failure.cause)
+        } else {
+            Self::KnownUnpublished(failure.cause)
         }
     }
 }
+/// How long a request waits for whoever holds a file of the owner run that it
+/// opens: as long as for one that holds the journal (`held_file`). The rest of
+/// its time is its recipe's.
+#[cfg(feature = "service-thermal-mutation-v1")]
+const ACTIVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Which owned cleanup an admission serves. Each admits only the cleanup
 /// that holds it (`thermal_mutation::Cleanup`), never a request.
@@ -913,10 +927,20 @@ fn record(root: &File, name: &str, held: &mut Vec<File>) -> io::Result<Vec<u8>> 
     held.push(file);
     Ok(bytes)
 }
-impl ReadLease {
-    fn acquire(origin: Arc<Origin>) -> io::Result<Arc<Self>> {
-        origin.verify()?;
-        let mapping = origin.mailbox_mapping()?;
+/// The managed handoff and the owner history as a read run finds them, held
+/// open and authenticated. Opening them changes nothing.
+struct Handoff {
+    root: File,
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    path: std::path::PathBuf,
+    ancestors: Vec<File>,
+    exclusion: File,
+    owner: super::ownership::durable::Store,
+    records: Vec<File>,
+    build: File,
+}
+impl Handoff {
+    fn open(installation: &str, mapping: &[u8]) -> io::Result<Self> {
         let path = crate::service_install_identity::known_folder(
             &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
         )?
@@ -968,7 +992,7 @@ impl ReadLease {
         {
             return Err(deny());
         }
-        let m = lines(&mapping, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
+        let m = lines(mapping, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
         let name = |part: &str| format!("handoff-{}-{}.bin", m[4], part);
         let actual_mapping = record(&root, &name("mapping"), &mut held)?;
         let request = record(&root, &name("request"), &mut held)?;
@@ -977,7 +1001,7 @@ impl ReadLease {
         let selection = record(&root, &name("selection"), &mut held)?;
         let exited = record(&root, &name("original-exit"), &mut held)?;
         validate_selected_transfer(
-            &mapping,
+            mapping,
             &actual_mapping,
             &request,
             &receipt,
@@ -1002,11 +1026,11 @@ impl ReadLease {
         if record(&root, &format!("run-{}.bin", r[0]), &mut held)? != run {
             return Err(deny());
         }
-        validate_transfer(&mapping, &actual_mapping, &request, &receipt, &run)?;
+        validate_transfer(mapping, &actual_mapping, &request, &receipt, &run)?;
         let binding = record(&root, &format!("run-binding-{}.bin", r[0]), &mut held)?;
         let b = lines(&binding, "OpenBlade.ManagedMailboxBuildBinding.v1", 4)?;
         if b[0] != digest(&run)
-            || b[1] != origin.installation
+            || b[1] != installation
             || b[2].len() != 64
             || b[3].len() != 64
             || !b[2..].iter().all(|v| {
@@ -1057,6 +1081,39 @@ impl ReadLease {
             return Err(deny());
         }
         held.push(original);
+        Ok(Self {
+            root,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            path,
+            ancestors,
+            exclusion,
+            owner,
+            records: held,
+            build,
+        })
+    }
+}
+impl ReadLease {
+    /// Nothing is recorded until the handoff and the history are open, and an
+    /// error here leaves the process without a reader for good. What somebody
+    /// has open for a moment is therefore opened again while the start has
+    /// time.
+    fn acquire(origin: Arc<Origin>) -> io::Result<Arc<Self>> {
+        origin.verify()?;
+        let mapping = origin.mailbox_mapping()?;
+        let until = std::time::Instant::now() + START_TIME;
+        let Handoff {
+            root,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            path,
+            ancestors,
+            exclusion,
+            owner,
+            records: held,
+            build,
+        } = while_held(until, is_held, || {
+            Handoff::open(&origin.installation, &mapping)
+        })?;
         // One read run per process, each create-new (`read_run`). The
         // exclusion and owner writer handles are already held, so with
         // mutation the run's beginning also decides, once, whether this
@@ -1067,7 +1124,7 @@ impl ReadLease {
             created: origin.created,
         };
         #[cfg(feature = "service-thermal-mutation-v1")]
-        let mut owner = owner;
+        let (mut owner, mut held) = (owner, held);
         #[cfg(feature = "service-thermal-mutation-v1")]
         let read_run::Begun {
             acquisition,
@@ -1077,7 +1134,7 @@ impl ReadLease {
             &mapping,
             &origin.undrained_launches()?,
             &mut owner,
-            |name| record(&root, name, &mut held),
+            |name| while_held(until, is_held, || record(&root, name, &mut held)),
             |name, bytes| create_attempt_record(&root, name, bytes, record_end()),
         )?;
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1415,13 +1472,7 @@ impl ReadCustody for ReadLease {
         resources
             ._owner
             .activate_first(&self.origin, nonce, clean_end)
-            .map_err(|e| {
-                if resources._owner.activation_started() {
-                    Uncertain(e)
-                } else {
-                    KnownUnpublished(e)
-                }
-            })
+            .map_err(Into::into)
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         ReadLease::authorize(self)
@@ -3965,6 +4016,43 @@ impl ReadSource {
         self.drain_mutation(false).await?;
         self.stop_reader().await
     }
+    /// Admits `permit` as a writer. The first one opens this process's owner
+    /// run, whose records somebody may hold for a moment. The wait for them
+    /// blocks nobody, and each try needs the admission afresh, so a Stop or a
+    /// suspend ends it.
+    async fn activate(
+        &self,
+        permit: &dyn crate::discovery::performance::mutation::Permit,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        let until = deadline.min(Instant::now() + ACTIVATION_WAIT);
+        loop {
+            if permit.authorize() != self.lease.authorize() || permit.authorize().is_none() {
+                return Err(deny());
+            }
+            if self.activated.get() {
+                return Ok(());
+            }
+            self.phase.set(MutationPhase::Fenced);
+            match self.lease.activate_mutation() {
+                Ok(()) => {
+                    self.activated.set(true);
+                    return Ok(());
+                }
+                Err(ActivationFailure::Uncertain(error)) => {
+                    self.run_unrecorded.set(true);
+                    return Err(error);
+                }
+                Err(ActivationFailure::KnownUnpublished(error)) => {
+                    self.phase.set(MutationPhase::ReaderDrain);
+                    if !is_held(&error) || Instant::now() >= until {
+                        return Err(error);
+                    }
+                }
+            }
+            tokio::time::sleep(HELD_RETRY).await;
+        }
+    }
     pub(super) async fn mutate(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -3995,22 +4083,7 @@ impl ReadSource {
         // `stop_reader` retains its phase before the await. Cancellation or
         // suspend cannot lose the proof that no owner publication was attempted.
         self.stop_reader().await?;
-        if permit.authorize() != self.lease.authorize() || permit.authorize().is_none() {
-            return Err(deny());
-        }
-        if !self.activated.get() {
-            self.phase.set(MutationPhase::Fenced);
-            if let Err(failure) = self.lease.activate_mutation() {
-                match &failure {
-                    ActivationFailure::KnownUnpublished(_) => {
-                        self.phase.set(MutationPhase::ReaderDrain);
-                    }
-                    ActivationFailure::Uncertain(_) => self.run_unrecorded.set(true),
-                }
-                return Err(failure.error());
-            }
-            self.activated.set(true);
-        }
+        self.activate(&*permit, deadline).await?;
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
@@ -4060,6 +4133,21 @@ mod tests {
         time::Duration,
     };
     use tokio::time::timeout;
+
+    /// Only a record in doubt fences the process that was opening its run.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn only_a_record_in_doubt_makes_an_activation_uncertain() {
+        let held = || io::Error::from_raw_os_error(32);
+        assert!(matches!(
+            Unpublished::certainly(held()).into(),
+            ActivationFailure::KnownUnpublished(error) if is_held(&error)
+        ));
+        assert!(matches!(
+            Unpublished::perhaps(held()).into(),
+            ActivationFailure::Uncertain(_)
+        ));
+    }
 
     /// The acquired source seeds the pool its native workers reserve from.
     #[cfg(feature = "service-thermal-mutation-v1")]
