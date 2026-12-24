@@ -41,10 +41,7 @@ use openblade_domain::model::{self, ControlCollection, ModelContract};
 use openblade_protocol::thermal_selector::{
     ThermalChannel, ThermalSelectorQuery, ThermalSelectorReply,
 };
-use std::{
-    collections::VecDeque,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::VecDeque, sync::Arc};
 
 mod kept;
 mod read;
@@ -149,11 +146,7 @@ impl Candidates {
 
     fn fresh(source: &impl DiscoverySource, cancelled: &AtomicBool) -> Result<Self, Refusal> {
         // The host first: nothing is scanned for another product.
-        // One read scans up to 13 times, and the embedded inventory is the
-        // same each time.
-        static INVENTORY: LazyLock<Option<Inventory<'static>>> =
-            LazyLock::new(|| Inventory::load().ok());
-        let inventory = INVENTORY.as_ref().ok_or(Refusal::Host)?;
+        let inventory = Inventory::load().map_err(|_| Refusal::Host)?;
         let host = source.read_host(cancelled).map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 Refusal::Canceled

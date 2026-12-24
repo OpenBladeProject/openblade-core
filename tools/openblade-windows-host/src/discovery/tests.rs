@@ -120,10 +120,10 @@ fn a_shared_product_name_is_identified_by_one_present_usb_product() {
         let mut fixture = fixture(name);
         fixture.rows = rows;
         fixture.scan = scan;
-        let (host_match, models) = fixture.host.resolve(&inventory);
+        let (host_match, models) = fixture.host.resolve(inventory);
         assert!(matches!(host_match, HostMatch::SharedName { .. }), "{name}");
         let (_, found) =
-            discover_hid(&fixture, &inventory, &models, &AtomicBool::new(false)).unwrap();
+            discover_hid(&fixture, inventory, &models, &AtomicBool::new(false)).unwrap();
         found.map(|found| (found.model.model_number.to_owned(), found.hint.is_some()))
     };
     use ScanState::Complete;
@@ -572,8 +572,8 @@ fn the_probed_rz09_0581_inventory_is_complete_with_one_control_candidate() {
     assert_eq!(result["hid"]["counts"]["missingUsageHint"], 0);
 
     let inventory = Inventory::load().unwrap();
-    let (_, models) = fixture.host.resolve(&inventory);
-    let (_, found) = discover_hid(&fixture, &inventory, &models, &AtomicBool::new(false)).unwrap();
+    let (_, models) = fixture.host.resolve(inventory);
+    let (_, found) = discover_hid(&fixture, inventory, &models, &AtomicBool::new(false)).unwrap();
     assert_eq!(found.unwrap().hint.unwrap().path, "02e0-mi02");
 }
 
@@ -975,4 +975,12 @@ fn a_family_id_beside_a_device_id_reads_as_that_device() {
         ]),
         None
     );
+}
+
+#[test]
+fn the_embedded_inventory_is_parsed_once() {
+    assert!(std::ptr::eq(
+        Inventory::load().unwrap(),
+        Inventory::load().unwrap()
+    ));
 }

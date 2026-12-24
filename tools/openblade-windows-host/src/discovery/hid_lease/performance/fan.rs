@@ -3,7 +3,7 @@ use super::mutation::{EXCHANGES_BEFORE_CHECK, Pace, Permit, Refusal, Setters};
 use super::*;
 use openblade_domain::{
     fan_history::{CONTRACT, CURVE_CONTRACT},
-    fan_recipe::{FanIntent, Plan, automatic_handback},
+    fan_recipe::{FanIntent, Plan, automatic_handback, return_stage_holds},
 };
 use openblade_protocol::fan::FanPair;
 impl<P: Port> Reader<P, ReadAdmission> {
@@ -70,7 +70,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             (b, p, [modes, power])
         };
         let source = fence.admit(power)?;
-        let (plan, ids, budget) = if cleanup {
+        let (plan, ids, rereads, budget) = if cleanup {
             // A battery reading Windows does not confirm hands nothing back
             // and keeps the owner's evidence.
             if !fence.admits_fan_source(source) {
@@ -78,13 +78,15 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 return None;
             }
             let r = permit.fan_record()?;
-            let owned = Plan::owned(baseline, r.intent, r.targets, source)?;
             // Fresh generic-manual topology retains only this already established
-            // owner. Its power class may differ from the recorded one: the
-            // handback commands are the same on every external class, managed
-            // owned Stop admits any fresh external reading that agrees with
-            // Windows AC, and on battery the plan is selected for battery
-            // (`Plan::select`). The rows keep the recorded source.
+            // owner, under the plan of the class its record was admitted on:
+            // the check compares the selector and the manual flag, which no
+            // class changes. The class now may differ from the recorded one:
+            // the handback commands are the same on every external class,
+            // managed owned Stop admits any fresh external reading that agrees
+            // with Windows AC, and the handback's own plan below is selected
+            // for the class read now. The rows keep the recorded source.
+            let owned = Plan::owned(baseline, r.intent, r.targets, r.source)?;
             if !owned.confirms(baseline) || owned.selector != r.selector {
                 return None;
             }
@@ -96,7 +98,8 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 return None;
             }
             let plan = Plan::select(baseline, FanIntent::checked(0, 3700)?, source)?;
-            (plan, r.cleanup[2..].to_vec(), None)
+            let rereads = self.reserve_rereads(&plan)?;
+            (plan, r.cleanup[2..].to_vec(), rereads, None)
         } else {
             // Owned Stop cleanup above keeps the owner's selector: shutdown hands
             // back to firmware without applying saved settings. An explicit
@@ -112,9 +115,9 @@ impl<P: Port> Reader<P, ReadAdmission> {
             };
             // Automatic requested and already reported: a true no-op when the
             // plan is unchanged or no native plan exists (Automatic fans under
-            // Silent and Custom, or under a battery selector on unclassified
-            // power). Nothing is written; the reply names any saved destination
-            // left unapplied. A plan that changes the destination applies it.
+            // Custom, or under a battery selector on unclassified power).
+            // Nothing is written; the reply names any saved destination left
+            // unapplied. A plan that changes the destination applies it.
             // The permit refuses HyperBoost here (managed read parity).
             if !intent.manual() && automatic_handback(baseline) && plan.is_none_or(|p| p.unchanged)
             {
@@ -158,6 +161,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                     cleanup_ids.push(reserve()?);
                 }
             }
+            let rereads = self.reserve_rereads(&plan)?;
             let (remaining, fixed) = pace_of(&plan);
             // Request bytes are supplied by the retained permit, never client recipe bytes.
             let mut record = permit.fan_record()?;
@@ -183,7 +187,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             record.targets = plan.targets;
             record.validate().ok()?;
             permit.prepare_fan(record.clone()).ok()?;
-            (plan, ids, Some((remaining, fixed)))
+            (plan, ids, rereads, Some((remaining, fixed)))
         };
         // Managed keeps an observed AC or battery selector only in the class
         // it first read (`ProductionBatteryPort` acPreset and
@@ -250,6 +254,15 @@ impl<P: Port> Reader<P, ReadAdmission> {
         let mut last_state = None;
         let mut last_target = None;
         for (group_index, group) in groups.iter().enumerate() {
+            // An entry's target pair, and the readback before it, wait after its
+            // state pair as managed does: read earlier, the pair could still be
+            // the value just written rather than the one firmware kept.
+            if group_index == 1
+                && let Some(at) = last_state
+            {
+                sleep_until(limit.deadline.min(at + Duration::from_millis(210))).await;
+                limit.check().ok()?;
+            }
             if group_index == 1 && plan.intermediate {
                 let observed = a
                     .read_reserved_pair(&mut authorize, admission, limit, ids[ids.len() - 2], false)
@@ -259,12 +272,6 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 }
             }
             for (index, command) in group.commands().into_iter().enumerate() {
-                if group_index == 1
-                    && let Some(at) = last_state
-                {
-                    sleep_until(limit.deadline.min(at + Duration::from_millis(210))).await;
-                    limit.check().ok()?;
-                }
                 if let Some(at) = last_target {
                     sleep_until(limit.deadline.min(at + Duration::from_millis(65))).await;
                     limit.check().ok()?;
@@ -306,6 +313,22 @@ impl<P: Port> Reader<P, ReadAdmission> {
                     a.completed = true;
                     permit.refused(Refusal::Deadline);
                     return None;
+                }
+                // Managed rereads the stage after the adapter and right before
+                // the setter, so a selector another program chose meanwhile is
+                // not written back. Before the first setter nothing was sent;
+                // after it the row stays unsettled, as for every stop there.
+                if let Some(&transactions) = rereads.get(step) {
+                    let channels = a
+                        .read_channels(&mut authorize, admission, limit, transactions)
+                        .await?;
+                    if !return_stage_holds(plan.selector, step, channels) {
+                        if step == 0 {
+                            a.completed = true;
+                            permit.refused(Refusal::SelectorChanged);
+                        }
+                        return None;
+                    }
                 }
                 // From here a setter may reach the device, and a later Reader
                 // or the journal's cross-family checks may rely on the
@@ -365,17 +388,31 @@ impl<P: Port> Reader<P, ReadAdmission> {
         a.completed = true;
         Some(observed)
     }
+    /// Two getters before each setter of a return that rereads its stage,
+    /// none for any other plan. Reserved whole before any row, so a pool too
+    /// small for them writes nothing. The record does not name them, as it
+    /// names no other read-only observation (`transaction_seed`).
+    fn reserve_rereads(&mut self, plan: &Plan) -> Option<Vec<[u8; 2]>> {
+        let pairs = if plan.rereads() { plan.setters() } else { 0 };
+        (0..pairs).map(|_| self.reserve_pair()).collect()
+    }
 }
 /// The exchanges a fan plan has left before its first setter, and its
 /// scheduled spacing. Each setter is one power read and its own exchange; the
-/// intermediate pair, the final pair and any Custom levels follow. An entry
-/// waits up to 210 ms before its target pair, and a manual target pair 65 ms
-/// between its commands.
+/// intermediate pair, the final pair and any Custom levels follow, and a
+/// return that rereads its stage has a pair before each setter. An entry waits
+/// up to 210 ms after its state pair, before the intermediate pair, and a
+/// manual target pair 65 ms between its commands.
 fn pace_of(plan: &Plan) -> (u32, Duration) {
     let remaining = 2 * plan.setters() as u32
         + 2 * u32::from(plan.intermediate)
         + 2
-        + 2 * u32::from(plan.custom_levels().is_some());
+        + 2 * u32::from(plan.custom_levels().is_some())
+        + if plan.rereads() {
+            2 * plan.setters() as u32
+        } else {
+            0
+        };
     let fixed = Duration::from_millis(
         if plan.entry { 210 } else { 0 } + if plan.intent.manual() { 65 } else { 0 },
     );

@@ -163,6 +163,15 @@ $linkedTray = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
 Assert-Contains $linkedTray.TestProjects `
     'tests/OpenBlade.SessionAgent.Tests/OpenBlade.SessionAgent.Tests.csproj' `
     'Linked Tray source must run Session Agent tests.'
+foreach ($linkedChoice in @('ActiveSessionAgent.cs', 'WindowsRegistryReader.cs')) {
+    $choicePlan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @("src/OpenBlade.Tray/$linkedChoice")
+    foreach ($suite in @(
+            'tests/OpenBlade.DeploymentClient.Tests/OpenBlade.DeploymentClient.Tests.csproj',
+            'tests/OpenBlade.FirmwareSmoke.Tests/OpenBlade.FirmwareSmoke.Tests.csproj')) {
+        Assert-Contains $choicePlan.TestProjects $suite `
+            "$linkedChoice must run the tests of every tool that links it."
+    }
+}
 
 foreach ($trayContractInput in @(
         'src/OpenBlade.SessionAgent/Program.cs',

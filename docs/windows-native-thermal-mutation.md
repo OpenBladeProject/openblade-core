@@ -349,10 +349,11 @@ are preserved when unrelated; schema 1-7 requires managed migration. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
 control below schema 10 or a Custom GPU Boost below schema 11 makes the document invalid. Stored fan speeds admit
 managed's 5500 RPM maximum, while the fan write path keeps its 5400 RPM bound,
-so a larger saved target is refused when selected. A fan request above 5400
-RPM fails closed at decode: the native Service closes the connection without a
-reply or error text. Managed decodes up to 5500 and refuses it at model
-admission with a reply. Unsupported saved lighting overrides are preserved and
+so a larger saved target is refused when selected. A fan request with a target
+of 5500 RPM, which managed's decoder admits, gets managed's refusal, "Fans value
+is not supported by the verified capability table.", and stores and writes
+nothing. Managed stores the request before it refuses it. A target above 5500
+RPM fails closed at decode. Unsupported saved lighting overrides are preserved and
 refused rather than erased or labeled as corrupt. Future, malformed,
 duplicate-member and interrupted documents remain unchanged. A compatible
 committed profile/preferences/commit envelope at schema 25, 26 or the current 27 is required when an aggregate exists. The same
@@ -901,9 +902,17 @@ Native differs from managed here in these ways:
     exact acknowledgement and the independent readback. The admission names no
     console user, as the other cleanups do not.
   - The recipe is paced to the deadline before its first row
-    (`Pace::covers_before_rows`): one that cannot fit writes nothing. Its
-    rows must fit the active journal segment as it is. A cleanup never rolls
-    the journal over, which only the ordinary admission may do.
+    (`Pace::covers_before_rows`): one that cannot fit writes nothing.
+    An exit at a suspend must fit with 105 ms to spare, one slow exchange and
+    one journal row (`SUSPEND_MARGIN`), before its first row and again before
+    its first setter. The pace only knows what it has measured, and a journal
+    that slows later would end the exit between its rows. At a suspend that
+    is worse than a refusal, after which HyperBoost is still owned and its
+    off works after the resume. An exit that slows by more still ends
+    unsettled. The keyboard is released first, so the margin takes nothing
+    from it. The exits at Stop and at a display-off keep no margin.
+  - The rows must fit the active journal segment as it is. A cleanup never
+    rolls the journal over, which only the ordinary admission may do.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
     captured no store reads no ownership: it exits nothing and its Stop
@@ -1348,12 +1357,13 @@ the same destination. A persistent explicit override does, and so does a
 temporary saved unclassified within one Windows power generation. A temporary
 saved on full or limited power does not, because the other class retires it,
 and a profile destination does not, because unclassified power selects no
-profile. Two transitions stay in their first reading's class: a direct
+profile. Three transitions stay in their first reading's class: a direct
 HyperBoost exit to Performance (after managed
-`requireExternalPowerOnDirectHyperBoostExit`), and a fan transition that writes
+`requireExternalPowerOnDirectHyperBoostExit`), a fan transition that writes
 the Performance state pair without carrying a saved preset, owned Stop included
-(after managed acPreset with `EnsureThermalWritePowerAsync`). A target-only
-change under manual fans has no such pin. Battery stops the pair without replay.
+(after managed acPreset with `EnsureThermalWritePowerAsync`), and every fan
+recipe under a battery selector. A target-only change under any other selector
+has no such pin. Battery stops the pair without replay.
 Without presence, an unclassified reading, like a confirmed HyperBoost state on
 unclassified power (managed `CanAdmitUnclassifiedExternalControl`), is Blocked
 before any intent is stored: `Hardware application was not confirmed. The external power
@@ -1368,7 +1378,9 @@ includes native overclocking; ordinary external presence does not admit it.`
 A performance or fan clear replies Stored, `Override cleared. Power-profile
 application waits for adapter classification.` A fan clear first hands an
 OpenBlade-owned manual fan change back to Automatic under the observed
-selector, without a saved preset (managed `RestoreOwnedAutomaticFansCoreAsync`);
+selector, without a saved preset (managed `RestoreOwnedAutomaticFansCoreAsync`;
+[under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)
+it reads both channels again before each setter);
 if that handback is not confirmed, the reply is Blocked, `Fan control could
 not be handed back to firmware. <cause>`. Owned Stop cleanup needs the same
 presence and hands back on any external class, whichever class the owner's
@@ -1786,11 +1798,14 @@ resolved destination through
 `ApplyPerformancePreservingGpuClockManagementOutcomeAsync`: a preset's own
 0D/02 pair, which carries the Automatic fan mode, or for Custom
 `SetCustomPerformanceAsync`'s selector-4 pair and its 0D/07 CPU and GPU
-setters. It does this when the saved fan intent before the request was manual
-(`previousManual`), and replies `Fans returned to Automatic with <preset>
-performance.`
+setters. It does this when the fan mode before the request was manual
+(`previous.Mode`), and replies `Fans returned to Automatic with <preset>
+performance.` That mode is the saved fan intent or, where no override or profile
+sets one, as on unclassified power, the mode it last observed.
 
-Native does the same in the fan request. When a `setFanOverride` clear or
+Native does the same in the fan request, but only for saved manual fan intent
+([the difference on an unread charger](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)).
+When a `setFanOverride` clear or
 Automatic request leaves saved manual fan intent, the fan worker resolves the
 destination as a performance request would (manual override, application
 report, then the profile for the freshly read power class) and returns the fans
@@ -1816,11 +1831,13 @@ destination from `FanMode.Maximum` (`ProductionBatteryPort.cs:810-822` and
 `:988-991`). The destination's own pairs are the fixture's Automatic pairs
 under each selector (`Rz09_0581_02e0_3_01_BatteryProduction.json`, the
 `performance-*-channel-1/2` entries). Without a destination
-(`Plan::select_toward`) native has a plan for the battery selectors on battery
-and classified external power, and for Silent and Custom only on battery, where
-managed returns them through Balanced. On external power it writes nothing for
-those two: its fan state pair admits selectors 0, 2, 3 and 6 only
-(`FanPair::state`). Managed does hand them back there. Its direct transition
+(`Plan::select_toward`) native has a plan for Silent and the battery selectors
+on every power source, the battery selectors
+[on an unread charger](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)
+with a read before each setter, and for Custom only on battery, where managed
+returns Silent and Custom through Balanced. On external power it writes nothing
+for Custom: its fan state pair admits selectors 0, 2, 3, 5 and 6 only
+(`FanPair::state`). Managed does hand it back there. Its direct transition
 (`ProductionBatteryPort.cs:1278-1323`) rewrites the fan state pair under the
 observed selector with fan value 0, which is the same bytes as that selector's
 performance pair in the fixture. That handback is deferred, not ported. With a
@@ -1838,9 +1855,9 @@ value is not supported by the verified capability table.` (`Fan override was
 cleared.` for a clear).
 
 The fan journal row records the destination selector. Manual fans keep
-selector 0, 2, 3 or 6. An Automatic row may also carry Silent (5) or
-Custom (4). The battery selectors (3 and 6) are never on unclassified power
-(source 3), and a battery row (source 1) admits only the selectors in
+selector 0, 2, 3, 5 or 6. An Automatic row may also carry Custom (4).
+The battery selectors (3 and 6) are on unclassified power (source 3) only in an
+Automatic row, and a battery row (source 1) admits only the selectors in
 [Fans on battery](windows-rust-native-fans.md#fans-on-battery).
 Custom (4) has its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
 High/High excluded). `custom` is absent otherwise, so earlier rows keep their
@@ -3467,7 +3484,7 @@ subsystems (managed `ConfirmedCoupledWrites`,
 destination, such as a GPU clock effect, writes no preset and owns the one
 it leaves in place, so a later intent compares with it. Saved intent that
 native cannot apply is not OpenBlade's own. A fan intent with no native recipe
-(manual fans under Silent or Custom, under Performance on battery or a battery
+(manual fans under Custom, under Performance or Silent on battery or a battery
 preset on unclassified power, a curve on battery, and every
 ManualCurve without `service-fan-curve-v1`; `Plan::enters`) is projected onto the fans firmware reports, as managed
 `ResolveExperimentalFanHardwareDesired` does
@@ -3487,7 +3504,7 @@ change stays as it is. Either subsystem changed, or an observed HyperBoost,
 excludes both from that reconciliation. The excluded steps write nothing
 and reply with managed's paused or deferred message, and the debt settles.
 Under manual firmware fans with a fan intent that has no native recipe, such
-as Silent with Fixed fans on both sources, an unplug and a replug therefore
+as Custom with Fixed fans on both sources, an unplug and a replug therefore
 both write nothing and report `externalChanges` [1] until the fans read
 Automatic. An unplug to a battery preset with Fixed or Maximum fans has a
 recipe and reports nothing.
@@ -6041,8 +6058,8 @@ fans. The fan request that later returns the fans to Automatic applies it.
 Automatic-active plus saved fixed fan intent remains direct there: managed's
 reconciliation instead leaves the preset for the return to Automatic, whatever
 the fans are. Native keeps the external-power order because it has no reviewed
-manual state pair for Silent or Custom, so fans saved manual could not be
-entered from either without the preset first. On battery native follows
+manual state pair for Custom, so fans saved manual could not be entered from
+it without the preset first. On battery native follows
 managed. No blanket
 Balanced/Automatic reset is an entry prerequisite.
 The same native port worker and finite process transaction allocator are used;
