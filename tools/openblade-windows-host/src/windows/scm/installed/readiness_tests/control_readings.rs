@@ -416,6 +416,95 @@ async fn a_full_charge_that_ends_under_a_doubtful_write_is_not_external() {
     rig.stop().await;
 }
 
+/// An automatic cancel that finds the charge ended beside another setting in
+/// the same byte, here local dimming, writes and confirms nothing. The end it
+/// read is still no change outside OpenBlade.
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    feature = "service-temporary-charge-v1"
+))]
+#[tokio::test]
+async fn a_charge_an_automatic_cancel_finds_ended_is_not_external() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.port.state.lock().unwrap().control_readings = true;
+    started(&rig).await;
+    let on = battery_request(641, "setFullChargeOverride", json!(true));
+    assert_eq!(rig.request(on).await["result"]["status"], 1);
+    let status = observed(&rig, INTERVAL).await;
+    assert_eq!(battery(&status)["temporaryFullCharge"], true, "{status}");
+    let reads = {
+        let mut s = rig.port.state.lock().unwrap();
+        s.temporary_raw = 8;
+        s.actual = 0;
+        s.temporary_reads
+    };
+    unplugged(&rig).await;
+    {
+        let s = rig.port.state.lock().unwrap();
+        assert_eq!((s.temporary_reads, s.writes), (reads + 1, 1));
+    }
+    assert!(!rig.storage.temporary_desired());
+    let status = observed(&rig, INTERVAL).await;
+    assert_eq!(battery(&status)["temporaryFullCharge"], false, "{status}");
+    assert_eq!(status["externalChanges"], json!([]), "{status}");
+    rig.stop().await;
+}
+
+/// A reading that finds the charge ended leaves nothing for the next unplug to
+/// cancel.
+#[cfg(feature = "service-temporary-charge-v1")]
+#[tokio::test]
+async fn a_charge_read_ended_needs_no_automatic_cancel() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.port.state.lock().unwrap().control_readings = true;
+    started(&rig).await;
+    let on = battery_request(651, "setFullChargeOverride", json!(true));
+    assert_eq!(rig.request(on).await["result"]["status"], 1);
+    rig.port.state.lock().unwrap().temporary_raw = 0;
+    let status = observed(&rig, INTERVAL).await;
+    assert_eq!(battery(&status)["temporaryFullCharge"], false, "{status}");
+    let reads = rig.port.state.lock().unwrap().temporary_reads;
+    rig.port.state.lock().unwrap().actual = 0;
+    unplugged(&rig).await;
+    let s = rig.port.state.lock().unwrap();
+    assert_eq!((s.temporary_reads, s.writes), (reads, 1));
+    drop(s);
+    rig.stop().await;
+}
+
+/// Windows reports battery after a power notice, and the Service runs its
+/// automatic cancel for it.
+#[cfg(feature = "service-temporary-charge-v1")]
+async fn unplugged(rig: &Rig) {
+    rig.metadata.store(1, Ordering::Release);
+    rig.custody.lifecycle.ingress(
+        windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
+        10,
+    );
+    let mut source = rig.source.lock().await;
+    source.process_power_source().await.unwrap();
+}
+
+/// The message keeps the battery as long as the status shows it, past the
+/// state's own five seconds.
+#[tokio::test]
+async fn the_message_and_the_battery_end_together() {
+    let rig = Rig::new(MemoryFiles::default());
+    answering(&rig);
+    rig.port.state.lock().unwrap().temporary_raw = 0;
+    started(&rig).await;
+    let own = battery_request(661, "setBatteryPolicy", json!({"chargeLimitPercent":70}));
+    assert_eq!(rig.request(own).await["result"]["status"], 1);
+    for (after, shown) in [(Duration::from_secs(6), true), (BATTERY_WINDOW, false)] {
+        rig.port.state.lock().unwrap().control_readings = false;
+        let status = observed(&rig, after).await;
+        assert_eq!(!battery(&status).is_null(), shown, "{status}");
+        let message = status["message"].as_str().unwrap();
+        assert_eq!(message.contains("policy retained"), shown, "{message}");
+    }
+    rig.stop().await;
+}
+
 /// Reapply names the battery, sends nothing and keeps it reported.
 #[cfg(feature = "service-thermal-convergence-v1")]
 async fn reapply_names_the_battery(rig: &Rig) {

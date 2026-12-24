@@ -221,6 +221,35 @@ async fn the_group_keeps_its_budget_and_the_reserve() {
     assert!(sealed && spent <= Duration::from_secs(1), "{spent:?}");
 }
 
+/// An entry checkpoint that spends the time the budget check found sends
+/// nothing, so no ID is left for a reply that may still come. On the real
+/// clock, as the checkpoint blocks its thread.
+#[tokio::test]
+async fn a_slow_entry_checkpoint_leaves_the_getter_unsent() {
+    let fixture = device();
+    let free = fixture.free_transactions();
+    let cancelled = AtomicBool::new(false);
+    let mut reader = Reader::new(fixture.port(), ADMITTED);
+    let spare = Duration::from_millis(50);
+    let limit = Limit {
+        deadline: Instant::now() + QUERY_RESERVE + EXCHANGE + spare,
+        cancelled: &cancelled,
+    };
+    let mut slow = Some(spare * 2);
+    let mut authorize = || {
+        if let Some(slow) = slow.take() {
+            std::thread::sleep(slow);
+        }
+        Some(ADMITTED)
+    };
+    let queries = ControlQueries::new(ALL);
+    let reads = reader.read_controls(&mut authorize, limit, &queries).await;
+    assert_eq!(list(&reads), [ControlRead::NotSent; 5]);
+    assert!(sent(&fixture).is_empty());
+    reader.retire(None).await.unwrap();
+    assert_eq!(fixture.free_transactions(), free);
+}
+
 /// A lost admission stops the group before its next SET and reads nothing.
 #[tokio::test(start_paused = true)]
 async fn a_lost_admission_sends_nothing_more() {
