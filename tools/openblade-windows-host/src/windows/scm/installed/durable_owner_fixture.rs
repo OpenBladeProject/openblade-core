@@ -51,6 +51,14 @@ impl Drop for OwnerRoot {
     }
 }
 
+impl Store {
+    /// `retire_active` for a test that is not about its time. The
+    /// whole Stop shares it, and a loaded computer can use up a few seconds.
+    pub(in crate::installed) fn retire_unhurried(&mut self) -> io::Result<()> {
+        self.retire_active(Instant::now() + std::time::Duration::from_secs(60))
+    }
+}
+
 /// A first or later reservation whose epoch and nonce repeat `nonce`.
 pub(in crate::installed) fn reservation(nonce: char) -> Record {
     Record {

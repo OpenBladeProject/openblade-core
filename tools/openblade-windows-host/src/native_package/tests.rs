@@ -653,16 +653,21 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
         Some(&AttemptRefusal::HistoryOverLimit)
     );
     assert_eq!(records, oversized);
-    let mut malformed = before;
-    malformed.insert("launch-1-1.bin".into(), b"malformed".to_vec());
-    assert_eq!(
-        check(&malformed)
-            .unwrap_err()
-            .get_ref()
-            .unwrap()
-            .downcast_ref::<AttemptRefusal>(),
-        Some(&AttemptRefusal::MalformedHistory)
-    );
+    // Setup's record that a process ended is refused by its name alone, and
+    // Setup counts on that (`CanNoLongerStart` in C#).
+    for name in ["launch-1-1.bin", "exited-1-1.bin"] {
+        let mut malformed = early.clone();
+        malformed.insert(name.into(), b"malformed".to_vec());
+        assert_eq!(
+            check(&malformed)
+                .unwrap_err()
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<AttemptRefusal>(),
+            Some(&AttemptRefusal::MalformedHistory),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -994,6 +999,29 @@ fn a_fan_curve_service_is_not_admitted_by_feature_or_marker() {
         }
     }
     // A forged marker without the feature is no better.
+    assert!(capabilities(2, "service", features, &marked).is_err());
+}
+
+#[test]
+fn a_cooling_pad_service_is_not_admitted_by_feature_or_marker() {
+    // The features and marker build.rs gives the admitted temporary-charge
+    // composition built with service-cooling-pad-v1. Packaging has not
+    // admitted the pad, so the reader refuses the image by name, and refuses
+    // the feature or a forged marker alone.
+    const MARKER: &str = "service-cooling-pad-v1";
+    let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", features, admitted).is_ok());
+    let mut built: Vec<&str> = features.split(',').chain([MARKER]).collect();
+    built.sort_unstable();
+    let built = built.join(",");
+    let marked = format!("{admitted},{MARKER}");
+    for claimed in [marked.as_str(), admitted, "none"] {
+        for role in ["service", "agent"] {
+            assert!(capabilities(2, role, &built, claimed).is_err());
+            assert!(capabilities(1, role, &built, claimed).is_err());
+        }
+    }
     assert!(capabilities(2, "service", features, &marked).is_err());
 }
 

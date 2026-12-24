@@ -1,20 +1,25 @@
 //! AGENTS.md rule 6 lets the guardian open the laptop control HID only for
 //! the exact model's reviewed 07/8C adapter-power query. This textual
 //! allowlist fails when non-test source outside the Service's HID lease
-//! reaches the control HID transport anywhere but the adapter channel, when
-//! that channel implements a feature report for anything but
-//! [`QueryReport`], or when guardian source builds any other report. It
-//! does not see a use reached through a glob import or a macro.
+//! reaches the control HID transport anywhere but the adapter channel and the
+//! cooling pad's own, which the guardian does not compile, when the adapter
+//! channel implements a feature report for anything but [`QueryReport`], or
+//! when guardian source builds any other report. It does not see a use
+//! reached through a glob import or a macro.
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
 
-/// The one non-test file outside the Service's lease that names the
-/// transport: the guardian's channel.
+/// The one non-test file of the guardian that names the transport: its
+/// channel.
 const CHANNEL: &str = "fan_stop_host/adapter_power/windows.rs";
 /// The one file that builds the query.
 const POLICY: &str = "fan_stop_host/adapter_power.rs";
+/// The Service's channel to the cooling pad, an accessory with its own USB
+/// identity, which the guardian library does not compile either.
+const PAD: &str = "cooling_pad/windows.rs";
 /// The Service's HID lease, which the guardian library does not compile.
 const SERVICE_LEASE: &str = "discovery/";
 
@@ -81,8 +86,30 @@ fn only_the_adapter_channel_reaches_the_control_transport() {
             .any(|name| names_identifier(text, name))
         })
         .map(|(name, _)| name)
-        .collect::<Vec<_>>();
-    assert_eq!(users, [CHANNEL]);
+        .collect::<BTreeSet<_>>();
+    assert_eq!(users, BTreeSet::from([PAD.into(), CHANNEL.into()]));
+}
+
+/// The pad's channel is no way to the laptop: it asks for write access to one
+/// path, which `exact_control_path` admits by the pad's USB identity, and
+/// only the Service image compiles it.
+#[test]
+fn the_cooling_pad_channel_opens_only_the_pad() {
+    let sources = host_sources();
+    let text = |name: &str| &sources.iter().find(|(found, _)| found == name).unwrap().1;
+    let pad = text(PAD);
+    assert!(pad.contains("vendor_id: 0x1532,\n    product_id: 0x0F43,"));
+    assert_eq!(pad.matches("HidHandle::open(").count(), 2);
+    assert_eq!(
+        pad.matches("HidHandle::open(path, HidAccess::Metadata)")
+            .count(),
+        1
+    );
+    assert!(pad.contains("let Some(path) = exact_control_path(&WINDOWS) else {"));
+    let write = "HidHandle::open(&path, HidAccess::ReadWriteOrMetadata)";
+    assert_eq!(pad.matches(write).count(), 1);
+    assert!(names_identifier(text("installed_main.rs"), "cooling_pad"));
+    assert!(!names_identifier(text("lib.rs"), "cooling_pad"));
 }
 
 /// Whether `text` names `identifier` as a whole identifier or path segment.

@@ -1,11 +1,15 @@
 using OpenBlade.Deployment;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed partial class ManagedMailboxCorrectionTests
+public sealed partial class ManagedMailboxCorrectionTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     internal static WindowsNativeEpochFiles Bootstrap()
     {
         var files = WindowsNativeEpochFiles.CreatePrivateFixture();

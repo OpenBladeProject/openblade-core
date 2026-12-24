@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     io,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[cfg(any(test, feature = "hid-identity-compile-check"))]
@@ -51,8 +54,19 @@ struct Model<'a> {
     windows_control_usage: Option<(u16, u16)>,
 }
 
-impl Inventory<'_> {
-    fn load() -> io::Result<Self> {
+impl Inventory<'static> {
+    /// The embedded inventory, parsed on first use. It never changes, so a
+    /// failed parse would fail the same way again and is not kept.
+    fn load() -> io::Result<&'static Self> {
+        static PARSED: OnceLock<Inventory<'static>> = OnceLock::new();
+        if let Some(inventory) = PARSED.get() {
+            return Ok(inventory);
+        }
+        let inventory = Self::parse()?;
+        Ok(PARSED.get_or_init(|| inventory))
+    }
+
+    fn parse() -> io::Result<Self> {
         let inventory: Self = serde_json::from_str(INVENTORY)?;
         // The USB product is a model's only identity of its own: Razer gave
         // one model number and some Windows product names to several laptops.
@@ -82,7 +96,9 @@ impl Inventory<'_> {
         }
         Ok(inventory)
     }
+}
 
+impl Inventory<'_> {
     /// The catalog's USB vendors, protected in every scan: an interface of
     /// one is ruled out only by IDs the grammar reads in full.
     fn vendors(&self) -> Vec<u16> {
@@ -121,7 +137,7 @@ pub(crate) fn catalog_number(text: &str) -> io::Result<Option<&'static str>> {
     };
     Ok(Inventory::load()?
         .models
-        .into_iter()
+        .iter()
         .map(|model| model.model_number)
         .filter(|number| starts_with(number))
         .max_by_key(|number| number.len()))
@@ -400,8 +416,8 @@ fn discover(source: &impl DiscoverySource, cancelled: &AtomicBool) -> io::Result
     let inventory = Inventory::load()?;
     let host = source.read_host(cancelled)?;
     check_cancelled(cancelled)?;
-    let (registry_match, models) = host.resolve(&inventory);
-    let (hid, _) = discover_hid(source, &inventory, &models, cancelled)?;
+    let (registry_match, models) = host.resolve(inventory);
+    let (hid, _) = discover_hid(source, inventory, &models, cancelled)?;
     let snapshot = serde_json::to_string(&Snapshot {
         schema_version: 1,
         platform: host.platform,
@@ -471,7 +487,7 @@ mod status_metadata {
     pub(crate) fn observe_status_metadata(cancel: &AtomicBool) -> io::Result<StatusMetadata> {
         let inventory = Inventory::load()?;
         let host = windows::WindowsMetadata.read_host(cancel)?;
-        let (host_match, models) = host.resolve(&inventory);
+        let (host_match, models) = host.resolve(inventory);
         if models.rows.is_empty() {
             return Ok(match (host.platform, host_match) {
                 (Platform::Supported, HostMatch::Unknown) => StatusMetadata::Unsupported,
@@ -479,7 +495,7 @@ mod status_metadata {
             });
         }
         // A SetupAPI/PnP hint does not open a device or verify a lease.
-        let found = discover_hid(&windows::WindowsMetadata, &inventory, &models, cancel);
+        let found = discover_hid(&windows::WindowsMetadata, inventory, &models, cancel);
         let named = models.rows.first().filter(|_| models.named).copied();
         let model = match &found {
             Ok((_, selected)) => selected.as_ref().map(|selected| selected.model),

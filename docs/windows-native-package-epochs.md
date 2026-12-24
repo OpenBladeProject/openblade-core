@@ -144,8 +144,11 @@ authenticate. When all owner records and all journal rows of a run are lost,
 nothing here notices it, although its launch may still have no drain. A
 journal in doubt is reported before an open run, because it says more.
 
-A read that fails counts as an unclean end. The rule is the same for the
-first process of a generation and for every later one. The decision writes
+A read that fails counts as an unclean end, also when another program only had
+the file open at that moment. Such a process stays recovery-only until the
+Service starts again, and the next start reads the same history afresh. The
+rule is the same for the first process of a generation and for every later
+one. The decision writes
 nothing, and only a clean end is followed by sealing. A recovery-only process
 adds its own launch, drain and read-run records. It also finishes a roll of
 the journal whose files are all written, when the first status reads the
@@ -226,7 +229,9 @@ write, and so may the next generation after Setup retired this one.
 
 Setup publishes the handback, a proof snapshot, the exits and the retirement in
 that order. A run that is interrupted after any of them goes on from there and
-finds the earlier records identical.
+finds the earlier records identical. A refusal comes before the first of
+them, so Setup then puts the installed version back as it was (see
+[After a refusal](#after-a-refusal)).
 
 ### Records
 
@@ -251,24 +256,39 @@ directory, flushed, read back, renamed without replacing anything, confirmed
 under the new name by the same handle, and flushed again. A name therefore
 never holds part of a record. The stages are `owner-record.pending` and
 `attempt.pending`; no reader takes either as evidence, whatever it holds, and
-the next publication replaces it. When the publication of Active, Retiring or
-Retired fails, the record may still be in place. That process then neither
-retires nor drains.
+the next publication replaces it.
+
+A publication that fails before its rename took effect left the history as it
+was. When Active, Retiring or Retired fails later than that, the record may be
+in place (`Unpublished::in_doubt`), and the process publishes no other owner
+record. Its Stop reads the history again. If that ends in exactly the record
+in question, the Stop goes on from there: an Active record of this process is
+retired, although the process never wrote after an activation that failed. If
+it does not, the record could still appear, so the run stays open and the
+process does not drain.
 
 A publication waits for whoever holds its stage as a fold does (`held_file`,
-Sealed runs below): one second for a holder, and three seconds for the whole
-publication (`sealed_files::RECORD_TIME`). While its stage is held, the record
-goes through the stage of the sealed files beside it instead,
+Sealed runs below), one second for each holder. While its stage is held, the
+record goes through the stage of the sealed files beside it instead,
 `owner-runs.pending` or `launches.pending`, which no reader takes as evidence
-either and which nothing else uses at that moment. A held stage therefore
-costs a Stop a second and not its drain. A record is never written in place:
-a cut there would leave part of it under its own name, which both readers
-refuse for good. Somebody who holds both stages, or a disk that takes longer
-than three seconds, still ends a publication. A Stop then fails without its
-drain. If its run is Retired, the next process may write all the same;
-otherwise it is an unclean end, which Setup resolves. Users can hold neither
-stage where the folder is private, as `owner` and the `attempts` folder of
-every new generation are.
+either and which nothing else uses at that moment. While both are held it
+tries them in turn. A record has three seconds for all of that
+(`sealed_files::RECORD_TIME`). A record is never written in place: a cut there
+would leave part of it under its own name, which both readers refuse for good.
+
+The records of a Stop share one end instead (`Origin::records_end`): Retiring,
+Retired, the read-run retirement and the drain, and the look at the journal
+before them, which is tried again while another program has the journal or the
+last owner record open. They come after the keyboard release and the fan
+handback and get what those left of the source drain's 2.9 seconds, or of its
+2 seconds without the keyboard, and 0.1 seconds more
+(`drain_plan::STOP_RECORDS`). Without a holder they take a few
+hundredths of a second. A stage that is held costs a second for each record
+that meets the holder, so somebody who keeps the owner stage costs a Stop two
+seconds. A Stop whose time ends first fails without its drain. If its run is
+Retired, the next process may write all the same; otherwise it is an unclean
+end, which Setup resolves. Users can hold neither stage where the folder is
+private, as `owner` and the `attempts` folder of every new generation are.
 
 The journal stage `thermal-mutation.journal.pending` is the exception. It says
 that a row was being published, so it counts as doubt and is handed back. Its
@@ -529,7 +549,10 @@ sealed histories (`native-owner-runs-v1.json`) with its own encoder and
 requires the same references, commitments and proofs with and without the
 sealed files. No test reaches `ReadLease::acquire`, `ReadLease::unclean_end`,
 `Origin::undrained_launches` or `Store::activate_first`: they need the
-installed origin and its protected roots. The private-root tests use an
+installed origin and its protected roots. What `ReadLease::retire` and
+`ReadLease::confirm_drained` do with their custody is tested through
+`retire_original` and `confirm_original`, over a real owner store. The
+private-root tests use an
 injected store and a custody double. The status tests take the reason from a
 custody double (`writes_blocked_says_why_in_a_recovery_only_process`, in the
 `writes_blocked` lanes).
@@ -680,13 +703,8 @@ When it asks depends on the installed Service:
   they differ, or Setup cannot read them, it refuses before its first change.
 - Running otherwise: the guardian returns the fans to Automatic and ends when
   Setup stops that Service. Setup gives it ten seconds after the stop and then
-  refuses. The installed files and the epoch are unchanged by then. A first
-  native install brings the managed version back. After a native version, and in
-  every uninstall, the Service stays registered but stopped, and the sign-in
-  tasks and shortcuts stay removed. An update, a repair and a return to the
-  managed version have also removed the uninstall entry. Windows starts the
-  Service again at the next restart. Running Setup again restores the rest, but
-  only if the reservation was archived.
+  refuses. The installed files and the epoch are unchanged by then, so Setup
+  puts the installed version back (see [After a refusal](#after-a-refusal)).
 
 A restart of the computer ends a guardian that stays, but keeps a pending
 reservation. Only the Service process that wrote the reservation archives it.
@@ -694,8 +712,56 @@ After that process has ended, the refusal does not clear by itself: the
 reservation has to be resolved by hand first.
 
 Setup asks again before it moves the payload folders, configures the Service for
-the version it installs, or removes files or data. It does not ask before it
-starts the previous Service again after a refusal.
+the version it installs, or removes files or data. Before it starts the previous
+Service again it asks a narrower question, which the next section describes.
+
+### After a refusal
+
+An install or uninstall can stop after it removed the sign-in tasks and
+shortcuts and stopped the Service. What follows depends on how far it came with
+the installed version, which SetupServiceTransition records:
+
+| Transition | Meaning | After a failure |
+| --- | --- | --- |
+| Unchanged, ManagedPrepared | The installed Service can run again, stopped or not. | Setup restores the tasks and shortcuts, and starts the Service if it ran before. |
+| NativeRetirementPossible | The retirement of the native epoch may have begun, or an earlier run left the epoch open. | Nothing is restored. Records and files stay, and the next run of Setup recovers from them. |
+| NativeRetired | The epoch is closed, or an earlier run ended while it closed it. Its Service cannot start again. | As above. |
+| RemovalPossible | An uninstall asked Windows to delete the Service. | As above. |
+
+A native epoch counts as unchanged until just before the first record of its
+retirement. WindowsNativeInstalledSelection checks everything before that write
+and sets RetirementMayHaveBegun at it, so a refusal by any of those checks leaves
+the version that can run. A write that failed is treated as made. A run that
+ended inside the retirement leaves the epoch selected. The next run sees that
+from the exit marker or `Retired.bin`, over which the launcher refuses the epoch
+(CanNoLongerStart).
+
+Setup restores the tasks and shortcuts first and the Service last. A start can
+take long or fail, and Windows starts the Service at the next restart anyway,
+but only Setup puts the rest back. The Service also has its own time limit, 150
+seconds, after the 60 seconds for everything else. Before it starts a native
+Service, Setup checks that the epoch is still selected and that Windows still
+names its image, releases the epoch's files, and waits for the old process to
+end. It then requires the same readiness as after an install, from that image,
+within 30 seconds. The service configuration of a native version is not written.
+
+Windows starts a crashed Service again by itself. When Setup finds the Service
+starting or running, it does not start it, and requires the same readiness.
+
+Setup starts no Service, managed or native, while a guardian may own the fans:
+when the reservation is open and a guardian process runs, or cannot be
+identified. The Service would find the reservation and block its own hardware
+access, but the guardian would still hold the fans. Setup then restores
+everything else and says that OpenBlade was not started. The other two cases
+allow the start:
+
+- No reservation, but a guardian process: the Service archives the reservation
+  only after it saw the guardian return the fans and end its ownership.
+- A reservation, but no guardian process: nothing is left to meet. The Service
+  blocks its hardware access until the reservation is resolved, as it does when
+  Windows starts it.
+
+A restart of the computer ends the guardian and starts the Service.
 
 ### An ordinary Setup over a native version
 
@@ -753,6 +819,12 @@ real service control manager, registry, PawnIO or native store for more. After
 each step the rehearsal asks both Services whether
 they may take control and requires the expected answer. A skipped test there is
 a known gap and names the code that causes it.
+
+`SetupRestorationRehearsalTests` refuses each command at every step before the
+retirement and after its first record, fails the restoration as well, and ends
+Setup at every write of a run that restores. RehearsedWindows blocks the
+hardware access of a Service that starts beside a reservation, and fails every
+rehearsal in which Setup starts one while a guardian may own the fans.
 
 `NativeGuardianRehearsalTests` does the same for packages with the Fan Stop
 guardian, which it admits for each test: every change between two roles, three
@@ -934,7 +1006,14 @@ What Setup reports:
 
 | Message | State |
 | --- | --- |
-| "The previous version of OpenBlade was restored" | The managed Service runs and passed its health check, or it is "left stopped, as it was before". |
+| "The previous version of OpenBlade was restored" | The previous Service, managed or native, runs and passed its health check, or it is "left stopped, as it was before". |
+| "Setup did not remove OpenBlade" | An uninstall was refused before it removed anything for good. The Service runs again, or is "still stopped, as it was before". |
+| "Setup did not finish and could not put everything back" | The files are the previous ones, or the message names the folder that holds them. The Service, a startup entry or a shortcut may be missing. Restart the computer, which also starts the Service, then run Setup again. |
+| "OpenBlade was not started again, because Fan Stop may still control the fans" | Everything else was put back. Restart the computer. |
+| "Setup did not finish, and OpenBlade may be stopped" | Setup could not confirm that the installed version can run again, and restored nothing. Restart the computer, then run the same installer again. |
+| "the installed version of OpenBlade can no longer start" | Its epoch is closed, or an earlier run ended while it closed it. Restart the computer, then run the same installer again. |
+| "Setup did not finish removing OpenBlade" | OpenBlade "may be stopped", or it "can no longer start", as in the two rows above. Restart the computer, then remove OpenBlade again. |
+| "Fan Stop has not finished" | The reservation is pending. When the message returns after a restart, the reservation has to be resolved by hand. |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
 | "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
 | "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |

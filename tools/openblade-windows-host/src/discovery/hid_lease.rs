@@ -51,14 +51,14 @@ impl Selection {
 
     fn fresh(source: &impl DiscoverySource, cancelled: &AtomicBool) -> io::Result<Self> {
         check_cancelled(cancelled)?;
-        let inventory: Inventory<'static> = Inventory::load()?;
+        let inventory = Inventory::load()?;
         let host = source.read_host(cancelled)?;
         // The host first: nothing is scanned for another product.
-        let (_, models) = host.resolve(&inventory);
+        let (_, models) = host.resolve(inventory);
         if models.rows.is_empty() {
             return Err(blocked("no exact Windows host model"));
         }
-        let (_, found) = discover_hid(source, &inventory, &models, cancelled)?;
+        let (_, found) = discover_hid(source, inventory, &models, cancelled)?;
         let Discovered { model, hint } =
             found.ok_or_else(|| blocked("no exact USB product identifies the host model"))?;
         let device = model
@@ -166,14 +166,14 @@ impl RoleCandidates {
         cancelled: &AtomicBool,
     ) -> io::Result<Self> {
         check_cancelled(cancelled)?;
-        let inventory: Inventory<'static> = Inventory::load()?;
+        let inventory = Inventory::load()?;
         let host = source.read_host(cancelled)?;
-        let (_, models) = host.resolve(&inventory);
+        let (_, models) = host.resolve(inventory);
         if models.rows.is_empty() {
             return Err(blocked("no exact Windows host model"));
         }
         let (model, hints) =
-            super::discover_role(source, &inventory, &models, role.usage, cancelled)?;
+            super::discover_role(source, inventory, &models, role.usage, cancelled)?;
         let device = model
             .device_id()
             .ok_or_else(|| blocked("no exact HID device ID"))?;

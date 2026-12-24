@@ -196,6 +196,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         catch { value.Dispose(); throw; }
     }
 
+    // Tells a test which fixtures it created, so it can remove their folders.
+    internal static AsyncLocal<Action<WindowsNativeEpochFiles>?> FixtureCreatedForTests { get; } = new();
+
     // Private-filesystem fixtures have their own current-token owner, never a
     // product path or a persistent machine trust-store change.
     internal static WindowsNativeEpochFiles CreatePrivateFixture()
@@ -218,6 +221,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             var lease = value.PinDirectory(root);
             value.retained.Add(lease);
             RequireNtfs(lease);
+            FixtureCreatedForTests.Value?.Invoke(value);
             return value;
         }
         catch
@@ -245,7 +249,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         RequireAbsent(root);
         new DirectoryInfo(root).Create(security);
         var value = new WindowsNativeEpochFiles(root, user, FixtureStaging(root));
-        try { var lease = value.PinDirectory(root); value.retained.Add(lease); RequireNtfs(lease); return value; }
+        try { var lease = value.PinDirectory(root); value.retained.Add(lease); RequireNtfs(lease); FixtureCreatedForTests.Value?.Invoke(value); return value; }
         catch { value.Dispose(); throw; }
     }
 #endif

@@ -61,6 +61,12 @@ pub(crate) struct State {
     // Windows ACLineStatus the test custody reports instead of deriving it
     // from the adapter level: Some(None) is unknown.
     pub(crate) windows_on_battery: Option<Option<bool>>,
+    // Windows samples answered one by one (`State::sample_windows`): a sample
+    // is named by how many 07/8C reads came before it and its 1-based place
+    // among the samples since the last of them. `windows_sample` is the
+    // latest one.
+    pub(crate) windows_samples: std::collections::BTreeMap<(usize, usize), Option<bool>>,
+    pub(crate) windows_sample: (usize, usize),
     pub(crate) change_windows: Option<(usize, Option<bool>)>,
     // Applied at the first port check after that power read's reply was
     // received: after the Reader's setter-time class decision, before its SET.
@@ -259,6 +265,21 @@ pub(crate) struct State {
     /// setter.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     pub(crate) one_shot_held: Option<Arc<AtomicBool>>,
+}
+impl State {
+    /// One Windows power sample: the scripted answer for it, once, or the
+    /// source the rig reads.
+    pub(crate) fn sample_windows(&mut self) -> Option<bool> {
+        let (reads, place) = self.windows_sample;
+        self.windows_sample = if reads == self.power_reads {
+            (reads, place + 1)
+        } else {
+            (self.power_reads, 1)
+        };
+        self.windows_samples
+            .remove(&self.windows_sample)
+            .unwrap_or_else(|| self.windows_on_battery.unwrap_or(Some(self.actual == 0)))
+    }
 }
 /// A scripted one-shot setter fault (`State::one_shot_fault`).
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]

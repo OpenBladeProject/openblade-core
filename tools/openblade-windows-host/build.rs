@@ -342,6 +342,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the cooling pad, under the same rule.
+        let capabilities = if role == "service" && has("service-cooling-pad-v1") {
+            format!("{capabilities},service-cooling-pad-v1")
+        } else {
+            capabilities
+        };
         // Nor display-brightness input, which submits RzCommon input IOCTLs.
         let capabilities = if role == "service" && has("service-brightness-hid-usage-v1") {
             format!("{capabilities},service-brightness-hid-usage-v1")

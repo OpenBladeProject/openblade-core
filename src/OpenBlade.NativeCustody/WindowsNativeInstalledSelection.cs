@@ -164,23 +164,6 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         WindowsNativeEpochFiles.RequireExact(held, selected);
         if (Path.GetFileName(frontier) != $"selection-{Record.Ordinal:D20}-{(int)Record.Phase}.bin") { throw new IOException("Native cleanup frontier differs."); }
     }
-    internal void RetireAfterStatusDrain(uint pid, long created, WindowsNativeHandbackWriter? handback = null)
-    {
-        RequireCurrent();
-        if (package!.Service.HasStartupCustody)
-        { RetireRecoverableSelection(pid, created, handback); return; }
-        string directory = Path.Combine(files.Root, Record.Epoch);
-        using var drain = files.OpenFile(Path.Combine(directory, $"status-drain-{pid}-{created}.bin"));
-        WindowsNativeEpochFiles.RequireExact(drain, NativeCanonical.Lines("OpenBlade.NativeStatusDrain.v1", Record.Epoch,
-            pid.ToString(System.Globalization.CultureInfo.InvariantCulture), created.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-        // Legacy recovery requires the independently retained live original and
-        // actual exit at the caller. An absent process never enters this route.
-        using var originals = AcquireThermalPredecessors();
-        using var owner = NativeOwnerCustody.AcquireRetiredOwner(files);
-        originals.RequireDrained(files, owner, Record.Epoch);
-        if (owner.Thermal.Epochs.Contains(Record.Epoch, StringComparer.Ordinal)) { throw new IOException("Legacy producer cannot attest thermal settlement."); }
-        Recover(NativeRecoveryReason.RetirementPublicationFailed, () => { PublishRetirement(directory, owner); return true; });
-    }
     // handback receives a crashed generation's unsettled obligations before its
     // retirement proof commits to them. Without it such history stays fenced.
     internal void RetireRecoverableSelection(uint? expectedPid = null, long? expectedCreated = null, WindowsNativeHandbackWriter? handback = null) =>
@@ -190,6 +173,20 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     // custody, so no caller's own flag can stand in for it.
     internal void RetireNeverStarted() => Retire(neverStarted: true, null, null, null);
     internal bool ProvedNeverStarted { get; private set; }
+    // False while a retirement refused or was never asked for: the epoch, its
+    // history and what the managed Service inherits are as this found them.
+    internal bool RetirementMayHaveBegun { get; private set; }
+    // Whether an earlier run ended inside the retirement. The epoch is still
+    // selected then, but the native launcher refuses it over either record.
+    internal bool CanNoLongerStart
+    {
+        get
+        {
+            string directory = Path.Combine(files.Root, Record.Epoch);
+            return WindowsNativeEpochFiles.Present(Path.Combine(directory, "Retired.bin"))
+                || package!.Service.HasStartupCustody && Directory.EnumerateFileSystemEntries(Path.Combine(directory, "attempts"), "exited-*").Any();
+        }
+    }
     private void Retire(bool neverStarted, uint? expectedPid, long? expectedCreated, WindowsNativeHandbackWriter? handback)
     {
         RequireCurrent();
@@ -232,12 +229,14 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         {
             if (handback is null)
             { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native history has unsettled obligations and no managed handback destination; history was preserved."); }
+            RetirementMayHaveBegun = true;
             Recover(NativeRecoveryReason.RetirementPublicationFailed, () => { handback.Persist(files, inherited); return true; });
         }
         // Every refusal check has passed. The native launcher refuses an epoch
         // with an exit marker, so the markers are published only here, directly
         // before retirement. A rerun after a crash reuses each identical record.
         ProvedNeverStarted = neverStarted;
+        RetirementMayHaveBegun = true;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () =>
         {
             PublishProofSnapshot(directory, ended.Proof);

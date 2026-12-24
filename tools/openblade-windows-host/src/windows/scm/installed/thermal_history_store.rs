@@ -22,7 +22,7 @@ use super::*;
 use crate::thermal_history::{
     self as history, ACTIVE, Backend, Entry, SEGMENT, STAGING, Sealed, View,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, time::Instant};
 use windows_sys::{
     Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
     Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
@@ -281,7 +281,27 @@ impl Store {
     /// The rows after the last roll, for an end that has no time to
     /// authenticate the history. It publishes nothing and refuses a stage or
     /// a roll that did not finish.
-    pub(super) fn journal_tail(&self) -> io::Result<Vec<u8>> {
+    ///
+    /// A file that another program has open says nothing about the rows, and
+    /// the process that ends looks only once, so it looks again until `until`
+    /// while that is why it failed: the journal, or the owner record that
+    /// each read proves first (`owner_custody`).
+    pub(super) fn journal_tail(&self, until: Instant) -> io::Result<Vec<u8>> {
+        loop {
+            let looked = self.look_at_tail();
+            let held = looked.as_ref().is_err_and(|error| {
+                crate::installed::readiness::thermal_storage::is_release_read_unavailable(error)
+                    || self
+                        .owner_custody()
+                        .is_err_and(|error| crate::held_file::is_held(&error))
+            });
+            if !held || crate::held_file::left(until).is_err() {
+                return looked;
+            }
+            std::thread::sleep(crate::sealed_files::HELD_RETRY);
+        }
+    }
+    fn look_at_tail(&self) -> io::Result<Vec<u8>> {
         let b = ReleaseHistory(History::new(self));
         if b.read("thermal-mutation.journal.pending", SEGMENT + 2048)?
             .is_some()

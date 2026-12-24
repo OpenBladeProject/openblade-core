@@ -37,9 +37,46 @@ const BYTES: u64 = 16384;
 /// How long a start folds one kind of record. Without a holder even four
 /// sealed files take less. What is left over is for the next start.
 pub(crate) const FOLD_TIME: Duration = Duration::from_secs(3);
-/// How long the publication of one record may take, its second stage
-/// included. Without a holder it takes milliseconds.
+/// How long the publication of one record may take, every stage it tries
+/// included. Without a holder it takes milliseconds. The records of a Stop
+/// share the time of the Stop instead (`Origin::records_end`).
 pub(crate) const RECORD_TIME: Duration = Duration::from_secs(3);
+/// How long a file that somebody else has open is left alone before it is
+/// tried again.
+pub(crate) const HELD_RETRY: Duration = Duration::from_millis(25);
+
+/// The end of a publication that starts now and has its own `RECORD_TIME`.
+pub(crate) fn record_end() -> Instant {
+    Instant::now() + RECORD_TIME
+}
+
+/// Why a file was not published.
+#[derive(Debug)]
+pub(crate) struct Unpublished {
+    pub(crate) cause: io::Error,
+    /// Whether the file may be in place all the same. Otherwise nothing but
+    /// its stage changed.
+    pub(crate) in_doubt: bool,
+}
+impl Unpublished {
+    fn certainly(cause: io::Error) -> Self {
+        Self {
+            cause,
+            in_doubt: false,
+        }
+    }
+    fn perhaps(cause: io::Error) -> Self {
+        Self {
+            cause,
+            in_doubt: true,
+        }
+    }
+}
+impl From<Unpublished> for io::Error {
+    fn from(failure: Unpublished) -> Self {
+        failure.cause
+    }
+}
 
 /// The directory of the records, under its retained custody.
 pub(crate) struct Folder<'a> {
@@ -54,26 +91,60 @@ pub(crate) struct Folder<'a> {
 }
 
 impl Folder<'_> {
-    /// `publish` through the first of `stages` that nobody holds. Whoever can
-    /// list the folder can hold a stage, and a record that a process
-    /// publishes as it ends gets no second Stop. Readers ignore both names,
-    /// and the caller uses neither for anything else meanwhile.
+    /// `publish` through the first of `stages` that nobody holds, tried in
+    /// turn until the time is over. Whoever can list the folder can hold a
+    /// stage, and a record that a process publishes as it ends gets no second
+    /// Stop. Only a holder brings another try: any other failure is final,
+    /// and one that leaves the record in doubt must never be repeated.
+    /// Readers ignore both names, and the caller uses neither for anything
+    /// else meanwhile.
     pub(crate) fn publish_record(
         &self,
         stages: [&str; 2],
         target: &str,
         bytes: &[u8],
-    ) -> io::Result<()> {
-        match self.publish(stages[0], target, bytes) {
-            Err(error) if held_file::is_held(&error) => self.publish(stages[1], target, bytes),
-            result => result,
+    ) -> Result<(), Unpublished> {
+        let mut tried = 0;
+        loop {
+            match self.publish(stages[tried % stages.len()], target, bytes) {
+                Err(failure) if !failure.in_doubt && held_file::is_held(&failure.cause) => {
+                    std::thread::sleep(HELD_RETRY);
+                    // The holder is the reason, not the time that it took.
+                    if held_file::left(self.until).is_err() {
+                        return Err(failure);
+                    }
+                }
+                ended => return ended,
+            }
+            tried += 1;
         }
     }
 
     /// Publishes `bytes` as the new file `target` through `stage`. A target
     /// that exists refuses, and a stage left by an earlier publication is
-    /// replaced. When it fails, the target may still have been published.
-    pub(crate) fn publish(&self, stage: &str, target: &str, bytes: &[u8]) -> io::Result<()> {
+    /// replaced.
+    pub(crate) fn publish(
+        &self,
+        stage: &str,
+        target: &str,
+        bytes: &[u8],
+    ) -> Result<(), Unpublished> {
+        let file = self.staged(stage, bytes).map_err(Unpublished::certainly)?;
+        // The bytes were read back through this handle, and the rename is
+        // confirmed by where the handle is, so nothing opens the new name:
+        // another program may already have the file open.
+        held_file::rename_new(self.directory, &file, target, self.until).map_err(|cause| {
+            if held_file::changed_nothing(&cause) {
+                Unpublished::certainly(cause)
+            } else {
+                Unpublished::perhaps(cause)
+            }
+        })?;
+        self.settled(&file).map_err(Unpublished::perhaps)
+    }
+
+    /// The stage `stage` with `bytes` in it, on the disk and read back.
+    fn staged(&self, stage: &str, bytes: &[u8]) -> io::Result<File> {
         match self.open(stage, FILE_OPEN) {
             Ok(left) => held_file::delete(left, self.until)?,
             Err(error) if missing_leaf(&error) => {}
@@ -91,10 +162,11 @@ impl Folder<'_> {
             return Err(denied("a published record differs from its stage"));
         }
         (self.boundary)("readback")?;
-        // The bytes were read back through this handle, and the rename is
-        // confirmed by where the handle is, so nothing opens the new name:
-        // another program may already have the file open.
-        held_file::rename_new(self.directory, &file, target, self.until)?;
+        Ok(file)
+    }
+
+    /// The flush that ends the publication of the renamed `file`.
+    fn settled(&self, file: &File) -> io::Result<()> {
         (self.boundary)("renamed")?;
         // Neither this flush nor the one before the rename may go: records
         // are deleted on the strength of both, and no offline test sees a

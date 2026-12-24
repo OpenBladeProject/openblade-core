@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -11,6 +12,9 @@ namespace OpenBlade.Deployment.Tests;
 [SupportedOSPlatform("windows")]
 public sealed class NativeEpochStreamTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     // Longer than one view and one copy buffer, with no two equal pages.
     private static readonly byte[] Bytes = [.. Enumerable.Range(0, 200_000).Select(i => (byte)((i * 7 / 5) + (i / 251)))];
     private readonly WindowsNativeEpochFiles files = WindowsNativeEpochFiles.CreatePrivateFixture();
@@ -21,14 +25,6 @@ public sealed class NativeEpochStreamTests : IDisposable
         root = files.Root;
         path = Path.Combine(root, "package.exe");
         File.WriteAllBytes(path, Bytes);
-    }
-
-    public void Dispose()
-    {
-        string? staging = files.Staging;
-        files.Dispose();
-        Directory.Delete(root, recursive: true);
-        if (staging is not null && Directory.Exists(staging)) { Directory.Delete(staging, recursive: true); }
     }
 
     private static FileStream Reader(string path) =>
