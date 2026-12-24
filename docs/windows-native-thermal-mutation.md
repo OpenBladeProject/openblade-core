@@ -95,7 +95,8 @@ release. Neither is a `WriteScope`. The gate refuses `WriteScope::Ordinary`
 while it is set. `active()` is `epoch_for(WriteScope::Ordinary)`. Every capture reads it, as do
 `capture_settle`, mailbox custody and status, so nothing is captured in low
 power. `WindowsGuard::authorize_for` compares the pinned epoch with
-`epoch_for(WriteScope::Ordinary)` before and after its Windows checks, so
+`epoch_for(WriteScope::Ordinary)`, or for a recipe between its setters the facts
+behind it (below), before and after its Windows checks, so
 per-write admission stays authoritative. `WriteScope::LowPowerCleanup` is
 managed's `PriorAuthorityCleanup` exception for the low-power preparation: the
 keyboard's Normal release and, after it, the exit of
@@ -113,7 +114,9 @@ D1 decision, revised: a low-power cleanup pins its suspend generation only
 ownership. The earlier epoch fence let a lock between the release setter's
 acknowledgement and its readback turn a good release into uncertainty for the
 rest of the process. Owned Stop and the shutdown handback keep the ordinary
-epoch, which every notice moves. `low_power()` returns
+epoch, which every notice moves, until their first setter row. A handback
+under the fan owner's own capture is past that from its first check, because
+the request that took the capture journaled its setters under it. `low_power()` returns
 the current transition for timers that ask outside a write, and `None`
 (unreadable or exhausted) means low power. Timers that need only the answer
 use `low_power_or_unknown()`, which is true for `None`. Request-driven
@@ -121,6 +124,20 @@ reconciliation reads it before each step, where that check is the refusal,
 and compares its generation across a step to classify a refusal the step's
 write admission made (see Low-power deferral under Request-driven
 reconciliation).
+
+The epoch says only that a notice came. A recipe that has journaled a setter
+no longer stops for that alone: `Lifecycle::in_flight` gives its capture an
+`InFlight`, which the permit enters at the recipe's first setter row and which
+then admits a moved epoch while the gate is clear and `Lifecycle` counted no
+interruption since. A suspend, a resume, an unknown power event and a changed
+Windows power kind each count one (`Fence`); a session notice, a
+PBT_APMPOWERSTATUSCHANGE and the PBT_APMRESUMESUSPEND of a resume already
+delivered do not. Until the gate has counted its first suspend or resume, every
+resume notice does. `WindowsGuard` and `CleanupGuard` still read
+every other fact before each setter. `in_flight_proof` gives the Reader the
+captured epoch while the recipe is carried, so its comparison with the capture
+holds. See
+[A notice inside a recipe](windows-rust-native-fans.md#a-notice-inside-a-recipe).
 
 ### Power-setting notifications
 
@@ -966,9 +983,11 @@ Native differs from managed here in these ways:
     loss cannot authorize owned fan cleanup."
   - An explicit exit and the battery boundary's exit run under the console
     user's ordinary admission, on another path, which pins the lifecycle
-    epoch. A suspend, a Stop, a lock or any other session change, or a
-    power-status notice between their setters still ends them, with the same
-    consequences.
+    epoch. A suspend, a resume, a Stop, a lock, another console user or a
+    changed Windows power source between their setters still ends them, with
+    the same consequences. A power-status or session notice that changes none
+    of these no longer does (see
+    [A notice inside a recipe](windows-rust-native-fans.md#a-notice-inside-a-recipe)).
   - A Stop fails, as an unconfirmed fan handback does, when the HyperBoost
     it owns was still on at its reading, or could not be read, and it did
     not exit it: a refusal, an exit the drain had no time for, or an
@@ -1003,6 +1022,12 @@ Native differs from managed here in these ways:
     epoch and leaves the exit admitted; an idle display-off and its lock
     arrive together, and fencing on the epoch would stop a recipe between its
     two setters. A suspend or Stop inside it is handled as described above.
+  - The user's return (PBT_APMRESUMESUSPEND) more than two seconds after its
+    resume opens a new gate generation and ends this exit, in flight or not,
+    although a request in flight passes it. An exit captured at generation 0,
+    before the gate has counted a suspend or resume, passes a first resume
+    whose suspend this process never saw, as managed's exit does, which pins
+    no generation. Both hold for the exit of a pad that left.
   - The exit runs before the display-off lighting suppression, which has a
     deadline of its own and follows whatever the exit returned. While the gate
     is set neither runs; the suspend's own preparation exits then.
@@ -3762,9 +3787,11 @@ Native differs from managed in these ways:
   current: in low power, under a locked session, an unknown AC line, a
   competing controller or a fence held by another user, and for a
   preserved aggregate, since the saved-intent reads before it fail.
-  The projection a fan request retains pins its capture's epoch, so it is
-  absent from the next power or session notice until another request
-  retains a projection. The member is also absent until a thermal request
+  The projection a fan request retains keeps its capture. Once that request
+  journaled a setter, a notice that changes nothing leaves it present; a
+  suspend, a resume or another Windows source ends it until another request
+  retains a projection. The battery projection a policy or temporary-charge
+  request retains behaves the same. The member is also absent until a thermal request
   or startup retains this user's policy.
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from
