@@ -25,6 +25,8 @@ struct Script {
     /// What a requested stop ends with; `None` outlives the stop timeout.
     on_stop: Option<Exit>,
     stop_requested: bool,
+    /// Workers that did not end within their stop.
+    outlived: usize,
 }
 
 #[derive(Clone, Default)]
@@ -34,6 +36,10 @@ struct Child(Rc<RefCell<Script>>);
 
 impl Workers for Fake {
     type Running = Child;
+
+    fn outlived(&mut self) {
+        self.0.borrow_mut().outlived += 1;
+    }
 
     fn start(&mut self) -> std::io::Result<Child> {
         let mut script = self.0.borrow_mut();
@@ -270,6 +276,7 @@ fn a_stop_that_times_out_is_reported_and_the_late_exit_observed() {
     harness.step(true);
     assert_eq!(harness.starts(), 1);
     assert_eq!(harness.script.0.borrow().stops, 1);
+    assert_eq!(harness.script.0.borrow().outlived, 1);
     // Its clean exit is a requested stop.
     harness.exit(exit(CLEAN));
     harness.step(false);
@@ -501,6 +508,7 @@ fn shutdown_stops_the_worker_and_reports_how_it_ended() {
     harness.clear();
     assert!(harness.coordinator.shutdown(None));
     assert_eq!(harness.states(), [State::Off]);
+    assert_eq!(harness.script.0.borrow().outlived, 0);
     // A clean stop retires the worker and leaves A/D transferable.
     assert!(!harness.coordinator.owner().has_child());
     assert!(harness.coordinator.can_transfer_ownership());
@@ -509,6 +517,7 @@ fn shutdown_stops_the_worker_and_reports_how_it_ended() {
     harness.script.0.borrow_mut().on_stop = None;
     harness.step(true);
     assert!(!harness.coordinator.shutdown(None));
+    assert_eq!(harness.script.0.borrow().outlived, 1);
     assert_eq!(harness.last().failure.unwrap().reason, "StopTimedOut");
     // The worker outlived its stop: it still holds A/D, and its recovery is
     // latched for when it finally exits.
@@ -568,6 +577,7 @@ fn serve_until(
     struct Worker(Arc<AtomicUsize>, bool);
     impl Workers for Thread {
         type Running = Worker;
+        fn outlived(&mut self) {}
         fn start(&mut self) -> std::io::Result<Worker> {
             self.0.fetch_add(1, SeqCst);
             Ok(Worker(Arc::clone(&self.0), false))
@@ -603,6 +613,7 @@ fn serve_until(
         .build()
         .unwrap();
     let (stop, stopped) = tokio::sync::watch::channel(false);
+    let mut outlived = false;
     let result = runtime.block_on(async {
         let served = serve(
             coordinator,
@@ -610,6 +621,7 @@ fn serve_until(
             stopped,
             Duration::from_millis(5),
             Duration::from_secs(5),
+            || outlived = true,
         );
         tokio::pin!(served);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -625,6 +637,7 @@ fn serve_until(
         served.await
     });
     assert!(result.is_ok(), "{result:?}");
+    assert!(!outlived);
     let _ = std::fs::remove_dir_all(directory);
     let written = written.lock().unwrap().clone();
     (starts.load(SeqCst), written)
@@ -654,4 +667,79 @@ fn a_disabled_windows_hook_selection_only_publishes_off() {
     );
     assert_eq!(starts, 0);
     assert_eq!(written, [State::Off]);
+}
+
+/// A supervisor that panicked or did not end in time cannot say how its hook
+/// ended, so the role latches the marker before it reports the failure.
+#[test]
+fn a_supervisor_that_fails_at_the_stop_latches_the_marker() {
+    use crate::session_native::snap_tap::{preference, serve};
+
+    /// A worker whose stop panics, or lasts too long.
+    struct Hook(Option<Duration>);
+    struct Stopping(Option<Duration>);
+    impl Workers for Hook {
+        type Running = Stopping;
+        fn start(&mut self) -> std::io::Result<Stopping> {
+            Ok(Stopping(self.0))
+        }
+        fn outlived(&mut self) {}
+    }
+    impl Running for Stopping {
+        fn request_stop(&mut self) {
+            match self.0 {
+                Some(late) => std::thread::sleep(late),
+                None => std::panic::resume_unwind(Box::new("scripted")),
+            }
+        }
+        fn wait(&mut self, _: Duration) -> Option<Exit> {
+            None
+        }
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    for (late, retire) in [
+        (None, Duration::from_secs(5)),
+        (Some(Duration::from_millis(500)), Duration::from_millis(10)),
+    ] {
+        let directory = scratch("supervisor-fails");
+        let path = directory.join("preferences.json");
+        std::fs::write(
+            &path,
+            br#"{"snapTapEnabled":true,"snapTapBackend":"WindowsHook"}"#,
+        )
+        .unwrap();
+        let (started, starts) = std::sync::mpsc::channel();
+        let coordinator = Coordinator::new(
+            Hook(late),
+            move |status: &Status| {
+                let _ = started.send(status.state);
+                true
+            },
+            now,
+            5,
+            Duration::from_millis(10),
+        );
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let stopping = std::thread::spawn(move || {
+            assert_eq!(starts.recv(), Ok(State::Starting));
+            stop.send(true).unwrap();
+        });
+        let mut outlived = false;
+        let result = runtime.block_on(serve(
+            coordinator,
+            preference::polled(path),
+            stopped,
+            Duration::from_millis(5),
+            retire,
+            || outlived = true,
+        ));
+        stopping.join().unwrap();
+        assert!(result.is_err(), "{late:?}");
+        assert!(outlived, "{late:?}");
+        let _ = std::fs::remove_dir_all(directory);
+    }
 }

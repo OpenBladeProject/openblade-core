@@ -32,12 +32,14 @@ use super::{
 };
 use crate::session_native::{
     driver_journal::{self, Journal},
+    input_release::{desktop_released, windows::WindowsDesktop},
     keyboard_status::wide,
+    live_process::{self, Observed},
     ui_preferences::MAXIMUM_BYTES,
 };
 
 /// This process: the marker's helper is the Agent's worker lifetime.
-fn helper(started_at: Ticks) -> Option<Helper> {
+pub(super) fn helper(started_at: Ticks) -> Option<Helper> {
     let path = std::env::current_exe().ok()?;
     let hash = Sha256::digest(path.to_str()?.as_bytes());
     Some(Helper {
@@ -45,6 +47,7 @@ fn helper(started_at: Ticks) -> Option<Helper> {
         started_at,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         path_hash: hash.iter().map(|byte| format!("{byte:02X}")).collect(),
+        created_at: live_process::own_creation(),
     })
 }
 
@@ -293,6 +296,14 @@ impl Machine for Windows {
 
     fn helper(&mut self, started_at: Ticks) -> Option<Helper> {
         helper(started_at)
+    }
+
+    fn process(&self, id: i32) -> Observed {
+        live_process::observe(id)
+    }
+
+    fn inputs_released(&self) -> bool {
+        desktop_released(&WindowsDesktop)
     }
 
     fn now(&self) -> Ticks {

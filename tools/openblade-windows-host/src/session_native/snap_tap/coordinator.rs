@@ -61,6 +61,8 @@ impl Exit {
 pub(super) trait Workers {
     type Running: Running;
     fn start(&mut self) -> std::io::Result<Self::Running>;
+    /// The last worker did not end within its stop, so how it ends is unknown.
+    fn outlived(&mut self);
 }
 
 pub(super) trait Running {
@@ -170,6 +172,7 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
             child.request_stop();
             exit = child.wait(self.stop_timeout);
             if exit.is_none() {
+                self.workers.outlived();
                 let published = self.publish(
                     State::Failed,
                     0,
@@ -334,6 +337,7 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
                 true
             }
             None => {
+                self.workers.outlived();
                 self.owner.latch_recovery();
                 let timed_out = Failure::coordinator("StopChild", "WaitForExit", "StopTimedOut");
                 self.publish(

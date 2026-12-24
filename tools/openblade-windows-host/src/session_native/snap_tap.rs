@@ -19,12 +19,16 @@
 //! - The worker is a thread of the Agent, not a helper process. Its hook is
 //!   its own `WH_KEYBOARD_LL` on its own thread, beside the function row's
 //!   and the special keys' hooks; the key sets are disjoint and every hook
-//!   passes other and injected keys on, so their order does not matter. If
-//!   the Agent ends abruptly the hook ends with it and the marker stays, so
-//!   SnapTap reports `RecoveryRequired` until Windows restarts. Managed keeps
-//!   it only when its own helper process ends abruptly; here any Agent crash,
-//!   forced end or sign-out while armed does, and the Agent has no orderly
-//!   session-end path to release it.
+//!   passes other and injected keys on, so their order does not matter.
+//! - Managed keeps its marker only when its own helper process ends abruptly.
+//!   Here the hook ends with the Agent, so a crash, a forced end or a sign-out
+//!   while armed leaves it. The next lifetime of the same Windows boot releases
+//!   it once that Agent process is proven gone and every input reads released
+//!   (`marker::settle_ended_owner`). That needs no helper process: Windows
+//!   removes a low-level hook with its process, and a helper would not outlive a
+//!   sign-out either. A lifetime that ended uncleanly in a living Agent, or
+//!   outlived its stop there, latches its marker, so `RecoveryRequired` stays
+//!   until Windows restarts.
 //! - With `agent-snap-tap-driver-v1` the Razer-driver coordinator
 //!   (`keyboard_driver::role`) runs beside this one: each gates its launch
 //!   on the other's transfer flags (managed `canStartChild`,
@@ -112,8 +116,11 @@ pub(super) async fn run(
         STOP_TIMEOUT,
     );
     let preference = preference::polled(directory.join(PREFERENCES));
+    // A supervisor that failed cannot tell how its hook ended.
+    let marker = MarkerFile::new(&directory);
+    let outlived = move || marker.latch_outlived();
     let Some(driver) = driver else {
-        return serve(coordinator, preference, stop, TICK, RETIRE).await;
+        return serve(coordinator, preference, stop, TICK, RETIRE, outlived).await;
     };
     let hook = coordinator.owner();
     let coordinator = coordinator.gated_by(Arc::clone(&driver));
@@ -129,7 +136,14 @@ pub(super) async fn run(
         #[cfg(not(feature = "agent-function-row-v1"))]
         let relay = None;
         let (windows_hook, razer_driver) = tokio::join!(
-            serve(coordinator, preference, stop.clone(), TICK, RETIRE),
+            serve(
+                coordinator,
+                preference,
+                stop.clone(),
+                TICK,
+                RETIRE,
+                outlived
+            ),
             super::keyboard_driver::role::run(
                 directory,
                 origin.session,
@@ -155,7 +169,7 @@ pub(super) async fn run(
             openblade_function_row_brightness
         ))]
         let _ = brightness;
-        serve(coordinator, preference, stop, TICK, RETIRE).await
+        serve(coordinator, preference, stop, TICK, RETIRE, outlived).await
     }
 }
 
@@ -181,7 +195,28 @@ impl Drop for Retire {
     }
 }
 
+/// `outlived` runs before an error returns: the supervisor failed, or it or its
+/// hook thread did not end in time.
 async fn serve<W>(
+    coordinator: Coordinator<W, impl FnMut(&Status) -> bool + Send + 'static>,
+    preference: PolledPreference<Selection>,
+    stop: watch::Receiver<bool>,
+    tick: Duration,
+    retire: Duration,
+    outlived: impl FnOnce(),
+) -> io::Result<()>
+where
+    W: Workers + Send + 'static,
+    W::Running: Send,
+{
+    let served = serve_until_stopped(coordinator, preference, stop, tick, retire).await;
+    if served.is_err() {
+        outlived();
+    }
+    served
+}
+
+async fn serve_until_stopped<W>(
     coordinator: Coordinator<W, impl FnMut(&Status) -> bool + Send + 'static>,
     preference: PolledPreference<Selection>,
     mut stop: watch::Receiver<bool>,
@@ -284,6 +319,10 @@ struct HookThread {
 
 impl Workers for HookWorkers {
     type Running = HookThread;
+
+    fn outlived(&mut self) {
+        MarkerFile::new(&self.directory).latch_outlived();
+    }
 
     fn start(&mut self) -> io::Result<HookThread> {
         let flag = Arc::new(AtomicBool::new(false));

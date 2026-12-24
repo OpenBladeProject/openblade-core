@@ -1,8 +1,8 @@
 //! Whether Windows reports every key and button up, and A/D under the user's
 //! layout, on the desktop that has the user's input (managed
 //! `SnapTapDriverLoop.AllReleased`). The Razer-driver backend reads it before
-//! it hooks, and the function row before it settles what an earlier run left. It
-//! reads only.
+//! it hooks, and each keyboard hook role before it settles what an earlier run
+//! left. It reads only.
 #![allow(unsafe_code)]
 
 use openblade_platform_windows::snap_tap::{pair_released, virtual_keys_released};
@@ -61,11 +61,6 @@ pub(crate) fn desktop_released(desktop: &impl Desktop) -> bool {
     )
 }
 
-// Only the roles that run it build the key reads.
-#[cfg(any(
-    feature = "agent-function-row-v1",
-    feature = "agent-snap-tap-driver-v1"
-))]
 pub(crate) mod windows {
     use std::ptr::null_mut;
 

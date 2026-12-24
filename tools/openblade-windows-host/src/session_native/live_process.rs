@@ -8,7 +8,7 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{ERROR_ACCESS_DENIED, FILETIME},
+    Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME},
     System::Threading::{
         GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     },
@@ -21,7 +21,7 @@ const STILL_ACTIVE: u32 = 259;
 
 /// What could be read of a process.
 #[derive(Clone, Copy, Debug)]
-enum Observed {
+pub(crate) enum Observed {
     /// No process can have this id.
     InvalidId,
     /// It could not be opened, with this Win32 error.
@@ -36,11 +36,13 @@ enum Observed {
 /// Managed `IsLiveSince`: a running process with this id that started no
 /// later than `not_after`. A process that cannot be opened for lack of
 /// access, or whose times cannot be read, cannot be ruled out.
+#[cfg_attr(not(feature = "agent-snap-tap-driver-v1"), allow(dead_code))]
 pub(crate) fn is_live_since(id: i32, not_after: Ticks) -> bool {
     live_since(observe(id), not_after)
 }
 
 /// Managed `IsLiveSince`'s decision.
+#[cfg_attr(not(feature = "agent-snap-tap-driver-v1"), allow(dead_code))]
 fn live_since(observed: Observed, not_after: Ticks) -> bool {
     match observed {
         Observed::InvalidId | Observed::Exited => false,
@@ -52,7 +54,30 @@ fn live_since(observed: Observed, not_after: Ticks) -> bool {
     }
 }
 
-fn observe(id: i32) -> Observed {
+/// The process created at exactly `created` under the observed id is proven
+/// gone: no process has the id, the one that has it exited, or it was created
+/// at another time. Windows records a creation time once, so a later clock
+/// change moves neither side. Anything that could not be read proves nothing.
+pub(crate) fn proven_gone(observed: Observed, created: Ticks) -> bool {
+    match observed {
+        Observed::InvalidId | Observed::Exited => true,
+        Observed::Unopened(error) => error == Some(ERROR_INVALID_PARAMETER as i32),
+        Observed::Unreadable => false,
+        Observed::Running(running) => {
+            Ticks::from_filetime(running).is_some_and(|running| running != created)
+        }
+    }
+}
+
+/// When this process was created, as `observe` reads it from any other.
+pub(crate) fn own_creation() -> Option<Ticks> {
+    match observe(i32::try_from(std::process::id()).ok()?) {
+        Observed::Running(created) => Ticks::from_filetime(created),
+        _ => None,
+    }
+}
+
+pub(crate) fn observe(id: i32) -> Observed {
     let Ok(id) = u32::try_from(id) else {
         return Observed::InvalidId;
     };
@@ -105,5 +130,34 @@ mod tests {
         assert!(!live_since(Observed::InvalidId, AT));
         assert!(live_since(Observed::Running(created), AT));
         assert!(!live_since(Observed::Running(created + 1), AT));
+    }
+
+    #[test]
+    fn only_positive_evidence_proves_a_process_gone() {
+        let created = filetime(AT);
+        assert!(proven_gone(Observed::InvalidId, AT));
+        assert!(proven_gone(Observed::Exited, AT));
+        // ERROR_INVALID_PARAMETER: no process has the id.
+        assert!(proven_gone(Observed::Unopened(Some(87)), AT));
+        for error in [Some(5), Some(8), None] {
+            assert!(!proven_gone(Observed::Unopened(error), AT), "{error:?}");
+        }
+        assert!(!proven_gone(Observed::Unreadable, AT));
+        assert!(!proven_gone(Observed::Running(created), AT));
+        // The id was reused, even by a process that reads as older because
+        // the clock was set back.
+        assert!(proven_gone(Observed::Running(created + 1), AT));
+        assert!(proven_gone(Observed::Running(created - 1), AT));
+        assert!(!proven_gone(Observed::Running(u64::MAX), AT));
+    }
+
+    #[test]
+    fn this_process_is_not_gone() {
+        let id = i32::try_from(std::process::id()).unwrap();
+        let created = own_creation().unwrap();
+        assert!(created <= crate::session_native::time::now());
+        assert!(!proven_gone(observe(id), created));
+        assert!(proven_gone(observe(id), Ticks(created.0 + 1)));
+        assert!(proven_gone(observe(-1), created));
     }
 }

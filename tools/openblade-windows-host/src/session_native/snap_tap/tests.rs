@@ -11,14 +11,18 @@ use std::{
 use openblade_platform_windows::snap_tap::profile::PROFILES;
 
 use super::{
-    marker::{FILE, Helper, Marker, MarkerFile, Unbound, can_discard},
+    marker::{FILE, Helper, Marker, MarkerFile, Settling, Unbound, can_discard},
     preference::{self, Selection},
     publisher::{Finished, Publisher},
     status::{Driver, DriverStatusFiles, Failure, State, Status, snap_tap_file},
+    system,
     time::{self, Ticks},
-    worker::Stop,
+    worker::{self as hook_worker, Stop},
 };
-use crate::session_native::ui_preferences::KeyboardBackend;
+use crate::session_native::{
+    live_process::{self, Observed},
+    ui_preferences::KeyboardBackend,
+};
 
 mod coordinator;
 mod worker;
@@ -373,6 +377,7 @@ fn helper() -> Helper {
         started_at: time::parse_offset("2026-12-17T08:00:00.25Z").unwrap(),
         version: "0.0.0".into(),
         path_hash: "AB".repeat(32),
+        created_at: time::parse_offset("2026-12-17T07:59:30.5Z"),
     }
 }
 
@@ -397,7 +402,7 @@ fn the_marker_is_created_once_and_released_only_unchanged() {
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            r#"{{"Version":1,"BootIdentity":"{BOOT}","HelperProcessId":4321,"HelperStartedAt":"2026-12-17T08:00:00.25+00:00","HelperVersion":"0.0.0","ExecutablePathHash":"{}"}}"#,
+            r#"{{"Version":1,"BootIdentity":"{BOOT}","HelperProcessId":4321,"HelperStartedAt":"2026-12-17T08:00:00.25+00:00","HelperVersion":"0.0.0","ExecutablePathHash":"{}","OwnerCreatedAt":"2026-12-17T07:59:30.5+00:00","Latched":false}}"#,
             "AB".repeat(32)
         )
     );
@@ -430,17 +435,154 @@ fn the_marker_is_created_once_and_released_only_unchanged() {
     let _ = std::fs::remove_dir_all(directory);
 }
 
-/// A lifetime that ends uncleanly in a living process latches its marker. The
-/// latch is swapped in whole, so when it fails or was cut short before, the
-/// marker still reads and the next Windows start discards it.
+/// The next start of this boot releases the marker: its owner is gone and every
+/// input is up.
+fn releases(file: &MarkerFile) -> bool {
+    file.admit_driver(Some(BOOT.into()), now(), &mut Settled::default())
+        .is_ok()
+}
+
+/// What a settlement reads: an owner that is gone, and released inputs unless
+/// the stop comes first.
+#[derive(Default)]
+struct Settled {
+    held: bool,
+    waited: usize,
+}
+
+impl Settling for Settled {
+    fn process(&self, _: i32) -> Observed {
+        Observed::Exited
+    }
+
+    fn inputs_released(&self) -> bool {
+        !self.held
+    }
+
+    fn stop_requested(&self) -> bool {
+        self.held
+    }
+
+    fn waiting(&mut self) {
+        self.waited += 1;
+    }
+}
+
+/// The Razer-driver helper releases an ended owner's marker before it judges
+/// what is left, and exits as managed's does.
 #[test]
-fn a_failed_latch_leaves_a_marker_that_reads() {
+fn the_driver_helper_settles_the_marker_before_it_judges_it() {
+    let directory = scratch("marker-driver");
+    let file = MarkerFile::new(&directory);
+    let path = directory.join(FILE);
+    let ended = Marker {
+        owner_created_at: helper().created_at,
+        ..previous()
+    };
+    // Nothing to judge.
+    assert!(releases(&file));
+    std::fs::write(&path, ended.encode()).unwrap();
+    let mut held = Settled {
+        held: true,
+        ..Settled::default()
+    };
+    assert_eq!(
+        file.admit_driver(Some(BOOT.into()), now(), &mut held),
+        Err((hook_worker::CLEAN, State::Off, None))
+    );
+    assert_eq!(held.waited, 1);
+    assert!(path.exists());
+    assert!(releases(&file));
+    assert!(!path.exists());
+    // Latched, or without a boot to compare with: recovery.
+    let latched = Marker {
+        latched: true,
+        ..ended.clone()
+    };
+    for (marker, boot, reason) in [
+        (
+            &latched,
+            Some(BOOT.into()),
+            "WindowsOwnershipRecoveryRequired",
+        ),
+        (&ended, None, "WindowsOwnershipObservationFailed"),
+    ] {
+        std::fs::write(&path, marker.encode()).unwrap();
+        let (code, state, failure) = file
+            .admit_driver(boot, now(), &mut Settled::default())
+            .unwrap_err();
+        assert_eq!(
+            (code, state),
+            (hook_worker::RECOVERY, State::RecoveryRequired)
+        );
+        assert_eq!(failure.unwrap().reason, reason);
+        assert!(path.exists());
+    }
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// A hook thread that did not end with its stop latches its own marker, so the
+/// next Agent does not release it. The thread's clean end afterwards still
+/// deletes the marker, and the next marker starts unlatched.
+#[test]
+fn a_hook_that_outlives_its_stop_latches_its_marker() {
+    let directory = scratch("marker-outlived");
+    let file = MarkerFile::new(&directory);
+    let path = directory.join(FILE);
+    let latch = directory.join("snaptap-windows-ownership.latched.json");
+    let own = Helper {
+        process_id: std::process::id(),
+        ..helper()
+    };
+    // No marker, or another process's: nothing to latch.
+    file.latch_outlived();
+    assert!(!latch.exists());
+    let lease = file
+        .acquire(|| Some(BOOT.into()), &helper(), now())
+        .unwrap();
+    file.latch_outlived();
+    assert!(!latch.exists());
+    lease.complete_cleanly().unwrap();
+
+    let lease = file.acquire(|| Some(BOOT.into()), &own, now()).unwrap();
+    file.latch_outlived();
+    assert!(!releases(&file));
+    assert!(path.exists());
+    lease.complete_cleanly().unwrap();
+    assert!(!path.exists());
+    // Its process ends abruptly this time.
+    std::mem::forget(file.acquire(|| Some(BOOT.into()), &own, now()).unwrap());
+    assert!(releases(&file));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// The marker names this process by the creation time Windows gives any other
+/// one, so the next Agent does not take a living one for gone.
+#[test]
+fn the_marker_records_when_its_process_was_created() {
+    let written = system::helper(now()).unwrap();
+    assert_eq!(written.started_at, now());
+    let created = written.created_at.unwrap();
+    assert_eq!(Some(created), live_process::own_creation());
+    let id = i32::try_from(written.process_id).unwrap();
+    assert!(!live_process::proven_gone(
+        live_process::observe(id),
+        created
+    ));
+}
+
+/// A lifetime that ends uncleanly in a living process latches its marker. The
+/// latch is swapped in whole. When that fails, the marker still reads for the
+/// next Windows start, and the file left beside it latches it in this one.
+#[test]
+fn a_failed_latch_leaves_a_marker_that_reads_as_latched() {
     use std::os::windows::fs::OpenOptionsExt as _;
     let directory = scratch("marker-latch");
     let file = MarkerFile::new(&directory);
     let path = directory.join(FILE);
     let temporary = directory.join("snaptap-windows-ownership.latched.json");
-    for locked in [false, true] {
+    // The second reader lets no one read the marker either.
+    for (locked, share) in [(false, 1), (true, 1), (true, 0)] {
         // Left by a process that was ended while it wrote it.
         std::fs::write(&temporary, b"{").unwrap();
         let lease = file
@@ -451,7 +593,7 @@ fn a_failed_latch_leaves_a_marker_that_reads() {
         let reader = locked.then(|| {
             std::fs::OpenOptions::new()
                 .read(true)
-                .share_mode(1)
+                .share_mode(share)
                 .open(&path)
                 .unwrap()
         });
@@ -461,36 +603,12 @@ fn a_failed_latch_leaves_a_marker_that_reads() {
         let marker = Marker::bind(&kept).unwrap().unwrap();
         assert_eq!(marker.latched, !locked);
         assert_eq!(kept == whole, locked);
-        assert!(!temporary.exists());
+        assert_eq!(temporary.exists(), locked);
+        assert!(!releases(&file), "latched");
         file.reconcile(|| Some(LATER_BOOT.into()), now()).unwrap();
         assert!(!path.exists());
     }
     let _ = std::fs::remove_dir_all(directory);
-}
-
-/// A latch that does not read counts as one, and changes nothing about what a
-/// later Windows start discards.
-#[test]
-fn an_unreadable_latch_is_a_latch() {
-    let later = Ticks(now().0 + 864_000_000_000);
-    for (latch, latched) in [
-        ("", false),
-        (r#","Latched":false"#, false),
-        (r#","Latched":true"#, true),
-        (r#","Latched":null"#, true),
-        (r#","Latched":0"#, true),
-        (r#","Latched":"false""#, true),
-    ] {
-        let mut json = previous().encode();
-        json.insert_str(json.len() - 1, latch);
-        let marker = Marker::bind(json.as_bytes()).unwrap().unwrap();
-        assert_eq!(marker.latched, latched, "{latch}");
-        assert!(can_discard(
-            Some(&marker),
-            "2026-12-18T12:00:00.0000000Z",
-            later
-        ));
-    }
 }
 
 #[test]
@@ -553,7 +671,39 @@ fn previous() -> Marker {
         helper_started_at: helper().started_at,
         helper_version: Some("0.0.0".into()),
         executable_path_hash: Some("AB".repeat(32)),
+        owner_created_at: None,
         latched: false,
+    }
+}
+
+/// The native members never change what managed binds or discards, and one
+/// that does not read keeps the marker of this boot.
+#[test]
+fn an_unreadable_native_member_proves_nothing() {
+    let native = |members: &str| {
+        let json = previous().encode();
+        let json = json.replace(r#","OwnerCreatedAt":null,"Latched":false"#, members);
+        Marker::bind(json.as_bytes()).unwrap().unwrap()
+    };
+    assert_eq!(native(""), previous());
+    let created = time::parse_offset("2026-12-17T07:59:30.5Z");
+    assert_eq!(
+        native(r#","OwnerCreatedAt":"2026-12-17T07:59:30.5+00:00""#).owner_created_at,
+        created
+    );
+    for unreadable in ["7", "null", r#""yesterday""#, r#""2026-12-17T07:59:30""#] {
+        let marker = native(&format!(r#","OwnerCreatedAt":{unreadable}"#));
+        assert_eq!(marker.owner_created_at, None, "{unreadable}");
+    }
+    for latched in ["true", "null", "0", r#""false""#] {
+        let marker = native(&format!(r#","Latched":{latched}"#));
+        assert!(marker.latched, "{latched}");
+        let later = Ticks(now().0 + 864_000_000_000);
+        assert!(can_discard(
+            Some(&marker),
+            "2026-12-18T12:00:00.0000000Z",
+            later
+        ));
     }
 }
 
