@@ -385,6 +385,56 @@ async fn lighting_changed_outside_openblade_is_kept_without_the_override_policy(
     }
 }
 
+/// The lighting startup ends with the first lighting a reconciliation applied
+/// for the user, although the thermal startup goes on under a HyperBoost this
+/// process did not start: lighting changed outside OpenBlade is then kept.
+#[cfg(feature = "service-hyperboost-v1")]
+#[tokio::test]
+async fn applied_lighting_ends_its_startup_while_the_thermal_one_lasts() {
+    let rig = rig_at(files(lighting(BLUE)), 7);
+    // Over a change found before the first reconciliation.
+    rig.runtime.latch_lighting_drift_for_tests();
+    report(&rig, 1, Some(OTHER)).await;
+    assert_eq!(drawn(&rig), (RED, 1));
+    rig.runtime.latch_lighting_drift_for_tests();
+    for (n, path) in [(2, GAME), (3, OTHER), (4, GAME)] {
+        let kept = report(&rig, n, Some(path)).await;
+        assert!(message(&kept).ends_with(PAUSED_LIGHTING), "{kept}");
+        assert_eq!(drawn(&rig), (RED, 1), "{n}");
+        assert!(rig.runtime.lighting_drifted_for_tests());
+    }
+    rig.stop().await;
+}
+
+/// A startup lighting step whose matrix did not open leaves the lighting
+/// startup open after the thermal one ended, so the next changed report applies the
+/// saved lighting over what it finds. A controller that drops the startup
+/// ends it instead.
+#[tokio::test]
+async fn a_refused_startup_leaves_lighting_owed_unless_a_controller_drops_it() {
+    for controller in [false, true] {
+        let rig = rig_at(files(lighting(BLUE)), 0);
+        if controller {
+            rig.custody.controller.store(true, Ordering::Release);
+            report(&rig, 1, Some(OTHER)).await;
+            rig.custody.controller.store(false, Ordering::Release);
+        } else {
+            rig.port.state.lock().unwrap().matrix_open_fails = true;
+            report(&rig, 1, Some(OTHER)).await;
+            rig.port.state.lock().unwrap().matrix_open_fails = false;
+        }
+        assert_eq!(owed(&rig), None, "{controller}");
+        assert_eq!(drawn(&rig), (0, 0), "{controller}");
+        rig.runtime.latch_lighting_drift_for_tests();
+        let reply = report(&rig, 4, Some(GAME)).await;
+        let kept = message(&reply).ends_with(PAUSED_LIGHTING);
+        assert_eq!(kept, controller, "{reply}");
+        let expected = if controller { (0, 0) } else { (BLUE, 1) };
+        assert_eq!(drawn(&rig), expected, "{controller}");
+        rig.stop().await;
+    }
+}
+
 /// A user whose activation finds lighting changed outside OpenBlade gets
 /// their own saved lighting.
 #[tokio::test]

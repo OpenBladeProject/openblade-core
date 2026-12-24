@@ -279,6 +279,15 @@ pub(super) struct Session {
     /// recovery, as managed's are, so neither replaces the other.
     #[cfg(feature = "service-lighting-restore-v1")]
     pending: RefCell<Option<restore::Pending>>,
+    /// Users whose saved lighting a reconciliation has applied or found since
+    /// the Service started, by SID. Until then the lighting step is still
+    /// that user's startup and applies over lighting changed outside
+    /// OpenBlade (`Runtime::follow_lighting`).
+    #[cfg(all(
+        feature = "service-lighting-restore-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    started: RefCell<std::collections::HashSet<String>>,
     /// The renderer owned now was drawn by that recovery and has not yet had a
     /// frame confirmed written: a frame of it refused unsent owes none again,
     /// so a persistent refusal is not retried without bound (managed

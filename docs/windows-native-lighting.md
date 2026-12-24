@@ -886,8 +886,11 @@ still owns, gets no write, and the step reports nothing. Around it:
   the doubt resolved draws the lighting then in effect.
 - Lighting changed outside OpenBlade is kept, with managed's "Automatic
   lighting profile application is paused because the setting changed outside
-  OpenBlade.", unless the user turned the override policy on. A user's startup
-  or activation applies over it. A keyboard that then reads as saved gets no
+  OpenBlade.", unless the user turned the override policy on. A user's
+  activation applies over it, and so does that user's lighting startup, which
+  lasts until a reconciliation has applied the lighting once or a competing
+  controller dropped the one it was owed (`Session::started`). It is apart from
+  the startup of performance and fans. A keyboard that then reads as saved gets no
   write, and its renderer's keepalive goes on. Another controller found during the step
   yields the keyboard as for every automatic writer.
 - A refusal before anything was sent stays owed when its cause may clear by

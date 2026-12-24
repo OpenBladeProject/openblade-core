@@ -29,8 +29,11 @@ pub(in super::super::super) struct LightingStep {
     pub(in super::super::super) sid: String,
     pub(in super::super::super) session: u32,
     pub(in super::super::super) classes: Classes,
-    /// A user's startup or activation applies over lighting changed outside
-    /// OpenBlade (managed `preserveObservedExternalChanges: false`).
+    /// The trigger applies over lighting changed outside OpenBlade, as a
+    /// user's activation does (managed `preserveObservedExternalChanges:
+    /// false`). A step does so too until one has applied this user's lighting
+    /// (`Session::started`), however the startup of performance and fans
+    /// stands (`triggers::Startup`), as the battery step does.
     pub(in super::super::super) over_drift: bool,
     pub(in super::super::super) deadline: Instant,
 }
@@ -91,6 +94,7 @@ impl Runtime {
         if let Some(pause) = self.write_pause(reader) {
             return Ok(Stepped::new(Outcome::blocked(pause), None));
         }
+        let over_drift = over_drift || !self.lighting.started.borrow().contains(&sid);
         let (storage, fresh) =
             match self.capture_following(&sid, session, reader.custody(), over_drift)? {
                 Automatic::Write(storage, fresh) => (storage, fresh),
@@ -164,6 +168,7 @@ impl Runtime {
         drawn.sent.set(submitted);
         if lit.outcome.status == APPLIED {
             let lighting = &self.lighting;
+            lighting.started.borrow_mut().insert(sid);
             lighting.pending.borrow_mut().take();
             // The user's request owns the renderer only while its override is
             // what the keyboard shows.
@@ -191,6 +196,17 @@ impl Runtime {
         })
     }
 
+    /// Ends the lighting startup of `sid` with nothing applied, when a
+    /// competing controller drops the reconciliation it was owed
+    /// (`Runtime::drop_for_controller`).
+    pub(in super::super::super) fn end_lighting_startup(&self, sid: &str) {
+        self.lighting.started.borrow_mut().insert(sid.to_owned());
+    }
+    /// Forgets whose lighting was applied, as a Service restart does.
+    #[cfg(test)]
+    pub(in super::super::super) fn restart_lighting(&self) {
+        self.lighting.started.borrow_mut().clear();
+    }
     /// Whether an earlier lighting write is still in doubt.
     pub(in super::super::super) fn lighting_in_doubt(&self) -> bool {
         self.lighting.latched()

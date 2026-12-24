@@ -301,8 +301,8 @@ impl Debt {
 }
 
 /// Where a user's startup reconciliation of performance and fans stands
-/// (`Runtime::startup`; the battery step keeps its own,
-/// `battery::step::Follow`), which
+/// (`Runtime::startup`; the battery and lighting steps keep their own,
+/// `battery::step::Follow` and `LightingStep`), which
 /// applies over confirmed drift as managed `ReconcileStartupProfileAsync`
 /// does (`thermal_drift::Mode::Overwrite`). It is keyed on the SID, as
 /// managed keys activation: the same user in a new session is not starting
@@ -1006,8 +1006,9 @@ impl Runtime {
         // fresh reading (`thermal_drift::Transition`). The user's startup
         // reconciliation applies over drift, whatever its cause; any resume
         // hold is stamped on this runtime's clock, which the status reading
-        // that settles it reads too. The battery step decides from its own
-        // startup (`battery::step::Follow`), so it takes the cause's own mode.
+        // that settles it reads too. The battery and lighting steps decide
+        // from their own startups (`battery::step::Follow`,
+        // `LightingStep::over_drift`), so they take the cause's own mode.
         let starting = self.starting(&sid);
         let caused = mode;
         let mode = if starting {
@@ -1295,7 +1296,7 @@ impl Runtime {
                 sid: sid.clone(),
                 session: caller.session,
                 classes,
-                over_drift: mode == thermal_drift::Mode::Overwrite,
+                over_drift: caused == thermal_drift::Mode::Overwrite,
                 deadline,
             };
             let followed = self
@@ -1712,6 +1713,8 @@ impl Runtime {
             .borrow_mut()
             .insert(sid.to_owned(), Startup::Ended);
         self.end_battery_startup(sid);
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.end_lighting_startup(sid);
         self.owe((sid.to_owned(), session), Debt::Settled);
         #[cfg(feature = "service-power-observation-v1")]
         self.drop_power();
