@@ -801,6 +801,7 @@ impl Runtime {
     #[cfg(test)]
     pub(in super::super::super) fn restart_drift(&self) {
         *self.drift.lock().unwrap() = Default::default();
+        self.forget_own_battery();
         self.startup.borrow_mut().clear();
     }
 

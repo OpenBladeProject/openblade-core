@@ -2981,8 +2981,8 @@ Without it, `updateProfiles` stores profiles only and
 existed.
 
 With it, three requests apply saved intent, as managed
-`ApplyFullTransitionAsync` does, for performance and fans only
-(`Runtime::reconcile_locked` in `request_triggers.rs`):
+`ApplyFullTransitionAsync` does, for performance, fans, the charge limit and
+battery protection (`Runtime::reconcile_locked` in `request_triggers.rs`):
 
 - A foreground report (`Runtime::application`, managed
   `ReportApplicationContextAsync`) that changes the active pair. The reply is
@@ -3011,13 +3011,13 @@ With it, three requests apply saved intent, as managed
   so none is replayed.
 - A profile save (`Runtime::save_profiles_locked`, managed
   `UpdateProfilesAsync`) while an application profile is active, when the save
-  changes the active id or the performance or fan members at a class fresh
-  Windows power admits (`SaveIntent::thermal_changed`, over managed
+  changes the active id or the performance, fan or battery members at a class
+  fresh Windows power admits (`SaveIntent::applied_changed`, over managed
   `activeApplicationIntentChanged`). The reply is "Profiles were stored."
   followed by the hardware result. A member an explicit override decides is
   masked, so an edit under that override is no change. A save that changes
-  only lighting, battery policy or laptop behaviour has nothing native applies
-  and replies Stored "Profiles stored without automatic hardware application."
+  only lighting or laptop behaviour has nothing native applies and replies
+  Stored "Profiles stored without automatic hardware application."
   The save owes its changed classes together with any debt from before it. A
   step whose reading finds a class the save did not change writes nothing and
   leaves the earlier debt as it was; otherwise the earlier debt is settled only
@@ -3278,14 +3278,43 @@ class the trigger applies at returns them to Automatic (`fans_first`, managed
 `DeviceSubsystemOrder.ForTransition`). That fan step reads firmware's manual
 fans and carries the saved preset in the same pair, as an explicit return to
 Automatic does; the performance step that follows finds it confirmed.
-Otherwise performance goes first. Both steps run unless the store becomes
-fenced. The reply status is managed's `ToOperationResult(intentStored)`
+Otherwise performance goes first. The battery step follows both. Every step
+runs unless the store becomes fenced. The reply status is managed's `ToOperationResult(intentStored)`
 (`operation_status`): Applied when every step ran and each one that needed a
 change was confirmed, else Stored for a save, else Failed when a step's
 journal row was not known unsubmitted or the fence may hide a submission
 (`Storage::submission_possible`), else Blocked. A performance step deferred
 under manual fans is not counted as applied. The step messages are joined and
-a message both steps return is said once.
+a message two steps return is said once.
+
+The battery step (`battery_step.rs`) is the explicit battery request's own
+operation: one fresh capture, the adapter, policy (07/92) and full-charge
+(07/8F) readings, one journaled 07/12 setter and its independent readback. It
+decides from those readings, not from the retained status:
+
+- An adapter class the trigger did not change needs nothing.
+- A policy that already matches the saved limit and protection is recorded as
+  OpenBlade's own and leaves no journal row.
+- A policy that is neither the saved one nor the last one OpenBlade confirmed
+  was changed outside OpenBlade. It is kept, with managed's "Automatic battery
+  profile application is paused because the setting changed outside
+  OpenBlade." A user's startup or activation applies over it, as it does for
+  performance and fans. After a Service restart nothing is OpenBlade's own
+  until a reading matches or a setter is confirmed.
+- A temporary full charge that is on, or cannot be read, is never written
+  over. The user's own charge over the saved policy needs nothing. On battery
+  the Service cancels that charge first (`battery_source_event`), and the
+  saved policy follows on a later tick.
+- Any other difference is one change: the protection, which carries the whole
+  policy, or the limit when protection stays on.
+
+The step shares the reconciliation's deadline. When the pace it measured
+cannot finish the setter and all nine confirmation reads, it is refused
+before the setter and stays owed (`Permit::follows`). A lasting refusal of
+this step does not hold back a thermal retry, and its own retry never repeats
+a thermal step that may have submitted. A save that makes a temporary limit or
+protection the saved one ends it (`Storage::retire_battery_overrides`, managed
+`ProfileAutomationState.UpdateProfiles`).
 
 `request-trigger-vectors.json` pins the parity. `NativeRequestTriggerVectors`
 records managed's `ToOperationResult` over every combination of its inputs,
@@ -3296,8 +3325,14 @@ the rule, a report with no application and a caller outside the session.
 
 Differences from managed:
 
-- Battery and lighting are not applied, and the lighting restore after a save
-  is not composed.
+- Lighting is not applied, and the lighting restore after a save is not
+  composed.
+- A temporary full charge that OpenBlade did not start is left on, and the
+  saved battery policy waits for a later trigger. Managed cancels the charge.
+- A competing controller refuses the battery step, as it refuses every native
+  write. Managed writes the battery policy beside one.
+- A battery policy changed outside OpenBlade is kept, but is not reported in
+  `externalChanges`.
 - The status base reports 3 for any power but battery, and only a step's own
   adapter reading tells the two classified external classes apart. On AC a
   save is compared at both and reconciles at the classes it changed; a step

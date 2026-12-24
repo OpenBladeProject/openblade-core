@@ -1581,6 +1581,9 @@ const RECONCILE_EXCHANGES: u32 = RECIPE_EXCHANGES + 17;
 /// exchanges the time per exchange a performance request has: 2 x 133.3 ms
 /// x 38 + 275 ms is about 10.41 s. Each step still refuses before its first
 /// setter when its measured pace cannot finish before the shared deadline.
+/// The battery step after them (`battery_step`) has no share of its own: it uses
+/// what is left and refuses the same way, so at the slowest admitted pace it
+/// stays owed to the next reconciliation.
 #[cfg(feature = "service-profile-triggers-v1")]
 const _: () = assert!(
     crate::service_frame::RECONCILE_BUDGET.as_nanos()

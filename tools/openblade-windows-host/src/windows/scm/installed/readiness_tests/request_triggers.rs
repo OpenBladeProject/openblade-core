@@ -229,6 +229,8 @@ fn journal_ids(rig: &Rig) -> Vec<String> {
 }
 const FIXED: &str = "Fan setters completed and independent mode was confirmed. Target RPM and rotation are not readable on this backend.";
 const CHANGED: &str = "Saved configuration changed unexpectedly; storage reconciliation is required. No thermal submission is established by this change.";
+const ADMISSION: &str =
+    "Current thermal admission is unavailable; no intent or command was submitted.";
 const PRESET_AND_FIXED: &str = r#"{"pluggedIn":{"performance":2,"fans":1}}"#;
 
 /// Both subsystems of a rule that sets a preset and Fixed fans apply, each
@@ -481,9 +483,10 @@ async fn an_unclassified_adapter_blocks_once_and_leaves_the_reconciliation_owed(
 }
 
 /// A save that changes nothing a reconciliation applies is Stored: only the
-/// other external class's override, or only battery protection.
+/// other external class's override, or only the battery protection of the
+/// source that is not in use.
 #[tokio::test]
-async fn a_save_that_changes_no_applied_thermal_intent_is_stored() {
+async fn a_save_that_changes_no_applied_intent_is_stored() {
     for edit in ["usbC", "battery"] {
         let rig = rig_at(files_with_game(json!({"pluggedIn":{"performance":2}})), 0);
         assert_eq!(
@@ -496,7 +499,7 @@ async fn a_save_that_changes_no_applied_thermal_intent_is_stored() {
             // The full adapter is connected; the limited one's override changes.
             profiles["applicationProfiles"][0]["overrides"]["usbC"] = json!({"performance":0});
         } else {
-            profiles["pluggedIn"]["batteryProtectionEnabled"] = json!(false);
+            profiles["battery"]["batteryProtectionEnabled"] = json!(false);
         }
         let saved = rig.request(update(2, &profiles)).await;
         assert_eq!(
@@ -940,10 +943,10 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
     }
 }
 
-/// A rule that saved intent alone refuses at every class Windows power
-/// admits reads no firmware and reserves no transaction pair: GPU tuning has
-/// no native writer and a curve has no plan on battery. The refusal settles
-/// the debt.
+/// Thermal steps that saved intent alone refuses at every class Windows power
+/// admits read no firmware and reserve no transaction pair: GPU tuning has no
+/// native writer and a curve has no plan on battery. The refusal settles the
+/// debt, and the battery step still reads its own three values.
 #[tokio::test]
 async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
     let files = MemoryFiles::default();
@@ -962,6 +965,7 @@ async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
         let s = rig.port.state.lock().unwrap();
         (s.opened, s.sent.len(), s.power_reads)
     };
+    assert_eq!(before, (0, 0, 0));
     let refused = report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(
         refused["result"],
@@ -971,8 +975,7 @@ async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
         let s = rig.port.state.lock().unwrap();
         (s.opened, s.sent.len(), s.power_reads)
     };
-    // No job opened, so no pair was reserved.
-    assert_eq!(after, before);
+    assert_eq!(after, (1, 3, 1));
     let again = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(again["result"], json!({"status":0,"message":INACTIVE}));
     rig.stop().await;
@@ -1374,7 +1377,7 @@ async fn a_fan_step_that_loses_admission_after_its_prepared_row_is_retried() {
     rig.custody.fresh_refuse.store(false, Ordering::Release);
     assert_eq!(
         refused["result"],
-        json!({"status":2,"message":format!("{RECORDED} {CONFIRMED} {NO_RECIPE}")})
+        json!({"status":2,"message":format!("{RECORDED} {CONFIRMED} {NO_RECIPE} {ADMISSION}")})
     );
     assert_eq!(writes(&rig), 0);
     assert!(!rig.storage.pending());
@@ -1430,11 +1433,11 @@ async fn a_fans_first_reconciliation_is_excluded_at_its_fan_step() {
     let paused = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(paused["result"]["status"], 2, "{paused}");
     assert_eq!(writes(&rig), before);
-    // The excluded fan step's reading and power read only: the performance
-    // step after it does not run.
+    // The excluded fan step's reading and power read, then the battery step's
+    // three: the performance step does not run.
     assert_eq!(
         (sent(&rig), rig.port.state.lock().unwrap().power_reads),
-        (frames.0 + 3, frames.1 + 1)
+        (frames.0 + 6, frames.1 + 2)
     );
     assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
     assert_eq!(rig.get().await["status"]["externalChanges"], json!([0]));

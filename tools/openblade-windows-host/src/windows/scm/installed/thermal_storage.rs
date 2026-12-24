@@ -612,6 +612,9 @@ pub(super) struct SaveIntent {
     application_profile_id: Option<String>,
     desired: Option<SaveDesired>,
     laptop_behavior: Option<LaptopBehavior>,
+    /// The charge limit and battery protection the battery step applies, the
+    /// temporary ones included.
+    battery: (u8, bool),
 }
 #[cfg(feature = "service-profile-triggers-v1")]
 impl SaveIntent {
@@ -630,13 +633,13 @@ impl SaveIntent {
         application_context::intent_changed(&view(self), &view(next))
     }
     /// Whether the change reaches what a reconciliation applies: the active
-    /// id, or the performance or fan members. Native composes only those
-    /// subsystems, so a save that changes only lighting, battery policy or
-    /// laptop behaviour has nothing to apply and replies Stored.
-    pub(super) fn thermal_changed(&self, next: &Self) -> bool {
-        self.changed(next) && self.thermal() != next.thermal()
+    /// id, or the performance, fan or battery members. Native composes only
+    /// those subsystems, so a save that changes only lighting or laptop
+    /// behaviour has nothing to apply and replies Stored.
+    pub(super) fn applied_changed(&self, next: &Self) -> bool {
+        self.changed(next) && self.applied() != next.applied()
     }
-    fn thermal(&self) -> impl PartialEq + '_ {
+    fn applied(&self) -> impl PartialEq + '_ {
         (
             self.application_profile_id.as_deref(),
             self.desired.as_ref().map(|d| {
@@ -649,6 +652,7 @@ impl SaveIntent {
                     &d.fan,
                 )
             }),
+            self.battery,
         )
     }
 }
@@ -1373,7 +1377,9 @@ impl Storage {
                 })
             }
         };
+        let battery = self.battery_terms(u8::try_from(power).map_err(|_| denied())?)?;
         Ok(SaveIntent {
+            battery: (battery.limit, battery.protection),
             application_profile_id: layer.context.active().map(|a| a.id.to_owned()),
             desired,
             laptop_behavior: profile.as_ref().map(|r| r.laptop_behavior),
