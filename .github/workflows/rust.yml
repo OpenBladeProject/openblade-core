@@ -1556,7 +1556,9 @@ jobs:
               ($coolingPadExits + 'cleanup_admission'),
               # The saved settings shown without a write admission, a new
               # account's folder, what each capture admits, and the override
-              # documents of older releases with their lighting.
+              # documents of older releases with their lighting. A battery result
+              # over the status of another user.
+              @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'battery_boundary'),
               @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'saved_view'),
               @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'saved_files'),
               @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'user_folder'),
