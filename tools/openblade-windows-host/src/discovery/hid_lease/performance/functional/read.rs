@@ -80,6 +80,7 @@ pub(in super::super) async fn read<S: ProbeSource, A: ObservationProof>(
         Err(refusal) => return Ok(Err(refusal)),
     };
     let limit = job.limit();
+    let candidates = Arc::clone(&found.reader.port.candidates);
     let read = match limit.check() {
         Ok(()) => {
             let read = found
@@ -91,9 +92,9 @@ pub(in super::super) async fn read<S: ProbeSource, A: ObservationProof>(
                     _ => refusal,
                 });
             match read {
-                Ok(_) | Err(Refusal::Rejected) => kept.answered(),
+                Ok(_) | Err(Refusal::Rejected) => kept.answered(&candidates),
                 Err(refusal) => kept.ended(
-                    Arc::clone(&found.reader.port.candidates),
+                    candidates,
                     refusal,
                     Some(limit.deadline),
                     &mut *authorize,
@@ -103,7 +104,7 @@ pub(in super::super) async fn read<S: ProbeSource, A: ObservationProof>(
             read
         }
         Err(gone) => {
-            kept.answered();
+            kept.answered(&candidates);
             Err(gone.into())
         }
     };

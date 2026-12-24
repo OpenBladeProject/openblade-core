@@ -146,7 +146,10 @@ The mutation workers never look for a collection.
   only after a pause of 15 s, which doubles with each failure in a row up to
   5 minutes. A kept collection that stays silent waits the same way, and the
   others are not asked in its place. An attempt that ends because of a session or
-  power notice, a stop or a mutation starts no pause and does not lengthen one.
+  power notice, a stop or a mutation starts no pause and does not lengthen one,
+  nor does one whose time ran out with every getter answered. Each of the last
+  four candidate sets that failed has its own pause, so a collection that comes
+  and goes cannot reset it.
 - **Time.** Asking the kept collection is an ordinary job with the 3 s limit. It
   makes four host and HID scans, and five in Custom: the refused RZ09-0581 open,
   the comparison with the kept candidates, one before the first getter, one after

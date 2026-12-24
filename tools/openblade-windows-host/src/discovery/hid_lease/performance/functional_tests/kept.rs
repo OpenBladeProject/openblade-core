@@ -222,6 +222,131 @@ async fn a_failed_attempt_is_repeated_after_a_growing_pause() {
     assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
 }
 
+/// A collection that comes and goes gives two candidate sets in turn. Neither
+/// ends the pause of the other, nor does an answer of the other.
+#[tokio::test(start_paused = true)]
+async fn alternating_candidate_sets_keep_their_own_pauses() {
+    let silent = [Answer::Silence, Answer::Silence, COHERENT, Answer::Silence];
+    let laptop = Rc::new(Laptop::new(row("RZ09-0483"), &silent));
+    let kept = Kept::new();
+    for pause in [15, 30, 60] {
+        for set in [0, 1] {
+            laptop.listed.replace(vec![set]);
+            assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+        }
+        let started = Instant::now();
+        // An answering set in between ends its own count only.
+        laptop.listed.replace(vec![2]);
+        assert_eq!(laptop.found(&kept).await, Ok(()));
+        for _ in 0..3 {
+            for set in [0, 1] {
+                laptop.listed.replace(vec![set]);
+                let paused = (Err(Refusal::Paused), vec![]);
+                assert_eq!(laptop.job(&kept).await, paused, "{pause} {set}");
+            }
+        }
+        tokio::time::sleep_until(started + Duration::from_secs(pause)).await;
+    }
+    // Four sets are kept. A fifth takes the place of the one that failed first.
+    let laptop = Rc::new(Laptop::new(row("RZ09-0483"), &[Answer::Refused; 4]));
+    let kept = Kept::new();
+    for set in [vec![0], vec![1], vec![2], vec![3], vec![0, 1]] {
+        laptop.listed.replace(set);
+        assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+    }
+    for (set, paused) in [
+        (vec![0, 1], true),
+        (vec![3], true),
+        (vec![2], true),
+        (vec![1], true),
+        (vec![0], false),
+    ] {
+        laptop.listed.replace(set);
+        let outcome = laptop.found(&kept).await;
+        assert_eq!(outcome == Err(Refusal::Paused), paused, "{outcome:?}");
+    }
+}
+
+/// Time that this host used up is no failure of the collection while every
+/// getter was answered: it starts no pause, and leaves an earlier one as long
+/// as it was.
+#[tokio::test(start_paused = true)]
+async fn a_host_that_runs_out_of_time_starts_and_grows_no_pause() {
+    let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT]));
+    let kept = Kept::new();
+    // The discovery's scans outlast its limit: before the first getter and
+    // after an answer.
+    for scan in [2, 4, 6, 7] {
+        let stalled = laptop.scans.get() + scan;
+        laptop.stall.set((stalled, Duration::from_secs(60)));
+        assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut), "{scan}");
+    }
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    // The kept collection's: before the first getter, after both selectors.
+    for (scan, sent) in [(1, 0), (2, 0), (3, 2)] {
+        let stalled = laptop.scans.get() + scan;
+        laptop.stall.set((stalled, MAX_OBSERVATION));
+        let before = laptop.sent_ids().len();
+        assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut), "{scan}");
+        assert_eq!(laptop.sent_ids().len() - before, sent);
+    }
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+
+    // One silence, then a read without time, then the second silence.
+    laptop.collections[0].answer.set(Answer::Silence);
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut));
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    laptop.stall.set((laptop.scans.get() + 2, MAX_OBSERVATION));
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut));
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut));
+    tokio::time::sleep(Duration::from_secs(29)).await;
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::TimedOut));
+}
+
+/// The caller cancels its job when it leaves at its deadline. That is no
+/// failure either when only a scan kept it waiting.
+#[tokio::test(start_paused = true)]
+async fn a_caller_that_waited_for_a_scan_starts_no_pause() {
+    let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT]));
+    let kept = Kept::new();
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    laptop.stall.set((laptop.scans.get() + 3, MAX_OBSERVATION));
+    let job = Job::for_tests(Instant::now() + MAX_OBSERVATION);
+    let checks = Cell::new(0);
+    let authorize = &mut || {
+        checks.set(checks.get() + 1);
+        if Instant::now() >= job.limit().deadline {
+            job.cancel_for_tests();
+        }
+        Some(ADMITTED)
+    };
+    let read = read(&laptop, &kept, || false, authorize, ADMITTED, &job).await;
+    assert_eq!(read.unwrap().err(), Some(Refusal::Canceled));
+    assert_eq!(laptop.sent_ids().len(), 4);
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+}
+
+/// What a discovery lost to the others is settled by its choice, so the read
+/// after it may run out of time without a pause.
+#[tokio::test(start_paused = true)]
+async fn a_read_that_a_discovery_left_no_time_starts_no_pause() {
+    let laptop = Laptop::new(
+        row("RZ09-0508"),
+        &[Answer::Refused, Answer::Selectors(4, 0)],
+    );
+    let laptop = Rc::new(laptop);
+    let kept = Kept::new();
+    // The levels find too little of the caller's 3 s left.
+    laptop.stall.set((0, Duration::from_millis(350)));
+    assert_eq!(laptop.read(&kept, || false).await, Err(Refusal::TimedOut));
+    assert_eq!(laptop.sent_ids().len(), 3);
+    laptop.stall.set((usize::MAX, Duration::ZERO));
+    laptop.collections[1].answer.set(COHERENT);
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(1)));
+}
+
 /// A kept collection that stays silent is an ordinary failed read: it ends
 /// with the ordinary limit, and the others are not asked in its place.
 #[tokio::test(start_paused = true)]

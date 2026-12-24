@@ -41,7 +41,10 @@ use openblade_domain::model::{self, ControlCollection, ModelContract};
 use openblade_protocol::thermal_selector::{
     ThermalChannel, ThermalSelectorQuery, ThermalSelectorReply,
 };
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, atomic::Ordering},
+};
 
 mod kept;
 mod read;
@@ -129,6 +132,9 @@ pub(super) struct Candidates {
     contract: &'static ModelContract,
     device: (u16, u16),
     hints: Vec<CandidateHint>,
+    /// A getter that this job sent to one of them got no reply it accepts, so
+    /// the job may have cost an ID (`kept`).
+    unanswered: AtomicBool,
 }
 
 impl Candidates {
@@ -191,6 +197,7 @@ impl Candidates {
             contract,
             device,
             hints: hints.into_iter().map(|(_, hint)| hint).collect(),
+            unanswered: AtomicBool::new(false),
         })
     }
 
@@ -604,11 +611,14 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
         }
         let reply = self
             .getter_reply(request, decode, session, &mut *authorize, admission, limit)
-            .await?;
-        if reply.is_some() {
-            self.check(session, authorize, admission, limit)?;
+            .await;
+        if !matches!(reply, Ok(Some(_))) {
+            let candidates = &self.reader.port.candidates;
+            candidates.unanswered.store(true, Ordering::Relaxed);
+            return reply;
         }
-        Ok(reply)
+        self.check(session, authorize, admission, limit)?;
+        reply
     }
 
     async fn getter_reply<T>(

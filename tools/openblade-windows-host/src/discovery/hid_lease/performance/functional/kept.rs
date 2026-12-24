@@ -10,7 +10,8 @@
 //! arrive. The same candidates are then asked again only after a pause that
 //! doubles with each failure in a row, as after the installed read source's
 //! other unconfirmed queries (`query_backoff`). An attempt that this host ended
-//! itself, by a lost admission or a stopped worker, is no failure of theirs.
+//! itself, by a lost admission or a stopped worker, is no failure of theirs. Nor
+//! is one that ran out of time with every getter it sent answered.
 use super::*;
 use crate::discovery::hid_lease::performance::worker::Job;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -19,11 +20,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 const FIRST_PAUSE: Duration = Duration::from_secs(15);
 const MAX_PAUSE: Duration = Duration::from_secs(300);
 
+/// The candidate sets whose pauses are kept. A collection that comes and goes
+/// alternates between two sets, and neither may end the other's pause.
+const FAILED_SETS: usize = 4;
+
 pub(in super::super) struct Kept(Mutex<State>);
 
 struct State {
     chosen: Option<(Arc<Candidates>, Choice)>,
-    failed: Option<Failed>,
+    /// Each set once, the one that failed last at the end.
+    failed: Vec<Failed>,
 }
 
 /// The attempts on these candidates that failed in a row.
@@ -37,8 +43,13 @@ impl State {
     /// The attempts that failed on `candidates`, not on others.
     fn failed(&self, candidates: &Candidates) -> Option<&Failed> {
         self.failed
-            .as_ref()
-            .filter(|failed| failed.candidates.same(candidates))
+            .iter()
+            .find(|failed| failed.candidates.same(candidates))
+    }
+
+    fn forget(&mut self, candidates: &Candidates) {
+        self.failed
+            .retain(|failed| !failed.candidates.same(candidates));
     }
 }
 
@@ -46,11 +57,11 @@ impl Kept {
     pub(in super::super) const fn new() -> Self {
         Self(Mutex::new(State {
             chosen: None,
-            failed: None,
+            failed: Vec::new(),
         }))
     }
 
-    // Each update is one assignment, so a poisoned state is still whole.
+    // Whatever update a panic ends leaves a usable state.
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -76,15 +87,17 @@ impl Kept {
         self.state().chosen = Some((candidates, choice));
     }
 
-    /// The whole attempt was answered, so no failure is left to pause for.
-    pub(super) fn answered(&self) {
-        self.state().failed = None;
+    /// The whole attempt was answered, so these candidates have no failure left
+    /// to pause for.
+    pub(super) fn answered(&self, candidates: &Candidates) {
+        self.state().forget(candidates);
     }
 
     /// An attempt that got no whole answer. A session or power notice, a stop
     /// or a mutation says nothing about the device. A caller that leaves at its
     /// own deadline (`time`; a discovery has none) cancels too, and then a
-    /// silent collection used up its time.
+    /// silent collection used up its time. When every getter was answered, this
+    /// host's scans did, and no ID was lost.
     pub(super) fn ended<A: ObservationProof>(
         &self,
         candidates: Arc<Candidates>,
@@ -94,7 +107,9 @@ impl Kept {
         admission: A,
     ) {
         let stopped = refusal == Refusal::Canceled && time.is_none_or(|time| Instant::now() < time);
-        if !stopped && verify_admission(authorize, admission).is_ok() {
+        let ran_out = matches!(refusal, Refusal::Canceled | Refusal::TimedOut)
+            && !candidates.unanswered.load(Ordering::Relaxed);
+        if !stopped && !ran_out && verify_admission(authorize, admission).is_ok() {
             self.refused(candidates, refusal);
         }
     }
@@ -109,7 +124,11 @@ impl Kept {
         }
         let count = state.failed(&candidates).map_or(0, |failed| failed.count);
         let pause = FIRST_PAUSE.saturating_mul(1 << count.min(16));
-        state.failed = Some(Failed {
+        state.forget(&candidates);
+        if state.failed.len() == FAILED_SETS {
+            state.failed.remove(0);
+        }
+        state.failed.push(Failed {
             candidates,
             count: count.saturating_add(1),
             until: Instant::now() + pause.min(MAX_PAUSE),
@@ -152,7 +171,12 @@ pub(super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
     )
     .await?;
     match &result {
-        Ok(found) => kept.found(candidates, found.choice()),
+        Ok(found) => {
+            // The others are not asked again, so what they cost is no failure
+            // of the read that follows.
+            candidates.unanswered.store(false, Ordering::Relaxed);
+            kept.found(candidates, found.choice());
+        }
         Err(refusal) => {
             let time = chosen.is_some().then_some(job.limit().deadline);
             kept.ended(candidates, *refusal, time, authorize, admission);
