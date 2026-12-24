@@ -72,7 +72,7 @@ use crate::{
     loaded_origin::Origin,
     session_native::{
         input_owner::{RowHooks, RowRun},
-        input_release::{WindowsDesktop, desktop_released},
+        input_release::{desktop_released, windows::WindowsDesktop},
     },
 };
 

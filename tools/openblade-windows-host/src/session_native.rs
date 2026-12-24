@@ -48,7 +48,7 @@ mod gpu;
 mod input_owner;
 #[cfg(any(
     feature = "agent-function-row-v1",
-    feature = "agent-snap-tap-driver-v1"
+    feature = "agent-snap-tap-windows-v1"
 ))]
 #[cfg_attr(any(test, not(feature = "agent-snap-tap-driver-v1")), allow(dead_code))]
 // The function row settles what an ended run left only over released inputs,

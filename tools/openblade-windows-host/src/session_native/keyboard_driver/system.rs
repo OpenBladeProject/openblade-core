@@ -51,7 +51,7 @@ use super::{
     worker::{self, Bracket, Unavailable},
 };
 use crate::session_native::{
-    input_release::{self, Desktop, WindowsDesktop},
+    input_release::{self, Desktop, windows::WindowsDesktop},
     live_process,
     snap_tap::system::active_console,
     time::{self, Ticks},

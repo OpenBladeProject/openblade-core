@@ -301,7 +301,8 @@ impl Lease {
                 file.write_all(latched.encode().as_bytes())?;
                 file.sync_all()
             })
-            .and_then(|()| keyboard_status::replace(&temporary, &self.path));
+            // Unlike `ReplaceFileW`, a rename never loses the marker.
+            .and_then(|()| fs::rename(&temporary, &self.path));
         if result.is_err() {
             // Also one left by a process that ended before it swapped its own in.
             let _ = fs::remove_file(&temporary);
