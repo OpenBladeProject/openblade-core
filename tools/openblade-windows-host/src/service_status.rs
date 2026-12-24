@@ -2429,6 +2429,17 @@ impl Snapshot {
         }
         self
     }
+    /// This status with `note` after its private thermal message, which only a
+    /// caller of its user sees.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(crate) fn with_private_note(mut self, note: &str) -> Self {
+        if let Some(private) = &mut self.diagnostics.private {
+            private.push(' ');
+            private.push_str(note);
+            self.render_message();
+        }
+        self
+    }
     /// Managed `ExternalChanges`: the confirmed subsystems that changed
     /// outside OpenBlade, as `DeviceSubsystem` values in their order.
     #[cfg(feature = "service-profile-triggers-v1")]

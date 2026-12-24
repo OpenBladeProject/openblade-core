@@ -473,7 +473,7 @@ battery and on every charger. Both readings must agree.
 
 | Last row | Both fans read | Result |
 | --- | --- | --- |
-| Any, once a setter or a hand-back began | Automatic, under one mode | Closed. OpenBlade owns no fans, and an earlier owner ends too |
+| Any, once a setter or a hand-back began | Automatic, under one known mode, with readable levels under Custom | Closed. OpenBlade owns no fans, and an earlier owner ends too |
 | Acknowledged setter of a change to manual fans | Manual, under the change's mode | Closed. OpenBlade owns the fans |
 | Anything else | | Open, with a message that says what was read |
 
@@ -502,6 +502,9 @@ known to run: the curve loop does not step it, and the thermal convergence check
 does not take it for the saved setting. Nothing applies the saved speeds by
 itself, except a reconciliation that was already waiting, which runs in the same
 tick, and Maintain desired state where the user enabled it.
+
+A step of the curve loop stays halted after this, whichever setter it stopped at
+([Manual fan curve](#manual-fan-curve-service-fan-curve-v1)).
 
 The Service looks at once, then when its lifecycle epoch moves (a resume, a power
 change, an unlock) or after 15 seconds, managed's periodic observation interval.
@@ -657,6 +660,14 @@ Deviations from managed:
   again ([Interrupted fan changes](#interrupted-fan-changes)). The fans then
   keep the speeds they have, and no step follows, until a fan request or a
   power change enters the curve again.
+- The same holds for a step that stopped after both setters, before a reading
+  confirmed them. OpenBlade then owns the exact speeds it sent, so a
+  reconciliation finds the curve running and does not enter it again.
+- While the halt holds, every status carries managed's sentence, "Automatic
+  fan-curve maintenance will not replay the target write until an explicit fan
+  action establishes fresh ownership." Managed says it once, and also lists
+  Fans as changed until that action. Native lists no change, because the fans
+  run OpenBlade's own speeds.
 
 Validation is offline: injected temperatures, the scripted mutation fixture
 and held test clocks (`readiness_tests/fan_curve_loop.rs`). No hardware

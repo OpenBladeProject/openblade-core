@@ -1544,6 +1544,14 @@ impl Runtime {
         let owner = self.fan_owner.borrow().clone()?;
         owner.held_curve().ok().flatten()
     }
+    /// The request of the live fan owner, whose speeds may not all have been
+    /// sent (`FanPermit::partial`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn fan_owner_request(&self) -> Option<String> {
+        let owner = self.fan_owner.borrow();
+        let owner = owner.as_ref().filter(|p| p.owned.load(Ordering::Acquire))?;
+        Some(owner.request.clone())
+    }
     /// The curve the loop may step: the live owner's, exactly owned now
     /// (`exactly_owned_curve` with the drift tracker as it stands). A
     /// poisoned lock reads as none, which the loop does not admit.
