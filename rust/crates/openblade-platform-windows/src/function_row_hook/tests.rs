@@ -522,28 +522,29 @@ fn install_failure_retires_without_unhook_and_pump_failure_still_unhooks() {
     assert!(!control.retired_cleanly());
 }
 
-/// A run reports its hook only while it is in place, never from a start that
-/// failed to install it.
+/// A run serves only while its hook is in place and takes new presses, never
+/// from a start that failed to install it or while it retires.
 #[test]
-fn a_run_reports_its_hook_only_while_it_is_installed() {
+fn a_run_serves_only_while_its_hook_takes_presses() {
     static SLOT: AtomicBool = AtomicBool::new(false);
     for install_error in [Some(7), None] {
         let (hook, control, _actions) = FunctionRowHook::new();
         let mut pumped = 0;
         let mut messages = Fake::new(|_: &mut Callback, _| {
-            assert!(control.installed());
+            assert!(control.serving());
             pumped += 1;
             control.stop();
+            assert!(!control.serving());
             Ok(true)
         });
         messages.install_error = install_error;
         control.publish(ACTIVE, messages.now + Duration::from_secs(1));
-        assert!(!control.installed());
+        assert!(!control.serving());
         let result = hook.run_with(ADMITTED, &mut messages, &SLOT);
         assert_eq!(result.is_err(), install_error.is_some());
         drop(messages);
         assert_eq!(pumped, usize::from(install_error.is_none()));
-        assert!(!control.installed());
+        assert!(!control.serving());
         assert!(control.retired_cleanly());
     }
 }
@@ -970,7 +971,9 @@ fn a_recovery_waits_for_a_held_key_until_a_stop_or_its_limit() {
             let Some(at) = started.get() else {
                 started.set(Some(now));
                 assert!(callback.route(key(0x3c, true), false, now));
+                assert!(control.serving());
                 shared.flag(Recovery::OutputUncertain);
+                assert!(!control.serving());
                 return Ok(true);
             };
             // Well past the limit of a stop.
@@ -1028,6 +1031,30 @@ fn a_lost_hook_waits_no_longer_than_a_stop() {
     let ended = messages.now;
     drop(messages);
     assert!(ended - lost_at.unwrap() <= DRAIN_LIMIT);
+    assert!(control.needs_recovery(Recovery::KeysHeld));
+}
+
+/// A run whose consumer is gone can deliver nothing, so it waits for a held key
+/// no longer than a stop does.
+#[test]
+fn a_lost_consumer_waits_no_longer_than_a_stop() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let (hook, control, actions) = FunctionRowHook::new();
+    let mut actions = Some(actions);
+    let mut lost_at = None;
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        if let Some(actions) = actions.take() {
+            lost_at = Some(now);
+            assert!(callback.route(key(0x3c, true), false, now));
+            drop(actions);
+        }
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(60));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    let ended = messages.now;
+    drop(messages);
+    assert!(ended - lost_at.unwrap() <= DRAIN_LIMIT + Duration::from_millis(50));
     assert!(control.needs_recovery(Recovery::KeysHeld));
 }
 

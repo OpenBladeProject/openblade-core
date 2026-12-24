@@ -124,8 +124,7 @@ Native paths:
   An unclean retirement keeps the marker and adds the native member `Latched`,
   which managed ignores. The latched marker is written to a file beside it and
   swapped in whole, so a latch never leaves one that cannot be read. An empty or
-  partial marker refuses after
-  a Windows restart too, as in managed.
+  partial marker refuses after a Windows restart too, as in managed.
 - **Status.** `%LOCALAPPDATA%\OpenBlade\snap-tap-status-{session}.json` is
   written byte for byte as managed `SnapTapStatusStore` writes it, through a
   temporary file and an atomic replace, from a writer thread that keeps one

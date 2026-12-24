@@ -179,8 +179,10 @@ it, as in managed, whose hook goes on after the same failure.
 
 A run that must retire because of uncertain output, and was not asked to stop,
 waits up to ten seconds for a key the user still holds instead of 250 ms. So a
-key held a moment longer does not count as left held. Other keys pass
-meanwhile, and a stop ends the wait within its own 250 ms.
+key held a moment longer does not count as left held. This covers the Fn
+layer's F-row keys as well. Every new press passes meanwhile, so the Tray's
+status reads `Paused`; managed's hook runs on and stays `Armed`. A stop ends the
+wait within its own 250 ms.
 
 ## Fn
 
@@ -545,12 +547,13 @@ and encoding, the backend `WindowsHook` and the Agent's process id:
   written beside the target and replaced, so a reader never sees half of it.
 
 The states tell what the native hook does, which differs from managed in
-three places. No hook is installed while the session is not the active console,
+four places. No hook is installed while the session is not the active console,
 without an admitted status, or after an unclean retirement that is not settled,
-so the status is `Paused` there. A status without a primary mode reads `Paused` on the row's own
-models, where managed keeps the last mode. And between a layer-only run and the
-run that takes the row over after a driver owner released it, the file may read
-`Paused` for the one-second backoff. Nothing is written before the preference
+so the status is `Paused` there. So is a run that waits for a held key after a
+failure ([After a run that failed](#after-a-run-that-failed)). A status without a
+primary mode reads `Paused` on the row's own models, where managed keeps the last
+mode. And between a layer-only run and the run that takes the row over after a
+driver owner released it, the file may read `Paused` for the one-second backoff. Nothing is written before the preference
 was read once; managed starts from its default. An unreadable journal's
 exception text is not in the file, only its reason. When the worker's recovery
 and a journal both hold the row, the failure names the worker's.

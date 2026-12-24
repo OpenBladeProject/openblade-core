@@ -1644,3 +1644,102 @@ fn the_admission_word_names_each_profile_by_its_usb_product() {
         }
     }
 }
+
+/// A recovery raised while layer F-row keys are held reaches no executor with
+/// the reset of their cancel. Each key still counts as held only until it is up:
+/// seen by the hook, missed by it but seen by Raw Input, or passed because the
+/// keyboard is shared by then. The run then ends without waiting for its limit,
+/// and is settled over released inputs, since that release was never delivered.
+#[test]
+fn a_layer_key_held_at_a_recovery_ends_with_its_release() {
+    const VOLUME_UP: Key = Key::new(0x3D, false);
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Release {
+        Seen,
+        Missed,
+        Shared,
+        Never,
+    }
+    for release in [
+        Release::Seen,
+        Release::Missed,
+        Release::Shared,
+        Release::Never,
+    ] {
+        let slot = Box::leak(Box::new(AtomicBool::new(false)));
+        let topology = Topology::exclusive();
+        let (hook, control, actions, feed) = hook(&topology);
+        let shared = Arc::clone(&control.0);
+        let started = std::cell::Cell::new(None);
+        let mut time = 10;
+        let mut messages = Fake::new(|callback: &mut Callback, now| {
+            let Some(at) = started.get() else {
+                started.set(Some(now));
+                hold_fn(&feed, true);
+                for key in [VOLUME_DOWN, VOLUME_UP] {
+                    edge(callback, key, false, 1, now);
+                    assert!(edge(callback, key, true, 2, now));
+                }
+                shared.flag(Recovery::OutputUncertain);
+                return Ok(true);
+            };
+            time += 1;
+            // One key, then the other.
+            let key = match now - at {
+                after if after == Duration::from_millis(100) => VOLUME_DOWN,
+                after if after == Duration::from_millis(400) => VOLUME_UP,
+                _ => return Ok(true),
+            };
+            match release {
+                Release::Seen => assert!(edge(callback, key, false, time, now)),
+                Release::Missed => feed.key(key.scan_code, 1, time, Some(modern())),
+                Release::Shared => {
+                    topology.exclusive.store(false, SeqCst);
+                    assert!(!edge(callback, key, false, time, now));
+                }
+                Release::Never => {}
+            }
+            Ok(true)
+        });
+        publish(&control, messages.now, layer());
+        assert_eq!(hook.run_with(ADMITTED, &mut messages, slot), Ok(()));
+        let ran = messages.now - started.get().unwrap();
+        let released = release != Release::Never;
+        let expected = if released {
+            Duration::from_millis(400)
+        } else {
+            RECOVERY_DRAIN_LIMIT
+        };
+        assert!(
+            ran >= expected && ran <= expected + Duration::from_millis(50),
+            "{release:?}: {ran:?}"
+        );
+        drop(messages);
+        drop(actions);
+        assert_eq!(control.needs_recovery(Recovery::KeysHeld), !released);
+        assert!(control.needs_recovery(Recovery::ReleaseLost));
+        assert_eq!(control.hook_released(), released, "{release:?}");
+        assert!(!control.retired_cleanly());
+        assert_eq!(control.settle_released(), released);
+    }
+}
+
+/// A canceled press whose reset did reach the executor owes nothing when its
+/// key ends: the run stays clean.
+#[test]
+fn a_released_key_whose_reset_was_delivered_loses_nothing() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, actions, feed) = hook(&topology);
+    let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
+        hold_fn(&feed, true);
+        edge(callback, VOLUME_DOWN, false, 1, now);
+        assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+        feed.packet_failed();
+        callback.drain_layer(now);
+        assert!(edge(callback, VOLUME_DOWN, false, 3, now));
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(delivered(actions).last(), Some(&Delivered::Reset));
+    assert!(control.retired_cleanly());
+}

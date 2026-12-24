@@ -389,10 +389,10 @@ impl HookControl {
         self.0.recovery.load(SeqCst) & reason as usize != 0
     }
 
-    /// This run's hook is installed now: every earlier key passed, and so does
-    /// every later one.
-    pub fn installed(&self) -> bool {
-        self.0.installed.load(SeqCst)
+    /// This run's hook is installed and takes new presses. Before and after, and
+    /// while the run only waits for held keys to end, every new press passes.
+    pub fn serving(&self) -> bool {
+        self.0.installed.load(SeqCst) && !self.0.retiring()
     }
 
     /// This run has no remaining native or output ownership. A refused start
@@ -1041,6 +1041,9 @@ impl Callback {
         }
         let Some(event) = decision.event.filter(|_| decision.suppress) else {
             self.layer.keyboard = candidate;
+            if !down {
+                self.settle_layer_release(action);
+            }
             return decision.suppress;
         };
         if event.phase == Phase::Down
@@ -1100,6 +1103,18 @@ impl Callback {
             && event.phase == Phase::Down
         {
             self.unconfirm(bit);
+        }
+    }
+
+    /// A canceled press ended. After a failure the reset of its cancel reached no
+    /// executor, so its output still counted as held; the key is up now, and only
+    /// the worker's last reset is left to release that output. The release itself
+    /// was never delivered, as a row key's is not then.
+    fn settle_layer_release(&mut self, action: LayerAction) {
+        let bit = 1 << action.index();
+        if self.layer.holding & bit != 0 && self.hook.shared.recovery.load(SeqCst) != 0 {
+            self.layer.holding &= !bit;
+            self.hook.shared.flag(Recovery::ReleaseLost);
         }
     }
 
@@ -1209,6 +1224,9 @@ impl Callback {
                     && let Some(release) = reconciled.release
                 {
                     self.confirm(release);
+                }
+                if !down && let Some(action) = key.action() {
+                    self.settle_layer_release(action);
                 }
                 if let Some(action) = key.action()
                     && down

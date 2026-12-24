@@ -515,8 +515,8 @@ struct HookState {
     finished: bool,
     retirement: Option<Retirement>,
     start_error: bool,
-    /// The run's hook thread has not installed its hook.
-    uninstalled: bool,
+    /// The run's hook is not installed yet, or takes no new press.
+    not_serving: bool,
     /// What the hook last received when it was asked to stop.
     at_stop: Vec<Option<Published>>,
     /// The run's hook is gone with no key held, and what settling it returns.
@@ -558,8 +558,8 @@ impl Running for FakeRunning {
         state.stops += 1;
         state.at_stop.push(self.1.last());
     }
-    fn installed(&self) -> bool {
-        !self.0.lock().unwrap().uninstalled
+    fn serving(&self) -> bool {
+        !self.0.lock().unwrap().not_serving
     }
     fn finished(&self) -> bool {
         self.0.lock().unwrap().finished
