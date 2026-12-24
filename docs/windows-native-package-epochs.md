@@ -278,8 +278,8 @@ would leave part of it under its own name, which both readers refuse for good.
 
 The records of a Stop share one end instead (`Origin::records_end`): Retiring,
 Retired, the read-run retirement and the drain, and the look at the journal
-before them, which is tried again while another program has the journal or the
-last owner record open. They come after the keyboard release and the fan
+before them, which is tried again while another program has the journal, the
+`thermal-history` directory or the last owner record open. They come after the keyboard release and the fan
 handback and get what those left of the source drain's 2.9 seconds, or of its
 2 seconds without the keyboard, and 0.1 seconds more
 (`drain_plan::STOP_RECORDS`). Without a holder they take a few

@@ -343,13 +343,13 @@ impl Store {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn verify_journal_custody(&self) -> io::Result<()> {
-        self.owner_custody().map_err(|_| {
-            crate::installed::readiness::thermal_mutation::fatal_admission(
+        self.owner_custody().map_err(|cause| {
+            crate::installed::readiness::thermal_mutation::fatal_admission_over(
                 "Original protected thermal owner custody changed or cannot be authenticated.",
+                cause,
             )
         })
     }
-    /// `verify_journal_custody` with the error that ended it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn owner_custody(&self) -> io::Result<()> {
         self.check(&self.root, Policy::ROOT)?;
