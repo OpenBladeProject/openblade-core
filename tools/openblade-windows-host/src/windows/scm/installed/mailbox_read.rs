@@ -2286,10 +2286,14 @@ impl ReadSource {
         let value = value
             .with_device_verification(self.retained_verified())
             .with_observation(self.verification.transient());
+        // One sample for both: a second could lapse or lose its admission
+        // between them.
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
-        let value = value.with_keyboard_driver_mode(self.driver_mode_confirmed());
+        let driver_mode = self.driver_mode_confirmed();
+        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+        let value = value.with_keyboard_driver_mode(driver_mode);
         #[cfg(feature = "service-special-key-bindings-v1")]
-        let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        let value = value.with_special_keys(driver_mode == Some(true));
         #[cfg(feature = "service-cooling-pad-v1")]
         let value = with_cooling_pad(&self.cooling_pad, value);
         #[cfg(feature = "service-dynamic-lighting-v1")]

@@ -601,6 +601,31 @@ mod special_keys {
         assert_eq!(refresh(&rig), [withheld(), withheld()], "expired");
     }
 
+    /// The Driver mode and the pair that follows it come from one sample, so
+    /// an admission lost at any authorization of the projection withdraws both.
+    #[tokio::test]
+    async fn an_admission_lost_within_a_projection_never_splits_the_mode_from_the_pair() {
+        let rig = confirmed_driver_mode().await;
+        let latest = rig.publisher.borrow().active.clone();
+        let mut seen = Vec::new();
+        for admits in 0.. {
+            rig.custody.admits.store(admits, Ordering::Release);
+            let status = rig.source.project_device(latest.clone());
+            let left = rig.custody.admits.load(Ordering::Acquire);
+            let status = serde_json::to_value(status).unwrap();
+            let active = status["keyboardDriverModeActive"] == true;
+            let expected = if active { published() } else { withheld() };
+            assert_eq!(pair(&status), expected, "{admits}");
+            seen.push((status["deviceVerified"] == true, active));
+            if left > 0 {
+                break;
+            }
+        }
+        // One of them refused the mode of a laptop still verified.
+        assert!(seen.contains(&(true, false)), "{seen:?}");
+        assert_eq!(seen.last(), Some(&(true, true)));
+    }
+
     /// The recorded status carries every capability of the feature set the
     /// recording is for: rust.yml's `$specialKeysWide` without the Dynamic
     /// Lighting advisory, whose status field the recording lacks. The lane

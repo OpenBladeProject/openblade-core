@@ -11,7 +11,7 @@ use crate::discovery::performance::device_mode_tests::{KeyboardIo, keyboard_io_w
 use serde_json::Value;
 use std::{
     cell::Cell,
-    sync::atomic::{AtomicBool, AtomicU64},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize},
     time::Duration,
 };
 
@@ -29,6 +29,8 @@ pub(super) struct Custody {
     /// The low-power gate's generation, which only a resume advances.
     #[cfg(feature = "service-live-readings-v1")]
     pub(super) resume: AtomicU64,
+    /// How many more authorizations admit; every later one refuses.
+    pub(super) admits: AtomicUsize,
 }
 impl Custody {
     /// A live custody of device proof 7, at lifecycle epoch 1, after no
@@ -40,6 +42,7 @@ impl Custody {
             lifecycle: AtomicU64::new(1),
             #[cfg(feature = "service-live-readings-v1")]
             resume: AtomicU64::new(0),
+            admits: AtomicUsize::new(usize::MAX),
         }
     }
 }
@@ -51,7 +54,13 @@ impl ReadCustody for Custody {
         None
     }
     fn authorize(&self) -> Option<ReadAdmission> {
-        self.live.load(Ordering::Acquire).then(|| ReadAdmission {
+        let admits = self
+            .admits
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        (admits && self.live.load(Ordering::Acquire)).then(|| ReadAdmission {
             lifecycle: self.lifecycle.load(Ordering::Acquire),
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
