@@ -9,8 +9,11 @@ namespace OpenBlade.Deployment.Tests;
 // The Tray's reader over stores the real publisher wrote. Private filesystem
 // only: no image is started.
 [SupportedOSPlatform("windows")]
-public sealed class WindowsNativeSelectedAgentTests
+public sealed class WindowsNativeSelectedAgentTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string ManagedService = "\"C:\\Program Files\\OpenBlade\\OpenBlade.Service.exe\"";
 
     [Theory]

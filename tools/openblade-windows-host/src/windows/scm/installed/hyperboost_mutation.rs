@@ -10,11 +10,13 @@
 //! stop-on-ambiguity as every native thermal write. It stores no intent.
 //!
 //! - Entry writes the `hyperboost-enable` pair and settles only on an
-//!   independent read of HyperBoost with Automatic fans. Only the pad-less path
-//!   is admitted: the cooling pad is observed read-only by its hardware IDs
-//!   before the request and before each enable setter, and any pad or failed
-//!   observation refuses the entry. The pad-present path needs an interface
-//!   contract that is not reviewed for native use.
+//!   independent read of HyperBoost with Automatic fans. The cooling pad is
+//!   observed read-only before the request, which selects the path, and before
+//!   each enable setter, which must find the same path; a failed observation
+//!   refuses the entry. Both paths write the same pair, as managed's do.
+//!   Without the cooling pad backend (`service-cooling-pad-v1`) only the
+//!   pad-less path is admitted: the pad is then matched by its hardware IDs
+//!   alone, which does not establish the exact accessory.
 //! - Exit writes the saved performance destination at the fresh class directly
 //!   (`Plan::Direct`), or through managed's restore pair for a battery preset
 //!   (`Plan::RestoreThenBattery`). Managed first writes its owned base and then
@@ -72,6 +74,9 @@ use openblade_domain::thermal_observation::ObservedPerformance;
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "hyperboost_cleanup.rs"]
 pub(super) mod cleanup;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "hyperboost_pad.rs"]
+pub(super) mod pad;
 
 /// The exact model whose HyperBoost requests native serves, the thermal
 /// Reader's (`discovery::performance::OBSERVED_IDENTITY`). The status reads
@@ -80,7 +85,11 @@ pub(in super::super) const MODEL: &str = crate::discovery::performance::OBSERVED
 
 /// The cooling pad's USB identity (managed `HyperBoostEligibilitySource`,
 /// 1532:0F43), as Windows names it in an interface's hardware IDs.
-#[cfg(all(not(test), feature = "service-profile-triggers-v1"))]
+#[cfg(all(
+    not(test),
+    feature = "service-profile-triggers-v1",
+    not(feature = "service-cooling-pad-v1")
+))]
 pub(super) const PAD_HARDWARE_ID: &str = "VID_1532&PID_0F43";
 
 /// Managed `SetHyperBoostCoreAsync` replies, literally.
@@ -96,6 +105,7 @@ pub(super) const PAD_ABSENCE: &str = "Pad-less HyperBoost requires a fresh obser
 /// battery preset with Automatic fans reaches.
 pub(super) const ENTRY_BASE: &str = "HyperBoost requires confirmed Balanced performance with Automatic fans, or admitted direct entry from manual fan control.";
 /// Native replies with no managed counterpart.
+#[cfg(not(feature = "service-cooling-pad-v1"))]
 pub(super) const PAD_PRESENT: &str = "HyperBoost with the cooling pad connected is not available in this build. Disconnect the cooling pad to use pad-less HyperBoost.";
 pub(super) const JOURNAL_PENDING: &str = "HyperBoost recovery from the previous OpenBlade service is pending. Start that service once so it can finish, then try again.";
 /// An exit refused while a fan change this Service owns is outstanding. A
@@ -113,11 +123,11 @@ pub(super) const ACTIVE_USER: &str = "The active interactive Windows user is req
 
 /// A read-only observation of the cooling pad.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// Observed only by the native probe, which the lifecycle triggers compose.
+#[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
 pub(in super::super) enum Pad {
     Absent,
     Present,
-    // Observed only by the native probe, which the lifecycle triggers compose.
-    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
     ObservationFailed,
 }
 
@@ -205,13 +215,22 @@ impl Probes {
 /// interface (`hid_hardware_id_present`). Managed opens each interface with
 /// zero access and matches 1532:0F43 by its attributes; native admits absence
 /// only when no hardware ID names the pad and every ID was read.
-#[cfg(all(not(test), feature = "service-profile-triggers-v1"))]
+#[cfg(all(
+    not(test),
+    feature = "service-profile-triggers-v1",
+    not(feature = "service-cooling-pad-v1")
+))]
 fn observe_pad(cancelled: &AtomicBool) -> Pad {
     match crate::discovery::windows::hid_hardware_id_present(cancelled, PAD_HARDWARE_ID) {
         Ok(false) => Pad::Absent,
         Ok(true) => Pad::Present,
         Err(_) => Pad::ObservationFailed,
     }
+}
+/// Managed's own observation, which reads the exact accessory.
+#[cfg(all(not(test), feature = "service-cooling-pad-v1"))]
+fn observe_pad(cancelled: &AtomicBool) -> Pad {
+    pad::from(crate::cooling_pad::windows::observe_host(cancelled))
 }
 
 /// Why an exit wrote managed's Balanced restore and left the saved intent
@@ -277,7 +296,12 @@ pub(super) struct Step {
     /// The fresh reading an exit found already out of HyperBoost, from which
     /// a lifecycle exit settles ownership read-only (`Exited`).
     exited: Exited,
+    /// The pad an entry was admitted with: Absent or Present.
+    path: Path,
 }
+/// Where an entry leaves the pad path it was admitted on (managed
+/// `journalRequiresCoolingPad`).
+type Path = Arc<Mutex<Option<Pad>>>;
 /// Where an exit leaves the fresh reading that found firmware already out of
 /// HyperBoost (managed `RestoreFirmwareExitedHyperBoostForPowerSourceTransitionAsync`):
 /// nothing is written to firmware, and the lifecycle exit that kept this slot
@@ -291,7 +315,12 @@ impl Step {
             saved: Mutex::new(None),
             skipped: Mutex::new(None),
             exited: Exited::default(),
+            path: Path::default(),
         }
+    }
+    /// The pad the entry was admitted with.
+    fn path(&self) -> Option<Pad> {
+        self.path.lock().ok().and_then(|path| *path)
     }
     /// A lifecycle exit, with the `Exited` slot its caller keeps.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -418,6 +447,8 @@ impl RequestPermit {
                 profile.as_ref(),
                 baseline,
                 self.gpu_composed(),
+                // The exit writes its restore whatever the saved fans are.
+                PerformanceStep::Explicit,
             )?;
             let Some(cause) = selection.blocked else {
                 let Some(desired) = selection.desired else {
@@ -450,10 +481,11 @@ impl RequestPermit {
             self.accept(power, step, baseline, RESTORE_BASE, saved)?;
             return Ok(Some(RESTORE_BASE));
         }
-        // 7004-7023: a fresh pad observation selects the path. Native admits
-        // only the pad-less one, so a pad refuses here; a failed observation
+        // 7004-7023: a fresh pad observation selects the path; a failed one
         // selects pad-less, whose absence check (7142-7159) refuses below.
+        // Without the pad backend a pad refuses here.
         let pad = step.probes.pad(cancelled);
+        #[cfg(not(feature = "service-cooling-pad-v1"))]
         if pad == Pad::Present {
             return refuse(PAD_PRESENT, 2);
         }
@@ -494,10 +526,13 @@ impl RequestPermit {
         ) {
             return refuse(EXTERNAL_POWER, 2);
         }
-        // 7142-7159: fresh pad absence.
-        if pad != Pad::Absent {
+        // 7142-7159: fresh pad absence, or the exact pad. Managed observes a
+        // second time here; nothing ran since the observation above, and each
+        // setter observes again.
+        if pad == Pad::ObservationFailed {
             return refuse(PAD_ABSENCE, 2);
         }
+        *step.path.lock().map_err(|_| io::ErrorKind::Other)? = Some(pad);
         // The port's entry precondition (`ProductionBatteryPort.cs` 914-922),
         // which managed reaches only after every runtime gate above: a battery
         // preset with Automatic fans is refused here on external power, and
@@ -544,7 +579,8 @@ impl RequestPermit {
     }
     /// Managed's per-command revalidation of the enable pair
     /// (`revalidateEligibilityPerCommand`, `ApplyHyperBoostCommandOnceAsync`
-    /// 6806-6812): the pad must still be absent. Managed's journal is read
+    /// 6806-6812): the pad must still be on the path the entry was admitted
+    /// on (`requiredPadStatePerCommand`). Managed's journal is read
     /// again before every setter of either direction.
     pub(super) fn hyperboost_admits_setter(&self, step: &Step, cancelled: &AtomicBool) -> bool {
         if !step.probes.journal_safe() {
@@ -554,8 +590,12 @@ impl RequestPermit {
             });
             return false;
         }
-        if step.enable && step.probes.pad(cancelled) != Pad::Absent {
+        let path = step.path();
+        if step.enable && (path.is_none() || Some(step.probes.pad(cancelled)) != path) {
             self.set_cause(Cause::HyperBoost {
+                #[cfg(feature = "service-cooling-pad-v1")]
+                message: pad::refusal(path),
+                #[cfg(not(feature = "service-cooling-pad-v1"))]
                 message: PAD_ABSENCE,
                 status: 2,
             });
@@ -590,6 +630,8 @@ impl RequestPermit {
             }
             let skipped = step.skipped()?;
             let message = match (step.enable, destination, skipped) {
+                #[cfg(feature = "service-cooling-pad-v1")]
+                (true, _, _) if step.path() == Some(Pad::Present) => pad::ENTERED.into(),
                 (true, _, _) => ENTERED.into(),
                 (false, Some(_), Some(skipped)) => skipped.reply(step.saved()?),
                 // Managed's reply names the restored performance and fan
@@ -870,6 +912,8 @@ impl Runtime {
         };
         let _serial = self.gate.lock().await;
         let step = Step::new(enabled, probes);
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let path = step.path.clone();
         #[cfg(feature = "service-profile-triggers-v1")]
         let (exited, settle) = (
             step.exited.clone(),
@@ -896,6 +940,8 @@ impl Runtime {
                 },
             )
             .await?;
+        #[cfg(feature = "service-cooling-pad-v1")]
+        self.entered_with_pad(stepped.outcome.status, &path);
         // An explicit exit that found HyperBoost already off ends native
         // ownership, as managed's clears `ownsHyperBoost` and retires its
         // journal there (6965-6994): a HyperBoost entered outside OpenBlade

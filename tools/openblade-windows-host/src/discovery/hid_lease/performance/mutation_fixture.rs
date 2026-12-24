@@ -46,6 +46,9 @@ pub(crate) struct State {
     pub(crate) recommended: u8,
     pub(crate) selectors: [u8; 2],
     pub(crate) fans: [u8; 2],
+    // Firmware keeps one manual flag for both channels: a 0D/02 setter for
+    // either changes what both report.
+    pub(crate) shared_flag: bool,
     pub(crate) custom_levels: [u8; 2],
     // Acknowledge 0D/07 level setters without applying them.
     pub(crate) ignore_levels: bool,
@@ -58,9 +61,18 @@ pub(crate) struct State {
     // from that power read on.
     pub(crate) power_status: u8,
     pub(crate) change_power_status: Option<(usize, u8)>,
+    // The selectors and manual flags another program leaves by the time that
+    // 07/8C read is answered, so the next 0D/82 reads them.
+    pub(crate) change_channels: Option<(usize, [u8; 2], [u8; 2])>,
     // Windows ACLineStatus the test custody reports instead of deriving it
     // from the adapter level: Some(None) is unknown.
     pub(crate) windows_on_battery: Option<Option<bool>>,
+    // Windows samples answered one by one (`State::sample_windows`): a sample
+    // is named by how many 07/8C reads came before it and its 1-based place
+    // among the samples since the last of them. `windows_sample` is the
+    // latest one.
+    pub(crate) windows_samples: std::collections::BTreeMap<(usize, usize), Option<bool>>,
+    pub(crate) windows_sample: (usize, usize),
     pub(crate) change_windows: Option<(usize, Option<bool>)>,
     // Applied at the first port check after that power read's reply was
     // received: after the Reader's setter-time class decision, before its SET.
@@ -259,6 +271,21 @@ pub(crate) struct State {
     /// setter.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     pub(crate) one_shot_held: Option<Arc<AtomicBool>>,
+}
+impl State {
+    /// One Windows power sample: the scripted answer for it, once, or the
+    /// source the rig reads.
+    pub(crate) fn sample_windows(&mut self) -> Option<bool> {
+        let (reads, place) = self.windows_sample;
+        self.windows_sample = if reads == self.power_reads {
+            (reads, place + 1)
+        } else {
+            (self.power_reads, 1)
+        };
+        self.windows_samples
+            .remove(&self.windows_sample)
+            .unwrap_or_else(|| self.windows_on_battery.unwrap_or(Some(self.actual == 0)))
+    }
 }
 /// A scripted one-shot setter fault (`State::one_shot_fault`).
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -747,7 +774,11 @@ impl Port for MemoryPort {
                         let index = (payload[1] - 1) as usize;
                         if command == 2 {
                             s.selectors[index] = payload[2];
-                            s.fans[index] = payload[3];
+                            if s.shared_flag {
+                                s.fans = [payload[3]; 2];
+                            } else {
+                                s.fans[index] = payload[3];
+                            }
                         }
                         // 0D/07 [1, component, level]: CPU 1, GPU 2.
                         if command == 7 && !s.ignore_levels {
@@ -879,6 +910,11 @@ impl Port for MemoryPort {
                             && at == s.power_reads
                         {
                             s.power_status = status;
+                        }
+                        if let Some((at, selectors, fans)) = s.change_channels
+                            && at == s.power_reads
+                        {
+                            (s.selectors, s.fans) = (selectors, fans);
                         }
                         if let Some((at, windows)) = s.change_windows
                             && at == s.power_reads

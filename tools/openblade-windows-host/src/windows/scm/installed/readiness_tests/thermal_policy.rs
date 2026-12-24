@@ -188,7 +188,7 @@ async fn managed_reply_vectors_replay_through_the_dispatcher() {
 }
 
 /// A fresh exact-device reading (observeState), then the published member.
-async fn observed(rig: &Rig, n: u8) -> Value {
+pub(super) async fn observed(rig: &Rig, n: u8) -> Value {
     let observed = rig
         .request(json!({"operation":"observeState","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
@@ -199,7 +199,7 @@ async fn observed(rig: &Rig, n: u8) -> Value {
 /// The rig on battery, reading `selector` with Automatic fans. Native status
 /// reports every external class as the coarse class 3, which is unsettled
 /// power, so the battery class is the one a status classifies.
-fn on_battery(rig: &Rig, selector: u8) {
+pub(super) fn on_battery(rig: &Rig, selector: u8) {
     let mut state = rig.port.state.lock().unwrap();
     state.actual = 0;
     state.selectors = [selector; 2];

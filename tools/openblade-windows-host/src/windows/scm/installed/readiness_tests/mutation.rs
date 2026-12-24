@@ -1,6 +1,12 @@
 //! Prelisted fake-I/O installed dispatcher tests. Every root, SID, authority,
 //! metadata sample and native port is injected before a default resolver exists.
 use super::*;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "cleanup_admission.rs"]
+mod cleanup_admission;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "cooling_pad.rs"]
+mod cooling_pad;
 #[path = "disconnect.rs"]
 mod disconnect;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -616,6 +622,8 @@ impl Files for CustodialMemory {
 type CustodyHook = dyn Fn(&Custody) + Send + Sync;
 struct Custody {
     me: std::sync::Weak<Custody>,
+    // The loaded origin's lifetime, which the rig's Stop revokes.
+    origin: Arc<crate::origin_lifetime::Lifetime>,
     // Runs once, as the first cleanup row of this progress reaches the
     // custody and before its admission: after the permit's own
     // authorization of that row (`CustodialMemory::replace_cleanup`).
@@ -672,6 +680,8 @@ struct Custody {
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
     retired: AtomicBool,
+    // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
+    origin_revoked: AtomicBool,
     // One SCM notice delivered inside a later fresh authorization, after the
     // caller read its epoch: the race a second power notice can win. It
     // lands in the authorization after `notice_skip` others have passed.
@@ -713,6 +723,7 @@ impl Custody {
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
             laptop: Default::default(),
             me: me.clone(),
+            origin: Arc::default(),
             current_sid: StdMutex::new(SID.into()),
             current_session: AtomicUsize::new(7),
             current_console: AtomicBool::new(true),
@@ -743,6 +754,7 @@ impl Custody {
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             retired: AtomicBool::new(false),
+            origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
             refuse_at: AtomicUsize::new(0),
             notice_during_authorize: StdMutex::new(None),
@@ -833,8 +845,8 @@ impl ReadCustody for Custody {
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
-    // `ReadLease`'s low-power and display-off scopes: `authorize` at the
-    // scope's own gate generation (`CleanupScope::fence`).
+    // `ReadLease`'s low-power, display-off and left-pad scopes: `authorize`
+    // at the scope's own gate generation (`CleanupScope::fence`).
     #[cfg(any(
         feature = "service-keyboard-driver-mode-v1",
         all(
@@ -1003,8 +1015,7 @@ impl ReadCustody for Custody {
 }
 impl Fresh for Custody {
     fn on_battery(&self) -> Option<bool> {
-        let port = self.port.lock().unwrap();
-        port.windows_on_battery.unwrap_or(Some(port.actual == 0))
+        self.port.lock().unwrap().sample_windows()
     }
     // The same kind mapping as `WindowsGuard::power_generation`; the SCM
     // power-notice sample is `Rig::notice` (unclassified_external.rs).
@@ -1028,13 +1039,7 @@ impl Fresh for Custody {
     }
     fn verify_health(&self) -> io::Result<()> {
         self.verify_integrity()?;
-        if self.fatal_health.load(Ordering::Acquire) {
-            return Err(
-                crate::installed::readiness::thermal_mutation::fatal_admission(
-                    "injected controller admission lock poisoned",
-                ),
-            );
-        }
+        self.verify_controllers()?;
         self.lifecycle.verify_health()
     }
     fn authorize(&self) -> Option<ReadAdmission> {
@@ -1250,6 +1255,16 @@ impl Fresh for PinnedFresh {
     }
 }
 impl Custody {
+    fn verify_controllers(&self) -> io::Result<()> {
+        if self.fatal_health.load(Ordering::Acquire) {
+            return Err(
+                crate::installed::readiness::thermal_mutation::fatal_admission(
+                    "injected controller admission lock poisoned",
+                ),
+            );
+        }
+        Ok(())
+    }
     /// Blocks in the armed owned-Stop or cleanup authorization, as a slow
     /// Windows supplier would (`owned_stop_stall`). A job on paused time
     /// (`Fixture::worker`) measures its own progress on that clock, so the
@@ -1287,88 +1302,8 @@ fn advance_paused_clock(by: Duration) {
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     let _ = advance.as_mut().poll(&mut context);
 }
-/// Test model of `CleanupGuard`: the Service's cleanup admission, with no
-/// console session, SID or logon, at the lifecycle fence its scope pinned.
-/// Every authorization runs the native order (`thermal_native::admit_cleanup`)
-/// over the model's suppliers: fresh health for origin trust, the pinned
-/// fence, a known Windows AC line status, `fresh_refuse` (every refused
-/// Windows supplier) and `controller` for power and controllers, and the
-/// passed custody's cleanup admission of the scope.
 #[cfg(feature = "service-fan-mutation-v2")]
-use crate::installed::readiness::thermal_native::{Denial, admit_cleanup};
-#[cfg(feature = "service-fan-mutation-v2")]
-struct CleanupFresh {
-    custody: Arc<Custody>,
-    passed: Arc<dyn ReadCustody>,
-    scope: CleanupScope,
-    epoch: u64,
-}
-#[cfg(feature = "service-fan-mutation-v2")]
-impl CleanupFresh {
-    fn capture(
-        custody: Arc<Custody>,
-        passed: Arc<dyn ReadCustody>,
-        scope: CleanupScope,
-    ) -> io::Result<Arc<dyn Cleanup>> {
-        Fresh::verify_health(custody.as_ref())?;
-        let epoch = scope
-            .fence(&custody.lifecycle)
-            .ok_or(io::ErrorKind::PermissionDenied)?;
-        let fresh = Self {
-            custody,
-            passed,
-            scope,
-            epoch,
-        };
-        // As `CleanupGuard::capture`: a refusal whose cause is fatal is
-        // reported as fatal by the health check after it.
-        let proof = fresh.admit(scope);
-        Fresh::verify_health(fresh.custody.as_ref())?;
-        proof.map_err(Denial::error)?;
-        Ok(Arc::new(fresh))
-    }
-    fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
-        let c = &self.custody;
-        c.stall_owned_stop();
-        admit_cleanup(
-            || Fresh::verify_health(c.as_ref()).is_ok(),
-            || Some(true),
-            || scope.fence(&c.lifecycle) == Some(self.epoch),
-            || {
-                if c.fresh_refuse.load(Ordering::Acquire) || c.on_battery().is_none() {
-                    Err(Denial::Admission)
-                } else if c.controller.load(Ordering::Acquire) {
-                    Err(Denial::CompetingController)
-                } else {
-                    Ok(())
-                }
-            },
-            || self.passed.authorize_cleanup(scope),
-        )
-    }
-}
-#[cfg(feature = "service-fan-mutation-v2")]
-impl Cleanup for CleanupFresh {
-    fn scope(&self) -> CleanupScope {
-        self.scope
-    }
-    fn on_battery(&self) -> Option<bool> {
-        self.custody.on_battery()
-    }
-    fn verify_health(&self) -> io::Result<()> {
-        Fresh::verify_health(self.custody.as_ref())
-    }
-    fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit(self.scope).ok()
-    }
-    #[cfg(all(
-        feature = "service-hyperboost-v1",
-        feature = "service-profile-triggers-v1"
-    ))]
-    fn authorize_in_flight(&self) -> Option<ReadAdmission> {
-        self.admit(self.scope.in_flight()).ok()
-    }
-}
+use cleanup_admission::capture_cleanup;
 struct Origin(Arc<crate::loaded_origin::lifetime::Lifetime>, Arc<Custody>);
 impl StatusOrigin for Origin {
     fn power_epoch(&self) -> Option<u64> {
@@ -1380,8 +1315,12 @@ impl StatusOrigin for Origin {
     fn verify(&self) -> io::Result<()> {
         self.0.verify()
     }
-    fn revoke(&self) {
+    fn normal_stop(&self) {
         self.0.stop();
+    }
+    fn revoke(&self) {
+        self.1.origin_revoked.store(true, Ordering::Release);
+        self.0.lose_trust();
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())
@@ -1462,12 +1401,16 @@ struct HyperBoostProbes {
     /// until their job cancels them, as the native scan stops between its
     /// enumeration calls. 0 holds none.
     gate_stall_from: Arc<AtomicUsize>,
+    /// Runs inside each request gate's or exit's pad scan, before its result.
+    on_gate_scan: Arc<StdMutex<Option<ScanHook>>>,
     /// The gate scans that ended at their job's cancellation.
     gate_cancellations: Arc<AtomicUsize>,
     /// `None`: a read that fails.
     journal: Arc<std::sync::Mutex<Option<Option<Vec<u8>>>>>,
     journal_reads: Arc<AtomicUsize>,
 }
+#[cfg(feature = "service-hyperboost-v1")]
+type ScanHook = Arc<dyn Fn() + Send + Sync>;
 #[cfg(feature = "service-hyperboost-v1")]
 impl HyperBoostProbes {
     const STALL_UNTIL_CANCELLED: u8 = 1;
@@ -1483,6 +1426,7 @@ impl HyperBoostProbes {
             status_stall: Arc::default(),
             status_reads: Arc::default(),
             gate_stall_from: Arc::default(),
+            on_gate_scan: Arc::default(),
             gate_cancellations: Arc::default(),
             journal: Arc::new(std::sync::Mutex::new(Some(None))),
             journal_reads: Arc::default(),
@@ -1528,8 +1472,9 @@ impl HyperBoostProbes {
             self.observations.clone(),
         );
         let (journal, reads) = (self.journal.clone(), self.journal_reads.clone());
-        let (stall, cancellations) = (
+        let (stall, inside, cancellations) = (
             self.gate_stall_from.clone(),
+            self.on_gate_scan.clone(),
             self.gate_cancellations.clone(),
         );
         Probes::new(
@@ -1551,6 +1496,10 @@ impl HyperBoostProbes {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(1));
+                }
+                let inside = inside.lock().unwrap().clone();
+                if let Some(inside) = inside {
+                    inside();
                 }
                 let next = script.lock().unwrap().pop_front();
                 next.unwrap_or(*pad.lock().unwrap())
@@ -1872,7 +1821,7 @@ impl Rig {
         #[cfg(feature = "service-hyperboost-v1")]
         runtime.read_hyperboost(hyperboost.probes());
         let metadata = Arc::new(AtomicU8::new(0));
-        let origin = Arc::new(crate::loaded_origin::lifetime::Lifetime::default());
+        let origin = custody.origin.clone();
         #[cfg(feature = "service-hyperboost-v1")]
         let observed_hyperboost = hyperboost.status_probes();
         #[cfg(not(feature = "service-hyperboost-v1"))]
@@ -2024,7 +1973,10 @@ impl Rig {
     }
     /// Starts the Static renderer on a lit keyboard through an accepted
     /// `setLightingOverride`: managed's owned lighting policy scenario.
-    #[cfg(feature = "service-lighting-policy-v1")]
+    #[cfg(any(
+        feature = "service-lighting-policy-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
     async fn start_static_renderer(&self) {
         const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
         self.port.state.lock().unwrap().lighting = [0x40, 1, 0];
@@ -5827,7 +5779,7 @@ async fn a_write_port_that_fails_to_open_leaves_the_lane_and_owned_stop_working(
 fn fan_v2_strict_managed_shapes_and_target_validation() {
     use crate::service_status::StatusRequest;
     for mode in [0, 1, 2, 3] {
-        for rpm in [2000, 2100, 3700, 4000, 5400] {
+        for rpm in [2000, 2100, 3700, 4000, 5400, 5500] {
             assert!(
                 StatusRequest::decode(
                     &serde_json::to_vec(&fan_request(1, Some(mode), rpm)).unwrap()
@@ -5839,7 +5791,7 @@ fn fan_v2_strict_managed_shapes_and_target_validation() {
     assert!(
         StatusRequest::decode(&serde_json::to_vec(&fan_request(1, None, 3700)).unwrap()).is_ok()
     );
-    for rpm in [1999, 2001, 5500] {
+    for rpm in [1999, 2001, 5600] {
         assert!(
             StatusRequest::decode(&serde_json::to_vec(&fan_request(1, Some(1), rpm)).unwrap())
                 .is_err()
@@ -5874,6 +5826,10 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
         (2, 0, 3, 3700, 4, 12),
         (0, 1, 1, 4000, 2, 6),
         (2, 1, 0, 3700, 2, 6),
+        (5, 0, 1, 3700, 4, 12),
+        (5, 0, 3, 3700, 4, 12),
+        (5, 1, 1, 4000, 2, 6),
+        (5, 1, 0, 3700, 2, 6),
     ] {
         // A saved preset unlike the owner's selector: Stop must still keep the owner's.
         let r = fan_rig_with(selector, manual, if selector == 2 { 1 } else { 2 });
@@ -5914,6 +5870,27 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
                     "{p:?} timing {min}"
                 );
             }
+            // An entry under Performance or Silent reads the pair back after
+            // the state pair's wait, and before the targets.
+            if setters == 4 {
+                let last_state = state
+                    .sent
+                    .iter()
+                    .rposition(|(c, k, _, _)| (*c, *k) == (13, 2))
+                    .unwrap();
+                let read = last_state
+                    + state.sent[last_state..]
+                        .iter()
+                        .position(|(c, k, _, _)| *c == 13 && matches!(*k, 1 | 0x82))
+                        .unwrap();
+                let readback = state.sent[read].1 == 0x82;
+                assert_eq!(readback, selector != 0, "{selector}");
+                assert!(
+                    state.sent_at[read] - state.sent_at[last_state]
+                        >= std::time::Duration::from_millis(210),
+                    "{selector} readback timing"
+                );
+            }
             assert!(
                 state
                     .sent
@@ -5940,10 +5917,34 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
         assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50);
     }
 }
+/// Managed answers a manual target above the model's maximum with its
+/// capability refusal (`ControlCoordinator.Unsupported("Fans")`); native
+/// answers with the same text and stores and writes nothing.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_a_target_above_the_model_maximum_is_refused_with_a_reply() {
+    let r = fan_rig_with(0, 0, 1);
+    r.get().await;
+    let stored = r.files.read("manual-overrides.json").ok();
+    let mut curve = fan_request(102, Some(2), 3700);
+    curve["settings"]["manualCurve"]["gpu"][5]["speedRpm"] = json!(5500);
+    for request in [fan_request(101, Some(1), 5500), curve] {
+        let reply = r.request(request).await;
+        assert_eq!(reply["result"]["status"], 2, "{reply}");
+        assert_eq!(
+            reply["result"]["message"],
+            "Fans value is not supported by the verified capability table."
+        );
+    }
+    assert_eq!(r.files.read("manual-overrides.json").ok(), stored);
+    assert_eq!(r.port.state.lock().unwrap().writes, 0);
+    r.stop().await;
+}
+
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_noop_observation_and_pending_modes_never_mint_owner() {
-    let mut cases = vec![(0, 0, 0), (4, 0, 1), (5, 0, 1), (3, 0, 1), (7, 0, 1)];
+    let mut cases = vec![(0, 0, 0), (4, 0, 1), (7, 0, 1)];
     // ManualCurve has no native recipe without the curve loop; with it, the
     // request enters the curve (`readiness_tests/fan_curve_loop.rs`).
     if !cfg!(feature = "service-fan-curve-v1") {
@@ -5983,7 +5984,7 @@ async fn fan_v2_noop_observation_and_pending_modes_never_mint_owner() {
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_reserves_operation_and_stop_before_prepared_and_never_refills() {
-    for (selector, manual, remaining) in [(0, 1, 6usize), (0, 0, 10), (2, 0, 12)] {
+    for (selector, manual, remaining) in [(0, 1, 6usize), (0, 0, 10), (2, 0, 12), (5, 0, 12)] {
         for enough in [false, true] {
             let r = fan_rig(selector, manual);
             r.get().await;
@@ -6061,7 +6062,12 @@ async fn fan_v2_owned_updates_direct_auto_and_cleanup_refusals_preserve_evidence
                 windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
                 4,
             ),
-            _ => r.port.state.lock().unwrap().actual = 0,
+            // A battery reading Windows does not confirm.
+            _ => {
+                let mut state = r.port.state.lock().unwrap();
+                state.actual = 0;
+                state.windows_on_battery = Some(Some(false));
+            }
         };
         r.origin.stop();
         assert!(r.source.lock().await.drain().await.is_err());
@@ -6095,12 +6101,31 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
         current["status"]["fanControlOverride"]["fixedSpeedRpm"],
         3700
     );
-    r.port.state.lock().unwrap().actual = 0;
+    r.port.state.lock().unwrap().fans = [1, 0];
     r.origin.stop();
     assert!(r.source.lock().await.drain().await.is_err());
     let sent = r.port.state.lock().unwrap().sent.len();
     assert!(r.source.lock().await.drain().await.is_err());
     assert_eq!(r.port.state.lock().unwrap().sent.len(), sent);
+}
+
+/// A rig whose fixed fans this process wrote and whose console user has
+/// signed out since, with the Service's cleanup admission as `Runtime::native`
+/// composes it, or without it.
+#[cfg(feature = "service-fan-mutation-v2")]
+async fn signed_out_fan_owner(composed: bool) -> Rig {
+    let r = fan_rig_with(0, 0, 2);
+    r.custody.scoped_fresh.store(true, Ordering::Release);
+    r.get().await;
+    let outcome = r.request(fan_request(101, Some(1), 3700)).await;
+    assert_eq!(outcome["result"]["status"], 1, "{outcome}");
+    if composed {
+        let custody = r.custody.clone();
+        r.runtime
+            .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
+    }
+    r.custody.current_console.store(false, Ordering::Release);
+    r
 }
 
 /// With nobody signed in, so the owner's own console capture refuses,
@@ -6111,23 +6136,47 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_without_a_console_user_hands_fans_back() {
     for composed in [true, false] {
-        let r = fan_rig_with(0, 0, 2);
-        r.custody.scoped_fresh.store(true, Ordering::Release);
-        r.get().await;
-        let outcome = r.request(fan_request(101, Some(1), 3700)).await;
-        assert_eq!(outcome["result"]["status"], 1, "{outcome}");
-        if composed {
-            let custody = r.custody.clone();
-            r.runtime.read_cleanup(move |passed, scope| {
-                CleanupFresh::capture(custody.clone(), passed, scope)
-            });
-        }
-        r.custody.current_console.store(false, Ordering::Release);
+        let r = signed_out_fan_owner(composed).await;
         r.origin.stop();
         let stopped = r.drain().await;
         assert_eq!(stopped.is_ok(), composed, "{composed}");
         let fans = r.port.state.lock().unwrap().fans;
         assert_eq!(fans, if composed { [0, 0] } else { [1, 1] }, "{composed}");
+    }
+}
+
+/// The handback under the Service's cleanup admission takes it again before
+/// every row and setter: a competing controller that appears as a setter is
+/// sent leaves that setter's row unsettled, sends nothing after it and fails
+/// the Stop.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_ends_at_a_controller_between_its_setters() {
+    for (setter, fans, expected) in [
+        (1, [0, 1], &[31, 40][..]),
+        (2, [0, 0], &[31, 40, 41, 42][..]),
+    ] {
+        let r = signed_out_fan_owner(true).await;
+        let before = r.port.state.lock().unwrap().writes;
+        let rows = fan_rows(&r).len();
+        let custody = Arc::downgrade(&r.custody);
+        r.port.state.lock().unwrap().before_write = Some(Arc::new(move |number| {
+            if number == before + setter {
+                let custody = custody.upgrade().unwrap();
+                custody.controller.store(true, Ordering::Release);
+            }
+        }));
+        r.origin.stop();
+        assert!(r.drain().await.is_err(), "{setter}");
+        let state = r.port.state.lock().unwrap();
+        assert_eq!((state.writes - before, state.fans), (setter, fans));
+        drop(state);
+        let progress: Vec<_> = fan_rows(&r)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(progress, expected, "{setter}");
+        assert!(r.storage.outstanding_fan(), "{setter}");
     }
 }
 
@@ -6262,9 +6311,8 @@ async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_journals_pace() {
         let rows = fan_rows(&r).len();
         if !signed_in {
             let custody = r.custody.clone();
-            r.runtime.read_cleanup(move |passed, scope| {
-                CleanupFresh::capture(custody.clone(), passed, scope)
-            });
+            r.runtime
+                .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
             r.custody.current_console.store(false, Ordering::Release);
         }
         r.origin.stop();
@@ -6785,14 +6833,13 @@ async fn fan_requests_managed_rejects_store_nothing_and_submit_nothing() {
         let _ = r.source.lock().await.drain().await;
     }
     // Managed admits these: Fixed on battery without a saved override, and
-    // Fixed on AC with a saved Battery Saver. Both are stored; native has no
-    // fan recipe under the battery selectors, so neither is applied.
+    // Fixed on AC with a saved Battery Saver.
     for (actual, selector, saved) in [(0, 6, None), (15, 3, Some(3))] {
         let r = saved_override_fan_rig(actual, selector, saved);
         r.get().await;
         let out = r.request(fan_request(251, Some(1), 3700)).await;
-        assert_eq!(out["result"]["status"], 2, "{actual} {saved:?}: {out}");
-        assert_eq!(r.port.state.lock().unwrap().writes, 0);
+        assert_eq!(out["result"]["status"], 1, "{actual} {saved:?}: {out}");
+        assert_eq!(r.port.state.lock().unwrap().writes, 4);
         assert_eq!(
             r.files.document("manual-overrides.json")["overrides"]["fans"],
             1
@@ -6894,9 +6941,8 @@ async fn a_fan_request_under_windows_battery_drops_an_ac_temporary_from_its_chec
     // still reading full power. The reading's class keeps the temporary
     // (`observe_power(0)`), but managed's source is Battery, where the
     // temporary has expired: the check uses the battery profile, which admits
-    // Fixed. Native stores the request and, having no fan recipe under Silent,
-    // applies nothing. Managed applies it (see the Fixed-entry gap in the fan
-    // guide).
+    // Fixed. The adapter decides the recipe, so the entry under Silent applies,
+    // as managed's does.
     let r = saved_override_fan_rig(15, 0, None);
     r.get().await;
     let saved = r.set(206, value(0, 0)).await;
@@ -6904,20 +6950,15 @@ async fn a_fan_request_under_windows_battery_drops_an_ac_temporary_from_its_chec
     assert_eq!(r.storage.current_performance_override(0).unwrap(), Some(0));
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let writes = r.port.state.lock().unwrap().writes;
+    let sent = r.port.state.lock().unwrap().sent.len();
     let out = r.request(fan_request(257, Some(1), 3700)).await;
-    assert_eq!(out["result"]["status"], 2, "{out}");
-    assert!(
-        out["result"]["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("Fan override intent was stored."),
-        "{out}"
-    );
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    assert_eq!(mode_setters(&r, sent), [[1, 1, 5, 1], [1, 2, 5, 1]]);
     assert_eq!(
         r.files.document("manual-overrides.json")["overrides"]["fans"],
         1
     );
-    assert_eq!(r.port.state.lock().unwrap().writes, writes);
+    assert_eq!(r.port.state.lock().unwrap().writes, writes + 4);
     r.origin.stop();
     let _ = r.source.lock().await.drain().await;
 }
@@ -7610,11 +7651,11 @@ async fn an_unsupported_saved_custom_keeps_fans_manual_and_says_so() {
 
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
-async fn a_fan_return_carrying_a_battery_preset_needs_windows_ac_presence() {
-    // A Battery Saver override deferred under Fixed fans on AC power. The
-    // return applies it through managed `SetPerformanceAsync`
-    // (`allowBattery: false`), which refuses Windows battery before any
-    // write, battery presets included: nothing is prepared or written.
+async fn a_fan_return_carrying_a_battery_preset_needs_windows_to_agree() {
+    // A Battery Saver override deferred under Fixed fans on AC power. Managed
+    // admits its selectors on Windows battery without an adapter reading;
+    // native needs the reading to agree (`thermal_mutation::admits_class`), so
+    // an external one prepares and writes nothing.
     let r = handback_rig(0, 15, 3).await;
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let sent = r.port.state.lock().unwrap().sent.len();
@@ -7961,7 +8002,12 @@ async fn fan_foreign_selector_close_journals_match_the_shared_vector() {
 #[cfg(feature = "service-fan-mutation-v2")]
 async fn power_change_rig(start: u8, now: u8, observed: [u8; 2], fans: [u8; 2]) -> Rig {
     let r = foreign_selector_rig(0, observed, fans, start).await;
-    r.port.state.lock().unwrap().actual = now;
+    {
+        let mut state = r.port.state.lock().unwrap();
+        state.actual = now;
+        // Admitted Custom levels: High/High, the default, reads as no baseline.
+        state.custom_levels = [1, 2];
+    }
     if now != start {
         // Windows reports every source change (PBT_APMPOWERSTATUSCHANGE), which
         // advances the lifecycle epoch the owner's proof pins.
@@ -7980,8 +8026,8 @@ const POWER_CHANGES: [(u8, u8, [u8; 2]); 6] = [
     (15, 0, [3; 2]),
     (10, 0, [6; 2]),
     (15, 0, [0; 2]),
-    // Automatic fans under firmware Silent have no fan plan on either adapter.
-    (15, 15, [5; 2]),
+    // Automatic fans under firmware Custom have no fan plan on either adapter.
+    (15, 15, [4; 2]),
 ];
 /// The exact reply for each `POWER_CHANGES` case. The owner recorded Balanced
 /// and the saved preset is Performance: it is claimed only where Performance is
@@ -7996,7 +8042,7 @@ const POWER_CHANGE_REPLIES: [&str; 6] = [
     BATTERY_OVERRIDE_REJECTED,
     BATTERY_OVERRIDE_REJECTED,
     BATTERY_OVERRIDE_REJECTED,
-    "Automatic mode independently observed; no fan setter was submitted and no ownership was established. OpenBlade's earlier fan change under Balanced was released without a fan setter: firmware already reports Automatic fans under Silent. The saved Performance performance intent was not applied: submit a new performance request to apply it.",
+    "Automatic mode independently observed; no fan setter was submitted and no ownership was established. OpenBlade's earlier fan change under Balanced was released without a fan setter: firmware already reports Automatic fans under Custom. The saved Performance performance intent was not applied: submit a new performance request to apply it.",
 ];
 /// A fan request on battery while a saved persistent AC preset remains.
 #[cfg(feature = "service-fan-mutation-v2")]
@@ -8092,10 +8138,9 @@ async fn fan_manual_readback_after_a_power_change_keeps_its_existing_outcomes() 
         // With the POWEREVENT, Stop takes the settle-only permit, which cannot
         // journal a release. Without one (a PD renegotiation with AC still
         // online, or a class change after STOP_PENDING) the owner's own permit
-        // still authorizes Stop. On the limited adapter it hands back with the
-        // same commands (managed owned Stop admits any fresh external reading
-        // that agrees with Windows AC); battery refuses before 31, so the row
-        // stays a clean 30, not a pending release.
+        // still authorizes Stop. On the limited adapter and on battery it
+        // hands Balanced fans back with the same commands (managed owned Stop
+        // admits any fresh reading that agrees with Windows).
         for event in [true, false] {
             let r = if event {
                 power_change_rig(15, now, [0; 2], [1; 2]).await
@@ -8106,7 +8151,7 @@ async fn fan_manual_readback_after_a_power_change_keeps_its_existing_outcomes() 
             };
             let owned = owner_row(&r, 30);
             r.origin.stop();
-            if now == 10 && !event {
+            if !event {
                 r.stop().await;
                 assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50);
                 assert_eq!(fan_rows(&r).last().unwrap()["fan"]["source"], 0);
@@ -11471,9 +11516,15 @@ mod request_triggers;
 #[path = "thermal_policy.rs"]
 mod thermal_policy;
 
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_battery.rs"]
+mod fan_battery;
 #[cfg(feature = "service-battery-policy-v1")]
 #[path = "fan_publication.rs"]
 mod fan_publication;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_silent.rs"]
+mod fan_silent;
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override.rs"]
 mod firmware_override;

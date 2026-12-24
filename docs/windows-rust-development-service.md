@@ -493,12 +493,20 @@ too: `ReleaseDriverModeCoreAsync` checks the fan guardian, a pending
 reconciliation, controller presence and its detection warning, then the device
 provider's `FreshLightingCleanupAdmission` (exact-device probe and owned
 renderer access), and never a user (`ServiceControlRuntime.cs:13398-13520`,
-`WindowsVerifiedBladeDeviceProvider.cs:398-420`). Each authorization checks,
-fresh, in this order (`thermal_native::admit_cleanup`, which the test model
-shares):
+`WindowsVerifiedBladeDeviceProvider.cs:398-420`). The capture first
+checks the package's service artifact, whose capabilities must be exactly
+those of the composition (`origin_trust::MUTATION_CAPABILITIES`), and then
+authorizes once. That list ends at temporary charge, so an image with a later
+marker, such as the keyboard owner's or HyperBoost's, admits no capture yet.
+Each authorization checks, fresh, in this order
+(`thermal_native::admit_cleanup`):
 
-- origin and package trust for its scope: owned-Stop trust for Stop and
-  shutdown, ordinary trust for a suspend generation;
+- origin and package trust in its scope's form (`CleanupScope::trust`), which
+  the capture's artifact check uses too: owned-Stop trust for Stop and
+  shutdown, live trust for a suspend or display-off, and either for an exit in
+  flight that Stop overtakes. Stop revokes live trust before its cleanup is
+  captured, so a check of that cleanup that asked for live trust could never
+  pass;
 - the lifecycle fence its scope pinned (`Lifecycle::fence_for`), with origin
   commitment, before and after the Windows checks.
   `CleanupScope::OwnedStop` pins the ordinary epoch, so the gate refuses it in
@@ -534,6 +542,13 @@ each job only through
 `ReadSource::mutate_cleanup_in`, which requires the permit's admission to
 equal the custody's cleanup admission of that scope, and each journal row is
 written under that same scope (`ReadCustody::journal_replace_cleanup`).
+
+The rig tests capture the real `CleanupGuard` (`cleanup_admission.rs`). They
+script what the origin reads from its package, process and SCM
+(`TrustedOrigin`) and what the guard reads from Windows
+(`CleanupSuppliers`), and run production's trust, artifact, fence and order.
+The real package, process, SCM and Windows readings, and their time inside the
+Stop drain, are source-reviewed only: no owned Stop has run them on a laptop.
 
 ##### Shutdown release
 
@@ -836,6 +851,12 @@ packaging admission, attended on RZ09-0581:
 - An attended timing of the Driver-mode record write against its 25 ms
   floor, and physical validation.
 
+No owned Stop has written through the cleanup admission on a laptop yet. The
+keyboard release, the fan handback that the owner's own capture refuses and
+the HyperBoost exit each write there for the first time, and each authorization
+reads the package, process, SCM and controllers again inside the drain, so V3
+also records what those readings take.
+
 #### Live readings (read-only)
 
 A Service built with `service-live-readings-v1` serves an ObserveState that asks
@@ -845,6 +866,10 @@ for live readings instead of refusing it. The feature implies
 marker by name. A build without the feature still refuses the request with
 "Live readings are unavailable."
 
+- **Failed thermal read.** A job whose thermal read confirms nothing still
+  answers the battery power, fan speeds and temperatures that were read, as
+  managed's partial read does (`ReadObservedStateWithPartialAsync`). The
+  reply confirms no performance state. With no reading, the request fails.
 - **Fan speeds.** The read job sends the two 0D/88 getters of the exact
   RZ09-0581 capture (`rz09-0581-pid-02e0-bios-3.01-fan-rpm-fixture.json`,
   `productionWired`) after the thermal getters, only for an ObserveState that
@@ -1240,9 +1265,10 @@ same record for the same state.
   to what native serves: thermal (presets, Automatic fans, the Custom range,
   unclassified external power), fans (Automatic, Fixed and Maximum, the RPM
   range, direct transitions, manual fans on limited power, and the RPM range
-  for Balanced and Performance only, the presets `fan_recipe::Plan::select`
-  plans manual fans from), battery (charge limits 50 to 80 and protection
-  off), temporary charge (the temporary full charge, which
+  for every preset except Custom, the presets `fan_recipe::Plan::select` plans
+  manual fans from), battery (charge
+  limits 50 to 80 and protection off), temporary charge (the temporary full
+  charge, which
   `setFullChargeOverride` refuses without `service-temporary-charge-v1`),
   lighting (the nine admitted effects, the 6x17 layout and the logo modes;
   keyboard brightness and refresh rates only with profiles, which serve their
@@ -1288,17 +1314,17 @@ Known differences from managed:
   admits the pad path. The contract has no member for a pad-less-only
   writable HyperBoost, and native's refusal tells the user to disconnect the
   pad.
-- Native plans manual fans on AC and USB-C only (power sources 0 and 2, and
-  unclassified external power). On battery managed's
-  `PerformancePowerSourcePolicy` admits only BatterySaver and
-  BatteryBalanced, native's default desired preset there is BatterySaver,
-  and the record ranges neither, so the tray already refuses manual fans on
-  battery. The remaining case needs a desired Balanced or Performance preset
-  while on battery: managed's `FanControlPowerPolicy` would then admit Fixed
-  and Maximum, which native refuses. No path that produces one was found,
-  and the contract has no member for a per-source fan limit.
-- Under Silent, Custom or a battery preset the dashboard still lists Fixed
-  and Maximum, and choosing one reverts without a message
+- Native plans no manual fans under Custom, on any power source; managed enters
+  them there on external power. Under every other preset native plans them as
+  managed does, battery included, and refuses what managed refuses: a curve
+  and an entry under Performance or Silent on battery, and manual fans in a
+  battery preset on unclassified external power. There native also refuses to
+  return such fans to Automatic, which managed does. The record's ranges are
+  per preset, so they do not show these limits. [Fans on
+  battery](windows-rust-native-fans.md#fans-on-battery) lists the stricter
+  battery checks.
+- Under Custom the dashboard still lists Fixed and Maximum, and choosing one
+  reverts without a message
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
   command cannot run). This is reachable now that native derives
   `writesBlocked` and reports it false on a healthy read, after a write as well.
@@ -1354,7 +1380,8 @@ The archive is managed `DiagnosticArchiveProvider` and
 `DiagnosticBundleExporter` over evidence the Service already holds: the status a
 GET would answer the caller with, the diagnostic history, the host metadata and
 the static HID descriptors of the recognized model. No firmware command is
-sent, no report is read or sent and no storage is read on the export path. The
+sent, no report is read or sent, and the only stored file read is managed's
+HyperBoost ownership journal. The
 only HID handles it opens are the zero-access descriptor opens described under
 `hid-descriptors.json`. The status is a fresh observation, though: the export runs
 the Service's read worker once, which reads the power source, enumerates HID
@@ -1383,7 +1410,7 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 | `device-verification.json` | Managed's `NotObserved` record: native has no device verification cache. |
 | `firmware-queries.json` | The bounded record of the firmware getters this Service sent (below). |
 | `hid-descriptors.json` | Managed's `HidDescriptorDiagnosticReport` of the status model's exact VID/PID, read natively (below). |
-| `hyperboost-ownership.json` | Managed's `Missing` record: native has no HyperBoost ownership store. |
+| `hyperboost-ownership.json` | Managed's record of its ownership journal, in builds that read the journal (convergence or HyperBoost); `Missing` elsewhere. `restoreIntent` is null: it holds one user's saved settings and the journal names no owner. `valid` is null for a state other than `Relinquished`, which native does not check as managed does. |
 | `experimental-support.json` | Absent, as managed omits it without an experimental model. |
 | `logs.jsonl` | Empty: native has no `ILogger` or trace producer. |
 
@@ -1484,10 +1511,12 @@ The history is managed `DiagnosticHistory`: 2048 entries, 4 Mi characters and
 4096 characters a line, each value redacted, put on one line and truncated
 with `...[truncated]`, oldest first evicted and an oversized entry dropped. Like
 managed it lives only in process memory, so a restart starts empty and there is
-no file or ACL. The profile store is its one producer: each stored
-`updateProfiles` save records managed's `Service`/`Reconcile` `Stored`
-summary. Managed's reconciliation summaries have no native producer yet, and a
-composition without the profile store exports an empty history. A history
+no file or ACL. Stored requests record managed's `Service`/`Reconcile`
+summaries, among them `updateProfiles`, a reapply of changed settings and a
+firmware compatibility override. A reconciliation records each step it ran
+under `Performance` or `Fans`, as managed's full transition does. Managed's
+other summaries, such as a performance shortcut or the playback mute
+indicator, have no native producer. A history
 poisoned by a panicking producer is unreadable and fails the export with
 "Diagnostic history is unavailable."
 
@@ -1775,7 +1804,8 @@ pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting
 requests, refresh-rate changes, display-brightness presses, the profile
 triggers, the temporary-charge cancel on Battery, the lighting keepalive and
 frame stream, the keyboard Driver-mode owner's maintenance and release, and
-the owned HyperBoost exit at Stop, a suspend and a display-off.
+the owned HyperBoost exit at Stop, a suspend, a display-off and after the
+cooling pad left.
 A paused lifecycle cause runs once the pause clears, and a paused report's
 reconciliation stays owed for the next report. The fan
 handback at Stop still runs, unlike managed's: native reaches that firmware
@@ -2928,7 +2958,7 @@ What the native side does with each managed change:
 | 15 more models, shared product numbers and Windows names (#1102) | mirrored in the model contracts, the default Fn catalog, the evidence inventory and discovery ([Which model a laptop is](windows-native-model-contracts.md#which-model-a-laptop-is)). No backend is added for them |
 | Raw selectors 3 and 6 read as Battery Saver and Battery Balanced on every source-reviewed model (#1108) | mirrored in the contracts. RZ09-0581 already read them |
 | Custom levels a model does not offer (#1110) | mirrored for RZ09-0581, see below |
-| Automatic fans from a battery selector on an unread or rejected charger (#1109) | gap: refused, see [Manual fans under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector) |
+| Automatic fans from a battery selector on an unread or rejected charger (#1109) | ported for RZ09-0581, see [Manual fans under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector) |
 | Custom GPU Boost, profile schema 29, override schema 11, export schema 20 (#1103, #1105, #1106) | the stores, validators and migration are ported. Schema 28 and override schema 10 documents that hold GPU Boost are refused. RZ09-0581 does not offer it |
 | Undecodable member names end no server loop (#1101) | already refused as a malformed frame, now pinned by a test |
 | GPU mode and panel mode readouts (#1100) | in the contracts and the diagnostic export. RZ09-0581 has neither, so the Service publishes neither and sends no `0D/89` or `0D/8A` query |
@@ -2981,7 +3011,7 @@ version in each of them.
 Main's profile schema 28 is ported with it: a native Service that serves
 profiles publishes `coolingPad` inside `profiles` when a profile holds one (see
 [the thermal mutation guide](windows-native-thermal-mutation.md)). The status
-member `coolingPad` stays absent, because the native Service controls no pad.
+member `coolingPad` stays absent without `service-cooling-pad-v1`.
 The development host's protocol 51 projection publishes named fields without
 `profiles`, so it cannot carry the entry. Managed's
 `EnsureProfilesFitStatusFrameAsync`, which refuses a save whose status frame
@@ -3040,8 +3070,9 @@ protocol 80. The branch v90 `service.json`
 and `service-runtime.json` are frozen under `tests/data/ipc90`, and the
 development host closes every request in them without a reply.
 
-`lightingKept` is a member of `status.coolingPad`. The native Service has no
-cooling-pad backend and publishes no `coolingPad`, so a managed reader gets
+`lightingKept` is a member of `status.coolingPad`. A native Service without
+`service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md))
+publishes no `coolingPad`, so a managed reader gets
 its default cooling-pad status, with `lightingKept` false. A status that
 native carries verbatim from a managed peer keeps the member as that peer
 wrote it: the managed `*-v91.frames` fixtures and the two
@@ -3069,8 +3100,8 @@ admits:
 
 | Managed commits | Behavior | Why no native port |
 |---|---|---|
-| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | The native Service has no cooling-pad backend |
-| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop has no pad outcome |
+| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | Ported since, behind `service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md)) |
+| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop reports no failed pad cleanup, only a pad thread that does not end |
 
 ### Pending parity with main a8aea95f
 
@@ -3103,8 +3134,9 @@ no backend for it:
   nine models that native does not admit.
 - `confirmedState.localDimmingActive` is absent and decodes as null
   (unknown). The native Service has no local-dimming read.
-- `coolingPad` is absent. The native Service has no cooling-pad backend, so it
-  publishes neither the protocol 85 Auto mode and its profile nor protocol
+- `coolingPad` is absent in a build without `service-cooling-pad-v1`
+  ([Native cooling pad](windows-native-cooling-pad.md)), which then publishes
+  neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
 - `reportWindowsDynamicLightingAdvisory` gets managed's unsupported reply
   without `service-lighting-policy-v1`, and `clearLocalDimming` in every
@@ -3125,7 +3157,7 @@ supervisor.
 | 24966354, c91181b8 | GPU clock offsets on RZ09-0529 and RZ09-0530 (5e638b96 later removed the NVIDIA laptop-form gate) | does not apply: the native GPU clock offset writer (`service-gpu-clock-tuning-v1`) admits exact RZ09-0581 only |
 | a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
 | 0cf60756 | Writes stay open after a refused Maximum Fans restore | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
-| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | no native cooling-pad backend |
+| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | ported since, behind `service-cooling-pad-v1` |
 | 5dec9093, a1728389 | Windows Dynamic Lighting advisory | `service-dynamic-lighting-v1` and `agent-dynamic-lighting-v1`, not admitted for packaging |
 | 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend |
 | 520b7d03 and the lighting series | RZ09-0530 MCU edition key maps and MCU host lighting frames | no native backend |
@@ -3171,8 +3203,7 @@ pins them. No export case is allowlisted:
 | a4bc0874790d6d7b18e9e72d95524e75158bdc1f | `capability.hyperBoostBase.Turbo` | `Unavailable`, as the other base modes. |
 
 The export gaps listed under [Diagnostic export](#diagnostic-export-read-only)
-are unchanged: no reconciliation summaries, logs, device verification
-or HyperBoost ownership sources.
+are unchanged: no log lines or device verification record.
 
 ## Native SCM gate
 
