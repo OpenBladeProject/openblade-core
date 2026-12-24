@@ -228,7 +228,7 @@
     },
     {
       "test": "tests/Build.Tests/NativeRoles.Tests.ps1",
-      "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "build/BuildIdentity.ps1", "rust/*"]
+      "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "build/BuildIdentity.ps1", "build/Publish.ps1", "rust/*"]
     },
     {
       "test": "tests/Build.Tests/NativePackage.Tests.ps1",

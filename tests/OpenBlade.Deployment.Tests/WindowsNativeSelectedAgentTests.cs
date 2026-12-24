@@ -43,11 +43,11 @@ public sealed class WindowsNativeSelectedAgentTests : IDisposable
         Assert.Throws<IOException>(() => Directory.Move(directory, directory + "-moved"));
     }
 
-    // Each channel's InformationalVersion, as BuildIdentity.ps1 composes it.
+    // Each channel's managed product version. NativeRoles.Tests.ps1 derives them from what Publish.ps1 builds.
     [Theory]
     [InlineData("65535.1.2.0", "65535.1.2.0+", 40)]
     [InlineData("65535.1.2.3", "65535.1.2.3+", 40)]
-    [InlineData("0.87.2.0", "0.87.2", 0)]
+    [InlineData("0.87.2.0", "0.87.2+", 40)]
     [InlineData("0.87.2.4", "0.87.2-nightly.4+", 8)]
     [InlineData("0.87.2.65535", "0.87.2-nightly.65535+", 8)]
     public void VersionMatchesTheManagedFilesOfTheSameBuild(string packaged, string stated, int digits)

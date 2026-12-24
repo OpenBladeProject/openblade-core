@@ -296,14 +296,15 @@ function Get-OpenBladeNativeRoleVersion {
     )
 
     # The version that the images state in the Service status, logs, crash
-    # reports and exports. A release channel states what its managed programs do.
+    # reports and exports. Only a Nightly adds its channel. A Stable package's
+    # managed programs show the same text, because the SDK appends the revision
+    # there. A local development package does not state its own 65535 version.
     [xml]$properties = Get-Content -LiteralPath (Join-Path $Repository 'Directory.Build.props') -Raw
     $base = $properties.SelectSingleNode('//OpenBladeVersion').InnerText
-    if ($BuildChannel -cne 'LocalDev') {
-        return (Resolve-OpenBladeBuildIdentity -BaseVersion $base -Channel $BuildChannel -BuildRevision $BuildRevision -SourceRevision $Revision).InformationalVersion
+    if ($BuildChannel -ceq 'Nightly') {
+        return (Resolve-OpenBladeBuildIdentity -BaseVersion $base -Channel Nightly -BuildRevision $BuildRevision -SourceRevision $Revision).InformationalVersion
     }
     if ($BuildRevision -ne 0) { throw 'Only a Nightly build has a build revision.' }
-    # A local development package keeps the product version, not its own 65535 one.
     return "$base+$($Revision.Substring(0, 8))"
 }
 

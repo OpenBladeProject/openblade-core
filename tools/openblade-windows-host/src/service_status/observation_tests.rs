@@ -178,7 +178,6 @@ fn a_bound_build_states_the_version_of_its_channel() {
     let revision = "0123456789abcdef0123456789abcdef01234567";
     let stated = |named: &str| product_version::stated("1.2.3", named, revision);
     for named in [
-        "1.2.3",
         "1.2.3+01234567",
         "1.2.3-nightly.1+01234567",
         "1.2.3-nightly.65535+01234567",
@@ -187,11 +186,12 @@ fn a_bound_build_states_the_version_of_its_channel() {
     }
     for refused in [
         "",
-        " 1.2.3",
-        "1.2.3 ",
-        "1.2.30",
-        "1.2.4",
-        "1.2",
+        "1.2.3",
+        " 1.2.3+01234567",
+        "1.2.3+01234567 ",
+        "1.2.30+01234567",
+        "1.2.4+01234567",
+        "1.2+01234567",
         "1.2.3+",
         "1.2.3+0123456",
         "1.2.3+012345678",

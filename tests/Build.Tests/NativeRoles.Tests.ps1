@@ -248,7 +248,7 @@ try {
 
         # A release channel states the version of its managed programs, in both builds.
         foreach ($channel in @(
-            @{ Name = 'Stable'; Number = 0; Version = '1.2.3' },
+            @{ Name = 'Stable'; Number = 0; Version = "1.2.3+$short" },
             @{ Name = 'Nightly'; Number = 7; Version = "1.2.3-nightly.7+$short" },
             @{ Name = 'Nightly'; Number = 65535; Version = "1.2.3-nightly.65535+$short" }
         )) {
@@ -261,7 +261,7 @@ try {
         }
         $builds.Clear()
         foreach ($channel in @(
-            @{ Name = 'Stable'; Number = 7; Expected = '*Stable builds must use build revision 0*' },
+            @{ Name = 'Stable'; Number = 7; Expected = '*Only a Nightly build*' },
             @{ Name = 'Nightly'; Number = 0; Expected = '*non-zero build revision*' },
             @{ Name = 'LocalDev'; Number = 7; Expected = '*Only a Nightly build*' },
             @{ Name = 'Preview'; Number = 0; Expected = '*BuildChannel*' }
@@ -306,9 +306,14 @@ try {
 
         # A package is compared only at the revision and path that it records.
         $recordedPath = Join-Path $testRoot 'provenance.json'
+        $case = @{}
+        Assert-OpenBladeNativeRolesReproduce -ProvenancePath (Join-Path $package 'OpenBlade.NativeRoles.provenance.json') -Repository $repo `
+            -CrateDirectory $vendor -CrateConfiguration $lockPath -TargetDirectory (Join-Path $testRoot 'same') -Destination $testRoot
         foreach ($change in @(
             @{ Property = 'sourceRevision'; Value = 'e' * 40; Expected = '*recorded revision is not checked out*' },
-            @{ Property = 'sourceDirectory'; Value = 'C:\elsewhere'; Expected = '*recorded checkout path differs*' }
+            @{ Property = 'sourceDirectory'; Value = 'C:\elsewhere'; Expected = '*recorded checkout path differs*' },
+            # The fixture's images state the version they are given, as real ones do.
+            @{ Property = 'productVersion'; Value = "1.2.4+$short"; Expected = '*Two builds of the service image differ*' }
         )) {
             $changed = $provenance | ConvertTo-Json -Depth 8 | ConvertFrom-Json
             $changed.($change.Property) = $change.Value
@@ -321,9 +326,27 @@ try {
     }
     Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment
 
+    # The managed programs of each release channel, from what Publish.ps1 passes to the build and what
+    # the build makes of it. BuildIdentity.ps1 alone does not say: Stable takes the SDK's own text.
+    $publish = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repository 'build/Publish.ps1'), [ref]$null, [ref]$null)
+    $versionArguments = @($publish.EndBlock.Statements | Where-Object { $_.Extent.Text.StartsWith("if (`$buildIdentity.Channel -ne 'Stable')") })
+    Assert-True ($versionArguments.Count -eq 1 -and [regex]::Matches($publish.Extent.Text, 'property:InformationalVersion').Count -eq 1) 'Publish.ps1 must choose the version in one place.'
+    $head = & git -C $repository rev-parse HEAD
+    [xml]$properties = Get-Content -LiteralPath (Join-Path $repository 'Directory.Build.props') -Raw
+    foreach ($channel in @(@{ Name = 'Stable'; Number = 0; Digits = 40 }, @{ Name = 'Nightly'; Number = 7; Digits = 8 })) {
+        $buildIdentity = Resolve-OpenBladeBuildIdentity -BaseVersion $properties.SelectSingleNode('//OpenBladeVersion').InnerText -Channel $channel.Name -BuildRevision $channel.Number -SourceRevision $head
+        $publishArguments = @()
+        . ([scriptblock]::Create($versionArguments[0].Extent.Text))
+        $managed = & dotnet msbuild (Join-Path $repository 'src/OpenBlade.Contracts/OpenBlade.Contracts.csproj') -target:AddSourceRevisionToInformationalVersion -getProperty:InformationalVersion @publishArguments
+        Assert-True ($LASTEXITCODE -eq 0) "The managed $($channel.Name) version could not be read: $managed"
+        $native = Get-OpenBladeNativeRoleVersion -Repository $repository -BuildChannel $channel.Name -BuildRevision $channel.Number -Revision $head
+        # OpenBladeProductVersion.Read shows at most eight digits of the revision, which the images state.
+        Assert-True ($managed -cmatch "\+[0-9a-f]{$($channel.Digits)}\z" -and $native -ceq ($managed -creplace '(?<=\+[0-9a-f]{8})[0-9a-f]+\z', '')) "$($channel.Name) images state '$native' and the managed programs '$managed'."
+    }
+
     # CI: the list reaches the managed reader's tests, and this suite covers the recipe.
     $deployment = 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj'
-    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1')) {
+    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1', 'build/Publish.ps1')) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($path)
         Assert-True ($plan.Mode -cne 'full' -and $plan.ContractTests -ccontains 'tests/Build.Tests/NativeRoles.Tests.ps1') "$path must select this suite."
         Assert-True (($plan.TestProjects -ccontains $deployment) -eq ($path -like '*.json')) "$path selects the wrong managed tests."

@@ -18,17 +18,13 @@ pub(crate) fn defined(props: &str) -> Option<&str> {
 }
 
 /// Whether `named` is a version that a build of `version` at `revision` may
-/// state. `BuildIdentity.ps1` gives a Stable package `X.Y.Z` and a Nightly
-/// `X.Y.Z-nightly.N+<rev>`. A local development package and a role build
-/// outside a package state `X.Y.Z+<rev>`. `<rev>` is the first eight digits.
+/// state: `X.Y.Z-nightly.N+<rev>` for a Nightly and `X.Y.Z+<rev>` for every
+/// other channel, where `<rev>` is the revision's first eight digits.
 fn names_build(named: &str, version: &str, revision: &str) -> bool {
-    let Some(rest) = named.strip_prefix(version) else {
-        return false;
-    };
-    if rest.is_empty() {
-        return true;
-    }
-    let Some((channel, metadata)) = rest.split_once('+') else {
+    let Some((channel, metadata)) = named
+        .strip_prefix(version)
+        .and_then(|rest| rest.split_once('+'))
+    else {
         return false;
     };
     // The number holds no `+`, so the parse admits digits alone.

@@ -775,8 +775,8 @@ Decisions that differ from the managed Tray or need a reason:
   Tray traces the reason and still exits.
 - About shows the package version from roles.bin for both components, because
   the native images carry no version resource. The text is the one the managed
-  files of that build state: `X.Y.Z` for Stable, `X.Y.Z-nightly.N+<rev>` for a
-  Nightly, whose number is the fourth part in roles.bin, and `65535.x.y.z+<rev>`
+  files of that build state: `X.Y.Z+<rev>` for Stable, `X.Y.Z-nightly.N+<rev>` for
+  a Nightly, whose number is the fourth part in roles.bin, and `65535.x.y.z+<rev>`
   for local development. It shows Unavailable when the selection is refused.
 - THX setup keeps its managed host in %ProgramFiles% for either backend (see
   [THX audio](windows-native-agent-thx-audio.md)), but does not start while the

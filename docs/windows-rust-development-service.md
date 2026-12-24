@@ -2252,7 +2252,7 @@ Differences from managed:
   read every 15 s until it succeeds or the third fails.
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
-- `serviceVersion` is managed's for a Stable package (`X.Y.Z`) and a Nightly
+- `serviceVersion` is managed's for a Stable package (`X.Y.Z+<rev>`) and a Nightly
   (`X.Y.Z-nightly.N+<rev>`). For a local development deployment managed shows
   `65535.x.y.z+<rev>` and native `X.Y.Z+<rev>`. See
   [the version the images state](windows-native-role-build.md#the-version-the-images-state).

@@ -98,14 +98,13 @@ jobs:
           $base = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode('//OpenBladeVersion').InnerText
           $commit = $env:GITHUB_SHA.Substring(0, 8)
           $expected = switch -CaseSensitive ($env:CHANNEL) {
-            'Stable' { $base }
             'Nightly' { "$base-nightly.$([int]$env:REVISION)+$commit" }
-            'LocalDev' { "$base+$commit" }
+            default { "$base+$commit" }
           }
           $output = Join-Path $env:RUNNER_TEMP 'native-roles'
           $recorded = (Get-Content (Join-Path $output 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json).productVersion
           if ($recorded -cne $expected) { throw "The provenance states '$recorded', not '$expected'." }
-          $form = "$([regex]::Escape($base))(-nightly\.[0-9]+)?(\+[0-9a-f]{8})?"
+          $form = "$([regex]::Escape($base))(-nightly\.[0-9]+)?\+[0-9a-f]{8}"
           $images = @(Get-ChildItem $output -Filter *.exe)
           if ($images.Count -eq 0) { throw 'There is no image to check.' }
           foreach ($image in $images) {

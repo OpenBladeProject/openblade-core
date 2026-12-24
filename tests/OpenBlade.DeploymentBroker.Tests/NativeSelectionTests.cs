@@ -256,6 +256,24 @@ public sealed class NativeSelectionTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => ReadAsync(store.Open));
     }
 
+    // Publish.ps1 sets no version for a Stable release, so its managed files
+    // state what this build gives the broker's own assembly.
+    [Fact]
+    public async Task Payload_AcceptsTheNativeImagesOfItsStableBuild()
+    {
+        string stable = typeof(WindowsBrokerInstalledStateVerifier).Assembly.Location;
+        InstallManagedPayload(stable);
+        string stated = FileVersionInfo.GetVersionInfo(stable).ProductVersion!;
+        Assert.Matches(@"^[0-9]+\.[0-9]+\.[0-9]+\+[0-9a-f]{40}$", stated);
+        string[] parts = stated.Split('+');
+        store.Commit(parts[0] + ".0", parts[1]);
+
+        Assert.Equal(stated, (await ReadAsync(store.Open)).ProductVersion);
+
+        store.Commit(parts[0] + ".1", parts[1]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReadAsync(store.Open));
+    }
+
     // The managed bytes as before, then the package record and each native image.
     // Another package of the same build is another payload.
     [Fact]
@@ -586,9 +604,14 @@ public sealed class NativeSelectionTests : IDisposable
     // target build.
     private void InstallManagedPayload()
     {
-        Directory.CreateDirectory(InstallDirectory);
         string source = typeof(NativeSelectionTests).Assembly.Location;
         Assert.Equal($"{TargetVersion}+{TargetRevision}", FileVersionInfo.GetVersionInfo(source).ProductVersion);
+        InstallManagedPayload(source);
+    }
+
+    private void InstallManagedPayload(string source)
+    {
+        Directory.CreateDirectory(InstallDirectory);
         foreach (string name in WindowsBrokerInstalledStateVerifier.ProtectedPayloadRelativePaths)
         {
             File.Copy(source, Path.Combine(InstallDirectory, name));

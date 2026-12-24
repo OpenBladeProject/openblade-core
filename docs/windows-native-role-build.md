@@ -34,14 +34,14 @@ reports and diagnostic exports. `-BuildChannel` and `-BuildRevision` choose it:
 
 | Channel | Version |
 | --- | --- |
-| `Stable` | `X.Y.Z` |
 | `Nightly` with `-BuildRevision N` | `X.Y.Z-nightly.N+<rev>` |
-| `LocalDev`, the default | `X.Y.Z+<rev>` |
+| `Stable`, and `LocalDev`, the default | `X.Y.Z+<rev>` |
 
 `X.Y.Z` comes from `Directory.Build.props` and `<rev>` is the first eight digits
 of the source revision. Stable and Nightly images state what the managed programs
-of that release state. `Publish-NativePackage.ps1` passes the channel of its
-package.
+of that release show. A Stable program file holds the whole revision, because
+`Publish.ps1` leaves its version to the SDK; the programs show eight digits of it.
+`Publish-NativePackage.ps1` passes the channel of its package.
 
 The script hands the version to `build.rs` as `OPENBLADE_NATIVE_VERSION`. A bound
 build stops when it is missing, has another form, or names another product version
