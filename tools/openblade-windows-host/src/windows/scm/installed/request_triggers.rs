@@ -1478,7 +1478,7 @@ impl Runtime {
 
     /// Ends the startup reconciliation a pair without a report owes, so a test
     /// sees only the debts of its own requests.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "service-hyperboost-v1"))]
     pub(in super::super) fn settle_debt_for_tests(&self, sid: &str, session: u32) {
         self.owe((sid.to_owned(), session), Debt::Settled);
     }
