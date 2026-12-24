@@ -20,7 +20,7 @@ use std::sync::mpsc;
 const EXIT_VECTORS: &str =
     include_str!("../../../../../tests/data/hyperboost-gpu-exit-vectors.json");
 const NOT_RESTORED: &str =
-    "HyperBoost is off, but the prior performance intent was not fully restored.";
+    "HyperBoost is off, but the prior performance or fan intent was not fully restored.";
 const NO_RETRY: &str = "OpenBlade will not retry an indeterminate write.";
 
 /// Saved Balanced on both adapters, with enabled tuning 125/500 plugged in.
@@ -102,10 +102,8 @@ fn state(lane: &Lane) -> State {
 /// each managed row replays on the native dispatcher from the same saved
 /// Balanced intent with tuning 125/500 and the same GPU state, and matches
 /// its status, firmware destination, NVML writes, driver offsets and
-/// management state, except for these deviations, each asserted literally:
+/// management state, except for one deviation, asserted literally:
 ///
-/// - The reply names the performance intent only, as for every native exit:
-///   " and fan intent" and " or fan" are dropped.
 /// - refusedRange: managed also sets its HyperBoost journal safety block,
 ///   which blocks later writes. Native keeps no such journal and fences only
 ///   an uncertain GPU submission, so writes stay admitted.
@@ -138,14 +136,9 @@ async fn managed_gpu_exit_vectors_replay_through_the_dispatcher() {
         }
         let sets = fake.sets();
         let result = rig.hyperboost(1, false).await;
-        let message = row["message"]
-            .as_str()
-            .unwrap()
-            .replace(" and fan intent is restored", " is restored")
-            .replace("performance or fan intent", "performance intent");
         assert_eq!(
             result["result"],
-            json!({"status":row["status"],"message":message}),
+            json!({"status":row["status"],"message":row["message"]}),
             "{name}"
         );
         assert_eq!(row["hyperBoostWrites"], 1, "{name}");
@@ -187,6 +180,49 @@ async fn managed_gpu_exit_vectors_replay_through_the_dispatcher() {
             row["writesBlocked"].as_bool().unwrap() && name != "refusedRange",
             "{name}"
         );
+        rig.stop().await;
+    }
+}
+
+/// Managed's restore returns before its fan half when the performance half did
+/// not complete, the GPU included: a refused tuning leaves saved manual fans
+/// unwritten, and a restored one is followed by them.
+#[tokio::test]
+async fn saved_manual_fans_follow_only_a_restored_gpu_half() {
+    for refused in [true, false] {
+        let fake = Fake::new(0, 0);
+        let files = tuned_files();
+        let mut document = files.document("profiles.json");
+        document["profiles"]["pluggedIn"]["fans"] = json!(1);
+        document["profiles"]["pluggedIn"]["fanControl"] =
+            crate::installed::readiness::thermal_storage::legacy_fan(1);
+        files.put("profiles.json", document);
+        files.commit_configuration();
+        let (rig, lane) = rig_with(files, &fake, |_| active());
+        *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+        manage(&lane);
+        reset_outside(&fake);
+        if refused {
+            // The driver's core range no longer contains 125.
+            fake.with(|d| d.core.1 = 100);
+        }
+        let result = rig.hyperboost(1, false).await;
+        let message = result["result"]["message"].as_str().unwrap();
+        let fans = rig.port.state.lock().unwrap().fans;
+        if refused {
+            assert_eq!(result["result"]["status"], 3, "{result}");
+            assert!(message.starts_with(NOT_RESTORED), "{message}");
+            assert_eq!(fans, [0; 2]);
+            assert_eq!(setters(&rig).len(), 2);
+        } else {
+            assert_eq!(
+                result["result"],
+                json!({"status":1,"message":"HyperBoost is off and the prior Balanced performance and fan intent is restored."}),
+            );
+            assert_eq!(fans, [1; 2]);
+            assert_eq!(fake.current(), (125, 500));
+        }
+        rig.origin.stop();
         rig.stop().await;
     }
 }
@@ -371,7 +407,7 @@ async fn a_slow_device_exits_with_a_gpu_only_half() {
     rig.port.state.lock().unwrap().latency = None;
     assert_eq!(
         result["result"],
-        json!({"status":1,"message":"HyperBoost is off and the prior Balanced performance is restored."}),
+        json!({"status":1,"message":"HyperBoost is off and the prior Balanced performance and fan intent is restored."}),
         "{result}"
     );
     assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);

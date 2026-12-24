@@ -45,7 +45,7 @@ use windows_sys::Win32::{
 
 use super::{
     admission::{Admission, Endpoint, Failure as AdmissionFailure},
-    device, process,
+    device,
     supervisor::run,
     supplier::WindowsSupplier,
     worker::{self, Bracket, Unavailable},
@@ -166,7 +166,7 @@ use no_row::NoRow;
 pub(crate) struct WorkerMachine {
     /// The supervisor whose Agent the function row's relay connects to.
     #[cfg(feature = "agent-function-row-v1")]
-    supervisor: process::Process,
+    supervisor: super::process::Process,
 }
 
 impl WorkerMachine {
@@ -176,7 +176,7 @@ impl WorkerMachine {
         let _ = supervisor;
         Ok(Self {
             #[cfg(feature = "agent-function-row-v1")]
-            supervisor: process::Process::open(supervisor)?,
+            supervisor: super::process::Process::open(supervisor)?,
         })
     }
 }

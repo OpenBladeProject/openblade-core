@@ -1788,6 +1788,13 @@ struct Diagnostics {
 pub(crate) struct Snapshot {
     #[serde(skip)]
     read_confirmation: Option<ReadConfirmation>,
+    // A mutation's result that ends every earlier reading (`end_earlier_readings`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[serde(skip)]
+    ends_earlier_readings: bool,
     // Private projection authority is local evidence, never supplied by wire JSON.
     #[serde(skip)]
     private_user_sid: Option<String>,
@@ -2019,6 +2026,11 @@ impl Snapshot {
 
         Self {
             read_confirmation: None,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            ends_earlier_readings: false,
             private_user_sid: None,
             diagnostics: Diagnostics {
                 public: message.clone(),
@@ -3418,6 +3430,24 @@ impl Snapshot {
         self.read_confirmation = None;
         self.writes_blocked = true;
         self
+    }
+    /// The result of a request whose HyperBoost exit was confirmed: a reading
+    /// taken before it shows HyperBoost on, so none stays published when this
+    /// result has no current reading of its own (`ReadSource::rebase_mutation`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn end_earlier_readings(mut self) -> Self {
+        self.ends_earlier_readings = true;
+        self
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn ends_earlier_readings(&self) -> bool {
+        self.ends_earlier_readings
     }
     /// Commit a mutation delta against the latest public facts, synchronously.
     /// A Stored request never copies or renews another operation's read witness.

@@ -1706,7 +1706,8 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
     }
 }
 
-/// A request that may reconcile saved intent after it has committed
+/// A request that may reconcile saved intent after it has committed, or a
+/// HyperBoost exit, which returns the saved fans after it has confirmed
 /// (`service-profile-triggers-v1`). Its runtime bounds itself instead of the
 /// outer wait: it refuses before committing once the deadline has passed,
 /// after committing each step refuses at its measured pace, and a step still
@@ -1721,6 +1722,9 @@ fn reconciles(request: &StatusRequest) -> bool {
             StatusRequest::ReportApplicationContext { .. }
                 | StatusRequest::UpdateProfiles { .. }
                 | StatusRequest::ReapplyChangedSettings { .. }
+                // An exit returns the saved fans after its own step
+                // (`Runtime::set_hyperboost`); an entry is one step.
+                | StatusRequest::SetHyperBoost { enabled: false, .. }
         )
         // A Fan Stop mode request waits for the guardian owner under the
         // controller's own budgets (`fan_stop::controller`), which outlast
