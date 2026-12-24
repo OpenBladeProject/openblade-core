@@ -96,6 +96,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
         () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
+    // The installation and the machine data, which only administrators may change.
+    internal Func<string, WindowsNativeEpochFiles> OpenProtectedFolder { get; set; } = WindowsNativeEpochFiles.OpenProtected;
+    private SetupSwitchFromManaged SwitchFromManaged => new(paths.MachineDataDirectory, OpenProtectedFolder, SetupOwnerAccount.Windows);
     internal void BindExistingNativeSelection(WindowsNativeInstalledSelection? selection)
     {
         priorNativeSelection = selection;
@@ -284,6 +287,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                     : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
                 ManagedStartRefusal = DescribeManagedStartRefusal(store),
+                // Only a switch from managed. No managed Service ran since a
+                // native one took over, so an upgrade of that one skips this.
+                NativeSwitchRefusal = incomingMailbox is not null && priorNativeSelection is null && state is not null
+                    ? SwitchFromManaged.DescribeRefusalBeforeStop() : null,
             },
             new(
                 tray,
@@ -376,6 +383,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             var transfer = managedTransfer ?? throw new IOException("Managed handoff request was not retained.");
             await SetupManagedMailboxAdmission.ConfirmAsync(managedStop, transfer,
                 TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
+            // The stop itself may leave a HyperBoost restore or a laptop control
+            // unfinished. Not before the exit is confirmed: without that record
+            // the managed Service could not start again after this refusal.
+            SwitchFromManaged.RequireFinishedAfterStop();
             (selectedNativeTransaction ?? throw new IOException("Native payload must be staged before managed handoff."))
                 .BindManagedHandoff(transfer);
             managedTransfer = null;
@@ -460,8 +471,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             var identity = authenticated.AuthenticateInstalled(paths.InstallDirectory);
             if (identity.Executable != run.Executable || identity.Closure != run.Assembly || identity.Module != run.Module)
             { throw new IOException("Managed original build differs from its signed preserved package."); }
-            using var installed = WindowsNativeEpochFiles.OpenProtected(paths.InstallDirectory);
-            using var executable = installed.OpenFile(Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe"));
+            using var installed = OpenProtectedFolder(paths.InstallDirectory);
+            using var executable = installed.OpenFile(Path.Combine(installed.Root, "OpenBlade.Service.exe"));
             string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(executable));
             if (digest != run.Executable) { throw new IOException("Managed handoff build differs from the original run."); }
             original = RetainPredecessorProcess(await ReadPredecessorService(token),

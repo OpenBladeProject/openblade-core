@@ -183,9 +183,9 @@ async fn recovery_answers_from_the_managed_journal_and_writes_nothing() {
         ),
         (Some(Some(journal_in(0))), BLOCKED, NOT_AWAITING_RETRY),
         (Some(Some(journal_in(1))), BLOCKED, NOT_AWAITING_RETRY),
-        (Some(Some(journal_in(7))), BLOCKED, JOURNAL_PENDING),
-        (Some(Some(b"{".to_vec())), BLOCKED, JOURNAL_PENDING),
-        (None, BLOCKED, JOURNAL_PENDING),
+        (Some(Some(journal_in(7))), BLOCKED, JOURNAL_UNREADABLE),
+        (Some(Some(b"{".to_vec())), BLOCKED, JOURNAL_UNREADABLE),
+        (None, BLOCKED, JOURNAL_UNREADABLE),
     ] {
         // From HyperBoost and from Balanced: the answer reads no firmware
         // state, so neither changes it.

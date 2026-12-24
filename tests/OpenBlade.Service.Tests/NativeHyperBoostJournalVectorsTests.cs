@@ -9,7 +9,9 @@ namespace OpenBlade.Service.Tests;
 // call it safe (IsSafeMaintainHyperBoostJournalBaseline). These rows pin what
 // managed's own store reads from journals it writes and from documents that
 // differ from them in member case, duplicates, member types and the update
-// time; the Rust tests replay each row through the native reader.
+// time; the Rust tests replay each row through the native reader. Setup checks
+// the record before a switch to the native Service, and its tests replay each
+// row too.
 public sealed class NativeHyperBoostJournalVectorsTests
 {
     private const string Vectors = "hyperboost-journal-vectors.json";
@@ -18,7 +20,9 @@ public sealed class NativeHyperBoostJournalVectorsTests
         "Recorded by NativeHyperBoostJournalVectorsTests; regenerate with "
         + "OPENBLADE_REGENERATE_NATIVE_HYPERBOOST_JOURNAL_VECTORS set to this directory. Each row is a "
         + "HyperBoost ownership journal document and whether managed HyperBoostOwnershipJournalStore.LoadAsync "
-        + "reads it as a valid Relinquished journal with a hash (IsSafeMaintainHyperBoostJournalBaseline). "
+        + "reads it as a valid Relinquished journal with a hash (IsSafeMaintainHyperBoostJournalBaseline), the "
+        + "state it reads (null for an invalid document), and whether Setup may leave the document to the native "
+        + "Service (HyperBoostOwnershipJournalReader.IsRelinquishedForNative). "
         + "Rows named written/* are the store's own WriteAsync output; the others edit the written/balanced "
         + "document's text.";
 
@@ -43,7 +47,8 @@ public sealed class NativeHyperBoostJournalVectorsTests
             }
 
             string balanced = written[0].Document;
-            foreach ((string name, string document) in Edits(balanced))
+            string gpu = written.Single(row => row.Name == "gpu-fixed-usbc").Document;
+            foreach ((string name, string document) in Edits(balanced).Concat(StatesAndSchemas(balanced)).Concat(GpuTuning(balanced, gpu)))
             {
                 rows.Add(await RowAsync(directory, name, document));
             }
@@ -151,10 +156,58 @@ public sealed class NativeHyperBoostJournalVectorsTests
         yield return ("date/leap-day", Replace("2026-11-24T08:30:15.1234567+00:00", "2028-02-29T08:30:15+00:00"));
         yield return ("date/default", Replace("2026-11-24T08:30:15.1234567+00:00", "0001-01-01T00:00:00+00:00"));
         yield return ("date/default-offset", Replace("2026-11-24T08:30:15.1234567+00:00", "0001-01-01T05:00:00+05:00"));
+        yield return ("date/first-day", Replace("2026-11-24T08:30:15.1234567+00:00", "0001-01-01T12:00:00+00:00"));
+        yield return ("date/last-day", Replace("2026-11-24T08:30:15.1234567+00:00", "9999-12-31T12:00:00+00:00"));
         yield return ("date/before-minimum", Replace("2026-11-24T08:30:15.1234567+00:00", "0001-01-01T00:00:00+01:00"));
         yield return ("date/after-maximum", Replace("2026-11-24T08:30:15.1234567+00:00", "9999-12-31T23:59:59-01:00"));
         yield return ("date/eight-fraction-digits", Replace("2026-11-24T08:30:15.1234567+00:00", "2026-11-24T08:30:15.12345678+00:00"));
         yield return ("date/offset-beyond-fourteen", Replace("2026-11-24T08:30:15.1234567+00:00", "2026-11-24T08:30:15+15:00"));
+    }
+
+    // The other states, and the document as each earlier schema and an unknown one.
+    private static IEnumerable<(string Name, string Document)> StatesAndSchemas(string balanced)
+    {
+        string With(string from, string to, string document)
+        {
+            Assert.Contains(from, document, StringComparison.Ordinal);
+            return document.Replace(from, to, StringComparison.Ordinal);
+        }
+
+        yield return ("state/enable-pending", With("\"state\": 3,", "\"state\": 0,", balanced));
+        yield return ("state/owned-confirmed", With("\"state\": 3,", "\"state\": 1,", balanced));
+        yield return ("state/restore-pending", With("\"state\": 3,", "\"state\": 2,", balanced));
+        yield return ("state/undefined", With("\"state\": 3,", "\"state\": 4,", balanced));
+        for (int schema = 1; schema <= 9; schema++)
+        {
+            if (schema == 8) { continue; }
+            string document = With("\"schemaVersion\": 8,", $"\"schemaVersion\": {schema},", balanced);
+            yield return ($"schema/{schema}", schema == 1
+                ? With("\"requiresCoolingPad\": false,", "\"requiresCoolingPad\": null,", document)
+                : document);
+        }
+        // Managed ignores a baseline before schema 4.
+        yield return ("schema/3-recovery-baseline", With(
+            "\"recoveryBaseline\": null,",
+            "\"recoveryBaseline\": {\"performance\": 1, \"fans\": 0, \"hyperBoostActive\": false},",
+            With("\"schemaVersion\": 8,", "\"schemaVersion\": 3,", balanced)));
+    }
+
+    // Managed does not read the tuning of schemas 1 and 2, nor the effective
+    // offsets it writes.
+    private static IEnumerable<(string Name, string Document)> GpuTuning(string balanced, string gpu)
+    {
+        for (int schema = 1; schema <= 2; schema++)
+        {
+            JsonObject node = JsonNode.Parse(balanced)!.AsObject();
+            node["schemaVersion"] = schema;
+            if (schema == 1) { node["requiresCoolingPad"] = null; }
+            node["restoreGpuClockTuning"] = JsonNode.Parse("{\"enabled\": false, \"offsets\": null}");
+            yield return ($"schema/{schema}-null-gpu-offsets", node.ToJsonString());
+        }
+        int effective = gpu.IndexOf("\"effectiveOffsets\": {", StringComparison.Ordinal);
+        Assert.True(effective >= 0);
+        yield return ("duplicate/effective-offsets", gpu.Insert(
+            gpu.IndexOf('{', effective) + 1, "\"coreMegahertz\": 1,"));
     }
 
     private static string ReplaceFanControl(string document, string replacement)
@@ -186,6 +239,8 @@ public sealed class NativeHyperBoostJournalVectorsTests
             ["name"] = name,
             ["document"] = document,
             ["managedSafe"] = safe,
+            ["managedState"] = load.Journal is { } journal ? (int)journal.State : null,
+            ["setupAccepts"] = HyperBoostOwnershipJournalReader.IsRelinquishedForNative(Encoding.UTF8.GetBytes(document)),
         };
     }
 }

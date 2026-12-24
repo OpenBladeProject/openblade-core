@@ -717,9 +717,16 @@ and native never writes a file whose recovery managed owns:
   when it is absent or a recognized Relinquished document
   (`hyperboost_journal::journal_safe`, managed
   `IsSafeMaintainHyperBoostJournalBaseline`). Anything else, or a read that
-  fails, replies Blocked, `HyperBoost recovery from the previous OpenBlade
-  service is pending. Start that service once so it can finish, then try
-  again.` The reader fails closed: managed matches member names in any case,
+  fails, replies Blocked with a text for the state (`Probes::journal_refusal`).
+  RestorePending: uninstall but keep saved profiles, install the previous
+  version, connect the charger, choose **Retry saved setting**, then install
+  this version again. EnablePending and OwnedConfirmed: the same way, but close
+  Synapse and other fan or performance software and turn HyperBoost off there.
+  Nothing shorter works: the previous version's installer refuses to replace a
+  native one, and only an uninstall that keeps the data keeps the record. A
+  document that cannot be read asks for a restart and then a report. Setup refuses the
+  switch before any of this can happen (see [the switch from managed](windows-native-package-epochs.md#unfinished-work-at-the-switch-from-managed)).
+  The reader fails closed: managed matches member names in any case,
   takes the last of duplicate members, ignores unknown members and reads
   numbers from strings, so native accepts only the camelCase members managed
   writes, each once (no two names equal ignoring case at any depth), with JSON
@@ -731,7 +738,9 @@ and native never writes a file whose recovery managed owns:
   (`tools/openblade-windows-host/tests/data/hyperboost-journal-vectors.json`);
   `managed_journal_vectors_replay_through_the_native_reader` asserts that native
   never admits a journal managed refuses and names each case it refuses that
-  managed admits.
+  managed admits. Each row also names the state managed reads and whether Setup
+  accepts the document; `setup_accepts_only_what_the_native_reader_admits` and
+  Setup's own tests replay those.
 - Managed recovers after a native run. `WindowsNativeThermalHistory` admits
   destination 100 rows only from an artifact whose capabilities name
   `service-hyperboost-v1`. The handback classifies an unsettled HyperBoost row

@@ -1132,7 +1132,8 @@ public sealed partial class SetupNativePackageTransactionTests : IDisposable
 
     private sealed class InertNativeHealth : ISetupServiceHealthProbe
     {
-        public Task VerifyAsync(CancellationToken token) => Task.CompletedTask;
+        internal Action? Verified { get; init; }
+        public Task VerifyAsync(CancellationToken token) { Verified?.Invoke(); return Task.CompletedTask; }
     }
     private sealed class InertNativeProcesses(List<string> operations) : ISetupProcessOperations
     {

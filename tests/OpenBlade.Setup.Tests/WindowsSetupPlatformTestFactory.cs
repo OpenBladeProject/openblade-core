@@ -64,6 +64,7 @@ internal static class WindowsSetupPlatformTestFactory
         platform.RetainPredecessorProcess = (_, _, _) => throw NotScripted("the Service's process");
         platform.OpenNativeProductStore = () => throw NotScripted("the native store");
         platform.OpenManagedHandoffStore = () => throw NotScripted("the handoff store");
+        platform.OpenProtectedFolder = folder => throw NotScripted(folder);
         return platform;
     }
 
