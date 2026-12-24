@@ -21,10 +21,11 @@
 //!
 //! A roll that was cut off leaves the first of its files beside the journal it
 //! was sealing, which stays the authority (`thermal_history::Roll`). Only the
-//! process that began it finishes it, at its next read. A later process reads
-//! the old journal, where the run that rolled is still open, and changes
-//! nothing. Setup reads the same after that run's process is proven to have
-//! ended.
+//! process that began it finishes it, and at the latest at its Stop
+//! (`finish_roll`): `Storage` gives the journal up when a roll fails, so no
+//! later request reads it. A later process reads the old journal, where the run
+//! that rolled is still open, and changes nothing. Setup reads the same after
+//! that run's process is proven to have ended.
 use super::*;
 use crate::thermal_history::{
     self as history, ACTIVE, Backend, Entry, PENDING, Roll, SEGMENT, STAGING, Sealed, View,
@@ -42,6 +43,8 @@ pub(super) struct History<'a> {
     store: &'a Store,
     /// The sealed files this operation read or wrote, still open.
     held: RefCell<Vec<(String, File)>>,
+    /// When a Stop's operation has to end: it opens and writes no file later.
+    until: Option<Instant>,
 }
 /// The authenticated segments and their files, each held without sharing.
 pub(super) struct Kept {
@@ -84,7 +87,12 @@ impl<'a> History<'a> {
         Self {
             store,
             held: RefCell::default(),
+            until: None,
         }
+    }
+    fn in_time(&self) -> io::Result<()> {
+        self.until
+            .map_or(Ok(()), |until| crate::held_file::left(until).map(drop))
     }
     fn boundary(&self, name: &str, stage: &str) -> io::Result<()> {
         self.store
@@ -143,6 +151,7 @@ impl<'a> History<'a> {
         Ok(f)
     }
     fn read_checked(&self, name: &str, max: usize, release: bool) -> io::Result<Option<Vec<u8>>> {
+        self.in_time()?;
         self.store.verify_journal_custody()?;
         let dir;
         let sealed = !matches!(name, ACTIVE | STAGING | PENDING);
@@ -245,6 +254,7 @@ impl Backend for History<'_> {
         self.read_checked(name, max, false)
     }
     fn once(&self, name: &str, bytes: &[u8], cut: bool) -> io::Result<()> {
+        self.in_time()?;
         self.store.verify_journal_custody()?;
         let f = if cut {
             // `Roll::unfinished` read it, and it stayed open since.
@@ -324,6 +334,44 @@ impl Store {
         self.segments.record(view.sequence);
         Ok((view, None))
     }
+    /// Finishes the roll this process began and did not finish, if there is
+    /// one, for the end of its run. It starts nothing after `until`, and
+    /// tries again until then while another program has a file open. What it
+    /// could not finish is a cut roll as before.
+    ///
+    /// It authenticates the whole history again, since the roll that failed
+    /// dropped the head. No other Stop pays for that.
+    pub(super) fn finish_roll(&self, until: Instant) -> io::Result<()> {
+        let mut held = None;
+        while self.may_finish_roll() {
+            let b = History {
+                until: Some(until),
+                ..History::new(self)
+            };
+            match self.journal_view(&b) {
+                Ok((_, kept)) => self.keep(kept, b),
+                Err(error)
+                    if crate::held_file::left(until).is_ok()
+                        && (crate::held_file::is_held(&error) || self.owner_held()) =>
+                {
+                    held = Some(error);
+                    std::thread::sleep(crate::sealed_files::HELD_RETRY);
+                }
+                // Whoever held the file is why the time ran out.
+                Err(error) => {
+                    let late = crate::held_file::outlasted(&error);
+                    return Err(held.filter(|_| late).unwrap_or(error));
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Whether another program has open the owner record that each read of the
+    /// journal proves first.
+    fn owner_held(&self) -> bool {
+        self.owner_custody()
+            .is_err_and(|error| crate::held_file::is_held(&error))
+    }
     /// The rows after the last roll, for an end that has no time to
     /// authenticate the history. It publishes nothing and refuses a stage or
     /// a roll that did not finish.
@@ -337,9 +385,7 @@ impl Store {
             let looked = self.look_at_tail();
             let held = looked.as_ref().is_err_and(|error| {
                 crate::installed::readiness::thermal_storage::is_release_read_unavailable(error)
-                    || self
-                        .owner_custody()
-                        .is_err_and(|error| crate::held_file::is_held(&error))
+                    || self.owner_held()
             });
             if !held || crate::held_file::left(until).is_err() {
                 return looked;

@@ -206,10 +206,21 @@ judge those files the same way, from the journal alone:
 
 | Who finds them | What it does |
 | --- | --- |
-| The process whose roll failed | Finishes the roll at its next read of the journal: it writes the last file again and the ones after it, then renames. A cut there leaves the same kind of files. |
+| The process whose roll failed | Finishes the roll at its Stop, before it retires its run: it writes the last file again and the ones after it, then renames. A cut there leaves the same kind of files. |
 | A later Service process | Reads the old journal and changes nothing. The run that rolled is still open, so the process is recovery-only. |
 | Setup, with the proven exit of the process that rolled | Reads the old journal, commits to the digests of the files, retires the generation and changes none of them. |
-| Anything else, such as a Stop, a reader without that proof, or a run that is Retired | Refuses. |
+| Anything else, such as a reader without that proof, or a run that is Retired | Refuses. |
+
+A roll that fails also fails the request that needed the room, before its first
+row. The process then takes no other change until it ends (`Storage` gives the
+journal up), so no later request reads the journal. Its Stop is the point that
+always comes. A user who signs in later opens the journal afresh, and that read
+finishes the roll sooner. The Stop has the time that its other last records
+have (`Store::finish_roll`). It authenticates the whole history again, begins no
+file after that time, and tries again while another program has a file open. If
+it finishes the roll, the run ends as Retired and the next start may write. If
+it cannot, the run stays open as before, and the error that ends the Stop names
+the cause.
 
 Rows are never lost or counted twice: the finished segment holds exactly the
 rows of the old journal, and the generation commitment follows the rows, not

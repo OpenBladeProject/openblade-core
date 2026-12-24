@@ -195,8 +195,11 @@ settled row and own no fan change (`Store::retire_active`,
 `owner_retirement.rs`). A temporary full charge that is still on is settled, so
 the run retires over it and Setup hands nothing back for it. A roll closes
 nothing else, so those rows decide for the whole journal, and authenticating
-all of it does not fit the time a Stop has. A journal stage, an unfinished roll and a tail that cannot be read count
-as doubt. Every other step of the Stop runs as usual, but the process
+all of it does not fit the time a Stop has. When a roll failed in this process,
+its Stop first finishes that roll in the same time
+([unfinished rolls](windows-rust-thermal-history.md#publication-and-metadata-recovery)).
+A journal stage, a roll that stays unfinished and a tail that cannot be read
+count as doubt. Every other step of the Stop runs as usual, but the process
 publishes neither Retired nor its read-run retirement nor its drain, and what
 it leaves is what a crash leaves. Such a Stop is reported to Windows as a
 failure, so Windows starts the Service again after five seconds, recovery-only.

@@ -3,8 +3,9 @@
 //! `Store` is a new process. Only the security verifier is injected.
 use super::super::fixture::OwnerRoot;
 use super::*;
+use crate::installed::readiness::thermal_storage::Storage;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -564,26 +565,264 @@ fn a_run_that_may_have_ended_does_not_finish_its_roll() {
     assert_eq!(files(&root), rolled("history-roll-ending-whole"));
 }
 
-/// The records that end a Stop share a short time, so a Stop reads only the
-/// rows after the last roll: it neither finishes this process's own cut roll
-/// nor waits for one that nobody will finish. The run stays open, and with it
-/// what Setup needs to commit the roll.
+/// Preset request `id` of owner 7 through the Service's own `Storage`.
+fn prepare(storage: &Storage, id: u64) -> io::Result<()> {
+    let destination = openblade_domain::thermal_mutation::Preset::from_wire(1).unwrap();
+    storage.record(
+        &format!("bbbbbbbb-cccc-dddd-eeee-{id:012}"),
+        &"7".repeat(64),
+        destination.into(),
+        &history::digest(b"null"),
+        &None,
+        42,
+        7,
+        openblade_domain::thermal_mutation::Progress::Prepared,
+    )
+}
+
+/// A roll that fails in a request makes `Storage` give the journal up, so
+/// nothing reads it again before the Stop. The Stop finishes the roll, retires
+/// the run, and the next process may write.
 #[test]
-fn a_stop_leaves_its_own_cut_roll_to_setup_without_waiting() {
-    for boundary in ["segment:created", "roll:written", "active:readback"] {
-        let (root, mut store) = interrupted("history-roll-stop", boundary);
-        assert!(store.may_finish_roll());
-        let before = files(&root);
-        let started = Instant::now();
-        let time = std::time::Duration::from_secs(60);
-        let refused = store.retire_active(started + time).unwrap_err();
-        assert!(refused.to_string().ends_with("ThermalHistory"), "{refused}");
-        assert!(
-            started.elapsed() < time / 2,
-            "{boundary}: it was tried again"
+fn a_stop_finishes_the_roll_that_a_request_could_not() {
+    // As many settled requests as fit, so that the next one has to roll.
+    let (mut rows, mut number) = (Vec::new(), 1);
+    for steps in [CONFIRMED, &[0, 6]] {
+        loop {
+            let next = request(number, steps);
+            if rows.len() + next.len() > SEGMENT {
+                break;
+            }
+            rows.extend(next);
+            number += 1;
+        }
+    }
+    for held in [false, true] {
+        let root = OwnerRoot::new(&format!("history-roll-request-{held}"));
+        let mut store = root.active('7');
+        store.journal_replace(None, &rows).unwrap();
+        // Another program opens the journal while the roll writes its files,
+        // or a write fails once.
+        let holder: Arc<Mutex<Option<File>>> = Arc::default();
+        let hits = if held {
+            let hits = Arc::new(AtomicUsize::new(0));
+            let (seen, slot, journal) = (hits.clone(), holder.clone(), root.path(ACTIVE));
+            store.history_boundary = Some(Arc::new(move |point| {
+                if point == "roll:readback" && seen.fetch_add(1, Ordering::Relaxed) == 0 {
+                    *slot.lock().unwrap() = Some(File::open(&journal).unwrap());
+                }
+                Ok(())
+            }));
+            hits
+        } else {
+            cut(&mut store, "checkpoint:written")
+        };
+        let store = Arc::new(Mutex::new(store));
+        let user = "S-1-5-21-111-222-333-1002";
+        let storage =
+            Storage::open(Box::new(super::cost_tests::Journal(store.clone())), user).unwrap();
+        let error = prepare(&storage, 1).unwrap_err();
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            error.raw_os_error(),
+            held.then_some(ERROR_SHARING_VIOLATION)
         );
-        assert_eq!(files(&root), before, "{boundary}");
+        assert!(prepare(&storage, 2).is_err());
+        let mut own = store.lock().unwrap();
+        assert!(own.may_finish_roll(), "a request finished it");
+        assert_eq!(active(&root), rows);
+        if held {
+            // The other program outlasts one Stop, which says so.
+            let time = std::time::Duration::from_millis(200);
+            let started = Instant::now();
+            let refused = own.retire_active(started + time).unwrap_err().to_string();
+            assert!(started.elapsed() >= time, "it was tried once");
+            assert!(
+                refused.contains("ThermalHistory, as a roll of the journal was not finished: ")
+                    && refused.ends_with("(os error 32)"),
+                "{refused}"
+            );
+            assert_eq!(own.last.as_ref().unwrap().phase, Phase::Active);
+        } else {
+            // Or it has the owner record open, which every read proves first.
+            let record = super::super::history::record_name(2);
+            *holder.lock().unwrap() = Some(File::open(root.path(&record)).unwrap());
+        }
+        // It lets go while the Stop still has time.
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            holder.lock().unwrap().take();
+        });
+        own.retire_unhurried().unwrap();
+        letting_go.join().unwrap();
+        drop(own);
+        drop(storage);
+        drop(store);
+        let left = files(&root);
+        assert_eq!(left[&file("segment", 1)], rows, "{held}");
+        assert_eq!(left.len(), 4, "{held}");
+        let mut next = root.store().unwrap();
+        assert_eq!(next.last.as_ref().unwrap().phase, Phase::Retired);
+        assert_eq!(next.journal_read(false).unwrap(), Some(vec![]));
+        let undrained = crate::native_package::Undrained::of(&[]);
+        assert!(continuity::clean_end(&undrained, &mut next).is_ok());
+    }
+}
+
+/// A Stop that cannot finish the roll leaves the run open, names the cause,
+/// and does not wait: the fault is no other program's.
+#[test]
+fn a_stop_that_cannot_finish_its_roll_names_the_cause() {
+    let time = std::time::Duration::from_secs(60);
+    for (again, cause) in [
+        ("checkpoint:written", "no storage space"),
+        ("active:readback", "no storage space"),
+        ("", "the time for changing these records is over"),
+    ] {
+        let (root, mut store) = interrupted("history-roll-stop", "segment:written");
+        let before = files(&root);
+        cut(&mut store, again);
+        let started = Instant::now();
+        let until = if again.is_empty() {
+            started
+        } else {
+            started + time
+        };
+        let refused = store.retire_active(until).unwrap_err().to_string();
+        let why = "ThermalHistory, as a roll of the journal was not finished: ";
+        assert!(refused.ends_with(&format!("{why}{cause}")), "{refused}");
+        assert!(started.elapsed() < time / 2, "{again}: it was tried again");
+        assert_eq!(files(&root) == before, again.is_empty(), "{again}");
+        assert_eq!(active(&root), before[ACTIVE], "{again}");
         assert_eq!(store.last.as_ref().unwrap().phase, Phase::Active);
+        // Nothing is lost for a later try.
+        store.retire_unhurried().unwrap();
+        drop(store);
+        let whole = rolled("history-roll-stop-whole");
+        assert_eq!(files(&root), whole, "{again}");
+    }
+}
+
+/// A run that failed no roll pays for none at its Stop: the sealed files stay
+/// as they were authenticated, and none is opened.
+#[test]
+fn a_stop_without_a_failed_roll_reads_no_sealed_file() {
+    let (_root, mut store) = sealed("history-roll-none", 2);
+    // The next read would have to open them all again.
+    store.kept.take();
+    store.retire_unhurried().unwrap();
+    assert!(!keeps(&store));
+}
+
+/// The time of a Stop bounds each file: what is begun ends, and nothing
+/// follows it.
+#[test]
+fn a_stop_begins_no_file_of_a_roll_after_its_time() {
+    use std::{sync::atomic::AtomicBool, time::Duration};
+    let time = Duration::from_millis(500);
+    // Until the segment is written again.
+    let (root, mut store) = interrupted("history-roll-late-write", "segment:created");
+    let until = Instant::now() + time;
+    store.history_boundary = Some(Arc::new(move |point| {
+        if point == "segment:readback" {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+        }
+        Ok(())
+    }));
+    let late = store.finish_roll(until).unwrap_err();
+    assert_eq!(late.kind(), io::ErrorKind::TimedOut);
+    let left = files(&root);
+    assert_eq!(left[&file("segment", 2)], request(2, CONFIRMED));
+    assert!(!left.contains_key(&file("checkpoint", 2)));
+    assert!(!left.contains_key(STAGING));
+    // Until the first file of a history is read.
+    let (_root, mut store) = interrupted("history-roll-late-read", "segment:created");
+    let armed = Arc::new(AtomicBool::new(false));
+    let opened = Arc::new(AtomicUsize::new(0));
+    let (on, seen, until) = (armed.clone(), opened.clone(), Instant::now() + time);
+    store.verifier = Some(Arc::new(move |_| {
+        if on.load(Ordering::Relaxed) {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            seen.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }));
+    armed.store(true, Ordering::Relaxed);
+    let late = store.finish_roll(until).unwrap_err();
+    assert_eq!(late.kind(), io::ErrorKind::TimedOut);
+    // One read proves the root, the lock, the last record and its own file.
+    assert_eq!(opened.load(Ordering::Relaxed), 4);
+}
+
+/// The head this process keeps is the roll it computed, and nothing reads the
+/// sealed files again. So each file stays held through the one handle that
+/// created it, until the new journal has its name and as long as the process
+/// keeps the head.
+#[test]
+fn a_roll_opens_each_of_its_files_once_and_keeps_it() {
+    let (root, mut store) = sealed("history-roll-kept", 1);
+    let tail = request(2, CONFIRMED);
+    append(&store, &tail).unwrap();
+    let opened: Arc<Mutex<std::collections::BTreeMap<String, usize>>> = Arc::default();
+    let seen = opened.clone();
+    store.verifier = Some(Arc::new(move |file| {
+        let path = String::from_utf16(&paths::final_path(file)?).unwrap();
+        let name = path.rsplit('\\').next().unwrap().to_owned();
+        *seen.lock().unwrap().entry(name).or_default() += 1;
+        Ok(())
+    }));
+    let points = Arc::new(AtomicUsize::new(0));
+    let (count, roll) = (points.clone(), second_roll().map(|name| root.path(&name)));
+    let blocked = move |stage: &str| {
+        for path in &roll {
+            match File::open(path) {
+                Ok(_) => return false,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    assert_eq!(
+                        error.raw_os_error(),
+                        Some(ERROR_SHARING_VIOLATION),
+                        "{stage}"
+                    );
+                }
+            }
+        }
+        true
+    };
+    let during = blocked.clone();
+    store.history_boundary = Some(Arc::new(move |point| {
+        count.fetch_add(1, Ordering::Relaxed);
+        assert!(during(point), "{point}");
+        Ok(())
+    }));
+    store.journal_reserve(Some(&tail), SEGMENT).unwrap();
+    assert_eq!(points.load(Ordering::Relaxed), ROLL.len());
+    assert!(blocked("afterwards"));
+    for name in second_roll() {
+        let name = name.rsplit('/').next().unwrap().to_owned();
+        assert_eq!(opened.lock().unwrap()[&name], 1, "{name}");
+    }
+}
+
+/// Neither before the new journal is staged nor after that does a roll replace
+/// a journal other than the one it sealed.
+#[test]
+fn a_journal_changed_while_a_roll_replaces_it_is_not_replaced() {
+    for (boundary, staged) in [("roll:readback", false), ("active:readback", true)] {
+        let (root, mut store) = sealed("history-roll-changed", 1);
+        let tail = request(2, CONFIRMED);
+        append(&store, &tail).unwrap();
+        let changed = [active(&root), request(3, CONFIRMED)].concat();
+        let (journal, bytes) = (root.path(ACTIVE), changed.clone());
+        store.history_boundary = Some(Arc::new(move |point| {
+            if point == boundary {
+                std::fs::write(&journal, &bytes)?;
+            }
+            Ok(())
+        }));
+        assert!(store.journal_reserve(Some(&tail), SEGMENT).is_err());
+        assert_eq!(active(&root), changed, "{boundary}");
+        assert_eq!(files(&root).contains_key(STAGING), staged, "{boundary}");
     }
 }
 
