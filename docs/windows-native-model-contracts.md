@@ -147,7 +147,8 @@ The mutation workers never look for a collection.
   5 minutes. A kept collection that stays silent waits the same way, and the
   others are not asked in its place. An attempt that ends because of a session or
   power notice, a stop or a mutation starts no pause and does not lengthen one,
-  nor does one whose time ran out with every getter answered. Each of the last
+  nor does one whose time ran out with every getter answered. A completed
+  rejection is an answer, as it is for its ID. Each of the last
   four candidate sets that failed has its own pause, so a collection that comes
   and goes cannot reset it.
 - **Time.** Asking the kept collection is an ordinary job with the 3 s limit. It
@@ -306,9 +307,9 @@ second ID of the `07/8F` pair is never sent and is free when the collection is
 closed. An answered read therefore costs nothing however often it repeats. Its
 largest form has five of the 31 IDs in hand at one time.
 
-**What is lost.** A getter without a usable reply costs its ID until the Service
-restarts. It ends the read, so one failed read of the kept collection costs one
-ID. A new discovery costs one for each candidate that stays silent. After any
+**What is lost.** A getter without a completed reply costs its ID until the
+Service restarts. It ends the read, so one failed read of the kept collection
+costs at most one ID. A new discovery costs one for each candidate that stays silent. After any
 failure the next attempt waits 15 s, then 30 s, 60 s, 2 min, 4 min and 5 min for
 each further failure in a row. Four IDs per minute is thus the most a collection
 can lose, when every second attempt succeeds. One that never answers takes about

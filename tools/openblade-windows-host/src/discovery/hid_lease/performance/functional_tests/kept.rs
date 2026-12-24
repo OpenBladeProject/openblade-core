@@ -328,6 +328,25 @@ async fn a_caller_that_waited_for_a_scan_starts_no_pause() {
     assert_eq!(laptop.found(&kept).await, Ok(()));
 }
 
+/// A completed rejection answers its getter and frees its ID. A discovery that
+/// got one and then ran out of time therefore starts no pause; after a BUSY
+/// reply, whose ID is still out, it does.
+#[tokio::test(start_paused = true)]
+async fn a_rejection_is_an_answer_when_time_runs_out() {
+    let replies = [(REJECTED, Ok(())), (BUSY, Err(Refusal::Paused))];
+    for (status, next) in replies {
+        for scan in [4, 6, 8] {
+            let answers = [Answer::Status(status), COHERENT];
+            let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &answers));
+            let kept = Kept::new();
+            laptop.stall.set((scan, Duration::from_secs(60)));
+            let found = laptop.found(&kept).await;
+            assert_eq!(found, Err(Refusal::TimedOut), "{status} {scan}");
+            assert_eq!(laptop.found(&kept).await, next, "{status} {scan}");
+        }
+    }
+}
+
 /// What a discovery lost to the others is settled by its choice, so the read
 /// after it may run out of time without a pause.
 #[tokio::test(start_paused = true)]

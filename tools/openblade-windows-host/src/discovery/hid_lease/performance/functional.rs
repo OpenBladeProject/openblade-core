@@ -132,8 +132,8 @@ pub(super) struct Candidates {
     contract: &'static ModelContract,
     device: (u16, u16),
     hints: Vec<CandidateHint>,
-    /// A getter that this job sent to one of them got no reply it accepts, so
-    /// the job may have cost an ID (`kept`).
+    /// A getter that this job sent to one of them got no terminal reply, so the
+    /// job may have cost an ID (`kept`). A rejection is such a reply.
     unanswered: AtomicBool,
 }
 
@@ -609,33 +609,41 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
         if limit.deadline.saturating_duration_since(Instant::now()) < time {
             return Err(Refusal::TimedOut);
         }
+        let mut frame = [0; FRAME_LENGTH];
+        frame[1..].copy_from_slice(&request);
         let reply = self
-            .getter_reply(request, decode, session, &mut *authorize, admission, limit)
+            .getter_reply(frame, session, &mut *authorize, admission, limit)
             .await;
-        if !matches!(reply, Ok(Some(_))) {
+        let terminal = matches!(&reply, Ok(Some((length, reply)))
+            if transactions::terminal_reply(&frame, *length, reply).is_some());
+        if !terminal {
             let candidates = &self.reader.port.candidates;
             candidates.unanswered.store(true, Ordering::Relaxed);
-            return reply;
         }
-        self.check(session, authorize, admission, limit)?;
-        reply
+        let reply = reply?.and_then(|(length, reply)| {
+            report_id_zero_reply(length, &reply)?;
+            decode(&reply[1..])
+        });
+        if reply.is_some() {
+            self.check(session, authorize, admission, limit)?;
+        }
+        Ok(reply)
     }
 
-    async fn getter_reply<T>(
+    /// Whatever Windows returned for the getter in `frame`, or `None` without a
+    /// reply in time.
+    async fn getter_reply(
         &mut self,
-        request: [u8; REPORT_LENGTH],
-        decode: impl FnOnce(&[u8]) -> Option<T>,
+        frame: Frame,
         session: bool,
         authorize: Authorize<'_, A>,
         admission: A,
         limit: Limit<'_>,
-    ) -> Result<Option<T>, Refusal> {
+    ) -> Result<Option<(usize, Frame)>, Refusal> {
         let mut exchange = Limit {
             deadline: limit.deadline.min(Instant::now() + EXCHANGE_TIMEOUT),
             ..limit
         };
-        let mut frame = [0; FRAME_LENGTH];
-        frame[1..].copy_from_slice(&request);
         let sent = self.transfer(Transfer::SendGetter(frame), exchange).await;
         if sent.is_err() {
             return Ok(None);
@@ -650,10 +658,7 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
         let check = Instant::now();
         self.check(session, authorize, admission, limit)?;
         exchange.deadline = limit.deadline.min(exchange.deadline + check.elapsed());
-        let Ok((length, frame)) = self.transfer(Transfer::ReceiveReply, exchange).await else {
-            return Ok(None);
-        };
-        Ok(report_id_zero_reply(length, &frame).and_then(|_| decode(&frame[1..])))
+        Ok(self.transfer(Transfer::ReceiveReply, exchange).await.ok())
     }
 
     /// The check beside each getter. A discovery scans the candidates every
