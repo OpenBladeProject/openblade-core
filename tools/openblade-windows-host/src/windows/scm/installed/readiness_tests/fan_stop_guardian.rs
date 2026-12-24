@@ -1644,10 +1644,13 @@ async fn an_automatic_battery_policy_returns_an_owned_stop_to_auto_first() {
             assert_eq!(policy(rig), 0xc6);
             assert!(!guarded.hold().blocks());
         } else {
-            assert_eq!(
-                reply["result"],
-                json!({"status": 0, "message": format!("Profiles were stored. {EXPIRED}")})
-            );
+            // The lighting step, where composed, is held by the same owner.
+            let mut message = format!("Profiles were stored. {EXPIRED}");
+            if cfg!(feature = "service-lighting-restore-v1") {
+                message +=
+                    " Ordinary hardware cleanup is blocked by the active fan guardian delegation.";
+            }
+            assert_eq!(reply["result"], json!({"status": 0, "message": message}));
             assert_eq!(policy(rig), 0xd0);
             assert!(guarded.hold().delegated());
             guarded.client.complete(EndReason::CallerRequest);
