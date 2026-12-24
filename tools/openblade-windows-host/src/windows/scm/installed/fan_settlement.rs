@@ -267,8 +267,10 @@ impl Runtime {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(false);
         };
-        if self.open_fan_request().is_none() {
-            self.fan_look.set(None);
+        // Without an open row, a look on record was dropped before it answered,
+        // and its job closed the row since (`settled_fans`).
+        let open = self.open_fan_request().is_some();
+        if !open && self.fan_look.get().is_none() {
             return Ok(false);
         }
         #[cfg(any(
@@ -278,7 +280,9 @@ impl Runtime {
         let epoch = match self.admission_epoch.get() {
             Some(read) => match read() {
                 None => {
-                    self.fan_look.set(None);
+                    if open {
+                        self.fan_look.set(None);
+                    }
                     return Ok(false);
                 }
                 epoch => epoch,
@@ -291,26 +295,28 @@ impl Runtime {
         )))]
         let epoch = None;
         let now = Instant::now();
-        if self.fan_look.get().is_some_and(|look| {
-            look.epoch == epoch && now.saturating_duration_since(look.at) < PACE
-        }) {
+        if open
+            && self.fan_look.get().is_some_and(|look| {
+                look.epoch == epoch && now.saturating_duration_since(look.at) < PACE
+            })
+        {
             return Ok(false);
         }
         let Ok(_serial) = self.gate.try_lock() else {
             return Ok(false);
         };
         let deadline = now + crate::service_frame::FRAME_TIMEOUT;
+        self.fan_look.set(Some(Look { epoch, at: now }));
         // A look dropped at its bound leaves its job in flight; the next
         // drain retires it, and its row, if it wrote one, stands.
-        let looked = match tokio::time::timeout_at(deadline, self.look(reader, deadline)).await {
-            Ok(looked) => looked?,
-            Err(_) => false,
+        let Ok(looked) = tokio::time::timeout_at(deadline, self.look(reader, deadline)).await
+        else {
+            return Ok(false);
         };
-        self.fan_look.set(Some(Look {
-            epoch,
-            at: Instant::now(),
-        }));
-        Ok(looked)
+        let at = Instant::now();
+        let open = self.open_fan_request().is_some();
+        self.fan_look.set(open.then_some(Look { epoch, at }));
+        looked
     }
 
     async fn look(
@@ -326,7 +332,8 @@ impl Runtime {
         }
         // Read again: the drained job may have closed its own row.
         let Some(target) = self.open_fan_request() else {
-            return Ok(false);
+            self.settled_fans();
+            return Ok(true);
         };
         let custody = reader.custody();
         custody.verify_integrity()?;
@@ -427,15 +434,18 @@ impl Runtime {
             }
             return Ok(target.storage.pending_reason()? != before);
         }
-        if target.owned.load(Ordering::Acquire) {
-            *self.fan_owner.borrow_mut() = Some(target.clone());
-        } else {
-            self.fan_owner.borrow_mut().take();
-        }
-        // What the open row refused can run now; no epoch moves with it.
+        self.settled_fans();
+        Ok(true)
+    }
+
+    /// What a row that a look closed changes for the Service: the owner it
+    /// proved, or none, and the lifecycle cause that the open row refused,
+    /// which can run now though no epoch moves with it.
+    fn settled_fans(&self) {
+        let owner = self.owned_fan_permit();
+        *self.fan_owner.borrow_mut() = owner;
         #[cfg(feature = "service-profile-triggers-v1")]
         self.retry_lifecycle();
-        Ok(true)
     }
 
     /// Moves the origin tick's last look `by` into the past.

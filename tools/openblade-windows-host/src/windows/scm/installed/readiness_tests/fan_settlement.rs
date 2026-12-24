@@ -451,6 +451,56 @@ async fn looks_are_paced_and_need_an_open_row() {
     assert_eq!(sent(&rig), from);
 }
 
+/// A look dropped after its job closed the row, as at its bound, leaves the
+/// owner to the next tick, which reads nothing more.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn a_look_dropped_after_its_row_still_makes_the_owner() {
+    // Where a completed change reads back after its last setter.
+    let rig = fan_rig(BALANCED, 0);
+    let out = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    let last = {
+        let s = rig.port.state.lock().unwrap();
+        s.sent.iter().rposition(|sent| (sent.0, sent.1) == (13, 1))
+    };
+    rig.stop().await;
+    let rig = fan_rig(BALANCED, 0);
+    let past = crate::service_frame::RECONCILE_BUDGET * 2;
+    rig.port.state.lock().unwrap().exchange_stall = vec![(last.unwrap() + 2, past)];
+    let out = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    assert_eq!(*chain(&rig, 1).last().unwrap(), 17);
+    let owns = || {
+        let desired = saved_fan(&rig.storage, 0).unwrap();
+        rig.runtime.owns_exact_fans(SID, 7, 0, desired.as_ref())
+    };
+    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let closed = std::future::poll_fn(|_| {
+        if rig.storage.pending() {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    });
+    tokio::select! {
+        biased;
+        () = closed => {}
+        looked = rig.held(HeldClock::Keep, settle) => panic!("{looked:?}"),
+    }
+    assert_eq!(*chain(&rig, 1).last().unwrap(), 90);
+    super::thermal_policy::observed(&rig, 1).await;
+    assert!(!owns());
+    let from = sent(&rig);
+    look(&rig).await;
+    assert!(owns());
+    look(&rig).await;
+    assert_eq!(sent(&rig), from);
+    rig.origin.stop();
+    rig.stop().await;
+    assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
+}
+
 /// A change over fans OpenBlade already owned replaces that owner: the row
 /// closes under the new request, and Stop hands back under it alone.
 #[tokio::test]
