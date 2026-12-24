@@ -10,7 +10,8 @@
 //!
 //! A getter without a usable reply may have spent its transaction ID, so it
 //! ends the attempt and pauses the next one (`kept`), wherever in the read it
-//! was. A state the model does not define was answered, and does not.
+//! was. A state the model does not define was answered, and does not. A getter
+//! that the caller has no time for is not sent, so it costs nothing.
 use super::{kept::find, *};
 use crate::discovery::hid_lease::performance::worker::Job;
 use openblade_domain::model::{
@@ -141,8 +142,10 @@ impl<S: ProbeSource, A: ObservationProof> Found<'_, S, A> {
                 completed: false,
             };
             let stored = attempt
-                .read_stored_levels(levels, authorize, admission, limit)
+                .read_stored_levels(levels, &mut *authorize, admission, limit)
                 .await?;
+            // The scan that the levels' own checks left out.
+            attempt.checkpoint(authorize, admission, limit)?;
             attempt.completed = true;
             Some(stored)
         } else {
@@ -192,6 +195,7 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
                 .ask_getter(
                     query.request().encode(),
                     |reply| answered(query.decode(reply)),
+                    true,
                     &mut *authorize,
                     admission,
                     limit,
@@ -210,6 +214,7 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
                 .ask_getter(
                     query.encode(),
                     |reply| answered(battery::power_flags(&query, reply)),
+                    true,
                     authorize,
                     admission,
                     limit,

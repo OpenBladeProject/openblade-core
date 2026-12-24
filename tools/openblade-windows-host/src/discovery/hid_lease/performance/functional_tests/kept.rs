@@ -77,7 +77,7 @@ impl Laptop {
     }
 
     /// Runs `end` once, right after the log line `at`.
-    fn end_at(&self, at: &'static str, end: fn(&Self)) {
+    pub(super) fn end_at(&self, at: &'static str, end: fn(&Self)) {
         let ran = Cell::new(false);
         self.hook.replace(Some(Box::new(move |laptop: &Self, line| {
             if line == at && !ran.replace(true) {

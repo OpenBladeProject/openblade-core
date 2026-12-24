@@ -122,8 +122,9 @@ Service restarts. Probes never take the other half of the range from the session
 Each silent candidate also takes the whole 3 s. With `n` of them, the smallest
 caller limit that can finish is `n` x 3 s + 160 ms, plus the time of `2n + 7`
 host and HID scans and of the transfers. The 160 ms are one settle and the
-130 ms that native requires before it sends a getter. The 3 s limit of the other
-firmware jobs is too short for one silent candidate.
+130 ms that native requires before it sends a getter, beside the two scans that
+belong to that getter. The 3 s limit of the other firmware jobs is too short for
+one silent candidate.
 
 ### Finding it in the Service
 
@@ -146,12 +147,17 @@ The mutation workers never look for a collection.
   5 minutes. A kept collection that stays silent waits the same way, and the
   others are not asked in its place. An attempt that ends because of a session or
   power notice, a stop or a mutation starts no pause and does not lengthen one.
-- **Time.** Asking the kept collection is an ordinary job with the 3 s limit. A
-  discovery gets 3 s for each candidate, 160 ms, and 375 ms for each of its
-  `2n + 7` scans. Its caller still leaves after 3 s and releases the read lane.
-  The discovery runs on without it on the firmware thread, and other reads are
-  refused until it ends, as beside any running job. It then sends no further
-  getter, and the next job reads the collection it found.
+- **Time.** Asking the kept collection is an ordinary job with the 3 s limit. It
+  makes four host and HID scans, and five in Custom: the refused RZ09-0581 open,
+  the comparison with the kept candidates, one before the first getter, one after
+  the two selectors and one after the levels. A getter goes out only while 130 ms
+  and one more scan, as long as the last one took, still fit. So a slow host ends
+  a read between two getters, with none left unanswered. With scans of 375 ms the
+  largest read completes. A discovery gets 3 s for each candidate, 160 ms, and
+  375 ms for each of its `2n + 7` scans. Its caller still leaves after 3 s and
+  releases the read lane. The discovery runs on without it on the firmware thread,
+  and other reads are refused until it ends, as beside any running job. It then
+  sends no further getter, and the next job reads the collection it found.
 - **Stop and suspend.** Everything that stops the reader (Stop, the low-power
   preparation, a mutation) ends a discovery at its next 5 ms poll or after the
   scan it is in, like an ordinary job. Nothing more is sent. In a build without
@@ -172,11 +178,15 @@ therefore run out of IDs sooner when probes were silent.
 - Managed opens every HID interface on the machine and filters by the opened
   attributes. Native opens only the interfaces whose PnP ID names the exact
   product, and refuses when the scan is incomplete, as for its other selections.
-- Before and after every reply, native checks the admission, the host, the
+- Before and after every reply, a discovery checks the admission, the host, the
   complete candidate set and the asked descriptor again. Any change refuses the
   discovery. Managed checks one descriptor once before its probe, skips that
   candidate when it changed, and treats a vanished one as not answering.
-- One of those checks stands between a getter and its reply. Its time is added to
+- A read of the kept collection checks the admission and the open handle's
+  descriptor at those points, and the host and the candidate set only in the
+  scans named above. The handle names the same collection until it is closed, and
+  a change found by the last scan discards the reading.
+- One of these checks stands between a getter and its reply. Its time is added to
   the 3 s limit of the exchange, within the caller's limit, so the candidate has
   as long to answer as in managed.
 - Transaction IDs come from the process pool. Managed starts again at 1 for each

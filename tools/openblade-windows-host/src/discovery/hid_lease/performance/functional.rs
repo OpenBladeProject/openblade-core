@@ -55,9 +55,9 @@ pub(crate) use read::reviewed_worker;
 /// Managed `ExchangeTimeout`: from one getter's submission to its reply.
 pub(super) const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// What one host and HID scan may take of a discovery's limit. The ordinary
-/// 3 s read of a reviewed collection makes eight of them, so a laptop whose
-/// scans take longer completes no read either.
+/// What one host and HID scan may take of a discovery's limit: an eighth of the
+/// ordinary 3 s. A job that reads a kept collection makes four scans, and five
+/// in Custom, so it completes on a laptop as slow as this too.
 const SCAN: Duration = Duration::from_millis(375);
 
 /// The limit a discovery of `candidates` needs: a whole exchange for each one
@@ -238,7 +238,19 @@ struct Probe<'s, S: ProbeSource> {
     descriptor: Option<Descriptor>,
     /// Both selector replies of a collection that answered coherently.
     selectors: Option<[ThermalSelectorReply; 2]>,
+    /// How long the last scan took, as the measure of the next one.
+    scan: Duration,
     port: S::Port,
+}
+
+impl<S: ProbeSource> Probe<'_, S> {
+    /// The handle is present and still shows its pinned descriptor.
+    fn same_handle(&self) -> io::Result<()> {
+        if Some(self.source.describe(&self.port)?) != self.descriptor {
+            return Err(blocked("opened HID candidate metadata changed"));
+        }
+        Ok(())
+    }
 }
 
 impl<S: ProbeSource> Port for Probe<'_, S> {
@@ -249,10 +261,11 @@ impl<S: ProbeSource> Port for Probe<'_, S> {
     /// The handle still shows its pinned descriptor, and the candidates are
     /// unchanged.
     fn verify(&mut self, limit: Limit<'_>) -> io::Result<()> {
-        if Some(self.source.describe(&self.port)?) != self.descriptor {
-            return Err(blocked("opened HID candidate metadata changed"));
-        }
-        self.candidates.unchanged(self.source, limit.cancelled)
+        self.same_handle()?;
+        let started = Instant::now();
+        let unchanged = self.candidates.unchanged(self.source, limit.cancelled);
+        self.scan = started.elapsed();
+        unchanged
     }
 
     fn submit(&mut self, transfer: Transfer, limit: Limit<'_>) -> io::Result<()> {
@@ -432,6 +445,7 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
                 index,
                 descriptor: None,
                 selectors: None,
+                scan: Duration::ZERO,
                 port,
             },
             admission,
@@ -549,6 +563,7 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
                 .ask_getter(
                     query.request().encode(),
                     |reply| query.decode(reply).ok(),
+                    session,
                     &mut *authorize,
                     admission,
                     limit,
@@ -569,22 +584,44 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
 
     /// One getter and what `decode` reads in its reply, or `None` when the
     /// collection gave no reply it accepts within managed's own limit. Call it
-    /// after a checkpoint; it ends with one.
+    /// after a checkpoint; it ends with the check that the next getter needs.
     async fn ask_getter<T>(
         &mut self,
         request: [u8; REPORT_LENGTH],
         decode: impl FnOnce(&[u8]) -> Option<T>,
+        session: bool,
         authorize: Authorize<'_, A>,
         admission: A,
         limit: Limit<'_>,
     ) -> Result<Option<T>, Refusal> {
-        let now = Instant::now();
-        // A getter the caller has no time for would cost its ID.
-        if limit.deadline.saturating_duration_since(now) < EXCHANGE {
+        // A getter the caller has no time for would cost its ID. A discovery
+        // scans in the exchange and after it. A session still needs the scan
+        // that ends it.
+        let scans = if session { 1 } else { 2 };
+        let time = EXCHANGE.saturating_add(self.reader.port.scan.saturating_mul(scans));
+        if limit.deadline.saturating_duration_since(Instant::now()) < time {
             return Err(Refusal::TimedOut);
         }
+        let reply = self
+            .getter_reply(request, decode, session, &mut *authorize, admission, limit)
+            .await?;
+        if reply.is_some() {
+            self.check(session, authorize, admission, limit)?;
+        }
+        Ok(reply)
+    }
+
+    async fn getter_reply<T>(
+        &mut self,
+        request: [u8; REPORT_LENGTH],
+        decode: impl FnOnce(&[u8]) -> Option<T>,
+        session: bool,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> Result<Option<T>, Refusal> {
         let mut exchange = Limit {
-            deadline: limit.deadline.min(now + EXCHANGE_TIMEOUT),
+            deadline: limit.deadline.min(Instant::now() + EXCHANGE_TIMEOUT),
             ..limit
         };
         let mut frame = [0; FRAME_LENGTH];
@@ -598,20 +635,36 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
         if exchange.wait(SETTLE).await.is_err() {
             return Ok(None);
         }
-        // The checkpoint's scan is this host's time, not the candidate's:
-        // the reply keeps the whole of managed's limit, within the
-        // caller's.
-        let scan = Instant::now();
-        self.checkpoint(authorize, admission, limit)?;
-        exchange.deadline = limit.deadline.min(exchange.deadline + scan.elapsed());
+        // The check is this host's time, not the candidate's: the reply keeps
+        // the whole of managed's limit, within the caller's.
+        let check = Instant::now();
+        self.check(session, authorize, admission, limit)?;
+        exchange.deadline = limit.deadline.min(exchange.deadline + check.elapsed());
         let Ok((length, frame)) = self.transfer(Transfer::ReceiveReply, exchange).await else {
             return Ok(None);
         };
-        let reply = report_id_zero_reply(length, &frame).and_then(|_| decode(&frame[1..]));
-        if reply.is_some() {
-            self.checkpoint(authorize, admission, limit)?;
+        Ok(report_id_zero_reply(length, &frame).and_then(|_| decode(&frame[1..])))
+    }
+
+    /// The check beside each getter. A discovery scans the candidates every
+    /// time, since a change could hide a second answer. A session has one open
+    /// handle, which names the same collection until it is closed. It checks
+    /// the admission and that handle, and scans before its first getter, after
+    /// the selectors and after the levels (`checkpoint`). So it publishes
+    /// nothing after the candidates changed.
+    fn check(
+        &mut self,
+        session: bool,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> io::Result<()> {
+        if !session {
+            return self.checkpoint(authorize, admission, limit);
         }
-        Ok(reply)
+        limit.check()?;
+        verify_admission(authorize, admission)?;
+        self.reader.port.same_handle()
     }
 }
 

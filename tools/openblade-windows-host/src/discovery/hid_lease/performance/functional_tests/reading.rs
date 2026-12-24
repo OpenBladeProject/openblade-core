@@ -292,6 +292,157 @@ async fn an_answered_read_repeats_without_using_up_the_ids() {
     }
 }
 
+/// How long every scan of this host takes, in milliseconds.
+fn slow(laptop: &Laptop, scan: u64) {
+    laptop.stall.set((0, Duration::from_millis(scan)));
+}
+
+/// The Custom replies of a row with maximum fans, the largest read of all.
+fn maximum_fans(model: &str) -> Laptop {
+    let mut trace = CUSTOM.to_vec();
+    trace.push("G 07/8F 00 > 00");
+    scripted(row(model), &trace)
+}
+
+/// A read of the kept collection makes three scans, and four in Custom, so it
+/// completes on every model at the scan time that a discovery is given.
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_read_completes_on_a_host_with_slow_scans() {
+    for contract in probed() {
+        for custom in [false, true] {
+            let custom = custom && contract.thermal.custom.is_some();
+            let own = contract.wire.query_profiles.selector;
+            let level = contract.wire.query_profiles.custom_level.unwrap_or(0);
+            let mode = if custom { 4 } else { 0 };
+            let trace = [
+                format!("G 0D/82 {own:02X}010000 > {own:02X}01{mode:02X}00"),
+                format!("G 0D/82 {own:02X}020000 > {own:02X}02{mode:02X}00"),
+                format!("G 0D/87 {level:02X}0100 > {level:02X}0101"),
+                format!("G 0D/87 {level:02X}0200 > {level:02X}0201"),
+                "G 07/8F 00 > 00".into(),
+            ];
+            let trace = trace.iter().map(String::as_str).collect::<Vec<_>>();
+            let laptop = Rc::new(scripted(contract, &trace));
+            let kept = Kept::new();
+            assert!(laptop.read(&kept, || false).await.is_ok());
+            slow(&laptop, 375);
+            let scans = laptop.scans.get();
+            let read = laptop.read(&kept, || false).await;
+            assert_eq!(read.map(|read| read.custom.is_some()), Ok(custom));
+            let made = laptop.scans.get() - scans;
+            assert_eq!(made, 3 + usize::from(custom), "{}", contract.model);
+        }
+    }
+}
+
+/// A getter goes out only while its settle, its exchange and the scan after it
+/// fit in the caller's time. Whatever a scan takes, a read that runs out of
+/// time has left no getter unanswered.
+#[tokio::test(start_paused = true)]
+async fn no_getter_is_sent_that_the_callers_time_does_not_cover() {
+    let laptop = Rc::new(maximum_fans("RZ09-0510"));
+    let kept = Kept::new();
+    assert!(laptop.read(&kept, || false).await.is_ok());
+    let free = laptop.transactions.free();
+    let mut sent = BTreeMap::<usize, u64>::new();
+    for scan in 375..1500 {
+        slow(&laptop, scan);
+        let before = laptop.sent_ids().len();
+        let read = laptop.read(&kept, || false).await.map(|_| ());
+        let getters = laptop.sent_ids().len() - before;
+        let expected = match getters {
+            5 => Ok(()),
+            _ => Err(Refusal::TimedOut),
+        };
+        assert_eq!(read, expected, "{scan} {getters}");
+        assert_eq!(laptop.transactions.free(), free, "{scan}");
+        sent.entry(getters).or_insert(scan);
+        // The next read of a host that is fast again is whole.
+        slow(&laptop, 0);
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert!(laptop.read(&kept, || false).await.is_ok(), "{scan}");
+    }
+    // The first scan time at which so many getters go out. Up to 687 ms the 3 s
+    // hold four scans, four settles and the 130 ms that the last getter needs.
+    assert_eq!(
+        sent,
+        BTreeMap::from([(5, 375), (4, 688), (3, 696), (2, 703), (1, 947), (0, 957)])
+    );
+}
+
+/// The estimate is the last scan. A slower one after an answered getter ends
+/// the read, and still costs no ID.
+#[tokio::test(start_paused = true)]
+async fn a_scan_that_outlasts_the_caller_costs_no_id() {
+    let laptop = Rc::new(maximum_fans("RZ09-0510"));
+    let kept = Kept::new();
+    assert!(laptop.read(&kept, || false).await.is_ok());
+    let free = laptop.transactions.free();
+    for (scan, getters) in [(1, 0), (2, 0), (3, 2), (4, 5)] {
+        laptop
+            .stall
+            .set((laptop.scans.get() + scan, MAX_OBSERVATION));
+        let before = laptop.sent_ids().len();
+        let read = laptop.read(&kept, || false).await;
+        assert_eq!(read, Err(Refusal::TimedOut), "{scan}");
+        assert_eq!(laptop.sent_ids().len() - before, getters, "{scan}");
+        assert_eq!(laptop.transactions.free(), free, "{scan}");
+        tokio::time::sleep(Duration::from_secs(300)).await;
+    }
+}
+
+/// Between its scans a read checks its admission and its handle at every
+/// getter, and the last scan still refuses other candidates.
+#[tokio::test(start_paused = true)]
+async fn a_change_between_two_scans_publishes_nothing() {
+    type Change = fn(&Laptop);
+    let last = "c0 G 07/8F 00 > 00";
+    let first = "c0 G 0D/87 010100 > 010101";
+    let changes: [(&str, Change, usize); 4] = [
+        // The handle is another collection's: nothing more is sent.
+        (first, |laptop| laptop.collections[0].version.set(7), 3),
+        (first, |laptop| laptop.admitted.set(false), 3),
+        // Another collection came: the rest is read, and refused at the end.
+        (first, |laptop| laptop.listed.borrow_mut().push(1), 5),
+        (last, |laptop| laptop.listed.borrow_mut().push(1), 5),
+    ];
+    for (at, change, getters) in changes {
+        let mut laptop = maximum_fans("RZ09-0510");
+        let spare = Laptop::new(row("RZ09-0510"), &[COHERENT, COHERENT]);
+        laptop
+            .collections
+            .extend(spare.collections.into_iter().skip(1));
+        let laptop = Rc::new(laptop);
+        let kept = Kept::new();
+        assert!(laptop.read(&kept, || false).await.is_ok());
+        let before = laptop.sent_ids().len();
+        laptop.end_at(at, change);
+        let read = laptop.read(&kept, || false).await;
+        assert_eq!(read, Err(Refusal::Changed), "{at} {getters}");
+        assert_eq!(laptop.sent_ids().len() - before, getters, "{at}");
+        assert_closed(&laptop.log());
+    }
+}
+
+/// The same holds for a discovery, whose getters each need two scans.
+#[tokio::test(start_paused = true)]
+async fn a_discovery_sends_no_getter_that_its_limit_does_not_cover() {
+    let contract = row("RZ09-0510");
+    let mut sent = BTreeMap::<usize, u64>::new();
+    for scan in (0..3000).step_by(5) {
+        let laptop = Rc::new(Laptop::new(contract, &[COHERENT]));
+        slow(&laptop, scan);
+        let outcome = laptop.found(&Kept::new()).await;
+        assert!(matches!(outcome, Ok(()) | Err(Refusal::TimedOut)));
+        // At most the ID that waits for a newer answer to its command.
+        assert!(laptop.transactions.free() >= 254 - 1, "{scan}");
+        sent.entry(laptop.sent_ids().len()).or_insert(scan);
+    }
+    // One candidate's limit is 6535 ms. The first getter goes out while it holds
+    // three scans and 130 ms, the second while it holds five and 160 ms.
+    assert_eq!(sent, BTreeMap::from([(2, 0), (1, 1280), (0, 2140)]));
+}
+
 /// The reading is the caller's: once that has left, a discovery still keeps
 /// its collection, but sends no getter for a reading nobody takes.
 #[tokio::test(start_paused = true)]
