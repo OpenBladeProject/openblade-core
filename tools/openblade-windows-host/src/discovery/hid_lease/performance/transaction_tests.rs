@@ -938,7 +938,7 @@ async fn thermal_read_reports(
     let cancelled = AtomicBool::new(false);
     let admission = std::cell::Cell::new(Some(PROOF));
     let mut reader = Reader::new(device.port(), PROOF);
-    reader.thermal_reads = Some(ThermalReads::new(move |confirmed| {
+    reader.thermal_reads = Some(ThermalReads::new(Arc::default(), move |confirmed| {
         reports.lock().unwrap().push(confirmed);
     }));
     let mut authorize = || admission.get();
@@ -1014,7 +1014,7 @@ async fn thermal_reads_canceled_at_the_deadline_still_count() {
             cancelled: &cancelled,
         };
         let mut reader = Reader::new(device.port(), PROOF);
-        reader.thermal_reads = Some(ThermalReads::new(move |confirmed| {
+        reader.thermal_reads = Some(ThermalReads::new(Arc::default(), move |confirmed| {
             reports.lock().unwrap().push(confirmed);
         }));
         // A request that went out and was not answered.

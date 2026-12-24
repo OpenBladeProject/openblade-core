@@ -62,6 +62,15 @@ impl Backoff {
         self.account(self.accounted.wrapping_add(1), confirmed, now)
     }
 
+    /// Whether the last query that counted was unconfirmed.
+    #[cfg(any(
+        feature = "service-fan-curve-v1",
+        all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+    ))]
+    pub(super) fn failing(self) -> bool {
+        self.failures > 0
+    }
+
     /// Whether the worker's count `sent` holds a query not yet accounted.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     pub(super) fn unaccounted(self, sent: u64) -> bool {

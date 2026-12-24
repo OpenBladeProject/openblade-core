@@ -477,6 +477,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
     ) -> Option<ObservedPerformance> {
         self.exhausted = false;
         let observed = self.apply(permit, limit).await;
+        self.mutation_ended(&mut || permit.authorize(), limit);
         // Any reservation may be the one that fails, the baseline
         // observation's included, so the cause is named here once.
         if observed.is_none() && self.exhausted {

@@ -1050,8 +1050,11 @@ Native differs from managed here in these ways:
     since an exit in flight finishes. The job's cancellation ends it, so it
     takes no time from a Stop.
   - A refused exit, or one its window has no time for, sent nothing and is
-    tried again after 2 s. Managed makes one attempt for each session, but only
-    once its own observation admits it. After any other end, a possible
+    tried again after 2 s. While a request of the exit gets no reply, the waits
+    grow to 15 s, as for
+    [the fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back).
+    Managed makes one attempt for each session, but only once its own
+    observation admits it. After any other end, a possible
     submission included, there is no other attempt.
   - One refusal can last: while another user's store is the latest capture, it
     cannot write the entering session's rows. The exit is then asked again every

@@ -916,3 +916,156 @@ async fn a_fail_safe_notice_carries_no_stale_special_key_pair() {
     assert_eq!(pair(&published), (Value::Null, json!(0)), "{published}");
     rig.stop().await;
 }
+
+/// The getters of the first preread, 0D/82, and of the second, 07/8C, time
+/// out from now on; none does.
+fn silence(rig: &Rig, getters: &[(u8, u8)]) {
+    rig.port.state.lock().unwrap().silent =
+        getters.iter().map(|(class, of)| (*class, *of, 0)).collect();
+}
+const THERMAL: (u8, u8) = (13, 0x82);
+const ADAPTER: (u8, u8) = (7, 0x8c);
+fn tries(rig: &Rig, (class, command): (u8, u8)) -> usize {
+    let state = rig.port.state.lock().unwrap();
+    let sent = state.sent.iter();
+    sent.filter(|sent| (sent.0, sent.1) == (class, command))
+        .count()
+}
+async fn advance(milliseconds: u64) {
+    tokio::time::advance(std::time::Duration::from_millis(milliseconds)).await;
+}
+/// `count` runs of a silent device, each once its wait is over.
+async fn unanswered_steps(rig: &Rig, count: usize) {
+    for wait in [1, 2, 4, 8]
+        .into_iter()
+        .chain(std::iter::repeat(15))
+        .take(count)
+    {
+        run(rig).await;
+        advance(wait * 1000).await;
+    }
+}
+
+/// While a preread gets no reply, the steps wait 1, 2, 4, 8 and then 15 s,
+/// each costing one request, and nothing is written. The first step after
+/// the device answers again writes the fail-safe maximum the sample asked
+/// for meanwhile.
+#[tokio::test]
+async fn steps_the_device_does_not_answer_wait_up_to_fifteen_seconds() {
+    for preread in [THERMAL, ADAPTER] {
+        let (rig, script) = entered().await;
+        step(&rig, &script, Some(60), Some(55)).await;
+        assert_eq!(last_pair(&rig), Some([37, 30]));
+        let written = writes(&rig);
+        frozen(&rig.port, async {
+            silence(&rig, &[preread]);
+            script.set(None, Some(50));
+            for wait in [1, 2, 4, 8, 15, 15] {
+                let before = tries(&rig, preread);
+                run(&rig).await;
+                assert_eq!(tries(&rig, preread), before + 1, "{preread:?} {wait}");
+                advance(wait * 500).await;
+                run(&rig).await;
+                assert_eq!(tries(&rig, preread), before + 1, "{preread:?} {wait}");
+                advance(wait * 500).await;
+            }
+            assert_eq!(writes(&rig), written);
+            silence(&rig, &[]);
+            run(&rig).await;
+            assert_eq!(last_pair(&rig), Some([54, 54]));
+            assert_eq!(writes(&rig), written + 2);
+            // That step was answered, so the waits start over.
+            silence(&rig, &[preread]);
+            script.set(Some(60), Some(55));
+            let before = tries(&rig, preread);
+            run(&rig).await;
+            advance(1000).await;
+            run(&rig).await;
+            assert_eq!(tries(&rig, preread), before + 2, "{preread:?}");
+            silence(&rig, &[]);
+        })
+        .await;
+        rig.stop().await;
+    }
+}
+
+/// An answered read ends the wait at once, a client's as well as the
+/// Service's own, and a session notice lets one step through.
+#[tokio::test]
+async fn an_answered_read_or_a_notice_ends_the_wait_of_a_curve_step() {
+    let (rig, script) = entered().await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    script.set(None, Some(50));
+    frozen(&rig.port, async {
+        silence(&rig, &[THERMAL]);
+        unanswered_steps(&rig, 5).await;
+        let before = tries(&rig, THERMAL);
+        run(&rig).await;
+        run(&rig).await;
+        assert_eq!(tries(&rig, THERMAL), before + 1);
+        rig.custody.lifecycle.ingress(SESSION_CHANGE, UNLOCK);
+        tick(&rig).await;
+        let before = tries(&rig, THERMAL);
+        run(&rig).await;
+        run(&rig).await;
+        assert_eq!(tries(&rig, THERMAL), before + 1);
+        silence(&rig, &[]);
+        run(&rig).await;
+        assert_eq!(last_pair(&rig), Some([37, 30]));
+    })
+    .await;
+    observe(&rig, 2).await;
+    run(&rig).await;
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    rig.stop().await;
+}
+
+/// A user's request and Stop's handback do not wait for a step's pause.
+#[tokio::test]
+async fn a_request_and_stop_do_not_wait_for_a_curve_step() {
+    for request in [true, false] {
+        let (rig, script) = entered().await;
+        step(&rig, &script, Some(60), Some(55)).await;
+        script.set(None, Some(50));
+        frozen(&rig.port, async {
+            silence(&rig, &[THERMAL]);
+            unanswered_steps(&rig, 4).await;
+            run(&rig).await;
+            silence(&rig, &[]);
+            run(&rig).await;
+        })
+        .await;
+        assert_eq!(last_pair(&rig), Some([37, 30]));
+        if request {
+            let reply = rig.request(fan_override(102, Some(1), fixed(4200))).await;
+            assert_eq!(reply["result"]["status"], 1, "{reply}");
+            assert_eq!(last_pair(&rig), Some([42, 42]));
+        }
+        rig.stop().await;
+        assert_eq!(rig.port.state.lock().unwrap().fans, [0, 0]);
+    }
+}
+
+/// A step refused on answered prereads spends no ID, so it does not wait: an
+/// adapter query firmware rejects is a complete answer.
+#[tokio::test]
+async fn a_step_refused_by_an_answered_reading_does_not_wait() {
+    let (rig, script) = entered().await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    let written = writes(&rig);
+    frozen(&rig.port, async {
+        rig.port.state.lock().unwrap().power_status = 3;
+        script.set(None, Some(50));
+        for _ in 0..3 {
+            let before = tries(&rig, ADAPTER);
+            run(&rig).await;
+            assert_eq!(tries(&rig, ADAPTER), before + 1);
+        }
+        assert_eq!(writes(&rig), written);
+        rig.port.state.lock().unwrap().power_status = 0;
+        run(&rig).await;
+    })
+    .await;
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    rig.stop().await;
+}

@@ -86,6 +86,9 @@ pub(crate) struct State {
     pub(crate) change_power_after_write: Option<(usize, u8)>,
     // Edits every raw 07/8C reply frame (byte 0 is the HID report ID).
     pub(crate) power_edit: Option<PowerEdit>,
+    // Getters (class, command) whose replies time out, from that one of the
+    // kind (1-based) on.
+    pub(crate) silent: Vec<(u8, u8, usize)>,
     // That power read's reply completes with a receive timeout.
     pub(crate) power_timeout: Option<usize>,
     pub(crate) held_read: Option<Arc<AtomicBool>>,
@@ -1119,6 +1122,14 @@ impl Port for MemoryPort {
                 }
                 if class == 7 && command == 0x8f && s.temporary_bad_read {
                     reply[0] = 1;
+                }
+                let of_kind = |sent: &&(u8, u8, Vec<u8>, u8)| (sent.0, sent.1) == (class, command);
+                let count = s.sent.iter().filter(of_kind).count();
+                if s.silent
+                    .iter()
+                    .any(|(at, of, from)| (*at, *of) == (class, command) && count >= *from)
+                {
+                    self.reply_timeout = true;
                 }
                 self.reply = Some(reply);
                 self.pending = Some((0, frame));

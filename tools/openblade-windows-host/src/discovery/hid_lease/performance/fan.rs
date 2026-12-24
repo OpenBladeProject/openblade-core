@@ -321,7 +321,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 if let Some(&transactions) = rereads.get(step) {
                     let channels = a
                         .read_channels(&mut authorize, admission, limit, transactions)
-                        .await?;
+                        .await;
+                    // Not `read_reserved`'s, so an unanswered one is reported
+                    // here.
+                    if channels.is_none() {
+                        a.reader
+                            .thermal_read_ended(false, &mut authorize, admission, limit);
+                    }
+                    let channels = channels?;
                     if !return_stage_holds(plan.selector, step, channels) {
                         if step == 0 {
                             a.completed = true;

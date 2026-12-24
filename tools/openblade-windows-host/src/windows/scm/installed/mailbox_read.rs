@@ -84,6 +84,12 @@ pub(super) mod power_observation;
 mod query_backoff;
 #[path = "read_run.rs"]
 mod read_run;
+#[cfg(any(
+    feature = "service-fan-curve-v1",
+    all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+))]
+#[path = "step_spacing.rs"]
+pub(super) mod step_spacing;
 #[path = "thermal_pause.rs"]
 mod thermal_pause;
 

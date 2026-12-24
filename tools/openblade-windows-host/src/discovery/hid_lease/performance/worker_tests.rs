@@ -184,7 +184,7 @@ async fn thermal_reads_of_a_mutation_job_ask_at_once() {
         None,
     );
     let deadline = Instant::now() + Duration::from_secs(5);
-    let reads = super::ThermalReads::new(|_| {});
+    let reads = super::ThermalReads::new(Arc::default(), |_| {});
     assert!(
         worker
             .mutate(deadline, None, reads)

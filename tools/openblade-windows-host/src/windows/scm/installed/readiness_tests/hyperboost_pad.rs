@@ -79,10 +79,18 @@ fn due(rig: &Rig) -> Option<Instant> {
     let session = rig.runtime.pad_session_for_tests().borrow();
     session.as_ref().map(|session| session.due)
 }
-/// Ends the pause between two attempts, where there is a session to end.
-fn make_due(rig: &Rig) {
+/// Ends the pause between two attempts, where there is a session to end, but
+/// not the wait after one the device did not answer.
+fn end_retry_pause(rig: &Rig) {
     if let Some(session) = &mut *rig.runtime.pad_session_for_tests().borrow_mut() {
         session.due = Instant::now();
+    }
+}
+/// Ends both.
+fn make_due(rig: &Rig) {
+    end_retry_pause(rig);
+    if let Some(session) = &mut *rig.runtime.pad_session_for_tests().borrow_mut() {
+        session.spacing = Default::default();
     }
 }
 /// The next tick after the pause between two attempts.
@@ -322,6 +330,7 @@ async fn an_entry_of_an_earlier_process_is_left_on() {
     rig.runtime.pad_session_for_tests().replace(Some(Session {
         entry: rig.storage.hyperboost_owner().unwrap().request,
         due: Instant::now(),
+        spacing: Default::default(),
     }));
     tick(&rig).await;
     assert_eq!(due(&rig), None);
@@ -699,4 +708,44 @@ async fn the_left_pad_scope_admits_only_the_restore() {
     assert!(!reaches_the_lane(&rig, scope, false).await);
     assert!(reaches_the_lane(&rig, scope, true).await);
     assert_eq!(sent(&rig), from);
+}
+
+/// While its preread gets no reply, the exit waits up to 15 s between two
+/// tries, whatever its own pause says. An answered read ends the wait.
+#[tokio::test]
+async fn an_exit_the_device_does_not_answer_waits_up_to_fifteen_seconds() {
+    let (rig, pad) = owned_with_pad().await;
+    pad_leaves(&rig, &pad).await;
+    let silence = |getters| rig.port.state.lock().unwrap().silent = getters;
+    // A try, and no waiting tick, sets when the next one is due.
+    let tried = || due(&rig).is_some_and(|due| due > Instant::now());
+    let run = async || {
+        end_retry_pause(&rig);
+        tick(&rig).await;
+    };
+    let before = writes(&rig);
+    silence(vec![(13, 0x82, 0)]);
+    frozen(&rig.port, async {
+        for wait in [1, 2, 4, 8, 15, 15] {
+            run().await;
+            assert!(tried(), "{wait}");
+            tokio::time::advance(Duration::from_millis(wait * 500)).await;
+            run().await;
+            assert!(!tried(), "{wait}");
+            tokio::time::advance(Duration::from_millis(wait * 500)).await;
+        }
+        run().await;
+        run().await;
+        assert!(!tried());
+    })
+    .await;
+    assert!(owns(&rig));
+    assert_eq!(writes(&rig), before);
+    silence(vec![]);
+    let answered = rig.observe(Duration::from_secs(4)).await.unwrap();
+    assert!(answered.is_some());
+    run().await;
+    assert!(!owns(&rig));
+    assert_eq!(due(&rig), None);
+    rig.stop().await;
 }

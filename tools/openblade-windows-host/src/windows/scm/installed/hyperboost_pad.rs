@@ -18,8 +18,10 @@
 //!   resolve no saved intent, and only one owed reconciliation can apply it:
 //!   the same tick's when the session is unlocked, else the first after the
 //!   unlock. Until then the laptop stays in Balanced.
-//! - **One exit.** A refused exit sent nothing, so it is tried again. Any
-//!   other end forgets the session, a possible submission included.
+//! - **One exit.** A refused exit sent nothing, so it is tried again: every
+//!   2 s, or, while its prereads get no reply, up to 15 s later
+//!   (`step_spacing`). Any other end forgets the session, a possible
+//!   submission included.
 //!
 //! Managed journals which path a session entered on. The native thermal
 //! history has no such field, so it is kept in memory with the entry's own
@@ -27,7 +29,9 @@
 //! Service restart an owned session stays on without the pad, which is this
 //! model's other admitted path, until one of the ordinary exits.
 use super::{cleanup::CleanupExit, *};
-use crate::cooling_pad::runtime::Connection;
+use crate::{
+    cooling_pad::runtime::Connection, installed::readiness::mailbox_read::step_spacing::Spacing,
+};
 use std::time::Duration;
 
 /// Managed's replies, literally.
@@ -61,6 +65,8 @@ pub(in super::super::super) struct Session {
     pub(in super::super::super) entry: String,
     /// When its exit may next be tried.
     pub(in super::super::super) due: Instant,
+    /// The wait after a try whose prereads got no reply.
+    pub(in super::super::super) spacing: Spacing,
 }
 
 impl Runtime {
@@ -82,6 +88,7 @@ impl Runtime {
             self.pad_session.replace(entered.map(|entered| Session {
                 entry: entered.request,
                 due: Instant::now(),
+                spacing: Spacing::default(),
             }));
         }
     }
@@ -102,12 +109,15 @@ impl Runtime {
         &self,
         mailbox: &MailboxSource,
     ) -> io::Result<bool> {
-        let due = self
-            .pad_session
-            .borrow()
-            .as_ref()
-            .map(|session| session.due);
-        if due.is_none_or(|due| Instant::now() < due) {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(false);
+        };
+        let before = reader.answers();
+        let waits = |session: &Session| {
+            let now = Instant::now();
+            now < session.due || session.spacing.waits(before, now)
+        };
+        if self.pad_session.borrow().as_ref().is_none_or(waits) {
             return Ok(false);
         }
         let absent = self
@@ -136,7 +146,9 @@ impl Runtime {
             .await?;
         if matches!(exit, CleanupExit::Refused | CleanupExit::Exhausted) {
             if let Some(session) = self.pad_session.borrow_mut().as_mut() {
-                session.due = Instant::now() + RETRY;
+                let now = Instant::now();
+                session.due = now + RETRY;
+                session.spacing.failed(before, reader.answers(), now);
             }
         } else {
             self.pad_session.replace(None);

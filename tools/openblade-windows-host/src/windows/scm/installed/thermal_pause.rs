@@ -26,16 +26,20 @@
 //! canceled before its deadline or lost its admission changes nothing.
 use super::query_backoff::Backoff;
 use crate::discovery::performance::ThermalReads;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64};
 use tokio::time::Instant;
 
 #[derive(Clone, Default)]
-pub(super) struct ThermalPause(Arc<Mutex<Backoff>>);
+pub(super) struct ThermalPause {
+    backoff: Arc<Mutex<Backoff>>,
+    /// The mutation jobs that ended with a request unanswered (`ThermalReads`).
+    unanswered_jobs: Arc<AtomicU64>,
+}
 
 impl ThermalPause {
     // Each update is one assignment, so a poisoned state is still whole.
     fn state(&self) -> MutexGuard<'_, Backoff> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.backoff.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether an ordinary thermal read waits at `now`.
@@ -46,10 +50,40 @@ impl ThermalPause {
     /// What a job reports its thermal reads to.
     pub(super) fn reads(&self) -> ThermalReads {
         let pause = self.clone();
-        ThermalReads::new(move |confirmed| pause.ended(confirmed, Instant::now()))
+        ThermalReads::new(self.unanswered_jobs.clone(), move |confirmed| {
+            pause.ended(confirmed, Instant::now());
+        })
     }
 
-    fn ended(&self, confirmed: bool, now: Instant) {
+    /// Whether the last thermal read that counted was unanswered.
+    #[cfg(any(
+        feature = "service-fan-curve-v1",
+        all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+    ))]
+    pub(super) fn unanswered(&self) -> bool {
+        self.state().failing()
+    }
+
+    #[cfg(any(
+        feature = "service-fan-curve-v1",
+        all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+    ))]
+    pub(super) fn unanswered_jobs(&self) -> u64 {
+        self.unanswered_jobs
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    #[cfg(any(
+        feature = "service-fan-curve-v1",
+        all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+    ))]
+    pub(super) fn count_unanswered_job_for_tests(&self) {
+        self.unanswered_jobs
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    pub(super) fn ended(&self, confirmed: bool, now: Instant) {
         let mut state = self.state();
         *state = state.after(confirmed, now);
     }

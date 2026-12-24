@@ -546,6 +546,17 @@ a step that would need manual entry is refused. Its journal id is a GUID
 derived from a fresh trigger id (`step_id`), and its scope closes at Stop
 or at its first refusal. A step is bounded by the reconciliation budget.
 
+While a step's prereads (the performance mode, the adapter power) get no
+reply, the next steps wait 1, 2, 4, 8 and then 15 s (`step_spacing.rs`). Each
+unanswered request spends a transaction ID until the Service restarts, and a
+step every second would use them up within minutes. A device that answers
+nothing leaves the curve about an hour. An answered performance read ends that
+wait at once, a session, power or suspend notice lets the next step through,
+and a user's request and Stop never wait. A wait for the adapter query alone
+ends with the next answered step. The runs still sample every second, so the
+fail-safe maximum is at most 15 s late once the device answers again. While it
+is silent it could not take that write either.
+
 A step that may have been submitted without confirmation halts the loop.
 Nothing is replayed, the store's fence is reconciled read-only as for every
 writer, and Stop refuses while it stands. The halt ends only when another
@@ -567,6 +578,11 @@ Deviations from managed:
 - A run that gets no sample within 2 s writes nothing. Once no sample has
   arrived for 10 s, the run treats the CPU as unavailable and writes the
   fail-safe maximum. Managed's source always answers.
+- After a step whose prereads failed, managed tries once more 5 s later
+  (`ThermalPreWriteRetryDelay`) and then drops its fan ownership, so its
+  curve and fail-safe stay stopped until the fans are applied again. Native
+  keeps the owner and keeps trying at the waits above, so they come back by
+  themselves.
 - Unclassified external power writes nothing, as for every native
   reconciliation of saved intent.
 - A change between external power classes (AC and USB-C) while the loop

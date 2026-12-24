@@ -1478,6 +1478,24 @@ pub(super) mod fans {
         }
     }
 
+    // An unanswered reread stops before the setter, and spends its ID as any
+    // other thermal read does (`thermal_pause`).
+    #[tokio::test]
+    async fn an_unanswered_reread_pauses_ordinary_thermal_reads() {
+        let rig = unclassified_fan_rig(3, 1, Form::Rejected(3));
+        let earlier = exchanges(&rig, 0);
+        let earlier = earlier.iter().filter(|(command, _)| *command == 0x82);
+        let reread = earlier.count() + 3;
+        rig.port.state.lock().unwrap().silent = vec![(13, 0x82, reread)];
+        let from = sent(&rig);
+        let out = rig.request(fan_request(1, Some(0), 3700)).await;
+        assert_eq!(out["result"]["status"], 2, "{out}");
+        assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new());
+        assert!(rig.reader.thermal_pause_holds_for_tests());
+        rig.origin.stop();
+        rig.stop().await;
+    }
+
     // On a charger that classifies, managed reads nothing again, and neither
     // does a return under Balanced on one that does not.
     #[tokio::test]

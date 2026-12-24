@@ -147,6 +147,9 @@ never look for a collection.
   5 minutes. A kept collection that stays silent waits the same way, and the
   others are not asked in its place. An attempt that ends because of a session or
   power notice, a stop or a mutation starts no pause and does not lengthen one.
+  A "Check current state" does not wait for the pause
+  (`Queries::at_once`), and a change's own job would not either. Both count
+  when they fail.
 - **Time.** Asking the kept collection is an ordinary job with the 3 s limit. A
   discovery gets 3 s for each candidate, 160 ms, and 375 ms for each of its
   `2n + 7` scans. Its caller still leaves after 3 s and releases the read lane.
