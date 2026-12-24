@@ -301,8 +301,8 @@ battery and laptop controls and the Agent's function row work before any
 request. They are the getters the write recipes read back with, on exact
 RZ09-0581; the read sends no setter.
 
-They follow every other query of the read job, in managed's order and with one
-second between them, and never take the job's last 500 ms. A getter whose
+They follow every other query of the read job, in managed's order, share one
+second, and never take the job's last 500 ms. A getter whose
 exchange no longer fits is not sent and stays due. A reply that carries no
 value, such as a FAILED status or a policy this model does not have, leaves its
 own member unknown. The battery is known only while both of its getters are, as
@@ -311,7 +311,11 @@ the getters after it wait for the next job; the thermal reading stands.
 
 Each getter is read under every new read admission and then at most every ten
 seconds while a client observes, managed's `FullObservationInterval`. With no
-client there are no further reads, as in managed's steady state. A getter whose
+client, native does not read an answered getter again. Managed does while it
+maintains desired state or a transition is pending: its periodic loop then reads
+the full state every 15 seconds. So with no client connected, native notices a
+battery change from outside, or the end of a full charge, only at the next
+client's observation. A getter whose
 exchange did not complete waits 10, 20, 40, 80 and 160 seconds, and after six in
 a row it is not sent again until the next session, power or suspend notice or a
 new device proof: each one keeps its transaction ID out of the pool. Managed

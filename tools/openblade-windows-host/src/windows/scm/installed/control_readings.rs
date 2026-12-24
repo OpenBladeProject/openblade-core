@@ -7,8 +7,9 @@
 //! It is due under every new read admission, on whichever job runs first (at
 //! start the Service's own verification read, so no client has to ask), and
 //! then every `INTERVAL` on an observation a client asked for. The Service's
-//! own later reads ask for nothing that was answered, as managed's periodic
-//! loop observes nothing in the steady state.
+//! own later reads ask for nothing that was answered. Managed's periodic loop
+//! does the same in the steady state, but reads the full state every 15 s
+//! while it maintains desired state or a transition is pending.
 //!
 //! An answer without a value is unknown, as managed publishes null for a
 //! getter that failed. A getter whose exchange did not complete spent a
