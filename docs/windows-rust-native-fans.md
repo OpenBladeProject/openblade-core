@@ -68,7 +68,9 @@ its reply would publish an observation outside managed read parity.
 Stop closes the owner only after fresh admission. Every power-source,
 suspend/resume and session notice advances the lifecycle epoch that the
 owner's own capture pins, so after an unplug, an adapter change, a lock or a
-resume the owner's capture refuses. Stop then runs the owner's full handback
+resume the owner's capture refuses to start a job. A recipe already between
+its setters is not stopped by a notice that changes nothing (see
+[A notice inside a recipe](#a-notice-inside-a-recipe)). Stop then runs the owner's full handback
 recipe under the Service's own cleanup admission at the current epoch
 (`FanHandbackPermit`, composed with `service-fan-mutation-v2`), which needs
 no signed-in user; see
@@ -195,7 +197,7 @@ Normal Stop immediately denies ordinary writes, joins active original work,
 then permits one bounded direct Auto release of the positively established
 in-process owner. Expected Stop denies ordinary reads without discarding retained
 custody. Unexpected origin or trust loss never becomes cleanup authority. After an epoch
-change the owner's own capture refuses; the Service cleanup admission may still
+change the owner's own capture starts no new job; the Service cleanup admission may still
 run the handback recipe, and without it only the settle-only 51 close runs.
 The established owner is kept separately from a candidate request, so a refused
 identical request cannot discard its cleanup budget. Metadata-only settlement
@@ -216,6 +218,52 @@ injected/private-root tests. No installed-native execution, provider execution,
 hardware observation, installation or sleep/resume test establishes this slice.
 Stop guardian, duty control, cooling pad, broad automation, other models,
 full Windows replacement and coordinated runtime/package cutover remain later work.
+
+## A notice inside a recipe
+
+Windows sends PBT_APMPOWERSTATUSCHANGE for a battery percentage as well as for
+an unplug, and a session notice for a lock as well as for another user. Each
+advances the lifecycle epoch, so work captured before it is dropped and taken
+again. A recipe that has already journaled a setter (`Progress::is_intent`, or
+an even fan row before its send) cannot be taken again: stopping it there leaves
+an unsettled row, a fenced store and, between a fan recipe's setters, manual
+fans with no owner. From that row on, `WindowsGuard` and `CleanupGuard` compare
+the facts instead of the epoch (`origin_lifetime::InFlight`). Each check before
+the next setter admits the recipe while:
+
+- the low-power gate is clear;
+- no suspend, no resume and no unknown power event was delivered since the
+  capture. PBT_APMRESUMESUSPEND, which Windows sends when the user returns, is
+  part of the resume PBT_APMRESUMEAUTOMATIC announced, however much later it
+  comes. Until the gate has counted its first suspend or resume it cannot tell
+  the two apart, and either one still ends the recipe;
+- no power notice sampled another Windows power kind since the capture, one
+  that changed and came back included.
+
+Everything else is still read fresh at each check, as before: origin and package
+trust, custody and its generation, the unlocked console session with the
+captured user and logon, competing controllers, the GPU clock fence and the
+deadline. `PowerFence` still reads the adapter class and Windows power before
+each setter, so an unplug the sampled kind missed is decided there. A suspend or
+Stop still ends the recipe before its next setter.
+
+This covers every fan request, curve step and reconciliation, the performance
+pair, Custom, both HyperBoost recipes, and owned Stop's fan and HyperBoost
+handback. It also covers a battery policy or temporary-charge write between its
+one setter and the readback that confirms it, because its unsettled row would
+fence the same store. The battery projection that request retains therefore
+stays across such notices too, as a fan request's does. Nothing else changed: a
+job still starts only at the
+captured epoch, and the epoch still fences keyboard Driver mode and lighting
+writes, whose own owners take them again at the new epoch.
+
+Managed's `ScopedThermalWriteBlockReason` compares no notice count for the
+thermal recipes, and `ExecuteBatteryIntentAsync` none for a battery write, so it
+also continues. It checks the low-power gate only as it stands,
+so it writes on after a suspend and resume between two setters, and it does not
+look at the lock state, so it writes on after a lock. Native stops at both. Its
+HyperBoost transition also stops at a changed power source
+(`TransitionWriteBlockReason`), as native does.
 
 ## Fans under Silent
 
@@ -461,8 +509,9 @@ validated through the native Service.
 
 ## Interrupted fan changes
 
-A lifecycle notice, a power change, a canceled request or a timeout can stop a
-fan change between its setters. Its journal row stays open, and an open row
+A suspend, a lock, a power change, a canceled request or a timeout can stop a fan
+change between its setters ([A notice inside a recipe](#a-notice-inside-a-recipe)
+says what cannot). Its journal row stays open, and an open row
 refuses every later performance, fan and battery write. The Service settles the
 row by reading (`fan_settlement.rs`). It sends no setter to find out, and it
 repeats none.

@@ -1498,6 +1498,9 @@ jobs:
               ($fanCurve + 'unclassified_external'),
               ($fanCurveWide + 'curve_loop'),
               ($fanCurveWide + 'convergence_loop'),
+              # A power or session notice inside each thermal recipe.
+              ($fanCurve + 'thermal_notices'),
+              ($fanCurveWide + 'thermal_notices'),
               ($fanCurveWide + 'live_readings::tests'),
               ($fanCurveWide + 'profiles::'),
               # The pad's transport, state files, control, requests and
@@ -1544,7 +1547,15 @@ jobs:
               ($fanCurve + 'a_fan_request'),
               ($fanCurve + 'thermal_drift'),
               # Settling an interrupted fan change without the lifecycle's epoch.
-              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'))) {
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'),
+              # The one read that settles an unclear press.
+              ($agentPerformanceShortcut + 'service_client::tests::observation'),
+              ($agentPerformanceShortcut + 'session_native::scm_peer'),
+              # The Agent's own log record and crash files.
+              ($agentPerformanceShortcut + 'session_native::log_health'),
+              ($agentPerformanceShortcut + 'session_native::crash_report'),
+              # A late user return ends either exit at a clear gate.
+              ($coolingPadExits + 'cleanup_admission'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

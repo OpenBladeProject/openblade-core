@@ -66,6 +66,8 @@ mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_release.rs"]
 mod tfc_release;
+#[path = "thermal_notices.rs"]
+mod thermal_notices;
 #[path = "thermal_presets.rs"]
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
@@ -80,12 +82,14 @@ use crate::installed::readiness::ownership::durable::continuity::Unclean;
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
 use crate::installed::readiness::thermal_mutation::{Pad, Probes};
+use crate::installed::readiness::thermal_native::in_flight_proof;
 use crate::installed::readiness::thermal_storage::{Files, Storage};
 use crate::installed::readiness::{
     mailbox_read::{CleanupScope, MailboxSource, MutationFactories, ReadCustody, ReadSource},
     status_source::{StatusOrigin, injected_mutation_source},
     thermal_mutation::{Fresh, Runtime, Settle},
 };
+use crate::origin_lifetime::in_flight::InFlight;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -760,6 +764,13 @@ impl Custody {
             notice_during_authorize: StdMutex::new(None),
         })
     }
+    /// The recipe state of a capture, after a power sample, as
+    /// `Identity::pin` takes it.
+    fn in_flight(&self) -> io::Result<InFlight> {
+        Fresh::power_generation(self);
+        let in_flight = self.lifecycle.in_flight();
+        Ok(in_flight.ok_or(io::ErrorKind::PermissionDenied)?)
+    }
     /// Whether this lease may write the Driver-mode record: it activated
     /// mutation and is not recovery-only, as the owner Store requires.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1178,22 +1189,42 @@ impl Settle for SettleFresh {
 }
 /// Test model of `WindowsGuard::capture`'s epoch pin: a write capture whose
 /// request and owned-Stop admissions both refuse once a power or session
-/// notice advances the lifecycle epoch it captured at. Its settle renewal is
+/// notice advances the lifecycle epoch it captured at, unless its recipe is
+/// in flight and passes the notice (`InFlight`). Its settle renewal is
 /// the custody's (`Custody::capture_settle`).
 struct PinnedFresh {
     custody: Arc<Custody>,
     epoch: u64,
+    in_flight: InFlight,
 }
 impl PinnedFresh {
     fn new(custody: Arc<Custody>) -> io::Result<Self> {
+        let in_flight = custody.in_flight()?;
         let epoch = custody
             .lifecycle
             .active()
             .ok_or(io::ErrorKind::PermissionDenied)?;
-        Ok(Self { custody, epoch })
+        Ok(Self {
+            custody,
+            epoch,
+            in_flight,
+        })
     }
     fn current(&self) -> bool {
         self.custody.lifecycle.active() == Some(self.epoch)
+            || self.in_flight.carries(&self.custody.lifecycle)
+    }
+    /// The custody's admission under the pin, as `WindowsGuard::admit_for`
+    /// orders them.
+    fn admit(&self, custody: impl FnOnce() -> Option<ReadAdmission>) -> Option<ReadAdmission> {
+        let admission = self.current().then(custody)??;
+        let lifecycle = &self.custody.lifecycle;
+        Some(in_flight_proof(
+            admission,
+            self.epoch,
+            &self.in_flight,
+            lifecycle,
+        ))
     }
 }
 #[cfg(feature = "service-lighting-v1")]
@@ -1234,12 +1265,13 @@ impl Fresh for PinnedFresh {
         Fresh::verify_health(self.custody.as_ref())
     }
     fn authorize(&self) -> Option<ReadAdmission> {
-        self.current()
-            .then(|| Fresh::authorize(self.custody.as_ref()))?
+        self.admit(|| Fresh::authorize(self.custody.as_ref()))
+    }
+    fn enter_flight(&self) {
+        self.in_flight.enter();
     }
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
-        self.current()
-            .then(|| Fresh::authorize_owned_stop(self.custody.as_ref()))?
+        self.admit(|| Fresh::authorize_owned_stop(self.custody.as_ref()))
     }
     #[cfg(feature = "service-lighting-v1")]
     fn authorize_frame(&self) -> Option<ReadAdmission> {
@@ -8417,7 +8449,7 @@ async fn fan_settle_stop_rechecks_admission_during_the_read() {
             let deadline = std::time::Instant::now() + HANG_GUARD;
             while r.port.state.lock().unwrap().sent.len() == sent {
                 assert!(std::time::Instant::now() < deadline, "{name}");
-                tokio::time::sleep(Duration::from_millis(1)).await;
+                tokio::task::yield_now().await;
             }
             let c = &r.custody;
             match name {
@@ -8437,7 +8469,9 @@ async fn fan_settle_stop_rechecks_admission_during_the_read() {
             r.port.state.lock().unwrap().held_read = None;
             release.store(true, Ordering::Release);
         };
-        let (drained, ()) = tokio::join!(drain, change);
+        // Frozen: the Service's clock stands while the read is held, so a
+        // loaded host spends none of the drain's deadline on it.
+        let (drained, ()) = frozen(&r.port, async { tokio::join!(drain, change) }).await;
         if name == "none" {
             drained.unwrap();
             assert_eq!(*fan_rows(&r).last().unwrap(), closed);

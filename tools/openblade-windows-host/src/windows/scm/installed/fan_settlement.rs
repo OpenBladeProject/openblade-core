@@ -1,6 +1,6 @@
-//! Settling a fan request that stopped between its setters: a lifecycle
-//! notice, a power change, a stopped request or a timeout left its row open,
-//! so the fans may be manual with no owner and every later write is refused.
+//! Settling a fan request that stopped between its setters: a suspend, a
+//! lock, a power change, a stopped request or a timeout left its row open, so
+//! the fans may be manual with no owner and every later write is refused.
 //!
 //! The Service looks at the fans (`Reader::settle_fans`: getters only, on
 //! every power source) and closes the row where the look proves the state
