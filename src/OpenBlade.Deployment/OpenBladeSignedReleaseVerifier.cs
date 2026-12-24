@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment;
 
@@ -48,13 +49,22 @@ public static class OpenBladeSignedReleaseVerifier
 
     private const string NistP256Oid = "1.2.840.10045.3.1.7";
 
-    private static readonly byte[] SigningDomain =
-        "OpenBlade-Local-Dev-Deployment-Manifest-v1\0"u8.ToArray();
+    // Hashed before the manifest, so a signature made for one domain never
+    // verifies in the other, whichever key made it.
+    private static ReadOnlySpan<byte> SigningDomain(NativeTrustDomain domain) => domain switch
+    {
+        NativeTrustDomain.LocalDev => "OpenBlade-Local-Dev-Deployment-Manifest-v1\0"u8,
+        NativeTrustDomain.Release => "OpenBlade-Release-Deployment-Manifest-v1\0"u8,
+        _ => throw new ArgumentOutOfRangeException(nameof(domain)),
+    };
 
-    public static byte[] ComputeSigningDigest(ReadOnlySpan<byte> canonicalManifestBytes)
+    public static byte[] ComputeSigningDigest(ReadOnlySpan<byte> canonicalManifestBytes) =>
+        ComputeSigningDigest(canonicalManifestBytes, NativeTrustDomain.LocalDev);
+
+    internal static byte[] ComputeSigningDigest(ReadOnlySpan<byte> canonicalManifestBytes, NativeTrustDomain domain)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(SigningDomain);
+        hash.AppendData(SigningDomain(domain));
         hash.AppendData(canonicalManifestBytes);
         return hash.GetHashAndReset();
     }
@@ -64,10 +74,48 @@ public static class OpenBladeSignedReleaseVerifier
         return Convert.ToHexString(SHA256.HashData(subjectPublicKeyInfo)).ToLowerInvariant();
     }
 
+    // LocalDev only: a Release package is refused whatever keys the policy holds.
     public static OpenBladeVerifiedRelease Verify(
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,
-        OpenBladeReleaseTrustPolicy trustPolicy)
+        OpenBladeReleaseTrustPolicy trustPolicy) =>
+        Verify(manifestBytes, signatureBytes, trustPolicy, NativeTrustDomain.LocalDev);
+
+    // Release only. A product build has only NativeReleaseTrust.BuiltIn to pass,
+    // whose key list is empty, so it refuses before it reads the manifest.
+    internal static OpenBladeVerifiedRelease VerifyRelease(
+        ReadOnlySpan<byte> manifestBytes,
+        ReadOnlySpan<byte> signatureBytes,
+        NativeReleaseTrust trust) =>
+        Verify(
+            manifestBytes,
+            signatureBytes,
+            new OpenBladeReleaseTrustPolicy(
+                trust.Keys.Length != 0,
+                [.. trust.Keys.Select(key => new OpenBladeReleaseTrustKey(key.Id, key.Spki))]),
+            NativeTrustDomain.Release);
+
+    // A release whose records were retained: the same key must have signed it.
+    internal static OpenBladeVerifiedRelease VerifyRetainedRelease(
+        byte[] projection,
+        ReadOnlySpan<byte> manifestBytes,
+        ReadOnlySpan<byte> signatureBytes,
+        NativeReleaseTrust trust)
+    {
+        (string keyId, _) = NativeVerificationProjection.ParseRelease(projection, trust);
+        OpenBladeVerifiedRelease release = VerifyRelease(manifestBytes, signatureBytes, trust);
+        return release.SigningKeyId == keyId
+            ? release
+            : throw Failure(
+                OpenBladeReleaseVerificationFailure.UnknownSigningKey,
+                "The retained release was signed by another key than its verification record names.");
+    }
+
+    private static OpenBladeVerifiedRelease Verify(
+        ReadOnlySpan<byte> manifestBytes,
+        ReadOnlySpan<byte> signatureBytes,
+        OpenBladeReleaseTrustPolicy trustPolicy,
+        NativeTrustDomain domain)
     {
         ArgumentNullException.ThrowIfNull(trustPolicy);
 
@@ -75,29 +123,29 @@ public static class OpenBladeSignedReleaseVerifier
         {
             throw Failure(
                 OpenBladeReleaseVerificationFailure.PolicyDisabled,
-                "Local development deployment trust is disabled.");
+                $"{domain} package trust is disabled.");
         }
 
         IReadOnlyDictionary<string, ECDsa> trustedKeys = LoadTrustedKeys(trustPolicy);
         try
         {
-            OpenBladeReleaseManifest manifest = OpenBladeReleaseManifestCodec.ParseCanonical(manifestBytes);
+            OpenBladeReleaseManifest manifest = OpenBladeReleaseManifestCodec.ParseCanonical(manifestBytes, domain);
 
             if (signatureBytes.Length != P1363SignatureBytes)
             {
                 throw Failure(
                     OpenBladeReleaseVerificationFailure.SignatureLengthInvalid,
-                    $"The local development deployment signature must contain exactly {P1363SignatureBytes} bytes.");
+                    $"The package signature must contain exactly {P1363SignatureBytes} bytes.");
             }
 
             if (!trustedKeys.TryGetValue(manifest.SigningKeyId, out ECDsa? key))
             {
                 throw Failure(
                     OpenBladeReleaseVerificationFailure.UnknownSigningKey,
-                    "The local development deployment signing key is not trusted.");
+                    $"The package signing key is not trusted for the {domain} domain.");
             }
 
-            byte[] signingDigest = ComputeSigningDigest(manifestBytes);
+            byte[] signingDigest = ComputeSigningDigest(manifestBytes, domain);
             if (!key.VerifyHash(
                     signingDigest,
                     signatureBytes,
@@ -105,7 +153,7 @@ public static class OpenBladeSignedReleaseVerifier
             {
                 throw Failure(
                     OpenBladeReleaseVerificationFailure.SignatureInvalid,
-                    "The detached local development deployment signature is invalid.");
+                    "The detached package signature is invalid.");
             }
 
             return new OpenBladeVerifiedRelease(manifest, manifest.SigningKeyId);
@@ -149,7 +197,7 @@ public static class OpenBladeSignedReleaseVerifier
             {
                 throw Failure(
                     OpenBladeReleaseVerificationFailure.InstallerSizeMismatch,
-                    "The installer contains more bytes than the signed local development manifest permits.");
+                    "The installer contains more bytes than the signed manifest permits.");
             }
 
             hash.AppendData(buffer, 0, bytesRead);
@@ -159,7 +207,7 @@ public static class OpenBladeSignedReleaseVerifier
         {
             throw Failure(
                 OpenBladeReleaseVerificationFailure.InstallerSizeMismatch,
-                "The installer size does not match the signed local development manifest.");
+                "The installer size does not match the signed manifest.");
         }
 
         byte[] actualHash = hash.GetHashAndReset();
@@ -168,7 +216,7 @@ public static class OpenBladeSignedReleaseVerifier
         {
             throw Failure(
                 OpenBladeReleaseVerificationFailure.InstallerHashMismatch,
-                "The installer SHA-256 does not match the signed local development manifest.");
+                "The installer SHA-256 does not match the signed manifest.");
         }
     }
 
@@ -178,7 +226,7 @@ public static class OpenBladeSignedReleaseVerifier
         {
             throw Failure(
                 OpenBladeReleaseVerificationFailure.PolicyInvalid,
-                "An enabled local development trust policy must pin at least one public key.");
+                "An enabled package trust policy must pin at least one public key.");
         }
 
         Dictionary<string, ECDsa> trustedKeys = new(StringComparer.Ordinal);
@@ -193,7 +241,7 @@ public static class OpenBladeSignedReleaseVerifier
                 {
                     throw Failure(
                         OpenBladeReleaseVerificationFailure.PolicyInvalid,
-                        "The local development trust policy contains an invalid or duplicate key identifier.");
+                        "The package trust policy contains an invalid or duplicate key identifier.");
                 }
 
                 trustedKeys.Add(trustedKey.KeyId, LoadTrustedKey(trustedKey));
@@ -223,7 +271,7 @@ public static class OpenBladeSignedReleaseVerifier
         {
             throw Failure(
                 OpenBladeReleaseVerificationFailure.PublicKeyInvalid,
-                "A pinned local development public key is not valid base64.",
+                "A pinned public key is not valid base64.",
                 exception);
         }
 
@@ -236,7 +284,7 @@ public static class OpenBladeSignedReleaseVerifier
         {
             throw Failure(
                 OpenBladeReleaseVerificationFailure.PublicKeyInvalid,
-                "A pinned local development public key is not canonical bounded SPKI DER base64.");
+                "A pinned public key is not canonical bounded SPKI DER base64.");
         }
 
 
@@ -247,7 +295,7 @@ public static class OpenBladeSignedReleaseVerifier
         {
             throw Failure(
                 OpenBladeReleaseVerificationFailure.PolicyInvalid,
-                "A pinned local development key identifier must equal the lowercase SHA-256 of its SPKI DER bytes.");
+                "A pinned key identifier must equal the lowercase SHA-256 of its SPKI DER bytes.");
         }
 
         ECDsa key = ECDsa.Create();
@@ -263,7 +311,7 @@ public static class OpenBladeSignedReleaseVerifier
             {
                 throw Failure(
                     OpenBladeReleaseVerificationFailure.PublicKeyInvalid,
-                    "A pinned local development public key must be an ECDSA NIST P-256 SPKI public key.");
+                    "A pinned public key must be an ECDSA NIST P-256 SPKI public key.");
             }
 
             return key;
@@ -278,7 +326,7 @@ public static class OpenBladeSignedReleaseVerifier
             key.Dispose();
             throw Failure(
                 OpenBladeReleaseVerificationFailure.PublicKeyInvalid,
-                "A pinned local development public key is not a valid ECDSA NIST P-256 SPKI public key.",
+                "A pinned public key is not a valid ECDSA NIST P-256 SPKI public key.",
                 exception);
         }
     }

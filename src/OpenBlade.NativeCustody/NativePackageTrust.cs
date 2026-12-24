@@ -6,8 +6,9 @@ using System.Runtime.Versioning;
 namespace OpenBlade.NativeCustody;
 
 // Native custody authenticates packages only through an injected trust domain.
-// This assembly has no trust root of its own: the LocalDev domain lives in
-// OpenBlade.Deployment, and a release build uses the refusing authenticator.
+// This assembly names both domains and holds the Release domain's built-in key
+// list, which is empty. The LocalDev domain lives in OpenBlade.Deployment, and a
+// release build still uses the refusing authenticator.
 
 // A native package whose signed release a trust domain authenticated.
 [SupportedOSPlatform("windows")]

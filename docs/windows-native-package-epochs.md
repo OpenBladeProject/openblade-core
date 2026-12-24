@@ -7,7 +7,9 @@ It changes neither Contracts nor IPC. Windows is the only target in scope.
 
 ## Trust and artifact identity
 
-The supported domain is the existing LocalDev deployment signature domain,
+LocalDev is the only domain a build can use today; [the Release
+domain](#the-release-domain) is defined but holds no key. LocalDev is the existing
+deployment signature domain,
 OpenBlade-Local-Dev-Deployment-Manifest-v1 followed by NUL. The product producer
 acquires the existing fixed protected broker enrollment and accepted transaction.
 It accepts no caller public key as installed trust. Missing enrollment, unknown
@@ -46,6 +48,42 @@ an external platform boundary; this recipe grants no dynamic-load origin or opti
 Razer/NVIDIA/THX module authority. It installs no CIG policy. Additional app-local
 assets or optional module consumers require the next integrated loader/origin
 recipe and their existing admission, rather than inheriting another backend.
+
+### The Release domain
+
+C# and Rust know a second domain for signed releases, Release. Its list of
+built-in public keys is empty in both languages, so every Release package is
+refused, and no Service, Setup or tool asks for the domain yet.
+
+| | LocalDev | Release |
+|---|---|---|
+| Manifest channel, first field of `package.bin` and `verification.bin` | LocalDev | Release |
+| Text hashed before the manifest | OpenBlade-Local-Dev-Deployment-Manifest-v1, NUL | OpenBlade-Release-Deployment-Manifest-v1, NUL |
+| Installation ID | The one of the enrolled computer | One fixed product ID |
+| Version | 65535.x.y.z | X.Y.Z, or X.Y.Z-nightly.N with N from 1 |
+| Trusted key | The one in the protected verification record | One from the built-in list |
+
+The signature algorithm, the manifest fields and the limits are the same. A
+release always uses manifest schema 1. The version words in `roles.bin` are X, Y,
+Z and N, with 0 in place of N for a stable release. X is at most 65533, because
+65534 and 65535 mark LocalDev builds.
+
+A Release `verification.bin` has no free field. A reader accepts it only when it
+is byte for byte the record of a key in its own list, so a file on the computer
+can never add a key.
+
+The domains never mix. The channel and the hashed text separate the signatures,
+also when both domains know the same key. LocalDev refuses the product
+installation ID and Release takes no other, so the existing installation check
+between epochs keeps their histories apart. A record of the other domain is
+refused with a message that names both.
+
+The key list can hold a spare next to the signing key. Keys may only be added:
+the records of a removed key could never be read again. Tests use throwaway keys
+that product builds cannot reach: the C# test factory is compiled only with
+OPENBLADE_NATIVE_PACKAGE_TESTS, and the Rust production reader passes only its
+constant list. `native-release-trust-v1.json` holds the inputs and verdicts that
+both languages replay.
 
 ## Records and publication
 

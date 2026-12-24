@@ -362,7 +362,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         internal TestRelease SignSiblingInstaller(byte[] bytes)
         {
-            var manifest = OpenBladeReleaseManifestCodec.ParseCanonical(ManifestBytes) with
+            var manifest = OpenBladeReleaseManifestCodec.ParseCanonical(ManifestBytes, OpenBlade.NativeCustody.NativeTrustDomain.LocalDev) with
             { InstallerSize = bytes.Length, InstallerSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) };
             byte[] encoded = OpenBladeReleaseManifestCodec.SerializeCanonical(manifest);
             byte[] signature = signingKey.SignHash(OpenBladeSignedReleaseVerifier.ComputeSigningDigest(encoded), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);

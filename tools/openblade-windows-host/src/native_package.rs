@@ -25,7 +25,6 @@ use windows_sys::{
 };
 
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-const DOMAIN: &[u8] = b"OpenBlade-Local-Dev-Deployment-Manifest-v1\0";
 #[path = "native_package/identity_bound.rs"]
 mod identity_bound;
 use identity_bound::MAX_IDENTITY_BYTES;
@@ -37,6 +36,9 @@ use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
 #[path = "native_package/root_selection.rs"]
 mod root_selection;
 use root_selection::{Selection, Store, Verified};
+#[path = "native_package/trust_domain.rs"]
+mod trust_domain;
+use trust_domain::{RELEASE_INSTALLATION, RELEASE_KEYS, TrustDomain, release_projection};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "native_package/guardian_image.rs"]
 mod guardian_image;
@@ -518,7 +520,7 @@ fn require_release_binding(
     manifest: &[u8],
     signature: &[u8],
 ) -> io::Result<()> {
-    if f[0] != "LocalDev"
+    if f[0] != release.channel
         || f[1] != installation
         || f[1] != release.installation_id.replace('-', "")
         || f[2] != release.installer_sha256
@@ -540,15 +542,11 @@ fn role_digests(inventory: &[u8], recipe: &Recipe, release: &Release) -> io::Res
     if hex(&build[..20]) != release.source_revision {
         return Err(deny());
     }
-    let version: Vec<_> = release
-        .version
-        .split('.')
-        .map(|s| s.parse::<u16>().map_err(|_| deny()))
-        .collect::<io::Result<_>>()?;
-    for (i, v) in version.iter().enumerate() {
-        if build[20 + i * 2..22 + i * 2] != v.to_le_bytes() {
-            return Err(deny());
-        }
+    let version = TrustDomain::named(&release.channel)
+        .and_then(|domain| domain.version_words(&release.version))
+        .ok_or_else(deny)?;
+    if build[20..28] != *version.map(u16::to_le_bytes).as_flattened() {
+        return Err(deny());
     }
     let digests = build[28..].as_chunks().0.to_vec();
     if (1..digests.len()).any(|i| digests[i..].contains(&digests[i - 1])) {
@@ -723,6 +721,7 @@ fn authenticate(enrollment: &[u8], manifest: &[u8], signature: &[u8]) -> io::Res
         return Err(deny());
     }
     authenticate_key(
+        TrustDomain::LocalDev,
         &e.installation_id,
         &e.development_signing_key_id,
         &e.development_signing_subject_public_key_info_base64,
@@ -730,7 +729,10 @@ fn authenticate(enrollment: &[u8], manifest: &[u8], signature: &[u8]) -> io::Res
         signature,
     )
 }
+/// `spki64` is the key that `domain` trusts, whose digest is `key`. A
+/// manifest of the other domain is refused by name.
 fn authenticate_key(
+    domain: TrustDomain,
     installation: &str,
     key: &str,
     spki64: &str,
@@ -741,9 +743,13 @@ fn authenticate_key(
         return Err(deny());
     }
     let r: Release = serde_json::from_slice(manifest).map_err(|_| deny())?;
+    if TrustDomain::named(&r.channel).is_some_and(|other| other != domain) {
+        return Err(trust_domain::mixed());
+    }
     if installation != r.installation_id
+        || !domain.admits_installation(installation)
         || r.schema_version != 1
-        || r.channel != "LocalDev"
+        || r.channel != domain.name()
         || r.product != "OpenBlade"
         || r.signature_algorithm != "ECDSA-P256-SHA256-P1363"
         || r.signing_key_curve != "P-256"
@@ -763,13 +769,7 @@ fn authenticate_key(
     {
         return Err(deny());
     }
-    let version: Vec<_> = r.version.split('.').collect();
-    if version.len() != 4
-        || version[0] != "65535"
-        || version
-            .iter()
-            .any(|s| s.parse::<u16>().is_err() || s.parse::<u16>().unwrap().to_string() != *s)
-    {
+    if domain.version_words(&r.version).is_none() {
         return Err(deny());
     }
     let spki = decode64(spki64)?;
@@ -777,7 +777,7 @@ fn authenticate_key(
         return Err(deny());
     }
     let mut hash = Sha256::new();
-    hash.update(DOMAIN);
+    hash.update(domain.signed_prefix());
     hash.update(manifest);
     verify_p256(&spki, signature, &hash.finalize().into())?;
     Ok(r)
@@ -792,20 +792,38 @@ fn authenticate_bound_projection(
     if digest(projection) != expected {
         return Err(deny());
     }
-    authenticate_projection(projection, manifest, signature)
+    authenticate_projection(projection, RELEASE_KEYS, manifest, signature)
 }
+/// Authenticates a release in the domain its projection names. A LocalDev
+/// projection brings its key, which its protected custody vouches for. A
+/// Release one must be the projection of one of `release_keys`: production
+/// passes the built-in list, and only tests pass another.
 fn authenticate_projection(
     projection: &[u8],
+    release_keys: &[&str],
     manifest: &[u8],
     signature: &[u8],
 ) -> io::Result<Release> {
+    for spki in release_keys {
+        let key = digest(&decode64(spki)?);
+        if release_projection(&key, spki) == projection {
+            return authenticate_key(
+                TrustDomain::Release,
+                RELEASE_INSTALLATION,
+                &key,
+                spki,
+                manifest,
+                signature,
+            );
+        }
+    }
     let f = lines(projection, "OpenBlade.NativeVerification.v1", 6)?;
     if f[0] != "LocalDev" || f[2].is_empty() || !is_hex(f[3], 64) || !is_hex(f[5], 64) {
         return Err(deny());
     }
     // Custody is checked by the fixed protected generation reader before this
     // crypto function. An adjacent key alone is never a trust root.
-    authenticate_key(f[1], f[3], f[4], manifest, signature)
+    authenticate_key(TrustDomain::LocalDev, f[1], f[3], f[4], manifest, signature)
 }
 
 // Exact .obid payload in a fully verified native PE. Geometry is checked again;
