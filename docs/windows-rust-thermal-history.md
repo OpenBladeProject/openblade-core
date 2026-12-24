@@ -519,6 +519,27 @@ Service does not check the v4 proof itself: the custody gate already recomputes
 the same commitment from the same authenticated history, so the proof adds no
 independent evidence.
 
+Standing state writes nothing to the laptop:
+
+- HyperBoost is reported once: "The previous native service left HyperBoost on.
+  OpenBlade did not change it; turn it off if you don't need it." As for any
+  HyperBoost that managed did not start, performance and fan changes from
+  profiles wait until it is off.
+- Driver mode is reported once. Managed's keyboard owner reads the mode before
+  it writes it, so it finds whatever native left.
+- The one-shot controls are merged into managed's own
+  laptop-control-pending.json (NativeOneShotImport). An entry that managed has
+  keeps its request and waits for a fresh reading again; a missing one is added.
+  The merged file is saved before the item is resolved as "imported", so a stop
+  between the two repeats a merge that changes nothing. Managed's existing
+  read-only reconciliation then clears an entry the laptop confirms and keeps
+  any other as an answered request, which is not sent again. Until the import is
+  saved and resolved, every control write is paused. It also waits while
+  managed's file holds entries of another laptop, so neither side loses one.
+
+Beside a schema 2 record the resolution has the header
+OpenBlade.NativeHandbackResolution.v2 and one more field for each of the three.
+
 Unresolved items of a run start the unexpected-exit recovery path. Pending performance,
 fan and battery writes, and a live temporary charge, become pending write
 confirmations. They block Reapply and convergence until a fresh read resolves
