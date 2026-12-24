@@ -52,21 +52,16 @@ pub(super) const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(3);
 /// scans take longer completes no read either.
 const SCAN: Duration = Duration::from_millis(375);
 
-/// The time the devices may take of a discovery of `candidates`: a whole
-/// exchange for each one that may stay silent, then one settle and what is
-/// required before the last getter is sent.
-fn asking(candidates: usize) -> Duration {
+/// The limit a discovery of `candidates` needs: a whole exchange for each one
+/// that may stay silent, one settle, what is required before the last getter is
+/// sent, and this host's `2n + 7` scans.
+pub(super) fn needed(candidates: usize) -> Duration {
+    let scans = u32::try_from(2 * candidates + 7).unwrap_or(u32::MAX);
     let candidates = u32::try_from(candidates).unwrap_or(u32::MAX);
     EXCHANGE_TIMEOUT
         .saturating_mul(candidates)
         .saturating_add(SETTLE + EXCHANGE)
-}
-
-/// The limit a discovery of `candidates` needs: the devices' time and this
-/// host's `2n + 7` scans.
-pub(super) fn needed(candidates: usize) -> Duration {
-    let scans = u32::try_from(2 * candidates + 7).unwrap_or(u32::MAX);
-    asking(candidates).saturating_add(SCAN.saturating_mul(scans))
+        .saturating_add(SCAN.saturating_mul(scans))
 }
 
 /// Opens and describes candidate collections. A port opened here is retired
@@ -99,13 +94,8 @@ pub(super) enum Refusal {
     /// Half of the model's IDs are quarantined, or no pair of them is free.
     Exhausted,
     Canceled,
-    /// The caller's time ended and was too short for this many candidates, so
-    /// another try with it cannot help. A candidate's own timeout is only
-    /// `NoAnswer`.
+    /// The limit ended first. A candidate's own timeout is only `NoAnswer`.
     TimedOut,
-    /// The caller's time was enough for the candidates (`asking`), but this
-    /// host's own checks used it up. Another try can help.
-    Overrun,
     /// The kept collection's path now opens another collection (`kept`).
     Replaced,
     /// The pause after an earlier attempt still runs (`kept`).
@@ -336,8 +326,6 @@ pub(super) async fn discover<'s, S: ProbeSource, A: ObservationProof>(
     limit: Limit<'_>,
 ) -> io::Result<Result<Found<'s, S, A>, Refusal>> {
     let contract = candidates.contract;
-    let asked = chosen.map_or(candidates.hints.len(), |_| 1);
-    let enough = limit.deadline.saturating_duration_since(Instant::now()) >= asking(asked);
     let mut opened = VecDeque::new();
     let mut answered = None;
     let result = select(
@@ -353,10 +341,6 @@ pub(super) async fn discover<'s, S: ProbeSource, A: ObservationProof>(
     .await;
     let mut result = match (result, answered.take()) {
         (Ok(()), Some(reader)) => return Ok(Ok(Found { contract, reader })),
-        (Err(Stop::Refused(Refusal::TimedOut)), reader) if enough => {
-            opened.extend(reader);
-            Stop::Refused(Refusal::Overrun)
-        }
         (Err(stop), reader) => {
             opened.extend(reader);
             stop

@@ -126,11 +126,6 @@ host and HID scans and of the transfers. The 160 ms are one settle and the
 130 ms that native requires before it sends a getter. The 3 s limit of the other
 firmware jobs is too short for one silent candidate.
 
-A discovery that runs out of its caller's time says why. `TimedOut` means that
-the limit was shorter than 3 s for every candidate plus 160 ms, so another try
-with it cannot help. `Overrun` means that the limit was long enough and this
-host's own scans used it up, so another try can help.
-
 ### Finding it in the Service
 
 The installed reader (`native_read_worker`) opens the reviewed RZ09-0581
@@ -150,7 +145,8 @@ never look for a collection.
 - **A failed attempt** may have cost IDs, so the same candidates are asked again
   only after a pause of 15 s, which doubles with each failure in a row up to
   5 minutes. A kept collection that stays silent waits the same way, and the
-  others are not asked in its place.
+  others are not asked in its place. An attempt that ends because of a session or
+  power notice, a stop or a mutation starts no pause and does not lengthen one.
 - **Time.** Asking the kept collection is an ordinary job with the 3 s limit. A
   discovery gets 3 s for each candidate, 160 ms, and 375 ms for each of its
   `2n + 7` scans. Its caller still leaves after 3 s and releases the read lane.
@@ -161,7 +157,7 @@ never look for a collection.
   scan it is in, like an ordinary job. Nothing more is sent. In a build without
   the low-power preparation nothing waits for the reader at a suspend: the
   discovery sees the lost admission when the current exchange ends, at most 3 s
-  later, and sends nothing more.
+  and one scan later, and sends nothing more.
 - **Custody.** Every candidate is closed before the process-wide `OCCUPIED`
   guard is released. When a retirement cannot be confirmed the guard stays held.
   `discover` must run to completion: a dropped discovery, or a dropped `Found`,

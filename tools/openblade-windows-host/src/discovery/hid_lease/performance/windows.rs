@@ -493,8 +493,12 @@ fn only_the_installed_reader_looks_for_a_collection() {
     let source = include_str!("windows.rs");
     let code = &source[..source.find("fn native_firmware_observation_links").unwrap()];
     assert_eq!(code.matches("KEPT").count(), 2);
-    assert!(code.contains("run(&authorize, job, Some(&KEPT))"));
-    assert!(code.contains("run(&authorize, job, None)"));
+    let worker = |name: &str| {
+        let body = &code[code.find(&format!("pub(crate) fn {name}(")).unwrap()..];
+        &body[..body.find("\n}\n").unwrap()]
+    };
+    assert!(worker("native_read_worker").contains("run(&authorize, job, Some(&KEPT))"));
+    assert!(worker("native_worker").contains("run(&authorize, job, None)"));
     let run = &code[code.find("\nfn run<A: ObservationProof>(").unwrap()..];
     let refused = run
         .find("let Ok((port, selection)) = NativePort::open(")
@@ -503,4 +507,6 @@ fn only_the_installed_reader_looks_for_a_collection() {
     let opened = run.find("Reader::new(port, admission)").unwrap();
     assert!(refused < locate && locate < opened);
     assert_eq!(code.matches("functional::locate(").count(), 1);
+    // An unconfirmed retirement must fail the job, which keeps `OCCUPIED`.
+    assert!(run.contains("\n            runtime.block_on(locate)?;"));
 }

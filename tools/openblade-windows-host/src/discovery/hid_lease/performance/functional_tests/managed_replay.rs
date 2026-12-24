@@ -223,7 +223,7 @@ fn managed_outcome(result: Result<(), Refusal>) -> &'static str {
             | Refusal::Changed,
         ) => "failed IdentityBlocked",
         Err(Refusal::Exhausted) => "exhausted",
-        Err(Refusal::TimedOut | Refusal::Overrun) => "timed out",
+        Err(Refusal::TimedOut) => "timed out",
         Err(Refusal::Replaced | Refusal::Paused) => "kept",
     }
 }
