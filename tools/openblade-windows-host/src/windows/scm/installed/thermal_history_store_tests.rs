@@ -431,7 +431,7 @@ fn a_process_without_a_run_reads_the_old_journal_beside_a_cut_roll() {
             assert!(store.journal_reserve(Some(&tail), 1).is_err());
             assert!(store.journal_reserve(Some(&tail), SEGMENT).is_err());
             assert!(append(&store, &request(3, CONFIRMED)).is_err());
-            assert!(store.journal_tail().is_err());
+            assert!(store.journal_tail(Instant::now()).is_err());
         }
         drop(store);
         assert_eq!(files(&root), before, "{boundary}");
@@ -529,7 +529,7 @@ fn only_what_a_cut_of_this_roll_leaves_is_accepted() {
 fn a_cut_roll_beside_a_retired_run_is_refused() {
     let (root, mut store) = sealed("history-roll-retired", 1);
     append(&store, &request(2, CONFIRMED)).unwrap();
-    store.retire_runs(|| Ok(()), || ()).unwrap();
+    store.retire_unhurried().unwrap();
     let segment = root.path(&file("segment", 2));
     std::fs::write(&segment, request(2, CONFIRMED)).unwrap();
     store.kept.take();
@@ -551,14 +551,40 @@ fn a_cut_roll_beside_a_retired_run_is_refused() {
 fn a_run_that_may_have_ended_does_not_finish_its_roll() {
     let (root, mut store) = interrupted("history-roll-ending", "roll:written");
     let before = files(&root);
-    store.phase_unknown = true;
+    let mut ending = store.last.clone().unwrap();
+    ending.sequence += 1;
+    ending.phase = Phase::Retiring;
+    store.in_doubt = Some(ending);
     assert!(store.journal_read(false).is_err());
     assert!(store.journal_read_release(false).is_err());
     assert_eq!(files(&root), before);
-    store.phase_unknown = false;
+    store.in_doubt = None;
     assert_eq!(store.journal_read(false).unwrap().as_deref(), Some(&[][..]));
     drop(store);
     assert_eq!(files(&root), rolled("history-roll-ending-whole"));
+}
+
+/// The records that end a Stop share a short time, so a Stop reads only the
+/// rows after the last roll: it neither finishes this process's own cut roll
+/// nor waits for one that nobody will finish. The run stays open, and with it
+/// what Setup needs to commit the roll.
+#[test]
+fn a_stop_leaves_its_own_cut_roll_to_setup_without_waiting() {
+    for boundary in ["segment:created", "roll:written", "active:readback"] {
+        let (root, mut store) = interrupted("history-roll-stop", boundary);
+        assert!(store.may_finish_roll());
+        let before = files(&root);
+        let started = Instant::now();
+        let time = std::time::Duration::from_secs(60);
+        let refused = store.retire_active(started + time).unwrap_err();
+        assert!(refused.to_string().ends_with("ThermalHistory"), "{refused}");
+        assert!(
+            started.elapsed() < time / 2,
+            "{boundary}: it was tried again"
+        );
+        assert_eq!(files(&root), before, "{boundary}");
+        assert_eq!(store.last.as_ref().unwrap().phase, Phase::Active);
+    }
 }
 
 /// A scanner that opens every new file as soon as it can meets each file of

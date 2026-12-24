@@ -65,7 +65,7 @@ async fn refreshed(rig: &Rig) -> Value {
     }
     panic!("no metadata refresh brought evidence back")
 }
-fn compose(rig: &Rig) {
+pub(super) fn compose(rig: &Rig) {
     let power = Arc::new(CustodyPower(rig.custody.clone()));
     assert!(observer(rig).power_for_tests(power));
 }
@@ -73,7 +73,7 @@ fn observer(rig: &Rig) -> Rc<Observer> {
     rig.reader.power_observer()
 }
 /// The adapter's reply from now on, `None` for one that classifies nothing.
-fn adapter(rig: &Rig, actual: Option<u8>) {
+pub(super) fn adapter(rig: &Rig, actual: Option<u8>) {
     let mut port = rig.port.state.lock().unwrap();
     port.power_status = if actual.is_some() { 0 } else { REJECTED };
     // The rig reports Windows AC by a level other than 0.
@@ -87,7 +87,7 @@ async fn tick(rig: &Rig) {
 }
 /// The ticks of one whole round, `INTERVAL` after the last one ended, and
 /// some that must find nothing owed.
-async fn round(rig: &Rig) {
+pub(super) async fn round(rig: &Rig) {
     observer(rig).age_for_tests(INTERVAL, false);
     for _ in 0..8 {
         tick(rig).await;
@@ -516,15 +516,12 @@ async fn temporary_choices_end_as_managed_recorded() {
                     "{row}"
                 );
             }
-            // Native has no fan recipe on battery yet
-            // (docs/windows-rust-native-fans.md): it refuses both steps
-            // there, and the next external class applies them. Its
-            // reconciliation at a first class writes the fixed targets, which
-            // no reading confirms, again.
+            // Native's reconciliation at a first class writes the fixed
+            // targets, which no reading confirms, again.
             let first = !held && step["adapter"] == 1;
             assert_eq!(
                 writes(&rig) > before,
-                step["setters"] != 0 && step["step"] != "battery" || first,
+                step["setters"] != 0 || first,
                 "{row}"
             );
             if first {

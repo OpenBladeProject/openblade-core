@@ -70,6 +70,8 @@ internal static class WindowsNativeFanHistory
         if (t.ValueKind != JsonValueKind.Array || t.GetArrayLength() != 2 || !Speed(t[0]) || !Speed(t[1])) { throw Denied(); }
         return [Number(t[0]), Number(t[1])];
     }
+    /// <summary>Performance (2) and Silent (5), as Rust <c>fan_recipe::is_ac_preset</c>.</summary>
+    private static bool IsAcPreset(int selector) => selector is 2 or 5;
     private static int Setters(JsonElement f) => f.GetProperty("entry").GetBoolean() || f.TryGetProperty("custom", out _) ? 4 : 2;
     internal static byte[] Canonical(JsonElement f)
     {
@@ -83,26 +85,30 @@ internal static class WindowsNativeFanHistory
         // and limited (2), as in the Rust FanRecord; readers before d6ce3339 refuse it on 2.
         // Source 3 is unclassified external power (fresh Windows AC presence, completed but
         // unclassified 07/8C query); readers before it refuse the row and fence custody.
-        // Manual fans keep Balanced (0) or Performance (2). A return to Automatic may also
-        // write Silent (5), Battery Saver (3) or Battery Balanced (6), the battery pair never
-        // on unclassified power, or Custom (4) with its levels, as Rust FanRecord does.
-        bool destination = (selector, custom) switch
+        // Balanced (0), Performance (2) and Silent (5) are admitted in either direction, and a
+        // return to Automatic may also write Custom (4) with its levels. Battery Saver (3) and
+        // Battery Balanced (6) are admitted in either direction, never on unclassified power.
+        // Source 1 is battery: Balanced and the battery selectors in either direction, and
+        // new targets over fans already manual under Performance or Silent, never a curve record.
+        // As Rust FanRecord does; readers before these rows refuse them and fence custody.
+        bool curve = contract == CurveContract;
+        bool destination = (source, selector, custom) switch
         {
-            (0 or 2, null) => true,
-            (5, null) => mode == 0,
-            (3 or 6, null) => mode == 0 && source != 3,
-            (4, not null) => mode == 0,
+            (1, 0 or 3 or 6, null) => !curve,
+            (1, _, null) => IsAcPreset(selector) && !curve && mode != 0 && !entry,
+            (0 or 2 or 3, 0 or 2 or 5, null) => true,
+            (0 or 2, 3 or 6, null) => true,
+            (0 or 2 or 3, 4, not null) => mode == 0,
             _ => false,
         };
         // v4 holds exactly the curve records (mode 2 at the range maximum, 5400) with their
         // targets; every other contract keeps modes 0, 1 and 3 and no targets.
-        bool curve = contract == CurveContract;
         if (curve ? mode != 2 || targets is null : mode is not (0 or 1 or 3) || targets is not null) { throw Denied(); }
-        if (!Speed(intent.GetProperty("rpm")) || mode is 2 or 3 && rpm != 5400 || !destination || source is not (0 or 2 or 3) || entry && mode == 0) { throw Denied(); }
+        if (!Speed(intent.GetProperty("rpm")) || mode is 2 or 3 && rpm != 5400 || !destination || entry && mode == 0) { throw Denied(); }
         var requested = f.GetProperty("requested");
         if (requested.GetProperty("value").ValueKind != JsonValueKind.Null) { int requestedMode = Number(requested.GetProperty("value").GetProperty("value")); int requestedRpm = requested.GetProperty("settings").ValueKind == JsonValueKind.Null ? 3700 : Number(requested.GetProperty("settings").GetProperty("fixedSpeedRpm")); if (mode != requestedMode || rpm != (mode is 2 or 3 ? 5400 : requestedRpm)) { throw Denied(); } }
         int setters = Setters(f);
-        if (f.GetProperty("preflight").GetArrayLength() != 2 || f.GetProperty("ids").GetArrayLength() != setters + 1 + (entry && selector == 2 ? 1 : 0) + (custom is null ? 0 : 1) || f.GetProperty("cleanup").GetArrayLength() != (mode == 0 ? 0 : 5)) { throw Denied(); }
+        if (f.GetProperty("preflight").GetArrayLength() != 2 || f.GetProperty("ids").GetArrayLength() != setters + 1 + (entry && IsAcPreset(selector) ? 1 : 0) + (custom is null ? 0 : 1) || f.GetProperty("cleanup").GetArrayLength() != (mode == 0 ? 0 : 5)) { throw Denied(); }
         var seen = new HashSet<int>();
         foreach (string key in new[] { "preflight", "ids", "cleanup" })
         {

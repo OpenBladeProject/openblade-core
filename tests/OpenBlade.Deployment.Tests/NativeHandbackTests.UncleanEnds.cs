@@ -139,10 +139,13 @@ public sealed partial class NativeHandbackTests
         string setup = ended.End.GetProperty("setup").GetString()!;
         using (var selection = await ended.Open())
         {
+            // However the Service ended, only Setup's own records keep the epoch from starting again.
+            Assert.False(selection.CanNoLongerStart);
             if (setup != "retired")
             {
                 Assert.Equal(Enum.Parse<NativeRecoveryReason>(setup), Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, new WindowsNativeHandbackWriter(null))).Reason);
                 Assert.NotEqual(NativeEpochPhase.Retired, selection.Record.Phase);
+                Assert.False(selection.RetirementMayHaveBegun);
                 Assert.Equal(attempts, Snapshot(ended.Attempts));
                 Assert.Equal(owner, Snapshot(ended.Owner));
                 Assert.Equal(generation, Snapshot(ended.Generation));
@@ -196,6 +199,8 @@ public sealed partial class NativeHandbackTests
             var interrupted = await Record.ExceptionAsync(async () =>
             {
                 using var selection = (await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, view, default))!;
+                // Its launcher refuses the epoch over an exit as over the retirement.
+                Assert.Equal(published.Any(path => path == "Retired.bin" || path.StartsWith("attempts", StringComparison.Ordinal)), selection.CanNoLongerStart);
                 selection.RetireRecoverableSelection(17, 1, new WindowsNativeHandbackWriter(null));
                 Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
             });

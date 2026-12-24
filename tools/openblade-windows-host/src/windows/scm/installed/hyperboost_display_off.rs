@@ -29,17 +29,6 @@
 //!   submission fences the store. The lighting suppression follows either.
 use super::*;
 
-/// Whether `scope` may exit the HyperBoost the generation `entered` entered,
-/// from the generation `current`. A display-off exits only its own process's
-/// entry. An earlier generation that could still hand its ownership to this one
-/// ended in a completed drain, so HyperBoost on under its entry is one its
-/// Stop left on, which managed never adopts at an ordinary start, or one
-/// entered outside OpenBlade while the Service was down. Nothing durable
-/// tells those apart. The other scopes keep the journal's ownership.
-pub(super) fn admits_entry(scope: CleanupScope, entered: &str, current: &str) -> bool {
-    !matches!(scope, CleanupScope::DisplayOff { .. }) || entered == current
-}
-
 impl Runtime {
     /// The exit at the display-off the origin tick just read, under the
     /// mutation gate it holds and while the low-power gate reads clear
@@ -78,10 +67,7 @@ impl Runtime {
                 "OpenBlade-owned HyperBoost was not confirmed off at the display-off safety boundary. OpenBlade will not retry it.",
             ),
         };
-        #[cfg(feature = "service-diagnostics-export-v1")]
-        self.diagnostic_history.record_summary(status, message);
-        #[cfg(not(feature = "service-diagnostics-export-v1"))]
-        let _ = (status, message);
+        self.record_exit(status, message);
         Ok(())
     }
 }

@@ -170,6 +170,7 @@ fn sources(history: Arc<History>, metadata: Arc<dyn Metadata>) -> Sources {
         firmware_queries: Box::leak(Box::default()),
         hid_descriptors: Arc::new(Recorded::of(None)),
         thermal_segments: None,
+        hyperboost_ownership: None,
     }
 }
 
@@ -914,6 +915,7 @@ async fn record_samples(samples: &[Sample]) -> String {
                     firmware_queries: Box::leak(Box::default()),
                     hid_descriptors: Arc::new(Recorded::of(sample.hid.clone())),
                     thermal_segments: None,
+                    hyperboost_ownership: None,
                 },
             },
             sample.served,

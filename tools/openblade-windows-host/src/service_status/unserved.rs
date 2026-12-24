@@ -130,7 +130,7 @@ mod tests {
     }
 
     // One valid request per variant: each decodes wherever it is compiled.
-    fn variants() -> [StatusRequest; 40] {
+    fn variants() -> [StatusRequest; 45] {
         let id = || ID.to_owned();
         let version = PROTOCOL_VERSION;
         [
@@ -355,6 +355,31 @@ mod tests {
                 request_id: id(),
                 value: serde_json::json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}}),
                 lifetime: 1,
+            },
+            StatusRequest::SetCoolingPadSettings {
+                version,
+                request_id: id(),
+                settings: serde_json::json!({}),
+            },
+            StatusRequest::SetCoolingPadDemandLease {
+                version,
+                request_id: id(),
+                lease_id: id(),
+                rpm: 1500,
+                duration_seconds: 30,
+            },
+            StatusRequest::RemoveCoolingPadDemandLease {
+                version,
+                request_id: id(),
+                lease_id: id(),
+            },
+            StatusRequest::ReadCoolingPadStatus {
+                version,
+                request_id: id(),
+            },
+            StatusRequest::ReleaseCoolingPadControl {
+                version,
+                request_id: id(),
             },
         ]
     }

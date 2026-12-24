@@ -17,6 +17,10 @@ internal sealed class SetupInterruption(int? endsAt = null)
     private readonly List<string> writes = [];
 
     internal bool Ended { get; private set; }
+
+    // The name of one record, or how it starts, whose write is reported as
+    // failed after it was made. Setup goes on, and every other write succeeds.
+    internal string? UnconfirmedRecord { get; set; }
     internal IReadOnlyList<string> Writes => writes;
     internal ISetupPayloadFileSystem PayloadFiles => WatchedPayloadFiles.Over(this);
 
@@ -30,7 +34,11 @@ internal sealed class SetupInterruption(int? endsAt = null)
     {
         // The name of a record is known only after it was renamed into place.
         store.RenamingForTests = _ => Write(Unnamed);
-        store.PublishedForTests = path => { if (writes[^1] == Unnamed) { writes[^1] = Path.GetFileName(Path.GetDirectoryName(path)) == "retirement-proofs" ? "a retirement proof" : Path.GetFileName(path); } };
+        store.PublishedForTests = path =>
+        {
+            if (writes[^1] == Unnamed) { writes[^1] = Path.GetFileName(Path.GetDirectoryName(path)) == "retirement-proofs" ? "a retirement proof" : Path.GetFileName(path); }
+            if (UnconfirmedRecord is { } record && writes[^1].StartsWith(record, StringComparison.Ordinal)) { UnconfirmedRecord = null; throw new IOException("this record may not be written"); }
+        };
     }
 
     internal void Prepare(NativeEpochBoundary reached)

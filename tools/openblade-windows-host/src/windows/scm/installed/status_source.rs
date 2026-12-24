@@ -628,6 +628,12 @@ pub(super) fn native_status_source(
                 super::thermal_mutation::new_fan_stop_operation,
             );
         }
+        // A thread that cannot start leaves the pad's operations answered as
+        // unavailable. Nothing is opened before one needs the pad.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if let Ok(pad) = super::cooling_pad::Pad::native(origin.clone(), runtime.mirror_tap()) {
+            runtime.compose_cooling_pad(pad, &mailbox);
+        }
         GuardedStatus {
             inner,
             power_epoch: None,
@@ -699,6 +705,8 @@ pub(super) trait StatusOrigin: Send + Sync {
     // Only the metadata-only composition drains through the origin; the mailbox reader drains otherwise.
     #[cfg_attr(feature = "service-mailbox-observation-v1", allow(dead_code))]
     fn confirm_metadata_drain(&self) -> io::Result<()>;
+    /// Tells every record of the Stop that begins when it must be in place.
+    fn end_records_by(&self, _end: std::time::Instant) {}
     fn confirm_transport_drain(&self) -> io::Result<()>;
 }
 impl StatusOrigin for crate::loaded_origin::Origin {
@@ -724,6 +732,9 @@ impl StatusOrigin for crate::loaded_origin::Origin {
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         self.confirm_metadata_drain()
+    }
+    fn end_records_by(&self, end: std::time::Instant) {
+        self.end_records_by(end);
     }
     fn confirm_transport_drain(&self) -> io::Result<()> {
         self.confirm_transport_drain()
@@ -851,6 +862,35 @@ fn rebased_battery_status(
     );
     Ok(status)
 }
+/// How long a read no client asked for may take: the convergence loop's
+/// periodic one (D5), and the one after the exit of a pad that left.
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+))]
+const OBSERVE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Reads the device outside any ObserveState, so it requests no live reading.
+/// As an ObserveState's read it is bounded by its deadline, and a failed or
+/// late one is no reading, so the tick goes on carrying low-power and
+/// lifecycle work. Only fatal admission evidence ends the Service.
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+))]
+async fn observe_now(
+    mailbox: &super::mailbox_read::MailboxSource,
+    publisher: &watch::Sender<Arc<Publication>>,
+) -> io::Result<()> {
+    let deadline = Instant::now() + OBSERVE_BUDGET;
+    let current = publisher.borrow().active.clone();
+    let observe = mailbox.observe(current, deadline, publisher.clone());
+    match timeout_at(deadline, observe).await {
+        Ok(Err(error)) if super::thermal_mutation::is_fatal_admission(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Publishes the status a reconciliation of saved intent returned, as a
 /// performance request's is: rebased on the latest publication, projected
 /// with this user's policy, retained by the Reader and given the next
@@ -868,7 +908,7 @@ fn publish_reconciled(
     mailbox: &super::mailbox_read::MailboxSource,
     status: Snapshot,
 ) -> io::Result<Snapshot> {
-    let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
+    let mut status = mailbox.rebase_mutation(&status, &publisher.borrow().active);
     if let super::mailbox_read::MailboxSource::Reader(reader) = mailbox {
         status = reader.current_policy(status)?;
         reader.retain_mutation(&status);
@@ -941,7 +981,7 @@ fn lighting_input_handle(
     feature = "service-one-shot-laptop-controls-v1",
     feature = "service-firmware-override-v1"
 ))]
-fn publish_next(
+pub(super) fn publish_next(
     publisher: &watch::Sender<Arc<Publication>>,
     mut status: Snapshot,
 ) -> io::Result<Snapshot> {
@@ -1012,6 +1052,16 @@ impl StatusSource for GuardedStatus {
             sources.history = runtime.diagnostic_history();
         }
         sources.thermal_segments = self.mailbox.sealed_segments();
+        #[cfg(all(
+            not(test),
+            any(
+                feature = "service-thermal-convergence-v1",
+                feature = "service-hyperboost-v1"
+            )
+        ))]
+        {
+            sources.hyperboost_ownership = Some(super::thermal_mutation::hyperboost_ownership());
+        }
         sources
     }
     #[cfg(feature = "service-mailbox-observation-v1")]
@@ -1048,10 +1098,20 @@ impl StatusSource for GuardedStatus {
             if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                 runtime.observe_power_class(reader, &publisher).await?;
             }
+            // Owned HyperBoost whose cooling pad left, before the
+            // reconciliation, which applies the saved intent its exit owes.
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            let exited = runtime.leave_without_pad(&mailbox).await?;
             // The latest status is cloned only for an attempt that runs.
             let status = || publisher.borrow().active.clone();
             if let Some(status) = runtime.reconcile_lifecycle(&mailbox, status).await? {
                 publish_reconciled(&publisher, &mailbox, status)?;
+            }
+            // The exit published nothing, and a locked session's
+            // reconciliation waits for the unlock.
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            if exited {
+                observe_now(&mailbox, &publisher).await?;
             }
             // Then the convergence loop, which may ask for its own periodic
             // read (D5): outside any ObserveState, so it requests no live
@@ -1064,19 +1124,7 @@ impl StatusSource for GuardedStatus {
                     publish_reconciled(&publisher, &mailbox, status)?;
                 }
                 if converged.observe {
-                    let deadline =
-                        Instant::now() + super::thermal_mutation::CONVERGENCE_OBSERVE_BUDGET;
-                    let current = publisher.borrow().active.clone();
-                    let observe = mailbox.observe(current, deadline, publisher.clone());
-                    // As an ObserveState's read: bounded by its deadline, and
-                    // a failed or late read is no reading, so the tick goes on
-                    // carrying low-power and lifecycle work. Only fatal
-                    // admission evidence ends the Service.
-                    if let Ok(Err(error)) = timeout_at(deadline, observe).await
-                        && super::thermal_mutation::is_fatal_admission(&error)
-                    {
-                        return Err(error);
-                    }
+                    observe_now(&mailbox, &publisher).await?;
                 }
             }
             Ok(())
@@ -1228,6 +1276,14 @@ impl StatusSource for GuardedStatus {
             }
             Ok(())
         }))
+    }
+    #[cfg(feature = "service-cooling-pad-v1")]
+    fn cooling_pad(&mut self) -> Option<super::cooling_pad::Port> {
+        Some(super::cooling_pad::Port {
+            pad: self.mutation.as_ref()?.cooling_pad()?,
+            publisher: self.inner.publisher.clone()?,
+            mailbox: self.mailbox.clone(),
+        })
     }
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     fn release_fan_stop(&mut self) -> Option<super::Reconciling> {
@@ -1502,7 +1558,7 @@ impl StatusSource for GuardedStatus {
                         )
                         .await?;
                     if let Some(status) = status {
-                        let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
+                        let mut status = mailbox.rebase_mutation(&status, &publisher.borrow().active);
                         if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                             // The fan step projected its own thermal policy; the
                             // rest, the saved Battery family and the drift its
@@ -1590,6 +1646,9 @@ impl StatusSource for GuardedStatus {
                             &republish,
                         )
                         .await?;
+                    // Managed `ReapplyChangedSettingsAsync` records its result.
+                    #[cfg(feature = "service-diagnostics-export-v1")]
+                    runtime.record_request(None, &reapplied.outcome);
                     let Some(status) = reapplied.snapshot else {
                         return Ok((reapplied.outcome, None));
                     };
@@ -1629,7 +1688,7 @@ impl StatusSource for GuardedStatus {
                     // Start from the latest status, rebased with any
                     // reconciliation result, and project this user again.
                     let mut status = match saved.snapshot {
-                        Some(status) => status.rebase_thermal_mutation(&publisher.borrow().active),
+                        Some(status) => mailbox.rebase_mutation(&status, &publisher.borrow().active),
                         None => publisher.borrow().active.clone(),
                     };
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
@@ -1744,6 +1803,10 @@ impl StatusSource for GuardedStatus {
                     }
                     let latest = publisher.borrow().active.clone();
                     let status = publish_reconciled(&publisher, &mailbox, latest)?;
+                    // Managed `SetFirmwareCompatibilityOverrideAsync` records
+                    // each stored change.
+                    #[cfg(feature = "service-diagnostics-export-v1")]
+                    runtime.record_request(None, &outcome);
                     Ok((outcome, Some(status)))
                 }
                 // Managed `SetLightingSuppressionAsync` and
@@ -1927,7 +1990,7 @@ impl StatusSource for GuardedStatus {
                         )
                         .await?;
                     if let Some(status) = status {
-                        let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
+                        let mut status = mailbox.rebase_mutation(&status, &publisher.borrow().active);
                         if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                             status = reader.current_policy(status)?;
                             reader.retain_mutation(&status);
@@ -2183,12 +2246,13 @@ impl StatusSource for GuardedStatus {
     fn drain(&mut self) -> Pending<'_, ()> {
         self.drain_by(Instant::now() + super::SOURCE_DRAIN_TIMEOUT)
     }
-    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(unused_variables))]
     fn drain_by(&mut self, deadline: Instant) -> Pending<'_, ()> {
         // Cleanup remains possible after revocation; retained origin and package
         // guards outlive listener/worker drain. It grants no firmware authority.
         Box::pin(async move {
             self.origin.normal_stop();
+            self.origin
+                .end_records_by((deadline + super::drain_plan::STOP_RECORDS).into_std());
             // No convergence write is admitted once Stop begins.
             #[cfg(feature = "service-thermal-convergence-v1")]
             if let Some(runtime) = &self.mutation {
@@ -2199,6 +2263,15 @@ impl StatusSource for GuardedStatus {
             if let Some(runtime) = &self.mutation {
                 runtime.stop_fan_curve();
             }
+            // The cooling pad is handed back on its own thread while the
+            // laptop's cleanup below runs, and its end is awaited last: the
+            // accessory never takes the laptop's time.
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let pad = self
+                .mutation
+                .as_ref()
+                .and_then(|runtime| runtime.cooling_pad())
+                .map(|pad| pad.begin_stop(deadline));
             // The observer is told to stop here and awaited last
             // (`retire_observer`). It holds no device handle or gate, so the
             // cleanup below does not depend on it, and an OS call stalled in
@@ -2331,6 +2404,12 @@ impl StatusSource for GuardedStatus {
             let observer = retire_observer(&mut self.inner.refresh, deadline).await;
             if result.is_ok() {
                 result = observer;
+            }
+            // Only the origin's revocation waits for the pad: its handback
+            // needs the origin. It fails no Stop (`Stopping::finish`).
+            #[cfg(feature = "service-cooling-pad-v1")]
+            if let Some(pad) = pad {
+                pad.finish().await;
             }
             self.origin.revoke();
             result

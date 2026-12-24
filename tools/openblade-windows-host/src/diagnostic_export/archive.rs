@@ -7,8 +7,8 @@
 //!   advisory probe (`DiagnosticDeviceVerification`).
 //! - `hid-descriptors.json` is native's own capture: zero-access descriptor
 //!   reads of the recognized model's collections (`hid_descriptors`).
-//! - `hyperboost-ownership.json` is `Missing`: native keeps no HyperBoost
-//!   ownership journal.
+//! - `hyperboost-ownership.json` reads managed's journal where the build
+//!   does, and is `Missing` elsewhere. Its restore intent is null.
 //! - `experimental-support.json` is absent: native detects no experimental
 //!   support evidence, and managed writes the entry only when it does.
 //! - the three `capability.rz09-0581.*` configuration keys are
@@ -41,6 +41,8 @@ pub(crate) struct Request {
     pub(crate) firmware_queries: Vec<FirmwareQuery>,
     pub(crate) hid_descriptors: HidDescriptorReport,
     pub(crate) thermal_segments: Option<u64>,
+    /// `None` writes managed's `Missing`.
+    pub(crate) hyperboost_ownership: Option<Json>,
     pub(crate) live_readings_enabled: bool,
 }
 
@@ -63,6 +65,7 @@ pub(crate) struct Bundle {
     /// Managed writes `hid-descriptors.json` only when the bundle has one.
     pub(crate) hid_descriptors: Option<HidDescriptorReport>,
     pub(crate) thermal_segments: Option<u64>,
+    pub(crate) hyperboost_ownership: Option<Json>,
 }
 
 pub(crate) fn build(request: Request, cancel: &Cancel) -> Result<Archive, Failure> {
@@ -88,6 +91,7 @@ pub(crate) fn build_bounded(
         firmware_queries: request.firmware_queries,
         hid_descriptors: Some(request.hid_descriptors),
         thermal_segments: request.thermal_segments,
+        hyperboost_ownership: request.hyperboost_ownership,
     };
     let mut writer = Writer::bounded(request.metadata.local_time.dos(), limit);
     for (name, text) in entries(&bundle, cancel)? {
@@ -98,6 +102,22 @@ pub(crate) fn build_bounded(
         file_name: file_name(request.metadata.captured_at),
         bytes,
     })
+}
+
+/// Managed `DiagnosticHyperBoostOwnershipJournal.Missing`.
+pub(crate) fn missing_ownership() -> Json {
+    Json::object([
+        ("exists", Json::Bool(false)),
+        ("valid", Json::Bool(true)),
+        ("state", Json::Null),
+        ("baseMode", Json::Null),
+        ("requiresCoolingPad", Json::Null),
+        ("restoreIntent", Json::Null),
+        ("sha256", Json::Null),
+        ("restoreRetryDisposition", Json::Null),
+        ("restoreRetryTarget", Json::Null),
+        ("transitionId", Json::Null),
+    ])
 }
 
 /// Managed `OpenBlade-diagnostics-{yyyyMMdd-HHmmss}Z.zip`.
@@ -190,19 +210,10 @@ pub(crate) fn entries(
     }
     entries.push((
         "hyperboost-ownership.json",
-        Json::object([
-            ("exists", Json::Bool(false)),
-            ("valid", Json::Bool(true)),
-            ("state", Json::Null),
-            ("baseMode", Json::Null),
-            ("requiresCoolingPad", Json::Null),
-            ("restoreIntent", Json::Null),
-            ("sha256", Json::Null),
-            ("restoreRetryDisposition", Json::Null),
-            ("restoreRetryTarget", Json::Null),
-            ("transitionId", Json::Null),
-        ])
-        .write(true),
+        bundle.hyperboost_ownership.as_ref().map_or_else(
+            || missing_ownership().write(true),
+            |value| value.write(true),
+        ),
     ));
     if let Some(segments) = bundle.thermal_segments {
         entries.push((

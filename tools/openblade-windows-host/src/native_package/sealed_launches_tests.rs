@@ -4,6 +4,7 @@ use super::{
     super::{ATTEMPT_STAGE, Undrained, publish_attempt_record, require_launch_budget},
     *,
 };
+use crate::sealed_files::record_end;
 #[cfg(feature = "service-thermal-mutation-v1")]
 use crate::windows_protected_path::oplock_tests::undisturbed;
 use std::time::{Duration, Instant};
@@ -436,7 +437,7 @@ fn a_held_stage_costs_a_launch_or_drain_record_time_and_nothing_else() {
         (drain_name(process), &drain, &[][..]),
     ] {
         let started = Instant::now();
-        publish_attempt_record(&fixture.parent(), &name, bytes, &|_| Ok(())).unwrap();
+        publish_attempt_record(&fixture.parent(), &name, bytes, record_end(), &|_| Ok(())).unwrap();
         assert!(started.elapsed() < Duration::from_secs(3), "{name}");
         assert_eq!(std::fs::read(fixture.0.join(&name)).unwrap(), *bytes);
         assert_eq!(read(), Undrained::of(undrained));

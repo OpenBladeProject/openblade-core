@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using OpenBlade.Deployment.Tests;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Setup.Tests;
 
@@ -13,13 +14,16 @@ namespace OpenBlade.Setup.Tests;
 // real Setup, and every way a guardian can stop a Setup run. A product refuses
 // such a package, so each test admits it for itself. RehearsedComputer explains
 // what is real, and NativeLifecycleRehearsalTests rehearses the rest.
-public sealed class NativeGuardianRehearsalTests
+public sealed class NativeGuardianRehearsalTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string Guardian = "OpenBlade.FanStop.Guardian.exe";
-    private const string StillRunning = "The installed fan-stop guardian is still running. Restart the computer, then run Setup again.";
-    private const string Pending = "Fan-stop guardian ownership is pending. Setup cannot continue and keeps its process and evidence.";
-    private const string Unidentified = "A fan-stop guardian process could not be identified.";
-    private const string Unknown = "Setup could not establish that the fan-stop guardian is quiescent. Preserve its process and evidence.";
+    internal const string StillRunning = "Fan Stop is still running. Restart the computer, then run Setup again.";
+    internal const string Pending = "Fan Stop has not finished. Restart the computer, then run Setup again. If this message returns, report it on GitHub.";
+    private const string Unidentified = "A Fan Stop process could not be identified. Restart the computer, then run Setup again.";
+    private const string Unknown = "Setup could not check whether Fan Stop is still running. Restart the computer, then run Setup again.";
 
     // Two images, three, three again, two again, and the managed version. The
     // epochs before the current one stay readable to both readers as well.
@@ -232,8 +236,10 @@ public sealed class NativeGuardianRehearsalTests
     }
 
     // Setup had to stop the Service to learn that its guardian stays. It has
-    // replaced and retired nothing by then, and ends no guardian. How long it
-    // waits is in SetupGuardianQuiescenceGuardTests.
+    // replaced and retired nothing by then, and ends no guardian. The version
+    // that was there comes back with its sign-in tasks, but its Service only
+    // when that guardian has returned the fans. How long Setup waits is in
+    // SetupGuardianQuiescenceGuardTests.
     [Theory]
     [InlineData("install")]
     [InlineData("update")]
@@ -266,6 +272,10 @@ public sealed class NativeGuardianRehearsalTests
             if (computer.Windows.RunningImage is null) { computer.Windows.Start(); }
             var refusal = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(computer, command));
             Assert.Contains(message, refusal.ToString(), StringComparison.Ordinal);
+            bool ownsFans = File.Exists(reservation);
+            Assert.Equal(ownsFans, refusal.ToString().Contains("OpenBlade was not started again, because Fan Stop may still control the fans.", StringComparison.Ordinal));
+            Assert.Equal(!ownsFans, refusal.ToString().Contains(command.StartsWith("uninstall", StringComparison.Ordinal)
+                ? "OpenBlade is running again." : "The previous version of OpenBlade was restored.", StringComparison.Ordinal));
             Assert.Single(computer.Windows.Guardians);
             Assert.Equal(0, computer.Windows.GuardiansHeld);
             Assert.Equal(files, computer.InstalledFiles());
@@ -274,14 +284,8 @@ public sealed class NativeGuardianRehearsalTests
             // run that follows it removes them.
             if (!command.StartsWith("uninstall", StringComparison.Ordinal)) { leftovers = [.. leftovers, "installing"]; }
             Assert.Equal(leftovers, computer.PayloadLeftovers());
-            // A first native install starts the managed version again. After a
-            // native version nothing is restored: it stays selected, stopped
-            // and without its sign-in tasks until Setup runs again.
-            if (command == "install") { computer.RequireOwner(LaptopOwner.Managed, leftovers: leftovers.Length); }
-            else
-            {
-                Assert.Equal((LaptopOwner.Native, null, null), (computer.Owner(), computer.Windows.RunningImage, computer.Windows.SignInAgent));
-            }
+            computer.RequireOwner(command == "install" ? LaptopOwner.Managed : LaptopOwner.Native, running: !ownsFans, leftovers: leftovers.Length);
+            Assert.True(computer.Windows.HasStartMenuShortcut);
         }
 
         // What the Service itself records when it stops is not Setup's.
@@ -515,13 +519,13 @@ public sealed class NativeGuardianRehearsalTests
         }
     }
 
-    private static string EpochGuardian(RehearsedComputer computer, string epoch) => Path.Combine(computer.Epochs.Root, epoch, "app", Guardian);
+    internal static string EpochGuardian(RehearsedComputer computer, string epoch) => Path.Combine(computer.Epochs.Root, epoch, "app", Guardian);
     private static string EarlierEpoch(RehearsedComputer computer) =>
         Path.GetFileName(Path.GetDirectoryName(Directory.EnumerateFiles(computer.Epochs.Root, "Retired.bin", SearchOption.AllDirectories).First()))!;
 
     // What the Service writes before it starts a guardian. It renames the file
     // once that guardian's work is done. Without a running Service it is stale.
-    private static string Reserve(RehearsedComputer computer)
+    internal static string Reserve(RehearsedComputer computer)
     {
         string path = Path.Combine(computer.GuardianStore, "pending.json");
         Directory.CreateDirectory(computer.GuardianStore);
@@ -539,23 +543,24 @@ public sealed class NativeGuardianRehearsalTests
     // A computer on which the command makes sense, with an epoch before the
     // current one. A first install over the managed version comes after a
     // native version that was replaced.
-    private static async Task PrepareAsync(RehearsedComputer computer, string command)
+    internal static async Task PrepareAsync(RehearsedComputer computer, string command)
     {
         await computer.InstallNativeAsync('b', guardian: true);
         Assert.Equal(0, command == "install" ? await computer.InstallManagedAsync("managed 1", SetupBuild.WithNativeSupport) : await computer.InstallNativeAsync('c', guardian: true));
     }
 
-    private static Task<int> RunAsync(RehearsedComputer computer, string command) => command switch
+    internal static Task<int> RunAsync(RehearsedComputer computer, string command) => command switch
     {
         "install" or "update" => computer.InstallNativeAsync('d', guardian: true),
         "repair" => computer.InstallNativeAsync('c', guardian: true),
         "return to managed" => computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport),
+        "managed update" => computer.InstallManagedAsync("managed 2"),
         "uninstall" => computer.UninstallAsync(),
         "uninstall and remove data" => computer.UninstallAsync(removeData: true),
         _ => throw new ArgumentOutOfRangeException(nameof(command)),
     };
 
-    private static void RequireDone(RehearsedComputer computer, string command)
+    internal static void RequireDone(RehearsedComputer computer, string command)
     {
         LaptopOwner owner = command.StartsWith("uninstall", StringComparison.Ordinal) ? LaptopOwner.None
             : command == "return to managed" ? LaptopOwner.Managed : LaptopOwner.Native;

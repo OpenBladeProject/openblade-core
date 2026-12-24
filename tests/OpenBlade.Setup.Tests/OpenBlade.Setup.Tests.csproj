@@ -70,6 +70,10 @@
     <None Include="$(OpenBladeCandidateReceiptRustProbe)" Link="openblade-scratch-candidate-receipt.exe"
           CopyToOutputDirectory="Always" />
   </ItemGroup>
+  <!-- With native package tests, the Deployment.Tests reference supplies this. -->
+  <ItemGroup Condition="'$(OpenBladeNativePackageTests)' != 'true'">
+    <Compile Include="../OpenBlade.Testing/NativeFixtureRoots.cs" Link="NativeFixtureRoots.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(OpenBladeLocalDevDeployment)' != 'true'">
     <Compile Remove="LocalDevRelatedBundleCompatibilityTests.cs" />
   </ItemGroup>

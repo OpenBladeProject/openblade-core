@@ -59,6 +59,7 @@ fn bundle(versions: Json, history: Snapshot, tokens: Vec<String>) -> Bundle {
         firmware_queries: Vec::new(),
         hid_descriptors: None,
         thermal_segments: None,
+        hyperboost_ownership: None,
     }
 }
 
@@ -220,6 +221,7 @@ fn read_bundle(input: &Value) -> Bundle {
             .filter(|report| !report.is_null())
             .map(|report| serde_json::from_value(report.clone()).unwrap()),
         thermal_segments: None,
+        hyperboost_ownership: None,
     }
 }
 
@@ -424,6 +426,7 @@ fn request(status: Value, history: Snapshot) -> Request {
         firmware_queries: Vec::new(),
         hid_descriptors: Report::model_not_recognized(),
         thermal_segments: None,
+        hyperboost_ownership: None,
         live_readings_enabled: false,
     }
 }
@@ -476,6 +479,18 @@ fn an_archive_reports_the_sealed_segments_of_the_thermal_history() {
         let value: Value = serde_json::from_slice(text.as_ref()).unwrap();
         assert_eq!(value, json!({ "sealedSegments": segments }));
     }
+}
+
+#[test]
+fn an_archive_carries_the_ownership_record_it_was_given() {
+    let mut request = request(native_status(), Snapshot::default());
+    request.hyperboost_ownership = Some(Json::str("journal record"));
+    let archive = build(request, &Cancel::default()).unwrap();
+    let entry = read::entries(&archive.bytes)
+        .into_iter()
+        .find(|(name, _)| name == "hyperboost-ownership.json")
+        .unwrap();
+    assert_eq!(entry.1, b"\"journal record\"");
 }
 
 // The archive copies the record beside a history whose tokens occur in it.

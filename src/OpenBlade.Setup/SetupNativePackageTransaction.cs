@@ -45,6 +45,7 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
     // True from the start of the payload activation until its rollback is
     // confirmed, so also while its outcome is unknown.
     public bool IsActivated => possiblePayloadActivation || payload.IsActivated;
+    public bool IsRolledBack => payload.IsRolledBack && !FencesManagedService;
     public SetupPayloadRecoveryDetails? RecoveryDetails => payload.RecoveryDetails;
     // Whether this run left native history the managed Service refuses.
     internal bool FencesManagedService => reservation.Epoch is not null && !closed;
@@ -198,4 +199,11 @@ internal sealed record SetupNativeReadinessAdapters(
         WindowsSetupCandidateService.ReadAsync,
         (service, path, digest) => { var original = WindowsSetupRetainedNativeLaunch.Capture(service, path, digest); return (original.Launch, original); },
         (candidate, token) => SetupServiceHealthProbe.CreateCandidate().VerifyAsync(token, timing: null, candidate));
+
+    // For a Service of an epoch that is already committed.
+    internal async Task VerifyRunningAsync(string image, string digest, CancellationToken token)
+    {
+        var (launch, retained) = CaptureOriginal(await ReadService(token), image, digest);
+        using (retained as IDisposable) { await Verify(new(launch, retained, ReadService), token); }
+    }
 }

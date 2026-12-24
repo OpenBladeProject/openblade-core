@@ -232,6 +232,10 @@ public sealed class SetupPayloadNativeFolderTests
         {
         }
 
+        public void EnsureNoFanOwner()
+        {
+        }
+
         public void EnsureNoForeignReservation(int? serviceProcessId)
         {
         }

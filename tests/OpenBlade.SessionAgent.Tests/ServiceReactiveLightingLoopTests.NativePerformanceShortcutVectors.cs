@@ -46,10 +46,10 @@ public sealed partial class ServiceReactiveLightingLoopTests
         ("USB-C", 2, "{'activePowerSource':2}"),
         ("no capabilities", 3, "{'capabilities':null}"),
         ("Custom carries the plugged-in profile's levels", 1,
-            "{'desiredState':{'performance':{'value':2,'source':1}},'capabilities':{'performancePresets':[1,0,2,5]},"
+            "{'desiredState':{'performance':{'value':2,'source':1}},'capabilities':{'performancePresets':[1,0,2,3,4,5]},"
             + "'profiles':{'pluggedIn':{'customPerformance':{'cpu':2,'gpu':1,'maximumFans':false,'gpuClockOffsets':null}}}}"),
         ("Custom carries the USB-C profile's levels", 1,
-            "{'activePowerSource':2,'desiredState':{'performance':{'value':2,'source':1}},'capabilities':{'performancePresets':[1,0,2,5]},"
+            "{'activePowerSource':2,'desiredState':{'performance':{'value':2,'source':1}},'capabilities':{'performancePresets':[1,0,2,3,4,5]},"
             + "'profiles':{'usbC':{'customPerformance':{'cpu':0,'gpu':1,'maximumFans':false,'gpuClockOffsets':null}}}}"),
         ("writes blocked", 2, "{'writesBlocked':true}"),
         ("unverified", 1, "{'deviceVerified':false}"),
@@ -58,28 +58,28 @@ public sealed partial class ServiceReactiveLightingLoopTests
             "{'observationReason':3,'externalPowerPresent':true}"),
         ("unclassified Custom carries the override's levels", 1,
             "{'activePowerSource':3,'externalPowerPresent':true,'desiredState':{'performance':{'value':2,'source':1}},"
-            + "'capabilities':{'performancePresets':[1,0,2,5]},'performanceOverride':{'value':5,'lifetime':0,"
+            + "'capabilities':{'performancePresets':[1,0,2,3,4,5]},'performanceOverride':{'value':5,'lifetime':0,"
             + "'customPerformance':{'cpu':2,'gpu':1,'maximumFans':false,'gpuClockOffsets':null},'gpuClockTuning':null}}"),
         ("unclassified Custom carries the confirmed levels", 1,
             "{'activePowerSource':3,'externalPowerPresent':true,'desiredState':{'performance':{'value':2,'source':1}},"
-            + "'capabilities':{'performancePresets':[1,0,2,5]},"
+            + "'capabilities':{'performancePresets':[1,0,2,3,4,5]},"
             + "'confirmedState':{'performance':5,'customPerformance':{'cpu':2,'gpu':0,'maximumFans':false,'gpuClockOffsets':null}}}"),
         ("unclassified Custom falls back to the default levels", 1,
             "{'activePowerSource':3,'externalPowerPresent':true,'desiredState':{'performance':{'value':2,'source':1}},"
-            + "'capabilities':{'performancePresets':[1,0,2,5]},"
+            + "'capabilities':{'performancePresets':[1,0,2,3,4,5]},"
             + "'confirmedState':{'performance':5,'customPerformance':{'cpu':2,'gpu':2,'maximumFans':false,'gpuClockOffsets':null}}}"),
         ("unclassified Custom with unsupported levels is skipped", 1,
             "{'activePowerSource':3,'externalPowerPresent':true,'desiredState':{'performance':{'value':2,'source':1}},"
-            + "'capabilities':{'performancePresets':[1,0,2,5]},'performanceOverride':{'value':5,'lifetime':0,"
+            + "'capabilities':{'performancePresets':[1,0,2,3,4,5]},'performanceOverride':{'value':5,'lifetime':0,"
             + "'customPerformance':{'cpu':2,'gpu':2,'maximumFans':false,'gpuClockOffsets':null},'gpuClockTuning':null}}"),
         ("unclassified Custom with maximum fans needs Automatic fans", 1,
             "{'activePowerSource':3,'externalPowerPresent':true,'desiredState':{'performance':{'value':2,'source':1}},"
-            + "'capabilities':{'performancePresets':[1,0,2,5],'customPerformance':{'supportsMaximumFans':true}},"
+            + "'capabilities':{'performancePresets':[1,0,2,3,4,5],'customPerformance':{'supportsMaximumFans':true}},"
             + "'confirmedState':{'fans':1},'performanceOverride':{'value':5,'lifetime':0,"
             + "'customPerformance':{'cpu':1,'gpu':2,'maximumFans':true,'gpuClockOffsets':null},'gpuClockTuning':null}}"),
         ("unclassified Custom with maximum fans on Automatic fans", 1,
             "{'activePowerSource':3,'externalPowerPresent':true,'desiredState':{'performance':{'value':2,'source':1}},"
-            + "'capabilities':{'performancePresets':[1,0,2,5],'customPerformance':{'supportsMaximumFans':true}},"
+            + "'capabilities':{'performancePresets':[1,0,2,3,4,5],'customPerformance':{'supportsMaximumFans':true}},"
             + "'performanceOverride':{'value':5,'lifetime':0,"
             + "'customPerformance':{'cpu':1,'gpu':2,'maximumFans':true,'gpuClockOffsets':null},'gpuClockTuning':null}}"),
         ("unclassified without external power", 1, "{'activePowerSource':3}"),

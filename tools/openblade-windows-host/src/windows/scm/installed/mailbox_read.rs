@@ -3,11 +3,14 @@
 use super::ownership::durable::continuity::{CleanEnd, Unclean, fold_earlier};
 use super::{Observation, Snapshot, subscription::Publication};
 #[cfg(feature = "service-thermal-mutation-v1")]
+use crate::loaded_origin::{Trust, TrustedOrigin};
+#[cfg(feature = "service-thermal-mutation-v1")]
 use crate::service_status::observation::subsystem;
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
     loaded_origin::Origin,
     native_package::{create_attempt_record, digest, encode, encode64, lines},
+    sealed_files::record_end,
     windows_protected_path::{self as paths, Policy},
 };
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -164,7 +167,7 @@ pub(super) enum CleanupScope {
     /// The exit of HyperBoost this process entered at one console
     /// display-off (`hyperboost::display_off`), and nothing else: live origin
     /// trust while the low-power gate stays clear at that even generation
-    /// (`Lifecycle::display_off_fence`). It is no gate signal and no
+    /// (`Lifecycle::clear_gate_fence`). It is no gate signal and no
     /// `WriteScope`. A suspend ends it until the exit is `InFlight`; a lock or
     /// unlock never does.
     #[cfg(all(
@@ -173,12 +176,17 @@ pub(super) enum CleanupScope {
         feature = "service-profile-triggers-v1"
     ))]
     DisplayOff { generation: u64 },
-    /// The rest of one HyperBoost exit that a `LowPower` or `DisplayOff`
-    /// scope admitted at `generation`, once its first setter's intent is
+    /// The exit of HyperBoost this process entered with the cooling pad, once
+    /// the pad left (`hyperboost::pad`), and nothing else: admitted and ended
+    /// as `DisplayOff` is.
+    #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+    PadLeft { generation: u64 },
+    /// The rest of one HyperBoost exit that a `LowPower`, `DisplayOff` or
+    /// `PadLeft` scope admitted at `generation`, once its first setter's intent is
     /// journaled (`in_flight`): the boundary that overtakes it, a suspend
     /// within its window (`Lifecycle::in_flight_fence`) or Stop, whose
-    /// owned-Stop origin trust it then takes (`through_stop`), waits for it
-    /// instead of ending it between its setters. No job starts under it
+    /// owned-Stop origin trust it then takes (`Trust::ThroughStop`), waits for
+    /// it instead of ending it between its setters. No job starts under it
     /// (`ReadSource::mutate_cleanup_in`).
     #[cfg(all(
         feature = "service-hyperboost-v1",
@@ -211,7 +219,29 @@ impl CleanupScope {
         if let Self::DisplayOff { generation } = self {
             return Self::InFlight { generation };
         }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if let Self::PadLeft { generation } = self {
+            return Self::InFlight { generation };
+        }
         self
+    }
+    /// Whether this scope admits one exit and nothing else: the fixed restore
+    /// (`ReadSource::mutate_cleanup_in`) of the HyperBoost this process itself
+    /// entered (`hyperboost::cleanup::admits_entry`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) const fn exits_own_entry_only(self) -> bool {
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if matches!(self, Self::DisplayOff { .. }) {
+            return true;
+        }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if matches!(self, Self::PadLeft { .. }) {
+            return true;
+        }
+        false
     }
     pub(super) const fn is_in_flight(self) -> bool {
         #[cfg(all(
@@ -222,6 +252,17 @@ impl CleanupScope {
             return true;
         }
         false
+    }
+    /// The form of the loaded origin's trust this cleanup runs under: at its
+    /// capture, which an exit in flight has none of, and at each authorization.
+    pub(super) fn trust(self) -> Trust {
+        if self == Self::OwnedStop {
+            Trust::OwnedStop
+        } else if self.is_in_flight() {
+            Trust::ThroughStop
+        } else {
+            Trust::Live
+        }
     }
     /// The lifecycle fence this cleanup pins at its capture and compares at
     /// each authorization, or `None` while `lifecycle` refuses the scope.
@@ -238,7 +279,9 @@ impl CleanupScope {
                 feature = "service-lighting-policy-v1",
                 feature = "service-profile-triggers-v1"
             ))]
-            Self::DisplayOff { generation } => lifecycle.display_off_fence(generation),
+            Self::DisplayOff { generation } => lifecycle.clear_gate_fence(generation),
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            Self::PadLeft { generation } => lifecycle.clear_gate_fence(generation),
             #[cfg(all(
                 feature = "service-hyperboost-v1",
                 feature = "service-profile-triggers-v1"
@@ -281,6 +324,8 @@ pub(super) trait ReadCustody: Send + Sync {
                 feature = "service-profile-triggers-v1"
             ))]
             CleanupScope::DisplayOff { .. } => None,
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            CleanupScope::PadLeft { .. } => None,
             #[cfg(all(
                 feature = "service-hyperboost-v1",
                 feature = "service-profile-triggers-v1"
@@ -662,6 +707,36 @@ fn deny() -> io::Error {
         "original managed mailbox handoff/read custody is unavailable",
     )
 }
+/// `ReadLease::revoke`: the custody admits nothing more and still has to retire.
+fn revoke_original(state: &AtomicU8) {
+    let _ = state.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+}
+/// `ReadLease::retire`: `retire` ends the runs of the resources `held`, once.
+/// Only then is the custody retired and are they released, so whatever keeps
+/// a run open also keeps its files and the drain record back.
+fn retire_original<R>(
+    state: &AtomicU8,
+    held: &Mutex<Option<R>>,
+    retire: impl FnOnce(&mut R) -> io::Result<()>,
+) -> io::Result<()> {
+    if state.load(Ordering::Acquire) == 2 {
+        return Ok(());
+    }
+    revoke_original(state);
+    let mut held = held.lock().map_err(|_| deny())?;
+    retire(held.as_mut().ok_or_else(deny)?)?;
+    state.store(2, Ordering::Release);
+    held.take();
+    Ok(())
+}
+/// `ReadLease::confirm_drained`: `record` writes that the process drained,
+/// over retired custody only.
+fn confirm_original(state: &AtomicU8, record: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    if state.load(Ordering::Acquire) != 2 {
+        return Err(deny());
+    }
+    record()
+}
 pub(super) fn authorize_original(
     state: &AtomicU8,
     committed: io::Result<bool>,
@@ -687,6 +762,62 @@ pub(super) fn authorize_original(
             None
         }
     }
+}
+/// `ReadLease`'s owned-Stop admission (`ReadCustody::authorize_owned_stop`):
+/// `authorize_original` on the origin's owned-Stop trust, at the ordinary
+/// lifecycle epoch. Without that trust it refuses and latches nothing.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(super) fn owned_stop_admission(
+    state: &AtomicU8,
+    origin: &dyn TrustedOrigin,
+    proof: ReadAdmission,
+) -> Option<ReadAdmission> {
+    if state.load(Ordering::Acquire) != 0 {
+        return None;
+    }
+    origin.verify_as(Trust::OwnedStop).ok()?;
+    authorize_original(
+        state,
+        origin.committed_as(Trust::OwnedStop),
+        || origin.mapping_as(Trust::OwnedStop).map(drop),
+        ReadAdmission {
+            lifecycle: origin.lifecycle().active()?,
+            ..proof
+        },
+    )
+}
+/// `ReadLease`'s cleanup admission (`ReadCustody::authorize_cleanup`). The
+/// low-power, display-off and left-pad scopes are `authorize` at their own gate
+/// generation's fence (`CleanupScope::fence`, through `low_power_admission`)
+/// instead of the ordinary epoch, so a lock or unlock leaves them admitted:
+/// the same live origin trust, original custody and generation. An exit in
+/// flight keeps them after Stop revoked the origin, on the owned-Stop trust
+/// (`Trust::ThroughStop`).
+#[cfg(any(
+    feature = "service-keyboard-driver-mode-v1",
+    all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    )
+))]
+pub(super) fn cleanup_admission(
+    state: &AtomicU8,
+    origin: &dyn TrustedOrigin,
+    scope: CleanupScope,
+    proof: ReadAdmission,
+) -> Option<ReadAdmission> {
+    if scope == CleanupScope::OwnedStop {
+        return owned_stop_admission(state, origin, proof);
+    }
+    let trust = scope.trust();
+    low_power_admission(
+        state,
+        origin.committed_as(trust),
+        || origin.mapping_as(trust).map(drop),
+        scope.fence(origin.lifecycle()),
+        proof,
+    )
 }
 /// `ReadLease`'s stream-frame admission (`ReadCustody::authorize_frame`):
 /// `authorize_original` without the origin commitment and the original
@@ -925,7 +1056,7 @@ impl ReadLease {
             &origin.undrained_launches()?,
             &mut owner,
             |name| record(&root, name, &mut held),
-            |name, bytes| create_attempt_record(&root, name, bytes),
+            |name, bytes| create_attempt_record(&root, name, bytes, record_end()),
         )?;
         #[cfg(feature = "service-thermal-mutation-v1")]
         let fold_failures = fold_earlier(
@@ -947,7 +1078,7 @@ impl ReadLease {
         #[cfg(not(feature = "service-thermal-mutation-v1"))]
         let (acquisition, retired) = {
             let (acquisition, names) = (run.acquisition(&mapping), run.first());
-            create_attempt_record(&root, &names.acquired, &acquisition)?;
+            create_attempt_record(&root, &names.acquired, &acquisition, record_end())?;
             (acquisition, names.retired)
         };
         let proof = ReadAdmission {
@@ -1016,30 +1147,21 @@ impl ReadLease {
         .is_some()
     }
     fn revoke(&self) {
-        let _ = self
-            .state
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+        revoke_original(&self.state);
     }
     // A run whose journal is in doubt is not retired (`owner_retirement`). The
     // lease then keeps its resources and never reports drained.
     fn retire(&self) -> io::Result<()> {
-        if self.state.load(Ordering::Acquire) == 2 {
-            return Ok(());
-        }
-        self.revoke();
-        let mut resources = self.resources.lock().map_err(|_| deny())?;
-        let Resources { root, _owner, .. } = resources.as_mut().ok_or_else(deny)?;
-        let run = read_run::Run {
-            epoch: &self.origin.epoch,
-            pid: self.origin.pid,
-            created: self.origin.created,
-        };
-        _owner.retire_runs(
-            || create_attempt_record(root, &self.retirement_name, &run.retirement()),
-            || self.state.store(2, Ordering::Release),
-        )?;
-        resources.take();
-        Ok(())
+        retire_original(&self.state, &self.resources, |held| {
+            let run = read_run::Run {
+                epoch: &self.origin.epoch,
+                pid: self.origin.pid,
+                created: self.origin.created,
+            };
+            held._owner.retire_runs(self.origin.records_end(), |until| {
+                create_attempt_record(&held.root, &self.retirement_name, &run.retirement(), until)
+            })
+        })
     }
 }
 impl ReadCustody for ReadLease {
@@ -1060,27 +1182,8 @@ impl ReadCustody for ReadLease {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
-        if self.state.load(Ordering::Acquire) != 0 {
-            return None;
-        }
-        self.origin.verify_owned_stop().ok()?;
-        authorize_original(
-            &self.state,
-            self.origin.owned_stop_committed(),
-            || self.origin.owned_stop_mapping().map(drop),
-            ReadAdmission {
-                lifecycle: self.origin.lifecycle.active()?,
-                ..self.proof
-            },
-        )
+        owned_stop_admission(&self.state, self.origin.as_ref(), self.proof)
     }
-    /// The low-power and display-off scopes are `authorize` at their own gate
-    /// generation's fence (`CleanupScope::fence`, through
-    /// `low_power_admission`) instead of the ordinary epoch, so a lock or
-    /// unlock leaves them admitted: the same live origin trust, original
-    /// custody and generation. An exit in flight keeps them after Stop
-    /// revoked the origin, on the owned-Stop trust that `authorize_owned_stop`
-    /// reads (`CleanupScope::InFlight`).
     #[cfg(any(
         feature = "service-keyboard-driver-mode-v1",
         all(
@@ -1090,33 +1193,7 @@ impl ReadCustody for ReadLease {
         )
     ))]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
-        if scope == CleanupScope::OwnedStop {
-            return self.authorize_owned_stop();
-        }
-        if scope.is_in_flight() {
-            use crate::loaded_origin::lifetime::through_stop;
-            return low_power_admission(
-                &self.state,
-                through_stop(self.origin.committed(), || {
-                    self.origin.owned_stop_committed()
-                }),
-                || {
-                    through_stop(self.origin.mailbox_mapping(), || {
-                        self.origin.owned_stop_mapping()
-                    })
-                    .map(drop)
-                },
-                scope.fence(&self.origin.lifecycle),
-                self.proof,
-            );
-        }
-        low_power_admission(
-            &self.state,
-            self.origin.committed(),
-            || self.origin.mailbox_mapping().map(drop),
-            scope.fence(&self.origin.lifecycle),
-            self.proof,
-        )
+        cleanup_admission(&self.state, self.origin.as_ref(), scope, self.proof)
     }
     #[cfg(feature = "service-live-readings-v1")]
     fn resume_generation(&self) -> Option<u64> {
@@ -1338,10 +1415,7 @@ impl ReadCustody for ReadLease {
         ReadLease::retire(self)
     }
     fn confirm_drained(&self) -> io::Result<()> {
-        if self.state.load(Ordering::Acquire) != 2 {
-            return Err(deny());
-        }
-        self.origin.confirm_transport_drain()
+        confirm_original(&self.state, || self.origin.confirm_transport_drain())
     }
 }
 impl Drop for ReadLease {
@@ -1375,6 +1449,19 @@ pub(super) struct GpuClockPublication {
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 pub(super) type GpuClockLane = Rc<dyn Fn() -> Option<GpuClockPublication>>;
 
+/// The cooling pad whose status every publication carries, once composed.
+#[cfg(feature = "service-cooling-pad-v1")]
+type PadCell = Rc<std::cell::OnceCell<Arc<crate::cooling_pad::runtime::Shared>>>;
+#[cfg(feature = "service-cooling-pad-v1")]
+fn with_cooling_pad(pad: &PadCell, value: Snapshot) -> Snapshot {
+    match pad.get() {
+        Some(pad) => {
+            value.with_cooling_pad(crate::cooling_pad::documents::status_value(&pad.status()))
+        }
+        None => value,
+    }
+}
+
 // Cloned for each maintenance pass, monitor run and request, and dropped
 // with it. The reader is large only where live readings sit beside the
 // widest writer set; boxing it would add an indirection to every read to
@@ -1386,6 +1473,8 @@ pub(super) enum MailboxSource {
     NoReader {
         origin: Arc<dyn super::status_source::StatusOrigin>,
         retired: Arc<std::sync::atomic::AtomicBool>,
+        #[cfg(feature = "service-cooling-pad-v1")]
+        cooling_pad: PadCell,
     },
 }
 impl MailboxSource {
@@ -1411,6 +1500,39 @@ impl MailboxSource {
     pub(super) fn publish_gpu_clock_lane(&self, lane: GpuClockLane) {
         if let Self::Reader(reader) = self {
             *reader.gpu_clock_lane.borrow_mut() = Some(lane);
+        }
+    }
+    /// Publishes `pad`'s status in every status from now on, whether or not
+    /// the laptop has a reader.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn publish_cooling_pad(&self, pad: &Arc<crate::cooling_pad::runtime::Shared>) {
+        let cell = match self {
+            Self::Reader(reader) => &reader.cooling_pad,
+            Self::NoReader { cooling_pad, .. } => cooling_pad,
+        };
+        let _ = cell.set(pad.clone());
+    }
+    /// `value`, the latest publication, with the pad's status and the other
+    /// facts a publication is given now.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn project_cooling_pad(&self, value: Snapshot) -> Snapshot {
+        match self {
+            Self::Reader(reader) => reader.project_device(reader.project_public(value)),
+            Self::NoReader { cooling_pad, .. } => with_cooling_pad(cooling_pad, value),
+        }
+    }
+    /// `ReadSource::curve_temperatures`; without a reader there is no sample.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn curve_temperatures(
+        &self,
+        cpu: bool,
+        gpu: bool,
+        until: Instant,
+    ) -> Option<impl Future<Output = Option<openblade_domain::fan_curve::Temperatures>> + use<>>
+    {
+        match self {
+            Self::Reader(reader) => reader.curve_temperatures(cpu, gpu, until),
+            Self::NoReader { .. } => None,
         }
     }
     /// The reader's confirmed thermal drift (`thermal_drift`); without a
@@ -1471,6 +1593,8 @@ impl MailboxSource {
             Err(_) => Self::NoReader {
                 origin,
                 retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                #[cfg(feature = "service-cooling-pad-v1")]
+                cooling_pad: Rc::default(),
             },
         })
     }
@@ -1481,7 +1605,8 @@ impl MailboxSource {
     ) -> io::Result<()> {
         match self {
             Self::Reader(reader) => reader.decorate(publisher, Some(metadata)),
-            Self::NoReader { .. } => {
+            #[cfg_attr(not(feature = "service-cooling-pad-v1"), allow(unused_variables))]
+            source @ Self::NoReader { .. } => {
                 let current = publisher.borrow().clone();
                 // Every cause before the first device read ends here, an owner
                 // record that cannot be read included.
@@ -1498,6 +1623,11 @@ impl MailboxSource {
                         false,
                     ),
                 };
+                #[cfg(feature = "service-cooling-pad-v1")]
+                {
+                    next.active = source.project_cooling_pad(next.active);
+                    next.inactive = source.project_cooling_pad(next.inactive);
+                }
                 if serde_json::to_vec(&next.active)? != serde_json::to_vec(&current.active)?
                     || serde_json::to_vec(&next.inactive)? != serde_json::to_vec(&current.inactive)?
                 {
@@ -1508,6 +1638,14 @@ impl MailboxSource {
                 }
                 Ok(())
             }
+        }
+    }
+    /// `ReadSource::rebase_mutation`; without a reader no later reading exists.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn rebase_mutation(&self, status: &Snapshot, latest: &Snapshot) -> Snapshot {
+        match self {
+            Self::Reader(reader) => reader.rebase_mutation(status, latest),
+            Self::NoReader { .. } => status.rebase_thermal_mutation(latest),
         }
     }
     pub(super) fn next_refresh(&self) -> Option<Instant> {
@@ -1557,9 +1695,9 @@ impl MailboxSource {
     pub(super) fn confirm_drained(&self) -> io::Result<()> {
         match self {
             Self::Reader(reader) => reader.confirm_drained(),
-            Self::NoReader { origin, retired } if retired.load(Ordering::Acquire) => {
-                origin.confirm_transport_drain()
-            }
+            Self::NoReader {
+                origin, retired, ..
+            } if retired.load(Ordering::Acquire) => origin.confirm_transport_drain(),
             _ => Err(deny()),
         }
     }
@@ -1643,58 +1781,6 @@ type AdvisoryFn = Rc<dyn Fn(Option<&str>) -> Option<openblade_domain::dynamic_li
 #[cfg(feature = "service-thermal-mutation-v1")]
 type MutationLane = (Worker<ReadAdmission>, PermitRef);
 
-/// The Service's own reads (the ones it owes itself, `ReadSource::own_read`,
-/// and the Fan Stop maintenance read): whether one holds the read lane
-/// (`ReadSource::operation`), for an ObserveState to wait on
-/// (`ReadSource::enter_observation`).
-#[cfg(feature = "service-thermal-mutation-v1")]
-#[derive(Clone, Default)]
-struct MaintenanceRead {
-    held: Rc<watch::Sender<bool>>,
-    /// The next job created is one.
-    asked: Rc<std::cell::Cell<bool>>,
-}
-
-#[cfg(feature = "service-thermal-mutation-v1")]
-impl MaintenanceRead {
-    /// Marks a maintenance read as holding the lane until the hold drops.
-    fn hold(&self) -> MaintenanceHold {
-        self.held.send_replace(true);
-        MaintenanceHold(self.held.clone())
-    }
-
-    /// Waits until the maintenance read no longer holds the lane, or returns
-    /// false at once when it does not.
-    async fn released(&self) -> bool {
-        let mut holds = self.held.subscribe();
-        if !*holds.borrow_and_update() {
-            return false;
-        }
-        // The hold owns a sender, so the channel outlives the wait.
-        let _ = holds.wait_for(|holds| !*holds).await;
-        true
-    }
-}
-
-/// The maintenance read's hold on the read lane; dropping it releases a
-/// waiting ObserveState.
-#[cfg(feature = "service-thermal-mutation-v1")]
-struct MaintenanceHold(Rc<watch::Sender<bool>>);
-
-#[cfg(feature = "service-thermal-mutation-v1")]
-impl Drop for MaintenanceHold {
-    fn drop(&mut self) {
-        self.0.send_replace(false);
-    }
-}
-
-/// One observation job's hold on the read lane (`enter_observation`).
-#[cfg(feature = "service-thermal-mutation-v1")]
-struct Lane<'a> {
-    _maintenance: Option<MaintenanceHold>,
-    _serial: tokio::sync::MutexGuard<'a, ()>,
-}
-
 #[derive(Clone)]
 pub(super) struct ReadSource {
     // One first-cause record spans reader admission and canceled mutation completion.
@@ -1724,11 +1810,9 @@ pub(super) struct ReadSource {
     // Retain original request/owner proof after uncertain settlement; never retry.
     #[cfg(feature = "service-thermal-mutation-v1")]
     unsettled: Rc<RefCell<Option<PermitRef>>>,
-    #[cfg(feature = "service-thermal-mutation-v1")]
+    // The read lane: one observation or mutation job at a time
+    // (`enter_observation`).
     operation: Rc<tokio::sync::Mutex<()>>,
-    // The Service's own reads of `operation`.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    maintenance_read: MaintenanceRead,
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
     registration_pause: Rc<std::cell::Cell<u8>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1748,6 +1832,10 @@ pub(super) struct ReadSource {
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
     public: Rc<std::cell::OnceCell<PublicFn>>,
+    // The cooling pad's status, which is the laptop's in no way
+    // (`project_device`).
+    #[cfg(feature = "service-cooling-pad-v1")]
+    cooling_pad: PadCell,
     // The Agent's Dynamic Lighting observation (`with_advisory`).
     #[cfg(feature = "service-dynamic-lighting-v1")]
     advisory: Rc<std::cell::OnceCell<AdvisoryFn>>,
@@ -1767,10 +1855,6 @@ pub(super) struct ReadSource {
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_startup: super::fan_stop_startup::Startup,
     last: Rc<RefCell<Option<(Snapshot, Instant)>>>,
-    /// When the job behind `last` started. Observations finish out of job
-    /// order while one waits for its GPU sample, so a reading from an
-    /// earlier job is never stored over it.
-    newest_job: Rc<std::cell::Cell<Option<Instant>>>,
     /// The device verification: the last confirmed read's admission, the
     /// presence probe's misses and the read owed (`device_verification`).
     verification: Rc<device_verification::Cadence>,
@@ -1931,10 +2015,7 @@ impl ReadSource {
             phase: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             unsettled: Rc::default(),
-            #[cfg(feature = "service-thermal-mutation-v1")]
             operation: Rc::default(),
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            maintenance_read: MaintenanceRead::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
             registration_pause: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1949,6 +2030,8 @@ impl ReadSource {
             journal_verdict: Rc::default(),
             #[cfg(feature = "service-lighting-policy-v1")]
             public: Rc::default(),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
             #[cfg(feature = "service-dynamic-lighting-v1")]
             advisory: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
@@ -1960,7 +2043,6 @@ impl ReadSource {
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_startup: Default::default(),
             last: Rc::default(),
-            newest_job: Rc::default(),
             verification: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: Arc::default(),
@@ -2057,13 +2139,46 @@ impl ReadSource {
         until: Instant,
     ) -> Option<impl Future<Output = Option<openblade_domain::fan_curve::Temperatures>> + use<>>
     {
-        let cpu = self.cpu.reserve_until(until)?;
-        let gpu = self
-            .gpu
-            .request_for(crate::gpu_sampler::Reader::FAN_CURVE, until)?;
-        let cpu = cpu.request();
+        self.curve_temperatures(true, true, until)
+    }
+    /// That sample of the sources a curve uses. The cooling pad's curve may
+    /// use one alone, and then the other worker is not asked, so an idle GPU
+    /// is not woken for it.
+    #[cfg(any(feature = "service-fan-curve-v1", feature = "service-cooling-pad-v1"))]
+    pub(super) fn curve_temperatures(
+        &self,
+        cpu: bool,
+        gpu: bool,
+        until: Instant,
+    ) -> Option<impl Future<Output = Option<openblade_domain::fan_curve::Temperatures>> + use<>>
+    {
+        let cpu = match cpu {
+            true => Some(self.cpu.reserve_until(until)?),
+            false => None,
+        };
+        let gpu = match gpu {
+            true => Some(
+                self.gpu
+                    .request_for(crate::gpu_sampler::Reader::FAN_CURVE, until)?,
+            ),
+            false => None,
+        };
+        let cpu = cpu.map(|cpu| cpu.request());
         Some(async move {
-            let (cpu, gpu) = tokio::join!(cpu.answer(), gpu.answer());
+            let (cpu, gpu) = tokio::join!(
+                async {
+                    match cpu {
+                        Some(cpu) => cpu.answer().await,
+                        None => Some(None),
+                    }
+                },
+                async {
+                    match gpu {
+                        Some(gpu) => gpu.answer().await,
+                        None => Some(Default::default()),
+                    }
+                }
+            );
             let (cpu, gpu) = (cpu?, gpu?);
             if Instant::now() >= until {
                 return None;
@@ -2212,6 +2327,7 @@ impl ReadSource {
     ///   another publisher copied it is withdrawn once the source's is not.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
+    /// - The cooling pad's own status, once composed.
     /// - The Windows Dynamic Lighting advisory of the verified model
     ///   (`with_advisory`).
     ///
@@ -2223,6 +2339,8 @@ impl ReadSource {
             .with_observation(self.verification.transient());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let value = with_cooling_pad(&self.cooling_pad, value);
         #[cfg(feature = "service-dynamic-lighting-v1")]
         let value = self.with_advisory(value);
         value
@@ -2281,15 +2399,13 @@ impl ReadSource {
         Some(self.own_read(publisher, now))
     }
     /// One read job the Service makes for itself at `now`, with its deadline.
-    /// It is marked, so an ObserveState that finds it on the read lane waits
-    /// for it (`enter_observation`).
+    /// An ObserveState that finds it on the read lane waits for it
+    /// (`enter_observation`).
     fn own_read(
         &self,
         publisher: &watch::Sender<Arc<Publication>>,
         now: Instant,
     ) -> (Instant, Observation) {
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        self.maintenance_read.asked.set(true);
         let deadline = now + device_verification::BUDGET;
         let current = publisher.borrow().active.clone();
         (deadline, self.observe(current, deadline, publisher.clone()))
@@ -2407,9 +2523,50 @@ impl ReadSource {
     ) -> Observation {
         self.observe_at(snapshot, deadline, publisher, Instant::now())
     }
+    /// Whether an observation may read now: reads are admitted, and no Fan
+    /// Stop guardian blocks ordinary hardware (`fan_stop_startup`), where
+    /// managed `ObserveAsync` returns without observing: while recovery is
+    /// required, and while the hardware is delegated.
+    fn admits_observation(&self) -> bool {
+        if self.lease.authorize().is_none() {
+            return false;
+        }
+        #[cfg(feature = "service-fan-stop-v1")]
+        if self.fan_stop_startup.blocks() {
+            return false;
+        }
+        true
+    }
+    /// The read lane for one observation job, or `None` when the job may not
+    /// read.
+    ///
+    /// An ObserveState (`observe_state`) takes its turn behind whichever job
+    /// holds the lane, as managed's observation waits for its operation gate:
+    /// the Service's own reads and steps hold it from its start and after each
+    /// lifecycle notice, and a held lane is no reason to refuse a client. The
+    /// holder never waits for an observation, and the request's deadline
+    /// bounds the wait (`serve_observation`). A boundary or a delegation may
+    /// pass meanwhile, so a wait ends with a fresh admission check.
+    ///
+    /// Every other observation is one of the Service's own reads. It never
+    /// queues: one that finds the lane held is refused, and its loop asks
+    /// again.
+    async fn enter_observation(
+        &self,
+        observe_state: bool,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if let Ok(lane) = self.operation.try_lock() {
+            return Some(lane);
+        }
+        if !observe_state {
+            return None;
+        }
+        let lane = self.operation.lock().await;
+        self.admits_observation().then_some(lane)
+    }
     /// One read job. With the Driver-mode read, `job` is the instant the job
-    /// starts: it decides the 00/84 query, dates its result and selects the
-    /// published value.
+    /// was asked for: it decides the 00/84 query, dates its result and selects
+    /// the published value.
     pub(super) fn observe_at(
         &self,
         _: Snapshot,
@@ -2426,44 +2583,23 @@ impl ReadSource {
         // for none.
         #[cfg(feature = "service-live-readings-v1")]
         let live = live_readings::requested();
-        // Only an ObserveState's observation carries the `canStop` supply
-        // query: the projection it refreshes is what the tray reads. So
-        // does the Fan Stop maintenance pass's read for it, which asks for
-        // no live reading. The convergence loop's own read carries none.
-        #[cfg(feature = "service-thermal-mutation-v1")]
+        // Only an ObserveState waits for the read lane (`enter_observation`),
+        // and only its observation carries the `canStop` supply query: the
+        // projection it refreshes is what the tray reads. So does the Fan
+        // Stop maintenance pass's read for it, which asks for no live
+        // reading. The convergence loop's own read carries none.
         let observe_state = crate::service_status::serving_observe_state();
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         let refreshing = fan_stop_supply::refreshing();
-        // Set by `own_read` for the one job it creates.
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        let own = self.maintenance_read.asked.take();
-        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        let own = own || refreshing;
         // Set by `power_class_read` for the one job it creates.
         #[cfg(feature = "service-power-observation-v1")]
         let sampling = self.power_observer.take();
         Box::pin(async move {
-            if source.lease.authorize().is_none() {
+            if !source.admits_observation() {
                 source.decorate(&publisher, None)?;
                 return Ok(None);
             }
-            // Managed `ObserveAsync` returns without observing while its
-            // guardian blocks ordinary hardware (`fan_stop_startup`): while
-            // recovery is required, and while the hardware is delegated.
-            #[cfg(feature = "service-fan-stop-v1")]
-            if source.fan_stop_startup.blocks() {
-                source.decorate(&publisher, None)?;
-                return Ok(None);
-            }
-            // Observation preserves the worker's no-queue occupancy contract:
-            // a job that finds the read lane held is refused, since waiting
-            // for it can deadlock a caller holding an earlier observation
-            // while asking whether another read can enter. Mutation still
-            // owns serialization and actual transport retirement. Only an
-            // ObserveState waits, and only for one of the Service's own reads,
-            // which waits on nothing an observation holds.
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            let Some(_lane) = source.enter_observation(observe_state, own).await else {
+            let Some(_lane) = source.enter_observation(observe_state).await else {
                 return Ok(None);
             };
             // The maintenance read bounds the next one from here, whatever
@@ -2636,9 +2772,9 @@ impl ReadSource {
                 source.live.settle(read, Instant::now());
             }
             #[cfg(feature = "service-live-readings-v1")]
-            if fan_speeds && !matches!(result, Ok(Some(_))) {
-                source.live.missed(None, Instant::now());
-            }
+            let retained_fans = (fan_speeds && !matches!(result, Ok(Some(_))))
+                .then(|| source.live.missed(admitted, Instant::now()))
+                .flatten();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
             let reading = match result {
@@ -2649,43 +2785,71 @@ impl ReadSource {
                     return Ok(None);
                 }
             };
-            let Some(reading) = reading else {
-                // Managed `PublishObservationReadFailure`: a started job that
-                // brought back nothing is a read failure. One whose admission
-                // is gone is not, as managed's canceled observation is none.
-                if source.lease.authorize() == admitted && admitted.is_some() {
-                    source.verification.failed();
-                    source.decorate(&publisher, None)?;
-                }
-                return Ok(None);
-            };
             // The samples are waited for together, each at most
             // `gpu_temperature::AFTER_READING` and never past `RESERVE`
             // before the deadline, ahead of the admission and deadline
             // checks below.
             #[cfg(feature = "service-live-readings-v1")]
-            let (cpu, gpu) = tokio::join!(
-                async {
-                    match cpu {
-                        Some(pending) => pending.temperature().await,
-                        None => None,
+            let samples = async {
+                tokio::join!(
+                    async {
+                        match cpu {
+                            Some(pending) => pending.temperature().await,
+                            None => None,
+                        }
+                    },
+                    async {
+                        match gpu {
+                            Some(pending) => pending.temperature().await,
+                            None => None,
+                        }
+                    },
+                )
+            };
+            let Some(reading) = reading else {
+                // Managed `PublishObservationReadFailure`: a started job that
+                // brought back nothing is a read failure. One whose admission
+                // is gone is not, as managed's canceled observation is none.
+                if source.lease.authorize() != admitted || admitted.is_none() {
+                    return Ok(None);
+                }
+                source.verification.failed();
+                source.decorate(&publisher, None)?;
+                // Managed keeps a partial read's reply and still reads its
+                // live sensors (`ReadObservedStateWithPartialAsync`, then
+                // `ReadOptionalLiveSensorsAsync`), so what did succeed is
+                // answered over the published status.
+                #[cfg(feature = "service-live-readings-v1")]
+                {
+                    let (cpu, gpu) = samples.await;
+                    let any = battery_power.is_some()
+                        || retained_fans.is_some()
+                        || cpu.is_some()
+                        || gpu.is_some();
+                    if any
+                        && source.lease.authorize() == admitted
+                        && Instant::now() < deadline
+                        && !source.superseded(started)
+                    {
+                        let observed = publisher.borrow().active.clone();
+                        return Ok(Some(
+                            observed
+                                .with_live_readings(live, battery_power, retained_fans, cpu, gpu)
+                                .with_battery_health(source.live.battery_health()),
+                        ));
                     }
-                },
-                async {
-                    match gpu {
-                        Some(pending) => pending.temperature().await,
-                        None => None,
-                    }
-                },
-            );
+                }
+                return Ok(None);
+            };
+            #[cfg(feature = "service-live-readings-v1")]
+            let (cpu, gpu) = samples.await;
             let admission = source.lease.authorize();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
             if admission != Some(reading.admission) || Instant::now() >= deadline {
                 return Ok(None);
             }
-            // A later job finished first while this one waited for its GPU
-            // sample: this reading is older than the one already published.
+            // A reading taken after this one is never replaced by it.
             if source.superseded(started) {
                 return Ok(None);
             }
@@ -2718,7 +2882,7 @@ impl ReadSource {
             );
             let mut observed = current.with_mailbox_read(
                 reading.performance,
-                crate::service_status::ReadConfirmation::new(deadline, move || {
+                crate::service_status::ReadConfirmation::new(started, deadline, move || {
                     lease.authorize() == Some(proof)
                 }),
             );
@@ -2737,7 +2901,7 @@ impl ReadSource {
                     .with_live_readings(live, battery_power, fans, cpu, gpu)
                     .with_battery_health(source.live.battery_health());
             }
-            source.retain(&observed, started);
+            source.retain(&observed);
             source.decorate(&publisher, None)?;
             // The reply carries the firmware versions publication N carries.
             #[cfg(feature = "service-live-readings-v1")]
@@ -2792,18 +2956,23 @@ impl ReadSource {
     pub(super) fn confirm_drained(&self) -> io::Result<()> {
         self.lease.confirm_drained()
     }
-    /// Stores the reading of the job started at `job` as the last one.
-    fn retain(&self, snapshot: &Snapshot, job: Instant) {
-        self.newest_job.set(Some(job));
+    /// Stores the reading `snapshot` carries as the last one.
+    fn retain(&self, snapshot: &Snapshot) {
         *self.last.borrow_mut() = Some((snapshot.clone(), Instant::now()));
         // Every caller checked that the reading's admission is current.
         if let Some(admission) = self.lease.authorize() {
             self.verification.confirmed(admission);
         }
     }
-    /// Whether a job started after `job` already stored its reading.
-    fn superseded(&self, job: Instant) -> bool {
-        self.newest_job.get().is_some_and(|newest| newest > job)
+    /// Whether the last stored reading was taken after `taken`. The read lane
+    /// orders the readings, and each is dated while or as its job leaves it
+    /// (`ReadConfirmation`), not when its request stores it.
+    fn superseded(&self, taken: Instant) -> bool {
+        self.last
+            .borrow()
+            .as_ref()
+            .and_then(|(last, _)| last.mailbox_read_taken())
+            .is_some_and(|last| last > taken)
     }
 }
 
@@ -3050,10 +3219,29 @@ impl ReadSource {
             .external();
         Ok(value.with_external_changes(external))
     }
+    /// Stores a write's fresh reading, unless a later job's is stored already.
     pub(super) fn retain_mutation(&self, snapshot: &Snapshot) {
-        if snapshot.has_fresh_mailbox_read() {
-            self.retain(snapshot, Instant::now());
+        if snapshot.has_fresh_mailbox_read() && !self.reading_superseded(snapshot) {
+            self.retain(snapshot);
         }
+    }
+    fn reading_superseded(&self, snapshot: &Snapshot) -> bool {
+        snapshot
+            .mailbox_read_taken()
+            .is_some_and(|taken| self.superseded(taken))
+    }
+    /// A write's `status` on the `latest` publication. An observation queued
+    /// behind the write's job may finish before the write does, which still
+    /// awaits its GPU clocks or another step: the later reading then stays
+    /// published, and the write adds only its saved intent.
+    fn rebase_mutation(&self, status: &Snapshot, latest: &Snapshot) -> Snapshot {
+        if self.reading_superseded(status) {
+            return status
+                .clone()
+                .without_thermal_observation()
+                .rebase_thermal_mutation(latest);
+        }
+        status.rebase_thermal_mutation(latest)
     }
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
@@ -3107,27 +3295,6 @@ impl ReadSource {
     pub(super) fn fan_stop_supply(&self) -> Rc<fan_stop_supply::Supply> {
         self.fan_stop_supply.clone()
     }
-    /// The read lane for one observation job, or `None` while another job
-    /// holds it: an observation never queues for it (`observe_at`). An
-    /// ObserveState (`observe_state`) that finds one of the Service's own
-    /// reads holding it (`MaintenanceRead`) waits for that read, which waits
-    /// on nothing an observation holds and is bounded by its deadline
-    /// (`device_verification::BUDGET`, `fan_stop_supply::REFRESH_BUDGET`), and
-    /// tries once more. Such a read (`own`) marks its hold.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    async fn enter_observation(&self, observe_state: bool, own: bool) -> Option<Lane<'_>> {
-        let serial = match self.operation.try_lock() {
-            Ok(serial) => serial,
-            Err(_) if observe_state && self.maintenance_read.released().await => {
-                self.operation.try_lock().ok()?
-            }
-            Err(_) => return None,
-        };
-        Some(Lane {
-            _maintenance: own.then(|| self.maintenance_read.hold()),
-            _serial: serial,
-        })
-    }
     /// When the status's retained thermal read expires
     /// (`RETENTION_WINDOW`), passed or not; `None` before any read.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -3136,6 +3303,11 @@ impl ReadSource {
             .borrow()
             .as_ref()
             .map(|(_, completed)| *completed + RETENTION_WINDOW)
+    }
+    /// The read lane, for a test to hold.
+    #[cfg(test)]
+    pub(super) fn read_lane_for_tests(&self) -> Rc<tokio::sync::Mutex<()>> {
+        self.operation.clone()
     }
     /// The read worker observations run on now.
     #[cfg(test)]
@@ -3555,8 +3727,8 @@ impl ReadSource {
     /// One owned cleanup job under `scope`: the permit's admission must be
     /// the custody's cleanup admission of that scope, so a low-power job
     /// runs only while its suspend generation is current. The display-off
-    /// scope admits only the HyperBoost exit, which writes managed's Balanced
-    /// restore and nothing else (`Permit::restores_only`).
+    /// and left-pad scopes admit only the HyperBoost exit, which writes
+    /// managed's Balanced restore and nothing else (`Permit::restores_only`).
     pub(super) async fn mutate_cleanup_in(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -3584,10 +3756,9 @@ impl ReadSource {
         }
         #[cfg(all(
             feature = "service-hyperboost-v1",
-            feature = "service-lighting-policy-v1",
             feature = "service-profile-triggers-v1"
         ))]
-        if matches!(scope, CleanupScope::DisplayOff { .. }) && !permit.restores_only() {
+        if scope.exits_own_entry_only() && !permit.restores_only() {
             return Err(deny());
         }
         // An exit in flight is the rest of a job already running: it admits
@@ -3691,6 +3862,15 @@ impl ReadSource {
         tokio::time::timeout(share, self.drain_active())
             .await
             .unwrap_or(Ok(()))
+    }
+    /// Keeps `drain_active` waiting, as a job that does not end does.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
+    pub(super) fn hold_operations(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.operation.try_lock().unwrap()
     }
     /// Joins active mutation work and stops the reader. The next read restarts
     /// it (`stop_reader`), so the caller may return without a mutation.
@@ -3889,6 +4069,92 @@ mod tests {
             inactive: status(1),
         }))
         .0
+    }
+
+    /// The order in which a Stop's records may appear: the owner run retires,
+    /// then the read run, and the process drained only after both. What keeps
+    /// one back keeps the later ones back and the custody with its files.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_drain_is_recorded_only_over_an_ended_owner_and_read_run() {
+        use super::super::ownership::durable::fixture::OwnerRoot;
+        let root = OwnerRoot::new("custody-order");
+        let state = AtomicU8::new(0);
+        let held = Mutex::new(Some(root.active('4')));
+        let owner_retired = || root.path("owner-00000000000000000004.bin").exists();
+        let records = RefCell::new(vec![]);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let stop = |read_run: bool| {
+            let retired = retire_original(&state, &held, |owner| {
+                owner.retire_runs(end, |_| {
+                    assert!(owner_retired());
+                    records.borrow_mut().push("read run");
+                    read_run.then_some(()).ok_or_else(deny)
+                })
+            });
+            let drained = confirm_original(&state, || {
+                records.borrow_mut().push("drain");
+                Ok(())
+            });
+            (retired.is_ok(), drained.is_ok(), records.take())
+        };
+        // A journal stage is doubt, so the owner run stays open.
+        let stage = root.path("thermal-mutation.journal.pending");
+        std::fs::write(&stage, b"").unwrap();
+        assert_eq!(stop(true), (false, false, vec![]));
+        assert!(!owner_retired());
+        assert_eq!(state.load(Ordering::Acquire), 1);
+        std::fs::remove_file(stage).unwrap();
+        assert_eq!(stop(false), (false, false, vec!["read run"]));
+        assert!(held.lock().unwrap().is_some());
+        assert_eq!(stop(true), (true, true, vec!["read run", "drain"]));
+        assert!(held.lock().unwrap().is_none());
+        // Retired once: nothing is ended again.
+        assert_eq!(stop(true), (true, true, vec!["drain"]));
+    }
+
+    /// An ObserveState that finds one of the Service's own reads on the lane
+    /// waits, is released when that read ends, and then holds the lane itself.
+    /// An own read that finds the lane held is refused at once.
+    #[tokio::test]
+    async fn an_observe_state_waits_until_the_services_own_read_ends() {
+        let (source, _custody, _held) = compose(BlockAt::Verify);
+        let own = source.enter_observation(false).await.expect("a free lane");
+        assert!(source.enter_observation(false).await.is_none());
+        let entry = source.enter_observation(true);
+        tokio::pin!(entry);
+        std::future::poll_fn(|cx| {
+            assert!(entry.as_mut().poll(cx).is_pending(), "held");
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(own);
+        let lane = entry.await.expect("released");
+        assert!(source.enter_observation(false).await.is_none());
+        drop(lane);
+        assert!(source.enter_observation(false).await.is_some());
+    }
+
+    /// The wait for the read lane may outlive the read admission. The lane
+    /// itself refuses then, so the observation asks for no sample and starts
+    /// no job.
+    #[tokio::test]
+    async fn an_observe_state_whose_admission_ended_in_the_wait_gets_no_lane() {
+        for ended in [false, true] {
+            let (source, custody, _held) = compose(BlockAt::Verify);
+            let lane = source.operation.clone();
+            let holder = lane.lock().await;
+            let entry = source.enter_observation(true);
+            tokio::pin!(entry);
+            std::future::poll_fn(|cx| {
+                assert!(entry.as_mut().poll(cx).is_pending(), "waits");
+                std::task::Poll::Ready(())
+            })
+            .await;
+            custody.live.store(!ended, Ordering::Release);
+            drop(holder);
+            assert_eq!(entry.await.is_none(), ended);
+        }
     }
 
     #[tokio::test]
@@ -4549,24 +4815,5 @@ mod tests {
             );
         }
         assert_eq!(live.load(Ordering::Acquire), 0, "nothing latched");
-    }
-
-    /// An ObserveState waits only while one of the Service's own reads holds
-    /// the read lane, and is released when that hold drops.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    #[tokio::test]
-    async fn an_observe_state_waits_only_for_the_maintenance_read() {
-        let read = MaintenanceRead::default();
-        assert!(!read.released().await, "not held");
-        let hold = read.hold();
-        let released = read.released();
-        tokio::pin!(released);
-        std::future::poll_fn(|cx| {
-            assert!(released.as_mut().poll(cx).is_pending(), "held");
-            std::task::Poll::Ready(())
-        })
-        .await;
-        drop(hold);
-        assert!(released.await);
     }
 }

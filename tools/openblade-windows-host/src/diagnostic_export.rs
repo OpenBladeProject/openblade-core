@@ -27,13 +27,18 @@ pub(crate) mod hid_descriptors;
 mod history;
 #[cfg(windows)]
 mod host;
-mod json;
+pub(crate) mod json;
 mod redact;
 mod sections;
 #[cfg(test)]
 pub(crate) mod tests;
 mod zip;
 
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    feature = "service-hyperboost-v1"
+))]
+pub(crate) use archive::missing_ownership;
 pub(crate) use archive::{Archive, Request, build};
 pub(crate) use history::History;
 #[cfg(test)]
@@ -216,7 +221,13 @@ pub(crate) struct Sources {
     pub(crate) hid_descriptors: Arc<dyn hid_descriptors::HidDescriptors>,
     /// The sealed segments of the thermal history, where one was read.
     pub(crate) thermal_segments: Option<u64>,
+    /// The `hyperboost-ownership.json` entry, read at the export. `None`
+    /// where the composition reads no journal: the entry says `Missing`.
+    pub(crate) hyperboost_ownership: Option<Ownership>,
 }
+
+/// Reads the HyperBoost ownership journal as the export entry.
+pub(crate) type Ownership = Arc<dyn Fn() -> json::Json + Send + Sync>;
 
 impl Sources {
     /// The Service's own sources: the host metadata, the process's firmware
@@ -230,6 +241,7 @@ impl Sources {
             firmware_queries: &PROCESS,
             hid_descriptors: Arc::new(hid_descriptors::WindowsHidDescriptors),
             thermal_segments: None,
+            hyperboost_ownership: None,
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Versioned exact0581 fan evidence. Owned mode proof is deliberately unsettled
 //! until independent Automatic release; callback retirement alone cannot hand back.
 use crate::{
-    fan_recipe::FanIntent,
+    fan_recipe::{FanIntent, is_ac_preset},
     thermal_history::{deny, digest},
 };
 use serde::{Deserialize, Serialize};
@@ -61,14 +61,12 @@ impl FanRecord {
             self.contract.as_str(),
             CONTRACT | PREVIOUS_CONTRACT | LEGACY_CONTRACT | CURVE_CONTRACT
         ) || !self.curve_admitted()
-            || !self.destination_selector()
-            // 3 is unclassified external power; readers before it refuse the row.
-            || !matches!(self.source, 0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL)
+            || !self.admitted_selector()
             || self.entry && !self.intent.manual()
             || self.ids.len()
                 != self.setters()
                     + 1
-                    + usize::from(self.entry && self.selector == 2)
+                    + usize::from(self.entry && is_ac_preset(self.selector))
                     + usize::from(self.custom.is_some())
             || self.cleanup.len() != if self.intent.manual() { 5 } else { 0 }
         {
@@ -114,17 +112,33 @@ impl FanRecord {
                 && FanIntent::checked(self.intent.mode, self.intent.rpm) == Some(self.intent)
         }
     }
-    /// Manual fans keep the Balanced (0) or Performance (2) selector. A return
-    /// to Automatic may also write Silent (5), Battery Saver (3) or Battery
-    /// Balanced (6), the battery pair never on unclassified power, or Custom (4)
-    /// with admitted levels (`thermal_mutation::Destination`). Readers before
-    /// this grammar refuse those rows.
-    fn destination_selector(&self) -> bool {
+    /// The selector a record's recipe may write or keep on its power source
+    /// (`fan_recipe::Plan`). Readers before one of these rows refuse it.
+    /// - External power, unclassified (3) included: Balanced (0), Performance
+    ///   (2) and Silent (5) in either direction, and a return to Automatic may
+    ///   also write Custom (4) with admitted levels
+    ///   (`thermal_mutation::Destination`). The battery selectors (3 and 6)
+    ///   are admitted in either direction, never on unclassified power.
+    /// - Battery (1): Balanced and the battery selectors in either direction,
+    ///   and new targets over fans already manual under Performance or Silent.
+    ///   No curve record exists there.
+    fn admitted_selector(&self) -> bool {
+        use crate::automation::{BATTERY, UNCLASSIFIED_EXTERNAL};
         let automatic = !self.intent.manual();
+        if self.source == BATTERY {
+            return self.custom.is_none()
+                && self.contract != CURVE_CONTRACT
+                && match self.selector {
+                    0 | 3 | 6 => true,
+                    selector => is_ac_preset(selector) && !automatic && !self.entry,
+                };
+        }
+        if !matches!(self.source, 0 | 2 | UNCLASSIFIED_EXTERNAL) {
+            return false;
+        }
         match (self.selector, self.custom) {
-            (0 | 2, None) => true,
-            (5, None) => automatic,
-            (3 | 6, None) => automatic && self.source != crate::automation::UNCLASSIFIED_EXTERNAL,
+            (0 | 2 | 5, None) => true,
+            (3 | 6, None) => self.source != UNCLASSIFIED_EXTERNAL,
             (crate::thermal_mutation::CUSTOM_SELECTOR, Some([cpu, gpu])) => {
                 automatic
                     && crate::thermal_mutation::Destination::custom(cpu.into(), gpu.into(), false)
@@ -187,7 +201,15 @@ pub fn validate_numbers(v: &Value) -> io::Result<()> {
     }
     Ok(())
 }
+/// The largest target a model takes, which the write path keeps.
+const WRITE_MAXIMUM_RPM: u64 = 5400;
+/// Managed `FanControlSettings.MaximumSupportedSpeedRpm`, the largest target
+/// managed's decoder admits.
+const REPRESENTABLE_MAXIMUM_RPM: u64 = 5500;
 pub fn validate_settings(v: &Value) -> io::Result<()> {
+    settings_within(v, WRITE_MAXIMUM_RPM)
+}
+fn settings_within(v: &Value, maximum: u64) -> io::Result<()> {
     fn members(v: &Value, keys: &[&str]) -> io::Result<()> {
         if v.as_object()
             .is_none_or(|o| o.len() != keys.len() || o.keys().any(|k| !keys.contains(&k.as_str())))
@@ -197,9 +219,7 @@ pub fn validate_settings(v: &Value) -> io::Result<()> {
             Ok(())
         }
     }
-    fn speed(v: &Value) -> bool {
-        matches!(v.as_u64(),Some(n)if(2000..=5400).contains(&n)&&n%100==0)
-    }
+    let speed = |v: &Value| matches!(v.as_u64(),Some(n)if(2000..=maximum).contains(&n)&&n%100==0);
     members(v, &["mode", "fixedSpeedRpm", "manualCurve"])?;
     if !matches!(v["mode"].as_u64(), Some(0..=3)) || !speed(&v["fixedSpeedRpm"]) {
         return Err(deny());
@@ -231,6 +251,15 @@ pub fn validate_settings(v: &Value) -> io::Result<()> {
     Ok(())
 }
 pub fn validate_requested(v: &Value) -> io::Result<()> {
+    requested_within(v, WRITE_MAXIMUM_RPM)
+}
+/// A request as managed decodes it: a target above the model's maximum is
+/// read, so it can be refused with a reply. `validate_requested` still admits
+/// every write.
+pub fn validate_wire_requested(v: &Value) -> io::Result<()> {
+    requested_within(v, REPRESENTABLE_MAXIMUM_RPM)
+}
+fn requested_within(v: &Value, maximum: u64) -> io::Result<()> {
     let o = v.as_object().ok_or_else(deny)?;
     if o.len() != 2 || !o.contains_key("value") || !o.contains_key("settings") {
         return Err(deny());
@@ -249,7 +278,7 @@ pub fn validate_requested(v: &Value) -> io::Result<()> {
         return Err(deny());
     }
     if !v["settings"].is_null() {
-        validate_settings(&v["settings"])?;
+        settings_within(&v["settings"], maximum)?;
         if v["value"]["value"] != v["settings"]["mode"] {
             return Err(deny());
         }
@@ -366,6 +395,54 @@ mod tests {
         assert!(crate::thermal_history::rows(&line(&row), |_, _| Ok(())).is_ok());
         row["fan"]["custom"] = Value::Null;
         assert!(crate::thermal_history::rows(&line(&row), |_, _| Ok(())).is_err());
+    }
+    /// Battery (1) and the battery selectors, recorded by the managed reader
+    /// (`NativeFanBatteryHistoryTests`): every admitted record with its
+    /// owned and settled chains, and the refusals.
+    #[test]
+    fn battery_source_records_match_the_managed_reader() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/fan-history-v3-battery-source.json"
+        ))
+        .unwrap();
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() >= 12);
+        for case in cases {
+            let name = &case["name"];
+            validate_raw(&case["fan"]).unwrap();
+            let r: FanRecord = serde_json::from_value(case["fan"].clone()).unwrap();
+            r.validate().unwrap();
+            assert_eq!(
+                serde_json::to_string(&r).unwrap(),
+                case["canonical"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(r.hash().unwrap(), case["intent"], "{name}");
+            let settled = case["settled"].as_str().unwrap().as_bytes();
+            assert!(
+                crate::thermal_history::handback_complete(settled).unwrap(),
+                "{name}"
+            );
+            // Every shorter chain reads too, and leaves a manual owner owed.
+            let owned = case["owned"].as_str().unwrap().as_bytes();
+            crate::thermal_history::rows(owned, |_, _| Ok(())).unwrap();
+            if r.intent.manual() {
+                assert!(
+                    !crate::thermal_history::handback_complete(owned).unwrap(),
+                    "{name}"
+                );
+            }
+        }
+        let rejected = v["rejected"].as_array().unwrap();
+        assert!(rejected.len() >= 12);
+        for case in rejected {
+            let refused = validate_raw(&case["fan"]).is_err()
+                || serde_json::from_value::<FanRecord>(case["fan"].clone())
+                    .map_err(io::Error::from)
+                    .and_then(|r| r.validate())
+                    .is_err();
+            assert!(refused, "{}", case["name"]);
+        }
     }
     /// The v4 curve contract, recorded by the managed reader
     /// (`NativeFanCurveHistoryTests`): its records, chains and refusals, and
