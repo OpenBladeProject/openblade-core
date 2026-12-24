@@ -47,6 +47,11 @@ fn writes(rig: &Rig) -> usize {
 async fn observed(battery: bool) -> Rig {
     let files = MemoryFiles::default();
     files.profiles(1);
+    // Not the public default, so that a view shows whose intent it carries.
+    let mut document = files.document("profiles.json");
+    document["profiles"]["battery"]["performance"] = json!(4);
+    files.put("profiles.json", document);
+    files.commit_configuration();
     let rig = Rig::new(files);
     rig.metadata.store(u8::from(battery), Ordering::Release);
     windows(&rig, Some(battery));
@@ -147,25 +152,47 @@ async fn a_late_observation_keeps_the_battery_source_and_its_intent_for_clients(
 }
 
 /// A feed subscriber is sent the client's form as well, and another session
-/// none of the user's intent.
+/// none of the user's intent: a late refresh changes for each only what it
+/// changes for the other.
 #[tokio::test]
 async fn the_published_events_carry_the_retained_battery_source() {
     let rig = observed(true).await;
+    // What each session is sent now, and what the Service reads there.
+    let events = || {
+        let source = rig.source.try_lock().unwrap();
+        let publication = source.publications().unwrap().borrow().clone();
+        // `Publication::for_peer`, whose other session names no user.
+        let statuses = [
+            publication.active.clone(),
+            publication.inactive.project_private(None),
+        ];
+        statuses.map(|status| {
+            let event = crate::service_status::status_event(&status);
+            let event = serde_json::to_value(event).unwrap();
+            (
+                event["status"].clone(),
+                serde_json::to_value(&status).unwrap(),
+            )
+        })
+    };
     shown(&rig).await;
+    let completed = events().map(|(sent, _)| sent);
     stall(&rig);
     shown(&rig).await;
-    let publication = {
-        let source = rig.source.try_lock().unwrap();
-        source.publications().unwrap().borrow().clone()
-    };
-    for status in [&publication.active, &publication.inactive] {
-        let event = crate::service_status::status_event(status);
-        let event = serde_json::to_value(event).unwrap();
-        assert_eq!(event["status"]["activePowerSource"], 1);
-        assert_eq!(
-            serde_json::to_value(status).unwrap()["activePowerSource"],
-            3
-        );
+    let late = events();
+    for (completed, (sent, strict)) in completed.iter().zip(&late) {
+        assert_eq!(sent["activePowerSource"], 1);
+        assert_eq!(strict["activePowerSource"], 3);
+        let mut changed = changed(completed, sent);
+        changed.retain(|name| name != "thermalConvergence");
+        assert_eq!(changed, [""; 0]);
+    }
+    // The user's battery profile, which only their session is sent.
+    let [(own, _), (other, _)] = &late;
+    let performance = |sent: &Value| sent["desiredState"]["performance"].clone();
+    assert_ne!(performance(own), performance(other));
+    for intent in ["performanceOverride", "fanOverride", "lightingOverride"] {
+        assert!(other[intent].is_null(), "{intent}: {other}");
     }
     rig.stop().await;
 }
