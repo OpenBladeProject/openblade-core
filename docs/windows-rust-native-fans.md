@@ -246,9 +246,9 @@ deadline. `PowerFence` still reads the adapter class and Windows power before
 each setter, so an unplug the sampled kind missed is decided there. A suspend or
 Stop still ends the recipe before its next setter.
 
-This covers every fan request, curve step and reconciliation, the performance
-pair, Custom, both HyperBoost recipes, and owned Stop's fan and HyperBoost
-handback. It also covers a battery policy or temporary-charge write between its
+This covers every fan request, curve step and reconciliation, the saved fans an
+explicit HyperBoost exit returns, the performance pair, Custom, both HyperBoost
+recipes, and owned Stop's fan and HyperBoost handback. It also covers a battery policy or temporary-charge write between its
 one setter and the readback that confirms it, because its unsettled row would
 fence the same store. The battery projection that request retains therefore
 stays across such notices too, as a fan request's does. Nothing else changed: a

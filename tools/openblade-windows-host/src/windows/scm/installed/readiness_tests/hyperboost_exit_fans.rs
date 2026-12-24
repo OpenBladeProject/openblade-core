@@ -108,6 +108,25 @@ fn split(rig: &Rig) -> (Vec<u64>, Vec<u64>) {
     assert!(ids[0] != ids[1]);
     (exit, fans)
 }
+/// Runs `change` on the lifecycle as setter `nth` of the rig is sent, after the
+/// rig's own row check. The next admission sees it.
+fn at_setter(
+    rig: &Rig,
+    nth: usize,
+    change: impl Fn(&crate::origin_lifetime::Lifecycle) + Send + Sync + 'static,
+) {
+    let custody = Arc::downgrade(&rig.custody);
+    let mut state = rig.port.state.lock().unwrap();
+    let previous = state.before_write.take();
+    state.before_write = Some(Arc::new(move |number| {
+        if let Some(previous) = &previous {
+            previous(number);
+        }
+        if number == nth {
+            change(&custody.upgrade().unwrap().lifecycle);
+        }
+    }));
+}
 /// Whether an exit's six rows have joined the journal since this call.
 fn exited_since(rig: &Rig) -> impl Fn() -> bool + Send + Sync + 'static {
     let files = rig.files.clone();
@@ -217,6 +236,74 @@ async fn saved_automatic_fans_are_confirmed_by_the_exit_itself() {
     assert_eq!(setters(&rig), pair(2, 0));
     assert_eq!(split(&rig), (EXIT.to_vec(), Vec::new()));
     rig.stop().await;
+}
+
+/// The fan step is a fan recipe like any other to a Windows notice (see
+/// `thermal_notices`): a power status between its setters changes nothing. A
+/// suspend there, resumed or not, ends it before its next setter. Its row stays
+/// unsettled and fences the store, nothing is owed and nothing is replayed.
+#[tokio::test]
+async fn a_suspend_between_its_setters_ends_the_fan_step_and_a_power_status_does_not() {
+    // The exit sends setters 1 and 2, and the fan entry 3 to 6.
+    const POWER_STATUS: u32 = 10;
+    let fan_step = || {
+        let rig = in_hyperboost(files_with(1, FIXED), FULL);
+        rig.custody.pinned_fresh.store(true, Ordering::Release);
+        rig
+    };
+    for setter in 3..=6 {
+        let rig = fan_step();
+        at_setter(&rig, setter, |lifecycle| {
+            lifecycle.observe_power_kind(Some(2));
+            lifecycle.ingress(POWER, POWER_STATUS);
+        });
+        let reply = hyperboost(&rig, 1, false).await;
+        assert_eq!(reply["result"], restored("Balanced"), "{setter}");
+        let (exit, fans) = split(&rig);
+        assert_eq!((exit, fans.last()), (EXIT.to_vec(), Some(&30)), "{setter}");
+        assert_eq!(setters(&rig).len(), 6, "{setter}");
+        rig.origin.stop();
+        let _ = rig.source.lock().await.drain().await;
+    }
+    for (setter, resumed) in [(3, false), (3, true), (4, true), (5, true)] {
+        let case = format!("setter {setter}, resumed {resumed}");
+        let rig = fan_step();
+        read_in_hyperboost(&rig).await;
+        owes_nothing_yet(&rig);
+        at_setter(&rig, setter, move |lifecycle| {
+            lifecycle.ingress(POWER, SUSPEND);
+            if resumed {
+                lifecycle.ingress(POWER, RESUME);
+            }
+        });
+        let reply = hyperboost(&rig, 1, false).await;
+        let reason = Storage::open(Box::new(rig.files.clone()), SID)
+            .unwrap()
+            .pending_reason()
+            .unwrap()
+            .to_owned();
+        assert_eq!(reply["result"], not_restored(&reason), "{case}");
+        assert_eq!(setters(&rig).len(), setter, "{case}");
+        let (exit, fans) = split(&rig);
+        assert_eq!(exit, EXIT, "{case}");
+        // An even row is a setter's intent; its acknowledgement may follow.
+        assert!((10..30).contains(fans.last().unwrap()), "{case}: {fans:?}");
+        assert!(pending(&rig), "{case}");
+        assert_eq!(owed(&rig), None, "{case}");
+        let status = rig.get().await;
+        assert!(
+            status["status"]["confirmedState"].is_null(),
+            "{case}: {status}"
+        );
+        if !resumed {
+            resume(&rig);
+        }
+        let again = hyperboost(&rig, 2, false).await;
+        assert_ne!(again["result"]["status"], 1, "{case}: {again}");
+        assert_eq!(setters(&rig).len(), setter, "{case}");
+        rig.origin.stop();
+        let _ = rig.source.lock().await.drain().await;
+    }
 }
 
 /// The fans OpenBlade returned are its own, so another entry is refused until
