@@ -4,6 +4,7 @@
 //! sends a setter.
 use super::*;
 use crate::installed::readiness::thermal_mutation::FAN_LOOK_PACE as PACE;
+use crate::service_status::observation::ControlsOff;
 
 const BALANCED: u8 = 0;
 const BATTERY_SAVER: u8 = 3;
@@ -45,6 +46,15 @@ async fn published(rig: &Rig) -> Arc<super::super::super::Publication> {
     let source = rig.source.lock().await;
     source.publications().unwrap().borrow().clone()
 }
+/// `controlsOffReason` as the latest publication gives it, always beside
+/// `writesBlocked`.
+async fn controls_off(rig: &Rig) -> Value {
+    let status = serde_json::to_value(&published(rig).await.active).unwrap();
+    let reason = &status["controlsOffReason"];
+    assert!(*reason == 0 || status["writesBlocked"] == true, "{reason}");
+    reason.clone()
+}
+const UNCONFIRMED: i32 = ControlsOff::ChangeUnconfirmed as i32;
 /// A look past the pace of the last one.
 async fn look_again(rig: &Rig) {
     rig.runtime.age_fan_look(PACE);
@@ -197,8 +207,9 @@ async fn automatic_fans_close_a_change_without_an_owner() {
 }
 
 /// A reading that proves no state leaves the row as it is, says what it
-/// found, and refuses every later write with those words. A later reading of
-/// Automatic fans closes it.
+/// found, and refuses every later write with those words. The controls say
+/// that they stay off from that look on, not before it. A later reading of
+/// Automatic fans closes the row and ends that too.
 #[tokio::test]
 async fn an_unproven_state_stays_open_and_says_why() {
     let cases: [(&str, bool, [u8; 2], [u8; 2]); 6] = [
@@ -218,12 +229,14 @@ async fn an_unproven_state_stays_open_and_says_why() {
         fans(&rig, selectors, manual);
         let (rows, written) = (fan_rows(&rig), writes(&rig));
         assert!(reason(&rig).ends_with(DEFAULT));
+        assert_eq!(controls_off(&rig).await, 0, "{says}");
         // A finding is published once.
         let before = published(&rig).await;
         look(&rig).await;
         assert!(reason(&rig).contains(says), "{says}: {}", reason(&rig));
         let found = published(&rig).await;
         assert!(!Arc::ptr_eq(&before, &found), "{says}");
+        assert_eq!(controls_off(&rig).await, UNCONFIRMED, "{says}");
         look_again(&rig).await;
         assert!(Arc::ptr_eq(&found, &published(&rig).await), "{says}");
         for refused in [
@@ -240,6 +253,7 @@ async fn an_unproven_state_stays_open_and_says_why() {
         look_again(&rig).await;
         assert!(!rig.storage.pending(), "{says}");
         assert!(!Arc::ptr_eq(&found, &published(&rig).await), "{says}");
+        assert_eq!(controls_off(&rig).await, 0, "{says}");
         rig.origin.stop();
         rig.stop().await;
         assert_eq!(writes(&rig), written, "{says}");
@@ -371,19 +385,22 @@ async fn a_change_a_competing_controller_met_closes_only_as_automatic() {
         }
         assert!(rig.custody.controller.load(Ordering::Acquire), "{during}");
         assert!(reason(&rig).ends_with(DEFAULT), "{during}");
+        assert_eq!(controls_off(&rig).await, 0, "{during}");
         // It is gone, and both fans read manual under the change's mode.
         rig.custody.controller.store(false, Ordering::Release);
         look_again(&rig).await;
         assert_eq!(fan_rows(&rig), rows, "{during}");
         assert!(reason(&rig).contains("another Razer controller"));
         assert!(reason(&rig).ends_with(HELD));
+        assert_eq!(controls_off(&rig).await, UNCONFIRMED, "{during}");
         let refused = rig.request(fan_request(2, Some(0), 3700)).await;
         assert_eq!(refused["result"]["status"], 2, "{refused}");
         let later = Storage::open(Box::new(rig.files.clone()), SID).unwrap();
-        assert!(later.pending(), "{during}");
+        assert!(later.pending() && later.row_left_open(), "{during}");
         fans(&rig, [BALANCED; 2], [0; 2]);
         look_again(&rig).await;
         assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
+        assert_eq!(controls_off(&rig).await, 0, "{during}");
         rig.origin.stop();
         rig.stop().await;
         assert_eq!(writes(&rig), written, "{during}");
@@ -408,27 +425,40 @@ async fn incomplete_controller_detection_only_delays_the_look() {
 }
 
 /// A store, user or device custody that is not the interrupted change's own
-/// gets no look.
+/// gets no look. None of them comes back while the process runs, so the
+/// controls say at once that they stay off, and publish it once.
 #[tokio::test]
 async fn a_look_needs_the_admission_and_custody_of_the_change() {
-    let rig = interrupted(BALANCED, 1).await;
-    let (rows, from) = (fan_rows(&rig), sent(&rig));
-    rig.custody.authentication.store(99, Ordering::Release);
-    look(&rig).await;
-    rig.custody.authentication.store(1, Ordering::Release);
-    let generation = rig.custody.generation.load(Ordering::Acquire);
-    rig.custody
-        .generation
-        .store(generation + 1, Ordering::Release);
-    look_again(&rig).await;
-    rig.custody.generation.store(generation, Ordering::Release);
-    rig.custody.other_storage.store(true, Ordering::Release);
-    look_again(&rig).await;
-    rig.custody.other_storage.store(false, Ordering::Release);
-    assert_eq!((fan_rows(&rig), sent(&rig)), (rows, from));
-    assert!(reason(&rig).ends_with(DEFAULT));
-    look_again(&rig).await;
-    assert!(!rig.storage.pending());
+    for changed in ["authentication", "generation", "store"] {
+        let rig = interrupted(BALANCED, 1).await;
+        let (rows, from) = (fan_rows(&rig), sent(&rig));
+        let generation = rig.custody.generation.load(Ordering::Acquire);
+        let (own, other) = match changed {
+            "authentication" => ((1, generation, false), (99, generation, false)),
+            "generation" => ((1, generation, false), (1, generation + 1, false)),
+            _ => ((1, generation, false), (1, generation, true)),
+        };
+        let set = |(authentication, generation, store)| {
+            rig.custody
+                .authentication
+                .store(authentication, Ordering::Release);
+            rig.custody.generation.store(generation, Ordering::Release);
+            rig.custody.other_storage.store(store, Ordering::Release);
+        };
+        assert_eq!(controls_off(&rig).await, 0, "{changed}");
+        set(other);
+        look(&rig).await;
+        assert_eq!(controls_off(&rig).await, UNCONFIRMED, "{changed}");
+        let said = published(&rig).await;
+        look_again(&rig).await;
+        assert!(Arc::ptr_eq(&said, &published(&rig).await), "{changed}");
+        set(own);
+        assert_eq!((fan_rows(&rig), sent(&rig)), (rows, from), "{changed}");
+        assert!(reason(&rig).ends_with(DEFAULT), "{changed}");
+        look_again(&rig).await;
+        assert!(!rig.storage.pending(), "{changed}");
+        assert_eq!(controls_off(&rig).await, 0, "{changed}");
+    }
 }
 
 /// A look runs at once, and again only after the pace. Without an open row
@@ -592,10 +622,12 @@ async fn a_quarantined_store_closes_nothing() {
     look_again(&rig).await;
     assert_eq!((fan_rows(&rig), sent(&rig)), (rows, from));
     assert!(rig.storage.pending());
+    assert_eq!(controls_off(&rig).await, UNCONFIRMED);
 }
 
 /// A row that cannot be appended fences the store as any row does: nothing
-/// is claimed, and no later look runs over it.
+/// is claimed, no later look runs over it, and the controls say that they stay
+/// off.
 #[tokio::test]
 async fn a_row_that_cannot_be_written_claims_nothing() {
     let rig = interrupted(BALANCED, 1).await;
@@ -604,6 +636,7 @@ async fn a_row_that_cannot_be_written_claims_nothing() {
     look(&rig).await;
     assert_eq!(fan_rows(&rig), rows);
     assert!(rig.storage.pending());
+    assert_eq!(controls_off(&rig).await, UNCONFIRMED);
     let from = sent(&rig);
     look_again(&rig).await;
     assert_eq!(sent(&rig), from);

@@ -167,7 +167,7 @@ async fn a_hyperboost_exit_enters_the_saved_curve_and_hands_it_to_the_loop() {
     report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
     wired(&rig).await;
     let hyperboost = async |n: u8, enabled: bool| {
-        rig.request(json!({"operation":"setHyperBoost","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
+        rig.request(json!({"operation":"setHyperBoost","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
             .await
     };
     let entered = hyperboost(1, true).await;

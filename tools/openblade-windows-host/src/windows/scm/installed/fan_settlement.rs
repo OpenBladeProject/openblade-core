@@ -141,15 +141,17 @@ impl FanReconcilePermit {
             .ok()?;
         let proof = admission.authorize()?;
         // The same custody generation the row was written under.
-        (proof.generation == target.proof.generation).then(|| {
-            Arc::new(Self {
-                target: target.clone(),
-                admission,
-                proof,
-                of,
-                looked: AtomicBool::new(false),
-            })
-        })
+        if proof.generation != target.proof.generation {
+            target.storage.fan_row_kept();
+            return None;
+        }
+        Some(Arc::new(Self {
+            target: target.clone(),
+            admission,
+            proof,
+            of,
+            looked: AtomicBool::new(false),
+        }))
     }
     /// Closes or explains the row for a reading that the reader hands over
     /// right after its last admission check (`Reader::settle_fans`).
@@ -345,7 +347,7 @@ impl Runtime {
             || !Arc::ptr_eq(&custody, &target.custody)
             || fresh.authentication() != target.authentication
         {
-            return Ok(false);
+            return Ok(target.storage.fan_row_kept());
         }
         let looked = self
             .settle_with(
@@ -408,11 +410,15 @@ impl Runtime {
         admission: Admission,
         deadline: Instant,
     ) -> io::Result<bool> {
+        let said = || -> io::Result<_> {
+            let storage = &target.storage;
+            Ok((storage.pending_reason()?, storage.row_left_open()))
+        };
+        let before = said()?;
         let Some(permit) = FanReconcilePermit::capture(target, admission) else {
             verify_retained_failure(&self.fatal)?;
-            return Ok(false);
+            return Ok(said()? != before);
         };
-        let before = target.storage.pending_reason()?;
         let result = if permit.cleanup() {
             reader.mutate_cleanup(permit.clone(), deadline).await
         } else {
@@ -430,7 +436,7 @@ impl Runtime {
             if !permit.looked.load(Ordering::Acquire) && permit.authorize().is_some() {
                 target.storage.fan_row_open(UNREAD);
             }
-            return Ok(target.storage.pending_reason()? != before);
+            return Ok(said()? != before);
         }
         self.settled_fans();
         Ok(true)

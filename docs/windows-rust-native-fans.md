@@ -562,7 +562,12 @@ In low power, or while another operation runs, it reads nothing. One admission
 covers a look: the same user, device custody and generation as the interrupted
 change, and no competing controller. It is checked before each exchange and again
 before the row. If a notice arrives in between, nothing is written or reported,
-and the next look starts over.
+and the next look starts over. Without the same user, saved settings, custody
+and generation no look follows, and the row stays open until the Service ends.
+
+`controlsOffReason` stays empty until a look has left the row open, or no look
+can follow. Then it says that a change is unconfirmed, until a later look closes
+the row ([package epochs](windows-native-package-epochs.md)).
 
 Stop looks once before it refuses with "Fan submission remains unresolved at
 Stop.", and then hands back what it proved. It looks once more when its own
