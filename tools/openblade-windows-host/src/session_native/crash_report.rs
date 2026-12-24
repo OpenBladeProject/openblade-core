@@ -3,14 +3,17 @@
 //! whose folder and file names it shares).
 //!
 //! The panic hook writes it on the panicking thread, before the panic unwinds
-//! and before the Agent decides whether to end. It runs plain formatting and
-//! one file write, takes no lock the panicking thread could hold, and calls
-//! the hook that was there before. Nothing here may panic, and a file that
-//! cannot be written is given up: Windows Error Reporting still sees the crash.
+//! and before the Agent decides whether to end. It runs plain formatting, one
+//! file write and the removal of the oldest files, takes no lock the panicking
+//! thread could hold, and calls the hook that was there before. Nothing here
+//! may panic, and a file that cannot be written is given up: Windows Error
+//! Reporting still sees the crash.
 //!
 //! The file names the place, the thread, this build and the time. It carries a
 //! message only when the panic's is a literal of this build. A formatted one
-//! can hold a path or a device value, so the file says it was left out.
+//! can hold a path or a device value, so the file says it was left out. That
+//! includes `expect`: Rust formats its text before the hook sees it, and nothing
+//! then tells it from one with values. The location still names the place.
 use std::{
     fmt::Write as _,
     fs, io,
@@ -59,8 +62,6 @@ pub(crate) fn install() {
 }
 
 fn install_in(directory: PathBuf) {
-    // Before any panic: the hook itself only adds a file.
-    let _ = prune(&directory, RETAINED - PER_PROCESS);
     let reports = Reports {
         directory,
         process_id: std::process::id(),
@@ -104,8 +105,9 @@ impl Reports {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(self.directory.join(name))?;
-        io::Write::write_all(&mut file, self.text(panic, now).as_bytes())
+            .open(self.directory.join(&name))?;
+        io::Write::write_all(&mut file, self.text(panic, now).as_bytes())?;
+        prune(&self.directory, &name)
     }
 
     /// Managed `FormatReport`'s first lines, without its paths.
@@ -154,18 +156,18 @@ fn file_time(now: Ticks) -> String {
     format!("{}Z", digits.get(..milliseconds).unwrap_or(&digits))
 }
 
-/// Keep the newest `keep` crash files of the Agent, either backend's. Their
-/// names sort by time.
-fn prune(directory: &Path, keep: usize) -> io::Result<()> {
+/// Managed `PruneOldReports`: keep `written` and the newest others of the Agent,
+/// either backend's, `RETAINED` in all. Their names sort by time.
+fn prune(directory: &Path, written: &str) -> io::Result<()> {
     let prefix = format!("{COMPONENT}-crash-");
     let mut reports: Vec<_> = fs::read_dir(directory)?
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with(&prefix) && name.ends_with(".log"))
+        .filter(|name| name.starts_with(&prefix) && name.ends_with(".log") && name != written)
         .collect();
     reports.sort_unstable();
-    let old = reports.len().saturating_sub(keep);
+    let old = reports.len().saturating_sub(RETAINED - 1);
     for name in &reports[..old] {
-        // One that is held open is tried again by the next Agent.
+        // One that is held open is tried again after the next panic.
         let _ = fs::remove_file(directory.join(name));
     }
     Ok(())
@@ -259,13 +261,13 @@ mod tests {
         assert!(names[0].ends_with("-0.log") && names[4].ends_with("-4.log"));
     }
 
-    /// An Agent makes room for its own files when it starts, so the folder
-    /// never holds more of the Agent's than managed keeps.
+    /// The folder keeps as many of the Agent's files as managed does, the new one
+    /// among them whatever the clock says.
     #[test]
     fn the_oldest_agent_files_make_room_and_nothing_else_is_touched() {
         let scratch = Scratch::new("crash");
         let name = |day: usize| format!("{COMPONENT}-crash-202612{day:02}T000000000Z-1-0.log");
-        for day in 1..=RETAINED {
+        for day in 1..=RETAINED + 1 {
             fs::write(scratch.path().join(name(day)), b"").unwrap();
         }
         let others = [
@@ -275,8 +277,11 @@ mod tests {
         for other in others {
             fs::write(scratch.path().join(other), b"").unwrap();
         }
-        prune(scratch.path(), RETAINED - PER_PROCESS).unwrap();
-        let mut expected: Vec<_> = (PER_PROCESS + 1..=RETAINED).map(name).collect();
+        let earlier = time::parse_round_trip_utc("2026-01-01T00:00:00.0000000Z").unwrap();
+        reports(scratch.path()).write(&AT, earlier).unwrap();
+        let mut expected: Vec<_> = (3..=RETAINED + 1).map(name).collect();
+        assert_eq!(expected.len(), RETAINED - 1);
+        expected.push(format!("{COMPONENT}-crash-20260101T000000000Z-4321-0.log"));
         expected.extend(others.map(str::to_owned));
         expected.sort_unstable();
         assert_eq!(names(scratch.path()), expected);
@@ -308,9 +313,8 @@ mod tests {
             + &String::from_utf8_lossy(&output.stdout);
         assert!(printed.contains("the user's own path"), "{printed}");
         let mut names = names(&directory);
-        // The new Agent made room before its first panic.
         let old = names.partition_point(|name| name.contains("-crash-2025"));
-        assert_eq!(old, RETAINED - PER_PROCESS);
+        assert_eq!(old, RETAINED - 2);
         let names = names.split_off(old);
         assert_eq!(names.len(), 2);
         let read = |ordinal: usize| {

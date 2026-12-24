@@ -68,10 +68,12 @@ Crash files stay on the PC in `%LOCALAPPDATA%\OpenBlade\Crashes` and are not par
 of an export. The managed Session Agent and the Tray write one per unhandled
 exception. The native Session Agent writes one per panic, with the time, version,
 process, thread and source location, and with the message only when it is fixed
-text. Each native file is at most 8 KiB, one Agent writes at most five, and its
-start deletes the oldest so that the Agent never has more than 20. Its SnapTap,
-function-row and THX helper processes write none. The Service writes none on
-either backend.
+text. The message of an `expect` is left out too, because Rust formats it and it
+can no longer be told from one with values; the source location names the place.
+Each native file is at most 8 KiB and one Agent writes at most five. Both Agents
+share the folder, and each new file deletes the Agent's oldest beyond 20. The
+native Agent's SnapTap, function-row and THX helper processes write none. The
+Service writes none on either backend.
 
 The service retains up to 2,048 entries and 4 MiB of text, with retention,
 eviction and truncation counters in the ZIP's service-history.json. Diagnostic
