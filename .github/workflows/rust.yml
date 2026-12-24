@@ -1517,7 +1517,15 @@ jobs:
               ($specialKeysRecorded + 'native_subscription_frames'),
               ($coolingPadExits + 'hyperboost'),
               # The status frame limit with the pad's largest status in it.
-              ($coolingPad + 'frame::'))) {
+              ($coolingPad + 'frame::'),
+              # The saved settings shown without a write admission, a new
+              # account's folder, what each capture admits, and the override
+              # documents of older releases with their lighting.
+              @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'saved_view'),
+              @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'saved_files'),
+              @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'user_folder'),
+              @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'thermal_native::tests'),
+              ($lightingProfiles + 'profiles::tests::overrides'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
