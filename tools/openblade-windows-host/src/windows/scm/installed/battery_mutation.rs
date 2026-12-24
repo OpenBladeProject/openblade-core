@@ -595,11 +595,12 @@ impl Permit for BatteryPermit {
             // Only an automatic step is refused for these (`follows`).
             Refusal::Deadline => DEADLINE,
             Refusal::UnclassifiedBlocked => UNCLASSIFIED_BLOCKED,
-            // NoDirectPath, ThermalPending and NoFanRecipe are thermal-recipe
-            // refusals; a battery permit never plans one.
-            Refusal::CurrentAdmission | Refusal::NoFanRecipe(_) | Refusal::ThermalPending => {
-                "Fresh battery admission is unavailable."
-            }
+            // NoDirectPath, ThermalPending, NoFanRecipe and SelectorChanged are
+            // thermal-recipe refusals; a battery permit never plans one.
+            Refusal::CurrentAdmission
+            | Refusal::NoFanRecipe(_)
+            | Refusal::SelectorChanged
+            | Refusal::ThermalPending => "Fresh battery admission is unavailable.",
             #[cfg(not(feature = "service-thermal-hyperboost-exit-v1"))]
             Refusal::NoDirectPath => "Fresh battery admission is unavailable.",
         });

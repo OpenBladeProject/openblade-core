@@ -451,8 +451,8 @@ pub enum PerformanceStep {
 ///
 /// Managed's coordinator rule has no power condition. On external power native
 /// still writes the preset before it enters the fans: without that step the
-/// fans could not enter from Silent or Custom, for which native has no reviewed
-/// manual state pair and managed does.
+/// fans could not enter from Custom, for which native has no reviewed manual
+/// state pair and managed does.
 pub fn defer_manual_performance(
     current: ObservedPerformance,
     power: i32,

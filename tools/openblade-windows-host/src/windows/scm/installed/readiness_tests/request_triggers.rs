@@ -143,6 +143,17 @@ async fn the_first_admitted_report_reconciles_once_and_unknown_power_does_not_co
         rig.get().await["status"]["confirmedState"]["performance"],
         2
     );
+    // Managed records each subsystem of a full transition.
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    {
+        let results = rig.runtime.diagnostic_history().snapshot().unwrap().results;
+        let performance: Vec<_> = results
+            .iter()
+            .filter(|result| result.subsystem == "Performance")
+            .map(|result| result.status.as_str())
+            .collect();
+        assert_eq!(performance, ["Applied"]);
+    }
     let after = writes(&rig);
     let again = report(&rig, 3, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(
@@ -891,20 +902,15 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
     gpu.profiles_gpu(2);
     let curve = MemoryFiles::default();
     curve.profiles(2);
-    let silent = MemoryFiles::default();
-    silent.profiles(0);
-    let mut document = silent.document("profiles.json");
-    document["profiles"]["pluggedIn"]["fans"] = json!(1);
-    silent.put("profiles.json", document);
-    silent.commit_configuration();
+    let custom = files_with_profile(CUSTOM_PRESET, 1, json!({}));
     let unclassified = files_with_game(json!({"pluggedIn":{"performance":2}}));
     // (case, files, selector, adapter level, reconciliations that read
     // firmware, then the adapter level and explicit request that apply)
     let mut cases = vec![
         // The plugged-in profile's GPU tuning: refused after the reading.
         ("gpu", gpu, 2, 15, 1, 10, value(0, 1)),
-        // Fixed fans under a Silent profile: no native plan from Silent.
-        ("silent", silent, 5, 15, 1, 15, value(2, 1)),
+        // Fixed fans under a Custom profile: no native plan from Custom.
+        ("custom", custom, 4, 15, 1, 15, value(2, 1)),
         // An adapter that stays unclassified: transient, so retried twice.
         ("unclassified", unclassified, 0, 0x10, 3, 15, value(0, 1)),
     ];
@@ -919,6 +925,7 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
             let mut s = rig.port.state.lock().unwrap();
             s.actual = actual;
             s.recommended = 15;
+            s.custom_levels = CUSTOM_LEVELS;
         }
         if case == "curve" {
             let curve = rig.request(fan_request(1, Some(2), 3700)).await;
@@ -1472,6 +1479,10 @@ async fn an_explicit_fan_write_is_own_state_of_the_next_reconciliation() {
     rig.origin.stop();
     let _ = rig.source.lock().await.drain().await;
 }
+/// `PerformancePreset.Custom` on the wire. Native plans no manual fans under it.
+const CUSTOM_PRESET: i32 = 5;
+/// The High CPU and Low GPU levels `files_with_profile` saves for Custom.
+const CUSTOM_LEVELS: [u8; 2] = [2, 0];
 /// `files_with_game` over a plugged-in power profile of `performance` and
 /// `fans`.
 fn files_with_profile(performance: i32, fans: i32, game: Value) -> MemoryFiles {
@@ -1479,6 +1490,10 @@ fn files_with_profile(performance: i32, fans: i32, game: Value) -> MemoryFiles {
     let mut document = files.document("profiles.json");
     document["profiles"]["pluggedIn"]["performance"] = json!(performance);
     document["profiles"]["pluggedIn"]["fans"] = json!(fans);
+    if performance == CUSTOM_PRESET {
+        let [cpu, gpu] = CUSTOM_LEVELS;
+        document["profiles"]["pluggedIn"]["customPerformance"] = json!({"cpu":cpu,"gpu":gpu});
+    }
     files.put("profiles.json", document);
     files.commit_configuration();
     files
@@ -1497,18 +1512,18 @@ fn device(rig: &Rig) -> ([u8; 2], [u8; 2]) {
 }
 
 /// Saved fan intent native cannot apply is not OpenBlade's own. A plugged-in
-/// Silent + Fixed profile has no native fan recipe, so the fans stay
+/// Custom + Fixed profile has no native fan recipe, so the fans stay
 /// Automatic, which managed `ResolveExperimentalFanHardwareDesired` projects
 /// the intent onto. The Game rule's Performance then applies with the Fixed
 /// fans instead of reading the untouched Automatic fans as drift.
 #[tokio::test]
 async fn unapplied_fan_intent_is_not_own_state_and_the_next_rule_applies() {
     let rig = rig_at(
-        files_with_profile(0, 1, json!({"pluggedIn":{"performance":2}})),
+        files_with_profile(CUSTOM_PRESET, 1, json!({"pluggedIn":{"performance":2}})),
         0,
     );
     report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
-    assert_eq!(device(&rig), ([5; 2], [0; 2]));
+    assert_eq!(device(&rig), ([4; 2], [0; 2]));
     let game = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
     assert_eq!(
         game["result"],
@@ -1619,7 +1634,7 @@ async fn a_changed_saved_curve_reenters_at_maximum() {
 #[tokio::test]
 async fn an_explicit_performance_readback_does_not_own_unapplied_fans() {
     let rig = rig_at(
-        files_with_profile(0, 1, json!({"pluggedIn":{"performance":2}})),
+        files_with_profile(CUSTOM_PRESET, 1, json!({"pluggedIn":{"performance":2}})),
         0,
     );
     report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
@@ -1639,12 +1654,16 @@ async fn an_explicit_performance_readback_does_not_own_unapplied_fans() {
 #[tokio::test]
 async fn manual_fans_set_outside_openblade_are_not_taken_for_unapplied_intent() {
     let rig = rig_at(
-        files_with_profile(0, 1, json!({"pluggedIn":{"performance":2,"fans":0}})),
+        files_with_profile(
+            CUSTOM_PRESET,
+            1,
+            json!({"pluggedIn":{"performance":2,"fans":0}}),
+        ),
         0,
     );
     report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
-    assert_eq!(device(&rig), ([5; 2], [0; 2]));
-    // Silent with manual fans, outside OpenBlade.
+    assert_eq!(device(&rig), ([4; 2], [0; 2]));
+    // Custom with manual fans, outside OpenBlade.
     rig.port.state.lock().unwrap().fans = [1; 2];
     let before = writes(&rig);
     let paused = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
@@ -1653,7 +1672,7 @@ async fn manual_fans_set_outside_openblade_are_not_taken_for_unapplied_intent() 
         json!({"status":2,"message":format!("{RECORDED} {PAUSED}")})
     );
     assert_eq!(writes(&rig), before);
-    assert_eq!(device(&rig), ([5; 2], [1; 2]));
+    assert_eq!(device(&rig), ([4; 2], [1; 2]));
     assert_eq!(rig.get().await["status"]["externalChanges"], json!([1]));
     rig.origin.stop();
     let _ = rig.source.lock().await.drain().await;

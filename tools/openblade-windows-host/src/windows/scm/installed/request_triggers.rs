@@ -1299,7 +1299,10 @@ impl Runtime {
             .replace(steps.iter().map(|(s, _)| s.outcome.clone()).collect());
         let ran = !unfinished && !deferred && thermal == order.len() && (battery || scoped);
         // The convergence outcomes below pair order with its own steps.
-        #[cfg(feature = "service-thermal-convergence-v1")]
+        #[cfg(any(
+            feature = "service-thermal-convergence-v1",
+            feature = "service-diagnostics-export-v1"
+        ))]
         let offset = usize::from(exit.is_some());
         // How many of the steps below come before the battery step.
         let thermal = thermal + usize::from(exit.is_some());
@@ -1354,6 +1357,24 @@ impl Runtime {
             .copied()
             .zip(steps.iter().skip(offset).map(|(s, _)| s.outcome.clone()))
             .collect();
+        // Managed `PublishFullTransitionOutcomeAsync` records each
+        // subsystem's result (`RecordSubsystemResults`).
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        for (step, (stepped, _)) in order.iter().zip(steps.iter().skip(offset)) {
+            let subsystem = match step {
+                Step::Performance => "Performance",
+                Step::Fans => "Fans",
+            };
+            if stepped.unchanged {
+                self.diagnostic_history.record_subsystem(
+                    subsystem,
+                    "Unchanged",
+                    &stepped.outcome.message,
+                );
+            } else {
+                self.record_request(Some(subsystem), &stepped.outcome);
+            }
+        }
         Ok(Reconciled {
             applied,
             submitted,

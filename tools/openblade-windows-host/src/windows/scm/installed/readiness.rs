@@ -1373,7 +1373,10 @@ async fn serve_observation(
         if let Some(status) = status.filter(|status| {
             Instant::now() < deadline
                 && access == 0
-                && (status.has_fresh_mailbox_read() || status.confirmed_performance().is_some())
+                && (status.has_fresh_mailbox_read()
+                    || status.confirmed_performance().is_some()
+                    // A failed thermal read still answers its other readings.
+                    || status.has_live_reading())
         }) {
             source.lock().await.verify_origin().map_err(Runtime)?;
             status.verify(access).map_err(Runtime)?;

@@ -213,7 +213,9 @@ pub(crate) trait Permit: Send + Sync {
         None
     }
     /// Time the pace must leave after this recipe's setters for work that
-    /// follows them inside the request, such as a paired NVML submission.
+    /// follows them inside the request, such as a paired NVML submission, or
+    /// for a recipe that slows after its last pace check
+    /// (`hyperboost::cleanup`).
     fn reserve(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
@@ -335,6 +337,10 @@ pub(crate) enum Refusal {
     /// power class, with managed's reason when managed refuses it too
     /// (`fan_recipe::Plan::refusal`); nothing was prepared or submitted.
     NoFanRecipe(Option<&'static str>),
+    /// The performance selector or a manual flag changed before the first
+    /// setter of a return to Automatic that rereads them
+    /// (`fan_recipe::return_stage_holds`): only the Prepared row was written.
+    SelectorChanged,
 }
 
 /// The journal rows each setter appends after the pace check: its intent row
