@@ -11,6 +11,7 @@ internal static class SetupFailureDetails
     internal static SetupProgressEvent Create(SetupProgressEvent step, Exception exception)
     {
         List<string> recovery = [];
+        string nextStep = string.Empty;
         Exception primary = exception;
         // Setup transactions put the original exception first, then recovery failures.
         // Unwrap that first branch only; flattening would mix recovery into the cause.
@@ -19,7 +20,12 @@ internal static class SetupFailureDetails
         {
             List<string> details = [];
             string context = AggregateContext(aggregate);
-            if (context.Length != 0)
+            if (aggregate is SetupRestoreIncompleteException)
+            {
+                // This one says what the user does next, so it comes first.
+                nextStep = context + " Reason: ";
+            }
+            else if (context.Length != 0)
             {
                 details.Add(context);
             }
@@ -31,8 +37,8 @@ internal static class SetupFailureDetails
             SetupProgressCode.Failure,
             step.Code.ToString(),
             step.Code == SetupProgressCode.CopyFile ? step.Arguments[0] : string.Empty,
-            Summarize(primary),
-            string.Join("; ", recovery));
+            Sanitize(nextStep + Summarize(primary)),
+            string.Join("; ", recovery.Distinct(StringComparer.Ordinal)));
     }
 
     private static string AggregateContext(AggregateException aggregate)
@@ -57,7 +63,8 @@ internal static class SetupFailureDetails
         for (int depth = 0; exception is not null && depth < 16; depth++)
         {
             // Reserve space for an inner cause even when the wrapper message is long.
-            string message = Sanitize(exception.Message, maximumLength: 240);
+            // A wrapper that already quotes its cause needs none.
+            string message = Sanitize(exception.Message, QuotesCause(exception) ? MaximumArgumentLength : 240);
             if (message.Length == 0)
             {
                 message = exception.GetType().Name;
@@ -78,6 +85,14 @@ internal static class SetupFailureDetails
             exception = exception.InnerException!;
         }
         return Sanitize(string.Join("; ", messages));
+    }
+
+    private static bool QuotesCause(Exception exception)
+    {
+        Exception? cause = exception.InnerException is AggregateException { InnerExceptions.Count: > 0 } several
+            ? several.InnerExceptions[0] : exception.InnerException;
+        return exception is not AggregateException && cause?.Message is { Length: > 0 } reason
+            && exception.Message.Contains(reason, StringComparison.Ordinal);
     }
 
     internal static string Sanitize(string value, int maximumLength = MaximumArgumentLength)

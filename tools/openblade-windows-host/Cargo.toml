@@ -476,6 +476,25 @@ service-lifecycle-shutdown-v1 = ["service-thermal-mutation-v1"]
 # composition accepts power events. No packaged composition implies it, and
 # both package readers refuse it by name.
 service-session-power-relay-v1 = ["service-thermal-mutation-v1"]
+# The RC21-0230 laptop cooling pad (USB 1532:0F43), managed
+# CoolingPadControlRuntime and its loop: the five cooling pad operations, the
+# automatic and custom curves, app cooling requests, restoration, and the
+# `coolingPad` status member. The accessory has its own HID handle, controller
+# lease, state files and thread (`cooling_pad`) and shares nothing with the
+# laptop's control HID. It implies the features whose readings it uses: the
+# temperature workers, the console user and saved policy, the suspend
+# preparation its handback runs in, and the keyboard frames its lighting
+# mirrors. No packaged composition implies it, and both package readers refuse
+# it by name.
+service-cooling-pad-v1 = [
+    "service-live-readings-v1",
+    "service-profile-triggers-v1",
+    "service-keyboard-driver-mode-v1",
+    "service-lighting-v1",
+    "openblade-domain/cooling-pad",
+    "openblade-platform-windows/cooling-pad-controllers",
+    "openblade-protocol/cooling-pad",
+]
 # The firmware compatibility override (`setFirmwareCompatibilityOverride`):
 # managed's active-session save of `allowUntestedFirmware` in the user's
 # configuration aggregate, its two reply texts and its quarantine refusal, and

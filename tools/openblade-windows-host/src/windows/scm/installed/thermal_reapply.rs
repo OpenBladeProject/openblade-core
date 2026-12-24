@@ -98,6 +98,9 @@ impl thermal_drift::Scope for Drifted {
     fn admits(&self, _fans: bool) -> bool {
         true
     }
+    fn reapplies(&self) -> bool {
+        true
+    }
 }
 
 /// Managed `DeviceSubsystemFormatter.FormatList`.

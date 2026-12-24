@@ -10,6 +10,9 @@ public interface ISetupGuardianQuiescenceGuard
     // The running Service clears its own reservation when Setup stops it.
     // Nothing clears one that another Service process left.
     void EnsureNoForeignReservation(int? serviceProcessId);
+
+    // For the installed Service, before Setup starts it again.
+    void EnsureNoFanOwner();
 }
 
 // Observes only. A retained owner or unresolved reservation must be reconciled
@@ -19,7 +22,9 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
 {
     internal const string ProcessName = "OpenBlade.FanStop.Guardian";
     private const string ExecutableName = ProcessName + ".exe";
-    private const string Pending = "Fan-stop guardian ownership is pending. Setup cannot continue and keeps its process and evidence.";
+    private const string RestartFirst = " Restart the computer, then run Setup again.";
+    // The graphical installer cuts a longer message, together with its outcome.
+    private const string Pending = "Fan Stop has not finished." + RestartFirst + " If this message returns, report it on GitHub.";
     private readonly string store = Path.Combine(paths.MachineDataDirectory, "FanStopGuardian");
     private string PendingPath => Path.Combine(store, "pending.json");
 
@@ -34,7 +39,19 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
     public void EnsureClear() => Observe(() =>
     {
         if (HasReservation()) { throw new InvalidOperationException(Pending); }
+        EnsureNoGuardian();
+    });
 
+    // A Service writes its reservation before it starts a guardian, and closes
+    // it after it saw the guardian return the fans and end. So only a guardian
+    // that runs under an open reservation can still own the fans.
+    public void EnsureNoFanOwner() => Observe(() =>
+    {
+        if (HasReservation()) { EnsureNoGuardian(); }
+    });
+
+    private void EnsureNoGuardian()
+    {
         IReadOnlyList<ISetupProcess> candidates = processes.GetProcessesByName(ProcessName);
         try
         {
@@ -48,20 +65,20 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
                 if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable))
                 {
                     if (!candidate.TryRetainLifetime()) { continue; }
-                    throw new InvalidOperationException("A fan-stop guardian process could not be identified.");
+                    throw new InvalidOperationException("A Fan Stop process could not be identified." + RestartFirst);
                 }
                 string full = Path.GetFullPath(executable);
                 if (!string.Equals(full, executable, StringComparison.OrdinalIgnoreCase) ||
                     full.StartsWith(@"\\", StringComparison.Ordinal) ||
                     !string.Equals(Path.GetFileName(full), ExecutableName, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException("A fan-stop guardian process has an unexpected executable identity.");
+                    throw new InvalidOperationException("A Fan Stop process runs from an unexpected file." + RestartFirst);
                 }
                 string parent = Path.GetDirectoryName(full)!;
                 if (IsBeneath(full, paths.InstallDirectory) || IsBeneath(full, paths.NativeStoreDirectory) ||
                     SetupPaths.IsExactTransactionSiblingDirectory(parent, paths.ProgramFilesRoot))
                 {
-                    throw new InvalidOperationException("The installed fan-stop guardian is still running. Restart the computer, then run Setup again.");
+                    throw new InvalidOperationException("Fan Stop is still running." + RestartFirst);
                 }
             }
         }
@@ -69,14 +86,14 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
         {
             foreach (ISetupProcess candidate in candidates) { candidate.Dispose(); }
         }
-    });
+    }
 
     private static void Observe(Action look)
     {
         try { look(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
         {
-            throw new InvalidOperationException("Setup could not establish that the fan-stop guardian is quiescent. Preserve its process and evidence.", error);
+            throw new InvalidOperationException("Setup could not check whether Fan Stop is still running." + RestartFirst, error);
         }
     }
 
@@ -88,7 +105,8 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
             if (state is null) { break; }
             if ((state.Value & FileAttributes.ReparsePoint) != 0 || (state.Value & FileAttributes.Directory) == 0)
             {
-                throw new InvalidOperationException("Fan-stop guardian evidence has an unexpected directory identity.");
+                throw new InvalidOperationException("Setup found a link or a file where Fan Stop keeps its record, and did not change it. "
+                    + "Report this at https://github.com/OpenBladeProject/openblade-core/issues.");
             }
         }
         return ReadIfPresent(PendingPath) is not null;

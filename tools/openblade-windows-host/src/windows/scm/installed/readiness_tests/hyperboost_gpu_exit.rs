@@ -409,11 +409,11 @@ async fn an_exit_without_tuning_relinquishes_only_after_the_firmware_exit() {
     }
 }
 
-/// A saved tuning managed `IsWellFormed` refuses does not hold the exit:
-/// the firmware exits, and the GPU half replies managed's unsupported value
-/// after it, with no GPU call.
+/// Managed refuses saved profiles that hold a tuning `IsWellFormed` refuses,
+/// and with them the exit a user asks for (`SetHyperBoostCoreAsync`):
+/// nothing is written, and HyperBoost stays on.
 #[tokio::test]
-async fn a_malformed_tuning_fails_after_the_firmware_exit() {
+async fn a_malformed_tuning_refuses_the_exit_with_the_saved_configuration() {
     let files = MemoryFiles::default();
     files.profiles_document(1, None, json!({"enabled":true,"offsets":null}));
     let fake = Fake::new(0, 0);
@@ -423,10 +423,10 @@ async fn a_malformed_tuning_fails_after_the_firmware_exit() {
     let result = rig.hyperboost(1, false).await;
     assert_eq!(
         result["result"],
-        json!({"status":3,"message":format!("{NOT_RESTORED} Performance value is not supported by the verified capability table. {NO_RETRY}")}),
+        json!({"status":2,"message":"OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration."}),
         "{result}"
     );
-    assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);
+    assert!(setters(&rig).is_empty());
     assert_eq!(fake.sets(), sets);
     assert_eq!(state(&lane), State::Managed);
     rig.stop().await;
@@ -492,41 +492,26 @@ fn files_tuned_on_both(tuning: Value) -> MemoryFiles {
 
 /// An adapter class change during the exit to a class whose saved
 /// destination and tuning are the same leaves the exit's GPU half as
-/// decided: valid or no tuning restores it, and a malformed tuning fails
-/// alike after the firmware exit, with no GPU call. The half's boundary
+/// decided: valid or no tuning restores it. The half's boundary
 /// names the power source, so a later change rearms the driver query.
 #[tokio::test]
 async fn a_class_change_to_the_same_tuning_keeps_the_exit_gpu_half() {
     let valid = json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
-    let malformed = json!({"enabled":true,"offsets":null});
-    for (tuning, status) in [(valid, 1), (Value::Null, 1), (malformed, 3)] {
+    for tuning in [valid, Value::Null] {
         let fake = Fake::new(0, 0);
         let (rig, lane) = rig_with(files_tuned_on_both(tuning.clone()), &fake, |_| active());
         manage(&lane);
-        let sets = fake.sets();
         rig.port.state.lock().unwrap().change_power = Some((2, LIMITED));
         let result = rig.hyperboost(1, false).await;
         rig.port.state.lock().unwrap().change_power = None;
-        assert_eq!(result["result"]["status"], status, "{tuning}: {result}");
+        assert_eq!(result["result"]["status"], 1, "{tuning}: {result}");
         assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2], "{tuning}");
         assert_eq!(setters(&rig).len(), 2, "{tuning}");
-        if status == 3 {
-            assert_eq!(
-                result["result"]["message"],
-                format!(
-                    "{NOT_RESTORED} Performance value is not supported by the verified capability table. {NO_RETRY}"
-                ),
-                "{tuning}"
-            );
-            assert_eq!(fake.sets(), sets, "{tuning}");
-            assert_eq!(state(&lane), State::Managed, "{tuning}");
-        } else {
-            assert!(
-                lane.seen_for_tests()
-                    .is_some_and(|seen| seen.source.is_some()),
-                "{tuning}"
-            );
-        }
+        assert!(
+            lane.seen_for_tests()
+                .is_some_and(|seen| seen.source.is_some()),
+            "{tuning}"
+        );
         rig.stop().await;
     }
 }

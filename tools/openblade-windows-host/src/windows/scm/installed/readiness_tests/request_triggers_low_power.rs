@@ -1422,16 +1422,13 @@ async fn a_fan_request_alone_in_low_power_is_applied_once_after_the_gate_clears(
     let applied = report(&rig, 3, Some(r"C:\Tools\Other.exe")).await;
     assert!(sent(&rig) > before, "{applied}");
     assert_eq!(owed(&rig), None, "{applied}");
-    // Maximum fans on battery have no native recipe: the reconciliation reads
-    // firmware, applies nothing and says so.
-    assert!(
-        applied["result"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("needs a native recipe")),
-        "{applied}"
-    );
-    assert_eq!(writes(&rig), 0, "{applied}");
-    assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2], "{applied}");
+    // Maximum fans under the battery preset: one entry, no preset pair.
+    assert_eq!(applied["result"]["status"], 1, "{applied}");
+    assert_eq!(writes(&rig), 4, "{applied}");
+    {
+        let state = rig.port.state.lock().unwrap();
+        assert_eq!((state.selectors, state.fans), ([3; 2], [1; 2]), "{applied}");
+    }
     let after = sent(&rig);
     report(&rig, 4, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(sent(&rig), after);
@@ -1569,35 +1566,90 @@ async fn an_explicit_request_the_gate_overtakes_before_submission_is_a_deferral(
     }
 }
 
-/// The same for a fan request, which on battery has no native recipe and so
-/// is never confirmed: a gate that set and cleared again while it ran,
-/// after its store and with nothing submitted, makes it the deferral a store
-/// at the set gate is, owing the same reconciliation.
+/// The same for a preset over manual fans OpenBlade owns, whose own fan
+/// return the gate stops before its reading or before its first setter. The
+/// preset waits once the gate clears, as a reconciliation leaves it.
+#[tokio::test]
+async fn a_preset_over_owned_fans_the_gate_overtakes_is_a_deferral() {
+    for (read, journaled) in [(2, &[][..]), (3, &[0, 6][..])] {
+        let rig = battery_rig(gated).await;
+        let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
+        suspend_at_power_read(&rig, read);
+        let (rows, written) = (fan_rows(&rig).len(), writes(&rig));
+        let reply = rig.set(3, value(4, 1)).await;
+        rig.port.state.lock().unwrap().on_power = None;
+        rig.custody.scoped_fresh.store(false, Ordering::Release);
+        assert_eq!(reply["result"], stored_performance(), "{read}");
+        assert_eq!(overrides(&rig)["performance"], 4, "{read}");
+        assert_eq!(owed(&rig), Some(0), "{read}");
+        assert_eq!(writes(&rig), written, "{read}");
+        assert!(!rig.storage.pending(), "{read}");
+        assert!(rig.storage.outstanding_fan(), "{read}");
+        let progress: Vec<_> = fan_rows(&rig)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(progress, journaled, "{read}");
+        resume(&rig);
+        report(&rig, 3, Some(r"C:\Tools\Other.exe")).await;
+        assert_eq!(owed(&rig), None, "{read}");
+        {
+            let state = rig.port.state.lock().unwrap();
+            assert_eq!((state.selectors, state.fans), ([3; 2], [1; 2]), "{read}");
+        }
+        rig.stop().await;
+    }
+}
+
+/// The same for a fan request, which journals its own rows, whether the gate
+/// is still set when it replies or set and cleared again while it ran.
 #[tokio::test]
 async fn a_fan_request_the_gate_overtakes_before_submission_is_a_deferral() {
-    for overtaken in [false, true] {
-        let mut calls = None;
-        let rig = battery_rig(|rig| {
-            if overtaken {
-                // Check 1 is the request's own after its write admission.
-                calls = Some(gate_set_at_check(rig, 2));
-            } else {
-                gated(rig);
-            }
-        })
-        .await;
+    for (overtaken, cleared) in [(false, false), (true, false), (true, true)] {
+        let case = format!("{overtaken} {cleared}");
+        let rig = battery_rig(gated).await;
         rig.custody.scoped_fresh.store(true, Ordering::Release);
-        if !overtaken {
+        if overtaken {
+            let custody = rig.custody.clone();
+            let mut state = rig.port.state.lock().unwrap();
+            // The first setter's adapter reading.
+            let target = state.power_reads + 2;
+            state.on_power = Some(Arc::new(move |read| {
+                if read == target {
+                    custody.lifecycle.ingress(POWER, SUSPEND);
+                    if cleared {
+                        custody.lifecycle.ingress(POWER, RESUME);
+                    }
+                }
+            }));
+        } else {
             suspend(&rig);
         }
+        let rows = fan_rows(&rig).len();
         let reply = rig.request(fan_request(2, Some(3), 3700)).await;
-        assert_eq!(calls.map(|c| c.get()), overtaken.then_some(2));
-        assert_eq!(reply["result"], stored_fans(), "{overtaken}");
-        assert_eq!(overrides(&rig)["fans"], 3, "{overtaken}");
-        assert_eq!(owed(&rig), Some(0), "{overtaken}");
-        assert_eq!(writes(&rig), 0, "{overtaken}");
-        rig.origin.stop();
-        let _ = rig.source.lock().await.drain().await;
+        rig.port.state.lock().unwrap().on_power = None;
+        rig.custody.scoped_fresh.store(false, Ordering::Release);
+        assert_eq!(reply["result"], stored_fans(), "{case}");
+        assert_eq!(overrides(&rig)["fans"], 3, "{case}");
+        assert_eq!(owed(&rig), Some(0), "{case}");
+        assert_eq!(writes(&rig), 0, "{case}");
+        assert!(!rig.storage.pending(), "{case}");
+        let journaled: Vec<_> = fan_rows(&rig)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        let expected: &[u64] = if overtaken { &[0, 6] } else { &[] };
+        assert_eq!(journaled, expected, "{case}");
+        if !cleared {
+            resume(&rig);
+        }
+        let applied = report(&rig, 3, Some(r"C:\Tools\Other.exe")).await;
+        assert_eq!(applied["result"]["status"], 1, "{case} {applied}");
+        assert_eq!((writes(&rig), owed(&rig)), (4, None), "{case} {applied}");
+        assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2], "{case}");
+        rig.stop().await;
     }
 }
 
@@ -1645,6 +1697,36 @@ async fn a_settled_submission_the_gate_overtakes_before_its_final_authorization_
         reply["result"],
         json!({"status":2,"message":"Thermal result lost caller or owner admission; submission evidence is retained."})
     );
+    assert_eq!(owed(&rig), None, "{reply}");
+    rig.origin.stop();
+    let _ = rig.source.lock().await.drain().await;
+}
+
+/// The same for a preset whose return of owned fans was submitted and
+/// settled: it keeps its own result.
+#[tokio::test]
+async fn a_settled_return_of_owned_fans_the_gate_overtakes_keeps_its_result() {
+    let rig = battery_rig(gated).await;
+    let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    rig.custody.scoped_fresh.store(true, Ordering::Release);
+    let custody = rig.custody.clone();
+    // The performance step's worker retires first, then the return's.
+    let retired = std::sync::atomic::AtomicUsize::new(0);
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        if retired.fetch_add(1, Ordering::AcqRel) == 1 {
+            custody.lifecycle.ingress(POWER, SUSPEND);
+        }
+    }));
+    let reply = rig.set(3, value(4, 1)).await;
+    rig.port.state.lock().unwrap().on_mutation_retired = None;
+    assert_eq!(
+        reply["result"],
+        json!({"status":2,"message":"Thermal result lost caller or owner admission; submission evidence is retained."})
+    );
+    assert_eq!(rig.port.state.lock().unwrap().selectors, [6; 2]);
+    assert_eq!(fan_rows(&rig).last().unwrap()["progress"], 50);
+    assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
     assert_eq!(owed(&rig), None, "{reply}");
     rig.origin.stop();
     let _ = rig.source.lock().await.drain().await;

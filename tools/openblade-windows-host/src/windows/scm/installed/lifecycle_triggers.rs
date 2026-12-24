@@ -74,10 +74,10 @@ pub(in super::super) mod power_class;
 /// Modern Standby without a suspend notice: the reporter could not renew
 /// then either, so the lease is renewed as at a gate boundary. Every tick
 /// stamps its time after its attempt, so an attempt is no gap. A tick that
-/// finds a request holding the mutation gate, or samples the adapter, stamps
-/// it too (`Runtime::running`), so a long request is no gap. A read the
-/// source makes for itself ends at its deadline at the latest, which leaves
-/// room here for the origin tick's interval.
+/// finds a request holding the mutation gate, samples the adapter or exits
+/// for a cooling pad that left stamps it too (`Runtime::running`), so a long
+/// request is no gap. A read the source makes for itself ends at its deadline
+/// at the latest, which leaves room here for the origin tick's interval.
 const SLEPT: std::time::Duration = std::time::Duration::from_secs(5);
 const _: () = assert!(OWN_READ_BUDGET.as_millis() + 500 < SLEPT.as_millis());
 /// The least time between two attempts of one cause whose steps ran and
@@ -168,7 +168,10 @@ impl Pending {
     /// next tick, whatever its last attempt waited for.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     fn renewed(prior: Option<Self>) -> Self {
         prior.map_or(Self::new(false), |prior| Self {
@@ -476,7 +479,7 @@ impl Runtime {
 
     /// The Service runs now: no gap since the last tick, unless it already is
     /// one. What takes the gate at a wake must not erase the sleep before it.
-    fn running(&self) {
+    pub(in super::super) fn running(&self) {
         if let Some(tick) = self.lifecycle.borrow_mut().as_mut() {
             let now = Instant::now();
             if now.saturating_duration_since(tick.at) < SLEPT {
@@ -485,14 +488,18 @@ impl Runtime {
         }
     }
 
-    /// A display-off exit of owned HyperBoost left the pair a debt
-    /// (`owe_stored_intent`), and neither the gate nor the power kind moves
-    /// with it: the debt is a cause of its own for the next tick, under the
-    /// held mutation gate. Before the first tick there is nothing to renew,
-    /// since that tick activates the console user, which owes every class.
+    /// An exit of owned HyperBoost outside low power, at a display-off or for
+    /// a pad that left, left the pair a debt (`owe_stored_intent`), and
+    /// neither the gate nor the power kind moves with it: the debt is a cause
+    /// of its own for the next tick, under the held mutation gate. Before the
+    /// first tick there is nothing to renew, since that tick activates the
+    /// console user, which owes every class.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     pub(in super::super) fn lifecycle_owes(&self) {
         if let Some(tick) = self.lifecycle.borrow_mut().as_mut() {
@@ -937,7 +944,10 @@ mod tests {
     /// drift.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     #[test]
     fn a_hyperboost_exit_renews_the_cause_and_keeps_what_it_owed() {

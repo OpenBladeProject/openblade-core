@@ -642,6 +642,78 @@ async fn a_round_trip_through_battery_overwrites_offsets_another_tool_changed() 
     rig.stop().await;
 }
 
+/// Battery saves Fixed fans, so its preset waits for their return to
+/// Automatic and is not written. The GPU management is relinquished all the
+/// same, as managed's `ApplyDesiredStateAsync` does before it looks at any
+/// subsystem, and the return to external power applies the tuning again.
+#[tokio::test]
+async fn a_battery_preset_that_waits_still_relinquishes_the_gpu_management() {
+    let fake = Fake::new(0, 0);
+    let files = tuned_game();
+    let mut document = files.document("profiles.json");
+    document["profiles"]["battery"]["fans"] = json!(1);
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(OTHER)).await;
+    wired(&rig).await;
+    let left = watch.left().await;
+    assert_eq!((left.gpu, left.offsets), (true, (125, 500)));
+    assert_eq!(left.management, "Managed");
+    unplug(&rig);
+    tick(&rig).await;
+    let left = watch.left().await;
+    // The fans' own setters; no NVML write.
+    assert_eq!(
+        (left.firmware, left.gpu, left.offsets),
+        (true, false, (125, 500))
+    );
+    assert_eq!(left.management, "Relinquished");
+    {
+        let state = rig.port.state.lock().unwrap();
+        assert_eq!((state.selectors, state.fans), ([0; 2], [1; 2]));
+    }
+    replug(&rig, FULL);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_eq!((left.gpu, left.offsets), (true, (125, 500)));
+    assert_eq!(left.management, "Managed");
+    assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
+    rig.stop().await;
+}
+
+/// A battery preset before the unplug is reconciled returns the fans
+/// OpenBlade owns and relinquishes the GPU management first, as every battery
+/// preset does.
+#[tokio::test]
+async fn a_battery_preset_that_returns_owned_fans_relinquishes_the_gpu_management() {
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_game(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(OTHER)).await;
+    wired(&rig).await;
+    let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(watch.left().await.management, "Managed");
+    unplug(&rig);
+    let reply = rig.set(3, value(4, 1)).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":1,"message":"Bounded thermal preset confirmed by independent paired readback."})
+    );
+    let left = watch.left().await;
+    assert_eq!((left.gpu, left.offsets), (false, (125, 500)));
+    assert_eq!(left.management, "Relinquished");
+    {
+        let state = rig.port.state.lock().unwrap();
+        assert_eq!((state.selectors, state.fans), ([6; 2], [0; 2]));
+    }
+    rig.stop().await;
+}
+
 /// The pause lasts as long as the offsets match neither tuning, as managed's
 /// does: it compares the prior and the new desired tuning, which no read, lease
 /// expiry or resume replaces, so each reconciliation after another tool's

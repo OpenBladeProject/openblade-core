@@ -430,6 +430,27 @@ async fn manual_fans_store_the_selection_for_the_fan_return() {
     rig.stop().await;
 }
 
+/// Over manual fans OpenBlade owns on battery the cycle applies its preset,
+/// which returns the fans, as an explicit battery preset does.
+#[tokio::test]
+async fn a_cycle_over_owned_battery_fans_returns_them_with_its_preset() {
+    let rig = rig_at(3, 0, BATTERY, saved(3, None));
+    *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+    rig.get().await;
+    let reply = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let result = rig.cycle(1, 1).await;
+    assert_eq!(
+        result["result"],
+        json!({"status":1,"message":"Fn+P selected BatteryBalanced."})
+    );
+    assert_eq!(setters(&rig)[2..], [vec![1, 1, 6, 0], vec![1, 2, 6, 0]]);
+    assert!(!rig.storage.outstanding_fan());
+    let overrides = &rig.files.document("manual-overrides.json")["overrides"];
+    assert_eq!(overrides["fans"], 1, "{overrides}");
+    rig.stop().await;
+}
+
 #[tokio::test]
 async fn an_uncertain_submission_fences_and_is_never_replayed() {
     let rig = rig_at(2, 0, FULL, saved(1, None));
