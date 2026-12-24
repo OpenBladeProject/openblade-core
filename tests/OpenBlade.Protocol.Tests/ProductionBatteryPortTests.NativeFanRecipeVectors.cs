@@ -18,7 +18,11 @@ public sealed partial class ProductionBatteryPortTests
         + "Windows and 07/8C agreeing) and requests fan mode 0 (Automatic), 1 (Fixed at 3700 RPM) or 3 (Maximum). "
         + "writes lists the submitted 0D/02 and 0D/01 setters as command and payload; refused is the managed "
         + "refusal, or null. changes rows also move both power readings to the second source after the first "
-        + "setter; continued is whether every setter was still submitted.";
+        + "setter; continued is whether every setter was still submitted. rereads rows return manual fans to "
+        + "Automatic under a battery selector on source 3, where firmware keeps one manual flag for both fans "
+        + "(shared) or one each; both channels read toSelector and toManual from the reread before the setter "
+        + "after before setters (null for no change). writes counts the submitted setters and stopped is the "
+        + "managed submission state of a stopped return, or null.";
 
     [Fact]
     public async Task NativeFanRecipeVectors_MatchThisPort()
@@ -65,12 +69,19 @@ public sealed partial class ProductionBatteryPortTests
             }
         }
 
-        var root = new JsonObject { ["comment"] = NativeFanRecipeComment, ["recipes"] = recipes, ["changes"] = changes };
+        JsonArray rereads = await FanRereadsAsync();
+        var root = new JsonObject
+        {
+            ["comment"] = NativeFanRecipeComment,
+            ["recipes"] = recipes,
+            ["changes"] = changes,
+            ["rereads"] = rereads,
+        };
         if (!string.IsNullOrEmpty(output))
         {
             // One row per line keeps the shared file reviewable in a diff.
             var text = new StringBuilder("{\n\"comment\":").Append(root["comment"]!.ToJsonString());
-            foreach (string section in new[] { "recipes", "changes" })
+            foreach (string section in new[] { "recipes", "changes", "rereads" })
             {
                 text.Append(",\n\"").Append(section).Append("\":[\n")
                     .AppendJoin(",\n", root[section]!.AsArray().Select(row => row!.ToJsonString()))
@@ -83,10 +94,77 @@ public sealed partial class ProductionBatteryPortTests
         }
 
         JsonNode recorded = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, NativeFanRecipeVectors)))!;
-        foreach (string section in new[] { "comment", "recipes", "changes" })
+        foreach (string section in new[] { "comment", "recipes", "changes", "rereads" })
         {
             Assert.True(JsonNode.DeepEquals(recorded[section], root[section]), $"{section} no longer matches this port.");
         }
+    }
+
+    private static async Task<JsonArray> FanRereadsAsync()
+    {
+        var rows = new JsonArray();
+        foreach (byte selector in new byte[] { 3, 6 })
+        {
+            foreach (bool shared in new[] { false, true })
+            {
+                await AddAsync(null, selector, 1);
+                foreach (int before in new[] { 0, 1 })
+                {
+                    foreach (byte toSelector in new byte[] { 0, 2, 3, 6 })
+                    {
+                        await AddAsync(before, toSelector, 0);
+                        await AddAsync(before, toSelector, 1);
+                    }
+                }
+
+                async Task AddAsync(int? before, byte toSelector, byte toManual)
+                {
+                    (int writes, WriteSubmissionState? stopped) =
+                        await RunFanRereadAsync(selector, shared, before, toSelector, toManual);
+                    rows.Add(new JsonObject
+                    {
+                        ["selector"] = selector,
+                        ["shared"] = shared,
+                        ["before"] = before,
+                        ["toSelector"] = toSelector,
+                        ["toManual"] = toManual,
+                        ["writes"] = writes,
+                        ["stopped"] = stopped?.ToString(),
+                    });
+                }
+            }
+        }
+
+        return rows;
+    }
+
+    private static async Task<(int Writes, WriteSubmissionState? Stopped)> RunFanRereadAsync(
+        byte selector, bool shared, int? before, byte toSelector, byte toManual)
+    {
+        var session = new OrdinaryAcSession { Mode = selector, Manual = 1, SharedManualFlag = shared };
+        bool changed = false;
+        session.BeforeSubmission = command =>
+        {
+            // The first two 0D/82 getters are the baseline.
+            if (!changed && command.CommandId == 0x82 && session.Writes.Count() == before
+                && session.Commands.Count(previous => previous.CommandId == 0x82) >= 2)
+            {
+                (session.Mode, session.Manual, changed) = (toSelector, toManual, true);
+            }
+        };
+        await using var port = OrdinaryAcPort(session, () => PowerSource.ExternalUnknown, minimum: 2000);
+        WriteSubmissionState? stopped = null;
+        try
+        {
+            await port.SetFanControlAsync(new FanControlSettings(FanMode.Automatic, 3700, ManualFanCurve.Default), default);
+        }
+        catch (BladeWriteException exception)
+        {
+            stopped = exception.SubmissionState;
+        }
+
+        Assert.Equal(before is not null, changed);
+        return (session.Writes.Count(), stopped);
     }
 
     private static async Task<(string[] Writes, string? Refused)> RunFanRecipeAsync(

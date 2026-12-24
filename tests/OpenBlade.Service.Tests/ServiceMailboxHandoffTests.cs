@@ -1,10 +1,14 @@
 using OpenBlade.NativeCustody;
 using OpenBlade.Service;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Service.Tests;
 
-public sealed class ServiceMailboxHandoffTests
+public sealed class ServiceMailboxHandoffTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     [Fact]
     public async Task ActualCoordinatorPublishesTheProtectedTransferConsumedByTheNativeReadFixture()
