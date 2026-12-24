@@ -140,15 +140,16 @@ fn ac_presence_needs_windows_ac_and_the_active_client() {
 }
 
 /// The one version the build embeds: `Directory.Build.props`', with the
-/// revision a bound build names.
+/// channel and revision a bound build names.
 #[test]
 fn the_service_version_is_the_product_version() {
     let props = include_str!("../../../../Directory.Build.props");
     let version = product_version::defined(props).unwrap();
     let revision = option_env!("OPENBLADE_NATIVE_SOURCE").unwrap_or_default();
+    let named = option_env!("OPENBLADE_NATIVE_VERSION").unwrap_or_default();
     assert_eq!(
         wire(&status(0))["serviceVersion"],
-        product_version::informational(version, revision)
+        product_version::stated(version, named, revision).unwrap()
     );
     assert_ne!(version, env!("CARGO_PKG_VERSION"));
 
@@ -168,11 +169,63 @@ fn the_service_version_is_the_product_version() {
     ] {
         assert_eq!(product_version::defined(&refused), None, "{refused}");
     }
+}
+
+/// Each package channel's version is embedded as it is named, and a bound
+/// build that names none, or another build's, fails.
+#[test]
+fn a_bound_build_states_the_version_of_its_channel() {
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    let stated = |named: &str| product_version::stated("1.2.3", named, revision);
+    for named in [
+        "1.2.3",
+        "1.2.3+01234567",
+        "1.2.3-nightly.1+01234567",
+        "1.2.3-nightly.65535+01234567",
+    ] {
+        assert_eq!(stated(named).as_deref(), Ok(named));
+    }
+    for refused in [
+        "",
+        " 1.2.3",
+        "1.2.3 ",
+        "1.2.30",
+        "1.2.4",
+        "1.2",
+        "1.2.3+",
+        "1.2.3+0123456",
+        "1.2.3+012345678",
+        "1.2.3+0123456789abcdef0123456789abcdef01234567",
+        "1.2.3+89abcdef",
+        "1.2.3+01234567+01234567",
+        "1.2.3-nightly.4",
+        "1.2.3-nightly.4+89abcdef",
+        "1.2.3-nightly.+01234567",
+        "1.2.3-nightly.0+01234567",
+        "1.2.3-nightly.04+01234567",
+        "1.2.3-nightly.+4+01234567",
+        "1.2.3-nightly.65536+01234567",
+        "1.2.3-nightly.4.5+01234567",
+        "1.2.3-Nightly.4+01234567",
+        "1.2.3-stable.4+01234567",
+        "1.2.4-nightly.4+01234567",
+        "65535.1.2.3+01234567",
+    ] {
+        assert!(stated(refused).is_err(), "{refused}");
+    }
+
     assert_eq!(
-        product_version::informational("1.2.3", "0123456789abcdef"),
-        "1.2.3+01234567"
+        product_version::stated("1.2.3", "", "").as_deref(),
+        Ok("1.2.3")
     );
-    assert_eq!(product_version::informational("1.2.3", ""), "1.2.3");
+    assert!(product_version::stated("1.2.3", "1.2.3", "").is_err());
+
+    // The longest version a package can have still passes the status check.
+    let longest = "65535.65535.65535-nightly.65535+01234567";
+    let mut status = status(0);
+    status.service_version =
+        product_version::stated("65535.65535.65535", longest, revision).unwrap();
+    status.verify(0).unwrap();
 }
 
 #[path = "../product_version.rs"]

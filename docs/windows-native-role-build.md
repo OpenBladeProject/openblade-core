@@ -27,6 +27,27 @@ an output directory always holds a complete, checked build. After a failure the
 work directory stays for inspection and can be deleted. Allow about 1.5 GB while
 it runs.
 
+### The version the images state
+
+The images state their version in the Service status, the log health record, crash
+reports and diagnostic exports. `-BuildChannel` and `-BuildRevision` choose it:
+
+| Channel | Version |
+| --- | --- |
+| `Stable` | `X.Y.Z` |
+| `Nightly` with `-BuildRevision N` | `X.Y.Z-nightly.N+<rev>` |
+| `LocalDev`, the default | `X.Y.Z+<rev>` |
+
+`X.Y.Z` comes from `Directory.Build.props` and `<rev>` is the first eight digits
+of the source revision. Stable and Nightly images state what the managed programs
+of that release state. `Publish-NativePackage.ps1` passes the channel of its
+package.
+
+The script hands the version to `build.rs` as `OPENBLADE_NATIVE_VERSION`. A bound
+build stops when it is missing, has another form, or names another product version
+or revision. A build without a nonce and a source revision states `X.Y.Z` and
+refuses the variable.
+
 ## What is built
 
 `build/NativeRoleFeatures.json` is the only list of what the images contain. For
@@ -50,7 +71,7 @@ import lists do not admit. Once those imports are reviewed into both lists, add
 | File | Content |
 | --- | --- |
 | `openblade-windows-service-candidate.exe`, `openblade-windows-agent-candidate.exe` | The unsigned images |
-| `OpenBlade.NativeRoles.provenance.json` | Revision, checkout path, nonce, toolchain, flags, features, capabilities, imports, crates and hashes |
+| `OpenBlade.NativeRoles.provenance.json` | Stated version, revision, checkout path, nonce, toolchain, flags, features, capabilities, imports, crates and hashes |
 | `OpenBlade.NativeRoles.NOTICE.txt` | Licences of the crates, the Rust standard library and OpenBlade |
 | `OpenBlade.NativeRoles.source.zip` | The repository at the exact revision |
 | `OpenBlade.NativeRoles.crates.zip` | The source of every locked crate |
@@ -69,8 +90,9 @@ import lists do not admit. Once those imports are reviewed into both lists, add
 4. Each record matches the list, the revision, the nonce, the compiler and the
    image's own hash.
 5. No image contains a path of the build machine.
-6. A second build gives the same bytes. It reads the revision, nonce, features
-   and flags back from the provenance file and uses other target directories.
+6. A second build gives the same bytes. It reads the stated version, revision,
+   nonce, features and flags back from the provenance file and uses other target
+   directories.
 
 The nonce is random for each package. The epoch store binds an artifact ID to
 one digest, so a rebuild for release needs a new nonce, and a rebuild that
@@ -101,6 +123,7 @@ directory = '$crates'
 "@)
 $env:OPENBLADE_NATIVE_BUILD_NONCE = $record.buildNonce
 $env:OPENBLADE_NATIVE_SOURCE = $record.sourceRevision
+$env:OPENBLADE_NATIVE_VERSION = $record.productVersion
 $env:CARGO_INCREMENTAL = '0'
 $env:CARGO_PROFILE_RELEASE_PANIC = $record.panic
 $env:CARGO_ENCODED_RUSTFLAGS = ($record.flags -join [char]31).Replace('<crates>', $crates).Replace('<target>', $target)

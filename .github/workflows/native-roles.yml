@@ -14,6 +14,7 @@ on:
     paths:
       - '.github/workflows/native-roles.yml'
       - 'build/Build-NativeRoles.ps1'
+      - 'build/BuildIdentity.ps1'
       - 'build/NativePayload.ps1'
       - 'build/NativeRoleFeatures.json'
       - 'build/NativeRoles.ps1'
@@ -23,6 +24,7 @@ on:
       - 'tools/openblade-windows-host/Cargo.lock'
       - 'tools/openblade-windows-host/Cargo.toml'
       - 'tools/openblade-windows-host/build.rs'
+      - 'tools/openblade-windows-host/src/product_version.rs'
   workflow_dispatch:
 
 permissions:

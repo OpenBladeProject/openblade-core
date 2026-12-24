@@ -43,19 +43,19 @@ public sealed class WindowsNativeSelectedAgentTests : IDisposable
         Assert.Throws<IOException>(() => Directory.Move(directory, directory + "-moved"));
     }
 
-    // A local-development build states its fourth part when it is zero, and
-    // every other build leaves a zero out, as the managed files do.
+    // Each channel's InformationalVersion, as BuildIdentity.ps1 composes it.
     [Theory]
-    [InlineData("65535.1.2.0", "65535.1.2.0")]
-    [InlineData("65535.1.2.3", "65535.1.2.3")]
-    [InlineData("0.87.2.0", "0.87.2")]
-    [InlineData("0.87.2.4", "0.87.2.4")]
-    public void VersionMatchesTheManagedFilesOfTheSameBuild(string packaged, string stated)
+    [InlineData("65535.1.2.0", "65535.1.2.0+", 40)]
+    [InlineData("65535.1.2.3", "65535.1.2.3+", 40)]
+    [InlineData("0.87.2.0", "0.87.2", 0)]
+    [InlineData("0.87.2.4", "0.87.2-nightly.4+", 8)]
+    [InlineData("0.87.2.65535", "0.87.2-nightly.65535+", 8)]
+    public void VersionMatchesTheManagedFilesOfTheSameBuild(string packaged, string stated, int digits)
     {
         using var store = new CommittedNativeStore();
         store.Commit(packaged);
         using var agent = store.Open()!;
-        Assert.Equal($"{stated}+{CommittedNativeStore.Revision}", agent.Version);
+        Assert.Equal(stated + CommittedNativeStore.Revision[..digits], agent.Version);
     }
 
     // The deployment broker and FirmwareSmoke answer for the Service too.

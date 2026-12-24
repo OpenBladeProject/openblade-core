@@ -2207,7 +2207,7 @@ projections are in `service_status/observation.rs`.
 
 | Member | Managed | Consumer | Native |
 |---|---|---|---|
-| `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build adds `+` and the first eight digits of its source revision; another build has no revision to state. The build fails when the element is missing or repeated |
+| `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build states the version that the package scripts name, with a Nightly's channel; another build has neither a channel nor a revision to state. The build fails when the element is missing or repeated, or when a bound build names no version of this product and revision |
 | `firmwareCompatibility` | `Tested` (1) for a BIOS version in `ValidatedBiosVersions`, else `ModelScoped` (4) | Diagnostics; only `UntestedBlocked` and `UntestedAllowed` change the Tray | The same list for RZ09-0581, from the BIOS version the host check read. Any other host is `Unknown` (0). It admits nothing |
 | `unconfirmedWrites` | The subsystems with a write that may have been submitted and that no read confirmed | The Tray's "State not confirmed" and, without a `controlsOffReason`, "Check current state"; the Agent's profile roles hold | See below |
 | `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`). 3 needs `service-power-observation-v1` |
@@ -2252,11 +2252,10 @@ Differences from managed:
   read every 15 s until it succeeds or the third fails.
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
-- `serviceVersion` names no package channel. Managed shows `X.Y.Z` for a Stable
-  package, `X.Y.Z-nightly.N+<rev>` for a Nightly and `65535.x.y.z+<rev>` for a
-  local development deployment. Native shows `X.Y.Z` in each, with `+<rev>` when
-  the build is bound to a source revision: the package scripts name the channel
-  after the build.
+- `serviceVersion` is managed's for a Stable package (`X.Y.Z`) and a Nightly
+  (`X.Y.Z-nightly.N+<rev>`). For a local development deployment managed shows
+  `65535.x.y.z+<rev>` and native `X.Y.Z+<rev>`. See
+  [the version the images state](windows-native-role-build.md#the-version-the-images-state).
 
 ## Compile the installed service launch boundary
 

@@ -154,6 +154,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $repo 'tools/openblade-windows-host/Cargo.lock'), $locked.Replace('a' * 64, (Get-OpenBladeLowerSha256 $crateFile)))
         [IO.File]::WriteAllText((Join-Path $repo 'rust/rust-toolchain.toml'), "channel = `"1.0.0`"`n")
         [IO.File]::WriteAllText((Join-Path $repo 'LICENSE'), 'GPL')
+        [IO.File]::WriteAllText((Join-Path $repo 'Directory.Build.props'), '<Project><PropertyGroup><OpenBladeVersion>1.2.3</OpenBladeVersion></PropertyGroup></Project>')
         Copy-Item -LiteralPath $listPath -Destination (Join-Path $repo 'build')
         & git init --quiet $repo
         & git -C $repo config core.autocrlf false
@@ -188,7 +189,7 @@ try {
                 'build' {
                     $binary = $args[[Array]::IndexOf($args, '--bin') + 1]
                     $builds.Add([pscustomobject]@{ Arguments = @($args); Environment = Get-OpenBladeProcessEnvironment })
-                    $content = "$binary $env:OPENBLADE_NATIVE_BUILD_NONCE $env:OPENBLADE_NATIVE_SOURCE"
+                    $content = "$binary $env:OPENBLADE_NATIVE_BUILD_NONCE $env:OPENBLADE_NATIVE_SOURCE $env:OPENBLADE_NATIVE_VERSION"
                     if ($case.ContainsKey('OnBuild')) { $content += & $case.OnBuild $builds.Count }
                     $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
                     [void][IO.Directory]::CreateDirectory($release)
@@ -223,23 +224,50 @@ try {
         $case = @{}
         $builds = [Collections.Generic.List[object]]::new()
         $package = Join-Path $testRoot 'accepted'
-        New-OpenBladeNativeRolePackage -Repository $repo -Output $package
+        $short = (& git -C $repo rev-parse HEAD).Substring(0, 8)
+        New-OpenBladeNativeRolePackage -Repository $repo -Output $package -BuildChannel LocalDev
         Assert-True ((& $environmentText) -ceq $before) 'The environment must be restored.'
         Assert-True (@(Get-ChildItem -LiteralPath $package).Count -eq 6 -and @(Get-ChildItem -LiteralPath $testRoot -Filter 'accepted.work-*').Count -eq 0) 'The package must hold its six files and leave no work directory.'
         $provenance = Get-Content -LiteralPath (Join-Path $package 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json
         Assert-True (($provenance.flags -join ' ') -ceq ("-Ctarget-feature=+crt-static -Clink-arg=/Brepro -Ccodegen-units=1 --remap-path-prefix=$repo=/openblade " +
                 '--remap-path-prefix=<crates>=/crates --remap-path-prefix=<target>=/build')) 'The recorded flags changed.'
         Assert-True ($builds.Count -eq 4) 'Each role must be built twice.'
+        Assert-True ($provenance.productVersion -ceq "1.2.3+$short") 'A local build states the product version and its revision.'
         for ($index = 0; $index -lt $builds.Count; $index++) {
             $build = $builds[$index]
             $expected = $roles[$index % 2]
             foreach ($name in $hostile) { Assert-True (-not $build.Environment.ContainsKey($name)) "$name must not reach Cargo." }
+            Assert-True ($build.Environment['OPENBLADE_NATIVE_VERSION'] -ceq $provenance.productVersion) 'Both builds must state the recorded version.'
             $target = Split-Path -Parent $build.Environment['CARGO_TARGET_DIR']
             $crateRoot = Join-Path (Split-Path -Parent $target) 'vendor'
             Assert-True ($build.Environment['CARGO_ENCODED_RUSTFLAGS'] -ceq ($provenance.flags -join [char]31).Replace('<crates>', $crateRoot).Replace('<target>', $target)) 'The build must use the recorded flags.'
             Assert-True (($build.Arguments -join ' ') -ceq ("+1.0.0 build --frozen --release --config $(Split-Path -Parent $target)\crates.toml " +
                     "--manifest-path $repo\tools\openblade-windows-host\Cargo.toml --target x86_64-pc-windows-msvc " +
                     "--no-default-features --features $($expected.features -join ',') --bin $($expected.binary)")) 'The Cargo command changed; update the guide as well.'
+        }
+
+        # A release channel states the version of its managed programs, in both builds.
+        foreach ($channel in @(
+            @{ Name = 'Stable'; Number = 0; Version = '1.2.3' },
+            @{ Name = 'Nightly'; Number = 7; Version = "1.2.3-nightly.7+$short" },
+            @{ Name = 'Nightly'; Number = 65535; Version = "1.2.3-nightly.65535+$short" }
+        )) {
+            $builds.Clear()
+            $output = Join-Path $testRoot "$($channel.Name)-$($channel.Number)"
+            New-OpenBladeNativeRolePackage -Repository $repo -Output $output -BuildChannel $channel.Name -BuildRevision $channel.Number
+            $stated = @(@($builds | ForEach-Object { $_.Environment['OPENBLADE_NATIVE_VERSION'] }) +
+                (Get-Content -LiteralPath (Join-Path $output 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json).productVersion)
+            Assert-True ($stated.Count -eq 5 -and @($stated | Where-Object { $_ -cne $channel.Version }).Count -eq 0) "$($channel.Name) $($channel.Number) states '$($stated -join "', '")'."
+        }
+        $builds.Clear()
+        foreach ($channel in @(
+            @{ Name = 'Stable'; Number = 7; Expected = '*Stable builds must use build revision 0*' },
+            @{ Name = 'Nightly'; Number = 0; Expected = '*non-zero build revision*' },
+            @{ Name = 'LocalDev'; Number = 7; Expected = '*Only a Nightly build*' },
+            @{ Name = 'Preview'; Number = 0; Expected = '*BuildChannel*' }
+        )) {
+            Assert-Throws { New-OpenBladeNativeRolePackage -Repository $repo -Output (Join-Path $testRoot 'refused') -BuildChannel $channel.Name -BuildRevision $channel.Number } $channel.Expected
+            Assert-True ($builds.Count -eq 0) "$($channel.Name) $($channel.Number) must be refused before a build."
         }
 
         # Each guard refuses the package and leaves no output directory.
@@ -270,7 +298,7 @@ try {
         )) {
             $builds.Clear()
             if ($case.ContainsKey('Before')) { & $case.Before }
-            Assert-Throws { New-OpenBladeNativeRolePackage -Repository $repo -Output (Join-Path $testRoot 'refused') } $case.Expected
+            Assert-Throws { New-OpenBladeNativeRolePackage -Repository $repo -Output (Join-Path $testRoot 'refused') -BuildChannel LocalDev } $case.Expected
             Assert-True ($builds.Count -eq $case.Builds) "'$($case.Expected)' must stop the script after $($case.Builds) builds, not $($builds.Count)."
             Assert-True (-not (Test-Path -LiteralPath (Join-Path $testRoot 'refused'))) 'A refused package must leave no output directory.'
             if ($case.ContainsKey('After')) { & $case.After }
@@ -295,7 +323,7 @@ try {
 
     # CI: the list reaches the managed reader's tests, and this suite covers the recipe.
     $deployment = 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj'
-    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1')) {
+    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1')) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($path)
         Assert-True ($plan.Mode -cne 'full' -and $plan.ContractTests -ccontains 'tests/Build.Tests/NativeRoles.Tests.ps1') "$path must select this suite."
         Assert-True (($plan.TestProjects -ccontains $deployment) -eq ($path -like '*.json')) "$path selects the wrong managed tests."
@@ -328,7 +356,7 @@ try {
     # The release images themselves are built by their own workflow, for main and for changes of what builds them.
     $release = [IO.File]::ReadAllText((Join-Path $repository '.github/workflows/native-roles.yml'))
     Assert-True ($release -cmatch '(?m)^  push:\r?\n    branches:\r?\n      - main\r?\n  pull_request:\r?$') 'Every push to main must build the release images.'
-    foreach ($path in @('.github/workflows/native-roles.yml', 'build/Build-NativeRoles.ps1', 'build/NativePayload.ps1', 'build/NativeRoleFeatures.json',
+    foreach ($path in @('.github/workflows/native-roles.yml', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1', 'build/NativePayload.ps1', 'build/NativeRoleFeatures.json',
             'build/NativeRoles.ps1', 'build/Prepare-NativeToolchain.ps1')) {
         Assert-True ($release.Contains("- '$path'")) "native-roles.yml must watch $path."
     }

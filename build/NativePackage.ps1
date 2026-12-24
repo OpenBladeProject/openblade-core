@@ -665,7 +665,7 @@ function New-OpenBladeNativePackage {
         $files = Get-OpenBladeFileHashes -Directory $bundle
 
         $rolePackage = Join-Path $work 'roles'
-        New-OpenBladeNativeRolePackage -Repository $Repository -Output $rolePackage
+        New-OpenBladeNativeRolePackage -Repository $Repository -Output $rolePackage -BuildChannel $identity.Channel -BuildRevision $identity.BuildRevision
         $images = Join-Path $work 'images'
         $roles = @(Get-OpenBladePackageRoles -Repository $Repository -RolePackage $rolePackage -Images $images -Revision $revision `
                 -Work $work -Signer $signer)

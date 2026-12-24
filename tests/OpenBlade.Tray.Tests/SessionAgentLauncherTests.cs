@@ -195,9 +195,12 @@ public sealed class SessionAgentLauncherTests : IDisposable
     public void VersionsComeFromTheNativePackageAndNeverFromTheSiblingsOfAnUnverifiedOne()
     {
         using var store = new Store();
-        store.Commit();
-        Assert.Equal(("1.2.3+abababab", "1.2.3+abababab"),
-            InstalledComponentVersion.ReadNative(() => Resolve(() => store.Open(store.Service))));
+        foreach ((byte nightly, string stated) in new[] { ((byte)0, "1.2.3"), ((byte)4, "1.2.3-nightly.4+abababab") })
+        {
+            store.Commit(nightly: nightly);
+            Assert.Equal((stated, stated), InstalledComponentVersion.ReadNative(() => Resolve(() => store.Open(store.Service))));
+        }
+
         Assert.Equal(("Unavailable", "Unavailable"),
             InstalledComponentVersion.ReadNative(() => Resolve(() => throw new IOException("changing"))));
         Assert.Null(InstalledComponentVersion.ReadNative(() => Resolve(() => null)));
@@ -273,7 +276,7 @@ public sealed class SessionAgentLauncherTests : IDisposable
         internal WindowsNativeSelectedAgent? Open(string service) =>
             WindowsNativeSelectedAgent.Open(files.RetainView(), () => service);
 
-        internal string Commit(string? fault = null)
+        internal string Commit(string? fault = null, byte nightly = 0)
         {
             string epoch = Guid.NewGuid().ToString("N"), installation = new('1', 32);
             string directory = Path.Combine(files.Root, epoch), app = Path.Combine(directory, "app");
@@ -284,7 +287,7 @@ public sealed class SessionAgentLauncherTests : IDisposable
             Service = $"\"{Path.Combine(app, "OpenBlade.Service.exe")}\"";
             Write(Service.Trim('"'), "native service"u8.ToArray());
             byte[] roles = [.. "OpenBlade.WindowsNativeRoles\0v1\0win-x64\0"u8, .. Enumerable.Repeat((byte)0xab, 20),
-                1, 0, 2, 0, 3, 0, 0, 0, .. new byte[64]];
+                1, 0, 2, 0, 3, 0, nightly, 0, .. new byte[64]];
             if (fault == "roles-header") { roles[0] ^= 1; }
             if (fault == "roles-length") { roles = roles[..^1]; }
             var artifact = new NativeArtifact(fault == "agent-id" ? agentId + "x" : agentId, fault == "agent-role" ? "service" : "agent", "target", "source", "features", "compiler", "release",

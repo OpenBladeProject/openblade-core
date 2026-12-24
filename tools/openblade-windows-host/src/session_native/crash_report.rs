@@ -190,7 +190,7 @@ mod tests {
         Reports {
             directory: directory.to_owned(),
             process_id: 4321,
-            version: "0.93.3",
+            version: "0.93.3-nightly.126+01234567",
             started: AtomicUsize::new(0),
         }
     }
@@ -223,7 +223,7 @@ mod tests {
              UTC time: 2026-12-23T10:05:07.1239999Z\r\n\
              Source: Panic\r\n\
              Component: OpenBlade.SessionAgent\r\n\
-             Version: 0.93.3\r\n\
+             Version: 0.93.3-nightly.126+01234567\r\n\
              Process ID: 4321\r\n\
              Thread: OpenBlade hooks\r\n\
              Location: src\\agent.rs:7:9\r\n\

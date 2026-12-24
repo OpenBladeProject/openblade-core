@@ -28,10 +28,12 @@ The publisher records its full file digest and rejects a conflicting
 mapping for an artifact ID across retained epochs, including abandoned complete
 preparations. Rebuilding with a reused nonce and different bytes is denied.
 
-A bound build supplies OPENBLADE_NATIVE_BUILD_NONCE (fresh lowercase 32-byte hex)
-and OPENBLADE_NATIVE_SOURCE (exact 40-character revision). The marker is retained
-in each executable. Ordinary builds need neither variable and emit an explicitly
-unbound marker that the package producer rejects. Build metadata is identification,
+A bound build supplies OPENBLADE_NATIVE_BUILD_NONCE (fresh lowercase 32-byte hex),
+OPENBLADE_NATIVE_SOURCE (exact 40-character revision) and OPENBLADE_NATIVE_VERSION
+([the version it states](windows-native-role-build.md#the-version-the-images-state)).
+The marker is retained in each executable and does not hold that version. Ordinary
+builds need none of the variables and emit an explicitly unbound marker that the
+package producer rejects. Build metadata is identification,
 not trust; only the authenticated package and protected publisher establish its
 accepted mapping. The publishing caller is responsible for honest exact-source
 build inputs, like the existing release process.
@@ -771,10 +773,11 @@ Decisions that differ from the managed Tray or need a reason:
   change, and the [sign-in lease](windows-native-agent-sign-in-lease.md) keeps
   them from running together. When the selection is refused, an epoch's Agent is not signalled; the
   Tray traces the reason and still exits.
-- About shows the package version and source revision from roles.bin for both
-  components, because the native images carry no version resource. It shows
-  Unavailable when the selection is refused. A local-development version keeps
-  its fourth number when that is zero, as its signed manifest does.
+- About shows the package version from roles.bin for both components, because
+  the native images carry no version resource. The text is the one the managed
+  files of that build state: `X.Y.Z` for Stable, `X.Y.Z-nightly.N+<rev>` for a
+  Nightly, whose number is the fourth part in roles.bin, and `65535.x.y.z+<rev>`
+  for local development. It shows Unavailable when the selection is refused.
 - THX setup keeps its managed host in %ProgramFiles% for either backend (see
   [THX audio](windows-native-agent-thx-audio.md)), but does not start while the
   selection is refused.

@@ -117,7 +117,8 @@ try {
             $steps.Add("check openblade_ffi.dll signed=$RequireSignature")
         }
         function New-OpenBladeNativeRolePackage {
-            param([string]$Repository, [string]$Output)
+            param([string]$Repository, [string]$Output, [string]$BuildChannel, [int]$BuildRevision)
+            Assert-True ($BuildChannel -ceq 'LocalDev' -and $BuildRevision -eq 0) 'The roles must be built for the channel of the package.'
             $steps.Add('build roles')
             # A role build that fails leaves its work folder beside the output.
             Write-Fixture "$Output.work-12345678\left.txt" ''

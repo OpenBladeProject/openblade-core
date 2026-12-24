@@ -186,12 +186,15 @@ mod tests {
     /// What the C# export test reads (`SaveAsync_IncludesTheNativeAgentsLogHealth`).
     const RECORD: &str = include_str!("../../tests/fixtures/session-agent-log-health.json");
 
+    /// A Nightly's, the longest form a build states.
+    const VERSION: &str = "0.93.3-nightly.126+01234567";
+
     fn at(text: &str) -> Ticks {
         time::parse_round_trip_utc(text).unwrap()
     }
 
     fn agent(scratch: &Scratch) -> (LogHealth, PathBuf) {
-        let health = LogHealth::new(scratch.path(), 4321, "0.93.3");
+        let health = LogHealth::new(scratch.path(), 4321, VERSION);
         let path = health.path.clone();
         (health, path)
     }
@@ -218,7 +221,7 @@ mod tests {
                 "HealthPersistenceFailures": 0,
                 "UpdatedAt": "2026-12-23T10:00:00+00:00",
                 "ProcessId": 4321,
-                "Version": "0.93.3",
+                "Version": VERSION,
                 "LastFailureAt": null,
                 "LastFailureVersion": null,
             })
@@ -264,7 +267,7 @@ mod tests {
             assert_eq!(started[member], managed[member], "{member}");
         }
         assert_eq!(started["LastFailureVersion"], "0.42.2");
-        assert_eq!(started["Version"], "0.93.3");
+        assert_eq!(started["Version"], VERSION);
         assert_eq!(started["ProcessId"], 4321);
         // The count of unwritten records is the running Agent's own.
         assert_eq!(started["HealthPersistenceFailures"], 0);
@@ -309,7 +312,7 @@ mod tests {
         assert_eq!(replaced["FailedWrites"], 1);
         assert_eq!(replaced["LastFailure"]["Stage"], "Initialize");
         assert_eq!(replaced["LastFailure"]["NativeErrorCode"], 5);
-        assert_eq!(replaced["LastFailureVersion"], "0.93.3");
+        assert_eq!(replaced["LastFailureVersion"], VERSION);
         observer(LogState::NotKept(&io::Error::from_raw_os_error(112)));
         assert_eq!(record(&path)["FailedWrites"], 2);
         assert_eq!(record(&path)["LastFailure"]["Stage"], "Append");
