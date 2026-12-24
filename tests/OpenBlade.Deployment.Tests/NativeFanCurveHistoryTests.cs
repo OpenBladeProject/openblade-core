@@ -27,7 +27,7 @@ public sealed class NativeFanCurveHistoryTests
         ? JsonNode.Parse("{\"settings\":{\"fixedSpeedRpm\":3700,\"manualCurve\":" + Curve + ",\"mode\":2},\"value\":{\"lifetime\":1,\"value\":2}}")!.AsObject()
         : JsonNode.Parse("{\"settings\":null,\"value\":null}")!.AsObject();
 
-    private static JsonArray Pairs(int first, int count)
+    internal static JsonArray Pairs(int first, int count)
     {
         var pairs = new JsonArray();
         for (int i = 0; i < count; i++) { pairs.Add(new JsonArray(first + 2 * i, first + 2 * i + 1)); }
@@ -54,19 +54,19 @@ public sealed class NativeFanCurveHistoryTests
         };
     }
 
-    private static string Canonical(JsonNode fan)
+    internal static string Canonical(JsonNode fan)
     {
         using var document = JsonDocument.Parse(fan.ToJsonString());
         return Encoding.UTF8.GetString(WindowsNativeFanHistory.Canonical(document.RootElement));
     }
 
-    private static string Row(string canonical, string intent, int progress) =>
+    internal static string Row(string canonical, string intent, int progress) =>
         "{\"request\":\"" + Request + "\",\"owner\":\"" + Owner + "\",\"user_sid\":\"" + Sid
         + "\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"" + intent
         + "\",\"progress\":" + progress + ",\"fan\":" + canonical + "}\n";
 
     // The owner's chain to 30 (mode-proven manual ownership), then its release to 50.
-    private static (string Owned, string Released) Journal(string canonical, string intent, int setters)
+    internal static (string Owned, string Released) Journal(string canonical, string intent, int setters)
     {
         var owned = new StringBuilder(Row(canonical, intent, 0));
         for (int p = 10; p < 10 + setters * 2; p++) { owned.Append(Row(canonical, intent, p)); }
@@ -125,7 +125,7 @@ public sealed class NativeFanCurveHistoryTests
         Add("fan 2 below range", f => f["targets"] = new JsonArray(3000, 1900));
         Add("fan 1 off step", f => f["targets"] = new JsonArray(3050, 3000));
         Add("fan 2 off step", f => f["targets"] = new JsonArray(3000, 3010));
-        Add("v4 under Silent", f => f["selector"] = 5);
+        Add("v4 under Custom", f => f["selector"] = 4);
         Add("v4 on battery", f => f["source"] = 1);
         Add("v4 with Custom levels", f => f["custom"] = new JsonArray(1, 1));
         Add("v4 requested Fixed", f => f["requested"]!["value"]!["value"] = 1);

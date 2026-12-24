@@ -2767,9 +2767,9 @@ impl ReadSource {
                 source.live.settle(read, Instant::now());
             }
             #[cfg(feature = "service-live-readings-v1")]
-            if fan_speeds && !matches!(result, Ok(Some(_))) {
-                source.live.missed(None, Instant::now());
-            }
+            let retained_fans = (fan_speeds && !matches!(result, Ok(Some(_))))
+                .then(|| source.live.missed(admitted, Instant::now()))
+                .flatten();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
             let reading = match result {
@@ -2782,35 +2782,64 @@ impl ReadSource {
                     return Ok(None);
                 }
             };
-            let Some(reading) = reading else {
-                // Managed `PublishObservationReadFailure`: a started job that
-                // brought back nothing is a read failure. One whose admission
-                // is gone is not, as managed's canceled observation is none.
-                if source.lease.authorize() == admitted && admitted.is_some() {
-                    source.verification.failed();
-                    source.decorate(&publisher, None)?;
-                }
-                return Ok(None);
-            };
             // The samples are waited for together, each at most
             // `gpu_temperature::AFTER_READING` and never past `RESERVE`
             // before the deadline, ahead of the admission and deadline
             // checks below.
             #[cfg(feature = "service-live-readings-v1")]
-            let (cpu, gpu) = tokio::join!(
-                async {
-                    match cpu {
-                        Some(pending) => pending.temperature().await,
-                        None => None,
+            let samples = async {
+                tokio::join!(
+                    async {
+                        match cpu {
+                            Some(pending) => pending.temperature().await,
+                            None => None,
+                        }
+                    },
+                    async {
+                        match gpu {
+                            Some(pending) => pending.temperature().await,
+                            None => None,
+                        }
+                    },
+                )
+            };
+            let Some(reading) = reading else {
+                // Managed `PublishObservationReadFailure`: a started job that
+                // brought back nothing is a read failure. One whose admission
+                // is gone is not, as managed's canceled observation is none.
+                if source.lease.authorize() != admitted || admitted.is_none() {
+                    return Ok(None);
+                }
+                source.verification.failed();
+                source.decorate(&publisher, None)?;
+                // Managed keeps a partial read's reply and still reads its
+                // live sensors (`ReadObservedStateWithPartialAsync`, then
+                // `ReadOptionalLiveSensorsAsync`), so what did succeed is
+                // answered over the published status.
+                #[cfg(feature = "service-live-readings-v1")]
+                {
+                    let (cpu, gpu) = samples.await;
+                    let any = battery_power.is_some()
+                        || retained_fans.is_some()
+                        || cpu.is_some()
+                        || gpu.is_some();
+                    if any
+                        && source.lease.authorize() == admitted
+                        && Instant::now() < deadline
+                        && !source.superseded(started)
+                    {
+                        let observed = publisher.borrow().active.clone();
+                        return Ok(Some(
+                            observed
+                                .with_live_readings(live, battery_power, retained_fans, cpu, gpu)
+                                .with_battery_health(source.live.battery_health()),
+                        ));
                     }
-                },
-                async {
-                    match gpu {
-                        Some(pending) => pending.temperature().await,
-                        None => None,
-                    }
-                },
-            );
+                }
+                return Ok(None);
+            };
+            #[cfg(feature = "service-live-readings-v1")]
+            let (cpu, gpu) = samples.await;
             let admission = source.lease.authorize();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
@@ -4050,6 +4079,48 @@ mod tests {
         .0
     }
 
+    /// The order in which a Stop's records may appear: the owner run retires,
+    /// then the read run, and the process drained only after both. What keeps
+    /// one back keeps the later ones back and the custody with its files.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_drain_is_recorded_only_over_an_ended_owner_and_read_run() {
+        use super::super::ownership::durable::fixture::OwnerRoot;
+        let root = OwnerRoot::new("custody-order");
+        let state = AtomicU8::new(0);
+        let held = Mutex::new(Some(root.active('4')));
+        let owner_retired = || root.path("owner-00000000000000000004.bin").exists();
+        let records = RefCell::new(vec![]);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let stop = |read_run: bool| {
+            let retired = retire_original(&state, &held, |owner| {
+                owner.retire_runs(end, |_| {
+                    assert!(owner_retired());
+                    records.borrow_mut().push("read run");
+                    read_run.then_some(()).ok_or_else(deny)
+                })
+            });
+            let drained = confirm_original(&state, || {
+                records.borrow_mut().push("drain");
+                Ok(())
+            });
+            (retired.is_ok(), drained.is_ok(), records.take())
+        };
+        // A journal stage is doubt, so the owner run stays open.
+        let stage = root.path("thermal-mutation.journal.pending");
+        std::fs::write(&stage, b"").unwrap();
+        assert_eq!(stop(true), (false, false, vec![]));
+        assert!(!owner_retired());
+        assert_eq!(state.load(Ordering::Acquire), 1);
+        std::fs::remove_file(stage).unwrap();
+        assert_eq!(stop(false), (false, false, vec!["read run"]));
+        assert!(held.lock().unwrap().is_some());
+        assert_eq!(stop(true), (true, true, vec!["read run", "drain"]));
+        assert!(held.lock().unwrap().is_none());
+        // Retired once: nothing is ended again.
+        assert_eq!(stop(true), (true, true, vec!["drain"]));
+    }
+
     /// An ObserveState that finds one of the Service's own reads on the lane
     /// waits, is released when that read ends, and then holds the lane itself.
     /// An own read that finds the lane held is refused at once.
@@ -4092,47 +4163,6 @@ mod tests {
             drop(holder);
             assert_eq!(entry.await.is_none(), ended);
         }
-    }
-
-    /// The order in which a Stop's records may appear: the owner run retires,
-    /// then the read run, and the process drained only after both. What keeps
-    /// one back keeps the later ones back and the custody with its files.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    #[test]
-    fn a_drain_is_recorded_only_over_an_ended_owner_and_read_run() {
-        use super::super::ownership::durable::fixture::OwnerRoot;
-        let root = OwnerRoot::new("custody-order");
-        let state = AtomicU8::new(0);
-        let held = Mutex::new(Some(root.active('4')));
-        let owner_retired = || root.path("owner-00000000000000000004.bin").exists();
-        let records = RefCell::new(vec![]);
-        let stop = |read_run: bool| {
-            let retired = retire_original(&state, &held, |owner| {
-                owner.retire_runs(record_end(), |_| {
-                    assert!(owner_retired());
-                    records.borrow_mut().push("read run");
-                    read_run.then_some(()).ok_or_else(deny)
-                })
-            });
-            let drained = confirm_original(&state, || {
-                records.borrow_mut().push("drain");
-                Ok(())
-            });
-            (retired.is_ok(), drained.is_ok(), records.take())
-        };
-        // A journal stage is doubt, so the owner run stays open.
-        let stage = root.path("thermal-mutation.journal.pending");
-        std::fs::write(&stage, b"").unwrap();
-        assert_eq!(stop(true), (false, false, vec![]));
-        assert!(!owner_retired());
-        assert_eq!(state.load(Ordering::Acquire), 1);
-        std::fs::remove_file(stage).unwrap();
-        assert_eq!(stop(false), (false, false, vec!["read run"]));
-        assert!(held.lock().unwrap().is_some());
-        assert_eq!(stop(true), (true, true, vec!["read run", "drain"]));
-        assert!(held.lock().unwrap().is_none());
-        // Retired once: nothing is ended again.
-        assert_eq!(stop(true), (true, true, vec!["drain"]));
     }
 
     #[tokio::test]

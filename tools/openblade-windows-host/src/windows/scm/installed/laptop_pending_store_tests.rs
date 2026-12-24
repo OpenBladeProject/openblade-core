@@ -51,7 +51,7 @@ fn only_this_processs_active_owner_writes() {
     assert!(store.laptop_pending_replace(None, b"first").is_err());
     store.activate_injected(reservation(OWNER)).unwrap();
     store.laptop_pending_replace(None, b"first").unwrap();
-    store.retire_active(record_end()).unwrap();
+    store.retire_unhurried().unwrap();
     assert!(
         store
             .laptop_pending_replace(Some(b"first"), b"second")

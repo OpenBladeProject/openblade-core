@@ -4,14 +4,18 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
 // This exact-name class is an offline allowlist: algorithmic crypto, inert PE/CAB
 // bytes, and private current-token filesystem only. No product/child/IPC/SCM calls.
 [SupportedOSPlatform("windows")]
-public sealed class WindowsNativeEpochTests
+public sealed class WindowsNativeEpochTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string Features = "installed-service-candidate,native-agent-entry-compile-check,startup-custody-v1";
 
     private static string AgentCapabilities(bool battery, bool display, bool brightness, bool hdr, bool refresh = false, bool color = false, bool profile = false)

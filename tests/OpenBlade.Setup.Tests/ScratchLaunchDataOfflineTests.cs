@@ -1,11 +1,15 @@
 #if OPENBLADE_CANDIDATE_RECEIPT_FIXTURE
 using OpenBlade.NativeCustody;
 using OpenBlade.DeploymentBroker;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed class ScratchLaunchDataOfflineTests
+public sealed class ScratchLaunchDataOfflineTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Theory]
     [InlineData("empty")]
     [InlineData("nonempty")]

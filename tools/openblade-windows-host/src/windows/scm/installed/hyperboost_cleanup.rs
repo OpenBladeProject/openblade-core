@@ -36,6 +36,7 @@
 //!   check before the first row (`ExitPermit::resolve`).
 //! - The recipe is paced before its first row to the cleanup's deadline
 //!   (`Pace::covers_before_rows`), so one that cannot fit writes nothing.
+//!   A suspend's exit must fit with `SUSPEND_MARGIN` to spare.
 //! - Nothing is replayed. A setter that may have been submitted leaves its
 //!   row unsettled, which fences every later write, this exit included.
 //! - A suspend or Stop that arrives once the first setter's intent is being
@@ -63,19 +64,36 @@ use crate::installed::readiness::thermal_storage::Row;
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
 
-/// Whether `scope` may exit the HyperBoost the generation `entered` entered,
-/// from the generation `current`. A display-off and a pad that left exit only
-/// their own process's entry. An earlier generation that could still hand its
-/// ownership to this one ended in a completed drain, so HyperBoost on under its
-/// entry is one its Stop left on, which managed never adopts at an ordinary
-/// start, or one entered outside OpenBlade while the Service was down. Nothing
-/// durable tells those apart. The other scopes keep the journal's ownership.
+/// Whether a cleanup under `scope` may exit the HyperBoost entry the journal
+/// shows as owned. `entered` and `current` name Service processes (the digest
+/// of the origin proof's generation, not the low-power gate generation the
+/// scope carries): the one that journaled the entry and this one.
+///
+/// Stop, shutdown and suspend admit any entry the journal owns. A display-off
+/// and a pad that left admit only this process's own. An earlier process's
+/// ownership can reach this one only through a completed drain, so HyperBoost
+/// still on under it was left on by that Stop, which managed never adopts at an
+/// ordinary start, or was entered outside OpenBlade while the Service was down.
+/// Nothing durable tells those apart, so the exit could undo the user's own
+/// choice.
 fn admits_entry(scope: CleanupScope, entered: &str, current: &str) -> bool {
     !scope.exits_own_entry_only() || entered == current
 }
 
 /// The journal step name of a cleanup exit (`triggers::step_id`).
 const CLEANUP_STEP: &str = "hyperboost-cleanup";
+/// What an exit at a suspend must have to spare of its window: one slow
+/// exchange, with a transfer that takes all it is allowed, and one journal row.
+/// The pace check before the first setter's intent charges the rest of the
+/// recipe at what it measured, so a journal or device that slows after it
+/// ends the exit at its deadline between its rows. That is worse here than a
+/// refusal: the unsettled row fences every later thermal write and leaves the
+/// next start recovery-only, while a refused exit leaves HyperBoost owned and
+/// its off works after the resume.
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
+const SUSPEND_MARGIN: std::time::Duration = crate::discovery::performance::TRANSFER
+    .saturating_add(openblade_protocol::feature_report::SETTLE)
+    .saturating_add(keyboard::REPLACE_FLOOR);
 
 /// How one cleanup exit of owned HyperBoost ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +198,15 @@ impl Permit for ExitPermit {
     }
     fn append_pace(&self) -> Option<std::time::Duration> {
         self.storage.append_pace()
+    }
+    // The suspend's own exit only: at a Stop a refused exit fails the Stop just
+    // as an unsettled one does, and a display-off's exit has seconds.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    fn reserve(&self) -> std::time::Duration {
+        match self.cleanup.scope() {
+            CleanupScope::LowPower { .. } => SUSPEND_MARGIN,
+            _ => std::time::Duration::ZERO,
+        }
     }
     fn in_flight(&self) -> Option<&AtomicBool> {
         self.in_flight
@@ -333,7 +360,7 @@ impl Runtime {
     /// One exit of owned HyperBoost under the Service's cleanup admission of
     /// `scope`, whose job ends by `deadline`: the end of the Stop drain, or
     /// of the suspend preparation. Only fatal admission evidence is an error.
-    pub(in super::super) async fn exit_owned_hyperboost_for(
+    pub(in super::super::super) async fn exit_owned_hyperboost_for(
         &self,
         mailbox: &MailboxSource,
         scope: CleanupScope,

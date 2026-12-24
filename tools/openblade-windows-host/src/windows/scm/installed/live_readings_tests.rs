@@ -470,6 +470,21 @@ async fn transient_fan_failures_retain_the_last_pair_for_two_jobs_then_recover()
     assert_eq!(rig.fan_queries(), 6);
 }
 
+/// A failed thermal read still answers the other live readings, as managed's
+/// partial read does (`ReadObservedStateWithPartialAsync`); with none read,
+/// the request fails as before.
+#[tokio::test]
+async fn a_failed_thermal_read_answers_the_readings_that_succeeded() {
+    let rig = Rig::new();
+    rig.battery.state.set(Some((true, (-25000i32) as u32)));
+    rig.io.thermal.store(0xff, Ordering::Release);
+    let observed = rig.observe(1).await.unwrap();
+    assert_eq!(readings(&observed)[0], &json!(-25000));
+    assert_eq!(observed["confirmedState"]["performance"], Value::Null);
+    assert!(rig.snapshot(2).await.is_none());
+    assert!(rig.snapshot(0).await.is_none());
+}
+
 /// A job that asked for fan speeds and brought back no reading without
 /// sending the pair, here because its thermal read never confirmed, leaves
 /// the pair due: the next job sends it.

@@ -114,6 +114,14 @@ async fn managed_replies_and_the_saved_value() {
         );
         assert_eq!(*files.bytes.lock().unwrap(), saved, "an unchanged value");
         assert_eq!(published(&rig).await, enabled);
+        // Managed records each stored change.
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        {
+            let results = rig.runtime.diagnostic_history().snapshot().unwrap().results;
+            assert!(results.iter().any(
+                |result| result.status == "Stored" && result.detail.as_deref() == Some(message)
+            ));
+        }
     }
     no_hardware(&rig);
     rig.stop().await;

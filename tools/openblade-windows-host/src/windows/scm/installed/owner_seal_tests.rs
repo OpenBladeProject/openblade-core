@@ -434,7 +434,7 @@ fn a_seal_that_ends_at_any_step_is_finished_by_a_later_start() {
         store
             .activate_injected(vectors.run(66, None, None))
             .unwrap();
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
         drop(store);
         drop(start(&root));
         let mut finished = on_disk(&root);
@@ -571,7 +571,7 @@ fn an_installation_keeps_starting_with_a_bounded_directory() {
             }
             store.journal_replace(before.as_deref(), &rows).unwrap();
         }
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
         most = most.max(on_disk(&root).len());
     }
     // 65 runs, two sealed files and the journal at most.

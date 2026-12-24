@@ -1417,7 +1417,7 @@ impl StatusRequest {
             if !cfg!(feature = "service-fan-mutation-v2") {
                 return Err(invalid("signed fan composition is unavailable"));
             }
-            openblade_domain::fan_history::validate_requested(
+            openblade_domain::fan_history::validate_wire_requested(
                 &serde_json::json!({"value":value,"settings":settings}),
             )?;
         }
@@ -2245,6 +2245,15 @@ impl Snapshot {
         self.read_confirmation = Some(confirmation);
         self
     }
+    /// Whether this reply read any live sensor.
+    pub(crate) fn has_live_reading(&self) -> bool {
+        self.live_readings.as_ref().is_some_and(|readings| {
+            readings.battery_power_flow_milliwatts.is_some()
+                || readings.fan1_rpm.is_some()
+                || readings.cpu_temperature_celsius.is_some()
+                || readings.gpu_temperature_celsius.is_some()
+        })
+    }
     /// Managed `LiveReadings` for an observation that asked for `mask`: null
     /// when it asked for none, otherwise each asked sensor. Battery power is
     /// this observation's read. `fans` is this job's confirmed pair or the
@@ -2397,6 +2406,28 @@ impl Snapshot {
     fn set_private_message(&mut self, message: &str) {
         self.diagnostics.private = Some(message.into());
         self.render_message();
+    }
+    /// Names saved battery settings that no reconciliation applies: on
+    /// battery, Automatic fans under Silent, Performance or Custom enter no
+    /// manual fans (`fan_recipe::Plan::refusal`), and the battery preset waits
+    /// for the return to Automatic. The desired state shows the saved values,
+    /// so without this line nothing says that the laptop does not run them.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(crate) fn naming_unapplied_battery_settings(mut self) -> Self {
+        use openblade_domain::{automation::BATTERY, fan_recipe::ORDINARY_ENTRY_ON_BATTERY};
+        let confirmed = self.confirmed_thermal();
+        if self.active_power_source == BATTERY
+            && matches!(self.desired_state.fans.value, 1 | 3)
+            && matches!(confirmed.performance, Some(0 | 2 | 5))
+            && confirmed.fans == Some(0)
+            && let Some(private) = &mut self.diagnostics.private
+        {
+            private.push_str(&format!(
+                " The saved battery settings are not applied. {ORDINARY_ENTRY_ON_BATTERY} Select Automatic fans or a battery preset."
+            ));
+            self.render_message();
+        }
+        self
     }
     /// Managed `ExternalChanges`: the confirmed subsystems that changed
     /// outside OpenBlade, as `DeviceSubsystem` values in their order.
@@ -3141,13 +3172,16 @@ impl Snapshot {
             .and_then(|v| serde_json::to_value(v).ok())
             .and_then(|v| v.as_object().cloned().map(FeatureRecord::from));
         if let Some(settings) = settings {
+            // A saved curve waits on battery, where the profile's fans are
+            // desired instead (`thermal_storage::curve_waits`).
+            let selected = value.filter(|v| settings["mode"].as_u64() == Some(v.value.into()));
             self.desired_state.fans = Resolved {
                 value: settings["mode"].as_i64().unwrap_or(0) as i32,
-                source: value.map_or(1, |v| if v.lifetime == 1 { 4 } else { 3 }),
+                source: selected.map_or(1, |v| if v.lifetime == 1 { 4 } else { 3 }),
             };
             self.feature_fields.insert(
                 "fanControlOverride".into(),
-                if value.is_some() {
+                if selected.is_some() {
                     settings.clone()
                 } else {
                     Value::Null
@@ -3156,6 +3190,16 @@ impl Snapshot {
             self.desired_state
                 .feature_fields
                 .insert("fanControl".into(), settings);
+        }
+        self
+    }
+    /// The settings of a saved fan override the current source leaves
+    /// waiting (`thermal_storage::Storage::waiting_curve`): managed reports
+    /// `AutomationStatus.FanControlOverride` as saved, whatever is desired.
+    pub(crate) fn waiting_fan_override(mut self, settings: Option<Value>) -> Self {
+        if let Some(settings) = settings {
+            self.feature_fields
+                .insert("fanControlOverride".into(), settings);
         }
         self
     }

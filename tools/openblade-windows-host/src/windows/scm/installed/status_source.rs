@@ -1051,6 +1051,16 @@ impl StatusSource for GuardedStatus {
         if let Some(runtime) = &self.mutation {
             sources.history = runtime.diagnostic_history();
         }
+        #[cfg(all(
+            not(test),
+            any(
+                feature = "service-thermal-convergence-v1",
+                feature = "service-hyperboost-v1"
+            )
+        ))]
+        {
+            sources.hyperboost_ownership = Some(super::thermal_mutation::hyperboost_ownership());
+        }
         sources
     }
     #[cfg(feature = "service-mailbox-observation-v1")]
@@ -1635,6 +1645,9 @@ impl StatusSource for GuardedStatus {
                             &republish,
                         )
                         .await?;
+                    // Managed `ReapplyChangedSettingsAsync` records its result.
+                    #[cfg(feature = "service-diagnostics-export-v1")]
+                    runtime.record_request(None, &reapplied.outcome);
                     let Some(status) = reapplied.snapshot else {
                         return Ok((reapplied.outcome, None));
                     };
@@ -1789,6 +1802,10 @@ impl StatusSource for GuardedStatus {
                     }
                     let latest = publisher.borrow().active.clone();
                     let status = publish_reconciled(&publisher, &mailbox, latest)?;
+                    // Managed `SetFirmwareCompatibilityOverrideAsync` records
+                    // each stored change.
+                    #[cfg(feature = "service-diagnostics-export-v1")]
+                    runtime.record_request(None, &outcome);
                     Ok((outcome, Some(status)))
                 }
                 // Managed `SetLightingSuppressionAsync` and

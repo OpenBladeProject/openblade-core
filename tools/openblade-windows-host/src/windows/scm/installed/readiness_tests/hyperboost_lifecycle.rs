@@ -118,6 +118,39 @@ async fn an_unplug_exits_owned_hyperboost_to_the_saved_battery_intent() {
     rig.stop().await;
 }
 
+/// The boundary exit writes its battery preset whatever fans the battery
+/// profile saves: it leaves HyperBoost, and only the transition after it
+/// leaves a preset for the fans' return. The Fixed fans then enter under the
+/// restored selector.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn an_unplug_exits_owned_hyperboost_before_the_battery_fans_enter() {
+    let rig = owned().await;
+    *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["battery"]["fans"] = json!(1);
+    let saved = rig.request(update(4, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+    unplug(&rig);
+    tick(&rig).await;
+    {
+        let state = rig.port.state.lock().unwrap();
+        assert_eq!((state.selectors, state.fans), ([3; 2], [1; 2]));
+        let targets: Vec<_> = state
+            .sent
+            .iter()
+            .filter(|s| (s.0, s.1) == (13, 1))
+            .collect();
+        assert_eq!(targets.len(), 2);
+    }
+    assert!(!owns(&rig) && !pending(&rig));
+    let after = writes(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), after);
+    rig.stop().await;
+}
+
 /// Managed `RestoreFirmwareExitedHyperBoostForPowerSourceTransitionAsync`:
 /// firmware that already left HyperBoost gets no exit write. The reading
 /// becomes OpenBlade's own, so the transition applies the battery intent

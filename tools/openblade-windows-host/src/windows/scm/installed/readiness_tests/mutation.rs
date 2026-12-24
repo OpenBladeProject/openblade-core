@@ -1029,8 +1029,7 @@ impl ReadCustody for Custody {
 }
 impl Fresh for Custody {
     fn on_battery(&self) -> Option<bool> {
-        let port = self.port.lock().unwrap();
-        port.windows_on_battery.unwrap_or(Some(port.actual == 0))
+        self.port.lock().unwrap().sample_windows()
     }
     // The same kind mapping as `WindowsGuard::power_generation`; the SCM
     // power-notice sample is `Rig::notice` (unclassified_external.rs).
@@ -5794,7 +5793,7 @@ async fn a_write_port_that_fails_to_open_leaves_the_lane_and_owned_stop_working(
 fn fan_v2_strict_managed_shapes_and_target_validation() {
     use crate::service_status::StatusRequest;
     for mode in [0, 1, 2, 3] {
-        for rpm in [2000, 2100, 3700, 4000, 5400] {
+        for rpm in [2000, 2100, 3700, 4000, 5400, 5500] {
             assert!(
                 StatusRequest::decode(
                     &serde_json::to_vec(&fan_request(1, Some(mode), rpm)).unwrap()
@@ -5806,7 +5805,7 @@ fn fan_v2_strict_managed_shapes_and_target_validation() {
     assert!(
         StatusRequest::decode(&serde_json::to_vec(&fan_request(1, None, 3700)).unwrap()).is_ok()
     );
-    for rpm in [1999, 2001, 5500] {
+    for rpm in [1999, 2001, 5600] {
         assert!(
             StatusRequest::decode(&serde_json::to_vec(&fan_request(1, Some(1), rpm)).unwrap())
                 .is_err()
@@ -5841,6 +5840,10 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
         (2, 0, 3, 3700, 4, 12),
         (0, 1, 1, 4000, 2, 6),
         (2, 1, 0, 3700, 2, 6),
+        (5, 0, 1, 3700, 4, 12),
+        (5, 0, 3, 3700, 4, 12),
+        (5, 1, 1, 4000, 2, 6),
+        (5, 1, 0, 3700, 2, 6),
     ] {
         // A saved preset unlike the owner's selector: Stop must still keep the owner's.
         let r = fan_rig_with(selector, manual, if selector == 2 { 1 } else { 2 });
@@ -5881,6 +5884,27 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
                     "{p:?} timing {min}"
                 );
             }
+            // An entry under Performance or Silent reads the pair back after
+            // the state pair's wait, and before the targets.
+            if setters == 4 {
+                let last_state = state
+                    .sent
+                    .iter()
+                    .rposition(|(c, k, _, _)| (*c, *k) == (13, 2))
+                    .unwrap();
+                let read = last_state
+                    + state.sent[last_state..]
+                        .iter()
+                        .position(|(c, k, _, _)| *c == 13 && matches!(*k, 1 | 0x82))
+                        .unwrap();
+                let readback = state.sent[read].1 == 0x82;
+                assert_eq!(readback, selector != 0, "{selector}");
+                assert!(
+                    state.sent_at[read] - state.sent_at[last_state]
+                        >= std::time::Duration::from_millis(210),
+                    "{selector} readback timing"
+                );
+            }
             assert!(
                 state
                     .sent
@@ -5907,10 +5931,34 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
         assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50);
     }
 }
+/// Managed answers a manual target above the model's maximum with its
+/// capability refusal (`ControlCoordinator.Unsupported("Fans")`); native
+/// answers with the same text and stores and writes nothing.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_a_target_above_the_model_maximum_is_refused_with_a_reply() {
+    let r = fan_rig_with(0, 0, 1);
+    r.get().await;
+    let stored = r.files.read("manual-overrides.json").ok();
+    let mut curve = fan_request(102, Some(2), 3700);
+    curve["settings"]["manualCurve"]["gpu"][5]["speedRpm"] = json!(5500);
+    for request in [fan_request(101, Some(1), 5500), curve] {
+        let reply = r.request(request).await;
+        assert_eq!(reply["result"]["status"], 2, "{reply}");
+        assert_eq!(
+            reply["result"]["message"],
+            "Fans value is not supported by the verified capability table."
+        );
+    }
+    assert_eq!(r.files.read("manual-overrides.json").ok(), stored);
+    assert_eq!(r.port.state.lock().unwrap().writes, 0);
+    r.stop().await;
+}
+
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_noop_observation_and_pending_modes_never_mint_owner() {
-    let mut cases = vec![(0, 0, 0), (4, 0, 1), (5, 0, 1), (3, 0, 1), (7, 0, 1)];
+    let mut cases = vec![(0, 0, 0), (4, 0, 1), (7, 0, 1)];
     // ManualCurve has no native recipe without the curve loop; with it, the
     // request enters the curve (`readiness_tests/fan_curve_loop.rs`).
     if !cfg!(feature = "service-fan-curve-v1") {
@@ -5950,7 +5998,7 @@ async fn fan_v2_noop_observation_and_pending_modes_never_mint_owner() {
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_reserves_operation_and_stop_before_prepared_and_never_refills() {
-    for (selector, manual, remaining) in [(0, 1, 6usize), (0, 0, 10), (2, 0, 12)] {
+    for (selector, manual, remaining) in [(0, 1, 6usize), (0, 0, 10), (2, 0, 12), (5, 0, 12)] {
         for enough in [false, true] {
             let r = fan_rig(selector, manual);
             r.get().await;
@@ -6028,7 +6076,12 @@ async fn fan_v2_owned_updates_direct_auto_and_cleanup_refusals_preserve_evidence
                 windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
                 4,
             ),
-            _ => r.port.state.lock().unwrap().actual = 0,
+            // A battery reading Windows does not confirm.
+            _ => {
+                let mut state = r.port.state.lock().unwrap();
+                state.actual = 0;
+                state.windows_on_battery = Some(Some(false));
+            }
         };
         r.origin.stop();
         assert!(r.source.lock().await.drain().await.is_err());
@@ -6062,7 +6115,7 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
         current["status"]["fanControlOverride"]["fixedSpeedRpm"],
         3700
     );
-    r.port.state.lock().unwrap().actual = 0;
+    r.port.state.lock().unwrap().fans = [1, 0];
     r.origin.stop();
     assert!(r.source.lock().await.drain().await.is_err());
     let sent = r.port.state.lock().unwrap().sent.len();
@@ -6794,14 +6847,13 @@ async fn fan_requests_managed_rejects_store_nothing_and_submit_nothing() {
         let _ = r.source.lock().await.drain().await;
     }
     // Managed admits these: Fixed on battery without a saved override, and
-    // Fixed on AC with a saved Battery Saver. Both are stored; native has no
-    // fan recipe under the battery selectors, so neither is applied.
+    // Fixed on AC with a saved Battery Saver.
     for (actual, selector, saved) in [(0, 6, None), (15, 3, Some(3))] {
         let r = saved_override_fan_rig(actual, selector, saved);
         r.get().await;
         let out = r.request(fan_request(251, Some(1), 3700)).await;
-        assert_eq!(out["result"]["status"], 2, "{actual} {saved:?}: {out}");
-        assert_eq!(r.port.state.lock().unwrap().writes, 0);
+        assert_eq!(out["result"]["status"], 1, "{actual} {saved:?}: {out}");
+        assert_eq!(r.port.state.lock().unwrap().writes, 4);
         assert_eq!(
             r.files.document("manual-overrides.json")["overrides"]["fans"],
             1
@@ -6903,9 +6955,8 @@ async fn a_fan_request_under_windows_battery_drops_an_ac_temporary_from_its_chec
     // still reading full power. The reading's class keeps the temporary
     // (`observe_power(0)`), but managed's source is Battery, where the
     // temporary has expired: the check uses the battery profile, which admits
-    // Fixed. Native stores the request and, having no fan recipe under Silent,
-    // applies nothing. Managed applies it (see the Fixed-entry gap in the fan
-    // guide).
+    // Fixed. The adapter decides the recipe, so the entry under Silent applies,
+    // as managed's does.
     let r = saved_override_fan_rig(15, 0, None);
     r.get().await;
     let saved = r.set(206, value(0, 0)).await;
@@ -6913,20 +6964,15 @@ async fn a_fan_request_under_windows_battery_drops_an_ac_temporary_from_its_chec
     assert_eq!(r.storage.current_performance_override(0).unwrap(), Some(0));
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let writes = r.port.state.lock().unwrap().writes;
+    let sent = r.port.state.lock().unwrap().sent.len();
     let out = r.request(fan_request(257, Some(1), 3700)).await;
-    assert_eq!(out["result"]["status"], 2, "{out}");
-    assert!(
-        out["result"]["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("Fan override intent was stored."),
-        "{out}"
-    );
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    assert_eq!(mode_setters(&r, sent), [[1, 1, 5, 1], [1, 2, 5, 1]]);
     assert_eq!(
         r.files.document("manual-overrides.json")["overrides"]["fans"],
         1
     );
-    assert_eq!(r.port.state.lock().unwrap().writes, writes);
+    assert_eq!(r.port.state.lock().unwrap().writes, writes + 4);
     r.origin.stop();
     let _ = r.source.lock().await.drain().await;
 }
@@ -7619,11 +7665,11 @@ async fn an_unsupported_saved_custom_keeps_fans_manual_and_says_so() {
 
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
-async fn a_fan_return_carrying_a_battery_preset_needs_windows_ac_presence() {
-    // A Battery Saver override deferred under Fixed fans on AC power. The
-    // return applies it through managed `SetPerformanceAsync`
-    // (`allowBattery: false`), which refuses Windows battery before any
-    // write, battery presets included: nothing is prepared or written.
+async fn a_fan_return_carrying_a_battery_preset_needs_windows_to_agree() {
+    // A Battery Saver override deferred under Fixed fans on AC power. Managed
+    // admits its selectors on Windows battery without an adapter reading;
+    // native needs the reading to agree (`thermal_mutation::admits_class`), so
+    // an external one prepares and writes nothing.
     let r = handback_rig(0, 15, 3).await;
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let sent = r.port.state.lock().unwrap().sent.len();
@@ -7970,7 +8016,12 @@ async fn fan_foreign_selector_close_journals_match_the_shared_vector() {
 #[cfg(feature = "service-fan-mutation-v2")]
 async fn power_change_rig(start: u8, now: u8, observed: [u8; 2], fans: [u8; 2]) -> Rig {
     let r = foreign_selector_rig(0, observed, fans, start).await;
-    r.port.state.lock().unwrap().actual = now;
+    {
+        let mut state = r.port.state.lock().unwrap();
+        state.actual = now;
+        // Admitted Custom levels: High/High, the default, reads as no baseline.
+        state.custom_levels = [1, 2];
+    }
     if now != start {
         // Windows reports every source change (PBT_APMPOWERSTATUSCHANGE), which
         // advances the lifecycle epoch the owner's proof pins.
@@ -7989,8 +8040,8 @@ const POWER_CHANGES: [(u8, u8, [u8; 2]); 6] = [
     (15, 0, [3; 2]),
     (10, 0, [6; 2]),
     (15, 0, [0; 2]),
-    // Automatic fans under firmware Silent have no fan plan on either adapter.
-    (15, 15, [5; 2]),
+    // Automatic fans under firmware Custom have no fan plan on either adapter.
+    (15, 15, [4; 2]),
 ];
 /// The exact reply for each `POWER_CHANGES` case. The owner recorded Balanced
 /// and the saved preset is Performance: it is claimed only where Performance is
@@ -8005,7 +8056,7 @@ const POWER_CHANGE_REPLIES: [&str; 6] = [
     BATTERY_OVERRIDE_REJECTED,
     BATTERY_OVERRIDE_REJECTED,
     BATTERY_OVERRIDE_REJECTED,
-    "Automatic mode independently observed; no fan setter was submitted and no ownership was established. OpenBlade's earlier fan change under Balanced was released without a fan setter: firmware already reports Automatic fans under Silent. The saved Performance performance intent was not applied: submit a new performance request to apply it.",
+    "Automatic mode independently observed; no fan setter was submitted and no ownership was established. OpenBlade's earlier fan change under Balanced was released without a fan setter: firmware already reports Automatic fans under Custom. The saved Performance performance intent was not applied: submit a new performance request to apply it.",
 ];
 /// A fan request on battery while a saved persistent AC preset remains.
 #[cfg(feature = "service-fan-mutation-v2")]
@@ -8101,10 +8152,9 @@ async fn fan_manual_readback_after_a_power_change_keeps_its_existing_outcomes() 
         // With the POWEREVENT, Stop takes the settle-only permit, which cannot
         // journal a release. Without one (a PD renegotiation with AC still
         // online, or a class change after STOP_PENDING) the owner's own permit
-        // still authorizes Stop. On the limited adapter it hands back with the
-        // same commands (managed owned Stop admits any fresh external reading
-        // that agrees with Windows AC); battery refuses before 31, so the row
-        // stays a clean 30, not a pending release.
+        // still authorizes Stop. On the limited adapter and on battery it
+        // hands Balanced fans back with the same commands (managed owned Stop
+        // admits any fresh reading that agrees with Windows).
         for event in [true, false] {
             let r = if event {
                 power_change_rig(15, now, [0; 2], [1; 2]).await
@@ -8115,7 +8165,7 @@ async fn fan_manual_readback_after_a_power_change_keeps_its_existing_outcomes() 
             };
             let owned = owner_row(&r, 30);
             r.origin.stop();
-            if now == 10 && !event {
+            if !event {
                 r.stop().await;
                 assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50);
                 assert_eq!(fan_rows(&r).last().unwrap()["fan"]["source"], 0);
@@ -11480,9 +11530,15 @@ mod request_triggers;
 #[path = "thermal_policy.rs"]
 mod thermal_policy;
 
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_battery.rs"]
+mod fan_battery;
 #[cfg(feature = "service-battery-policy-v1")]
 #[path = "fan_publication.rs"]
 mod fan_publication;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_silent.rs"]
+mod fan_silent;
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override.rs"]
 mod firmware_override;

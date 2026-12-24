@@ -126,6 +126,18 @@ async fn in_memory_observe_state_dispatches_only_admitted_fresh_reads() {
         refusal(&reply);
     }
 
+    // A reply that read a live sensor is answered though its performance read
+    // failed.
+    let mut live = expected["status"].clone();
+    live["writesBlocked"] = json!(true);
+    live["liveReadings"] = json!({"batteryPowerFlowMilliwatts":-25000,"fan1Rpm":null,"fan2Rpm":null,"cpuTemperatureCelsius":null,"gpuTemperatureCelsius":null});
+    let (result, reply) = serve(request, SYSTEM, port(Some(live))).await;
+    result.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&reply[4..]).unwrap()["success"],
+        true
+    );
+
     for logon in [Logon::Interactive, Logon::RemoteInteractive] {
         let source = port(Some(expected["status"].clone()));
         let reads = source.reads.clone();

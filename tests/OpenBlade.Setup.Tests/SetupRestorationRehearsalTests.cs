@@ -1,5 +1,6 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 using static OpenBlade.Setup.Tests.NativeGuardianRehearsalTests;
 
 namespace OpenBlade.Setup.Tests;
@@ -7,8 +8,11 @@ namespace OpenBlade.Setup.Tests;
 // What a refused upgrade or uninstall leaves behind once Setup has begun to
 // take the installed version away. RehearsedComputer explains what is real, and
 // no run on it may start a Service beside a guardian that may own the fans.
-public sealed class SetupRestorationRehearsalTests
+public sealed class SetupRestorationRehearsalTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string Incomplete = "Setup did not finish and could not put everything back. Restart the computer, then run Setup again.";
 
     private const string FirstRetirementRecord = "a retirement proof", ExitRecord = "exited-";

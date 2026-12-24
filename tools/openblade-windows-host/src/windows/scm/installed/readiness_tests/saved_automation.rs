@@ -71,6 +71,9 @@ async fn the_active_application_and_its_laptop_behavior_are_published() {
     let status = rig.get().await["status"].clone();
     assert_eq!(status["activeApplicationProfileId"], GAME);
     assert_eq!(status["effectiveLaptopBehavior"]["isConfigured"], false);
+    // Stop hands the fans that request applied back on a known source only.
+    rig.metadata.store(1, Ordering::Release);
+    rig.port.state.lock().unwrap().windows_on_battery = None;
     rig.stop().await;
 }
 

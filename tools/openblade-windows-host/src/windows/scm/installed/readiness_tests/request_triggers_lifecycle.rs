@@ -10,6 +10,8 @@ use openblade_domain::power_setting::{PBT_POWERSETTINGCHANGE, PowerSetting};
 #[cfg(feature = "service-thermal-convergence-v1")]
 #[path = "thermal_convergence_loop.rs"]
 mod convergence_loop;
+#[path = "fan_battery_lifecycle.rs"]
+mod fan_battery_lifecycle;
 #[cfg(feature = "service-fan-curve-v1")]
 #[path = "fan_curve_loop.rs"]
 mod fan_curve_loop;

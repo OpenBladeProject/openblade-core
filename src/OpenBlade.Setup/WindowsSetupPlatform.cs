@@ -696,13 +696,6 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal Task VerifyCandidateServiceHealthAsync(
         SetupCandidateLaunch expectedLaunch,
         ISetupRetainedCandidateLaunch retainedLaunch,
-        CancellationToken cancellationToken)
-        => VerifyCandidateServiceHealthAsync(expectedLaunch, retainedLaunch,
-            WindowsSetupCandidateService.ReadAsync, SetupServiceHealthProbe.CreateCandidate(), cancellationToken);
-
-    internal Task VerifyCandidateServiceHealthAsync(
-        SetupCandidateLaunch expectedLaunch,
-        ISetupRetainedCandidateLaunch retainedLaunch,
         Func<CancellationToken, Task<SetupCandidateServiceObservation>> readService,
         SetupServiceHealthProbe probe,
         CancellationToken cancellationToken)

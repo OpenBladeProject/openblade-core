@@ -48,6 +48,8 @@ pub fn performance_source_eligible(preset: i32, source: i32) -> bool {
 /// classification (managed `PowerSource.ExternalUnknown`). It selects no
 /// power-profile slot and is never promoted to full or limited power.
 pub const UNCLASSIFIED_EXTERNAL: i32 = 3;
+/// Managed `PowerSource.Battery`: battery power as a fresh class reading.
+pub const BATTERY: i32 = 1;
 
 /// Explicit-override eligibility. On unclassified external power managed
 /// admits only ordinary explicit overrides (`ProfileAutomationState`

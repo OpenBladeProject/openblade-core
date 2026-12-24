@@ -1,13 +1,18 @@
 using System.Security.Cryptography;
 using System.Xml.Linq;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
 // Bundles that carry the native and the managed images together. The extractor tests cover the
 // shared layouts, which stay readable.
-public sealed class WindowsNativePayloadPathsTests
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+public sealed class WindowsNativePayloadPathsTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string Version = "65535.1.2.3";
     private const string ServicePath = @"payload\native\openblade-windows-service-candidate.exe";
     private const string AgentPath = @"payload\native\openblade-windows-agent-candidate.exe";

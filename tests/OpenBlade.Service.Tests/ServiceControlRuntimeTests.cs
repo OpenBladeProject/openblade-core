@@ -5,11 +5,14 @@ using OpenBlade.Contracts;
 using OpenBlade.Core.Native;
 using OpenBlade.Protocol;
 using OpenBlade.Service;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Service.Tests;
 
 public sealed partial class ServiceControlRuntimeTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+
     [Fact]
     public async Task PadlessLifecycle_NormalBuildRejectsRequestWithoutDeviceWrites()
     {
@@ -31927,7 +31930,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
     public void Dispose()
     {
-        DisposeHandbackFixtures();
+        fixtures.Dispose();
         if (Directory.Exists(directory))
         {
             Directory.Delete(directory, recursive: true);

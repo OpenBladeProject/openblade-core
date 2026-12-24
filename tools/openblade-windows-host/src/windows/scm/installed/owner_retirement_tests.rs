@@ -55,7 +55,7 @@ fn first(rows: &[u8], count: usize) -> Vec<u8> {
 /// at that moment leaves.
 fn assert_left_unretired(root: &OwnerRoot, store: &mut Store, why: &str, case: &str) {
     let before = on_disk(root);
-    let error = store.retire_active(record_end()).unwrap_err().to_string();
+    let error = store.retire_unhurried().unwrap_err().to_string();
     assert!(error.ends_with(why), "{case}: {error}");
     assert!(on_disk(root) == before, "{case}");
     assert_eq!(store.last.as_ref().unwrap().phase, Phase::Active, "{case}");
@@ -80,10 +80,10 @@ fn a_run_retires_over_a_settled_journal_only() {
                 // The row settles after all, and the run can end cleanly.
                 append(&store, &rows[first(&rows, written).len()..]);
             }
-            store.retire_active(record_end()).unwrap();
+            store.retire_unhurried().unwrap();
             // Again is no other record.
             let before = on_disk(&root);
-            store.retire_active(record_end()).unwrap();
+            store.retire_unhurried().unwrap();
             assert!(on_disk(&root) == before, "{case}");
             drop(store);
             assert_eq!(next_start(&root), None, "{case}");
@@ -94,7 +94,7 @@ fn a_run_retires_over_a_settled_journal_only() {
 /// Whether Stop ended both runs, and what the owner history ended in when the
 /// read run's record was due. `publishes` says whether it can be written.
 fn stop(store: &mut Store, root: &OwnerRoot, publishes: bool) -> (bool, Option<Phase>) {
-    let (until, mut at) = (record_end(), None);
+    let (until, mut at) = (Instant::now() + std::time::Duration::from_secs(60), None);
     let ended = store.retire_runs(until, |end| {
         assert_eq!(end, until, "the records share one end");
         at = last_on_disk(root);
@@ -153,7 +153,7 @@ fn a_run_that_owns_the_fans_is_not_retired() {
         };
         assert_left_unretired(&root, &mut store, why, &format!("{next} rows"));
     }
-    store.retire_active(record_end()).unwrap();
+    store.retire_unhurried().unwrap();
     drop(store);
     assert_eq!(next_start(&root), None);
 }
@@ -238,7 +238,7 @@ fn the_rows_after_the_last_roll_decide() {
     let settled = first(&ends.rows("confirmed", &nonce, 2)[..], 6);
     let submitted = ends.rows("submitted", &nonce, 2).len();
     append(&store, &settled[submitted..]);
-    store.retire_active(record_end()).unwrap();
+    store.retire_unhurried().unwrap();
     drop(store);
     // Stop has no time to authenticate what is sealed. The next start does.
     let segment = root.path("thermal-history/segment-00000000000000000001.bin");
@@ -256,7 +256,7 @@ fn a_process_without_a_run_retires_nothing() {
     drop(store);
     let before = on_disk(&root);
     let mut reader = root.store().unwrap();
-    reader.retire_active(record_end()).unwrap();
+    reader.retire_unhurried().unwrap();
     assert!(on_disk(&root) == before);
 }
 
@@ -269,7 +269,7 @@ fn a_held_stage_does_not_keep_a_run_from_retiring() {
     let mut store = root.active('4');
     std::fs::write(root.path(RECORD_STAGE), b"left").unwrap();
     let holder = Oplock::attributes(&root.path(RECORD_STAGE));
-    store.retire_active(record_end()).unwrap();
+    store.retire_unhurried().unwrap();
     assert!(holder.break_requested());
     assert_eq!(store.last.as_ref().unwrap().phase, Phase::Retired);
     drop(store);
@@ -308,7 +308,7 @@ fn failed(root: &OwnerRoot, records: usize, (step, published): (&'static str, bo
     let opened = store.activate_injected(reservation('4'));
     assert_eq!(opened.is_err(), records < 2);
     if records >= 2 {
-        assert!(store.retire_active(record_end()).is_err());
+        assert!(store.retire_unhurried().is_err());
     }
     assert!(cut.load(Ordering::Relaxed));
     store
@@ -324,7 +324,7 @@ fn a_stop_goes_on_from_a_record_that_failed() {
         let case = format!("{:?}-{}", RUN[records], step.0);
         let root = OwnerRoot::new(&format!("retire-on-{case}"));
         let mut store = failed(&root, records, step);
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
         // An activation that failed before its Active record opened nothing.
         let opened = records > 1 || (records, step.1) == (1, true);
         let reserved = (records, step.1) != (0, false);
@@ -336,7 +336,7 @@ fn a_stop_goes_on_from_a_record_that_failed() {
         assert_eq!(last_on_disk(&root), reserved.then_some(last), "{case}");
         // Again is no other record.
         let before = on_disk(&root);
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
         assert!(on_disk(&root) == before, "{case}");
         assert_eq!(
             store.files.records,
@@ -363,7 +363,7 @@ fn a_record_in_doubt_counts_only_when_it_is_found() {
         let refused = |store: &mut Store, case: &str| {
             let before = on_disk(&root);
             for _ in 0..2 {
-                let error = store.retire_active(record_end()).unwrap_err().to_string();
+                let error = store.retire_unhurried().unwrap_err().to_string();
                 assert!(error.ends_with(WHY), "{case}: {error}");
             }
             assert!(store.activate_injected(reservation('5')).is_err(), "{case}");
@@ -386,7 +386,7 @@ fn a_record_in_doubt_counts_only_when_it_is_found() {
             refused(&mut store, &format!("{case} another"));
         }
         std::fs::write(root.path(&name), &record).unwrap();
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
         assert_eq!(last_on_disk(&root), Some(Phase::Retired), "{case}");
     }
 }
@@ -472,7 +472,7 @@ fn a_stop_whose_time_is_over_publishes_nothing() {
     assert!(crate::held_file::outlasted(&error), "{error:?}");
     assert_eq!(last_on_disk(&root), Some(Phase::Retiring));
     store.history_boundary = None;
-    store.retire_active(record_end()).unwrap();
+    store.retire_unhurried().unwrap();
     assert_eq!(last_on_disk(&root), Some(Phase::Retired));
 }
 
@@ -506,7 +506,7 @@ fn a_cut_at_any_step_of_an_owner_record_leaves_a_readable_history() {
         };
         assert_eq!(later.activate_injected(next).is_ok(), clean, "{case}");
         if clean {
-            later.retire_active(record_end()).unwrap();
+            later.retire_unhurried().unwrap();
             assert!(!root.path(RECORD_STAGE).exists(), "{case}");
         }
     }
