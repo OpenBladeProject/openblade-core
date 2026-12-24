@@ -173,22 +173,20 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 1 | `SessionInterrupted` | `Unclean::UndrainedLaunch`, `Unclean::UnretiredOwner` |
 | 2 | `SessionRecordUnreadable` | `Unclean::OwnerSeal`, `Unclean::ThermalStage`, `Unclean::ThermalHistory` |
 | 3 | `SessionRecordFull` | `Unclean::OwnerBudget` |
-| 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled` |
+| 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled`, or a journal row this process left unsettled (`Storage::row_left_open`) |
 | 5 | `FansNotReturned` | `Unclean::FanOwned` |
 | 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
 | 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
-| 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored or settled (`Storage::journal_held`) |
+| 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`) |
 
 `Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
-causes hold, it names 8 before 6, then what the last process left, then 7 before
-9: what went wrong in this process says what to do now.
+causes hold, it names 8 before 6, then what the last process left, then a row
+this process left unsettled, then 7 before 9.
 
 Only a cause that stays until the process ends gives a reason. These block
 writes without one:
 
-- A write in doubt. It reports `unconfirmedWrites`, and Check current state
-  can settle it.
 - A read that failed or is too old, low power, a locked or remote session and
   another controller. Each ends by itself or with the next read.
 - Saved settings that could not be opened. The same refusal comes from a
@@ -197,10 +195,27 @@ writes without one:
 - A Stop that is running. It ends the custody too, but not because the
   installation changed.
 
-After value 9 the Service sends no more writes, and Check current state cannot
-end that, so the Tray asks for a restart. The controls come back when the
-failure left nothing behind. A stage or an unsettled row that it did leave is an unclean
-end, and the next start names it with one of values 1 to 5.
+A change that stopped after its first journal row leaves that row unsettled: a
+write whose result the laptop did not confirm, or a later row that could not be
+stored. The Service never repeats it and refuses every later change. Check
+current state does not end that either, so the Tray does not offer it. The
+status gives value 4 once that change has ended, and so does the next start,
+which finds the same row. When the intent row was left as a half-written stage,
+the next start gives value 2 instead.
+
+Value 9 means that nothing known was left behind: the first row of a change
+could not be stored, and no command was sent. The Tray asks for a restart, and
+the controls come back when the failure left no stage and no row. If it did
+leave one, the next start names it with value 2 or 4.
+
+An interrupted fan change is an unsettled row too, and today value 4 names it at
+once. A Service that reads the fans again after an interruption may close that
+row within about 15 seconds. While such a reading is due, the row must not give a
+reason, or the message would appear and go away again. `Storage::row_left_open`
+is the place for that: it leaves out a fan row until a reading has looked at the
+fans and left the row open. Until then the status has `writesBlocked` and
+`unconfirmedWrites` without a reason. A later reading that closes the row also
+ends the reason.
 
 Value 7 belongs to the signed-in user's settings. Another caller does not get
 it, and settings opened for another user start without it. The Service process

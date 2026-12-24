@@ -513,7 +513,8 @@ public enum ControlsOffReason
     SessionRecordUnreadable = 2,
     // The record of earlier sessions has no room for another one.
     SessionRecordFull = 3,
-    // An earlier change may have been submitted and was never confirmed.
+    // A change may have been submitted and was never confirmed, in this session of
+    // the service or an earlier one.
     ChangeUnconfirmed = 4,
     // An earlier session never gave the fans back to firmware Automatic.
     FansNotReturned = 5,
@@ -523,7 +524,8 @@ public enum ControlsOffReason
     SavedSettingsUnreadable = 7,
     // The installed files of the running service no longer verify.
     InstallationUnverified = 8,
-    // The record that goes with a change was not stored.
+    // The record that goes with a change was not stored, and nothing known was
+    // left behind.
     ChangeNotRecorded = 9,
 }
 

@@ -1045,6 +1045,17 @@ impl Storage {
             s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress))
         })
     }
+    /// Whether the journal's last row is not settled and nothing in this
+    /// process will settle it, so the controls stay off and the next start
+    /// finds the same doubt (`continuity::rows_in_doubt`). Such a row refuses
+    /// every later request's row (`append`), and only its own running job adds
+    /// to it. A reading that can still close the row this process left open
+    /// must be left out here while it is due; no such reading exists yet.
+    pub(super) fn row_left_open(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.last.as_ref().is_some_and(|e| !settled(e.progress)))
+    }
     /// The subsystem whose write may have been submitted and is not settled
     /// (`observation::subsystem`): the last row's, and every journaled one
     /// while an intent row's publication or the row itself is unknown. A
@@ -1565,7 +1576,8 @@ impl Storage {
             .is_ok_and(|s| s.configuration_failed || s.configuration_changed)
     }
     /// Whether this store gave its journal up, because a record of a change was
-    /// not stored or settled, unless `configuration_held` says why it stopped.
+    /// not stored or settled. `row_left_open` or `configuration_held` says more
+    /// where it holds as well; alone, this leaves nothing known behind.
     /// Nothing in this process releases that either: another read finds the
     /// same store, and only the next start reads the journal afresh.
     pub(super) fn journal_held(&self) -> bool {

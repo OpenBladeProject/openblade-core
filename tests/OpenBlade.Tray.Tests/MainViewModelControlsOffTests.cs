@@ -186,6 +186,34 @@ public sealed partial class MainViewModelTests
         }
     }
 
+    // The native service names a write it could not confirm, and Check current state
+    // cannot settle that one. The managed service sends no reason, and there it can.
+    [Theory]
+    [InlineData(ControlsOffReason.ChangeUnconfirmed, false)]
+    [InlineData(ControlsOffReason.None, true)]
+    public async Task AnUnconfirmedWrite_OffersCheckCurrentStateOnlyWithoutAReason(
+        ControlsOffReason reason, bool offered)
+    {
+        using var culture = new CultureScope("en-US");
+        var client = new FakeServiceClient();
+        var dispatcher = new RecordingDispatcher();
+        await using var viewModel = new MainViewModel(client, dispatcher);
+        await viewModel.StartAsync();
+        await PushAsync(client, dispatcher, CreateStatus(verified: true, blocked: true) with
+        {
+            WritesBlocked = true,
+            UnconfirmedWrites = [DeviceSubsystem.Fans],
+            ControlsOffReason = reason,
+        });
+
+        Assert.Equal(offered, viewModel.CanCheckCurrentState);
+        Assert.Equal(offered, viewModel.ShowHardwareControlStateCheck);
+        Assert.Equal(
+            offered,
+            viewModel.HardwareControlUnavailableMessage.Contains(
+                "Select Check current state", StringComparison.Ordinal));
+    }
+
     // A service that could not start reading has not verified the laptop either.
     [Fact]
     public async Task ControlsOffReason_ExplainsAnUnverifiedLaptopAndNotifies()

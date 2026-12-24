@@ -153,16 +153,22 @@ pub(in crate::installed) struct Lasting {
     pub(in crate::installed) reader_lost: bool,
     /// The process found an unclean end before it.
     pub(in crate::installed) unclean: Option<Unclean>,
+    /// This process left the journal's last row unsettled and runs no write
+    /// (`Storage::row_left_open`): what the next start calls
+    /// `Unclean::ThermalUnsettled`.
+    pub(in crate::installed) row_open: bool,
     /// The saved settings were not stored, or changed outside this process
     /// (`Storage::configuration_held`).
     pub(in crate::installed) settings_held: bool,
     /// A record of a change was not stored or settled (`Storage::journal_held`).
-    /// It stays set beside `settings_held`, which names the cause then.
+    /// It stays set beside `row_open` and `settings_held`, which name the cause
+    /// then. Alone it means that nothing known was left behind.
     pub(in crate::installed) journal_held: bool,
 }
 impl Lasting {
     /// The one mapping to the contract's reasons. What went wrong in this
-    /// process comes first: it says what to do now.
+    /// process comes first where it says what to do now. A row it left open
+    /// comes with what the last process left: a restart does not close it.
     pub(in crate::installed) fn reason(self) -> Option<ControlsOff> {
         if self.installation_lost {
             return Some(ControlsOff::InstallationUnverified);
@@ -180,6 +186,7 @@ impl Lasting {
             Some(Unclean::OwnerBudget) => Some(ControlsOff::SessionRecordFull),
             Some(Unclean::ThermalUnsettled) => Some(ControlsOff::ChangeUnconfirmed),
             Some(Unclean::FanOwned) => Some(ControlsOff::FansNotReturned),
+            None if self.row_open => Some(ControlsOff::ChangeUnconfirmed),
             None if self.settings_held => Some(ControlsOff::SavedSettingsUnreadable),
             None => self.journal_held.then_some(ControlsOff::ChangeNotRecorded),
         }
@@ -278,7 +285,7 @@ impl Store {
 /// What the rows after the last roll leave in doubt. A roll closes only a
 /// settled segment with no owned fan (`thermal_history::Sealed`), so
 /// they decide for the whole journal.
-pub(super) fn rows_in_doubt(tail: &[u8]) -> Option<Unclean> {
+pub(in crate::installed) fn rows_in_doubt(tail: &[u8]) -> Option<Unclean> {
     let Ok((_, last, owners)) = crate::thermal_history::rows_with_owners(tail, |_, _| Ok(()))
     else {
         return Some(Unclean::ThermalHistory);

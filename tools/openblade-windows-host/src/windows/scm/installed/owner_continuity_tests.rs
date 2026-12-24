@@ -822,12 +822,14 @@ fn every_reason_says_what_is_off_and_what_to_do() {
 
 /// Every unclean end has its reason, and with nothing lasting there is none.
 /// What went wrong in this process comes before what the last one left, and
-/// that before the saved settings.
+/// that before a row this one left open. The saved settings come next, and a
+/// record that was not stored last.
 #[test]
 fn every_lasting_cause_has_one_reason() {
     let reason = |unclean| {
         Lasting {
             unclean: Some(unclean),
+            row_open: true,
             settings_held: true,
             journal_held: true,
             ..Lasting::default()
@@ -857,6 +859,8 @@ fn every_lasting_cause_has_one_reason() {
     assert_eq!(lasting.reason(), Some(ControlsOff::ChangeNotRecorded));
     lasting.settings_held = true;
     assert_eq!(lasting.reason(), Some(ControlsOff::SavedSettingsUnreadable));
+    lasting.row_open = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangeUnconfirmed));
     lasting.unclean = Some(Unclean::FanOwned);
     lasting.reader_lost = true;
     assert_eq!(lasting.reason(), Some(ControlsOff::LaptopReadUnavailable));

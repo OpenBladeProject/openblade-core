@@ -3,6 +3,7 @@
 //! one, and each comes with `writesBlocked`.
 use super::super::super::Publication;
 use super::*;
+use crate::installed::readiness::ownership::durable::continuity::{Lasting, rows_in_doubt};
 use crate::service_status::{Snapshot, observation::ControlsOff};
 use tokio::sync::watch;
 
@@ -140,8 +141,7 @@ async fn changed_settings_are_named_until_the_next_start() {
 }
 
 /// A refusal a later request can end blocks writes and gives no reason: a
-/// store that refuses this session, and a write in doubt, which
-/// `unconfirmedWrites` names.
+/// store that refuses this session.
 #[tokio::test]
 async fn a_passing_refusal_gives_no_reason() {
     let rig = Rig::new(MemoryFiles::default());
@@ -150,46 +150,118 @@ async fn a_passing_refusal_gives_no_reason() {
     assert_eq!(rig.set(92, value(2, 1)).await["result"]["status"], 2);
     assert_eq!(reason(&answered(&rig).await), 0);
     rig.custody.write_denied.store(false, Ordering::Release);
-    {
-        let mut port = rig.port.state.lock().unwrap();
-        port.mismatch_after = Some(port.writes + 2);
-    }
-    assert_eq!(rig.set(93, value(2, 1)).await["result"]["status"], 2);
-    let doubted = answered(&rig).await;
-    assert!(blocked(&doubted));
-    assert_eq!(reason(&doubted), 0);
+    assert_eq!(rig.set(93, value(2, 1)).await["result"]["status"], 1);
+    assert_eq!(reason(&answered(&rig).await), 0);
+    rig.stop().await;
 }
 
-/// A journal row that was not stored, Prepared or intent, holds every write of
-/// this process, and no later read ends that. The next start is free when
-/// nothing was left behind.
+/// How a change of the test below ends.
+#[derive(Clone, Copy, Debug)]
+enum Ends {
+    /// Its Prepared row is not published, in this way (`fail_prepared`).
+    Prepared(u8),
+    /// Its first intent row is not published, in this way
+    /// (`fail_first_intent`).
+    Intent(u8),
+    /// The row of this progress is not published and leaves nothing.
+    Row(u8),
+    /// The laptop reads another state back.
+    Doubted,
+}
+
+/// A change this process cannot finish holds its every write, and no later
+/// read ends that. One that left an unsettled row reads as the next start
+/// will name it, whether or not the row after it failed; only one that left
+/// nothing known is a record that was not stored. What a failed publication
+/// left behind unseen is for the next start to find.
 #[tokio::test]
-async fn an_unstored_journal_row_is_named_until_the_next_start() {
-    for intent in [false, true] {
+async fn an_unfinished_change_is_named_as_the_next_start_names_it() {
+    use ControlsOff::{ChangeNotRecorded, ChangeUnconfirmed, SessionRecordUnreadable};
+    for (ends, writes, now, next) in [
+        (Ends::Prepared(1), 0, ChangeNotRecorded, None),
+        (
+            Ends::Prepared(2),
+            0,
+            ChangeNotRecorded,
+            Some(SessionRecordUnreadable),
+        ),
+        (
+            Ends::Prepared(4),
+            0,
+            ChangeNotRecorded,
+            Some(ChangeUnconfirmed),
+        ),
+        (
+            Ends::Intent(1),
+            0,
+            ChangeUnconfirmed,
+            Some(SessionRecordUnreadable),
+        ),
+        (
+            Ends::Intent(3),
+            0,
+            ChangeUnconfirmed,
+            Some(ChangeUnconfirmed),
+        ),
+        (Ends::Row(2), 1, ChangeUnconfirmed, Some(ChangeUnconfirmed)),
+        (Ends::Row(5), 2, ChangeUnconfirmed, Some(ChangeUnconfirmed)),
+        (Ends::Doubted, 2, ChangeUnconfirmed, Some(ChangeUnconfirmed)),
+    ] {
         let rig = Rig::new(MemoryFiles::default());
-        if intent {
-            rig.files.fail_first_intent.store(1, Ordering::Release);
-        } else {
-            rig.files.fail_prepared.store(1, Ordering::Release);
+        let files = &rig.files;
+        match ends {
+            Ends::Prepared(cut) => files.fail_prepared.store(cut, Ordering::Release),
+            Ends::Intent(cut) => files.fail_first_intent.store(cut, Ordering::Release),
+            Ends::Row(progress) => files.fail_row.store(progress, Ordering::Release),
+            Ends::Doubted => rig.port.state.lock().unwrap().mismatch_after = Some(2),
         }
         assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
-        rig.files.fail_first_intent.store(0, Ordering::Release);
-        rig.files.fail_prepared.store(0, Ordering::Release);
+        for fault in [
+            &files.fail_prepared,
+            &files.fail_first_intent,
+            &files.fail_row,
+        ] {
+            fault.store(0, Ordering::Release);
+        }
         for _ in 0..2 {
             let held = answered(&rig).await;
-            assert_eq!(reason(&held), ControlsOff::ChangeNotRecorded as i32);
-            assert!(blocked(&held));
+            assert_eq!(reason(&held), now as i32, "{ends:?}");
+            assert!(blocked(&held), "{ends:?}");
         }
         assert_eq!(rig.set(92, value(1, 1)).await["result"]["status"], 2);
-        assert_eq!(rig.port.state.lock().unwrap().writes, 0);
-        if !intent {
-            let restarted = Rig::restarted(rig.files.clone());
-            let status = answered(&restarted).await;
-            assert_eq!(reason(&status), 0);
-            assert!(!blocked(&status));
-            restarted.stop().await;
-        }
+        assert_eq!(rig.port.state.lock().unwrap().writes, writes, "{ends:?}");
         rig.stop().await;
+
+        // What production's custody finds at the next start
+        // (`Store::journal_in_doubt`).
+        let unclean = if files
+            .read("thermal-mutation.journal.pending")
+            .unwrap()
+            .is_some()
+        {
+            Some(Unclean::ThermalStage)
+        } else {
+            let journal = files.read("thermal-mutation.journal").unwrap();
+            rows_in_doubt(&journal.unwrap_or_default())
+        };
+        let named = Lasting {
+            unclean,
+            ..Lasting::default()
+        };
+        assert_eq!(named.reason(), next, "{ends:?}");
+        if unclean == Some(Unclean::ThermalStage) {
+            continue;
+        }
+        let restarted = Rig::restarted(files.clone());
+        *restarted.custody.unclean.lock().unwrap() = unclean;
+        let status = answered(&restarted).await;
+        assert_eq!(
+            reason(&status),
+            next.map_or(0, |next| next as i32),
+            "{ends:?}"
+        );
+        assert_eq!(blocked(&status), next.is_some(), "{ends:?}");
+        restarted.stop().await;
     }
 }
 

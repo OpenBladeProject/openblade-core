@@ -158,6 +158,9 @@ struct MemoryFiles {
     fail_battery_settled: Arc<AtomicBool>,
     fail_prepared: Arc<AtomicU8>,
     fail_first_intent: Arc<AtomicU8>,
+    /// The progress of a journal row whose publication fails and leaves
+    /// nothing, 0 for none.
+    fail_row: Arc<AtomicU8>,
     first_intent_bytes: Arc<StdMutex<Option<Vec<u8>>>>,
     prepared_attempts: Arc<AtomicUsize>,
     submission_intent_attempts: Arc<AtomicUsize>,
@@ -371,6 +374,10 @@ impl Files for MemoryFiles {
                 .take_if(|(row, _)| progress == Some(*row));
             if let Some((_, time)) = paced {
                 spend_replace(time);
+            }
+            let cut = self.fail_row.load(Ordering::Acquire);
+            if cut != 0 && progress == Some(cut.into()) {
+                return Err(io::Error::other("injected journal row failure"));
             }
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).

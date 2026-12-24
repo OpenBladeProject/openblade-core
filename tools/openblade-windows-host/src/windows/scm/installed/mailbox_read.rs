@@ -1753,6 +1753,10 @@ pub(super) struct WriteFence {
     /// The same for a write no journal row records: the latched lighting doubt
     /// and an uncertain GPU clock submission.
     pub(super) in_doubt: u8,
+    /// The journal's last row is not settled and nothing in this process will
+    /// settle it (`Storage::row_left_open`). A write that is still running
+    /// leaves such a row too (`ReadSource::derive_writes_blocked`).
+    pub(super) row_open: bool,
     /// The saved settings hold every write until this process ends
     /// (`Storage::configuration_held`).
     pub(super) settings_held: bool,
@@ -1809,6 +1813,10 @@ pub(super) struct ReadSource {
     // A read job ended in an error, and its custody was revoked for it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     reader_lost: Rc<std::cell::Cell<bool>>,
+    // Whether the journal ended in an unsettled row before the running write
+    // job (`job_started`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    row_open_before: Rc<std::cell::Cell<bool>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     phase: Rc<std::cell::Cell<MutationPhase>>,
     // Retain original request/owner proof after uncertain settlement; never retry.
@@ -2008,6 +2016,8 @@ impl ReadSource {
             activated: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             reader_lost: Rc::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            row_open_before: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             phase: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3434,13 +3444,15 @@ impl ReadSource {
     /// keeps the controls off until this process ends.
     pub(super) fn derive_writes_blocked(&self, value: Snapshot) -> Snapshot {
         let fence = self.write_fence();
+        let running = self.runs_its_row(fence);
         let unclean = self.lease.unclean_end();
         let lasting = Lasting {
             installation_lost: self.lease.installation_lost(),
             reader_lost: self.reader_lost.get(),
             unclean,
-            settings_held: fence.settings_held,
-            journal_held: fence.journal_held,
+            row_open: fence.row_open && !running,
+            settings_held: fence.settings_held && !running,
+            journal_held: fence.journal_held && !running,
         };
         value
             .with_recovery_only(unclean.map(Unclean::message))
@@ -3449,11 +3461,22 @@ impl ReadSource {
             .with_unconfirmed_writes(self.unconfirmed(fence))
             .with_derived_writes_blocked(!self.settled())
     }
+    /// Registers the write job that is about to run.
+    fn job_started(&self) {
+        self.row_open_before.set(self.write_fence().row_open);
+        self.phase.set(MutationPhase::Active);
+    }
+    /// Whether the running write job owns the journal's unsettled row, so what
+    /// it leaves is not known yet. A row left before the job is another's: no
+    /// job adds a row over it, and a lighting or keyboard job may still run.
+    fn runs_its_row(&self, fence: WriteFence) -> bool {
+        self.phase.get() == MutationPhase::Active && fence.row_open && !self.row_open_before.get()
+    }
     /// Managed `UnconfirmedWrites` (`observation::subsystem` bits): the
-    /// journal's row, which names nothing while a write job is still running,
-    /// and the doubts no row records.
+    /// journal's row, which names nothing while its own write job is still
+    /// running, and the doubts no row records.
     fn unconfirmed(&self, fence: WriteFence) -> u8 {
-        if self.phase.get() == MutationPhase::Active {
+        if self.runs_its_row(fence) {
             fence.in_doubt
         } else {
             fence.unconfirmed | fence.in_doubt
@@ -3488,7 +3511,8 @@ impl ReadSource {
         }
         fence
     }
-    /// The durable journal's fence, and whether every read succeeded. A
+    /// The durable journal's fence, and whether every read succeeded. A row it
+    /// ends in is an earlier process's, which `ReadCustody::unclean_end` names. A
     /// replace stage left behind (`thermal-mutation.journal.pending`) makes
     /// every store open refuse, so it blocks as pending, as does a read that
     /// fails. The per-user markers (manual overrides, battery recovery) cannot
@@ -3499,6 +3523,7 @@ impl ReadSource {
             owns_hyperboost: false,
             unconfirmed: subsystem::JOURNALED,
             in_doubt: 0,
+            row_open: false,
             settings_held: false,
             journal_held: false,
         };
@@ -3539,6 +3564,7 @@ impl ReadSource {
                 owns_hyperboost,
                 unconfirmed,
                 in_doubt: 0,
+                row_open: false,
                 settings_held: false,
                 journal_held: false,
             },
@@ -3802,7 +3828,7 @@ impl ReadSource {
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
-        self.phase.set(MutationPhase::Active);
+        self.job_started();
         let result = if permit.is_battery() {
             worker
                 .observe_with_budget(deadline, None, std::time::Duration::from_secs(6))
@@ -3938,7 +3964,7 @@ impl ReadSource {
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
-        self.phase.set(MutationPhase::Active);
+        self.job_started();
         // Every job here, temporary charge included, runs under the recipe
         // budget, so its own deadline is the bound: 6 s for battery, temporary
         // charge, performance and fan requests (`readiness::mutation_budget`)
@@ -4223,28 +4249,46 @@ mod tests {
     }
 
     /// A row whose write is still running is not in doubt; a doubt no row
-    /// records stays named beside it.
+    /// records stays named beside it. Once that write has ended, the row keeps
+    /// the controls off, and a later job without a row changes nothing.
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[tokio::test]
     async fn a_write_in_flight_names_no_unconfirmed_subsystem() {
         let (source, ..) = compose(BlockAt::Verify);
-        source.retain_write_fence(Rc::new(|| {
+        let row = Rc::new(std::cell::Cell::new(false));
+        let open = row.clone();
+        source.retain_write_fence(Rc::new(move || {
             Some(WriteFence {
                 pending: true,
-                unconfirmed: subsystem::BATTERY,
+                unconfirmed: if open.get() { subsystem::BATTERY } else { 0 },
                 in_doubt: subsystem::LIGHTING,
+                row_open: open.get(),
+                // A row its job could not store gave the store up as well.
+                settings_held: open.get(),
+                journal_held: open.get(),
                 ..WriteFence::default()
             })
         }));
-        for (phase, expected) in [
-            (MutationPhase::Idle, serde_json::json!([2, 3])),
-            (MutationPhase::Active, serde_json::json!([3])),
-            (MutationPhase::Fenced, serde_json::json!([2, 3])),
+        let expect = |unconfirmed: serde_json::Value, reason: i32| {
+            let value = serde_json::to_value(source.derive_writes_blocked(status(0))).unwrap();
+            assert_eq!(value["unconfirmedWrites"], unconfirmed);
+            assert_eq!(value["controlsOffReason"], reason);
+            assert_eq!(value["writesBlocked"], true);
+        };
+        let unconfirmed = ControlsOff::ChangeUnconfirmed as i32;
+        source.job_started();
+        row.set(true);
+        expect(serde_json::json!([3]), 0);
+        for phase in [
+            MutationPhase::ReaderDrain,
+            MutationPhase::Idle,
+            MutationPhase::Fenced,
         ] {
             source.phase.set(phase);
-            let value = serde_json::to_value(source.derive_writes_blocked(status(0))).unwrap();
-            assert_eq!(value["unconfirmedWrites"], expected);
+            expect(serde_json::json!([2, 3]), unconfirmed);
         }
+        source.job_started();
+        expect(serde_json::json!([2, 3]), unconfirmed);
         source.phase.set(MutationPhase::Idle);
     }
 

@@ -1343,6 +1343,7 @@ impl Runtime {
                 owns_hyperboost,
                 unconfirmed: store.unconfirmed(),
                 in_doubt,
+                row_open: store.row_left_open(),
                 settings_held: store.configuration_held(),
                 journal_held: store.journal_held(),
             })
