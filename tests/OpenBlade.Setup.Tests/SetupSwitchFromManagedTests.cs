@@ -12,8 +12,8 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
     internal const string NotOff = "OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again.";
     internal const string LaptopControl = "OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again.";
     internal const string EarlierSettings = "OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again.";
-    internal const string Invalid = "OpenBlade could not read its saved data (hyperboost-ownership.json). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.";
-    internal const string InvalidLaptopControl = "OpenBlade could not read its saved data (laptop-control-pending.json). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.";
+    internal const string Invalid = "OpenBlade could not read its saved data (hyperboost-ownership.json). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.";
+    internal const string InvalidLaptopControl = "OpenBlade could not read its saved data (laptop-control-pending.json). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.";
     internal const string NothingChanged = " Nothing was changed.";
     private const int OwnedConfirmed = 1, RestorePending = 2, Relinquished = 3;
 
@@ -105,7 +105,7 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
     public void ADataFolderThatIsNotProtectedIsRefused()
     {
         var record = new SetupSwitchFromManaged(folder.Root, _ => throw new UnauthorizedAccessException("others may change it"), Accounts(lookup: 122));
-        string expected = $"OpenBlade could not read its saved data ({Path.GetFileName(folder.Root)}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.";
+        string expected = $"OpenBlade could not open its data folder ({folder.Root}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.";
         Assert.Equal(expected + NothingChanged, record.DescribeRefusalBeforeStop());
         Assert.Equal(expected, Assert.Throws<InvalidOperationException>(record.RequireFinishedAfterStop).Message);
     }
@@ -254,7 +254,7 @@ public sealed class SetupSwitchFromManagedTests : IDisposable
     {
         File.WriteAllText(Path.Combine(folder.Root, "profiles.json"), "{}");
         using var held = new FileStream(Path.Combine(folder.Root, "authorized-user.sid"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-        Assert.Equal("OpenBlade could not read its saved data (authorized-user.sid). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." + NothingChanged, Open().DescribeRefusalBeforeStop());
+        Assert.Equal("OpenBlade could not read its saved data (authorized-user.sid). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." + NothingChanged, Open().DescribeRefusalBeforeStop());
     }
 
     [Theory]

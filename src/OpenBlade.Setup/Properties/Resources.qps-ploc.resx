@@ -54,8 +54,11 @@ Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value
   <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
     <value>[!! OpenBlade hás nót móvéd thé séttíngs óf án éárlíér vérsíón ýét. Sígn ín tó thé áccóúnt thát ínstálléd OpenBlade, stárt OpenBlade óncé, thén rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
-    <value>[!! OpenBlade cóúld nót réád íts sávéd dátá ({0}). Ópén OpenBlade, séléct Éxpórt díágnóstícs ín Ábóút, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! OpenBlade cóúld nót réád íts sávéd dátá ({0}). Rún thís ínstállér ágáín. Íf thís háppéns ágáín, ópén OpenBlade, séléct Éxpórt díágnóstícs ín Ábóút, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! OpenBlade cóúld nót ópén íts dátá fóldér ({0}). Rún thís ínstállér ágáín. Íf thís háppéns ágáín, ópén OpenBlade, séléct Éxpórt díágnóstícs ín Ábóút, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>[!! {0} Nóthíng wás chángéd. ~~~~~~ !!]</value>

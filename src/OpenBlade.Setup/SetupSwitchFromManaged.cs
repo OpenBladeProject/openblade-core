@@ -5,7 +5,7 @@ using OpenBlade.Service;
 
 namespace OpenBlade.Setup;
 
-internal enum UnfinishedManagedWork { None, HyperBoostRestore, HyperBoostNotOff, LaptopControl, EarlierSettings, UnreadableRecord }
+internal enum UnfinishedManagedWork { None, HyperBoostRestore, HyperBoostNotOff, LaptopControl, EarlierSettings, UnreadableRecord, UnreadableFolder }
 
 // Some work only the managed Service can finish: restore the settings from
 // before HyperBoost, confirm a laptop control it wrote, and move the settings
@@ -49,12 +49,15 @@ internal sealed class SetupSwitchFromManaged(
             "OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again."),
         UnfinishedManagedWork.EarlierSettings => SetupStrings.Get(
             "OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again."),
-        _ => SetupStrings.Format("OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.", finding.File!),
+        UnfinishedManagedWork.UnreadableFolder => SetupStrings.Format(
+            "OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.", finding.File!),
+        _ => SetupStrings.Format(
+            "OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.", finding.File!),
     };
 
     private Finding Find(bool stopped)
     {
-        string file = Path.GetFileName(machineDataDirectory);
+        string? file = null;
         try
         {
             if (!WindowsNativeEpochFiles.Present(machineDataDirectory)) { return default; }
@@ -69,7 +72,8 @@ internal sealed class SetupSwitchFromManaged(
         }
         catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            return new(UnfinishedManagedWork.UnreadableRecord, file, failure);
+            return file is null ? new(UnfinishedManagedWork.UnreadableFolder, machineDataDirectory, failure)
+                : new(UnfinishedManagedWork.UnreadableRecord, file, failure);
         }
     }
 

@@ -52,8 +52,11 @@ Do you want to continue?</value>
   <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
     <value>OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again.</value>
   </data>
-  <data name="OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
-    <value>OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.</value>
+  <data name="OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.</value>
+  </data>
+  <data name="OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file.</value>
   </data>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Nothing was changed.</value>

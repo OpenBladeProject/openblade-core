@@ -52,8 +52,11 @@
   <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
     <value>OpenBlade 尚未迁移早期版本的设置。请登录安装 OpenBlade 时使用的帐户，启动一次 OpenBlade，然后重新运行此安装程序。</value>
   </data>
-  <data name="OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
-    <value>OpenBlade 无法读取其保存的数据（{0}）。请打开 OpenBlade，在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
+  <data name="OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade 无法读取其保存的数据（{0}）。请重新运行此安装程序。如果问题再次出现，请打开 OpenBlade，在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
+  </data>
+  <data name="OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade 无法打开其数据文件夹（{0}）。请重新运行此安装程序。如果问题再次出现，请打开 OpenBlade，在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
   </data>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0}未进行任何更改。</value>

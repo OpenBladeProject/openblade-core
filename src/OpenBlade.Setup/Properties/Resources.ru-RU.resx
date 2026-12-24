@@ -52,8 +52,11 @@
   <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
     <value>OpenBlade ещё не перенёс настройки более ранней версии. Войдите в учётную запись, из которой был установлен OpenBlade, запустите OpenBlade один раз, затем снова запустите этот установщик.</value>
   </data>
-  <data name="OpenBlade could not read its saved data ({0}). Open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
-    <value>OpenBlade не удалось прочитать свои сохранённые данные ({0}). Откройте OpenBlade, в разделе «О программе» выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
+  <data name="OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade не удалось прочитать свои сохранённые данные ({0}). Снова запустите этот установщик. Если это повторится, откройте OpenBlade, в разделе «О программе» выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
+  </data>
+  <data name="OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade не удалось открыть свою папку с данными ({0}). Снова запустите этот установщик. Если это повторится, откройте OpenBlade, в разделе «О программе» выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
   </data>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Изменения не вносились.</value>
