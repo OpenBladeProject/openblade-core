@@ -352,3 +352,77 @@ async fn saved_members_are_shown_to_their_owner_alone() {
     assert_eq!(wire(&taken.project_private(Some(OTHER))), wire(&base));
     rig.stop().await;
 }
+
+/// A store whose custody or lifecycle state is lost ends the exchange, as in
+/// every other capture, and shows nothing.
+#[tokio::test]
+async fn an_unhealthy_view_ends_the_exchange() {
+    let files = files();
+    let rig = rig(&files);
+    rig.get().await;
+    let status = rig.source.lock().await.publications().unwrap();
+    let base = status.borrow().active.clone();
+    let view = || {
+        rig.runtime
+            .project_saved_view(base.clone(), SID, 7, rig.custody.clone())
+    };
+    assert_eq!(
+        shown(&serde_json::to_value(view().unwrap()).unwrap()),
+        saved()
+    );
+    rig.custody.fatal_health.store(true, Ordering::Release);
+    assert!(view().is_err());
+    rig.custody.fatal_health.store(false, Ordering::Release);
+    rig.stop().await;
+}
+
+/// The store a request opened is kept for its user. A status shows another
+/// user a reading of their own and leaves it kept; only that user's request
+/// replaces it, and one that cannot open its store leaves none.
+#[test]
+fn a_view_leaves_another_users_store_open() {
+    use crate::installed::readiness::thermal_mutation::{Capture, saved_view::Stores};
+    use std::cell::RefCell;
+    let files = files();
+    let opened = RefCell::new(Vec::new());
+    let open = |sid: &'static str| {
+        let (files, opened) = (&files, &opened);
+        move |view: bool| {
+            opened.borrow_mut().push((sid, view));
+            Storage::open(Box::new(files.clone()), sid)
+        }
+    };
+    let never = |_| -> io::Result<Arc<Storage>> { panic!("the store is kept") };
+    let stores = Stores::default();
+    // Nothing is kept for a view alone.
+    let view = stores.serve(SID, Capture::View, open(SID)).unwrap();
+    let kept = stores.serve(SID, Capture::Write, open(SID)).unwrap();
+    assert!(!Arc::ptr_eq(&view, &kept));
+    let shown = stores.serve(OTHER, Capture::View, open(OTHER)).unwrap();
+    assert!(!Arc::ptr_eq(&shown, &kept));
+    for capture in [Capture::Write, Capture::View] {
+        assert!(Arc::ptr_eq(
+            &stores.serve(SID, capture, never).unwrap(),
+            &kept
+        ));
+    }
+    let other = stores.serve(OTHER, Capture::Write, open(OTHER)).unwrap();
+    assert!(Arc::ptr_eq(
+        &stores.serve(OTHER, Capture::View, never).unwrap(),
+        &other
+    ));
+    assert_eq!(
+        *opened.borrow(),
+        [(SID, true), (SID, false), (OTHER, true), (OTHER, false)]
+    );
+    assert!(
+        stores
+            .serve(SID, Capture::Write, |_| Err(io::ErrorKind::Other.into()))
+            .is_err()
+    );
+    let again = stores.serve(OTHER, Capture::Write, open(OTHER)).unwrap();
+    assert!(!Arc::ptr_eq(&again, &other));
+    for sid in ["S-1-5-18", "S-1-5-21-1\\..", ""] {
+        assert!(stores.serve(sid, Capture::View, never).is_err(), "{sid}");
+    }
+}

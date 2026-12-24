@@ -11,6 +11,45 @@
 //! replaces or evicts the store, and it updates nothing a capture updates.
 use super::*;
 
+/// The one store this process keeps open, with its user's SID. The next user
+/// a request captures takes its place.
+#[derive(Default)]
+pub(in super::super) struct Stores(RefCell<Option<(String, Arc<Storage>)>>);
+
+impl Stores {
+    /// The store of `sid` for `capture`: the kept one, or `open(false)`'s,
+    /// which is kept from then on. A view opens its own reading instead
+    /// (`open(true)`) and leaves the kept store, another user's included,
+    /// exactly as it is.
+    pub(in super::super) fn serve(
+        &self,
+        sid: &str,
+        capture: Capture,
+        open: impl FnOnce(bool) -> io::Result<Arc<Storage>>,
+    ) -> io::Result<Arc<Storage>> {
+        let mut kept = self.0.borrow_mut();
+        if let Some((_, storage)) = kept.as_ref().filter(|(current, _)| current == sid) {
+            return Ok(storage.clone());
+        }
+        // Trusted peer/session inputs are selected before resolving any
+        // product root.
+        if !sid.starts_with("S-1-5-21-")
+            || !sid
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b"S-".contains(&b))
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if capture == Capture::View {
+            return open(true);
+        }
+        kept.take();
+        let storage = open(false)?;
+        *kept = Some((sid.to_owned(), storage.clone()));
+        Ok(storage)
+    }
+}
+
 impl Runtime {
     /// Installs the view of the console user's saved settings for a status no
     /// request has given a policy yet (`ReadSource::current_policy`).
@@ -50,7 +89,7 @@ impl Runtime {
     /// `base` with the saved settings of the console user, or of the pair
     /// that last had a request where Windows names none. A store that cannot
     /// be read leaves `base`, which shows the defaults.
-    pub(super) fn project_saved_view(
+    pub(in super::super) fn project_saved_view(
         &self,
         base: Snapshot,
         sid: &str,

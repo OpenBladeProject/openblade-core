@@ -551,6 +551,29 @@ fn defaults_are_not_written_when_they_are_refused() {
     assert_eq!(model.writes.load(Ordering::Acquire), 0);
 }
 
+/// A record or stage another run left behind without any document is not a new
+/// account: no default is written over it, whether the open fails or not.
+#[test]
+fn defaults_are_not_written_beside_a_leftover_record() {
+    for name in [
+        RECORD,
+        "manual-overrides.json.pending",
+        "thermal-mutation.journal.pending",
+    ] {
+        let model = Model::default();
+        let left = BTreeMap::from([(name.to_owned(), b"{}".to_vec())]);
+        *model.bytes.lock().unwrap() = left.clone();
+        let _ = Storage::open_account(
+            Box::new(model.clone()),
+            SID,
+            str::eq_ignore_ascii_case,
+            || panic!("{name}: no default is due"),
+        );
+        assert_eq!(model.snapshot(), left, "{name}");
+        assert_eq!(model.writes.load(Ordering::Acquire), 0, "{name}");
+    }
+}
+
 /// Stopped at any write, the store holds nothing, or all of the defaults, or
 /// a record that keeps it closed. The next open finishes the first.
 #[test]

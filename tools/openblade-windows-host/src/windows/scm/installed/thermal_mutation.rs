@@ -295,7 +295,7 @@ mod policy;
 #[path = "profile_mutation.rs"]
 mod profiles;
 #[path = "saved_view.rs"]
-mod saved_view;
+pub(super) mod saved_view;
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "request_triggers.rs"]
 mod triggers;
@@ -1440,7 +1440,7 @@ impl Runtime {
     }
     #[cfg(not(test))]
     fn native_parts(origin: Arc<Origin>, mailbox: &MailboxSource) -> Self {
-        let stores = RefCell::new(None::<(String, Arc<Storage>)>);
+        let stores = saved_view::Stores::default();
         #[cfg(any(
             feature = "service-profile-triggers-v1",
             feature = "service-keyboard-driver-mode-v1"
@@ -1601,35 +1601,21 @@ impl Runtime {
                         beside_controller,
                     )?,
                 };
-                let mut stores = stores.borrow_mut();
-                if stores.as_ref().is_none_or(|(current, _)| current != sid) {
-                    // Trusted peer/session inputs are selected before resolving any
-                    // product root. Test composition supplies its own factory.
-                    if !sid.starts_with("S-1-5-21-")
-                        || !sid
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || b"S-".contains(&b))
-                    {
-                        return Err(io::ErrorKind::PermissionDenied.into());
-                    }
+                let storage = stores.serve(sid, capture, |view| {
                     let machine = MachineFolder(
                         crate::service_install_identity::known_folder(
                             &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
                         )?
                         .join("OpenBlade"),
                     );
-                    // A status leaves the cached store, another user's
-                    // included, exactly as it is.
-                    if capture == Capture::View {
-                        let view = Storage::open_view(
+                    if view {
+                        return Storage::open_view(
                             Box::new(machine.view_user(sid)?),
                             sid,
                             super::thermal_native::same_path,
-                        )?;
-                        return Ok((view, guard));
+                        );
                     }
-                    stores.take();
-                    let storage = Storage::open_account(
+                    Storage::open_account(
                         Box::new(CustodialFiles {
                             user: machine.open_user(sid)?,
                             custody,
@@ -1637,10 +1623,9 @@ impl Runtime {
                         sid,
                         super::thermal_native::same_path,
                         || machine.require_no_import(sid),
-                    )?;
-                    *stores = Some((sid.to_owned(), storage));
-                }
-                Ok((stores.as_ref().unwrap().1.clone(), guard))
+                    )
+                })?;
+                Ok((storage, guard))
             }),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu,
