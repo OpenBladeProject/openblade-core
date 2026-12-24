@@ -237,8 +237,14 @@ A completed read is published like the RZ09-0581's: it verifies the device,
 updates every client and expires after 5 s. On top of it:
 
 - `capabilities` is the laptop's own managed record without write admission,
-  `ExperimentalBladePort.CreateCapabilities(model, enabled: false)`. It stays
-  while the device is verified, also when no setting is retained.
+  `ExperimentalBladePort.CreateCapabilities(model, enabled: false)`, with the
+  panel mode that RZ09-0529 offers on every panel. It stays while the device is
+  verified, also when no setting is retained.
+- What managed adds on a mini-LED panel is missing, since native does not send
+  the `0D/8F` getter that tells the panel: the panel mode on RZ09-0484 and
+  RZ09-0510, and readable local dimming on RZ09-0509 and RZ09-0510, which stays
+  `ObservedOnly` here. The later read stages are to ask it, R1 on RZ09-0509 and
+  RZ09-0510 and R3 on RZ09-0484, and to add both.
 - `isExperimentalDevice` and `allowExperimentalFeatures` are true,
   `experimentalWritesPaused` is false, and `experimentalSupportSource` names the
   model's source.

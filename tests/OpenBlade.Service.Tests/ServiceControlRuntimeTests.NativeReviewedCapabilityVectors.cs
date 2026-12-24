@@ -7,9 +7,11 @@ namespace OpenBlade.Service.Tests;
 
 // The native Service publishes each source-reviewed laptop's capability record
 // from this file. It has no writer for them, so the record is managed's without
-// write admission: ExperimentalBladePort.CreateCapabilities(model, enabled: false),
-// written through the real status codec. Only the members that differ from
-// DeviceCapabilities.Unavailable() are listed.
+// write admission: ExperimentalBladePort.CreateCapabilities(model, enabled: false)
+// with the panel mode a port offers beside it, written through the real status
+// codec. Managed adds more once 0D/8F reported a mini-LED panel. Native does not
+// send that getter, so the panel is unread here (miniLedPanel: null). Only the
+// members that differ from DeviceCapabilities.Unavailable() are listed.
 public sealed partial class ServiceControlRuntimeTests
 {
     private const string NativeReviewedCapabilities = "reviewed_capabilities.json";
@@ -19,7 +21,8 @@ public sealed partial class ServiceControlRuntimeTests
         "Recorded by ServiceControlRuntimeTests.NativeReviewedCapabilityVectors; regenerate with "
         + "OPENBLADE_REGENERATE_NATIVE_REVIEWED_CAPABILITIES set to this directory. The evidence source of each "
         + "source-reviewed model and the members of ExperimentalBladePort.CreateCapabilities(model, "
-        + "enabled: false) that differ from DeviceCapabilities.Unavailable().";
+        + "enabled: false) under WithNativePanelModeAdmission(miniLedPanel: null) that differ from "
+        + "DeviceCapabilities.Unavailable().";
 
     [Fact]
     public async Task NativeReviewedCapabilityVectors_MatchManagedProducers()
@@ -35,7 +38,8 @@ public sealed partial class ServiceControlRuntimeTests
         var rows = new List<string>();
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
         {
-            JsonObject record = await EncodeAsync(ExperimentalBladePort.CreateCapabilities(model, enabled: false));
+            JsonObject record = await EncodeAsync(ExperimentalBladePort.WithNativePanelModeAdmission(
+                ExperimentalBladePort.CreateCapabilities(model, enabled: false), model, miniLedPanel: null));
             // A listed member replaces the unavailable one, so none may only be missing.
             Assert.All(unavailable, member => Assert.True(record.ContainsKey(member.Key), member.Key));
             var row = new JsonObject
