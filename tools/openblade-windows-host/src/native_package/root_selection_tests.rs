@@ -313,6 +313,38 @@ fn a_new_record_held_against_a_committed_epoch_is_refused_at_once() {
     }
 }
 
+/// The wait for the rest of the commit and the waits for holders are one, also
+/// with a verification between them that nobody held up.
+#[test]
+fn an_attempt_has_one_wait_for_everything() {
+    let committed = record("Committed");
+    for held_first in [false, true] {
+        let mut root = Root::loaded("Provisional");
+        root.publish_all(&[PHASE, COMMITTED], &committed);
+        let start = root.now;
+        if held_first {
+            let _holder = root.sharing_nothing(COMMITTED).unwrap();
+            assert_eq!(root.verify().unwrap(), Verified::Held);
+            root.now += TICK;
+        }
+        assert_eq!(root.verify().unwrap(), Verified::Unchanged);
+        root.publish(CURRENT, &committed);
+        let _holder = root.sharing_nothing(CURRENT).unwrap();
+        root.now = start + PROMOTION_BUDGET - TICK;
+        assert_eq!(root.verify().unwrap(), Verified::Held);
+        root.now = start + PROMOTION_BUDGET;
+        assert!(root.verify().is_err(), "held first: {held_first}");
+    }
+    // A commit first seen unfinished after a wait for a holder gets no other.
+    let mut root = Root::loaded("Provisional");
+    root.publish_all(&[PHASE, COMMITTED], &committed);
+    let holder = root.sharing_nothing(COMMITTED).unwrap();
+    assert_eq!(root.verify().unwrap(), Verified::Held);
+    drop(holder);
+    root.now += PROMOTION_BUDGET;
+    assert!(root.verify().is_err());
+}
+
 #[test]
 fn the_wait_for_a_holder_belongs_to_a_provisional_epoch() {
     let now = Instant::now();

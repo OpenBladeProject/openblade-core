@@ -270,10 +270,12 @@ nothing, and there is no later open that an oplock could hold up.
 - Setup's commit of a provisional epoch publishes new records while the Service
   runs. Those have to be opened, and somebody, Setup included, can hold one at
   that moment. The Service then stays on the provisional epoch it verified last.
-  A provisional epoch admits no hardware write. All such waits together end four
-  seconds after the first one (`PROMOTION_BUDGET`); a record that is still held
-  then denies the process. A committed epoch has no next record, so it does not
-  wait.
+  A provisional epoch admits no hardware write. The Service also waits when it
+  sees the commit before Setup has published all of it. All of these waits
+  together end four seconds after the first one began (`PROMOTION_BUDGET`). A
+  verification after that denies the process if a record is still held or the
+  commit is still incomplete. A committed epoch has no next record, so it does
+  not wait.
 - Setup ends right after its commit, and a provisional epoch whose Setup is gone
   is denied. While a record is held, the Service cannot see whether Setup has
   committed, so only then does it not ask whether Setup still runs. The next

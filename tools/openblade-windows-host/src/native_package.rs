@@ -1862,19 +1862,23 @@ fn system_import(name: &str) -> bool {
 const PROMOTION_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 #[derive(Default)]
 struct Promotion {
-    pending: Option<(Instant, Vec<u8>)>,
-    /// When the wait for the holders of Setup's new records ends.
-    held_until: Option<Instant>,
+    /// The record of the commit that Setup has not finished publishing.
+    pending: Option<Vec<u8>>,
+    /// When the attempt stops waiting, for Setup and for holders together.
+    until: Option<Instant>,
 }
 impl Promotion {
+    /// Whether the attempt's one wait is over. The first call starts it.
+    fn expired(&mut self, now: Instant) -> bool {
+        now >= *self.until.get_or_insert(now + PROMOTION_BUDGET)
+    }
     /// Somebody holds a record that Setup has just published. What it says is
     /// not known, which proves no change, so the attempt stays the
     /// provisional one it was last verified as, and a provisional epoch admits
-    /// no hardware write. All such waits of the attempt together end after
+    /// no hardware write. All waits of the attempt together end after
     /// `PROMOTION_BUDGET`.
     fn held(&mut self, epoch: &Epoch, now: Instant) -> io::Result<()> {
-        let until = *self.held_until.get_or_insert(now + PROMOTION_BUDGET);
-        if epoch.phase != "Provisional" || now >= until {
+        if epoch.phase != "Provisional" || self.expired(now) {
             return Err(deny());
         }
         Ok(())
@@ -1900,8 +1904,9 @@ impl Promotion {
         {
             return Err(deny());
         }
-        if let Some((deadline, expected)) = &self.pending
-            && (now >= *deadline || expected != frontier)
+        let expired = self.expired(now);
+        if let Some(expected) = &self.pending
+            && (expired || expected != frontier)
         {
             return Err(deny());
         }
@@ -1909,9 +1914,10 @@ impl Promotion {
             self.pending = None;
             return Ok(Some(next));
         }
-        if self.pending.is_none() {
-            self.pending = Some((now + PROMOTION_BUDGET, frontier.to_vec()));
+        if expired {
+            return Err(deny());
         }
+        self.pending = Some(frontier.to_vec());
         Ok(None)
     }
 }
