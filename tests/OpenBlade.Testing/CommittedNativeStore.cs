@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Testing;
@@ -33,14 +34,14 @@ internal sealed class CommittedNativeStore : IDisposable
 
     internal WindowsNativeSelectedAgent? Open() => Open(() => ServiceCommand);
 
-    internal void Commit(string version = LocalDevVersion, string? revision = null)
+    internal void Commit(string version = LocalDevVersion, string? revision = null, string serviceImage = "native service image")
     {
         string epoch = Guid.NewGuid().ToString("N");
         string directory = Path.Combine(files.Root, epoch), app = Path.Combine(directory, "app");
         foreach (string created in new[] { directory, app }) { Own(Directory.CreateDirectory(created)); }
 
         string id = new('b', 64);
-        byte[] service = "native service image"u8.ToArray(), agent = "native session agent image"u8.ToArray();
+        byte[] service = Encoding.UTF8.GetBytes(serviceImage), agent = "native session agent image"u8.ToArray();
         Write(Path.Combine(app, "OpenBlade.Service.exe"), service);
         Write(Path.Combine(app, "OpenBlade.SessionAgent.exe"), agent);
         ushort[] parts = [.. version.Split('.').Select(part => ushort.Parse(part, CultureInfo.InvariantCulture)), 0];

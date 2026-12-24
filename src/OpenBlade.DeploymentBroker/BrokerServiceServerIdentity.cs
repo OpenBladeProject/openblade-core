@@ -70,11 +70,15 @@ internal static class BrokerServiceConfigurationPolicy
 /// </summary>
 internal static class WindowsBrokerNativeSelection
 {
-    internal static WindowsNativeSelectedAgent? Open() => WindowsNativeSelectedAgent.OpenProduct(() =>
+    internal static WindowsNativeSelectedAgent? Open() => WindowsNativeSelectedAgent.OpenProduct(
+        () => ReadServiceCommand(WindowsBrokerServiceConfigurationReader.Read));
+
+    /// <summary>The configured command line, or null when the service does not exist.</summary>
+    internal static string? ReadServiceCommand(Func<BrokerServiceConfigurationEvidence> readService)
     {
         try
         {
-            BrokerServiceConfigurationEvidence evidence = WindowsBrokerServiceConfigurationReader.Read();
+            BrokerServiceConfigurationEvidence evidence = readService();
             return evidence.Exists ? evidence.BinaryPath : null;
         }
         catch (Win32Exception exception)
@@ -82,7 +86,7 @@ internal static class WindowsBrokerNativeSelection
             // Callers treat an unreadable installation as IOException.
             throw new IOException("The OpenBlade service configuration is unavailable.", exception);
         }
-    });
+    }
 }
 
 internal sealed class WindowsBrokerServiceHealthProbe : IBrokerServiceHealthProbe

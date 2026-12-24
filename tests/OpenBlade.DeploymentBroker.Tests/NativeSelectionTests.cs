@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenBlade.Deployment;
@@ -255,6 +256,23 @@ public sealed class NativeSelectionTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => ReadAsync(store.Open));
     }
 
+    // The managed bytes as before, then the package record and each native image.
+    // Another package of the same build is another payload.
+    [Fact]
+    public async Task Payload_HashCoversThePackageAndEachNativeImage()
+    {
+        InstallManagedPayload();
+        store.Commit();
+        BrokerInstalledState first = await ReadAsync(store.Open);
+        Assert.Equal(ExpectedNativeHash(), first.PayloadSha256);
+
+        store.Commit(serviceImage: "another native service image");
+        BrokerInstalledState second = await ReadAsync(store.Open);
+        Assert.Equal(ExpectedNativeHash(), second.PayloadSha256);
+        Assert.Equal(first.ProductVersion, second.ProductVersion);
+        Assert.NotEqual(first.PayloadSha256, second.PayloadSha256);
+    }
+
     [Fact]
     public async Task Payload_RefusesASelectionThatChangesWhileItIsRead()
     {
@@ -385,6 +403,19 @@ public sealed class NativeSelectionTests : IDisposable
             .GetValue(check)!).Method;
     }
 
+    // What the installed-selection reader learns from the service configuration.
+    [Fact]
+    public void InstalledSelectionReadsTheCommandOfAnExistingService()
+    {
+        BrokerServiceConfigurationEvidence evidence = Evidence(ManagedCommand);
+        Assert.Equal(ManagedCommand, WindowsBrokerNativeSelection.ReadServiceCommand(() => evidence));
+        Assert.Null(WindowsBrokerNativeSelection.ReadServiceCommand(() => evidence with { Exists = false }));
+        // Unreadable is not absent.
+        Win32Exception denied = new(5);
+        Assert.Same(denied, Assert.Throws<IOException>(() =>
+            WindowsBrokerNativeSelection.ReadServiceCommand(() => throw denied)).InnerException);
+    }
+
     private static OpenBladeVerifiedRelease CpuVoltageRelease()
     {
         OpenBladeReleaseManifest manifest = new()
@@ -488,6 +519,27 @@ public sealed class NativeSelectionTests : IDisposable
         Assert.True(File.Exists(stuck.Paths.InFlightPath));
     }
 
+    // The installer failed and the state before it is installed. Without a report
+    // that proven rollback resolves; a recorded one is kept and still blocks,
+    // because only a finished installer lets the native rule replace it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartupKeepsAReportedNativeRollbackBlocking(bool reported)
+    {
+        InstallManagedPayload();
+        store.Commit();
+        Reconciliation stuck = await StuckDeploymentAsync(
+            store.Open, before: await ReadAsync(store.Open), target: "65535.1.3.0", installerExitCode: 1);
+        if (reported)
+        {
+            await stuck.Records.CreateTerminalReportOnceAsync(stuck.IndeterminateReport);
+        }
+
+        Assert.Equal(!reported, await stuck.Reconciler.TryReconcileAsync(stuck.Enrollment, CancellationToken.None));
+        Assert.Equal(reported, File.Exists(stuck.Paths.InFlightPath));
+    }
+
     public void Dispose()
     {
         store.Dispose();
@@ -544,7 +596,17 @@ public sealed class NativeSelectionTests : IDisposable
     }
 
     // The hash every enrolled broker already records for a managed payload.
-    private string ExpectedManagedHash()
+    private string ExpectedManagedHash() => PayloadHash([]);
+
+    private string ExpectedNativeHash() => PayloadHash(System.Text.Encoding.UTF8.GetBytes(
+        $"native\0{FileHash(Path.Combine(store.EpochDirectory, "package.bin"))}\0"
+        + $"OpenBlade.Service.exe\0{FileHash(store.ServicePath)}\0"
+        + $"OpenBlade.SessionAgent.exe\0{FileHash(store.AgentPath)}\0"));
+
+    private static string FileHash(string path) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+
+    private string PayloadHash(byte[] native)
     {
         using MemoryStream payload = new();
         foreach (string name in WindowsBrokerInstalledStateVerifier.ProtectedPayloadRelativePaths)
@@ -553,6 +615,7 @@ public sealed class NativeSelectionTests : IDisposable
             payload.Write(File.ReadAllBytes(Path.Combine(InstallDirectory, name)));
         }
 
+        payload.Write(native);
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(payload.ToArray()));
     }
 
@@ -589,10 +652,12 @@ public sealed class NativeSelectionTests : IDisposable
         File.WriteAllBytes(path, bytes);
     }
 
-    // A deployment whose installer finished, checked by the real verifier and
-    // the real probe over the fixtures.
-    private async Task<Reconciliation> StuckDeploymentAsync(Func<WindowsNativeSelectedAgent?> openNative)
+    // A deployment whose installer ended, checked by the real verifier and the
+    // real probe over the fixtures.
+    private async Task<Reconciliation> StuckDeploymentAsync(Func<WindowsNativeSelectedAgent?> openNative,
+        BrokerInstalledState? before = null, string target = TargetVersion, int installerExitCode = 0)
     {
+        before ??= new BrokerInstalledState("65535.1.1.0", "65535.1.1.0+" + new string('c', 40), new string('b', 64));
         BrokerPaths paths = BrokerPaths.CreateForTests(Path.Combine(root, "broker"));
         BrokerInFlightStore inFlight = new(paths);
         BrokerDurableRecordStore records = new(paths);
@@ -600,17 +665,16 @@ public sealed class NativeSelectionTests : IDisposable
         Guid request = Guid.NewGuid();
         DateTimeOffset now = new(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
         await inFlight.CreateOnceAsync(request, now);
-        inFlight.BindPreviousState(request,
-            new BrokerInstalledState("65535.1.1.0", "65535.1.1.0+" + new string('c', 40), new string('b', 64)), now.AddSeconds(1));
-        inFlight.BindRelease(request, new string('c', 64), TargetVersion, TargetRevision,
+        inFlight.BindPreviousState(request, before, now.AddSeconds(1));
+        inFlight.BindRelease(request, new string('c', 64), target, TargetRevision,
             new string('e', 64), new string('f', 64), 1, now.AddSeconds(2));
         inFlight.BindInstallerProcess(request, 4242, now.AddSeconds(3));
-        inFlight.BindInstallerResult(request, 0, now.AddSeconds(4));
+        inFlight.BindInstallerResult(request, installerExitCode, now.AddSeconds(4));
         string staging = paths.CreateRequestStagingDirectory(request);
         BrokerInFlightDeployment state = Assert.IsType<BrokerInFlightDeployment>(await inFlight.LoadAsync());
         BrokerTerminalReport report = new(1, request, enrollment.InstallationId, 1, enrollment.DeploymentPolicyId,
             BrokerDeploymentDisposition.Indeterminate, state.ManifestSha256!, state.SigningKeyId!, state.InstallerSha256!,
-            state.PreviousVersion!, state.TargetVersion!, 0, false, now.AddSeconds(30));
+            state.PreviousVersion!, state.TargetVersion!, installerExitCode, false, now.AddSeconds(30));
         WindowsBrokerServiceHealthProbe probe = new(
             () =>
             {

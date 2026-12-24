@@ -67,10 +67,17 @@ the same as before.
 
 A finished native install that the broker could not prove in time is recorded as
 indeterminate, and later requests answer `unresolved-deployment`. At its next
-start the broker clears it when the installer had finished successfully, the exact
-target build is installed and its native Service is healthy. The first report stays
-unchanged, and the journal records `startup-target-reconciled`. A deployment that
-it cannot prove stays unresolved.
+start the broker clears it only when all of these hold:
+
+- the installer had finished successfully;
+- the exact target build is installed now, selected, and its Service is healthy;
+- the deployment has no report yet, or its report is indeterminate and says that the
+  Service was not healthy.
+
+The report stays unchanged, and the journal records `startup-target-reconciled`.
+An indeterminate report that says the Service was healthy still blocks, as it does
+for a managed install. The broker writes one when, for example, it could not read
+the installed files or remove its staging folder.
 
 CPU voltage validation needs the managed Service. It does not accept a native
 installation.

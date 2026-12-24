@@ -388,11 +388,7 @@ public sealed class WindowsBrokerInstalledStateVerifier(
         WindowsNativeSelectedAgent native,
         string serviceProductVersion)
     {
-        // A stable managed build states no source revision.
-        string nativeVersion = serviceProductVersion.Contains('+', StringComparison.Ordinal)
-            ? native.Version
-            : native.Version.Split('+', 2)[0];
-        if (!string.Equals(nativeVersion, serviceProductVersion, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(native.Version, serviceProductVersion, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
                 "The selected native OpenBlade build differs from the installed service payload.");

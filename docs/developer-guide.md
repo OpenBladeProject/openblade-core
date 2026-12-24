@@ -479,7 +479,9 @@ The snapshot lists the version and size of the installed Service, Session Agent
 and Tray. While a native installation is selected, the Service and Session Agent
 are its verified images, not the managed files beside the Tray. They show no
 version when the selection cannot be verified, and HyperBoost validation then
-refuses to start.
+refuses to start. The snapshot counts running processes by name and does not
+compare their files with those images, so it also counts a process that was
+started from the managed files.
 
 New protocol semantics come from the exact model's Synapse files, MCU firmware
 and BIOS images, pinned by version and SHA-256. Keep vendor binaries, serial

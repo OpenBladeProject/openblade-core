@@ -177,9 +177,10 @@ public sealed class BrokerStartupReconciler(
                 if (preparedRollback)
                 {
                     cpuLease = cpuVoltage.AcquirePreparedRollbackReconciliation(state, release.Manifest);
-                    // ReadBeforeInstall reads only protected installed payload bytes.
+                    // ReadBeforeInstall reads the protected installed payload bytes. When a
+                    // native store exists it also reads which backend the service names.
                     // Exact original identity/hash equality proves restoration here;
-                    // it neither queries Service nor claims current Service health.
+                    // it does not claim current Service health.
                     BrokerInstalledState current = await installedStateVerifier.ReadBeforeInstallAsync(cancellationToken).ConfigureAwait(false);
                     verification = new(false, false, current == before);
                 }

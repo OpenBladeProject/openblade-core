@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -31,13 +32,27 @@ public sealed class WindowsNativeSelectedAgentTests
         using var agent = Assert.IsType<WindowsNativeSelectedAgent>(Open(files, ServiceOf(directory)));
         Assert.Equal(Path.Combine(directory, "app"), agent.AppDirectory);
         Assert.Equal(Path.Combine(directory, "app", "OpenBlade.SessionAgent.exe"), agent.AgentPath);
-        var version = System.Version.Parse(package.Release.Manifest.Version);
-        Assert.Equal(version.ToString(version.Revision == 0 ? 3 : 4) + "+" + package.Release.Manifest.SourceRevision, agent.Version);
+        Assert.Equal("65535.1.2.3+" + package.Release.Manifest.SourceRevision, agent.Version);
         agent.RequireCurrent();
         // Pinned: the verified image is the one that would start.
         Assert.Throws<IOException>(() => File.WriteAllBytes(agent.AgentPath, [1]));
         Assert.Throws<IOException>(() => File.Delete(agent.AgentPath));
         Assert.Throws<IOException>(() => Directory.Move(directory, directory + "-moved"));
+    }
+
+    // A local-development build states its fourth part when it is zero, and
+    // every other build leaves a zero out, as the managed files do.
+    [Theory]
+    [InlineData("65535.1.2.0", "65535.1.2.0")]
+    [InlineData("65535.1.2.3", "65535.1.2.3")]
+    [InlineData("0.87.2.0", "0.87.2")]
+    [InlineData("0.87.2.4", "0.87.2.4")]
+    public void VersionMatchesTheManagedFilesOfTheSameBuild(string packaged, string stated)
+    {
+        using var store = new CommittedNativeStore();
+        store.Commit(packaged);
+        using var agent = store.Open()!;
+        Assert.Equal($"{stated}+{CommittedNativeStore.Revision}", agent.Version);
     }
 
     // The deployment broker and FirmwareSmoke answer for the Service too.
