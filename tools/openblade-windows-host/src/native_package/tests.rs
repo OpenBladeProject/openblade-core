@@ -3042,6 +3042,36 @@ mod guardian_identity {
     }
 }
 
+/// A user's lock on the installer hides no difference from its release.
+#[test]
+fn the_installer_is_checked_past_a_reader_s_lock() {
+    let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let files = crate::windows_protected_path::oplock_tests::Fixture::new();
+    let path = files.0.join("package.exe");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = File::open(&path).unwrap();
+    let mut release = vector_release();
+    for lock in [false, true] {
+        let reader = File::open(&path).unwrap();
+        if lock {
+            reader.try_lock().unwrap();
+        }
+        release.installer_size = 200_000;
+        release.installer_sha256 = digest(&bytes);
+        require_installer(&file, &release).unwrap();
+        release.installer_sha256 = digest(&bytes[1..]);
+        assert!(require_installer(&file, &release).is_err(), "{lock}");
+        for size in [199_999, 200_001] {
+            release.installer_size = size;
+            release.installer_sha256 = digest(&bytes[..bytes.len().min(size as usize)]);
+            assert!(
+                require_installer(&file, &release).is_err(),
+                "{lock}: {size}"
+            );
+        }
+    }
+}
+
 /// Packages that carry the Fan Stop guardian: the readers with the guardian
 /// admitted, and production, which refuses every one of them.
 #[path = "guardian_role_tests.rs"]
@@ -3051,3 +3081,48 @@ mod guardian_role;
 /// this reader.
 #[path = "built_package_tests.rs"]
 mod built_package;
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl InstalledPackage {
+    /// A package of nothing but its directory, for a test that needs an
+    /// `Origin` and none of its admission. Every proof of it refuses.
+    pub(crate) fn unproven(root: File) -> Self {
+        let text = String::new;
+        Self {
+            root_selection: Selection::unproven(&root),
+            mapping: KeptRecord::new("managed-handoff.bin"),
+            root,
+            _ancestors: vec![],
+            directories: vec![],
+            held: vec![],
+            selection: vec![],
+            root_path: PathBuf::new(),
+            service_path: PathBuf::new(),
+            agent_path: PathBuf::new(),
+            commitment: [0; 32],
+            denied: true,
+            epoch: Epoch {
+                phase: text(),
+                id: text(),
+                predecessor: text(),
+                ordinal: 0,
+                installation: text(),
+                package: text(),
+                request: text(),
+                service: text(),
+                agent: text(),
+                readiness: text(),
+                owner: text(),
+                guardian: None,
+            },
+            startup_owner: None,
+            service_identity: vec![],
+            agent_identity: vec![],
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            guardian_image: None,
+            service_custody: None,
+            service_attempt: None,
+            unprotected: false,
+        }
+    }
+}

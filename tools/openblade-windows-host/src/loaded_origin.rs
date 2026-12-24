@@ -221,6 +221,28 @@ impl Origin {
         self.committed_as(Trust::Live)
     }
 }
+#[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+impl Origin {
+    /// The origin of this test process over a package that proves nothing.
+    pub(crate) fn unproven(package: InstalledPackage) -> io::Result<Arc<Self>> {
+        let process = RetainedProcessInstance::capture_self()?;
+        Ok(Arc::new(Self {
+            package: Mutex::new(package),
+            image: PathBuf::new(),
+            service_path: PathBuf::new(),
+            pid: std::process::id(),
+            created: process.creation(),
+            session: process.session(),
+            process: Mutex::new(process),
+            epoch: String::new(),
+            installation: String::new(),
+            role: "service",
+            lifetime: lifetime::Lifetime::default(),
+            lifecycle: lifetime::Lifecycle::default(),
+            records_end: Mutex::default(),
+        }))
+    }
+}
 impl TrustedOrigin for Origin {
     fn lifetime(&self) -> &lifetime::Lifetime {
         &self.lifetime

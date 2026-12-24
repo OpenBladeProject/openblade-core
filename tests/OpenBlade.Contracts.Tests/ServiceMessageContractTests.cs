@@ -9,7 +9,7 @@ public sealed class ServiceMessageContractTests
     [Fact]
     public void ProtocolConstants_AreCurrentAndRetainExactSizeLimit()
     {
-        Assert.Equal(94, OpenBladeIpc.ProtocolVersion);
+        Assert.Equal(95, OpenBladeIpc.ProtocolVersion);
         Assert.Equal("OpenBlade.Service.v2", OpenBladeIpc.PipeName);
         Assert.Equal(64 * 1024, OpenBladeIpc.MaximumMessageBytes);
         Assert.Equal(16 * 1024 * 1024, OpenBladeIpc.MaximumDiagnosticArchiveBytes);
@@ -103,7 +103,7 @@ public sealed class ServiceMessageContractTests
         string[] expected =
         [
             "CoolingPad", "Revision", "DeviceVerified", "WritesBlocked", "PotentialControllers",
-            "ControllerDetectionWarning", "ExternalChanges", "UnconfirmedWrites", "Message", "ObservationReason",
+            "ControllerDetectionWarning", "ExternalChanges", "UnconfirmedWrites", "Message", "ObservationReason", "ControlsOffReason",
             "ExternalPowerPresent",
             "Capabilities", "ConfirmedState", "Profiles", "DesiredState",
             "ActiveApplicationProfileId", "EffectiveLaptopBehavior",

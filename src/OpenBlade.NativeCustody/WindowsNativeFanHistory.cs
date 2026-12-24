@@ -87,7 +87,8 @@ internal static class WindowsNativeFanHistory
         // unclassified 07/8C query); readers before it refuse the row and fence custody.
         // Balanced (0), Performance (2) and Silent (5) are admitted in either direction, and a
         // return to Automatic may also write Custom (4) with its levels. Battery Saver (3) and
-        // Battery Balanced (6) are admitted in either direction, never on unclassified power.
+        // Battery Balanced (6) are admitted in either direction on classified power, and on source 3
+        // only for a return to Automatic; readers before that row refuse it the same way.
         // Source 1 is battery: Balanced and the battery selectors in either direction, and
         // new targets over fans already manual under Performance or Silent, never a curve record.
         // As Rust FanRecord does; readers before these rows refuse them and fence custody.
@@ -98,6 +99,7 @@ internal static class WindowsNativeFanHistory
             (1, _, null) => IsAcPreset(selector) && !curve && mode != 0 && !entry,
             (0 or 2 or 3, 0 or 2 or 5, null) => true,
             (0 or 2, 3 or 6, null) => true,
+            (3, 3 or 6, null) => mode == 0,
             (0 or 2 or 3, 4, not null) => mode == 0,
             _ => false,
         };

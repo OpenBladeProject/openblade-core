@@ -64,7 +64,13 @@ autostart, LocalSystem, exactly quoted selected Service path and one original
 limited-query+synchronize process object. It checks package/SCM/process identity,
 the connected pipe PID/session before and after exchanges/events, and a duplicate
 of that same pipe object during bounded idle checks. It never queries a System
-token, elevates, implements firmware Authority or grants fresh observation.
+token, elevates or implements firmware Authority. A Service process that ended
+between the SCM's answer and its open (Windows error 87) makes the Service
+unavailable, and one that ends while it is being identified retires the
+generation. Both are tried again. Every other failed open or identification, a
+wrong registration and another process are refusals. Only the performance
+shortcut asks this Service for a fresh observation, through `observeState`, which
+that Service answers with a readback of its own or refuses.
 
 Firmware owner history lives in a private owner directory outside replaceable
 epochs. Canonical append-only Reserved/Active/Retiring/Retired records bind the
@@ -234,9 +240,56 @@ Admission treats 742 like 32 and 33: trusted contention is retried within
 the six-second bound and then fails without a fence; an untrusted held entry
 fences on the first attempt, naming the path. The Rust native Service and
 Session Agent fail their admission at once on any of them; SCM restarts the
-Service. A byte-range lock fails the read with 33, never the open. Each of
-these is covered on private fixtures with real oplocks, both acknowledged
-promptly and never acknowledged.
+Service. Each of these is covered on private fixtures with real oplocks, both
+acknowledged promptly and never acknowledged.
+
+### Reading past a user's lock
+
+A user who can read a file can also lock a byte range of it exclusively. No
+share mode refuses that, and every `ReadFile` of another handle that touches the
+range then fails with `ERROR_LOCK_VIOLATION` (33), never the open. A lock can
+also wait for another one and be granted when that one goes, so a user could
+have one ready for the next start.
+
+NTFS applies these locks to `ReadFile` and `WriteFile`, not to a mapped view. So
+when a read of a held file fails with 33, custody reads the same handle through
+a read-only view instead (`windows_protected_path::Unlocked` in Rust,
+`NativeEpochStream` in C#). It gets the file's own bytes at once: nothing waits,
+nothing is tried again, and no other error is passed over. Every check of the
+bytes, the identity, the owner and the DACL stays as it was. The handle denies
+writers, so the bytes cannot change between two reads. A lock on a record, a
+package file or an image therefore delays neither a start nor a running process.
+
+### What a user's hold on a record does to a running process
+
+The native Service and Agent verify their package again and again, and a failed
+verification denies native control until the process restarts. So they keep what
+they read open from the start: nobody can then open one of these files sharing
+nothing, and there is no later open that an oplock could hold up.
+
+- `current.bin` and the newest `selection-*` record stay open. Each verification
+  asks which file the name leads to, with an open for attributes only that no
+  holder can refuse or delay, and reads the held file again. On a committed
+  epoch, another file under the name, a newer record or a missing one is
+  refused, even with equal bytes. On a provisional epoch the Service opens the
+  file that has the name now, and refuses it unless its bytes are the ones it
+  started with or Setup's commit of the same epoch.
+- `managed-handoff.bin` and `Committed.bin` stay open from the first time each
+  was opened and its owner and DACL were accepted. A Service that started on
+  the provisional epoch opens `Committed.bin` when it first sees Setup's commit.
+- Setup's commit of a provisional epoch publishes new records while the Service
+  runs. Those have to be opened, and somebody, Setup included, can hold one at
+  that moment. The Service then stays on the provisional epoch it verified last.
+  A provisional epoch admits no hardware write. The Service also waits when it
+  sees the commit before Setup has published all of it. All of these waits
+  together end four seconds after the first one began (`PROMOTION_BUDGET`). A
+  verification after that denies the process if a record is still held or the
+  commit is still incomplete. A committed epoch has no next record, so it does
+  not wait.
+- Setup ends right after its commit, and a provisional epoch whose Setup is gone
+  is denied. While a record is held, the Service cannot see whether Setup has
+  committed, so only then does it not ask whether Setup still runs. The next
+  verification that can read the records follows the commit or denies.
 
 ### Store presence
 
@@ -300,7 +353,10 @@ for data, so all three holds; "oplock" means it can open the entry only for
 its attributes, which its list access to the entry's folder grants whatever
 the entry's own DACL, so it can take an oplock and never acknowledge the break
 (742) but cannot hold the entry sharing nothing or lock a byte range; "no"
-means neither, because the entry's folder is private too.
+means neither, because the entry's folder is private too. A byte-range lock refuses no
+open. The handle that has it refuses an open that shares nothing, as any handle
+that reads data does (see
+[Reading past a user's lock](#reading-past-a-users-lock)).
 
 | Entry | Opened by | Access, share | Users |
 | --- | --- | --- | --- |
@@ -325,10 +381,13 @@ means neither, because the entry's folder is private too.
 
 MS = managed Service (LocalSystem, startup admission, retried for about six
 seconds); SE = Setup (elevated; a held lock fails the operation); NS = native
-Rust Service (LocalSystem, `read_package` at origin acquisition and in each
-`require_current`); NA = native Session Agent (the signed-in user,
-`read_installed_package` at origin acquisition, per Service generation and in
-each `require_current`). The per-user battery report store under
+Rust Service (LocalSystem, `read_package` at origin acquisition); NA = native
+Session Agent (the signed-in user, `read_installed_package` at origin
+acquisition and per Service generation). Both keep the records they read open.
+Each later `require_current` reads the held selection records again and opens
+no record that it holds, only the ones of a commit that Setup publishes (see
+[above](#what-a-users-hold-on-a-record-does-to-a-running-process)). The
+per-user battery report store under
 `%LOCALAPPDATA%` is outside custody; only its own user can hold it. While
 Setup's Begin runs, it holds `verification.bin`, `release.json`,
 `release.sig`, `roles.bin`, `package.exe` and the `app` images from their
@@ -339,11 +398,15 @@ creation, so a user can read them then but cannot hold them sharing nothing
 
 Every "yes" row above is still Users-readable, because the native Session
 Agent verifies its package by reading them as the signed-in user. A standard
-user holding one of them, by any of the three holds, makes the managed Service
-retry and then fail within its bound, and makes the native Service or Agent
-fail its admission at once; SCM then restarts the Service. No admission open
-waits without a bound any more, and reading past a blocked record would admit
-custody on evidence nobody checked, so a blocked read stays fatal.
+user who holds one of them sharing nothing, or with an oplock, makes the managed
+Service retry and then fail within its bound, and makes the native Service or
+Agent fail its admission at once; SCM then restarts the Service. A process on a
+committed epoch is no longer exposed. A Service that waits for Setup's commit is
+exposed only while the commit is published, and only to a hold that outlasts
+its four seconds (see
+[above](#what-a-users-hold-on-a-record-does-to-a-running-process)). No admission
+open waits without a bound any more, and starting without a record that cannot
+be opened would admit custody on evidence nobody checked, so that stays fatal.
 
 The root's `writer.lock` has the same bounded effect through an oplock alone:
 `AcquireWriter` reports 742 after its 250 ms wait, the managed Service retries

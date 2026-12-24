@@ -101,7 +101,7 @@ pub(super) async fn round(rig: &Rig) {
 /// (every publication projects a retained one, whose writes are blocked).
 async fn replied(rig: &Rig) -> Value {
     refreshed(rig).await;
-    let reply = rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let reply = rig.request(json!({"operation":"observeState","version":95,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(reply["success"], true, "{reply}");
     reply["status"].clone()
 }
@@ -219,6 +219,86 @@ async fn a_swap_a_request_read_first_is_applied_once_by_the_next_round() {
     round(&rig).await;
     let applied = writes(&rig);
     assert!(applied > swapped);
+    round(&rig).await;
+    assert_eq!(writes(&rig), applied);
+    rig.stop().await;
+}
+
+/// The fan selectors and manual flags the port holds.
+fn fans_held(rig: &Rig) -> ([u8; 2], [u8; 2]) {
+    let port = rig.port.state.lock().unwrap();
+    (port.selectors, port.fans)
+}
+/// Returns manual fans to Automatic under battery `selector` on an adapter
+/// that classifies nothing: the class held then is not the return's.
+async fn returned(rig: &Rig, selector: u8) {
+    rig.port.state.lock().unwrap().fans = [1; 2];
+    let before = writes(rig);
+    let reply = rig.request(fan_request(1, Some(0), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let row = fan_rows(rig).last().unwrap().clone();
+    assert_eq!(row["progress"], 50);
+    assert_eq!(row["fan"]["source"], 3);
+    assert_eq!(row["fan"]["selector"], selector);
+    assert_eq!(fans_held(rig), ([selector; 2], [0; 2]));
+    assert_eq!(writes(rig), before + 2);
+    // A round that still reads no class writes nothing.
+    round(rig).await;
+    assert_eq!(writes(rig), before + 2);
+}
+/// A battery mode another program left stays as it is after the return: the
+/// round that reads another class sees a changed performance and pauses.
+#[tokio::test]
+async fn a_return_under_anothers_battery_mode_leaves_it_to_the_pause() {
+    for selector in [3, 6] {
+        let rig = observed().await;
+        adapter(&rig, None);
+        rig.port.state.lock().unwrap().selectors = [selector; 2];
+        returned(&rig, selector).await;
+        let before = writes(&rig);
+        adapter(&rig, Some(USB_C));
+        round(&rig).await;
+        assert_eq!(status(&rig)["activePowerSource"], 2);
+        assert_eq!(writes(&rig), before, "{selector}");
+        assert_eq!(fans_held(&rig), ([selector; 2], [0; 2]));
+        rig.stop().await;
+    }
+}
+/// The class held for this Windows power lends the return no preset: its
+/// profile's Balanced would be applied on a full adapter, and an unread one
+/// keeps the battery mode firmware reports.
+#[tokio::test]
+async fn a_return_under_a_held_class_applies_none_of_its_profile() {
+    for selector in [3, 6] {
+        let rig = observed().await;
+        let entered = rig.request(fan_request(1, Some(1), 3700)).await;
+        assert_eq!(entered["result"]["status"], 1, "{entered}");
+        adapter(&rig, None);
+        rig.port.state.lock().unwrap().selectors = [selector; 2];
+        let before = writes(&rig);
+        let reply = rig.request(fan_request(2, Some(0), 3700)).await;
+        assert_eq!(fans_held(&rig), ([selector; 2], [0; 2]), "{reply}");
+        assert_eq!(writes(&rig), before + 2);
+        assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+        rig.stop().await;
+    }
+}
+/// OpenBlade's own battery mode, kept on a charger that classifies nothing:
+/// the round that reads its class after the return applies the profile once.
+#[tokio::test]
+async fn a_return_under_openblades_battery_mode_leaves_the_next_round_its_profile() {
+    let rig = observed().await;
+    unclassified(&rig, false).await;
+    let ([selector, _], _) = fans_held(&rig);
+    assert!([3, 6].contains(&selector), "{selector}");
+    returned(&rig, selector).await;
+    let before = writes(&rig);
+    adapter(&rig, Some(USB_C));
+    round(&rig).await;
+    let applied = writes(&rig);
+    assert!(applied > before);
+    assert_eq!(performance(&rig.get().await), 0);
+    assert_eq!(fans_held(&rig).1, [0; 2]);
     round(&rig).await;
     assert_eq!(writes(&rig), applied);
     rig.stop().await;

@@ -1,6 +1,5 @@
 //! The Windows source of functional discovery (`super::super::functional`).
-//! It shares the process pool and the retirement of every firmware lease. No
-//! worker calls it yet.
+//! It shares the process pool and the retirement of every firmware lease.
 use super::{Lease, NativePort};
 use crate::discovery::{
     hid_lease::{
@@ -36,15 +35,4 @@ impl ProbeSource for WindowsMetadata {
             .ok_or_else(|| super::blocked("firmware HID lease retired"))?;
         LeaseSource::describe(self, &lease.handle)
     }
-}
-
-#[cfg(test)]
-#[test]
-fn native_functional_discovery_links() {
-    use super::super::{Authorize, Limit, ReadAdmission, functional::discover};
-    // Retain the Windows composition in the test image without polling it.
-    fn link(authorize: Authorize<'_, ReadAdmission>, admission: ReadAdmission, limit: Limit<'_>) {
-        drop(discover(&WindowsMetadata, authorize, admission, limit));
-    }
-    std::hint::black_box(link as fn(Authorize<'_, ReadAdmission>, ReadAdmission, Limit<'_>));
 }

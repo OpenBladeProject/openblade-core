@@ -2056,4 +2056,34 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
     <value>[!! OpenBlade dóésn’t hávé á réádíng fór thís séttíng. ~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade didn’t shut down properly earlier. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade dídn’t shút dówn própérlý éárlíér. Réstártíng wón’t túrn thém báck ón. Ín Ábóút, séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t read its record of earlier changes. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t réád íts récórd óf éárlíér chángés. Réstárt thé láptóp. Íf cóntróls stáý óff, ópén Ábóút ánd séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade’s record of earlier sessions is full. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade’s récórd óf éárlíér séssíóns ís fúll. Réstártíng wón’t túrn thém báck ón. Ín Ábóút, séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t confirm an earlier change. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t cónfírm án éárlíér chángé. Réstártíng wón’t túrn thém báck ón. Ín Ábóút, séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade closed without returning the fans to automatic control. Restarting won’t turn them back on. In About, select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade clóséd wíthóút rétúrníng thé fáns tó áútómátíc cóntról. Réstártíng wón’t túrn thém báck ón. Ín Ábóút, séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t read the laptop’s settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t réád thé láptóp’s séttíngs. Réstárt thé láptóp. Íf cóntróls stáý óff, ópén Ábóút ánd séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t read or save your settings. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t réád ór sávé ýóúr séttíngs. Réstárt thé láptóp. Íf cóntróls stáý óff, ópén Ábóút ánd séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúld nó lóngér vérífý íts ínstálléd fílés. Réstárt thé láptóp. Íf cóntróls stáý óff, répáír thé ínstállátíón. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t sávé íts récórd óf á chángé. Réstárt thé láptóp. Íf cóntróls stáý óff, ópén Ábóút ánd séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé thís vérsíón óf OpenBlade cán shów thís láptóp’s séttíngs bút cán’t chángé thém ýét. Réstártíng wón’t túrn thém ón. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

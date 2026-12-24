@@ -14,7 +14,9 @@ use std::{
     ptr, slice,
 };
 use windows_sys::{
-    Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT},
+    Wdk::Storage::FileSystem::{
+        FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
+    },
     Win32::{
         Foundation::{
             ERROR_FILE_NOT_FOUND, ERROR_OPLOCK_BREAK_IN_PROGRESS, GENERIC_EXECUTE, GENERIC_READ,
@@ -36,6 +38,10 @@ use windows_sys::{
         System::WindowsProgramming::DRIVE_FIXED,
     },
 };
+
+#[path = "windows_protected_path/unlocked_read.rs"]
+mod unlocked_read;
+pub(crate) use unlocked_read::Unlocked;
 
 pub(crate) fn open_relative(
     parent: &File,
@@ -451,6 +457,19 @@ pub(crate) fn require_ntfs(volume: &File) -> io::Result<()> {
         return Err(denied("protected writer requires NTFS"));
     }
     Ok(())
+}
+
+/// Which file `name` leads to below `parent`. The open asks for no data, so
+/// whoever holds the file can neither refuse nor delay it.
+pub(crate) fn identify(parent: &File, name: &OsStr) -> io::Result<FileIdentity> {
+    check_regular_file(&open_relative(
+        parent,
+        name,
+        FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+    )?)
 }
 
 pub(crate) fn missing_leaf(error: &io::Error) -> bool {

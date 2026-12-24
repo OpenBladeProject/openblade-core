@@ -819,3 +819,54 @@ fn every_reason_says_what_is_off_and_what_to_do() {
         assert!(cause.contains(why), "{reason:?}: {text}");
     }
 }
+
+/// Every unclean end has its reason, and with nothing lasting there is none.
+/// What went wrong in this process comes before what the last one left, and
+/// that before a row this one left open. The saved settings come next, then a
+/// record that was not stored, and a laptop without a writer last.
+#[test]
+fn every_lasting_cause_has_one_reason() {
+    let reason = |unclean| {
+        Lasting {
+            unclean: Some(unclean),
+            row_open: true,
+            settings_held: true,
+            record_unstored: true,
+            no_writer: true,
+            ..Lasting::default()
+        }
+        .reason()
+    };
+    for (unclean, expected) in [
+        (Unclean::UndrainedLaunch, ControlsOff::SessionInterrupted),
+        (Unclean::UnretiredOwner, ControlsOff::SessionInterrupted),
+        (Unclean::OwnerSeal, ControlsOff::SessionRecordUnreadable),
+        (Unclean::ThermalStage, ControlsOff::SessionRecordUnreadable),
+        (
+            Unclean::ThermalHistory,
+            ControlsOff::SessionRecordUnreadable,
+        ),
+        (Unclean::OwnerBudget, ControlsOff::SessionRecordFull),
+        (Unclean::ThermalUnsettled, ControlsOff::ChangeUnconfirmed),
+        (Unclean::FanOwned, ControlsOff::FansNotReturned),
+    ] {
+        assert_eq!(reason(unclean), Some(expected), "{unclean:?}");
+    }
+    assert_eq!(Lasting::default().reason(), None);
+    let mut lasting = Lasting {
+        no_writer: true,
+        ..Lasting::default()
+    };
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangesNotSupported));
+    lasting.record_unstored = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangeNotRecorded));
+    lasting.settings_held = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::SavedSettingsUnreadable));
+    lasting.row_open = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangeUnconfirmed));
+    lasting.unclean = Some(Unclean::FanOwned);
+    lasting.reader_lost = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::LaptopReadUnavailable));
+    lasting.installation_lost = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::InstallationUnverified));
+}

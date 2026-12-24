@@ -1,4 +1,4 @@
-//! Read-only installed Agent Service client. The installed authority is unwired.
+//! Read-only installed Agent Service client.
 #![allow(dead_code)]
 
 use std::{future::Future, io, num::NonZeroU32, os::windows::io::AsRawHandle, time::Duration};
@@ -22,6 +22,10 @@ use crate::{
 };
 
 const STATUS_BUDGET: Duration = Duration::from_secs(2);
+/// Managed `RefreshConfirmedPerformanceAfterFailureAsync`'s bound. The Service
+/// ends its own read within a frame's two seconds; the rest covers reading the
+/// installed package for the new generation and connecting.
+pub(super) const OBSERVE_BUDGET: Duration = Duration::from_secs(5);
 const INITIAL_RECONNECT_DELAY: Duration = Duration::from_millis(250);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(5);
 
@@ -76,7 +80,7 @@ pub(crate) trait InstalledServiceGeneration {
 }
 
 // Acquire a fresh independently authorized generation for each new stream.
-// No production proof provider is wired here; pipe/PID/path are not authority.
+// `scm_peer` is the production provider; pipe/PID/path are not authority.
 pub(crate) trait InstalledServiceAuthority {
     fn acquire_generation(
         &self,
@@ -84,7 +88,7 @@ pub(crate) trait InstalledServiceAuthority {
 }
 
 // Implement only when EVERY acquired generation's ObserveState path
-// independently reads performance or refuses. A v94 status peer alone
+// independently reads performance or refuses. A v95 status peer alone
 // cannot attest that its observation handler refreshed the hardware.
 pub(crate) trait InstalledObservationAuthority: InstalledServiceAuthority {}
 
@@ -131,6 +135,13 @@ impl PerformanceObservation {
     pub(crate) fn confirmed(&self) -> io::Result<Option<ConfirmedPerformance>> {
         self.0.require_fresh()?;
         Ok(self.0.snapshot.confirmed_performance())
+    }
+
+    /// The observed status itself, for a reader with managed's own rule for
+    /// what its readback confirms.
+    pub(crate) fn fresh(&self) -> io::Result<&Snapshot> {
+        self.0.require_fresh()?;
+        Ok(&self.0.snapshot)
     }
 }
 
@@ -372,6 +383,7 @@ async fn read_on<S: AsyncRead + AsyncWrite + Unpin>(
     peer: impl Fn(&S) -> io::Result<(u32, u32)>,
 ) -> io::Result<StatusObservation> {
     request_on(
+        STATUS_BUDGET,
         authority,
         canceled,
         || StatusRequest::get(next_id()?),
@@ -399,6 +411,7 @@ async fn observe_on<S: AsyncRead + AsyncWrite + Unpin>(
     peer: impl Fn(&S) -> io::Result<(u32, u32)>,
 ) -> io::Result<PerformanceObservation> {
     request_on(
+        OBSERVE_BUDGET,
         authority.map(|authority| authority as &dyn InstalledServiceAuthority),
         canceled,
         || StatusRequest::observe_performance(next_id()?),
@@ -410,13 +423,14 @@ async fn observe_on<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 async fn request_on<S: AsyncRead + AsyncWrite + Unpin>(
+    budget: Duration,
     authority: Option<&dyn InstalledServiceAuthority>,
     canceled: impl Future<Output = ()>,
     request: impl FnOnce() -> io::Result<StatusRequest>,
     connect: impl AsyncFnOnce() -> io::Result<S>,
     peer: impl Fn(&S) -> io::Result<(u32, u32)>,
 ) -> io::Result<StatusObservation> {
-    let deadline = Instant::now() + STATUS_BUDGET;
+    let deadline = Instant::now() + budget;
     let read = async {
         let authority = require_authority(authority)?;
         let generation = authority

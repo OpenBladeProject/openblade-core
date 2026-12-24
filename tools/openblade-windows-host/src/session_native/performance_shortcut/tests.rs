@@ -5,7 +5,7 @@
 //! the requests, the refresh, the previews, the notifications, the resets and
 //! the failure paths.
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     io,
     rc::Rc,
@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use tokio::{sync::watch, task::LocalSet};
 
 use super::{
-    Answer, Preview, STOP_DRAIN, Service, Shortcuts, Status,
+    Answer, Installed, Preview, STOP_DRAIN, Service, Shortcuts, Status,
     composition::{PREVIEWS, REFRESH},
     input::{Decoders, decode},
     notify::Broadcast,
@@ -38,13 +38,19 @@ use super::{
 };
 use crate::{
     service_status::Snapshot,
-    session_native::{function_key::FunctionKey, service_client::tests::fn_input_reset_updates},
+    session_native::{
+        function_key::FunctionKey,
+        service_client::{
+            ReportChannel,
+            tests::{fn_input_reset_updates, observed_state},
+        },
+    },
 };
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v95.frames");
 const QUIET: u64 = 100;
 
-/// The managed v94 fixture status as a verified RZ09-0581 on AC with Driver
+/// The managed v95 fixture status as a verified RZ09-0581 on AC with Driver
 /// mode active, Balanced desired and confirmed, and Silent, Balanced,
 /// Performance and Custom admitted; `patch` changes it further.
 fn status(patch: impl FnOnce(&mut Value)) -> Status {
@@ -427,7 +433,7 @@ fn a_service_that_is_down_fails_the_press_once_and_never_sends_it_again() {
         assert_eq!(calls.len(), 4, "{calls:?}");
         assert_eq!(calls[0], Call::Preview(1, Some(0)));
         assert!(matches!(calls[1], Call::Override(_)));
-        // Managed refreshes the readback; the installed Service offers none.
+        // A Service that is down offers no readback either.
         assert_eq!(calls[2..], [Call::Refresh, Call::Preview(1, None)]);
         assert_eq!(h.posts(), [current(0), FAILED_POST]);
         assert_eq!(
@@ -489,6 +495,88 @@ fn an_uncertain_override_is_settled_only_by_its_readback() {
             );
             h.stop.send(true).unwrap();
             server.await.unwrap().unwrap();
+        });
+    }
+}
+
+/// The installed port settles a press whose request got no clear answer by one
+/// `observeState`, and asks for nothing else: the readback alone decides, even
+/// one `ConfirmedPerformance` would not count because the performance write is
+/// still marked unconfirmed, as in managed `PerformanceShortcutReadbackMatches`.
+#[test]
+fn the_installed_service_settles_an_unclear_press_by_one_observation() {
+    let read = |performance: i32| {
+        move |frame: &mut Value| {
+            frame["status"]["confirmedState"]["performance"] = json!(performance);
+            frame["status"]["unconfirmedWrites"] = json!([0]);
+        }
+    };
+    let refused = |frame: &mut Value| {
+        frame["success"] = json!(false);
+        frame["error"] = json!("Fresh performance observation is unavailable.");
+        frame["status"] = Value::Null;
+    };
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let cases: [(Edit, _, _); 3] = [
+        (Box::new(read(0)), vec![current(0)], None),
+        (Box::new(read(1)), vec![current(0), FAILED_POST], None),
+        (
+            Box::new(refused),
+            vec![current(0), FAILED_POST],
+            Some(Notice::RefreshFailed(io::ErrorKind::Unsupported)),
+        ),
+    ];
+    for (edit, posts, refresh_failed) in cases {
+        with_harness(|mut h| async move {
+            let reads = Cell::new(0);
+            let observe = async || {
+                reads.set(reads.get() + 1);
+                observed_state(&edit).await
+            };
+            // No authority: the request ends without an answer.
+            let (mut sends, mut previews) = (ReportChannel::new(None), ReportChannel::new(None));
+            let mut queued = h.queued.take().unwrap();
+            let mut stop = h.stop.subscribe();
+            let mut sends = Installed {
+                channel: &mut sends,
+                session: "",
+                observe: &observe,
+            };
+            let mut previews = Installed {
+                channel: &mut previews,
+                session: "",
+                observe: &observe,
+            };
+            let role = serve(
+                &h.shortcuts,
+                &mut queued,
+                &mut sends,
+                &mut previews,
+                &|| Ok(()),
+                &mut stop,
+            );
+            let press = async {
+                h.shortcuts.observe(Some(status(|_| ())));
+                h.shortcuts.queue(Source::DedicatedButton);
+                elapse(QUIET * 2).await;
+                elapse(QUIET * 50).await;
+                assert_eq!(reads.get(), 1);
+                assert_eq!(h.posts(), posts);
+                let mut notices = h.notices();
+                notices.retain(|notice| !matches!(notice, Notice::PreviewFailed(_)));
+                let failed =
+                    Notice::Failed(ShortcutFailure::RequestFailed(io::ErrorKind::Unsupported));
+                assert_eq!(
+                    notices,
+                    refresh_failed
+                        .into_iter()
+                        .chain([failed])
+                        .collect::<Vec<_>>()
+                );
+                h.stop.send(true).unwrap();
+            };
+            let (role, ()) = tokio::join!(role, press);
+            role.unwrap();
         });
     }
 }

@@ -733,36 +733,9 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         transactions: [u8; 2],
         levels: LevelRead,
     ) -> Option<ObservedPerformance> {
-        self.checkpoint(authorize, admission, limit).ok()?;
-        let mut selectors = [(0, 0); 2];
-        for (index, transaction) in transactions.into_iter().enumerate() {
-            let channel = index as u8 + 1;
-            let request =
-                RazerReport::create(transaction, CLASS, GET_THERMAL, &[1, channel, 0, 0]).ok()?;
-            let mut frame = [0; FRAME_LENGTH];
-            frame[1..].copy_from_slice(&request.encode());
-            // HID SET_FEATURE transmits the 0x82 getter envelope. The paired
-            // GET_FEATURE retrieves its reply. There is no 0x02 setter path.
-            self.transfer(Transfer::SendGetter(frame), limit)
-                .await
-                .ok()?;
-            limit.wait(SETTLE).await.ok()?;
-            self.checkpoint(authorize, admission, limit).ok()?;
-            let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-            // The managed HIDClass path accepts 90 (OS omits the prefix
-            // from its count) or 91 bytes in the fixed 91-byte buffer.
-            report_id_zero_reply(length, &frame)?;
-            let reply = request.validate_response(&frame[1..], Some(4)).ok()?;
-            let [1, returned_channel, mode, fan] = reply.as_slice() else {
-                return None;
-            };
-            if *returned_channel != channel {
-                return None;
-            }
-            selectors[index] = (*mode, *fan);
-            self.checkpoint(authorize, admission, limit).ok()?;
-        }
-
+        let selectors = self
+            .read_channels(authorize, admission, limit, transactions)
+            .await?;
         if selectors[0] != selectors[1] {
             #[cfg(feature = "service-diagnostics-export-v1")]
             self.reader.queries.reject_thermal_pair();
@@ -805,6 +778,47 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
             }
             state => Some(state),
         }
+    }
+
+    /// The (selector, manual flag) pair each channel reports, which may
+    /// differ, as they do between the two setters of a fan state change.
+    async fn read_channels(
+        &mut self,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+        transactions: [u8; 2],
+    ) -> Option<[(u8, u8); 2]> {
+        self.checkpoint(authorize, admission, limit).ok()?;
+        let mut selectors = [(0, 0); 2];
+        for (index, transaction) in transactions.into_iter().enumerate() {
+            let channel = index as u8 + 1;
+            let request =
+                RazerReport::create(transaction, CLASS, GET_THERMAL, &[1, channel, 0, 0]).ok()?;
+            let mut frame = [0; FRAME_LENGTH];
+            frame[1..].copy_from_slice(&request.encode());
+            // HID SET_FEATURE transmits the 0x82 getter envelope. The paired
+            // GET_FEATURE retrieves its reply. There is no 0x02 setter path.
+            self.transfer(Transfer::SendGetter(frame), limit)
+                .await
+                .ok()?;
+            limit.wait(SETTLE).await.ok()?;
+            self.checkpoint(authorize, admission, limit).ok()?;
+            let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
+            // The managed HIDClass path accepts 90 (OS omits the prefix
+            // from its count) or 91 bytes in the fixed 91-byte buffer.
+            report_id_zero_reply(length, &frame)?;
+            let reply = request.validate_response(&frame[1..], Some(4)).ok()?;
+            let [1, returned_channel, mode, fan] = reply.as_slice() else {
+                return None;
+            };
+            if *returned_channel != channel {
+                return None;
+            }
+            selectors[index] = (*mode, *fan);
+            self.checkpoint(authorize, admission, limit).ok()?;
+        }
+        Some(selectors)
     }
 
     async fn read_custom(

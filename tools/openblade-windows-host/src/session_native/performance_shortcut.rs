@@ -20,7 +20,7 @@
 //! - this module: the role. Its Service transport runs on its own thread with
 //!   one report channel for the sends and one for the previews, so a preview
 //!   never waits behind an override.
-use std::{io, sync::Arc, time::Duration};
+use std::{future::pending, io, sync::Arc, time::Duration};
 
 use openblade_domain::performance_shortcut::{input::Source, pump::QUIET_PERIOD_MS};
 use openblade_platform_windows::agent_diagnostics::{Event, record};
@@ -36,7 +36,9 @@ use super::{
     lighting::verified,
     origin_error,
     scm_peer::WindowsInstalledServiceAuthority,
-    service_client::{self, REPORT_REPLY_BUDGET, ReportChannel, StatusUpdate},
+    service_client::{
+        self, PerformanceObservation, REPORT_REPLY_BUDGET, ReportChannel, StatusUpdate,
+    },
     transport_thread, verify_origin,
 };
 use crate::service_status::random_guid;
@@ -166,13 +168,16 @@ async fn transport(
     // A Service that is not running yet is acquired again by the first request.
     let _ = sends_channel.prime();
     let _ = previews_channel.prime();
+    let observe = async || service_client::observe_state(Some(&authority), pending()).await;
     let mut sends = Installed {
         channel: &mut sends_channel,
         session: &session,
+        observe: &observe,
     };
     let mut previews = Installed {
         channel: &mut previews_channel,
         session: &session,
+        observe: &observe,
     };
     serve(
         &shortcuts,
@@ -207,12 +212,15 @@ async fn serve(
     result
 }
 
-struct Installed<'a, 'b> {
+struct Installed<'a, 'b, O> {
     channel: &'a mut ReportChannel<'b>,
     session: &'a str,
+    /// One read-only `observeState`, which the Service answers only with a
+    /// readback made for it.
+    observe: O,
 }
 
-impl Installed<'_, '_> {
+impl<O> Installed<'_, '_, O> {
     /// One request over the held generation, which verifies again for it.
     async fn send(&mut self, (request_id, payload): wire::Request) -> io::Result<Answer> {
         let reply = self
@@ -233,7 +241,7 @@ impl Installed<'_, '_> {
     }
 }
 
-impl Service for Installed<'_, '_> {
+impl<O: AsyncFn() -> io::Result<PerformanceObservation>> Service for Installed<'_, '_, O> {
     async fn set_override(&mut self, value: &wire::Override) -> io::Result<Answer> {
         self.send(wire::set_override(random_guid()?, value)?).await
     }
@@ -242,15 +250,12 @@ impl Service for Installed<'_, '_> {
         self.send(wire::cycle(random_guid()?, source)?).await
     }
 
-    /// The installed Service authority does not attest that its
-    /// observation path reads performance (`InstalledObservationAuthority`),
-    /// so the Agent cannot ask for a fresh readback: managed's refresh that
-    /// failed, after which nothing confirms an unconfirmed reply.
+    /// Managed `RefreshConfirmedPerformanceAfterFailureAsync`. It only reads;
+    /// a Service that has no fresh readback refuses, and nothing confirms the
+    /// unconfirmed reply.
     async fn refresh(&mut self) -> io::Result<Status> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "the installed Service offers the Agent no performance readback",
-        ))
+        let observation = (self.observe)().await?;
+        Ok(Status::decode(&observation.fresh()?.performance_shortcut()))
     }
 
     async fn preview(&mut self, generation: i64, preset: Option<i32>) -> io::Result<Answer> {

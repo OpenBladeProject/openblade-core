@@ -71,6 +71,9 @@ const FAN_DEADLINE_CLEARED: &str = "Fan override was cleared. Hardware result: T
 /// after its intent was saved: managed `ScopedThermalWriteBlockReason`.
 const FAN_PENDING_STORED: &str = "Fan override intent was stored. Hardware result: A thermal write requires read-only reconciliation before another command can be submitted.";
 const FAN_PENDING_CLEARED: &str = "Fan override was cleared. Hardware result: A thermal write requires read-only reconciliation before another command can be submitted.";
+/// A return to Automatic whose performance mode or manual flag changed before
+/// its first setter (`Refusal::SelectorChanged`).
+const FAN_SELECTOR_CHANGED: &str = "The performance mode or the fans changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
 pub(super) struct FanPermit {
     storage: Arc<Storage>,
     fresh: Arc<dyn Fresh>,
@@ -149,9 +152,10 @@ pub(super) struct FanPermit {
     // (`Refusal::ThermalPending`): a GPU clock submission is outstanding or
     // uncertain.
     thermal_pending: AtomicBool,
-    // Managed's reason why no fan recipe reaches the intent from the observed
-    // state (`Refusal::NoFanRecipe`).
-    no_recipe: OnceLock<&'static str>,
+    // Why nothing was sent, as the reply states it: managed's reason why no
+    // fan recipe reaches the intent from the observed state
+    // (`Refusal::NoFanRecipe`), or `FAN_SELECTOR_CHANGED`.
+    unsent: OnceLock<&'static str>,
     gpu_fence: GpuFence,
     // The GPU clock lane's observer when the Service composes one, for a
     // reconciliation's drift decision (`observe_gpu`).
@@ -648,7 +652,10 @@ impl Permit for FanPermit {
             Refusal::Deadline => self.deadline.store(true, Ordering::Release),
             Refusal::ThermalPending => self.thermal_pending.store(true, Ordering::Release),
             Refusal::NoFanRecipe(Some(reason)) => {
-                let _ = self.no_recipe.set(reason);
+                let _ = self.unsent.set(reason);
+            }
+            Refusal::SelectorChanged => {
+                let _ = self.unsent.set(FAN_SELECTOR_CHANGED);
             }
             _ => {}
         }
@@ -1050,6 +1057,9 @@ impl Permit for FanPermit {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.write(progress)?;
+        if setter_intent(progress) {
+            self.fresh.enter_flight();
+        }
         // A journaled setter intent (10, 12, ...; 30 and 50 are the
         // confirmations) precedes its setter. A request dropped at its bound
         // or deadline, or failed after it, has no readback of its own, so the
@@ -1117,9 +1127,15 @@ impl Permit for FanPermit {
         Ok(Settlement::Complete)
     }
 }
+/// Whether a fan journal row names a setter about to be sent: 10, 12, ...
+/// for a request and 40 and 42 for an owned handback. 30 and 50 confirm.
+const fn setter_intent(progress: u8) -> bool {
+    matches!(progress, 10..30 | 40..=43) && progress.is_multiple_of(2)
+}
 /// Settle-only owned Stop. Every SERVICE_CONTROL_POWEREVENT and SESSIONCHANGE
-/// advances the lifecycle epoch the owner's proof pins, so after an unplug, a
-/// limited-adapter change, a lock or a resume the owner cannot authorize Stop.
+/// advances the lifecycle epoch the owner's proof pins, and the custody's
+/// admission of a new job names the current one, so after an unplug, a
+/// limited-adapter change, a lock or a resume the owner cannot start Stop's.
 /// This permit carries a fresh Stop-scoped capture of the same owner
 /// (`Fresh::capture_settle`) and can append only the owner's exact 51 row,
 /// after the Reader's fresh, agreeing Automatic readback. It refuses every
@@ -1393,6 +1409,9 @@ impl Permit for FanHandbackPermit {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.owner.write_in(progress, Some(self.cleanup.scope()))?;
+        if setter_intent(progress) {
+            self.cleanup.enter_flight();
+        }
         if matches!(progress, 50 | 51) {
             self.owner.supersede_prior()?;
             self.owner.owned.store(false, Ordering::Release);
@@ -1976,7 +1995,7 @@ impl Runtime {
             deadline: AtomicBool::new(false),
             until: deadline,
             thermal_pending: AtomicBool::new(false),
-            no_recipe: OnceLock::new(),
+            unsent: OnceLock::new(),
             gpu_fence: self.gpu_fence(),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu: self.gpu.get().map(|lane| {
@@ -2133,7 +2152,7 @@ impl Runtime {
                 FAN_DEADLINE_STORED
             }
         } else if permit.accepted.load(Ordering::Acquire)
-            && let Some(reason) = permit.no_recipe.get()
+            && let Some(reason) = permit.unsent.get()
         {
             let stored = if permit.value.is_none() {
                 "Fan override was cleared."
@@ -2552,14 +2571,15 @@ impl Runtime {
         pending.or_else(|| self.fan_owner.borrow().clone().filter(owned))
     }
     /// The owner's one Stop cleanup under the first admission that still
-    /// holds. The owner's own capture authorizes Stop only inside its
-    /// lifecycle epoch and console session. After a power or session event,
-    /// or with nobody signed in, it cannot: the Service's own cleanup
+    /// holds. The owner's own capture starts Stop's job only inside its
+    /// lifecycle epoch and console session (`ReadSource::mutate_cleanup`
+    /// compares its proof with the custody's). After a power or session
+    /// event, or with nobody signed in, it cannot: the Service's own cleanup
     /// admission then runs the same handback recipe. Without it, only the
     /// settle-only permit may run: it reads, and appends 51 on Automatic.
     ///
     /// The owner's capture reads the fence its request built, which no
-    /// power change has passed while that capture still authorizes; the
+    /// power change has passed while that capture still starts a job; the
     /// Service's cleanup and the settle-only permit read one built here.
     ///
     /// A job the lane refused before registering sent nothing, so the next

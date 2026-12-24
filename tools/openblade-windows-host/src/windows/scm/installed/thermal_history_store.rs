@@ -302,6 +302,14 @@ impl Backend for History<'_> {
         self.namespace_checked(sequence, false)
     }
 }
+/// Whether a read of the history failed only because another program has open
+/// what it reads: the journal, the directory of the sealed files, or the owner
+/// record that each read proves first (`verify_journal_custody`).
+fn held_elsewhere(error: &io::Error) -> bool {
+    use crate::installed::readiness::{thermal_mutation, thermal_storage};
+    thermal_storage::is_release_read_unavailable(error)
+        || crate::held_file::is_held(thermal_mutation::fatal_cause(error).unwrap_or(error))
+}
 impl Store {
     pub(in crate::installed) fn journal_read_release(
         &self,
@@ -355,10 +363,7 @@ impl Store {
             };
             match self.journal_view(&b) {
                 Ok((_, kept)) => self.keep(kept, b),
-                Err(error)
-                    if crate::held_file::left(until).is_ok()
-                        && (crate::held_file::is_held(&error) || self.owner_held()) =>
-                {
+                Err(error) if crate::held_file::left(until).is_ok() && held_elsewhere(&error) => {
                     held = Some(error);
                     std::thread::sleep(crate::sealed_files::HELD_RETRY);
                 }
@@ -371,27 +376,17 @@ impl Store {
         }
         Ok(())
     }
-    /// Whether another program has open the owner record that each read of the
-    /// journal proves first.
-    fn owner_held(&self) -> bool {
-        self.owner_custody()
-            .is_err_and(|error| crate::held_file::is_held(&error))
-    }
     /// The rows after the last roll, for an end that has no time to
     /// authenticate the history. It publishes nothing and refuses a stage or
     /// a roll that did not finish.
     ///
     /// A file that another program has open says nothing about the rows, and
     /// the process that ends looks only once, so it looks again until `until`
-    /// while that is why it failed: the journal, or the owner record that
-    /// each read proves first (`owner_custody`).
+    /// while that is why it failed (`held_elsewhere`).
     pub(super) fn journal_tail(&self, until: Instant) -> io::Result<Vec<u8>> {
         loop {
             let looked = self.look_at_tail();
-            let held = looked.as_ref().is_err_and(|error| {
-                crate::installed::readiness::thermal_storage::is_release_read_unavailable(error)
-                    || self.owner_held()
-            });
+            let held = looked.as_ref().is_err_and(held_elsewhere);
             if !held || crate::held_file::left(until).is_err() {
                 return looked;
             }

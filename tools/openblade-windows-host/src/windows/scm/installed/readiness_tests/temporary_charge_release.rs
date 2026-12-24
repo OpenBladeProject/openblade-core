@@ -16,10 +16,10 @@ fn source_battery(r: &Rig) {
 /// budget and the tick, and each one behind the still-running observer, would
 /// observe nothing. A tick inside a `frozen` section is already on it.
 fn get_request() -> Value {
-    json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000901"})
+    json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000901"})
 }
 fn performance_request(n: u32) -> Value {
-    json!({"operation":"setPerformanceOverride","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value(1,1)})
+    json!({"operation":"setPerformanceOverride","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value(1,1)})
 }
 async fn enable(r: &Rig, n: u32) {
     r.get().await;

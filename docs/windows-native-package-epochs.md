@@ -161,13 +161,100 @@ A process that cannot read an owner record gets no reader
 (`MailboxSource::NoReader`). Its status reports `writesBlocked` too and says
 that OpenBlade could not start reading the laptop.
 
-The laptop's owner does not see these texts yet. The Tray turns its controls
-off for `writesBlocked`, but shows its own general sentence, which advises
-Check current state and a diagnostics export. The check cannot help in such a
-process, and no admitted package serves the export
-(`service-diagnostics-export-v1`), so the texts ask for a report of the
-message instead. Before cutover the Tray has to show the message, and a
-package has to serve the export.
+The Tray does not read these texts, which stay for logs. It reads
+`ServiceStatusSnapshot.ControlsOffReason` (protocol 95) and shows its own
+translated text for each value: what is off, why, and what to do
+(`ControlsOffPresentation` in `OpenBlade.Tray.Core`). Every page that offers a
+laptop control and the quick controls show it, and Check current state is
+hidden while it shows, because it cannot help. A reason always comes with
+`writesBlocked` and never decides whether a write is allowed.
+
+| Value | Name | Native source |
+| --- | --- | --- |
+| 0 | `None` | Nothing lasting keeps the controls off. The managed service always sends this. |
+| 1 | `SessionInterrupted` | `Unclean::UndrainedLaunch`, `Unclean::UnretiredOwner` |
+| 2 | `SessionRecordUnreadable` | `Unclean::OwnerSeal`, `Unclean::ThermalStage`, `Unclean::ThermalHistory` |
+| 3 | `SessionRecordFull` | `Unclean::OwnerBudget` |
+| 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled`, or a journal row this process left unsettled (`Storage::row_left_open`) |
+| 5 | `FansNotReturned` | `Unclean::FanOwned` |
+| 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
+| 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
+| 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
+| 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
+| 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`). Nothing sets it yet |
+
+`Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
+causes hold, it names 8 before 6, then what the last process left, then a row
+this process left unsettled, then 7 before 9, and 10 last.
+
+Value 10 is the one reason where nothing went wrong. The Tray keeps Check
+current state for it, because the check still reads the laptop. The code that
+reads the other laptops sets `no_writer` in `ReadSource::derive_writes_blocked`
+when the last reading is of a model without a served write area. It must report
+`writesBlocked` as well, because the Tray shows no reason without that.
+
+Only a cause that stays until the process ends gives a reason. These block
+writes without one:
+
+- A read that failed or is too old, low power, a locked or remote session and
+  another controller. Each ends by itself or with the next read.
+- Saved settings that could not be opened. The same refusal comes from a
+  session change or a file that is open for a moment, and the next request
+  opens them again.
+- A Stop that is running. It ends the custody too, but not because the
+  installation changed.
+- Fan Stop that needs recovery (`Startup::fenced`). It lasts until the process
+  ends too, but none of the values is true for it: the fans may already be back
+  under automatic control, and a restart can clear it. `fanStopStatus` names it
+  with the state `RecoveryRequired` and its own text, which the Tray shows on
+  the fan page.
+
+A change that stopped after its first journal row leaves that row unsettled: a
+write whose result the laptop did not confirm, or a later row that could not be
+stored. The Service never repeats it and refuses every later change. Check
+current state does not end that either, so the Tray does not offer it. The
+status gives value 4 once that change has ended, and so does the next start,
+which finds the same row. When the intent row was left as a half-written stage,
+the next start gives value 2 instead.
+
+Value 9 means that nothing known was left behind. The first row of a change
+could not be stored, or the record that opens the owner run for it, and no
+command was sent. The Tray asks for a restart, and the controls come back when
+the failure left no stage, no row and no open run. If it did leave one, the
+next start names it with value 1, 2 or 4.
+
+An interrupted fan change is an unsettled row too, and today value 4 names it at
+once. A Service that reads the fans again after an interruption may close that
+row within about 15 seconds. While such a reading is due, the row must not give a
+reason, or the message would appear and go away again. `Storage::row_left_open`
+is the place for that: it leaves out a fan row until a reading has looked at the
+fans and left the row open. Until then the status has `writesBlocked` and
+`unconfirmedWrites` without a reason. A later reading that closes the row also
+ends the reason.
+
+Value 7 belongs to the signed-in user's settings, and another caller does not
+get it. The Service keeps one user's settings open, together with the journal.
+When another user's request replaces them, the files are read afresh, as at the
+next start. Value 7 ends with that, and so does value 9 for a record of a change
+that was not stored: the refusal of writes ends too. Value 4 stays, because the
+unsettled row is in the journal, which all users share. The Service process
+usually ends as soon as its own files or its registration no longer verify, so
+the Tray then shows that the Service is not running. Value 8 is what is left:
+the Service still answers, but the handoff record it was admitted by can no
+longer be read or no longer matches.
+
+The texts, except the one for value 8, send the owner to Export diagnostics in
+About. The Tray offers that command for as long as the Service answers, also
+when all controls are off. `configuration.json` in the archive names the reason
+as `status.controlsOffReason`.
+
+Before cutover:
+
+- A package has to serve the diagnostics export. The native Service has it as
+  `service-diagnostics-export-v1`, and both package readers refuse that
+  feature. Until one is admitted, the command reports that the export failed,
+  and the texts for every value but 8 name a step that does not work.
+  Admitting it needs its own review.
 
 The journal is part of the rule because its rows belong to the run that
 wrote them. Setup's exit classification
@@ -284,11 +371,14 @@ would leave part of it under its own name, which both readers refuse for good.
 
 The records of a Stop share one end instead (`Origin::records_end`): Retiring,
 Retired, the read-run retirement and the drain, and the look at the journal
-before them, which is tried again while another program has the journal or the
-last owner record open. They come after the keyboard release and the fan
-handback and get what those left of the source drain's 2.9 seconds, or of its
-2 seconds without the keyboard, and 0.1 seconds more
-(`drain_plan::STOP_RECORDS`). Without a holder they take a few
+before them, which is tried again while another program has the journal, the
+`thermal-history` directory or the last owner record open. They come after the
+keyboard release and the fan handback and get what those left of the source
+drain's 2.9 seconds, or of its 2 seconds without the keyboard, and 0.1 seconds
+more (`drain_plan::STOP_RECORDS`). In a build with the cooling pad, the drain's
+record also comes after the wait for the pad, which ends 2 seconds after the
+drain began and so leaves that record a second unless the steps before it took
+longer (`drain_plan::PAD_HANDBACK`). Without a holder they take a few
 hundredths of a second. A stage that is held costs a second for each record
 that meets the holder, so somebody who keeps the owner stage costs a Stop two
 seconds. A Stop whose time ends first fails without its drain. If its run is
@@ -299,6 +389,12 @@ private, as `owner` and the `attempts` folder of every new generation are.
 The journal stage `thermal-mutation.journal.pending` is the exception. It says
 that a row was being published, so it counts as doubt and is handed back. Its
 content is never read, so one without bytes is handed back like any other.
+
+The active journal, the keyboard Driver-mode record and the pending record of
+the laptop controls are replaced through such a stage. That rename also waits
+one second at most for a holder (`held_file::rename_over`). If the holder
+outlasts it, the old file keeps its bytes, the write fails and the stage stays
+behind as doubt. The write is not tried again.
 
 The first process of a generation records its read run as
 `read-acquired-<epoch>.bin` and `read-retired-<epoch>.bin` in
@@ -625,11 +721,15 @@ The stage that admits Fan Stop therefore has to:
 
 The C# Tray stays in %ProgramFiles%\OpenBlade and manages the Session Agent of
 the active backend. WindowsNativeSelectedAgent (OpenBlade.NativeCustody) answers
-which one that is, and ActiveSessionAgent (OpenBlade.Tray) is its only caller.
+which one that is, and ActiveSessionAgent (OpenBlade.Tray) asks it for the Tray.
 The local-development deployment client links that file, so it expects the Agent
 the Tray starts (see [the deployment broker](unattended-deployment-broker.md)).
-It runs with the signed-in user's token, reads only what the public root lets
-Users read, takes no writer or custody lock, and writes nothing.
+The local-development broker uses the same class for its health and payload
+checks, and FirmwareSmoke for the versions it reports. Both also call
+VerifyImages, which checks and holds every image of the package, because they
+answer for the Service too.
+In the Tray it runs with the signed-in user's token. It reads only what the
+public root lets Users read, takes no writer or custody lock, and writes nothing.
 
 | Store and service configuration | Session Agent |
 | --- | --- |
@@ -673,7 +773,8 @@ Decisions that differ from the managed Tray or need a reason:
   Tray traces the reason and still exits.
 - About shows the package version and source revision from roles.bin for both
   components, because the native images carry no version resource. It shows
-  Unavailable when the selection is refused.
+  Unavailable when the selection is refused. A local-development version keeps
+  its fourth number when that is zero, as its signed manifest does.
 - THX setup keeps its managed host in %ProgramFiles% for either backend (see
   [THX audio](windows-native-agent-thx-audio.md)), but does not start while the
   selection is refused.

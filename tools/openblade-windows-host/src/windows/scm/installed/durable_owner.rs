@@ -365,13 +365,13 @@ impl Store {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn verify_journal_custody(&self) -> io::Result<()> {
-        self.owner_custody().map_err(|_| {
-            crate::installed::readiness::thermal_mutation::fatal_admission(
+        self.owner_custody().map_err(|cause| {
+            crate::installed::readiness::thermal_mutation::fatal_admission_over(
                 "Original protected thermal owner custody changed or cannot be authenticated.",
+                cause,
             )
         })
     }
-    /// `verify_journal_custody` with the error that ended it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn owner_custody(&self) -> io::Result<()> {
         self.check(&self.root, Policy::ROOT)?;
@@ -472,10 +472,10 @@ impl Store {
     /// Publishes `physical` as `names.target` through its same-directory
     /// stage: created new (a stage left behind refuses), its identity and
     /// protection checked, written, flushed and read back, then renamed over
-    /// the target only while `unchanged` still holds, and flushed again. It
-    /// succeeds only when `published` then confirms the result. A failure at
-    /// any point leaves the stage, or the renamed target, as evidence:
-    /// nothing is cleaned up.
+    /// the target only while `unchanged` still holds, waiting for a holder no
+    /// longer than `held_file` allows, and flushed again. It succeeds only when
+    /// `published` then confirms the result. A failure at any point leaves the
+    /// stage, or the renamed target, as evidence: nothing is cleaned up.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn replace_staged(
         &self,
@@ -511,7 +511,7 @@ impl Store {
             return Err(deny());
         }
         self.boundary(names.boundary, "readback")?;
-        paths::rename_same_directory(&file, names.target, true)?;
+        crate::held_file::rename_over(&self.root, &file, names.target, record_end())?;
         self.boundary(names.boundary, "renamed")?;
         file.sync_all()?;
         drop(file);
