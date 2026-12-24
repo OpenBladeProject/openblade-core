@@ -810,8 +810,10 @@ controller.
   save's deadline has passed (it would wait on a dropped step's worker under
   the gate), or in standby. The reply is the save's own, and the removal
   stays owed: the Agent's next release applies it under its own admission,
-  as managed continues a deferred lighting step. A restore that cannot be admitted (another
-  controller, a locked session), and an adapter that fresh evidence does not
+  as managed continues a deferred lighting step. A save beside another
+  controller owes nothing, in standby or not: managed yields to it before it
+  applies or defers a restore. A restore that cannot be admitted (a locked
+  session, or a controller that appeared after the save), and an adapter that fresh evidence does not
   classify (managed restores only at PluggedIn, Battery or UsbC), leave the
   keyboard as it is. The lighting members the restore confirmed are
   published with the save, as the suppression release publishes its own. A

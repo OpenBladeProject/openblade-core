@@ -1671,6 +1671,42 @@ mod triggers {
         rig.stop().await;
     }
 
+    /// Beside another controller managed yields before it applies or defers
+    /// the restore, so the save removes the reason and owes nothing, in low
+    /// power too: a later release finds nothing to write once it has left.
+    #[tokio::test]
+    async fn a_save_beside_a_controller_owes_no_lighting_restore() {
+        for low_power in [false, true] {
+            let rig = Rig::new(files(true, false, false));
+            wired(&rig);
+            rig.get().await;
+            rig.start_static_renderer().await;
+            assert_eq!(
+                reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+                1
+            );
+            let profiles = without_display_policy(&rig);
+            rig.custody.scoped_fresh.store(true, Ordering::Release);
+            rig.custody.controller.store(true, Ordering::Release);
+            if low_power {
+                rig.custody.lifecycle.ingress(POWER, 4);
+            }
+            let before = setters(&rig);
+            let saved = rig.request(save_request(3, &profiles)).await;
+            assert_eq!(reply(&saved), (0, STORED_ONLY), "{low_power}");
+            let table = rig.runtime.suppressions_for_tests();
+            assert!(!table.any() && !table.write_pending(), "{table:?}");
+            rig.custody.controller.store(false, Ordering::Release);
+            if low_power {
+                rig.custody.lifecycle.ingress(POWER, 18);
+            }
+            let release = rig.request(suppression(4, DISPLAY, false)).await;
+            assert_ne!(reply(&release).0, 1, "{release}");
+            assert_eq!(setters(&rig), before, "{low_power}");
+            rig.stop().await;
+        }
+    }
+
     /// A disable in standby replies as managed does, and an enable keeps the
     /// preference without reapplying anything.
     #[tokio::test]

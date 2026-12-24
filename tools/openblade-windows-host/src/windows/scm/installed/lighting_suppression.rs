@@ -149,7 +149,11 @@ impl Runtime {
     /// step's worker under the gate) and the low-power gate. Each leaves the
     /// removal owed (`Suppressions::owe_removed`), so the Agent's next release
     /// applies it under its own admission, as managed continues a deferred
-    /// lighting step; the reply is the save's own. A profile the store cannot
+    /// lighting step; the reply is the save's own. A save beside another
+    /// controller (`Saveable::beside_controller`) removes the reason and owes
+    /// nothing, in low power too: managed yields to it before it applies or
+    /// defers the restore (`ShouldYieldAutomaticLighting`), so nothing is
+    /// written once it leaves. A profile the store cannot
     /// read leaves the set as it is, a restore that cannot be admitted
     /// (another controller, a locked session) leaves the keyboard as it is,
     /// and so does an adapter that fresh evidence does not classify, because
@@ -160,6 +164,7 @@ impl Runtime {
         who: (&str, u32),
         storage: &Storage,
         deadline: Instant,
+        beside_controller: bool,
         saved: Updated,
     ) -> io::Result<Updated> {
         let mut state = self.lighting.suppressions.get();
@@ -172,6 +177,9 @@ impl Runtime {
             _ => return Ok(saved),
         }
         if state.any() {
+            return Ok(saved);
+        }
+        if beside_controller {
             return Ok(saved);
         }
         let MailboxSource::Reader(reader) = mailbox else {

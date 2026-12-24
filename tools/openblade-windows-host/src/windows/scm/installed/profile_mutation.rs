@@ -141,8 +141,15 @@ impl Runtime {
                 .await?;
             #[cfg(feature = "service-lighting-policy-v1")]
             let updated = if updated.stored {
-                self.after_profile_save(&mailbox, (&who.0, who.1), &storage, deadline, updated)
-                    .await?
+                self.after_profile_save(
+                    &mailbox,
+                    (&who.0, who.1),
+                    &storage,
+                    deadline,
+                    saveable.beside_controller,
+                    updated,
+                )
+                .await?
             } else {
                 updated
             };
@@ -169,6 +176,7 @@ impl Runtime {
                             (&sid, caller.session),
                             &storage,
                             deadline,
+                            false,
                             updated,
                         )
                         .await?;

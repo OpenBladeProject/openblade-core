@@ -2440,7 +2440,8 @@ it. RZ09-0581 does not offer GPU Boost, so validation refuses to save it there.
 Managed stores profiles whatever else runs, so a save beside a competing
 controller is stored too, with the same reply. Nothing is sent to the laptop, and
 nothing is owed for after the controller leaves: the pair's earlier debt is
-dropped, as with every capture a controller refuses. The save takes a capture
+dropped, as with every capture a controller refuses, and a lighting restore the
+save would owe is not recorded. The save takes a capture
 that keeps every other check of the write capture, the unlocked console session
 included, and that cannot authorize a device command (`Runtime::capture_save`,
 `Gates::storage`). The thermal policy, its acknowledgement, the Fan Stop
