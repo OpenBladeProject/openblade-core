@@ -296,8 +296,6 @@ impl Lease {
             ..self.marker.clone()
         };
         let temporary = self.path.with_file_name(LATCHED);
-        // Left by a process that ended before it swapped its own in.
-        let _ = fs::remove_file(&temporary);
         let result = keyboard_status::create_new(&temporary, false)
             .and_then(|mut file| {
                 file.write_all(latched.encode().as_bytes())?;
@@ -305,6 +303,7 @@ impl Lease {
             })
             .and_then(|()| keyboard_status::replace(&temporary, &self.path));
         if result.is_err() {
+            // Also one left by a process that ended before it swapped its own in.
             let _ = fs::remove_file(&temporary);
         }
         result
