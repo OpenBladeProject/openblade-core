@@ -2052,10 +2052,12 @@ impl Runtime {
         // While a submission's outcome is open, the confirmed state is the one
         // before it, and both requests the line advises are refused.
         #[cfg(feature = "service-profile-triggers-v1")]
-        let projected = if store.pending() {
+        let projected = {
+            let mut projected = projected;
+            if !store.pending() {
+                projected.name_unapplied_battery_settings();
+            }
             projected
-        } else {
-            projected.naming_unapplied_battery_settings()
         };
         let _ = (fresh, sid, session);
         let application = |projected: Snapshot, class| {
@@ -2080,6 +2082,7 @@ impl Runtime {
                 let profile = layer.at(BATTERY)?;
                 let desired = store.desired(BATTERY, profile.as_ref())?;
                 let battery = battery
+                    .with_write_fence(store.pending(), false)
                     .thermal_intent(
                         store.current_override(BATTERY)?.as_ref(),
                         desired.map(|(value, _)| value),

@@ -185,6 +185,12 @@ impl Snapshot {
         for name in ["fanControlOverride", "effectiveLaptopBehavior"] {
             copy(&mut self.feature_fields, &intent.feature_fields, name);
         }
+        // The saved values are shown here too, so the line that says the laptop
+        // does not run them follows, unless a submission was open.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if !intent.write_pending {
+            self.name_unapplied_battery_settings();
+        }
     }
 
     /// Drops what the overlay holds of one user: the intent on battery and

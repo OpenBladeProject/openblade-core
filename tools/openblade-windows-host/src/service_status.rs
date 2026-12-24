@@ -2428,7 +2428,7 @@ impl Snapshot {
     /// for the return to Automatic. The desired state shows the saved values,
     /// so without this line nothing says that the laptop does not run them.
     #[cfg(feature = "service-profile-triggers-v1")]
-    pub(crate) fn naming_unapplied_battery_settings(mut self) -> Self {
+    pub(crate) fn name_unapplied_battery_settings(&mut self) {
         use openblade_domain::{automation::BATTERY, fan_recipe::ORDINARY_ENTRY_ON_BATTERY};
         let confirmed = self.confirmed_thermal();
         if self.active_power_source == BATTERY
@@ -2442,7 +2442,6 @@ impl Snapshot {
             ));
             self.render_message();
         }
-        self
     }
     /// Managed `ExternalChanges`: the confirmed subsystems that changed
     /// outside OpenBlade, as `DeviceSubsystem` values in their order.

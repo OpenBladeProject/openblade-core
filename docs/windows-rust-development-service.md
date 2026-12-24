@@ -2281,7 +2281,7 @@ value cannot reach a decision. `client_view_guard_tests` keeps it that way.
 | Member | Shown while a refresh is late |
 |---|---|
 | Host message, `firmwareCompatibility` | As last observed |
-| `activePowerSource` | Battery stays battery, with the user's settings for battery, unless the Service's own Windows reading says AC |
+| `activePowerSource` | Battery stays battery, with the user's settings for battery and the message that names saved ones the laptop does not run, unless the Service's own Windows reading says AC |
 | `externalPowerPresent` | Stays true, and is cleared at once when the Service's own Windows reading fails or finds battery power |
 | `potentialControllers`, `controllerDetectionWarning` | As last observed. A controller named there also shows convergence paused |
 | `unsupportedLaptop`, `displayBrightnessHidAvailability`, HyperBoost eligibility and its blocking controllers | As last observed |
