@@ -12,6 +12,7 @@ public sealed class ControlRequestHandler
     private readonly IServiceShutdownSignal shutdownSignal;
     private readonly IInteractiveSessionAuthority sessionAuthority;
     private readonly ServiceSessionPowerTransitionCoordinator? powerTransitions;
+    private readonly IDiscreteGpuBlockController? discreteGpuBlock;
     // The singleton handler owns this managed-only semaphore for the service
     // lifetime; AvailableWaitHandle is never requested. Keep activation and
     // finite dispatch together so another client cannot replace their stores.
@@ -46,7 +47,8 @@ public sealed class ControlRequestHandler
         IDiagnosticArchiveProvider diagnosticArchiveProvider,
         IServiceShutdownSignal shutdownSignal,
         IInteractiveSessionAuthority sessionAuthority,
-        ServiceSessionPowerTransitionCoordinator? powerTransitions = null)
+        ServiceSessionPowerTransitionCoordinator? powerTransitions = null,
+        IDiscreteGpuBlockController? discreteGpuBlock = null)
     {
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         this.diagnosticArchiveProvider = diagnosticArchiveProvider
@@ -56,6 +58,7 @@ public sealed class ControlRequestHandler
         this.sessionAuthority = sessionAuthority
             ?? throw new ArgumentNullException(nameof(sessionAuthority));
         this.powerTransitions = powerTransitions;
+        this.discreteGpuBlock = discreteGpuBlock;
     }
 
     internal async Task<ServiceResponse> HandleAsync(
@@ -467,6 +470,15 @@ public sealed class ControlRequestHandler
             ClearLocalDimmingRequest => Result(
                 request.RequestId,
                 await runtime.ClearLocalDimmingAsync(cancellationToken)),
+            SetDiscreteGpuBlockRequest or ReadDiscreteGpuBlockRequest when discreteGpuBlock is null => Failure(
+                request.RequestId,
+                "The GPU block is unavailable."),
+            SetDiscreteGpuBlockRequest set => Result(
+                request.RequestId,
+                await discreteGpuBlock!.SetAsync(set.Settings, cancellationToken)),
+            ReadDiscreteGpuBlockRequest => Result(
+                request.RequestId,
+                await discreteGpuBlock!.ReadAsync(cancellationToken)),
             ExportDiagnosticsRequest export => await ExportDiagnosticsAsync(
                 export.RequestId,
                 export.LiveReadingsEnabled,

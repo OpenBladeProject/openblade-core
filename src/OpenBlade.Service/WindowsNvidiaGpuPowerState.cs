@@ -13,30 +13,40 @@ internal static class WindowsNvidiaGpuPowerState
 {
     private static readonly Guid DisplayClass = new("4d36e968-e325-11ce-bfc1-08002be10318");
 
-    internal static FanStopGpuPowerState Read()
+    internal static FanStopGpuPowerState Read() =>
+        ReadSingleAdapterProperty(0x1E /* power data */, out uint type) is { } data
+            ? ClassifyPowerData(data, type) : FanStopGpuPowerState.Unknown;
+
+    /// <summary>The class-relative driver key of the one present NVIDIA display adapter, or null.</summary>
+    internal static string? ReadDriverKey() =>
+        ReadSingleAdapterProperty(0x09 /* driver */, out uint type) is { } data && type == 1 /* REG_SZ */
+            ? Encoding.Unicode.GetString(data).TrimEnd('\0') : null;
+
+    /// <summary>Null unless exactly one NVIDIA display adapter is present and reports the property.</summary>
+    private static byte[]? ReadSingleAdapterProperty(uint property, out uint type)
     {
+        type = 0;
         Guid deviceClass = DisplayClass;
         nint set = SetupDiGetClassDevs(ref deviceClass, null, 0, 2 /* present */);
-        if (set == -1) { return FanStopGpuPowerState.Unknown; }
+        if (set == -1) { return null; }
         try
         {
-            FanStopGpuPowerState result = FanStopGpuPowerState.Unknown;
-            int matches = 0;
+            byte[]? result = null;
             for (uint index = 0; ; index++)
             {
                 var info = new DeviceInfo { Size = Marshal.SizeOf<DeviceInfo>() };
                 if (!SetupDiEnumDeviceInfo(set, index, ref info))
-                { return Marshal.GetLastPInvokeError() == 259 && matches == 1 ? result : FanStopGpuPowerState.Unknown; }
+                { return Marshal.GetLastPInvokeError() == 259 ? result : null; }
                 var instance = new StringBuilder(512);
                 if (!SetupDiGetDeviceInstanceId(set, ref info, instance, instance.Capacity, out _))
-                { return FanStopGpuPowerState.Unknown; }
+                { return null; }
                 if (!instance.ToString().StartsWith(@"PCI\VEN_10DE&", StringComparison.OrdinalIgnoreCase)) { continue; }
-                if (++matches != 1) { return FanStopGpuPowerState.Unknown; }
-                byte[] power = new byte[56]; // CM_POWER_DATA has fourteen 32-bit fields.
-                if (!SetupDiGetDeviceRegistryProperty(set, ref info, 0x1E, out uint type,
-                        power, (uint)power.Length, out uint size) || size != power.Length)
-                { return FanStopGpuPowerState.Unknown; }
-                result = ClassifyPowerData(power, type);
+                if (result is not null) { return null; }
+                byte[] buffer = new byte[512];
+                if (!SetupDiGetDeviceRegistryProperty(set, ref info, property, out type,
+                        buffer, (uint)buffer.Length, out uint size) || size > buffer.Length)
+                { return null; }
+                result = buffer[..(int)size];
             }
         }
         finally { _ = SetupDiDestroyDeviceInfoList(set); }

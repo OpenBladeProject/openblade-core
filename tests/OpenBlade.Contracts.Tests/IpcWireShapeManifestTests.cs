@@ -112,6 +112,8 @@ public sealed class IpcWireShapeManifestTests
             93 => "29127152A437C5080B84BE0AF1C8B7E77744B278C344564BC05996E9423677B2",
             // Protocol 94 admits GPU Boost in Custom levels; JSON fields and types are unchanged.
             94 => "29127152A437C5080B84BE0AF1C8B7E77744B278C344564BC05996E9423677B2",
+            // Protocol 95 adds keeping apps off the NVIDIA GPU on battery.
+            95 => "FCAAEEC025BCD18D010576C1D742175E5E9CB884285C8867A21266027E4D83D1",
             _ => null,
         };
 

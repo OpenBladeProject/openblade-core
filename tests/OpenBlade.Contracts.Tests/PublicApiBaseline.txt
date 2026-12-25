@@ -448,10 +448,12 @@ type sealed class OpenBlade.Contracts.ControlOperationResult
   method OpenBlade.Contracts.ControlOperationResult <Clone>$()
   method OpenBlade.Contracts.ControlOperationStatus get_Status()
   method OpenBlade.Contracts.CpuTuningStatus get_CpuTuning()
+  method OpenBlade.Contracts.DiscreteGpuBlockStatus get_DiscreteGpuBlock()
   method System.Nullable<OpenBlade.Contracts.PerformancePreset> get_HyperBoostRestoredPerformance()
   method System.String get_Message()
   method System.Void Deconstruct(out OpenBlade.Contracts.ControlOperationStatus Status, out System.String Message)
   method System.Void set_CpuTuning(OpenBlade.Contracts.CpuTuningStatus value)
+  method System.Void set_DiscreteGpuBlock(OpenBlade.Contracts.DiscreteGpuBlockStatus value)
   method System.Void set_HyperBoostRestoredPerformance(System.Nullable<OpenBlade.Contracts.PerformancePreset> value)
   method System.Void set_Message(System.String value)
   method System.Void set_Status(OpenBlade.Contracts.ControlOperationStatus value)
@@ -463,6 +465,7 @@ type sealed class OpenBlade.Contracts.ControlOperationResult
   method virtual System.Boolean Equals(OpenBlade.Contracts.ControlOperationResult other)
   property OpenBlade.Contracts.ControlOperationStatus Status { get; init; }
   property OpenBlade.Contracts.CpuTuningStatus CpuTuning { get; init; }
+  property OpenBlade.Contracts.DiscreteGpuBlockStatus DiscreteGpuBlock { get; init; }
   property System.Nullable<OpenBlade.Contracts.PerformancePreset> HyperBoostRestoredPerformance { get; init; }
   property System.String Message { get; init; }
 type enum OpenBlade.Contracts.ControlOperationStatus
@@ -1475,6 +1478,57 @@ type static class OpenBlade.Contracts.DiagnosticTrace
   method static System.String FormatException(System.String component, System.String operation, System.Exception exception, System.String context = null)
   method static System.Void TraceException(System.String component, System.String operation, System.Exception exception, System.String context = null)
   method static System.Void TraceFailure(OpenBlade.Contracts.DiagnosticFailure failure)
+type sealed class OpenBlade.Contracts.DiscreteGpuBlockSettings
+  interface System.IEquatable<OpenBlade.Contracts.DiscreteGpuBlockSettings>
+  ctor ()
+  field const System.Int32 MaximumAllowedAppCharacters = 8192
+  field const System.Int32 MaximumAllowedApps = 32
+  method OpenBlade.Contracts.DiscreteGpuBlockSettings <Clone>$()
+  method System.Boolean get_Enabled()
+  method System.Collections.Generic.IReadOnlyList<System.String> get_AllowedApps()
+  method System.Void set_AllowedApps(System.Collections.Generic.IReadOnlyList<System.String> value)
+  method System.Void set_Enabled(System.Boolean value)
+  method override System.Boolean Equals(System.Object obj)
+  method override System.Int32 GetHashCode()
+  method override System.String ToString()
+  method static OpenBlade.Contracts.DiscreteGpuBlockSettings get_Default()
+  method static System.Boolean IsWellFormed(OpenBlade.Contracts.DiscreteGpuBlockSettings value)
+  method static System.Boolean op_Equality(OpenBlade.Contracts.DiscreteGpuBlockSettings left, OpenBlade.Contracts.DiscreteGpuBlockSettings right)
+  method static System.Boolean op_Inequality(OpenBlade.Contracts.DiscreteGpuBlockSettings left, OpenBlade.Contracts.DiscreteGpuBlockSettings right)
+  method virtual System.Boolean Equals(OpenBlade.Contracts.DiscreteGpuBlockSettings other)
+  property OpenBlade.Contracts.DiscreteGpuBlockSettings Default { get; }
+  property System.Boolean Enabled { get; init; }
+  property System.Collections.Generic.IReadOnlyList<System.String> AllowedApps { get; init; }
+type enum OpenBlade.Contracts.DiscreteGpuBlockState
+  field System.Int32 value__
+  field const OpenBlade.Contracts.DiscreteGpuBlockState AllowedAppOpen = 5
+  field const OpenBlade.Contracts.DiscreteGpuBlockState Blocking = 4
+  field const OpenBlade.Contracts.DiscreteGpuBlockState Off = 1
+  field const OpenBlade.Contracts.DiscreteGpuBlockState PluggedIn = 2
+  field const OpenBlade.Contracts.DiscreteGpuBlockState Unavailable = 0
+  field const OpenBlade.Contracts.DiscreteGpuBlockState WaitingForSleep = 3
+type sealed class OpenBlade.Contracts.DiscreteGpuBlockStatus
+  interface System.IEquatable<OpenBlade.Contracts.DiscreteGpuBlockStatus>
+  ctor (OpenBlade.Contracts.DiscreteGpuBlockSettings Settings, OpenBlade.Contracts.DiscreteGpuBlockState State)
+  method OpenBlade.Contracts.DiscreteGpuBlockSettings get_Settings()
+  method OpenBlade.Contracts.DiscreteGpuBlockState get_State()
+  method OpenBlade.Contracts.DiscreteGpuBlockStatus <Clone>$()
+  method System.Boolean get_IsWellFormed()
+  method System.String get_OpenAllowedApp()
+  method System.Void Deconstruct(out OpenBlade.Contracts.DiscreteGpuBlockSettings Settings, out OpenBlade.Contracts.DiscreteGpuBlockState State)
+  method System.Void set_OpenAllowedApp(System.String value)
+  method System.Void set_Settings(OpenBlade.Contracts.DiscreteGpuBlockSettings value)
+  method System.Void set_State(OpenBlade.Contracts.DiscreteGpuBlockState value)
+  method override System.Boolean Equals(System.Object obj)
+  method override System.Int32 GetHashCode()
+  method override System.String ToString()
+  method static System.Boolean op_Equality(OpenBlade.Contracts.DiscreteGpuBlockStatus left, OpenBlade.Contracts.DiscreteGpuBlockStatus right)
+  method static System.Boolean op_Inequality(OpenBlade.Contracts.DiscreteGpuBlockStatus left, OpenBlade.Contracts.DiscreteGpuBlockStatus right)
+  method virtual System.Boolean Equals(OpenBlade.Contracts.DiscreteGpuBlockStatus other)
+  property OpenBlade.Contracts.DiscreteGpuBlockSettings Settings { get; init; }
+  property OpenBlade.Contracts.DiscreteGpuBlockState State { get; init; }
+  property System.Boolean IsWellFormed { get; }
+  property System.String OpenAllowedApp { get; init; }
 type enum OpenBlade.Contracts.DisplayBrightnessHidAvailability
   field System.Int32 value__
   field const OpenBlade.Contracts.DisplayBrightnessHidAvailability Available = 1
@@ -2551,7 +2605,7 @@ type static class OpenBlade.Contracts.OpenBladeIpc
   field const System.Int32 MaximumDiagnosticArchiveBytes = 16777216
   field const System.Int32 MaximumDiagnosticResponseBytes = 25165824
   field const System.Int32 MaximumMessageBytes = 65536
-  field const System.Int32 ProtocolVersion = 94
+  field const System.Int32 ProtocolVersion = 95
   field const System.Int32 ReadOnlyCompatibilityProtocolVersion = 51
   field const System.String PipeName = "OpenBlade.Service.v2"
 type static class OpenBlade.Contracts.OpenBladeProductVersion
@@ -2927,6 +2981,19 @@ type sealed class OpenBlade.Contracts.ReadCoolingPadStatusRequest
   method static System.Boolean op_Inequality(OpenBlade.Contracts.ReadCoolingPadStatusRequest left, OpenBlade.Contracts.ReadCoolingPadStatusRequest right)
   method virtual OpenBlade.Contracts.ReadCoolingPadStatusRequest <Clone>$()
   method virtual System.Boolean Equals(OpenBlade.Contracts.ReadCoolingPadStatusRequest other)
+type sealed class OpenBlade.Contracts.ReadDiscreteGpuBlockRequest
+  base OpenBlade.Contracts.ServiceRequest
+  interface System.IEquatable<OpenBlade.Contracts.ReadDiscreteGpuBlockRequest>
+  ctor (System.Int32 Version, System.Guid RequestId)
+  method System.Void Deconstruct(out System.Int32 Version, out System.Guid RequestId)
+  method override System.Boolean Equals(System.Object obj)
+  method override System.Int32 GetHashCode()
+  method override System.String ToString()
+  method sealed override System.Boolean Equals(OpenBlade.Contracts.ServiceRequest other)
+  method static System.Boolean op_Equality(OpenBlade.Contracts.ReadDiscreteGpuBlockRequest left, OpenBlade.Contracts.ReadDiscreteGpuBlockRequest right)
+  method static System.Boolean op_Inequality(OpenBlade.Contracts.ReadDiscreteGpuBlockRequest left, OpenBlade.Contracts.ReadDiscreteGpuBlockRequest right)
+  method virtual OpenBlade.Contracts.ReadDiscreteGpuBlockRequest <Clone>$()
+  method virtual System.Boolean Equals(OpenBlade.Contracts.ReadDiscreteGpuBlockRequest other)
 type sealed class OpenBlade.Contracts.ReapplyChangedSettingsRequest
   base OpenBlade.Contracts.ServiceRequest
   interface System.IEquatable<OpenBlade.Contracts.ReapplyChangedSettingsRequest>
@@ -3576,6 +3643,22 @@ type sealed class OpenBlade.Contracts.SetCpuTuningRequest
   method virtual System.Boolean Equals(OpenBlade.Contracts.SetCpuTuningRequest other)
   property OpenBlade.Contracts.CpuTuningSettings Settings { get; init; }
   property OpenBlade.Contracts.CpuTuningTarget Target { get; init; }
+type sealed class OpenBlade.Contracts.SetDiscreteGpuBlockRequest
+  base OpenBlade.Contracts.ServiceRequest
+  interface System.IEquatable<OpenBlade.Contracts.SetDiscreteGpuBlockRequest>
+  ctor (System.Int32 Version, System.Guid RequestId, OpenBlade.Contracts.DiscreteGpuBlockSettings Settings)
+  method OpenBlade.Contracts.DiscreteGpuBlockSettings get_Settings()
+  method System.Void Deconstruct(out System.Int32 Version, out System.Guid RequestId, out OpenBlade.Contracts.DiscreteGpuBlockSettings Settings)
+  method System.Void set_Settings(OpenBlade.Contracts.DiscreteGpuBlockSettings value)
+  method override System.Boolean Equals(System.Object obj)
+  method override System.Int32 GetHashCode()
+  method override System.String ToString()
+  method sealed override System.Boolean Equals(OpenBlade.Contracts.ServiceRequest other)
+  method static System.Boolean op_Equality(OpenBlade.Contracts.SetDiscreteGpuBlockRequest left, OpenBlade.Contracts.SetDiscreteGpuBlockRequest right)
+  method static System.Boolean op_Inequality(OpenBlade.Contracts.SetDiscreteGpuBlockRequest left, OpenBlade.Contracts.SetDiscreteGpuBlockRequest right)
+  method virtual OpenBlade.Contracts.SetDiscreteGpuBlockRequest <Clone>$()
+  method virtual System.Boolean Equals(OpenBlade.Contracts.SetDiscreteGpuBlockRequest other)
+  property OpenBlade.Contracts.DiscreteGpuBlockSettings Settings { get; init; }
 type sealed class OpenBlade.Contracts.SetDisplayBrightnessHidUsageRequest
   base OpenBlade.Contracts.ServiceRequest
   interface System.IEquatable<OpenBlade.Contracts.SetDisplayBrightnessHidUsageRequest>
