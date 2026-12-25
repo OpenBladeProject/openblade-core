@@ -42,6 +42,9 @@ You can switch protection on or off separately for each one.
 **Temporary full charge** for **Charge to 100% until unplugged**. Use that
 instead of moving the slider to 100%, which turns protection off. Temporary full charge is experimental on some models.
 
+**Want longer battery life?** Turn on **Keep apps off the NVIDIA GPU on battery** in the same place.
+It is experimental. [How to allow a game](gpu-battery-block.md)
+
 <a id="lighting"></a>
 
 ## Pick a keyboard color

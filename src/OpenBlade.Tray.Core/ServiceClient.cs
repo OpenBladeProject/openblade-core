@@ -66,6 +66,12 @@ public sealed class ServiceClient : IServiceClient, IAsyncDisposable
         return response.Status ?? throw new InvalidDataException("Cooling-pad read response is missing its status body.");
     }
 
+    public Task<ControlOperationResult> ReadDiscreteGpuBlockAsync(CancellationToken token) =>
+        SendMutationAsync(new ReadDiscreteGpuBlockRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()), token);
+
+    public Task<ControlOperationResult> SetDiscreteGpuBlockAsync(DiscreteGpuBlockSettings settings, CancellationToken token) =>
+        SendMutationAsync(new SetDiscreteGpuBlockRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), settings), token);
+
     public async Task<ServiceStatusSnapshot> GetStatusAsync(CancellationToken token)
     {
         var request = new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());

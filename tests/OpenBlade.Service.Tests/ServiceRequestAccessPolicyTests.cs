@@ -145,6 +145,25 @@ public sealed class ServiceRequestAccessPolicyTests
     }
 
     [Fact]
+    public void DiscreteGpuBlock_RequiresTheActiveSession()
+    {
+        var authority = new FixedSessionAuthority(4);
+        ServiceRequest[] requests =
+        [
+            new SetDiscreteGpuBlockRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), new() { Enabled = true }),
+            new ReadDiscreteGpuBlockRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+        ];
+
+        foreach (ServiceRequest request in requests)
+        {
+            Assert.Null(ServiceRequestAccessPolicy.GetRejection(
+                request, Client(sessionId: 4, administrator: false), authority));
+            Assert.NotNull(ServiceRequestAccessPolicy.GetRejection(
+                request, Client(sessionId: 3, administrator: true), authority));
+        }
+    }
+
+    [Fact]
     public void Shutdown_RequiresAdministrator()
     {
         var authority = new FixedSessionAuthority(4);

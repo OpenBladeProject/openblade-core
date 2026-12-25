@@ -1946,4 +1946,28 @@ Details: {1}</value>
   <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
     <value>OpenBlade doesn’t have a reading for this setting.</value>
   </data>
+  <data name="OpenBlade can't find an NVIDIA GPU that works with this setting." xml:space="preserve">
+    <value>OpenBlade can't find an NVIDIA GPU that works with this setting.</value>
+  </data>
+  <data name="Plugged in. Apps can use the NVIDIA GPU." xml:space="preserve">
+    <value>Plugged in. Apps can use the NVIDIA GPU.</value>
+  </data>
+  <data name="Not active yet. If this stays, close the apps that use the NVIDIA GPU." xml:space="preserve">
+    <value>Not active yet. If this stays, close the apps that use the NVIDIA GPU.</value>
+  </data>
+  <data name="The NVIDIA GPU is asleep. Apps you open use the built-in graphics." xml:space="preserve">
+    <value>The NVIDIA GPU is asleep. Apps you open use the built-in graphics.</value>
+  </data>
+  <data name="Paused while {0} is open." xml:space="preserve">
+    <value>Paused while {0} is open.</value>
+  </data>
+  <data name="This file can't be added. Choose a program file (.exe)." xml:space="preserve">
+    <value>This file can't be added. Choose a program file (.exe).</value>
+  </data>
+  <data name="The allowed app list is full. Remove an app first." xml:space="preserve">
+    <value>The allowed app list is full. Remove an app first.</value>
+  </data>
+  <data name="The GPU setting could not be changed. Try again." xml:space="preserve">
+    <value>The GPU setting could not be changed. Try again.</value>
+  </data>
 </root>

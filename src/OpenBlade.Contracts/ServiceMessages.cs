@@ -19,6 +19,9 @@ public sealed record ControlOperationResult(ControlOperationStatus Status, strin
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CpuTuningStatus? CpuTuning { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DiscreteGpuBlockStatus? DiscreteGpuBlock { get; init; }
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "operation")]
@@ -71,6 +74,8 @@ public sealed record ControlOperationResult(ControlOperationStatus Status, strin
 [JsonDerivedType(typeof(SetFullChargeOverrideRequest), "setFullChargeOverride")]
 [JsonDerivedType(typeof(ApplyOneShotLaptopControlRequest), "applyOneShotLaptopControl")]
 [JsonDerivedType(typeof(ClearLocalDimmingRequest), "clearLocalDimming")]
+[JsonDerivedType(typeof(SetDiscreteGpuBlockRequest), "setDiscreteGpuBlock")]
+[JsonDerivedType(typeof(ReadDiscreteGpuBlockRequest), "readDiscreteGpuBlock")]
 [JsonDerivedType(typeof(ShutdownOpenBladeRequest), "shutdownOpenBlade")]
 [JsonDerivedType(typeof(ReportSessionPowerTransitionRequest), "reportSessionPowerTransition")]
 [JsonDerivedType(typeof(ReportApplicationContextRequest), "reportApplicationContext")]

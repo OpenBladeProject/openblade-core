@@ -78,6 +78,22 @@ internal static class ServiceComposition
         return services;
     }
 
+    internal static IServiceCollection AddDiscreteGpuBlock(
+        this IServiceCollection services,
+        string machineDataDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(machineDataDirectory);
+        services.AddSingleton(provider => new DiscreteGpuBlockController(
+            new DiscreteGpuBlockStore(Path.Combine(machineDataDirectory, "gpu-block.json")),
+            new WindowsDiscreteGpuBlockPlatform(provider.GetRequiredService<IPowerStateProvider>()),
+            TimeProvider.System,
+            provider.GetRequiredService<ILogger<DiscreteGpuBlockController>>()));
+        services.AddSingleton<IDiscreteGpuBlockController>(provider =>
+            provider.GetRequiredService<DiscreteGpuBlockController>());
+        return services;
+    }
+
     internal static IServiceCollection AddDiagnostics(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);

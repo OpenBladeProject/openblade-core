@@ -74,6 +74,9 @@ public sealed partial class MainWindow
             aliases: LocalizedResources.Get("GlobalSearch_BatteryAliases", "charge limit battery health"));
         Row(battery, "MainWindow_TextBlockChargeLimit.Text", "DashboardChargeLimitSlider");
         TextRows(battery, "MainWindow_TextBlockTemporaryFullCharge");
+        Row(battery, "GpuBlock_Title.Text", "DiscreteGpuBlockToggle",
+            aliases: LocalizedResources.Get("GlobalSearch_GpuBlockAliases", "dGPU sleep battery life integrated graphics"),
+            exposed: () => ViewModel.DiscreteGpuBlock.IsVisible);
 
         GlobalSearchResult keyboard = Section(laptop, KeyboardSection, "SnapTap_KeyboardHeader.Text");
         Row(keyboard, "MainWindow_TextBlockFunctionKeyBehavior.Text", "FunctionKeyBehaviorExpander",

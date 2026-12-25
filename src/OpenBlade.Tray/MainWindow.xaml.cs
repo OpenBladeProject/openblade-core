@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
     private readonly VisibleObservationLoop visibleObservationLoop;
     private readonly VisibleObservationLoop trayObservationLoop;
     private readonly VisibleObservationLoop gpuAppObservationLoop;
+    private readonly VisibleObservationLoop discreteGpuBlockObservationLoop;
     private readonly WindowsProcessorEfficiencyPolicy processorPolicy;
     private readonly bool localizationSnapshotMode;
     private readonly UiLanguagePreference? initialLanguageOverride;
@@ -237,6 +238,13 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 exception),
             observationIntervalProvider: () => GpuAppObservationPolicy.GetInterval(
                 ViewModel.IsGpuAppCleanupVisible));
+        discreteGpuBlockObservationLoop = new VisibleObservationLoop(
+            ViewModel.DiscreteGpuBlock.RefreshAsync,
+            errorHandler: exception => DiagnosticTrace.TraceException(
+                "OpenBlade.Tray.MainWindow",
+                "ObserveDiscreteGpuBlock",
+                exception),
+            observationIntervalProvider: () => DiscreteGpuBlockObservationInterval);
         displayRefreshTimer = dispatcherQueue.CreateTimer();
         displayRefreshTimer.Interval = DisplayRefreshInterval;
         displayRefreshTimer.IsRepeating = true;
@@ -755,6 +763,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         UpdateActiveObservationLoop();
         trayObservationLoop.Stop();
         gpuAppObservationLoop.Stop();
+        discreteGpuBlockObservationLoop.Stop();
         displayRefreshTimer.Stop();
     }
 
@@ -978,6 +987,9 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         await DisposeComponentSafelyAsync(
             "GPU app observation loop",
             gpuAppObservationLoop.DisposeAsync);
+        await DisposeComponentSafelyAsync(
+            "NVIDIA GPU block observation loop",
+            discreteGpuBlockObservationLoop.DisposeAsync);
         await DisposeComponentSafelyAsync(
             "update checker",
             UpdateViewModel.DisposeAsync);
@@ -3791,6 +3803,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
     private void UpdateGpuAppObservationState()
     {
+        UpdateDiscreteGpuBlockObservationState();
         if (GpuAppObservationPolicy.ShouldObserve(
             windowVisible,
             LaptopPage.Visibility == Visibility.Visible,

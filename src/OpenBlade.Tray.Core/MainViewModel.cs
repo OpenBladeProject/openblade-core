@@ -383,6 +383,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         new(StringComparer.Ordinal);
 
     public CoolingPadViewModel CoolingPad { get; }
+    public DiscreteGpuBlockViewModel DiscreteGpuBlock { get; }
 
     public MainViewModel(IServiceClient serviceClient, IUiDispatcher dispatcher)
         : this(
@@ -440,6 +441,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             () => IsConnected, lifetime.Token);
         this.dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         CoolingPad = new CoolingPadViewModel(serviceClient, dispatcher, lifetime.Token);
+        DiscreteGpuBlock = new DiscreteGpuBlockViewModel(serviceClient, dispatcher, lifetime.Token);
         this.diagnosticArchiveSaver = diagnosticArchiveSaver
             ?? throw new ArgumentNullException(nameof(diagnosticArchiveSaver));
         this.externalUriLauncher = externalUriLauncher

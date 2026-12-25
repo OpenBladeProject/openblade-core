@@ -3184,4 +3184,31 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
     <value>Panel mode</value>
   </data>
+  <data name="GpuBlock_Title.Text" xml:space="preserve">
+    <value>Keep apps off the NVIDIA GPU on battery</value>
+  </data>
+  <data name="GpuBlock_Expander.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>NVIDIA GPU settings on battery</value>
+  </data>
+  <data name="GpuBlock_Toggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Keep apps off the NVIDIA GPU on battery</value>
+  </data>
+  <data name="GpuBlock_Description.Text" xml:space="preserve">
+    <value>Experimental. Saves power by letting the NVIDIA GPU sleep. On battery, new apps use the built-in graphics once the GPU is asleep. An app that opened this way may need a restart to use the NVIDIA GPU later. If a display you connect stays blank, turn this off and reconnect it.</value>
+  </data>
+  <data name="GpuBlock_AllowedApps.Text" xml:space="preserve">
+    <value>Allowed apps</value>
+  </data>
+  <data name="GpuBlock_AllowedAppsDescription.Text" xml:space="preserve">
+    <value>All apps can use the NVIDIA GPU while one of these is open.</value>
+  </data>
+  <data name="GpuBlock_AddApp.Content" xml:space="preserve">
+    <value>Add app</value>
+  </data>
+  <data name="GpuBlock_RemoveApp.Content" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
+    <value>dGPU sleep battery life integrated graphics</value>
+  </data>
 </root>

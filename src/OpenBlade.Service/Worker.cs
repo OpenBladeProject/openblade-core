@@ -16,6 +16,7 @@ internal sealed class Worker(
     LowPowerGate lowPowerGate,
     ServiceSessionPowerTransitionCoordinator powerTransitions,
     IServiceClientContextResolver clientContextResolver,
+    DiscreteGpuBlockController discreteGpuBlock,
     ILogger<Worker> logger,
     ServiceStartupTiming startupTiming) : BackgroundService
 {
@@ -143,6 +144,7 @@ internal sealed class Worker(
             runtime.RunThermalConvergenceAsync,
             token => new ServiceCoolingPadLoop(runtime, logger).RunAsync(token),
             token => new ServiceFanCurveLoop(runtime, logger).RunAsync(token),
+            discreteGpuBlock.RunAsync,
             .. Enumerable.Range(0, MaximumPipeClients)
                 .Select(_ => new Func<CancellationToken, Task>(
                     token => RunPipeListenerAsync(

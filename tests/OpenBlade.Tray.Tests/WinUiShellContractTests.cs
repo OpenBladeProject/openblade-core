@@ -272,6 +272,28 @@ public sealed class WinUiShellContractTests
     }
 
     [Fact]
+    public void DiscreteGpuBlockRowClosesTheBatteryCardAndStaysHiddenUntilRead()
+    {
+        XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
+        XElement row = NamedElement(document, "Border", "DiscreteGpuBlockRow");
+
+        XElement template = row.Ancestors().First(element => element.Name.LocalName == "DataTemplate");
+        Assert.Equal("DashboardBatteryCardTemplate", Attribute(template, "Key"));
+        Assert.Empty(row.ElementsAfterSelf());
+        Assert.Equal("{StaticResource SettingsLastExpanderRowStyle}", Attribute(row, "Style"));
+        Assert.Equal("{x:Bind DiscreteGpuBlock}", Attribute(row, "DataContext"));
+        Assert.Equal("Collapsed", Attribute(row, "Visibility"));
+        Assert.Equal("{Binding IsVisible}", Attribute(row, "AnimatedVisibility.IsVisible"));
+        XElement toggle = NamedElement(document, "ToggleSwitch", "DiscreteGpuBlockToggle");
+        // The handler also sets IsOn, which would end a Binding for good.
+        Assert.Equal("{x:Bind DiscreteGpuBlock.IsOn, Mode=OneWay}", Attribute(toggle, "IsOn"));
+        Assert.Equal("{Binding CanEdit}", Attribute(toggle, "IsEnabled"));
+        Assert.Equal("Keep apps off the NVIDIA GPU on battery", Attribute(toggle, "AutomationProperties.Name"));
+        Assert.Contains(row.Descendants(), element => Attribute(element, "Text") == "{Binding StatusText}"
+            && Attribute(element, "AutomationProperties.LiveSetting") == "Polite");
+    }
+
+    [Fact]
     public void SnapTapRemainsAvailableWithoutShortcutHardwareAndAnnouncesRuntimeState()
     {
         XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
@@ -2347,7 +2369,7 @@ public sealed class WinUiShellContractTests
         Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsEmphasizedSubcardStyle}\""));
         Assert.Equal(2, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastEmphasizedSubcardStyle}\""));
         Assert.Equal(4, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastNeutralSubcardStyle}\""));
-        Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastEditorSubcardStyle}\""));
+        Assert.Equal(4, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastEditorSubcardStyle}\""));
         Assert.DoesNotContain("x:Key=\"SettingsSubcardStyle\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("x:Key=\"SettingsLastSubcardStyle\"", xaml, StringComparison.Ordinal);
         Assert.Contains("<Setter Property=\"BorderThickness\" Value=\"0,1,0,0\" />", xaml, StringComparison.Ordinal);

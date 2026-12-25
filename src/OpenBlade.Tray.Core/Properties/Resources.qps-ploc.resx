@@ -2056,4 +2056,28 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
     <value>[!! OpenBlade dóésn’t hávé á réádíng fór thís séttíng. ~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="OpenBlade can't find an NVIDIA GPU that works with this setting." xml:space="preserve">
+    <value>[!! OpenBlade cán't fínd án NVIDIA GPÚ thát wórks wíth thís séttíng. ~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Plugged in. Apps can use the NVIDIA GPU." xml:space="preserve">
+    <value>[!! Plúggéd ín. Ápps cán úsé thé NVIDIA GPÚ. ~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Not active yet. If this stays, close the apps that use the NVIDIA GPU." xml:space="preserve">
+    <value>[!! Nót áctívé ýét. Íf thís stáýs, clósé thé ápps thát úsé thé NVIDIA GPÚ. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA GPU is asleep. Apps you open use the built-in graphics." xml:space="preserve">
+    <value>[!! Thé NVIDIA GPÚ ís ásléép. Ápps ýóú ópén úsé thé búílt-ín gráphícs. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Paused while {0} is open." xml:space="preserve">
+    <value>[!! Páúséd whílé {0} ís ópén. ~~~~~~ !!]</value>
+  </data>
+  <data name="This file can't be added. Choose a program file (.exe)." xml:space="preserve">
+    <value>[!! Thís fílé cán't bé áddéd. Chóósé á prógrám fílé (.éxé). ~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The allowed app list is full. Remove an app first." xml:space="preserve">
+    <value>[!! Thé állówéd ápp líst ís fúll. Rémóvé án ápp fírst. ~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The GPU setting could not be changed. Try again." xml:space="preserve">
+    <value>[!! Thé GPÚ séttíng cóúld nót bé chángéd. Trý ágáín. ~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>
