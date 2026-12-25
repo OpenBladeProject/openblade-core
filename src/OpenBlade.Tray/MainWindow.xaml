@@ -1503,7 +1503,7 @@
                                     </Grid>
                                 </Grid>
                             </Border>
-                            <Border local:CardReorder.CardId="MainWindow_TextBlockTemporaryFullCharge" Style="{StaticResource SettingsLastRowStyle}"
+                            <Border local:CardReorder.CardId="MainWindow_TextBlockTemporaryFullCharge" Style="{StaticResource SettingsRowStyle}"
                                     Padding="{StaticResource DashboardSingleLineRowPadding}">
                                 <Grid MinHeight="{StaticResource DashboardSingleLineRowContentMinHeight}"
                                       ColumnSpacing="20">
@@ -1527,6 +1527,90 @@
                                                 VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Grid>
+                            </Border>
+                            <Border local:CardReorder.CardId="DiscreteGpuBlockRow" x:Name="DiscreteGpuBlockRow"
+                                    Style="{StaticResource SettingsLastExpanderRowStyle}"
+                                    DataContext="{x:Bind DiscreteGpuBlock}" Visibility="Collapsed"
+                                    local:AnimatedVisibility.IsVisible="{Binding IsVisible}">
+                                <Expander x:Name="DiscreteGpuBlockExpander"
+                                          Style="{StaticResource CardContentExpanderStyle}"
+                                          IsExpanded="False"
+                                          AutomationProperties.Name="{CustomResource GpuBlock_Expander.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}">
+                                    <Expander.Resources>
+                                        <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+                                        <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+                                    </Expander.Resources>
+                                    <Expander.Header>
+                                        <Border Style="{StaticResource SettingsExpanderHeaderStyle}">
+                                            <Grid MinHeight="{StaticResource DashboardSingleLineRowContentMinHeight}"
+                                                  ColumnSpacing="20" Margin="16,14,60,14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{CustomResource GpuBlock_Title.Text}"
+                                                               Style="{StaticResource CardTitleStyle}" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding StatusText}"
+                                                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"
+                                                               AutomationProperties.LiveSetting="Polite" />
+                                                </StackPanel>
+                                                <ToggleSwitch x:Name="DiscreteGpuBlockToggle" Grid.Column="1"
+                                                              Style="{StaticResource CompactCardToggleSwitchStyle}"
+                                                              VerticalAlignment="Center"
+                                                              AutomationProperties.Name="{CustomResource GpuBlock_Toggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}"
+                                                              IsEnabled="{Binding CanEdit}"
+                                                              IsOn="{Binding IsOn, Mode=OneWay}"
+                                                              Toggled="OnDiscreteGpuBlockToggled" />
+                                            </Grid>
+                                        </Border>
+                                    </Expander.Header>
+                                    <Border Style="{StaticResource SettingsLastEditorSubcardStyle}">
+                                        <StackPanel Spacing="12">
+                                            <TextBlock Text="{CustomResource GpuBlock_Description.Text}"
+                                                       Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+                                            <Grid ColumnSpacing="20">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{CustomResource GpuBlock_AllowedApps.Text}"
+                                                               Style="{StaticResource CardTitleStyle}" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{CustomResource GpuBlock_AllowedAppsDescription.Text}"
+                                                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1" VerticalAlignment="Center"
+                                                        Content="{CustomResource GpuBlock_AddApp.Content}"
+                                                        IsEnabled="{Binding CanAddApp}"
+                                                        Click="OnAddDiscreteGpuAllowedApp" />
+                                            </Grid>
+                                            <ItemsControl ItemsSource="{Binding AllowedApps}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid ColumnSpacing="20" Padding="0,4">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Name}" Style="{StaticResource AppBodyTextStyle}"
+                                                                           TextWrapping="Wrap" />
+                                                                <TextBlock Text="{Binding Path}" Style="{StaticResource SecondaryTextStyle}"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           ToolTipService.ToolTip="{Binding Path}" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1" VerticalAlignment="Center"
+                                                                    Content="{CustomResource GpuBlock_RemoveApp.Content}"
+                                                                    AutomationProperties.HelpText="{Binding Name}"
+                                                                    Click="OnRemoveDiscreteGpuAllowedApp" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </Expander>
                             </Border>
                             </StackPanel>
                         </Border>

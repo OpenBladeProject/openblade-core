@@ -1239,7 +1239,7 @@ public sealed class CapabilityPresentationTests
                 chargeLimit.Ancestors().First(element => element.Name.LocalName == "Border"),
                 "Style"));
         Assert.Equal(
-            "{StaticResource SettingsLastRowStyle}",
+            "{StaticResource SettingsRowStyle}",
             Attribute(
                 temporaryFullCharge.Ancestors().First(element => element.Name.LocalName == "Border"),
                 "Style"));

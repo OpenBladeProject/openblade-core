@@ -3135,4 +3135,31 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
     <value>屏幕模式</value>
   </data>
+  <data name="GpuBlock_Title.Text" xml:space="preserve">
+    <value>使用电池时不让应用使用 NVIDIA GPU</value>
+  </data>
+  <data name="GpuBlock_Expander.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>电池供电时的 NVIDIA GPU 设置</value>
+  </data>
+  <data name="GpuBlock_Toggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>使用电池时不让应用使用 NVIDIA GPU</value>
+  </data>
+  <data name="GpuBlock_Description.Text" xml:space="preserve">
+    <value>实验性功能。让 NVIDIA GPU 休眠以节省电量。使用电池时，GPU 休眠后新打开的应用会使用核芯显卡。之后如需使用 NVIDIA GPU，这些应用可能需要重新启动。如果连接的显示器没有画面，请关闭此选项并重新连接显示器。</value>
+  </data>
+  <data name="GpuBlock_AllowedApps.Text" xml:space="preserve">
+    <value>允许的应用</value>
+  </data>
+  <data name="GpuBlock_AllowedAppsDescription.Text" xml:space="preserve">
+    <value>以下任一应用打开时，所有应用都可以使用 NVIDIA GPU。</value>
+  </data>
+  <data name="GpuBlock_AddApp.Content" xml:space="preserve">
+    <value>添加应用</value>
+  </data>
+  <data name="GpuBlock_RemoveApp.Content" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
+    <value>独显 休眠 续航 核显 集成显卡</value>
+  </data>
 </root>

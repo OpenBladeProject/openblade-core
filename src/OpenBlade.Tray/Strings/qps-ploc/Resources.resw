@@ -3184,4 +3184,31 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
     <value>[!! Pánél módé ~~~~ !!]</value>
   </data>
+  <data name="GpuBlock_Title.Text" xml:space="preserve">
+    <value>[!! Kéép ápps óff thé NVIDIA GPÚ ón báttérý ~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuBlock_Expander.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>[!! NVIDIA GPÚ séttíngs ón báttérý ~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuBlock_Toggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>[!! Kéép ápps óff thé NVIDIA GPÚ ón báttérý ~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuBlock_Description.Text" xml:space="preserve">
+    <value>[!! Éxpéríméntál. Sávés pówér bý léttíng thé NVIDIA GPÚ sléép. Ón báttérý, néw ápps úsé thé búílt-ín gráphícs óncé thé GPÚ ís ásléép. Án ápp thát ópénéd thís wáý máý nééd á réstárt tó úsé thé NVIDIA GPÚ látér. Íf á díspláý ýóú cónnéct stáýs blánk, túrn thís óff ánd récónnéct ít. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuBlock_AllowedApps.Text" xml:space="preserve">
+    <value>[!! Állówéd ápps ~~~~ !!]</value>
+  </data>
+  <data name="GpuBlock_AllowedAppsDescription.Text" xml:space="preserve">
+    <value>[!! Áll ápps cán úsé thé NVIDIA GPÚ whílé óné óf thésé ís ópén. ~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuBlock_AddApp.Content" xml:space="preserve">
+    <value>[!! Ádd ápp ~~~ !!]</value>
+  </data>
+  <data name="GpuBlock_RemoveApp.Content" xml:space="preserve">
+    <value>[!! Rémóvé ~~~ !!]</value>
+  </data>
+  <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
+    <value>[!! dGPÚ sléép báttérý lífé íntégrátéd gráphícs ~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>
