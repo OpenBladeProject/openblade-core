@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- You can now keep apps off the NVIDIA GPU on battery so it can sleep and use less power. Turn it on under **Laptop > Battery** and add the games or apps that may still use the GPU. This is experimental and off by default; it works on any supported laptop with one NVIDIA GPU. See [how it works](docs/gpu-battery-block.md). ([#1115](https://github.com/OpenBladeProject/openblade-core/pull/1115))
+
 ## [0.93.2-nightly.126] - 2026-12-23
 
 ### Added
