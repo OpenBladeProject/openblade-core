@@ -1560,7 +1560,7 @@
                                                               VerticalAlignment="Center"
                                                               AutomationProperties.Name="{CustomResource GpuBlock_Toggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}"
                                                               IsEnabled="{Binding CanEdit}"
-                                                              IsOn="{Binding IsOn, Mode=OneWay}"
+                                                              IsOn="{x:Bind DiscreteGpuBlock.IsOn, Mode=OneWay}"
                                                               Toggled="OnDiscreteGpuBlockToggled" />
                                             </Grid>
                                         </Border>

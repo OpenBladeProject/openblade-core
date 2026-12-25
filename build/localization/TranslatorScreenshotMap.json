@@ -25,6 +25,7 @@
     "tray/main-telemetry-battery-report.png",
     "tray/main-telemetry-battery-report-narrow.png",
     "tray/main-telemetry-battery-report-details.png",
+    "tray/main-laptop-gpu-block.png",
     "tray/main-laptop-snap-tap-info.png",
     "tray/snap-tap-information.png",
     "tray/main-lighting.png",
@@ -62,6 +63,20 @@
     "tray/tray-dashboard.png"
   ],
   "rules": [
+    {
+      "surface": "tray",
+      "match": "key",
+      "pattern": "^(?:GpuBlock_|GlobalSearch_GpuBlockAliases$)",
+      "context": "Battery card row that keeps apps off the NVIDIA GPU on battery, expanded with two sample allowed apps.",
+      "screenshots": ["tray/main-laptop-gpu-block.png"]
+    },
+    {
+      "surface": "tray-core",
+      "match": "source",
+      "pattern": "(?:NVIDIA GPU\\. *$|NVIDIA GPU is asleep|NVIDIA GPU that works with this setting|^Paused while \\{0\\} is open|^This file can't be added|allowed app list|^The GPU setting could not)",
+      "context": "Status and errors of the Battery card row that keeps apps off the NVIDIA GPU on battery. {0} is an app name.",
+      "screenshots": ["tray/main-laptop-gpu-block.png"]
+    },
     {
       "surface": "tray",
       "match": "key",

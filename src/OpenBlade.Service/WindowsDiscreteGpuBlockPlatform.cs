@@ -70,16 +70,21 @@ internal sealed class WindowsDiscreteGpuBlockPlatform(IPowerStateProvider powerS
     internal static IDisposable? TryHoldFile(string path)
     {
         SafeFileHandle? hold = null;
+        bool denied = false;
         try
         {
             hold = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
-            if (IsDeniedToOthers(path)) { return hold; }
+            denied = IsDeniedToOthers(path);
+            if (denied) { return hold; }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // In use right now, or replaced by a driver update. The next step decides again.
         }
-        hold?.Dispose();
+        finally
+        {
+            if (!denied) { hold?.Dispose(); }
+        }
         return null;
     }
 

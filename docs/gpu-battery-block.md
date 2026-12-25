@@ -20,7 +20,7 @@ Plugging in the charger lifts the block. The row shows what is happening now:
 | Status | Meaning |
 | --- | --- |
 | Plugged in | Apps can use the NVIDIA GPU. |
-| Waiting for the NVIDIA GPU to sleep | Something still uses the GPU, or it went to sleep moments ago. |
+| Not active yet | The GPU is awake, went to sleep moments ago, or a display was just connected. |
 | The NVIDIA GPU is asleep | Apps you open use the built-in graphics. |
 | Paused while an app is open | An allowed app is running. |
 
@@ -34,8 +34,8 @@ Plugging in the charger lifts the block. The row shows what is happening now:
   The block stays on unless the GPU is awake for 20 seconds.
 - OpenBlade lifts the block as soon as you connect a display. If the display stays
   blank, turn the setting off and reconnect it.
-- The GPU stays asleep only if your laptop lets it. In a GPU mode that uses only the
-  NVIDIA GPU, it never sleeps and the block never starts.
+- Leave the setting off if your laptop is set to use only the NVIDIA GPU. That GPU then
+  runs the screen too.
 
 ## How it works
 
@@ -67,4 +67,5 @@ files. The block itself has not been tested on a laptop yet. These checks remain
 - new Direct3D, Vulkan, OpenGL and CUDA apps use the built-in graphics during a block;
 - power use on battery with and without the block;
 - an external display connected to an NVIDIA-wired port during a block;
+- waking the screen in an NVIDIA-only GPU mode;
 - sleep and resume, and an NVIDIA driver update, during a block.

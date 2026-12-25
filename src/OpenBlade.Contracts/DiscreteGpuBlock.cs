@@ -18,7 +18,8 @@ public enum DiscreteGpuBlockState
 public sealed record DiscreteGpuBlockSettings
 {
     public const int MaximumAllowedApps = 32;
-    // Bounded so that a full list, even when every character is escaped, fits one IPC frame.
+    public const int MaximumAllowedAppPathLength = 1024;
+    // A full list and the open app's path, with every character escaped, still fit one IPC frame.
     public const int MaximumAllowedAppCharacters = 8 * 1024;
 
     public static DiscreteGpuBlockSettings Default { get; } = new();
@@ -51,7 +52,7 @@ public sealed record DiscreteGpuBlockSettings
     {
         try
         {
-            return path is not null && string.Equals(path,
+            return path is { Length: <= MaximumAllowedAppPathLength } && string.Equals(path,
                 ApplicationProfileDefinition.NormalizeExecutablePath(path), StringComparison.Ordinal);
         }
         catch (Exception exception) when (exception is

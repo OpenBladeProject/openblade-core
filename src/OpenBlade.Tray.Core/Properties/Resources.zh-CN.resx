@@ -1946,14 +1946,14 @@
   <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
     <value>OpenBlade 未读取到此设置的值。</value>
   </data>
-  <data name="The NVIDIA driver was not found." xml:space="preserve">
-    <value>未找到 NVIDIA 驱动程序。</value>
+  <data name="OpenBlade can't find an NVIDIA GPU that works with this setting." xml:space="preserve">
+    <value>未找到支持此设置的 NVIDIA GPU。</value>
   </data>
   <data name="Plugged in. Apps can use the NVIDIA GPU." xml:space="preserve">
     <value>已接通电源。应用可以使用 NVIDIA GPU。</value>
   </data>
-  <data name="Waiting for the NVIDIA GPU to sleep. Close the apps that use it." xml:space="preserve">
-    <value>正在等待 NVIDIA GPU 休眠。请关闭正在使用它的应用。</value>
+  <data name="Not active yet. If this stays, close the apps that use the NVIDIA GPU." xml:space="preserve">
+    <value>尚未生效。如果一直如此，请关闭正在使用 NVIDIA GPU 的应用。</value>
   </data>
   <data name="The NVIDIA GPU is asleep. Apps you open use the built-in graphics." xml:space="preserve">
     <value>NVIDIA GPU 已休眠。新打开的应用将使用核芯显卡。</value>
@@ -1961,8 +1961,8 @@
   <data name="Paused while {0} is open." xml:space="preserve">
     <value>{0} 打开期间暂停。</value>
   </data>
-  <data name="Choose a program file (.exe)." xml:space="preserve">
-    <value>请选择程序文件 (.exe)。</value>
+  <data name="This file can't be added. Choose a program file (.exe)." xml:space="preserve">
+    <value>无法添加此文件。请选择程序文件 (.exe)。</value>
   </data>
   <data name="The allowed app list is full. Remove an app first." xml:space="preserve">
     <value>允许的应用列表已满。请先移除一个应用。</value>

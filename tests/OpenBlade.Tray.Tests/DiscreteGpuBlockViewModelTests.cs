@@ -63,6 +63,8 @@ public sealed class DiscreteGpuBlockViewModelTests
         Assert.False(model.IsOn);
         Assert.True(model.CanEdit);
         Assert.Equal("The GPU setting could not be changed. Try again.", model.StatusText);
+        await model.RefreshAsync(CancellationToken.None);
+        Assert.Equal("The GPU setting could not be changed. Try again.", model.StatusText);
     }
 
     [Fact]
@@ -75,6 +77,25 @@ public sealed class DiscreteGpuBlockViewModelTests
         Task read = model.RefreshAsync(CancellationToken.None);
 
         await model.SetEnabledAsync(true);
+        client.HeldRead.SetResult(Result(new(new(), DiscreteGpuBlockState.Off)));
+        await read;
+
+        Assert.True(model.IsOn);
+    }
+
+    [Fact]
+    public async Task ReadAnsweredBeforeAnOverlappingChange_DoesNotPutTheOldSettingBack()
+    {
+        var client = new Client();
+        DiscreteGpuBlockViewModel model = Create(client);
+        await model.RefreshAsync(CancellationToken.None);
+        client.HeldWrite = new TaskCompletionSource();
+        Task write = model.SetEnabledAsync(true);
+        client.HeldRead = new TaskCompletionSource<ControlOperationResult>();
+        Task read = model.RefreshAsync(CancellationToken.None);
+
+        client.HeldWrite.SetResult();
+        await write;
         client.HeldRead.SetResult(Result(new(new(), DiscreteGpuBlockState.Off)));
         await read;
 
@@ -106,7 +127,7 @@ public sealed class DiscreteGpuBlockViewModelTests
         await model.AddAppAsync(@"C:\Games\readme.txt");
 
         Assert.Equal(0, client.Writes);
-        Assert.Equal("Choose a program file (.exe).", model.StatusText);
+        Assert.Equal("This file can't be added. Choose a program file (.exe).", model.StatusText);
     }
 
     private static DiscreteGpuBlockViewModel Create(Client client) => new(client, new InlineDispatcher());
@@ -128,18 +149,20 @@ public sealed class DiscreteGpuBlockViewModelTests
         public DiscreteGpuBlockStatus Status { get; set; } = new(new(), DiscreteGpuBlockState.Off);
         public Exception? WriteFailure { get; init; }
         public TaskCompletionSource<ControlOperationResult>? HeldRead { get; set; }
+        public TaskCompletionSource? HeldWrite { get; set; }
         public int Writes { get; private set; }
 
         public Task<ControlOperationResult> ReadDiscreteGpuBlockAsync(CancellationToken token) =>
             HeldRead?.Task ?? Task.FromResult(Result(Status));
 
-        public Task<ControlOperationResult> SetDiscreteGpuBlockAsync(
+        public async Task<ControlOperationResult> SetDiscreteGpuBlockAsync(
             DiscreteGpuBlockSettings settings, CancellationToken token)
         {
             Writes++;
             if (WriteFailure is not null) { throw WriteFailure; }
+            if (HeldWrite is not null) { await HeldWrite.Task; }
             Status = new(settings, settings.Enabled ? DiscreteGpuBlockState.PluggedIn : DiscreteGpuBlockState.Off);
-            return Task.FromResult(Result(Status));
+            return Result(Status);
         }
     }
 }

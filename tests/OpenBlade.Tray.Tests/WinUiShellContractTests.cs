@@ -285,7 +285,8 @@ public sealed class WinUiShellContractTests
         Assert.Equal("Collapsed", Attribute(row, "Visibility"));
         Assert.Equal("{Binding IsVisible}", Attribute(row, "AnimatedVisibility.IsVisible"));
         XElement toggle = NamedElement(document, "ToggleSwitch", "DiscreteGpuBlockToggle");
-        Assert.Equal("{Binding IsOn, Mode=OneWay}", Attribute(toggle, "IsOn"));
+        // The handler also sets IsOn, which would end a Binding for good.
+        Assert.Equal("{x:Bind DiscreteGpuBlock.IsOn, Mode=OneWay}", Attribute(toggle, "IsOn"));
         Assert.Equal("{Binding CanEdit}", Attribute(toggle, "IsEnabled"));
         Assert.Equal("Keep apps off the NVIDIA GPU on battery", Attribute(toggle, "AutomationProperties.Name"));
         Assert.Contains(row.Descendants(), element => Attribute(element, "Text") == "{Binding StatusText}"

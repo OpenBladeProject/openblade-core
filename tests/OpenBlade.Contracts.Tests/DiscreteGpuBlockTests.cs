@@ -46,14 +46,22 @@ public sealed class DiscreteGpuBlockTests
     public async Task Response_WithTheLargestAllowedList_FitsOneMessage()
     {
         // Every character of the free part needs a six-byte JSON escape.
-        string[] apps = [.. Enumerable.Range(0, 32).Select(
-            index => $@"C:\{new string('é', 256 - 9)}{index:D2}.exe")];
+        string[] apps = [.. Enumerable.Range(0, 8).Select(
+            index => $@"C:\{new string('é', 1024 - 9)}{index:D2}.exe")];
         var settings = new DiscreteGpuBlockSettings { Enabled = true, AllowedApps = apps };
         Assert.True(DiscreteGpuBlockSettings.IsWellFormed(settings));
+        Assert.False(DiscreteGpuBlockSettings.IsWellFormed(new()
+        {
+            AllowedApps = [$@"C:\{new string('a', 1024 - 6)}.exe"],
+        }));
         using var stream = new MemoryStream();
 
-        await IpcMessageCodec.WriteRequestAsync(stream,
-            new SetDiscreteGpuBlockRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), settings),
+        await IpcMessageCodec.WriteServerFrameAsync(stream,
+            new ServiceResponse(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), true, null, null,
+                new ControlOperationResult(ControlOperationStatus.Applied, "Read.")
+                {
+                    DiscreteGpuBlock = new(settings, DiscreteGpuBlockState.AllowedAppOpen) { OpenAllowedApp = apps[0] },
+                }),
             CancellationToken.None);
 
         Assert.InRange(stream.Length, 1, OpenBladeIpc.MaximumMessageBytes);

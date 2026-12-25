@@ -1,6 +1,9 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Win32.SafeHandles;
 using Microsoft.Windows.Storage.Pickers;
+using OpenBlade.Contracts;
 
 namespace OpenBlade.Tray;
 
@@ -51,10 +54,38 @@ public sealed partial class MainWindow
             picker.FileTypeFilter.Add(".exe");
             if (await picker.PickSingleFileAsync() is { } selected)
             {
-                await ViewModel.DiscreteGpuBlock.AddAppAsync(selected.Path);
+                await ViewModel.DiscreteGpuBlock.AddAppAsync(ResolveRunningPath(selected.Path));
             }
         }, nameof(OnAddDiscreteGpuAllowedApp));
     }
+
+    /// <summary>
+    /// Windows reports a running app by its real location, so a path through a folder link or a
+    /// substituted drive would never match.
+    /// </summary>
+    private static string ResolveRunningPath(string path)
+    {
+        try
+        {
+            using SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            char[] buffer = new char[DiscreteGpuBlockSettings.MaximumAllowedAppPathLength + 8];
+            uint length = GetFinalPathNameByHandle(file, buffer, (uint)buffer.Length, 0);
+            if (length == 0 || length >= buffer.Length) { return path; }
+            string resolved = new(buffer, 0, (int)length);
+            // Network locations keep the form the user chose.
+            return resolved.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? path
+                : resolved.StartsWith(@"\\?\", StringComparison.Ordinal) ? resolved[4..] : path;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return path;
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(
+        SafeFileHandle file, [Out] char[] path, uint length, uint flags);
 
     private async void OnRemoveDiscreteGpuAllowedApp(object sender, RoutedEventArgs args)
     {

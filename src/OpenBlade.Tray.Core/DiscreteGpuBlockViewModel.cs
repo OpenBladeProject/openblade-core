@@ -41,10 +41,10 @@ public sealed class DiscreteGpuBlockViewModel : INotifyPropertyChanged
 
     public string StatusText => failure ?? status?.State switch
     {
-        DiscreteGpuBlockState.Unavailable => TrayText.Get("The NVIDIA driver was not found."),
+        DiscreteGpuBlockState.Unavailable => TrayText.Get("OpenBlade can't find an NVIDIA GPU that works with this setting."),
         DiscreteGpuBlockState.PluggedIn => TrayText.Get("Plugged in. Apps can use the NVIDIA GPU."),
         DiscreteGpuBlockState.WaitingForSleep => TrayText.Get(
-            "Waiting for the NVIDIA GPU to sleep. Close the apps that use it."),
+            "Not active yet. If this stays, close the apps that use the NVIDIA GPU."),
         DiscreteGpuBlockState.Blocking => TrayText.Get(
             "The NVIDIA GPU is asleep. Apps you open use the built-in graphics."),
         DiscreteGpuBlockState.AllowedAppOpen => TrayText.Format(
@@ -72,11 +72,15 @@ public sealed class DiscreteGpuBlockViewModel : INotifyPropertyChanged
         try
         {
             normalized = ApplicationProfileDefinition.NormalizeExecutablePath(path);
+            if (normalized.Length > DiscreteGpuBlockSettings.MaximumAllowedAppPathLength)
+            {
+                throw new PathTooLongException();
+            }
         }
         catch (Exception exception) when (exception is
             ArgumentException or NotSupportedException or PathTooLongException)
         {
-            failure = TrayText.Get("Choose a program file (.exe).");
+            failure = TrayText.Get("This file can't be added. Choose a program file (.exe).");
             Notify();
             return Task.CompletedTask;
         }
@@ -126,12 +130,15 @@ public sealed class DiscreteGpuBlockViewModel : INotifyPropertyChanged
         finally
         {
             busy = false;
+            // Also outdates a read that the service answered before this change.
+            changes++;
             Show(shown, problem);
         }
     }
 
     /// <summary>Shows a status that was read elsewhere, without a request.</summary>
-    public void ApplyStatus(DiscreteGpuBlockStatus current) => Show(current, failure: null);
+    /// <remarks>A problem stays visible until the next change attempt.</remarks>
+    public void ApplyStatus(DiscreteGpuBlockStatus current) => Show(current, failure);
 
     private void Show(DiscreteGpuBlockStatus current, string? failure)
     {

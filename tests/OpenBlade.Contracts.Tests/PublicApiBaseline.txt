@@ -1482,6 +1482,7 @@ type sealed class OpenBlade.Contracts.DiscreteGpuBlockSettings
   interface System.IEquatable<OpenBlade.Contracts.DiscreteGpuBlockSettings>
   ctor ()
   field const System.Int32 MaximumAllowedAppCharacters = 8192
+  field const System.Int32 MaximumAllowedAppPathLength = 1024
   field const System.Int32 MaximumAllowedApps = 32
   method OpenBlade.Contracts.DiscreteGpuBlockSettings <Clone>$()
   method System.Boolean get_Enabled()
