@@ -34,6 +34,7 @@ adapters and battery power. Profiles switch automatically even when the window i
 - Check battery health, rearrange live readings and
   [chart temperatures, fan speeds and battery use](docs/telemetry-and-battery-history.md).
   Save readings to CSV or view Windows battery history.
+- [Keep apps off the NVIDIA GPU on battery](docs/gpu-battery-block.md) so it can sleep. This is experimental.
 - Customize the lid logo, reactive keyboard effects and mute indicators.
   Load Razer `.chroma` files or share `.oblight` presets.
 - Adjust display brightness, function keys and M1–M5 shortcuts on the Fn layer.
