@@ -15,9 +15,54 @@ public sealed class SnapTapDriverSupervisorTests
     [InlineData(true, true, 1700, false)]
     [InlineData(true, true, 10000, false)]
     [InlineData(true, true, 10001, true)]
-    public void HeartbeatBudgetExtendsOnlyForSignalledAdmission(bool started, bool admitting, long elapsed, bool expired)
+    public void HeartbeatBudgetExtendsOnlyForSignalledWork(bool started, bool progressWindow, long elapsed, bool expired)
     {
-        Assert.Equal(expired, SnapTapDriverSupervisor.HeartbeatExpired(elapsed, started, admitting));
+        Assert.Equal(expired, SnapTapDriverSupervisor.HeartbeatExpired(elapsed, started, progressWindow));
+    }
+
+    [Fact]
+    public void WorkerWaitsForItsOwnDisplayNotificationAndFreshReleasedInput()
+    {
+        int checks = 0;
+        bool InputReady() => ++checks == 2;
+        Assert.Equal(SnapTapDriverLoop.HookSetupDecision.Wait, SnapTapDriverLoop.DecideHookSetup(null, InputReady));
+        Assert.Equal(SnapTapDriverLoop.HookSetupDecision.Pause, SnapTapDriverLoop.DecideHookSetup(false, InputReady));
+        Assert.Equal(0, checks);
+        Assert.Equal(SnapTapDriverLoop.HookSetupDecision.Wait, SnapTapDriverLoop.DecideHookSetup(true, InputReady));
+        Assert.Equal(SnapTapDriverLoop.HookSetupDecision.Start, SnapTapDriverLoop.DecideHookSetup(true, InputReady));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DarkDisplayDefersLaunchUntilWakeOrStopWithoutWorkerTimeouts(bool wake)
+    {
+        int paused = 0;
+        int elapsed = 0;
+        bool launch = SnapTapDriverSupervisor.WaitForDisplay(
+            () => wake && elapsed >= 30000, () => !wake && elapsed >= 30000,
+            delay => { elapsed += delay; Assert.True(elapsed <= 30000); }, () => paused++);
+        Assert.Equal(wake, launch);
+        Assert.Equal(30000, elapsed);
+        Assert.Equal(1, paused);
+        Assert.True(SnapTapDriverSupervisor.WaitForDisplay(() => true, () => false,
+            _ => Assert.Fail("No delay when active."), () => Assert.Fail("No pause when active.")));
+    }
+
+    [Theory]
+    [InlineData(6400, true, false, true, 6500)]
+    [InlineData(8000, true, false, false, 7500)]
+    [InlineData(6400, false, false, false, 1500)]
+    [InlineData(6400, true, true, false, 1750)]
+    [InlineData(900, false, false, true, 1500)]
+    public void OnlyConfirmedExitMayReachReconciliation(int exitAt, bool stalled, bool stopDuringWait,
+        bool confirmed, int expectedWait)
+    {
+        int elapsed = 0;
+        bool exited = SnapTapDriverSupervisor.ConfirmKilledWorkerExit(
+            delay => (elapsed += delay) >= exitAt, () => stopDuringWait && elapsed >= 1750, stalled);
+        Assert.Equal(confirmed, exited);
+        Assert.Equal(expectedWait, elapsed);
     }
 
     [Fact]
