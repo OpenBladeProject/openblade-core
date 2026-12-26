@@ -948,6 +948,9 @@
   <data name="Power source unavailable" xml:space="preserve">
     <value>无法确定供电方式</value>
   </data>
+  <data name="AC profile · Wattage unknown" xml:space="preserve">
+    <value>交流电源配置 · 功率未知</value>
+  </data>
   <data name="External power (unclassified)" xml:space="preserve">
     <value>外部电源（未分类）</value>
   </data>

@@ -314,7 +314,7 @@ public sealed partial class MainViewModel
         }
 
         LightingSettings fieldIntent = requested with { ControlsKeyboardEffect = false };
-        PowerSource sourceAtStart = ActivePowerSource;
+        PowerSource sourceAtStart = ProfilePowerSource;
         long revisionAtStart = latestAcceptedRevision;
         long connectionAtStart = connectionGeneration;
         InvalidatePendingLightingHold();

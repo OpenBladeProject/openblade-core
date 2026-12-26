@@ -38,6 +38,7 @@ public sealed partial class MainViewModel
         && left.Profiles == right.Profiles
         && left.DesiredState == right.DesiredState
         && left.ActivePowerSource == right.ActivePowerSource
+        && left.ExternalPowerPresent == right.ExternalPowerPresent
         && left.ActiveApplicationProfileId == right.ActiveApplicationProfileId
         && left.EffectiveLaptopBehavior == right.EffectiveLaptopBehavior
         && left.PerformanceOverride == right.PerformanceOverride

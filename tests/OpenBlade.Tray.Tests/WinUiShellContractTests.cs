@@ -1316,7 +1316,8 @@ public sealed class WinUiShellContractTests
         Assert.Contains("expectedPowerSource,", window, StringComparison.Ordinal);
         Assert.Contains("nameof(MainViewModel.ActivePowerSource)", window, StringComparison.Ordinal);
         Assert.Contains("DisplayViewModel.CurrentProfileSettings", window, StringComparison.Ordinal);
-        Assert.Contains("sourceAtStart != ViewModel.ActivePowerSource", window, StringComparison.Ordinal);
+        Assert.Contains("DisplayViewModel.ActivePowerSource = ViewModel.ProfilePowerSource;", window, StringComparison.Ordinal);
+        Assert.Contains("sourceAtStart != ViewModel.ProfilePowerSource", window, StringComparison.Ordinal);
         Assert.DoesNotContain("WindowsDisplaySettingsController", window, StringComparison.Ordinal);
         Assert.DoesNotContain("observedDisplayProfilePowerSource", window, StringComparison.Ordinal);
         Assert.Contains("ViewModel.ActiveSavedDisplayProfile", window, StringComparison.Ordinal);
