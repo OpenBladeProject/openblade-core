@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- On all supported Blades, you can save display and other settings to the AC profile when Windows detects external power but the charger wattage is unknown. OpenBlade shows a notice and uses your AC display settings when you plug in. ([#1118](https://github.com/OpenBladeProject/openblade-core/pull/1118))
+
 ## [0.93.2-nightly.126] - 2026-12-23
 
 ### Added
