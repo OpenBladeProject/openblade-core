@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Media keys and SnapTap could stop working after Modern Standby when using the Razer driver. OpenBlade now waits for the screen to turn back on before restarting input handling. ([#1117](https://github.com/OpenBladeProject/openblade-core/pull/1117))
+
 ## [0.93.2-nightly.126] - 2026-12-23
 
 ### Added
