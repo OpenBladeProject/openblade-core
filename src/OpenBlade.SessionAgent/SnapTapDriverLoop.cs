@@ -62,15 +62,20 @@ internal static class SnapTapDriverLoop
             stage = "HeartbeatOpen";
             using EventWaitHandle heartbeat = EventWaitHandle.OpenExisting(
                 SnapTapDriverSupervisor.HeartbeatName(parentId));
-            using EventWaitHandle admitting = EventWaitHandle.OpenExisting(
-                SnapTapDriverSupervisor.AdmissionName(parentId));
+            using EventWaitHandle progressWindow = EventWaitHandle.OpenExisting(
+                SnapTapDriverSupervisor.ProgressWindowName(parentId));
             progress = SnapTapWorkerProgress.TryOpen(parentId);
+            // The display can go dark between the supervisor's launch check and
+            // the worker's final pre-submission check, including during admission.
+            stage = "SessionDisplay";
+            using var display = new WindowsSessionDisplayStateSource.NativeSubscription();
+            bool CanInstallHook() => !shouldStop() && display.DisplayOn == true;
             stage = "TransportOpen";
             transport = new RazerSnapTapDriverTransport(endpoint!.Path,
                 () => AdmitWithProgress(() => TimedAdmission(() => admission.IsCurrent(endpoint), progress),
-                    () => heartbeat.Set(), admitting),
-                () => !shouldStop() && AllReleased() && (functionContext is null || functionContext.Ready), CanOutput, purpose,
-                () => !shouldStop());
+                    () => heartbeat.Set(), progressWindow),
+                () => CanInstallHook() && AllReleased() && (functionContext is null || functionContext.Ready),
+                CanOutput, purpose, CanInstallHook);
             output = CreateOutput(DecideOutput, () => stopping, shouldStop, SendDriverOutput);
             if (functionContext is not null)
             {
@@ -101,7 +106,14 @@ internal static class SnapTapDriverLoop
                 {
                     throw new InvalidOperationException("Function-row metadata observation failed.");
                 }
-                if (AllReleased() && (functionContext is null || functionContext.Ready))
+                HookSetupDecision decision = DecideHookSetup(display.DisplayOn,
+                    () => AllReleased() && (functionContext is null || functionContext.Ready));
+                if (decision == HookSetupDecision.Pause)
+                {
+                    publisher.Publish(SnapTapRuntimeState.Paused, SubscriptionDeferredFailure());
+                    return CleanPauseExitCode;
+                }
+                if (decision == HookSetupDecision.Start)
                 {
                     break;
                 }
@@ -118,14 +130,9 @@ internal static class SnapTapDriverLoop
                 return 0;
             }
             stage = "HookSetup";
-            session = new RazerSnapTapHookSession(transport, purpose,
-                owned =>
-                {
-                    RazerKeyboardOwnedHookEvidence.Write(parentId, owned);
-                    progress?.HooksSet(owned.Count);
-                    heartbeat.Set();
-                },
-                step => progress?.Enter(step), shouldStop);
+            session = CreateHookSession(transport, purpose, CanInstallHook,
+                owned => RazerKeyboardOwnedHookEvidence.Write(parentId, owned),
+                () => heartbeat.Set(), progressWindow, progress);
             if (!session.Start())
             {
                 if (session.SubscriptionDeferred)
@@ -454,18 +461,53 @@ internal static class SnapTapDriverLoop
         }
     }
 
-    // Brackets only the user-mode admission that precedes each driver mutation, never
-    // the driver request itself. Progress is signalled before the window flag is
-    // cleared so the supervisor cannot see a closed window with a stale heartbeat.
+    internal enum HookSetupDecision { Wait, Pause, Start }
+
+    // The worker registers independently of its supervisor. Keep pumping and
+    // heartbeating until its first notification; treating unknown as off would
+    // repeatedly restart a worker whose supervisor already sees an active screen.
+    internal static HookSetupDecision DecideHookSetup(bool? displayOn, Func<bool> inputReady) =>
+        displayOn switch
+        {
+            false => HookSetupDecision.Pause,
+            true when inputReady() => HookSetupDecision.Start,
+            _ => HookSetupDecision.Wait,
+        };
+
+    internal static RazerSnapTapHookSession CreateHookSession(IRazerSnapTapHookTransport transport,
+        RazerKeyboardHookPurpose purpose, Func<bool> canInstallHook, Action<IReadOnlyList<byte[]>> recordOwnership,
+        Action signalProgress, EventWaitHandle window, SnapTapWorkerProgress? progress) =>
+        new(transport, purpose, owned =>
+        {
+            // After independent readback, before subscription. A write-through
+            // flush can outlast the input deadline during a power transition.
+            using var recording = new ProgressWindow(signalProgress, window);
+            recordOwnership(owned);
+            progress?.HooksSet(owned.Count);
+        }, step => progress?.Enter(step), () => !canInstallHook());
+
     internal static bool AdmitWithProgress(Func<bool> admit, Action signalProgress, EventWaitHandle window)
     {
-        signalProgress();
-        window.Set();
-        try
+        using var admission = new ProgressWindow(signalProgress, window);
+        return admit();
+    }
+
+    // Bracket only admission and durable setup evidence, never driver I/O.
+    // Signal before reset so a closed window cannot have a stale heartbeat.
+    private readonly ref struct ProgressWindow
+    {
+        private readonly Action signalProgress;
+        private readonly EventWaitHandle window;
+
+        internal ProgressWindow(Action signalProgress, EventWaitHandle window)
         {
-            return admit();
+            this.signalProgress = signalProgress;
+            this.window = window;
+            signalProgress();
+            window.Set();
         }
-        finally
+
+        public void Dispose()
         {
             signalProgress();
             window.Reset();

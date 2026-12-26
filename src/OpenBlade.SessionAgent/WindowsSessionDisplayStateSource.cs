@@ -60,21 +60,30 @@ public sealed class WindowsSessionDisplayStateSource : IUserDisplayStateSource
         }
     }
 
-    private sealed class NativeSubscription : IDisposable
+    internal sealed class NativeSubscription : IDisposable
     {
         private const uint DeviceNotifyCallbackFlag = 2;
         private static readonly Guid SessionDisplayStatus =
             new("2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5");
 
-        private readonly Action<bool> publish;
+        private readonly Action<bool>? publish;
         private readonly DeviceNotifyCallback callback;
         private IntPtr registration;
         private int lastDisplayOn = -1;
         private int disposed;
 
-        public NativeSubscription(Action<bool> publish)
+        // Registration reports the current session state. Do not start a new
+        // keyboard subscription before the first on/dimmed notification.
+        internal bool? DisplayOn => Volatile.Read(ref lastDisplayOn) switch
         {
-            this.publish = publish ?? throw new ArgumentNullException(nameof(publish));
+            0 => false,
+            1 => true,
+            _ => null,
+        };
+
+        internal NativeSubscription(Action<bool>? publish = null)
+        {
+            this.publish = publish;
             callback = OnNotification;
             var recipient = new DeviceNotifySubscribeParameters
             {
@@ -125,7 +134,7 @@ public sealed class WindowsSessionDisplayStateSource : IUserDisplayStateSource
             int encoded = displayOn ? 1 : 0;
             if (Interlocked.Exchange(ref lastDisplayOn, encoded) != encoded)
             {
-                publish(displayOn);
+                publish?.Invoke(displayOn);
             }
             return 0;
         }
