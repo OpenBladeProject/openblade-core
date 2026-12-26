@@ -275,7 +275,8 @@ public sealed partial class MainViewModel
         independentLogo = observations?.LogoMode;
         independentVaporChamber = observations?.VaporChamberLightingEnabled;
         independentTouchpadIndicator = observations?.TouchpadStatusIndicatorEnabled;
-        independentLightingSource = ActivePowerSource;
+        independentLightingSource = latestStatus is { } status
+            ? PowerSourcePolicy.ProfileSource(status) : ProfilePowerSource;
         NotifyIndependentLightingEdited();
     }
 
@@ -283,7 +284,7 @@ public sealed partial class MainViewModel
     {
         bool uncertain = status.ExperimentalWritesPaused
             || status.UnconfirmedWrites.Contains(DeviceSubsystem.Lighting);
-        if (uncertain || independentLightingSource != status.ActivePowerSource)
+        if (uncertain || independentLightingSource != PowerSourcePolicy.ProfileSource(status))
         {
             independentLightingDelta = null;
             InvalidatePendingLightingHold();

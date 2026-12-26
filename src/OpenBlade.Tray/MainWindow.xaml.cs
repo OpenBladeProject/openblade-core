@@ -6058,7 +6058,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
         try
         {
-            PowerSource source = ViewModel.ActivePowerSource;
+            PowerSource source = ViewModel.ProfilePowerSource;
             LightingSettings draft = ViewModel.LightingDraft;
             var editor = KeyboardKeyColorEditor.FromDraft(draft);
             string label = KeyboardKeyColorEditor.GetKeyLabel(slot);
@@ -6101,7 +6101,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 return;
             }
 
-            if (ViewModel.ActivePowerSource != source || ViewModel.LightingDraft != draft)
+            if (ViewModel.ProfilePowerSource != source || ViewModel.LightingDraft != draft)
             {
                 throw new InvalidOperationException(LocalizedResources.Get(
                     "MainWindow_KeyColorEditor_DraftChanged",

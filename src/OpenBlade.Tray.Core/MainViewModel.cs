@@ -5799,7 +5799,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
         independentLightingEditorActive = false;
         ConfirmedDeviceState? confirmed = status.ConfirmedState;
-        lightingEditor.PrepareForPowerSource(status.ActivePowerSource);
+        lightingEditor.PrepareForPowerSource(PowerSourcePolicy.ProfileSource(status));
         if (!checkingLaptopConnection
             && !lightingEditor.IsDirty
             && !IsLightingOperationInProgress

@@ -117,7 +117,7 @@ OpenBlade keeps the failed query diagnostic. When Windows confirms external
 power but the charger wattage is unavailable, the tray shows **AC profile ·
 Wattage unknown**. On every model, the tray and Session Agent use the AC slot
 for saving preferences, display settings, Windows power mode, lighting idle
-policy, host keyboard preferences and supported audio automation. A retained
+policy, cooling pad settings, host keyboard preferences and supported audio automation. A retained
 label alone cannot select a profile. The fallback requires a verified laptop,
 an active session, current external power and no write block. A confirmed
 low-power adapter still selects the low-power profile.

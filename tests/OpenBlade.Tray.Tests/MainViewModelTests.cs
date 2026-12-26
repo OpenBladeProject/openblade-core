@@ -7987,6 +7987,7 @@ public sealed partial class MainViewModelTests
     [InlineData(PowerSource.Battery, true)]
     [InlineData(PowerSource.UsbC, false)]
     [InlineData(PowerSource.UsbC, true)]
+    [InlineData(PowerSource.ExternalUnknown, false)]
     public async Task UnappliedLightingEditor_IsReloadedForConfirmedPowerSourceTransition(
         PowerSource destination,
         bool passesThroughUnknown)
@@ -8003,6 +8004,10 @@ public sealed partial class MainViewModelTests
                     Enum.GetValues<LightingEffect>()),
                 ChargeLimits = ChargeLimits(),
             });
+        if (destination == PowerSource.ExternalUnknown)
+        {
+            initial = initial with { ActivePowerSource = PowerSource.Battery };
+        }
         LightingSettings destinationLighting = destination == PowerSource.Battery
             ? LightingSettingsFactory.SpectrumCycling(35)
             : LightingSettingsFactory.BreathingSingle(new RgbColor(12, 34, 56), 45);
@@ -8010,6 +8015,7 @@ public sealed partial class MainViewModelTests
         {
             Revision = passesThroughUnknown ? initial.Revision + 2 : initial.Revision + 1,
             ActivePowerSource = destination,
+            ExternalPowerPresent = destination == PowerSource.ExternalUnknown,
             ConfirmedState = initial.ConfirmedState! with { Lighting = destinationLighting },
             DesiredState = initial.DesiredState with
             {
