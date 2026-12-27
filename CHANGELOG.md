@@ -7,6 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Fixed
 
+- On all supported Blades, you can save display and other settings to the AC profile when Windows detects external power but the charger wattage is unknown. OpenBlade shows a notice and uses your AC display settings when you plug in. ([#1118](https://github.com/OpenBladeProject/openblade-core/pull/1118))
 - Media keys and SnapTap could stop working after Modern Standby when using the Razer driver. OpenBlade now waits for the screen to turn back on before restarting input handling. ([#1117](https://github.com/OpenBladeProject/openblade-core/pull/1117))
 
 ## [0.93.2-nightly.126] - 2026-12-23

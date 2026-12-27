@@ -1292,14 +1292,14 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             PrimeNotificationObservation();
         }
 
-        DisplayViewModel.ActivePowerSource = ViewModel.ControlPowerSource;
+        DisplayViewModel.ActivePowerSource = ViewModel.ProfilePowerSource;
         DisplayViewModel.ExternalPowerPresent = ViewModel.CanControlHardware && ViewModel.ExternalPowerPresent;
-        ThxViewModel.LoadProfile(ViewModel.ControlPowerSource, ViewModel.ActiveSavedThxAudioProfile);
+        ThxViewModel.LoadProfile(ViewModel.ProfilePowerSource, ViewModel.ActiveSavedThxAudioProfile);
         ThxViewModel.ProfilePersistenceAvailable = ViewModel.CanSaveThxAudioProfile;
         DisplayViewModel.ActiveProfileSettings = ViewModel.ActiveSavedDisplayProfile;
         DisplayViewModel.HasPendingProfileChange = ViewModel.HasDisplayProfileDraft;
         DisplayViewModel.ProfilePersistenceAvailable = ViewModel.CanControlHardware
-            && ViewModel.ControlPowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC;
+            && ViewModel.ProfilePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC;
         _ = RefreshDisplaySettingsAsync();
     }
 
@@ -1391,15 +1391,15 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         }
 
         if (args.PropertyName is nameof(MainViewModel.ControlPowerSource) or nameof(MainViewModel.ExternalPowerPresent)
-            or nameof(MainViewModel.CanControlHardware))
+            or nameof(MainViewModel.ProfilePowerSource) or nameof(MainViewModel.CanControlHardware))
         {
-            DisplayViewModel.ActivePowerSource = ViewModel.ControlPowerSource;
+            DisplayViewModel.ActivePowerSource = ViewModel.ProfilePowerSource;
             DisplayViewModel.ExternalPowerPresent = ViewModel.CanControlHardware && ViewModel.ExternalPowerPresent;
         }
 
-        if (args.PropertyName is nameof(MainViewModel.ControlPowerSource) or nameof(MainViewModel.ActiveSavedThxAudioProfile))
+        if (args.PropertyName is nameof(MainViewModel.ProfilePowerSource) or nameof(MainViewModel.ActiveSavedThxAudioProfile))
         {
-            ThxViewModel.LoadProfile(ViewModel.ControlPowerSource, ViewModel.ActiveSavedThxAudioProfile);
+            ThxViewModel.LoadProfile(ViewModel.ProfilePowerSource, ViewModel.ActiveSavedThxAudioProfile);
         }
 
         if (args.PropertyName == nameof(MainViewModel.CanSaveThxAudioProfile))
@@ -1414,7 +1414,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             FirmwareUpdateViewModel.StartAutomaticCheck();
         }
 
-        if (args.PropertyName is nameof(MainViewModel.ActivePowerSource)
+        if (args.PropertyName is nameof(MainViewModel.ProfilePowerSource)
             or nameof(MainViewModel.ActiveSavedDisplayProfile))
         {
             DisplayViewModel.ActiveProfileSettings = ViewModel.ActiveSavedDisplayProfile;
@@ -1425,10 +1425,10 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             DisplayViewModel.HasPendingProfileChange = ViewModel.HasDisplayProfileDraft;
         }
 
-        if (args.PropertyName is nameof(MainViewModel.CanControlHardware) or nameof(MainViewModel.ControlPowerSource))
+        if (args.PropertyName is nameof(MainViewModel.CanControlHardware) or nameof(MainViewModel.ProfilePowerSource))
         {
             DisplayViewModel.ProfilePersistenceAvailable = ViewModel.CanControlHardware
-                && ViewModel.ControlPowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC;
+                && ViewModel.ProfilePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC;
         }
 
         if (args.PropertyName == nameof(MainViewModel.IsSpecialKeyBindingsEditable))
@@ -4084,7 +4084,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         if (ViewModel.CanSaveThxAudioProfile && ThxViewModel.CanSaveAudioProfile
             && ThxViewModel.CreateProfileDraft() is { } settings)
         {
-            PowerSource source = ViewModel.ActivePowerSource;
+            PowerSource source = ViewModel.ProfilePowerSource;
             await RunHandlerAsync(async () =>
             {
                 _ = await ViewModel.SaveThxAudioProfileAsync(settings, source, CancellationToken.None);
@@ -4232,7 +4232,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
     private async Task HandleSaveCurrentDisplaySettingsToProfileAsync()
     {
-        PowerSource sourceAtStart = ViewModel.ActivePowerSource;
+        PowerSource sourceAtStart = ViewModel.ProfilePowerSource;
         if (sourceAtStart is not (PowerSource.PluggedIn
             or PowerSource.Battery
             or PowerSource.UsbC))
@@ -4241,7 +4241,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         }
 
         await RefreshDisplaySettingsBeforeCaptureAsync();
-        if (sourceAtStart != ViewModel.ActivePowerSource
+        if (sourceAtStart != ViewModel.ProfilePowerSource
             || !DisplayViewModel.CanCaptureCurrentSettings)
         {
             return;
@@ -6058,7 +6058,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
         try
         {
-            PowerSource source = ViewModel.ActivePowerSource;
+            PowerSource source = ViewModel.ProfilePowerSource;
             LightingSettings draft = ViewModel.LightingDraft;
             var editor = KeyboardKeyColorEditor.FromDraft(draft);
             string label = KeyboardKeyColorEditor.GetKeyLabel(slot);
@@ -6101,7 +6101,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 return;
             }
 
-            if (ViewModel.ActivePowerSource != source || ViewModel.LightingDraft != draft)
+            if (ViewModel.ProfilePowerSource != source || ViewModel.LightingDraft != draft)
             {
                 throw new InvalidOperationException(LocalizedResources.Get(
                     "MainWindow_KeyColorEditor_DraftChanged",

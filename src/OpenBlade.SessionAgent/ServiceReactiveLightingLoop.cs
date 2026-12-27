@@ -623,9 +623,10 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
             // Function-key preference can safely fall back to the active profile.
             // Driver-mode ownership cannot: an unknown firmware readback must
             // pass keys through instead of risking a stale hook decision.
+            LaptopBehaviorProfileSettings behavior = PowerSourcePolicy.ProfileLaptopBehavior(status);
             FunctionKeyPrimaryMode? effectivePrimaryMode =
                 status.FunctionKeyPrimary
-                ?? FunctionKeyPrimaryFromActiveProfile(status)
+                ?? behavior.FunctionKeyPrimary
                 ?? (IsBlade18Model(status)
                     && status.Capabilities?.HostManagedLaptopControls.Contains(
                         OneShotLaptopControl.FunctionKeyPrimary) == true
@@ -662,8 +663,6 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
                 }
             }
 
-            LaptopBehaviorProfileSettings behavior =
-                LaptopBehaviorFromStatus(status);
             bool gamingModeActive = hostGaming
                 ? status.ControlAccess == SessionControlAccess.Active
                     && !status.WritesBlocked
@@ -911,38 +910,6 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
         }
         previous.Cancel();
         previous.Dispose();
-    }
-
-    private static FunctionKeyPrimaryMode? FunctionKeyPrimaryFromActiveProfile(
-        ServiceStatusSnapshot status)
-    {
-        if (IsPowerClassificationUnavailable(status) || status.ActivePowerSource is not (
-            PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC))
-        {
-            return null;
-        }
-
-        return LaptopBehaviorFromStatus(status).FunctionKeyPrimary;
-    }
-
-    private static LaptopBehaviorProfileSettings LaptopBehaviorFromStatus(
-        ServiceStatusSnapshot status)
-    {
-        if (IsPowerClassificationUnavailable(status) || status.ActivePowerSource is not (
-            PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC))
-        {
-            return LaptopBehaviorProfileSettings.Unconfigured();
-        }
-
-        // EffectiveLaptopBehavior carries application-profile overrides. Older
-        // snapshots did not populate it, so preserve their per-power profile
-        // fallback without replacing a configured effective value.
-        LaptopBehaviorProfileSettings? effective = status.EffectiveLaptopBehavior;
-        return effective?.IsConfigured is true
-            ? effective
-            : status.Profiles
-                .ForPowerSource(status.ActivePowerSource)
-                .EffectiveLaptopBehavior;
     }
 
     private FunctionKeyPrimaryMode? ReadFunctionKeyPrimaryMode()

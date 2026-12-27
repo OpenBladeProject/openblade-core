@@ -368,6 +368,24 @@ public sealed partial class ServiceControlRuntimeTests
     }
 
     [Fact]
+    public async Task CoolingPadChoosesAcOnlyWithFreshExternalPresenceWhenWattageIsMissing()
+    {
+        var (context, _) = await CreateActiveLifecyclePadContextAsync(new LifecyclePad());
+        var current = context.Runtime.GetStatus();
+        var ac = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        var status = current with
+        {
+            ActivePowerSource = PowerSource.UsbC,
+            ObservationReason = DeviceObservationReason.RetainedPowerSource,
+            ExternalPowerPresent = true,
+            Profiles = current.Profiles with { PluggedIn = current.Profiles.PluggedIn with { CoolingPad = ac } },
+        };
+        Assert.Equal(new CoolingPadProfileIntent(PowerSource.PluggedIn, ac),
+            ServiceControlRuntime.ResolveCoolingPadProfile(status));
+        Assert.Null(ServiceControlRuntime.ResolveCoolingPadProfile(status with { ExternalPowerPresent = false }));
+    }
+
+    [Fact]
     public async Task CoolingPadFollowsThePowerAndApplicationProfiles()
     {
         var pad = new LifecyclePad();

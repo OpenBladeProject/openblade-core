@@ -81,14 +81,14 @@ public sealed class ThxAudioAutomationCoordinator(IThxAudioAutomationController 
             {
                 return;
             }
+            PowerSource source = PowerSourcePolicy.ProfileSource(status);
             settings = status.DeviceVerified && !status.WritesBlocked
                 && status.ControlAccess == SessionControlAccess.Active
                 && status.PotentialControllers.Count == 0
                 && string.IsNullOrEmpty(status.ControllerDetectionWarning)
                 && IsAdmittedThxAudio(status)
-                && status.ObservationReason != DeviceObservationReason.RetainedPowerSource
-                && status.ActivePowerSource is (PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC)
-                ? status.Profiles.ForPowerSource(status.ActivePowerSource).ThxAudio
+                && source is (PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC)
+                ? status.Profiles.ForPowerSource(source).ThxAudio
                 : null;
             ReconcileCore();
         }
