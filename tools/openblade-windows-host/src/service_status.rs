@@ -79,6 +79,18 @@ mod host_function_key;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 #[path = "service_status/lighting_reactive.rs"]
 mod lighting_reactive;
+#[cfg(any(
+    openblade_display_write,
+    feature = "agent-lighting-policy-v1",
+    feature = "agent-power-mode-automation-v1",
+    feature = "agent-thx-audio-v1",
+    all(
+        feature = "agent-function-row-v1",
+        feature = "agent-snap-tap-driver-v1"
+    )
+))]
+#[path = "service_status/profile_power.rs"]
+mod profile_power;
 #[cfg(all(
     test,
     feature = "agent-function-row-v1",
@@ -2681,25 +2693,14 @@ impl Snapshot {
     }
 
     /// Managed PowerSource wire value for display admission, already bounded
-    /// to 0..=3 by `verify`. Like the managed display coordinator, a source the
-    /// Service only retained (observationReason RetainedPowerSource = 3) is
-    /// ExternalUnknown, so it confirms no display power context.
+    /// to 0..=3 by `verify`: the managed display coordinator follows the
+    /// source whose preferences apply.
     #[cfg(openblade_display_write)]
     pub(crate) fn display_power_source(&self) -> i32 {
-        const RETAINED_POWER_SOURCE: i64 = 3;
-        let retained = self
-            .feature_fields
-            .get("observationReason")
-            .and_then(Value::as_i64)
-            == Some(RETAINED_POWER_SOURCE);
-        if retained {
-            3
-        } else {
-            self.active_power_source
-        }
+        self.profile_power_source()
     }
     /// Managed `DisplayAutomationCoordinator.Observe` manual-external evidence:
-    /// an ExternalUnknown (or retained) display source on a verified device
+    /// a display source no preference follows, on a verified device
     /// with Active control whose Service status reports external power. It
     /// admits only manual display setters, never automation or profile apply.
     #[cfg(openblade_display_write)]

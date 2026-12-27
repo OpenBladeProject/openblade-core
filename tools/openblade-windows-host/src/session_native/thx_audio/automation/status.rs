@@ -28,8 +28,6 @@ use std::sync::Arc;
 
 /// Managed `SessionControlAccess.Active`.
 const ACTIVE: i32 = 0;
-/// Managed `DeviceObservationReason.RetainedPowerSource`.
-const RETAINED_POWER_SOURCE: i64 = 3;
 /// The defined `DeviceObservationReason` values.
 const REASONS: std::ops::RangeInclusive<i64> = 0..=3;
 /// Managed `DeviceFeatureAccess.ReadWrite`.
@@ -68,10 +66,9 @@ impl Projection {
             Some(Value::String(model)) => Some(model.as_str()),
             Some(_) => return None,
         };
-        let reason = match fields.observation_reason {
-            None => 0,
-            Some(value) => value.as_i64().filter(|reason| REASONS.contains(reason))?,
-        };
+        if let Some(value) = fields.observation_reason {
+            value.as_i64().filter(|reason| REASONS.contains(reason))?;
+        }
         let admitted = matches!(
             (capability, model),
             (Some((READ_WRITE, product)), Some(model)) if ADMITTED.contains(&(model, product))
@@ -85,7 +82,6 @@ impl Projection {
                 .controller_detection_warning
                 .is_some_and(|warning| !warning.is_empty())
             || !admitted
-            || reason == RETAINED_POWER_SOURCE
         {
             return None;
         }

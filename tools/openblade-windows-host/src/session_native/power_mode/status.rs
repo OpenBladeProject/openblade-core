@@ -29,8 +29,6 @@ use serde_json::Value;
 
 /// Managed `SessionControlAccess.Active`.
 const ACTIVE: i32 = 0;
-/// Managed `DeviceObservationReason.RetainedPowerSource`.
-const RETAINED_POWER_SOURCE: i64 = 3;
 /// Managed `DeviceSubsystem.Performance`.
 const PERFORMANCE: i64 = 0;
 /// The defined `DeviceSubsystem` values.
@@ -52,10 +50,9 @@ pub(super) fn decode(
     {
         return None;
     }
-    let reason = match fields.observation_reason {
-        None => 0,
-        Some(value) => value.as_i64().filter(|reason| (0..=3).contains(reason))?,
-    };
+    if let Some(value) = fields.observation_reason {
+        value.as_i64().filter(|reason| (0..=3).contains(reason))?;
+    }
     // Managed defaults an absent list to empty and requires a present one to
     // be a list of defined subsystems, sorted and unique.
     let unconfirmed = match fields.unconfirmed_writes {
@@ -79,7 +76,6 @@ pub(super) fn decode(
     };
     if fields.control_access != ACTIVE
         || !fields.device_verified
-        || reason == RETAINED_POWER_SOURCE
         || unconfirmed.contains(&PERFORMANCE)
     {
         return None;

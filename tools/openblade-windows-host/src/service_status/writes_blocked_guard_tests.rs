@@ -33,6 +33,10 @@ const ALLOWED: &[&str] = &[
     "service_status/microphone_mute.rs",
     "service_status/one_shot.rs",
     "service_status/performance_shortcut.rs",
+    // Managed `PowerSourcePolicy.ProfileSource` selects no saved preferences
+    // for an unnamed source from a writes-blocked status; the flag only
+    // withholds them.
+    "service_status/profile_power.rs",
     "service_status/thx_audio.rs",
     "session_native/lighting/input/status.rs",
     "session_native/lighting/microphone/status.rs",
