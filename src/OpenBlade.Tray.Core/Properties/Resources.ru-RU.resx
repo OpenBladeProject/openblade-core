@@ -948,6 +948,9 @@
   <data name="Power source unavailable" xml:space="preserve">
     <value>Источник питания недоступен</value>
   </data>
+  <data name="AC profile · Wattage unknown" xml:space="preserve">
+    <value>Профиль от сети · Мощность неизвестна</value>
+  </data>
   <data name="External power (unclassified)" xml:space="preserve">
     <value>Внешнее питание (тип не определён)</value>
   </data>

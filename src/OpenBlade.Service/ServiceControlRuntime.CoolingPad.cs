@@ -109,19 +109,23 @@ public sealed partial class ServiceControlRuntime
         finally { PublishCoolingPadStatus(); }
     }
 
-    // The active application's pad settings, then the active power profile's. Null while the
-    // power source is unknown, so a running pad keeps its settings until one is confirmed.
-    private CoolingPadProfileIntent? ActiveCoolingPadProfile()
+    // The pad has its own supply. Use the same preference as the tray, while
+    // keeping fresh accessory and Windows power admission on every write.
+    private CoolingPadProfileIntent? ActiveCoolingPadProfile() => ResolveCoolingPadProfile(GetStatus());
+
+    internal static CoolingPadProfileIntent? ResolveCoolingPadProfile(ServiceStatusSnapshot current)
     {
-        ServiceStatusSnapshot current = GetStatus();
-        if (current.ActivePowerSource is not (PowerSource.PluggedIn or PowerSource.UsbC or PowerSource.Battery)
+        PowerSource source = PowerSourcePolicy.ProfileSource(current);
+        if (source is not (PowerSource.PluggedIn or PowerSource.UsbC or PowerSource.Battery)
             || current.Profiles is not { } profiles)
-        { return null; }
+        {
+            return null;
+        }
         CoolingPadSettings? settings = profiles.ApplicationProfiles?
             .FirstOrDefault(profile => profile.Enabled && profile.Id == current.ActiveApplicationProfileId)?
-            .Overrides.ForPowerSource(current.ActivePowerSource)?.CoolingPad
-            ?? profiles.ForPowerSource(current.ActivePowerSource).CoolingPad;
-        return new(current.ActivePowerSource, settings);
+            .Overrides.ForPowerSource(source)?.CoolingPad
+            ?? profiles.ForPowerSource(source).CoolingPad;
+        return new(source, settings);
     }
 
     // "Restore them" restores; "Notify me" leaves the pad to the change. The pad has no

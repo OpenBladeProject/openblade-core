@@ -76,13 +76,13 @@ public sealed class WindowsPowerModeAutomationCoordinator : IAsyncDisposable
 
         lock (sync)
         {
+            PowerSource source = PowerSourcePolicy.ProfileSource(status);
             // FixedMaximum reports no firmware performance preset. Keep the
             // association stored, then reconcile when a preset is confirmed again.
             if (status.ControlAccess != SessionControlAccess.Active
                 || !status.DeviceVerified
-                || status.ObservationReason == DeviceObservationReason.RetainedPowerSource
                 || status.UnconfirmedWrites.Contains(DeviceSubsystem.Performance)
-                || status.ActivePowerSource is not (
+                || source is not (
                     PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC)
                 || status.ConfirmedState?.Performance is not { } performance)
             {
@@ -90,7 +90,6 @@ public sealed class WindowsPowerModeAutomationCoordinator : IAsyncDisposable
                 return WindowsPowerModeAutomationObservation.IgnoredUnavailable;
             }
 
-            PowerSource source = status.ActivePowerSource;
             WindowsPowerMode? requested =
                 status.Profiles.WindowsPowerModes.ForPerformance(performance);
             var target = new Target(ToSupply(source), performance, requested);
