@@ -269,11 +269,12 @@ command was sent. The Tray asks for a restart, and the controls come back when
 the failure left no stage, no row and no open run. If it did leave one, the
 next start names it with value 1, 2 or 4.
 
-An interrupted fan change is an unsettled row too. The Service that sent it
-reads the fans again and may close that row, usually within about 15 seconds
+An interrupted fan, performance or charge limit change is an unsettled row too.
+The Service that sent it reads the laptop again and may close that row, usually
+within about 15 seconds
 ([Interrupted fan changes](windows-rust-native-fans.md#interrupted-fan-changes)).
 Value 4 would then appear and go away again, so `Storage::row_left_open` leaves
-out a fan row until a reading has looked at the fans and left the row open. Until
+out such a row until a reading has looked at it and left it open. Until
 then the status has `writesBlocked` and `unconfirmedWrites` without a reason. A
 later reading that closes the row also ends the reason. Value 4 comes at once
 where no such reading can follow: another user's request replaced the saved

@@ -558,7 +558,10 @@ A step of the curve loop stays halted after this, whichever setter it stopped at
 
 The Service looks at once, then when its lifecycle epoch moves (a resume, a power
 change, an unlock) or after 15 seconds, managed's periodic observation interval.
-In low power, or while another operation runs, it reads nothing. One admission
+In low power, while another operation runs, or while unanswered thermal reads
+[pause](windows-rust-development-service.md#phase-10n-ownership-binding), it
+reads nothing. A look that got no reply starts no such pause; the next one waits
+15, 30, 60, 120, 240 and then 300 s. One admission
 covers a look: the same user, device custody and generation as the interrupted
 change, and no competing controller. It is checked before each exchange and again
 before the row. If a notice arrives in between, nothing is written or reported,
@@ -585,6 +588,42 @@ accepted and refused histories for both readers.
 
 Only the process that wrote the open row settles it. After a restart the row
 stays open and the Service stays recovery-only.
+
+### Interrupted performance and charge limit changes
+
+A performance, HyperBoost or charge limit change can stop between its setters
+too, and the same look settles its row, at the same times and under the same
+admission. It reads both fans twice for a mode, and the charge policy (`07/92`)
+twice, 250 ms apart, for a limit. It sends no setter.
+
+| Last row | The laptop reports | Result |
+| --- | --- | --- |
+| Performance, or a setter of the restore before a battery preset | The new mode or the earlier one, with Automatic fans. Custom needs both levels, unless the change left Custom | Closed |
+| HyperBoost, both setters acknowledged | HyperBoost, and no other Razer controller was met | Closed. OpenBlade owns it, so its exits apply |
+| HyperBoost | The earlier mode | Closed. OpenBlade owns none |
+| Exit from HyperBoost | The new mode, or HyperBoost still on | Closed. The ownership ends, or stays |
+| Charge limit or battery protection | The new policy | Closed, and handled as a confirmed change |
+| Charge limit or battery protection | The earlier policy | Closed. Nothing changed |
+| Any of these | Anything else, or no reliable reading | Open, with a message that says what was read |
+
+Managed's `PendingWriteConfirmationTracker` releases such a change on any
+reading and calls a third value an external change. Here a third value may be the
+change half made, so the row stays open. The periodic battery reading still
+reports it as a change outside OpenBlade. That reading never closes a row.
+
+When the Service's own exit from HyperBoost turns out complete, the saved
+settings are applied next, as after a confirmed exit.
+
+The row has progress 90 as well. For a limit, `observed` holds the policy of each
+reading and a zero: `[[198,0],[198,0]]`. Every change reserves the space of this
+row before its first one, an exit from HyperBoost included.
+
+These are not settled this way:
+
+- Temporary full charge. One found on would need an owner for its automatic
+  cancel, so its row stays open until the Service ends.
+- GPU clock offsets, the laptop controls and the keyboard's Driver mode. They
+  keep their own records and settle those by reading already.
 
 ## Manual fan curve (`service-fan-curve-v1`)
 

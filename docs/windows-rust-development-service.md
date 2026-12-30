@@ -2173,9 +2173,11 @@ laptop has been cool for its set time, 30 s by default and 1 s at the least,
 and only while the last adapter reading is under 15 s old, so a device that
 stops answering costs it one try, or up to 15 at the 1 s setting.
 
-The look at an [interrupted fan change](windows-rust-native-fans.md#interrupted-fan-changes) keeps
-its fixed 15 s while the change is open, because every other write waits for it.
-On a device that answers nothing it uses up the 254 IDs in about an hour.
+The look at an [interrupted change](windows-rust-native-fans.md#interrupted-fan-changes)
+waits while thermal reads pause, a notice included, so the first read under it
+goes first. Its own unanswered request neither starts nor lengthens that pause.
+The next look then waits 15, 30, 60, 120, 240 and then 300 s, because a laptop
+can answer thermal reads and leave the charge policy unanswered.
 
 - These read at once, and count when they are not answered: an ObserveState
   that asks for no live reading (the tray's "Check current state", and the
