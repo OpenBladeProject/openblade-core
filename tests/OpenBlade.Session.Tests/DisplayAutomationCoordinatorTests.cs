@@ -7,7 +7,7 @@ namespace OpenBlade.Session.Tests;
 public sealed partial class DisplayAutomationCoordinatorTests
 {
     [Fact]
-    public async Task UnclassifiedManualCheckpointNeverEstablishesAnAutomationSource()
+    public async Task BlockedUnclassifiedManualCheckpointNeverEstablishesAnAutomationSource()
     {
         var context = new DisplayPowerContextState();
         var applier = new FakeApplier();
@@ -17,6 +17,7 @@ public sealed partial class DisplayAutomationCoordinatorTests
         ServiceStatusSnapshot unknown = Status(PowerSource.ExternalUnknown, Profiles("saved")) with
         {
             ExternalPowerPresent = true,
+            WritesBlocked = true,
         };
         Assert.Equal(DisplayAutomationObservation.IgnoredUnconfirmed, coordinator.Observe(unknown));
         Assert.True(coordinator.BeginManualOperation(new(null, true, null)));
@@ -34,7 +35,7 @@ public sealed partial class DisplayAutomationCoordinatorTests
     [Theory]
     [InlineData(PowerSource.PluggedIn)]
     [InlineData(PowerSource.UsbC)]
-    public async Task RetainedSourceDefersAutomationAndUsesUnknownManualContext(PowerSource retained)
+    public async Task RetainedSourceWithFreshPresenceUsesAcUntilPresenceIsLost(PowerSource retained)
     {
         var context = new DisplayPowerContextState();
         var applier = new FakeApplier();
@@ -44,10 +45,10 @@ public sealed partial class DisplayAutomationCoordinatorTests
             ObservationReason = DeviceObservationReason.RetainedPowerSource,
             ExternalPowerPresent = true,
         };
-        Assert.Equal(DisplayAutomationObservation.IgnoredUnconfirmed, coordinator.Observe(status));
-        Assert.Null(coordinator.LastConfirmedPowerSource);
+        Assert.Equal(DisplayAutomationObservation.BaselineEstablished, coordinator.Observe(status));
+        Assert.Equal(PowerSource.PluggedIn, coordinator.LastConfirmedPowerSource);
         DisplayPowerContext admitted = context.Capture();
-        Assert.Equal(PowerSource.ExternalUnknown, admitted.PowerSource);
+        Assert.Equal(PowerSource.PluggedIn, admitted.PowerSource);
         Assert.True(admitted.Generation > 0);
         Assert.Empty(applier.Transitions);
         coordinator.Observe(status);
@@ -922,6 +923,25 @@ public sealed partial class DisplayAutomationCoordinatorTests
         Assert.Equal(DisplayAutomationObservation.BaselineEstablished, result);
         Assert.Empty(applier.Transitions);
         Assert.Equal(PowerSource.PluggedIn, coordinator.LastConfirmedPowerSource);
+    }
+
+    [Fact]
+    public async Task BatteryToUnclassifiedExternalAppliesAcOnceAndCheckpointsTheProfile()
+    {
+        var context = new DisplayPowerContextState();
+        var applier = new FakeApplier();
+        DisplayAutomationRecoveryState? checkpoint = null;
+        await using var coordinator = new DisplayAutomationCoordinator(context, applier,
+            recordRecoveryState: value => { checkpoint = value; return true; });
+        var profiles = Profiles("saved");
+        coordinator.Observe(Status(PowerSource.Battery, profiles));
+        var external = Status(PowerSource.ExternalUnknown, profiles, 2) with { ExternalPowerPresent = true };
+        Assert.Equal(DisplayAutomationObservation.TransitionScheduled, coordinator.Observe(external));
+        await coordinator.WhenIdleAsync();
+        Assert.Equal(PowerSource.PluggedIn, checkpoint!.LastReconciledPowerSource);
+        Assert.Equal(DisplayAutomationObservation.SameSource,
+            coordinator.Observe(external with { ActivePowerSource = PowerSource.PluggedIn, Revision = 3 }));
+        Assert.Equal("saved-plugged", Assert.Single(applier.Transitions).Settings.RefreshRateKey);
     }
 
     [Fact]

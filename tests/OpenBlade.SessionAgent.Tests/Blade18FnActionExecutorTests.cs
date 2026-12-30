@@ -93,7 +93,7 @@ public sealed partial class Blade18FnActionExecutorTests
     [Theory]
     [InlineData(PowerSource.ExternalUnknown, DeviceObservationReason.None)]
     [InlineData(PowerSource.PluggedIn, DeviceObservationReason.RetainedPowerSource)]
-    public async Task PositiveUnclassifiedAcUsesUnknownManualDisplayContext(
+    public async Task PositiveUnclassifiedAcUsesAcDisplayContext(
         PowerSource presented, DeviceObservationReason reason)
     {
         var client = new RecordingServiceClient(Status(presented) with
@@ -104,7 +104,7 @@ public sealed partial class Blade18FnActionExecutorTests
         var applier = new RecordingDisplayProfileApplier(DisplayState("fixed-60"));
         var executor = new Blade18FnActionExecutor(client, applier, new RecordingTouchpadController());
         await executor.ExecuteAsync(Blade18FnShortcut.RefreshRate, CancellationToken.None);
-        Assert.Equal([(PowerSource.ExternalUnknown, "fixed-120")], applier.RefreshWrites);
+        Assert.Equal([(PowerSource.PluggedIn, "fixed-120")], applier.RefreshWrites);
     }
 
     [Fact]

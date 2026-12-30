@@ -1701,9 +1701,7 @@ impl MailboxSource {
                     next.active = source.project_cooling_pad(next.active);
                     next.inactive = source.project_cooling_pad(next.inactive);
                 }
-                if serde_json::to_vec(&next.active)? != serde_json::to_vec(&current.active)?
-                    || serde_json::to_vec(&next.inactive)? != serde_json::to_vec(&current.inactive)?
-                {
+                if !next.publishes_as(&current)? {
                     let revision = current.active.revision().checked_add(1).ok_or_else(deny)?;
                     next.active.set_observation_revision(revision);
                     next.inactive.set_observation_revision(revision);
@@ -1825,9 +1823,11 @@ pub(super) struct WriteFence {
     /// The same for a write no journal row records: the latched lighting doubt
     /// and an uncertain GPU clock submission.
     pub(super) in_doubt: u8,
-    /// The journal's last row is not settled and nothing in this process will
-    /// settle it (`Storage::row_left_open`). A write that is still running
-    /// leaves such a row too (`ReadSource::derive_writes_blocked`).
+    /// The journal's last row is not settled (`Storage::row_unsettled`), as it
+    /// is not while its own write job runs (`ReadSource::runs_its_row`).
+    pub(super) row_unsettled: bool,
+    /// The same, and nothing in this process will settle it
+    /// (`Storage::row_left_open`).
     pub(super) row_open: bool,
     /// The saved settings hold every write through this store
     /// (`Storage::configuration_held`).
@@ -1897,7 +1897,7 @@ pub(super) struct ReadSource {
     // Whether the journal ended in an unsettled row before the running write
     // job (`job_started`).
     #[cfg(feature = "service-thermal-mutation-v1")]
-    row_open_before: Rc<std::cell::Cell<bool>>,
+    row_unsettled_before: Rc<std::cell::Cell<bool>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     phase: Rc<std::cell::Cell<MutationPhase>>,
     // Retain original request/owner proof after uncertain settlement; never retry.
@@ -2109,7 +2109,7 @@ impl ReadSource {
             #[cfg(feature = "service-thermal-mutation-v1")]
             run_unrecorded: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
-            row_open_before: Rc::default(),
+            row_unsettled_before: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             phase: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -2403,9 +2403,7 @@ impl ReadSource {
                 next.inactive = self.with_advisory(next.inactive);
             }
         }
-        if serde_json::to_vec(&next.active)? == serde_json::to_vec(&current.active)?
-            && serde_json::to_vec(&next.inactive)? == serde_json::to_vec(&current.inactive)?
-        {
+        if next.publishes_as(&current)? {
             return Ok(());
         }
         let revision = current.active.revision().checked_add(1).ok_or_else(deny)?;
@@ -2424,6 +2422,11 @@ impl ReadSource {
     ///   (`retained_verified`). A metadata base never read the device, so
     ///   only this step can verify it, and a status that was verified when
     ///   another publisher copied it is withdrawn once the source's is not.
+    /// - `keyboardDriverModeActive` (`Snapshot::with_keyboard_driver_mode`),
+    ///   the mode held now (`driver_mode_confirmed`): managed keeps the last
+    ///   confirmed mode on every status of a verified device, whether or not
+    ///   that status read anything itself. Each cause that makes the held mode
+    ///   unknown makes it unknown here, whatever the status brought with it.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
     /// - The cooling pad's own status, once composed.
@@ -2436,8 +2439,14 @@ impl ReadSource {
         let value = value
             .with_device_verification(self.retained_verified())
             .with_observation(self.verification.transient());
+        // One sample for both: a second could lapse or lose its admission
+        // between them.
+        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+        let driver_mode = self.driver_mode_confirmed();
+        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+        let value = value.with_keyboard_driver_mode(driver_mode);
         #[cfg(feature = "service-special-key-bindings-v1")]
-        let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        let value = value.with_special_keys(driver_mode == Some(true));
         #[cfg(feature = "service-cooling-pad-v1")]
         let value = with_cooling_pad(&self.cooling_pad, value);
         #[cfg(feature = "service-dynamic-lighting-v1")]
@@ -3128,6 +3137,16 @@ impl ReadSource {
     }
 }
 
+#[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+impl ReadSource {
+    /// The mode a read job confirmed under the current read admission within
+    /// the interval, `None` when unknown or stale (`driver_mode::Cadence`).
+    pub(super) fn driver_mode_confirmed(&self) -> Option<bool> {
+        let admission = self.lease.authorize()?;
+        self.driver_mode.active(admission, Instant::now())
+    }
+}
+
 /// The keyboard Driver-mode owner's confirmed result, recorded as the read
 /// job's own 00/84 result is (`driver_mode::Cadence`), so a read job under
 /// the same admission publishes it for the interval instead of querying again.
@@ -3147,12 +3166,6 @@ impl ReadSource {
         self.lease
             .authorize()
             .is_none_or(|admission| self.driver_mode.due(admission, Instant::now()))
-    }
-    /// The mode a read job confirmed under the current read admission within
-    /// the interval, `None` when unknown or stale (`driver_mode::Cadence`).
-    pub(super) fn driver_mode_confirmed(&self) -> Option<bool> {
-        let admission = self.lease.authorize()?;
-        self.driver_mode.active(admission, Instant::now())
     }
     /// `driver_mode_confirmed` for a job that started after `since`.
     pub(super) fn driver_mode_confirmed_since(&self, since: Instant) -> Option<bool> {
@@ -3192,7 +3205,7 @@ impl ReadSource {
 /// evidence of a Balanced pair, may outlive it. A 00/04 keyboard write
 /// cannot, and neither can a keyboard lighting job, whose only setters are
 /// 03/03, 03/00 and 03/02 (its keepalive runs every 5 s), nor the Fan Stop
-/// entry reading, which sends none.
+/// entry reading and the look at an interrupted fan change, which send none.
 #[cfg(all(
     any(
         feature = "service-live-readings-v1",
@@ -3213,8 +3226,7 @@ fn changes_pair(permit: &dyn crate::discovery::performance::mutation::Permit) ->
     if permit.fan_stop_entry().is_some() {
         return false;
     }
-    let _ = permit;
-    true
+    !permit.settles_fans()
 }
 
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3342,7 +3354,21 @@ impl ReadSource {
                 .without_thermal_observation()
                 .rebase_thermal_mutation(latest);
         }
-        status.rebase_thermal_mutation(latest)
+        let rebased = status.rebase_thermal_mutation(latest);
+        // The latest status and the retained reading both predate the exit.
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if status.ends_earlier_readings() && rebased.mailbox_read_taken().is_none() {
+            self.last.borrow_mut().take();
+            return status.rebase_thermal_mutation(&latest.unavailable_mailbox(
+                latest.revision(),
+                " HyperBoost is off; no thermal read since is confirmed.",
+                self.retained_verified(),
+            ));
+        }
+        rebased
     }
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
@@ -3561,14 +3587,17 @@ impl ReadSource {
     }
     /// Registers the write job that is about to run.
     fn job_started(&self) {
-        self.row_open_before.set(self.write_fence().row_open);
+        self.row_unsettled_before
+            .set(self.write_fence().row_unsettled);
         self.phase.set(MutationPhase::Active);
     }
     /// Whether the running write job owns the journal's unsettled row, so what
     /// it leaves is not known yet. A row left before the job is another's: no
     /// job adds a row over it, and a lighting or keyboard job may still run.
     fn runs_its_row(&self, fence: WriteFence) -> bool {
-        self.phase.get() == MutationPhase::Active && fence.row_open && !self.row_open_before.get()
+        self.phase.get() == MutationPhase::Active
+            && fence.row_unsettled
+            && !self.row_unsettled_before.get()
     }
     /// Managed `UnconfirmedWrites` (`observation::subsystem` bits): the
     /// journal's row, which names nothing while its own write job is still
@@ -3621,6 +3650,7 @@ impl ReadSource {
             owns_hyperboost: false,
             unconfirmed: subsystem::JOURNALED,
             in_doubt: 0,
+            row_unsettled: false,
             row_open: false,
             settings_held: false,
             journal_held: false,
@@ -3662,6 +3692,7 @@ impl ReadSource {
                 owns_hyperboost,
                 unconfirmed,
                 in_doubt: 0,
+                row_unsettled: false,
                 row_open: false,
                 settings_held: false,
                 journal_held: false,
@@ -4437,10 +4468,17 @@ mod tests {
 
     /// A row whose write is still running is not in doubt; a doubt no row
     /// records stays named beside it. Once that write has ended, the row keeps
-    /// the controls off, and a later job without a row changes nothing.
+    /// the controls off, and a later job without a row changes nothing. A row
+    /// whose reading is still due stays named without a reason.
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[tokio::test]
     async fn a_write_in_flight_names_no_unconfirmed_subsystem() {
+        for (left, reason) in [(true, ControlsOff::ChangeUnconfirmed as i32), (false, 0)] {
+            a_running_row_is_not_in_doubt(left, reason).await;
+        }
+    }
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    async fn a_running_row_is_not_in_doubt(left: bool, unconfirmed: i32) {
         let (source, ..) = compose(BlockAt::Verify);
         let row = Rc::new(std::cell::Cell::new(false));
         let open = row.clone();
@@ -4449,10 +4487,11 @@ mod tests {
                 pending: true,
                 unconfirmed: if open.get() { subsystem::BATTERY } else { 0 },
                 in_doubt: subsystem::LIGHTING,
-                row_open: open.get(),
+                row_unsettled: open.get(),
+                row_open: open.get() && left,
                 // A row its job could not store gave the store up as well.
-                settings_held: open.get(),
-                journal_held: open.get(),
+                settings_held: open.get() && left,
+                journal_held: open.get() && left,
                 ..WriteFence::default()
             })
         }));
@@ -4462,7 +4501,6 @@ mod tests {
             assert_eq!(value["controlsOffReason"], reason);
             assert_eq!(value["writesBlocked"], true);
         };
-        let unconfirmed = ControlsOff::ChangeUnconfirmed as i32;
         source.job_started();
         row.set(true);
         expect(serde_json::json!([3]), 0);

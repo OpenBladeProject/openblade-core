@@ -36,7 +36,7 @@
 //!   check before the first row (`ExitPermit::resolve`).
 //! - The recipe is paced before its first row to the cleanup's deadline
 //!   (`Pace::covers_before_rows`), so one that cannot fit writes nothing.
-//!   A suspend's exit must fit with `SUSPEND_MARGIN` to spare.
+//!   An exit at a suspend or a Stop must fit with `EXIT_MARGIN` to spare.
 //! - Nothing is replayed. A setter that may have been submitted leaves its
 //!   row unsettled, which fences every later write, this exit included.
 //! - A suspend or Stop that arrives once the first setter's intent is being
@@ -82,18 +82,22 @@ fn admits_entry(scope: CleanupScope, entered: &str, current: &str) -> bool {
 
 /// The journal step name of a cleanup exit (`triggers::step_id`).
 const CLEANUP_STEP: &str = "hyperboost-cleanup";
-/// What an exit at a suspend must have to spare of its window: one slow
-/// exchange, with a transfer that takes all it is allowed, and one journal row.
+/// What an exit at a suspend or a Stop must have to spare of its time. It is
+/// a chosen allowance, not a bound of anything the executor enforces: 80 ms
+/// for one slower exchange (50 ms of transfer and its 30 ms settle) and 25 ms
+/// for one slower journal row. A mutation's transfer is limited by the job's
+/// deadline alone, and the pace already charges what an exchange and a row
+/// measured, so an exit that slows by more than this still ends unsettled.
+///
 /// The pace check before the first setter's intent charges the rest of the
 /// recipe at what it measured, so a journal or device that slows after it
-/// ends the exit at its deadline between its rows. That is worse here than a
-/// refusal: the unsettled row fences every later thermal write and leaves the
-/// next start recovery-only, while a refused exit leaves HyperBoost owned and
-/// its off works after the resume.
-#[cfg(feature = "service-keyboard-driver-mode-v1")]
-const SUSPEND_MARGIN: std::time::Duration = crate::discovery::performance::TRANSFER
-    .saturating_add(openblade_protocol::feature_report::SETTLE)
-    .saturating_add(keyboard::REPLACE_FLOOR);
+/// ends the exit at its deadline between its rows. That is worse than a
+/// refusal at both boundaries. The unsettled row fences every later thermal
+/// write and leaves every later process of the generation recovery-only
+/// (`owner_continuity`). A refused exit leaves HyperBoost owned over a settled
+/// journal: its off works after the resume, or in the next process, which
+/// still writes. A Stop fails and reports either one.
+const EXIT_MARGIN: std::time::Duration = std::time::Duration::from_millis(105);
 
 /// How one cleanup exit of owned HyperBoost ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,12 +203,14 @@ impl Permit for ExitPermit {
     fn append_pace(&self) -> Option<std::time::Duration> {
         self.storage.append_pace()
     }
-    // The suspend's own exit only: at a Stop a refused exit fails the Stop just
-    // as an unsettled one does, and a display-off's exit has seconds.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    // The two boundaries whose time is short. The Stop's exit runs last in its
+    // drain, so the margin takes nothing from the keyboard or the fans. The
+    // exits at a display-off and of a pad that left have seconds.
     fn reserve(&self) -> std::time::Duration {
         match self.cleanup.scope() {
-            CleanupScope::LowPower { .. } => SUSPEND_MARGIN,
+            CleanupScope::OwnedStop => EXIT_MARGIN,
+            #[cfg(feature = "service-keyboard-driver-mode-v1")]
+            CleanupScope::LowPower { .. } => EXIT_MARGIN,
             _ => std::time::Duration::ZERO,
         }
     }

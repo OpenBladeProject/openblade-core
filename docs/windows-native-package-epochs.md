@@ -232,14 +232,16 @@ command was sent. The Tray asks for a restart, and the controls come back when
 the failure left no stage, no row and no open run. If it did leave one, the
 next start names it with value 1, 2 or 4.
 
-An interrupted fan change is an unsettled row too, and today value 4 names it at
-once. A Service that reads the fans again after an interruption may close that
-row within about 15 seconds. While such a reading is due, the row must not give a
-reason, or the message would appear and go away again. `Storage::row_left_open`
-is the place for that: it leaves out a fan row until a reading has looked at the
-fans and left the row open. Until then the status has `writesBlocked` and
-`unconfirmedWrites` without a reason. A later reading that closes the row also
-ends the reason.
+An interrupted fan change is an unsettled row too. The Service that sent it
+reads the fans again and may close that row, usually within about 15 seconds
+([Interrupted fan changes](windows-rust-native-fans.md#interrupted-fan-changes)).
+Value 4 would then appear and go away again, so `Storage::row_left_open` leaves
+out a fan row until a reading has looked at the fans and left the row open. Until
+then the status has `writesBlocked` and `unconfirmedWrites` without a reason. A
+later reading that closes the row also ends the reason. Value 4 comes at once
+where no such reading can follow: another user's request replaced the saved
+settings and the journal, the user signed in again, or the laptop's control
+connection was opened again.
 
 Value 7 belongs to the signed-in user's settings, and another caller does not
 get it. The Service keeps one user's settings open, together with the journal.
@@ -846,6 +848,50 @@ Setup asks again before it moves the payload folders, configures the Service for
 the version it installs, or removes files or data. Before it starts the previous
 Service again it asks a narrower question, which the next section describes.
 
+### Unfinished work at the switch from managed
+
+Some work only the managed Service can finish. The native Service never does it,
+and a switch in the middle would leave it undone for good. When a native package
+that takes over the mailbox replaces a managed Service, Setup therefore looks
+for three things in `ProgramData\OpenBlade`, in this order:
+
+| Work | Where | Refused before the first change | Refused after the managed Service has stopped and its exit is confirmed |
+| --- | --- | --- | --- |
+| Restore the settings from before HyperBoost | `hyperboost-ownership.json` | EnablePending and RestorePending. OwnedConfirmed passes: HyperBoost is on, and the stop turns it off | Everything but a Relinquished record that the native Service accepts too |
+| Confirm a laptop control by reading it back | `laptop-control-pending.json` | An entry that is not confirmed. The microphone light has no reading and never counts | The same: the stop can cancel a control that was just written |
+| Move the settings of a release that knew one user only | `profiles.json`, `battery-preferences.json`, `battery-configuration.commit.json` or `manual-overrides.json` in the folder itself | The account in `authorized-user.sid` has neither the marker `.legacy-migration-complete` nor settings of its own in `users\<SID>` | Not asked: only a start moves them |
+
+A missing file passes. A record that is invalid or cannot be read is refused both
+times, and so is a data folder that others may change. An upgrade from one native
+version to the next asks nothing, because no managed Service ran in between.
+
+A deleted owner account has nothing to move, because nobody can start OpenBlade
+in it again. Setup takes an account for deleted only when its SID belongs to this
+computer, Windows no longer maps it to a name, and `ProfileList` has no entry for
+it (`SetupOwnerAccount`). Windows gives the same answer for a domain account while
+the domain cannot be reached, so such an owner is still refused. So is one whose
+profile was left behind, and one that cannot be looked up.
+
+What finishes HyperBoost depends on its record. RestorePending needs **Retry
+saved setting**, which works only on external power. The other states end once
+the managed Service reads HyperBoost off: close Synapse and other software that
+controls fans or performance, because it blocks the exit, then turn HyperBoost
+off. A Service that finds EnablePending after a crash changes nothing while
+HyperBoost is on. After a restart of the computer it can turn HyperBoost off.
+
+The first refusal changes nothing. After the second one nothing is activated and
+no epoch exists: Setup puts the installed version back and starts it again, so
+the managed Service can finish. Setup never writes these files. A laptop stays on
+the managed version while a record is invalid, while the managed Service refuses
+its restore, or while a laptop control cannot be read back.
+
+The Service and Setup compile the same readers (`HyperBoostOwnershipJournal.cs`,
+`LaptopControlPending.cs`, `SingleUserSettings.cs`). After the stop the
+HyperBoost check is stricter (`IsRelinquishedForNative`): it accepts nothing the
+native reader refuses, such as a Turbo base or a member written twice at any
+depth. The managed Service removes a finished record when it starts, so the next
+run of the installer passes.
+
 ### After a refusal
 
 An install or uninstall can stop after it removed the sign-in tasks and
@@ -1146,6 +1192,12 @@ What Setup reports:
 | "Setup did not finish removing OpenBlade" | OpenBlade "may be stopped", or it "can no longer start", as in the two rows above. Restart the computer, then remove OpenBlade again. |
 | "Fan Stop has not finished" | The reservation is pending. When the message returns after a restart, the reservation has to be resolved by hand. |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
+| "HyperBoost has a saved setting that was not restored" | The managed Service still has a restore to finish. Connect the charger, choose **Retry saved setting** there, then run the native installer again. Retry is refused while HyperBoost is on, for example after a crash: restart the computer and turn HyperBoost off first. |
+| "OpenBlade could not confirm that HyperBoost is off" | The managed Service did not turn HyperBoost off, or could not read whether it is on. Close Synapse and other fan or performance software, turn HyperBoost off, then run the native installer again. If it cannot be turned off, restart the computer first. |
+| "OpenBlade has not confirmed an earlier change to a laptop control" | The managed Service still has to read a control back. Open OpenBlade, wait until its controls are available, then run the native installer again. |
+| "OpenBlade has not moved the settings of an earlier version yet" | An account from a single-user release never started a later version. Sign in to it and start OpenBlade once, then run the native installer again. |
+| "OpenBlade could not read its saved data" | The named file is invalid, cannot be read, or is one the native Service would refuse. Run the installer again: another program may have held the file, and the managed Service removes a finished HyperBoost record when it starts. The managed version stays. Its diagnostics export says what it read. It does not contain `laptop-control-pending.json`, so ask for that file when the message names it. |
+| "OpenBlade could not open its data folder" | `ProgramData\OpenBlade` cannot be read, or others may change it. Run the installer again. The managed version stays. |
 | "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
 | "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
 | "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |

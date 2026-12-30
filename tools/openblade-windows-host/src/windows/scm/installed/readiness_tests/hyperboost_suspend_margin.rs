@@ -1,5 +1,5 @@
-//! What a suspend's exit of owned HyperBoost keeps free of its window
-//! (`hyperboost::cleanup::SUSPEND_MARGIN`). On the job's paused clock every
+//! What an exit of owned HyperBoost at a suspend or a Stop keeps free of its
+//! time (`hyperboost::cleanup::EXIT_MARGIN`). On the job's paused clock every
 //! exchange takes 100 ms and a row takes nothing unless a case slows it,
 //! so the windows are exact to the millisecond.
 use super::*;
@@ -110,33 +110,38 @@ async fn a_suspend_exit_whose_first_row_is_slow_keeps_the_margin() {
     assert_exited(&rig, rows, "slow Prepared row");
 }
 
-/// Only a suspend keeps the margin: a Stop's exit and a display-off's run in
-/// all of the time they have, and are refused where that alone is too short.
+/// A Stop keeps the margin too: an unsettled row leaves the next process
+/// recovery-only, and a refused exit leaves the journal settled. A
+/// display-off, which has seconds, runs in all of the time it has. Each is
+/// refused with a millisecond less.
 #[tokio::test]
-async fn no_other_boundary_keeps_the_margin() {
-    type Boundary = (&'static str, fn(&Rig) -> CleanupScope);
+async fn a_stop_keeps_the_margin_and_a_display_off_does_not() {
+    type Boundary = (&'static str, Duration, fn(&Rig) -> CleanupScope);
     let boundaries: &[Boundary] = &[
-        ("Stop", |rig| {
+        ("Stop", MARGIN, |rig| {
             rig.origin.stop();
             CleanupScope::OwnedStop
         }),
         #[cfg(feature = "service-lighting-policy-v1")]
-        ("display-off", |rig| CleanupScope::DisplayOff {
-            generation: generation(rig),
+        ("display-off", Duration::ZERO, |rig| {
+            CleanupScope::DisplayOff {
+                generation: generation(rig),
+            }
         }),
     ];
-    for (boundary, scope) in boundaries {
+    for (boundary, margin, scope) in boundaries {
+        let fits = NEEDED + *margin + TICK;
         let rig = slowed(None).await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
         let scope_now = scope(&rig);
-        let exit = exit_within(&rig, scope_now, NEEDED).await;
+        let exit = exit_within(&rig, scope_now, fits - TICK).await;
         assert_eq!(exit, Exit::Refused, "{boundary}");
         assert_left_owned(&rig, before, rows);
 
         let rig = slowed(None).await;
         let rows = journal(&rig).len();
         let scope_now = scope(&rig);
-        let exit = exit_within(&rig, scope_now, NEEDED + TICK).await;
+        let exit = exit_within(&rig, scope_now, fits).await;
         assert_eq!(exit, Exit::Exited, "{boundary}");
         assert_exited(&rig, rows, boundary);
     }
