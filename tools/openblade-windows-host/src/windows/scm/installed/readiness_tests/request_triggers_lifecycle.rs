@@ -9,6 +9,9 @@ use openblade_domain::power_setting::{PBT_POWERSETTINGCHANGE, PowerSetting};
 
 #[path = "request_triggers_battery.rs"]
 mod battery;
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[path = "request_triggers_controls.rs"]
+mod controls;
 #[cfg(feature = "service-thermal-convergence-v1")]
 #[path = "thermal_convergence_loop.rs"]
 mod convergence_loop;

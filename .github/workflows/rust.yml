@@ -1582,8 +1582,9 @@ jobs:
               ($oneShotTriggers + 'thermal_drift'),
               ($specialKeysRecorded + 'control_reading'),
               ($complete + 'control_reading'),
-              # The automatic battery step with its admission lost at each of
-              # its checks: about two minutes, so in this lane alone.
+              # The automatic battery and laptop-control steps with their
+              # admission lost at each of their checks: minutes, so in this
+              # lane alone.
               ($complete + 'lost_at_any_check' + '--ignored'),
               # The pause after an unanswered thermal read, and what a read reports.
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'thermal_pause'),
@@ -1595,7 +1596,10 @@ jobs:
               ($driverModeOwner + 'step_spacing'),
               ($fanCurve + 'step_spacing'),
               # The early Driver-mode refresh runs beside the special keys only.
-              ($specialKeys + 'driver_mode'))) {
+              ($specialKeys + 'driver_mode'),
+              # The saved laptop controls that follow the profile, without
+              # the lighting step; $complete above runs them with it.
+              ($oneShotTriggers + 'lifecycle::controls'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

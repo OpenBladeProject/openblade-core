@@ -51,6 +51,11 @@
 //! start: the first origin tick reads a readable control back, and an
 //! indicator's advisory entry pauses nothing.
 //!
+//! With the profile triggers, a reconciliation's laptop-control step
+//! (`step`) runs the same operation for a saved value (managed
+//! `explicitRequest: false`). It never asks again for a setting the record
+//! keeps as unconfirmed (`NOT_REAPPLIED`); only the user's own request does.
+//!
 //! While the record requires reconciliation, every native counterpart of a
 //! managed `RequiresReconciliation` or `WritesBlocked` site refuses or
 //! waits, through one predicate (`ReadSource::laptop_control_pause`), each
@@ -149,6 +154,11 @@ use std::{
 };
 use tokio::time::Instant;
 
+/// The laptop-control step of an automatic reconciliation (`triggers`).
+#[cfg(feature = "service-profile-triggers-v1")]
+#[path = "controls_step.rs"]
+pub(super) mod step;
+
 const APPLIED: u8 = 1;
 const BLOCKED: u8 = 2;
 const FAILED: u8 = 3;
@@ -172,6 +182,9 @@ const MISACKNOWLEDGED: &str =
 const MISMATCH: &str = "The laptop control did not match the requested setting.";
 pub(in super::super) const PENDING: &str =
     "OpenBlade must read the pending laptop-control state before further control writes.";
+/// Managed `ExecuteAsync`'s reply to an automatic request the record keeps as
+/// unconfirmed.
+const NOT_REAPPLIED: &str = "The previous laptop-control request was not confirmed and will not be reapplied automatically. Use the explicit laptop control to request it again.";
 /// Managed `ReconcilePendingLaptopControlsAsync`'s published message.
 const RECONCILED: &str = "Laptop-control state was read. An unconfirmed request will not be replayed automatically; use its explicit control to request it again.";
 /// Managed's final message of a laptop-recovery observation that leaves
@@ -692,29 +705,12 @@ impl Runtime {
         if !status.one_shot_admitted(setting) {
             return Ok(OneShotReply::refused(UNAVAILABLE));
         }
-        let (storage, fresh) = match self.capture(&sid, caller.session, custody.clone()) {
-            Ok(captured) => captured,
-            Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(_) => return Ok(OneShotReply::refused(UNAVAILABLE)),
+        let Some(fresh) = self.admit(&reader, &sid, caller.session)? else {
+            return Ok(OneShotReply::refused(UNAVAILABLE));
         };
-        fresh.verify_health()?;
-        // Managed `WritesBlocked` (ServiceControlRuntime.cs 5713-5721, and
-        // `LaptopControlWriteAllowed`, 11008-11011, before the setter)
-        // refuses with managed's reply: an unsettled journal row, HyperBoost's
-        // included (`write_pause`, whose record pause is answered above), and
-        // an unsettled fan write (managed
-        // `FanStopController.BlocksOrdinaryHardware`, which `GetStatus`
-        // projects into `WritesBlocked`). The guardian startup fence, the
-        // other part of `BlocksOrdinaryHardware`, is answered before the
-        // reconciliation above; native enters no Fan Stop, so nothing else
-        // blocks.
-        if super::write_pause(&reader, &storage)?.is_some() || self.fan_unsettled() {
-            return Ok(OneShotReply::refused(UNAVAILABLE));
-        }
-        if fresh.authorize().is_none() {
-            return Ok(OneShotReply::refused(UNAVAILABLE));
-        }
-        let executed = self.execute(&reader, fresh, setting, deadline).await?;
+        let executed = self
+            .execute(&reader, fresh, setting, true, deadline)
+            .await?;
         let readings: Vec<Setting> = executed.readback.into_iter().collect();
         self.publish_one_shot(&reader, &readings)?;
         let outcome = if executed.outcome.status == APPLIED {
@@ -733,12 +729,43 @@ impl Runtime {
         })
     }
 
-    /// Managed `LaptopControlExecutor.ExecuteAsync` for an explicit request.
+    /// The fresh write capture of `sid` in `session` and its admission, or
+    /// `None` when either is refused or control writes are blocked.
+    fn admit(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<Option<Arc<dyn Fresh>>> {
+        let (storage, fresh) = match self.capture(sid, session, reader.custody()) {
+            Ok(captured) => captured,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => return Ok(None),
+        };
+        fresh.verify_health()?;
+        // Managed `WritesBlocked` (ServiceControlRuntime.cs 5713-5721, and
+        // `LaptopControlWriteAllowed`, 11008-11011, before the setter)
+        // refuses with managed's reply: an unsettled journal row, HyperBoost's
+        // included (`write_pause`, whose record pause every caller answers
+        // first), and an unsettled fan write (managed
+        // `FanStopController.BlocksOrdinaryHardware`, which `GetStatus`
+        // projects into `WritesBlocked`). The guardian startup fence, the
+        // other part of `BlocksOrdinaryHardware`, is answered before the
+        // record is reconciled; native enters no Fan Stop, so nothing else
+        // blocks.
+        let blocked = super::write_pause(reader, &storage)?.is_some() || self.fan_unsettled();
+        Ok((!blocked && fresh.authorize().is_some()).then_some(fresh))
+    }
+
+    /// Managed `LaptopControlExecutor.ExecuteAsync`: `explicit` is the user's
+    /// own request, which alone may ask again for a setting the record keeps
+    /// as unconfirmed.
     async fn execute(
         &self,
         reader: &super::super::mailbox_read::ReadSource,
         fresh: Arc<dyn Fresh>,
         setting: Setting,
+        explicit: bool,
         deadline: Instant,
     ) -> io::Result<Executed> {
         let custody = reader.custody();
@@ -764,6 +791,14 @@ impl Runtime {
             loaded
         };
         let claim = Entry::write_ahead(setting);
+        if !explicit
+            && document
+                .entries
+                .iter()
+                .any(|e| e.requested == claim.requested)
+        {
+            return Ok(Executed::blocked(NOT_REAPPLIED));
+        }
         let retained: Vec<Entry> = document
             .entries
             .iter()
@@ -1276,20 +1311,9 @@ impl Runtime {
         if readables.is_empty() {
             return Ok(Vec::new());
         }
-        let permit = Arc::new(OneShotPermit {
-            fresh,
-            job: OneShotJob::read(readables),
-            fatal: self.fatal.clone(),
-        });
-        let job_deadline = deadline.checked_sub(RETIRE_SLACK).unwrap_or(deadline);
-        let result = reader.mutate(permit.clone(), job_deadline).await;
-        verify_retained_failure(&self.fatal)?;
-        if let Err(error) = result
-            && is_fatal_admission(&error)
-        {
-            return Err(error);
-        }
-        let readings = permit.job.readings();
+        let readings = self
+            .read_controls(reader, fresh, readables, deadline)
+            .await?;
         let mut entries = document.entries.clone();
         for pending in document.entries.iter().filter(|e| e.blocks_writes()) {
             let Some(readable) = readable_of(pending) else {
@@ -1318,6 +1342,31 @@ impl Runtime {
             }
         }
         Ok(readings)
+    }
+
+    /// One read-only job of `readables` under `fresh`: what it read, in order,
+    /// up to the first getter that did not answer.
+    async fn read_controls(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        fresh: Arc<dyn Fresh>,
+        readables: Vec<Readable>,
+        deadline: Instant,
+    ) -> io::Result<Vec<Setting>> {
+        let permit = Arc::new(OneShotPermit {
+            fresh,
+            job: OneShotJob::read(readables),
+            fatal: self.fatal.clone(),
+        });
+        let job_deadline = deadline.checked_sub(RETIRE_SLACK).unwrap_or(deadline);
+        let result = reader.mutate(permit.clone(), job_deadline).await;
+        verify_retained_failure(&self.fatal)?;
+        if let Err(error) = result
+            && is_fatal_admission(&error)
+        {
+            return Err(error);
+        }
+        Ok(permit.job.readings())
     }
 
     /// Joins what this request read to every later status

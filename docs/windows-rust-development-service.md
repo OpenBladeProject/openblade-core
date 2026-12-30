@@ -1882,7 +1882,11 @@ frame stream, the keyboard Driver-mode owner's maintenance and release, and
 the owned HyperBoost exit at Stop, a suspend, a display-off and after the
 cooling pad left.
 A paused lifecycle cause runs once the pause clears, and a paused report's
-reconciliation stays owed for the next report. The fan
+reconciliation stays owed for the next report. With
+`service-profile-triggers-v1` too, the saved function-key mode, Gaming Mode and
+startup animation follow the power source, the application rules, the saved
+profiles and the signed-in user
+([Request-driven reconciliation](windows-native-thermal-mutation.md#request-driven-reconciliation)). The fan
 handback at Stop still runs, unlike managed's: native reaches that firmware
 handoff directly, and its writes touch none of the one-shot controls.
 

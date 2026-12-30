@@ -3130,8 +3130,10 @@ battery protection (`Runtime::reconcile_locked` in `request_triggers.rs`):
   `activeApplicationIntentChanged`). The reply is "Profiles were stored."
   followed by the hardware result. A member an explicit override decides is
   masked, so an edit under that override is no change. With
-  `service-lighting-restore-v1` the lighting counts too. A save that changes
-  only laptop behaviour has nothing native applies and replies Stored
+  `service-lighting-restore-v1` the lighting counts too, and with
+  `service-one-shot-laptop-controls-v1` the function-key mode, Gaming Mode and
+  startup animation. A save that changes nothing else, such as the Gaming Mode
+  key policy, has nothing native applies and replies Stored
   "Profiles stored without automatic hardware application."
   The save owes its changed classes together with any debt from before it. A
   step whose reading finds a class the save did not change writes nothing and
@@ -3394,8 +3396,9 @@ class the trigger applies at returns them to Automatic (`fans_first`, managed
 fans and carries the saved preset in the same pair, as an explicit return to
 Automatic does; the performance step that follows finds it confirmed.
 Otherwise performance goes first. The battery step follows both, and the
-lighting step comes last (`service-lighting-restore-v1`,
-[Lighting that follows power and apps](windows-native-lighting.md#lighting-that-follows-power-and-apps)). Every step
+lighting step follows that (`service-lighting-restore-v1`,
+[Lighting that follows power and apps](windows-native-lighting.md#lighting-that-follows-power-and-apps)).
+The laptop-control step comes last (`service-one-shot-laptop-controls-v1`). Every step
 runs unless the store becomes fenced. The reply status is managed's `ToOperationResult(intentStored)`
 (`operation_status`): Applied when every step ran and each one that needed a
 change was confirmed, else Stored for a save, else Failed when a step's
@@ -3443,6 +3446,31 @@ a thermal step that may have submitted. A save that makes a temporary limit or
 protection the saved one ends it (`Storage::retire_battery_overrides`, managed
 `ProfileAutomationState.UpdateProfiles`).
 
+The laptop-control step (`controls_step.rs`, managed
+`ApplyProfileLaptopBehaviorAsync`) applies the function-key mode, Gaming Mode
+and startup animation that the active application rule or the power profile
+saves, in that order. It uses the explicit laptop-control request's own
+operation, with its durable record, setter and readback, each under a fresh
+capture:
+
+- It runs only at the class an earlier step read, and only when every step
+  before it ended safely. Otherwise it replies "Laptop behavior was not
+  applied because the preceding transition did not complete safely." A
+  lighting write in doubt holds it back for as long as it holds automatic
+  lighting back. A setting that no profile saves is neither read nor written.
+- It reads the saved controls first and writes only those that differ. A
+  control it could not read is not written, and the change stays owed.
+- There is no pause for a value changed outside OpenBlade, as managed has
+  none for these controls: the next change applies the saved value again.
+- An open entry in the pending record pauses the whole reconciliation until
+  the entry is read back. A setter whose result is uncertain ends the step and
+  leaves such an entry. A setting that the record keeps as unconfirmed is
+  never sent automatically again; only the explicit control asks for it
+  again. The other controls are still applied.
+- A setter the firmware rejected leaves no entry and does not hold back the
+  others. A control needs at least one second before the deadline; a later one
+  waits for the retry, which reads first and sends only what is left.
+
 `request-trigger-vectors.json` pins the parity. `NativeRequestTriggerVectors`
 records managed's `ToOperationResult` over every combination of its inputs,
 `ForTransition` over every confirmed and desired fan mode, and the reply
@@ -3458,6 +3486,11 @@ Differences from managed:
   above. Managed cancels the charge.
 - A competing controller refuses the battery step, as it refuses every native
   write. Managed writes the battery policy beside one.
+- The laptop-control step reads its controls itself, since the published value
+  can be minutes old, and never writes one it
+  could not read; managed writes a control whose value is unknown. A refusal
+  that sent nothing leaves the other controls alone, where managed stops.
+  Without `service-one-shot-laptop-controls-v1` none of them is applied.
 - A battery policy that firmware still shows as OpenBlade last confirmed it is
   followed at every trigger, a save and the first trigger after a save that
   was only stored included. Managed reads its own previous value there as a

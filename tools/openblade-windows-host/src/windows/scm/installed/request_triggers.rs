@@ -34,6 +34,8 @@ use super::battery::step::BatteryStep;
 use super::fan::FanRequest;
 #[cfg(feature = "service-lighting-restore-v1")]
 use super::lighting::{Drawn, LightingStep};
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+use super::one_shot::step as controls;
 use super::profiles::Updated;
 use super::*;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -75,6 +77,9 @@ const UNFINISHED_BATTERY: &str = "The saved battery settings were not applied wi
 #[cfg(feature = "service-lighting-restore-v1")]
 const UNFINISHED_LIGHTING: &str =
     "The saved lighting was not applied in time; nothing was sent to the keyboard.";
+/// A laptop-control step dropped at the same bound with nothing submitted.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+const UNFINISHED_CONTROLS: &str = "The saved function key, Gaming Mode and startup animation settings were not applied in time; none of them was sent.";
 /// A pair whose reconciliation was refused for a cause that may clear by
 /// itself, before any submission (`Stepped::transient`), stays owed and is
 /// retried on later reports, at most this many times: one change reads
@@ -986,8 +991,9 @@ impl Runtime {
     /// fans are manual and every class returns them to Automatic
     /// (`DeviceSubsystemOrder.ForTransition`); that return carries the saved
     /// preset in the same pair (`FanPermit`). Otherwise performance goes first,
-    /// and the battery step (`battery_step`) and then the lighting step
-    /// (`lighting_step`, with the restore slice) follow both. Every step runs
+    /// and the battery step (`battery_step`), then the lighting step
+    /// (`lighting_step`, with the restore slice) and then the laptop-control
+    /// step (`controls_step`, with the one-shot slice) follow both. Every step runs
     /// unless the store becomes fenced, which stops the reconciliation; a
     /// failed step is recorded by its own permit and never replayed.
     async fn reconcile_locked(
@@ -1317,6 +1323,64 @@ impl Runtime {
         }
         #[cfg(not(feature = "service-lighting-restore-v1"))]
         let lighting = battery;
+        // Managed applies the profile's laptop behavior once its transition
+        // is done, and only if every step before it ended safely. The class
+        // is the one an earlier step read; without one, managed applies no
+        // profile either.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let written = controls::Written::default();
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        if !scoped
+            && !deferred
+            && let Some(class) = steps.iter().rev().find_map(|(s, _)| s.class)
+        {
+            let safe = steps
+                .iter()
+                .all(|(s, possible)| s.outcome.status == 1 || !possible);
+            // Managed's status blocks writes for as long as a lighting write
+            // is unconfirmed (17178-17185).
+            #[cfg(feature = "service-lighting-restore-v1")]
+            let safe = safe && !self.lighting_unconfirmed();
+            let wanted = storage
+                .profile_layer(&self.foreground(&sid, caller.session))
+                .and_then(|layer| {
+                    let resolved = layer.at(class)?;
+                    Ok(resolved.map_or_else(Vec::new, |r| controls::saved(&r.laptop_behavior)))
+                });
+            match wanted {
+                Ok(wanted) if wanted.is_empty() => {}
+                Ok(_) if !safe => steps.push((controls::unsafe_predecessor(class), false)),
+                Ok(wanted) => {
+                    let step = controls::ControlsStep {
+                        sid: sid.clone(),
+                        session: caller.session,
+                        class,
+                        wanted,
+                        deadline,
+                    };
+                    let followed = self
+                        .following_step(
+                            storage,
+                            bound,
+                            self.follow_controls(mailbox, step, &written),
+                            || written.uncertain.get(),
+                            UNFINISHED_CONTROLS,
+                        )
+                        .await?;
+                    unfinished = followed.unfinished;
+                    deferred = followed.step.is_none();
+                    steps.extend(followed.step);
+                }
+                Err(error) if is_fatal_admission(&error) => return Err(error),
+                // In a thermal step's words, so one cause of both is said once.
+                Err(error) => steps.push((
+                    Stepped::transient(Outcome::blocked(format!(
+                        "Saved thermal configuration or fresh admission is unavailable: {error}"
+                    ))),
+                    false,
+                )),
+            }
+        }
         // A starting reconciliation that compared a reading ends startup
         // once the debt it runs for settles (`Runtime::owe`).
         if starting && transition.compared() {
@@ -1352,17 +1416,22 @@ impl Runtime {
             feature = "service-diagnostics-export-v1"
         ))]
         let offset = usize::from(exit.is_some());
-        // How many of the steps below come before the battery and lighting steps.
+        // How many of the steps below come before the battery step and those
+        // after it.
         let thermal = thermal + usize::from(exit.is_some());
         let steps: Vec<(Stepped, bool)> = exit.into_iter().chain(steps).collect();
         let submitted = steps.iter().any(|(_, possible)| *possible);
+        // A confirmed laptop control is submitted too, but its step may still
+        // be retried: the next reading finds it equal.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let submitted = submitted || written.confirmed.get();
         let unchanged = ran && steps.iter().all(|(s, _)| s.unchanged);
         // A step whose class did not change needed nothing; every other step
         // must be confirmed.
         let needed: Vec<&(Stepped, bool)> = steps.iter().filter(|(s, _)| !s.unchanged).collect();
         let applied =
             ran && !needed.is_empty() && needed.iter().all(|(s, _)| s.outcome.status == 1);
-        // The battery and lighting steps decide afresh from their own reading,
+        // The steps after the thermal ones decide afresh from their own reading,
         // so a lasting refusal of theirs, such as a policy changed outside
         // OpenBlade, never holds back a thermal retry; and their own retry
         // replays no step that may have submitted without confirmation.
@@ -1419,7 +1488,13 @@ impl Runtime {
                 Step::Performance => "Performance",
                 Step::Fans => "Fans",
             })
-            .chain(["Battery", "Lighting"])
+            // Managed's laptop behavior is no subsystem: what it could not
+            // apply is in the trigger's own summary.
+            .chain([
+                "Battery",
+                #[cfg(feature = "service-lighting-restore-v1")]
+                "Lighting",
+            ])
             .zip(steps.iter().skip(offset))
         {
             if stepped.unchanged {
@@ -1448,7 +1523,7 @@ impl Runtime {
             battery,
             message,
             snapshot: {
-                // A battery or lighting step that decided from a reading
+                // A step after the thermal ones that decided from a reading
                 // publishes through what it left retained, on whatever status
                 // the thermal steps left.
                 let shown = after.iter().any(|(s, _)| s.class.is_some());
