@@ -7,7 +7,8 @@
 use super::*;
 use crate::installed::readiness::mailbox_read::ReadSource;
 use crate::installed::readiness::thermal_mutation::{
-    FAN_CURVE_CPU_UNAVAILABLE, FAN_CURVE_THERMAL_SAFETY, FanCurveSampled, FanCurveSampler,
+    FAN_CURVE_CPU_UNAVAILABLE, FAN_CURVE_HALTED, FAN_CURVE_THERMAL_SAFETY, FanCurveSampled,
+    FanCurveSampler,
 };
 use openblade_domain::fan_curve::Temperatures;
 use std::cell::RefCell;
@@ -48,7 +49,7 @@ fn curve() -> Value {
 }
 fn fan_override(n: u32, mode: Option<u8>, settings: Value) -> Value {
     let value = mode.map(|mode| json!({"value":mode,"lifetime":1}));
-    json!({"operation":"setFanOverride","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
+    json!({"operation":"setFanOverride","version":95,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
 }
 fn fixed(rpm: u16) -> Value {
     let mut settings = curve();
@@ -115,6 +116,14 @@ async fn message(rig: &Rig) -> Value {
     let active = source.publications().unwrap().borrow().active.clone();
     serde_json::to_value(active).unwrap()["message"].clone()
 }
+/// Whether the status says that the loop is halted.
+async fn halted(rig: &Rig) -> bool {
+    message(rig)
+        .await
+        .as_str()
+        .unwrap()
+        .contains(FAN_CURVE_HALTED)
+}
 fn saved_fan_control(rig: &Rig) -> Value {
     rig.files.document("manual-overrides.json")["overrides"]["fanControl"].clone()
 }
@@ -141,6 +150,47 @@ async fn entered_under(preset: i32) -> (Rig, Script) {
     assert_eq!(last_pair(&rig), Some([54, 54]));
     observe(&rig, 1).await;
     (rig, script)
+}
+
+/// A curve saved while HyperBoost was on returns with an explicit exit: its
+/// reviewed entry holds both fans at maximum under the restored preset, and
+/// the loop's next step follows the temperatures.
+#[cfg(feature = "service-hyperboost-v1")]
+#[tokio::test]
+async fn a_hyperboost_exit_enters_the_saved_curve_and_hands_it_to_the_loop() {
+    let files = MemoryFiles::default();
+    files.profiles(2);
+    let rig = rig_at(files, 2);
+    let script = Script::default();
+    rig.runtime.run_fan_curve(Box::new(script.clone()));
+    // The session's startup debt is settled before the gate is wired.
+    report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
+    wired(&rig).await;
+    let hyperboost = async |n: u8, enabled: bool| {
+        rig.request(json!({"operation":"setHyperBoost","version":crate::service_status::PROTOCOL_VERSION,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
+            .await
+    };
+    let entered = hyperboost(1, true).await;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["pluggedIn"]["fans"] = json!(2);
+    profiles["pluggedIn"]["fanControl"] = curve();
+    let saved = rig.request(update(2, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert_eq!(device(&rig), ([7; 2], [0; 2]));
+    let reply = hyperboost(3, false).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":1,"message":"HyperBoost is off and the prior Performance performance and fan intent is restored."})
+    );
+    assert_eq!(device(&rig), ([2; 2], [1; 2]));
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    observe(&rig, 1).await;
+    let pairs = state_pairs(&rig);
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    assert_eq!(state_pairs(&rig), pairs);
+    rig.stop().await;
 }
 
 /// Each fan follows its own curve in one target pair, never a state pair;
@@ -314,6 +364,14 @@ async fn battery_hands_the_curve_fans_back_and_external_power_reenters_the_curve
     assert_eq!(status["desiredState"]["fans"]["source"], 1, "{status}");
     assert_eq!(status["fanOverride"]["value"], 2, "{status}");
     assert_eq!(status["fanControlOverride"], curve(), "{status}");
+    // A late refresh keeps showing clients the curve that waits.
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    let late = &late["status"];
+    assert_eq!(late["activePowerSource"], 1, "{late}");
+    assert_eq!(late["desiredState"]["fans"], status["desiredState"]["fans"]);
+    assert_eq!(late["fanControlOverride"], curve(), "{late}");
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
     let (written, samples) = (writes(&rig), script.samples());
     step(&rig, &script, Some(80), Some(70)).await;
     assert_eq!((writes(&rig), script.samples()), (written, samples));
@@ -542,6 +600,115 @@ async fn a_restart_with_saved_manual_curve_reenters_at_maximum_then_steps() {
     }
     assert_eq!(state_pairs(&rig), 0);
     rig.stop().await;
+}
+
+/// A curve entry or step that stopped between its setters is a partial
+/// owner once a look settles it: its speeds may not be the record's, so the
+/// loop writes nothing over it. A later request enters the curve again, and
+/// the loop steps it.
+#[tokio::test]
+async fn an_interrupted_curve_change_is_not_stepped_until_a_fresh_entry() {
+    for step_cut in [false, true] {
+        let (rig, script) = entered().await;
+        let ac = {
+            let mut s = rig.port.state.lock().unwrap();
+            s.shared_flag = true;
+            s.actual
+        };
+        if !step_cut {
+            moved(&rig, 0, 0);
+            observe(&rig, 2).await;
+        }
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            s.change_power_past_write = Some((s.writes + 1, 0));
+        }
+        let written = writes(&rig);
+        if step_cut {
+            step(&rig, &script, Some(60), Some(55)).await;
+        } else {
+            let reply = rig.request(fan_override(102, Some(2), curve())).await;
+            assert_eq!(reply["result"]["status"], 2, "{reply}");
+        }
+        assert_eq!(writes(&rig), written + 1, "{step_cut}");
+        assert!(rig.storage.pending());
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            (s.change_power_past_write, s.actual) = (None, ac);
+        }
+        let settle = rig.source.lock().await.settle_fans().unwrap();
+        rig.held(HeldClock::Keep, settle).await.unwrap();
+        assert!(!rig.storage.pending() && rig.storage.outstanding_fan());
+        observe(&rig, 3).await;
+        step(&rig, &script, Some(80), Some(70)).await;
+        assert_eq!(writes(&rig), written + 1, "{step_cut}");
+        // Only a step halts the loop.
+        assert_eq!(halted(&rig).await, step_cut);
+        let reply = rig.request(fan_override(103, Some(2), curve())).await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        assert_eq!(last_pair(&rig), Some([54, 54]));
+        observe(&rig, 4).await;
+        step(&rig, &script, Some(60), Some(55)).await;
+        assert_eq!(last_pair(&rig), Some([37, 30]));
+        rig.stop().await;
+        assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
+    }
+}
+
+/// A step that stopped after its last setter was acknowledged settles as a
+/// complete owner. It was still not confirmed, so the loop stays halted at the
+/// speeds it sent, for an emergency temperature too, and every status says so
+/// until a fan request establishes a fresh owner.
+#[tokio::test]
+async fn a_curve_halted_after_its_last_setter_says_so() {
+    let (rig, script) = entered().await;
+    let from = rig.port.state.lock().unwrap().sent.len();
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    assert!(!halted(&rig).await);
+    {
+        // The next step's first readback after its setters never comes.
+        let mut s = rig.port.state.lock().unwrap();
+        let step = &s.sent[from..];
+        let last = step.iter().rposition(|sent| sent.0 == 13 && sent.1 == 1);
+        let at = s.sent.len() + last.unwrap() + 2;
+        let budget = crate::service_frame::RECONCILE_BUDGET;
+        s.exchange_stall = vec![(at, budget * 2)];
+    }
+    skip(10).await;
+    let written = writes(&rig);
+    step(&rig, &script, Some(75), Some(65)).await;
+    let sent = last_pair(&rig).unwrap();
+    assert_eq!(writes(&rig), written + 2);
+    assert!(rig.storage.pending() && rig.runtime.fan_curve_halted());
+    assert!(halted(&rig).await);
+
+    let settle = rig.source.lock().await.settle_fans().unwrap();
+    rig.held(HeldClock::Keep, settle).await.unwrap();
+    let closed = fan_rows(&rig).pop().unwrap();
+    assert_eq!(
+        closed["reconciled"],
+        json!({"of": 13, "observed": [[0, 1], [0, 1]]})
+    );
+    assert!(!rig.storage.pending() && rig.storage.outstanding_fan());
+    assert!(halted(&rig).await);
+    let samples = script.samples();
+    for _ in 0..3 {
+        observe(&rig, 3).await;
+        step(&rig, &script, Some(96), Some(88)).await;
+        assert!(halted(&rig).await);
+    }
+    assert_eq!((writes(&rig), script.samples()), (written + 2, samples));
+    assert_eq!(last_pair(&rig), Some(sent));
+
+    let reply = rig.request(fan_override(103, Some(2), curve())).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    observe(&rig, 4).await;
+    assert!(!halted(&rig).await);
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    rig.stop().await;
+    assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
 }
 
 /// Another fan write whose submission is uncertain fences the store: the

@@ -4,7 +4,7 @@
 //! `ServiceReactiveLightingLoop` with each status and records the device,
 //! Driver-mode knowledge and primary mode its hook reads, beside the status
 //! members as the IPC codec writes them (`wire`). Here those members replace
-//! the v94 fixture's and the Agent's projection must agree. This role admits
+//! the v95 fixture's and the Agent's projection must agree. This role admits
 //! RZ09-0581 and RZ09-0528, the models managed `FunctionRowKeyboardHookProcessor`
 //! serves; every other recorded device projects to none (RZ09-0484's Windows-hook
 //! function row is a separate managed input that is not ported). Each
@@ -133,7 +133,7 @@ fn vectors() -> Value {
     root
 }
 
-/// The recorded wire members over the v94 fixture; an unwritten member is
+/// The recorded wire members over the v95 fixture; an unwritten member is
 /// removed, as an older or newer Service may omit it.
 fn snapshot(wire: &Map<String, Value>) -> Snapshot {
     let members: Vec<(&str, Option<Value>)> = WIRE

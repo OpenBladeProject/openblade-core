@@ -6,7 +6,10 @@
 //! - The marker is created only after every other start gate passed, with
 //!   create-new and write-through, so it never replaces unresolved evidence.
 //! - A clean retirement deletes it after checking it is still this
-//!   lifetime's marker. Any other end keeps it.
+//!   lifetime's marker. Any other end keeps it, and latches it when this
+//!   process still runs: the native member `Latched` then tells an unclean end
+//!   from an Agent that ended abruptly. Nothing is released by that difference:
+//!   both stay until Windows restarts, as managed's do.
 //! - A kept marker refuses the next start (`WindowsOwnershipRecoveryRequired`)
 //!   until it provably comes from an earlier Windows boot (`can_discard`).
 //!
@@ -17,11 +20,15 @@
 //! trailing commas, an error. The managed vectors' `marker` rows pin
 //! `can_discard` and the binding. A `HelperStartedAt` without an offset binds
 //! as local time in managed and is an error here; an error refuses, as
-//! managed's observation failure does.
+//! managed's observation failure does. Managed ignores `Latched`. An empty or
+//! partial marker refuses in every boot, as in managed, which discards only one
+//! it can read; the latch is therefore swapped in whole.
 use std::{
     fs,
     io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use serde_json::Value;
@@ -30,11 +37,16 @@ use super::{
     status::{Failure, WORKER},
     time::{self, Ticks},
 };
-use crate::session_native::absence;
+use crate::session_native::{absence, keyboard_status};
 
 pub(super) const FILE: &str = "snaptap-windows-ownership.json";
 /// Managed `MaximumLength`.
 const MAXIMUM_LENGTH: u64 = 16_384;
+/// The latched marker, until it replaces the lifetime's own.
+const LATCHED: &str = "snaptap-windows-ownership.latched.json";
+/// Managed's supervisor tries its journal latch three times.
+const LATCH_ATTEMPTS: u32 = 3;
+const LATCH_RETRY: Duration = Duration::from_millis(20);
 
 /// Managed `Marker`. `None` text members are JSON `null` or missing.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,6 +57,8 @@ pub(super) struct Marker {
     pub(super) helper_started_at: Ticks,
     pub(super) helper_version: Option<String>,
     pub(super) executable_path_hash: Option<String>,
+    /// Native: the lifetime ended uncleanly while its process lived.
+    pub(super) latched: bool,
 }
 
 /// JSON that does not bind to `Marker`: managed `JsonException`.
@@ -86,23 +100,29 @@ impl Marker {
             helper_started_at: started,
             helper_version: text("HelperVersion")?,
             executable_path_hash: text("ExecutablePathHash")?,
+            latched: !matches!(members.get("Latched"), None | Some(Value::Bool(false))),
         }))
     }
 
-    /// `JsonSerializer.Serialize(marker)`.
+    /// `JsonSerializer.Serialize(marker)`, with `Latched` only when it is set.
     pub(super) fn encode(&self) -> String {
         let text = |value: &Option<String>| match value {
             Some(value) => serde_json::to_string(value).unwrap_or_else(|_| "null".into()),
             None => "null".into(),
         };
         format!(
-            r#"{{"Version":{},"BootIdentity":{},"HelperProcessId":{},"HelperStartedAt":"{}","HelperVersion":{},"ExecutablePathHash":{}}}"#,
+            r#"{{"Version":{},"BootIdentity":{},"HelperProcessId":{},"HelperStartedAt":"{}","HelperVersion":{},"ExecutablePathHash":{}{}}}"#,
             self.version,
             text(&self.boot_identity),
             self.helper_process_id,
             self.helper_started_at.offset_text(),
             text(&self.helper_version),
             text(&self.executable_path_hash),
+            if self.latched {
+                r#","Latched":true"#
+            } else {
+                ""
+            },
         )
     }
 }
@@ -150,7 +170,7 @@ pub(in crate::session_native) struct MarkerFile {
 }
 
 /// This lifetime's marker, released only by `complete_cleanly`. Dropping it
-/// keeps the file, as managed's explicit lease does.
+/// keeps the file, as managed's explicit lease does, and latches it.
 pub(super) struct Lease {
     path: PathBuf,
     marker: Marker,
@@ -192,6 +212,7 @@ impl MarkerFile {
             helper_started_at: helper.started_at,
             helper_version: Some(helper.version.clone()),
             executable_path_hash: Some(helper.path_hash.clone()),
+            latched: false,
         };
         self.create(&marker)
             .map_err(|_| failure("WindowsOwnershipJournalCreateFailed"))?;
@@ -239,13 +260,56 @@ impl MarkerFile {
         if let Some(directory) = self.path.parent() {
             fs::create_dir_all(directory)?;
         }
-        let mut file = crate::session_native::keyboard_status::create_new(&self.path, true)?;
+        let mut file = keyboard_status::create_new(&self.path, true)?;
         file.write_all(marker.encode().as_bytes())?;
         file.sync_all()
     }
 }
 
+impl Drop for Lease {
+    /// The lifetime ended without `complete_cleanly` releasing the marker. A
+    /// process that ends abruptly never gets here.
+    fn drop(&mut self) {
+        for attempt in 0..LATCH_ATTEMPTS {
+            if attempt > 0 {
+                thread::sleep(LATCH_RETRY);
+            }
+            match read(&self.path) {
+                Ok(Some(marker)) if marker == self.marker => {}
+                Err(Read::Failed) => continue,
+                Ok(_) | Err(Read::Missing) => return,
+            }
+            if self.latch().is_ok() {
+                return;
+            }
+        }
+    }
+}
+
 impl Lease {
+    /// Swap in this marker, latched. A failure or a kill at any point leaves a
+    /// marker that reads, since an empty or partial one would refuse every
+    /// later start, across restarts too.
+    fn latch(&self) -> io::Result<()> {
+        let latched = Marker {
+            latched: true,
+            ..self.marker.clone()
+        };
+        let temporary = self.path.with_file_name(LATCHED);
+        let result = keyboard_status::create_new(&temporary, false)
+            .and_then(|mut file| {
+                file.write_all(latched.encode().as_bytes())?;
+                file.sync_all()
+            })
+            // Unlike `ReplaceFileW`, a rename never loses the marker.
+            .and_then(|()| fs::rename(&temporary, &self.path));
+        if result.is_err() {
+            // Also one left by a process that ended before it swapped its own in.
+            let _ = fs::remove_file(&temporary);
+        }
+        result
+    }
+
     /// Managed `CompleteCleanly`: delete the marker only if it is unchanged.
     #[allow(clippy::result_large_err)] // A cold, terminal refusal: boxing only moves it.
     pub(super) fn complete_cleanly(self) -> Result<(), Failure> {

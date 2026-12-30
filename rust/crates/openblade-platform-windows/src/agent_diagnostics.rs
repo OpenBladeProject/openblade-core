@@ -353,8 +353,9 @@ pub enum FunctionRowNotice {
     DriverOwnerHoldsRow { recovery_required: bool },
     /// The per-user preferences could not be read; the last value read stays.
     PreferencesUnreadable,
-    /// A hook run ended. An unclean retirement leaves ownership uncertain, so
-    /// the role never installs again in this Agent's lifetime.
+    /// A hook run ended. After an unclean retirement the role installs again
+    /// only once the hook is known to be gone with no key held and Windows
+    /// reports every input released; otherwise not in this Agent's lifetime.
     HookRetired {
         clean: bool,
         error: Option<crate::function_row_hook::HookError>,

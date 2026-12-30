@@ -37,22 +37,26 @@ public sealed class ThxAudioAutomationCoordinatorTests
         Assert.Single(controller.Targets);
     }
 
-    [Fact]
-    public async Task RetainedSourceDoesNotSelectAClassifiedAudioProfile()
+    [Theory]
+    [InlineData(PowerSource.ExternalUnknown, DeviceObservationReason.None)]
+    [InlineData(PowerSource.UsbC, DeviceObservationReason.RetainedPowerSource)]
+    public async Task UnclassifiedExternalPowerUsesAcOnlyWithFreshPresence(
+        PowerSource presented, DeviceObservationReason reason)
     {
         var controller = new Controller();
         await using var coordinator = new ThxAudioAutomationCoordinator(controller);
         coordinator.SetIntegrationEnabled(true);
         var status = Status(Settings()) with
         {
-            ObservationReason = DeviceObservationReason.RetainedPowerSource,
-            ExternalPowerPresent = true,
+            ActivePowerSource = presented,
+            ObservationReason = reason,
+            ExternalPowerPresent = false,
         };
         coordinator.Observe(status);
         coordinator.ObserveForeground(new("game.exe", ThxAudioEndpoint.Speakers));
         await coordinator.WhenIdleAsync();
         Assert.Empty(controller.Targets);
-        coordinator.Observe(status with { ObservationReason = DeviceObservationReason.None });
+        coordinator.Observe(status with { ExternalPowerPresent = true });
         await coordinator.WhenIdleAsync();
         Assert.Single(controller.Targets);
     }

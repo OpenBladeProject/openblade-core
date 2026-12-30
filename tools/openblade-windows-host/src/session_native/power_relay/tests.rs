@@ -626,7 +626,7 @@ fn the_request_refuses_what_the_managed_codec_refuses() {
 fn reply(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
     let mut frame = serde_json::json!({
         "frame": "response",
-        "version": 94,
+        "version": 95,
         "requestId": REQUEST_ID,
         "success": true,
         "error": null,

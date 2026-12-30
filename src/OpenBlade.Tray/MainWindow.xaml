@@ -671,6 +671,17 @@
                                VerticalAlignment="Center" />
                 </Grid>
             </DataTemplate>
+            <!-- Why every laptop control is off. Dashboard, Lighting and Labs show the
+                 same text through their own unavailable notices. -->
+            <DataTemplate x:Key="ControlsOffNoticeTemplate" x:DataType="local:MainViewModel">
+                <InfoBar IsOpen="{x:Bind HasControlsOffMessage, Mode=OneWay}"
+                         Visibility="{x:Bind HasControlsOffMessage, Mode=OneWay}"
+                         Message="{x:Bind ControlsOffMessage, Mode=OneWay}"
+                         Severity="Warning"
+                         IsClosable="False"
+                         Margin="0,0,0,18"
+                         AutomationProperties.Name="{CustomResource MainWindow_HardwareControlUnavailableInfoBarText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
+            </DataTemplate>
             <DataTemplate x:Key="DashboardPowerModeCardTemplate" x:DataType="local:MainViewModel">
                         <StackPanel>
                         <TextBlock local:CardReorder.IsHeader="True" Text="{CustomResource MainWindow_TextBlockPerformance.Text}"
@@ -3231,6 +3242,11 @@
                                         AutomationProperties.Name="{CustomResource MainWindow_ButtonExportProfiles.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
                             </StackPanel>
                         </local:ResponsivePageHeader>
+                        <ContentControl x:Name="ProfilesControlsOffNotice"
+                                        Content="{x:Bind ViewModel}"
+                                        ContentTemplate="{StaticResource ControlsOffNoticeTemplate}"
+                                        HorizontalContentAlignment="Stretch"
+                                        IsTabStop="False" />
                         <StackPanel x:Name="ProfilesSectionHost">
                         <StackPanel x:Name="ProfilesComparisonSection">
                         <TextBlock Text="{CustomResource MainWindow_TextBlockTheseAreTheSettingsSavedInEach.Text}"
@@ -3392,6 +3408,11 @@
                                         Click="OnSaveApplicationProfile" />
                             </StackPanel>
                         </Grid>
+                        <ContentControl x:Name="ApplicationProfileControlsOffNotice"
+                                        Content="{x:Bind ViewModel}"
+                                        ContentTemplate="{StaticResource ControlsOffNoticeTemplate}"
+                                        HorizontalContentAlignment="Stretch"
+                                        IsTabStop="False" />
                         <TextBlock x:Name="ApplicationProfileEditorDescription"
                                    Style="{StaticResource SecondaryTextStyle}"
                                    TextWrapping="Wrap" Margin="0,0,0,16" />
@@ -3901,6 +3922,11 @@
                                     local:ResponsivePageHeader.Role="Customize" />
                         </local:ResponsivePageHeader>
 
+                        <ContentControl x:Name="LaptopControlsOffNotice"
+                                        Content="{x:Bind ViewModel}"
+                                        ContentTemplate="{StaticResource ControlsOffNoticeTemplate}"
+                                        HorizontalContentAlignment="Stretch"
+                                        IsTabStop="False" />
                         <StackPanel x:Name="LaptopCardsHost" Spacing="18">
                         <ContentControl x:Name="PowerModeCard"
                                         Content="{x:Bind ViewModel}"
@@ -4617,6 +4643,17 @@
                                         Content="{x:Bind DisplayViewModel}"
                                         ContentTemplate="{StaticResource DashboardDisplayCardTemplate}"
                                         HorizontalContentAlignment="Stretch" />
+                        </StackPanel>
+                        <!-- Windows applies the settings above. Only local dimming is a laptop control. -->
+                        <StackPanel Visibility="{x:Bind ViewModel.ShowLocalDimmingClear, Mode=OneWay}">
+                            <InfoBar x:Name="LocalDimmingControlsOffInfoBar"
+                                     IsOpen="{x:Bind ViewModel.HasControlsOffMessage, Mode=OneWay}"
+                                     Visibility="{x:Bind ViewModel.HasControlsOffMessage, Mode=OneWay}"
+                                     Message="{x:Bind ViewModel.ControlsOffMessage, Mode=OneWay}"
+                                     Severity="Warning"
+                                     IsClosable="False"
+                                     Margin="0,10,0,0"
+                                     AutomationProperties.Name="{CustomResource MainWindow_HardwareControlUnavailableInfoBarText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
                         </StackPanel>
                         <Border x:Name="LocalDimmingCard"
                                 Style="{StaticResource SettingsGroupStyle}"

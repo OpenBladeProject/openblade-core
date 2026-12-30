@@ -22,7 +22,7 @@ impl Rig {
     async fn recover_as(&self, n: u8, caller: Caller) -> Value {
         let response = self
             .request_as(
-                json!({"operation":"recoverHyperBoostRestore","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-ffff-{n:012}")}),
+                json!({"operation":"recoverHyperBoostRestore","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-ffff-{n:012}")}),
                 caller,
                 SID,
             )
@@ -183,9 +183,9 @@ async fn recovery_answers_from_the_managed_journal_and_writes_nothing() {
         ),
         (Some(Some(journal_in(0))), BLOCKED, NOT_AWAITING_RETRY),
         (Some(Some(journal_in(1))), BLOCKED, NOT_AWAITING_RETRY),
-        (Some(Some(journal_in(7))), BLOCKED, JOURNAL_PENDING),
-        (Some(Some(b"{".to_vec())), BLOCKED, JOURNAL_PENDING),
-        (None, BLOCKED, JOURNAL_PENDING),
+        (Some(Some(journal_in(7))), BLOCKED, JOURNAL_UNREADABLE),
+        (Some(Some(b"{".to_vec())), BLOCKED, JOURNAL_UNREADABLE),
+        (None, BLOCKED, JOURNAL_UNREADABLE),
     ] {
         // From HyperBoost and from Balanced: the answer reads no firmware
         // state, so neither changes it.
@@ -255,7 +255,7 @@ async fn recovery_refuses_a_caller_that_is_not_the_active_user() {
         *rig.hyperboost.journal.lock().unwrap() = Some(Some(journal_in(RESTORE_PENDING)));
         let before = untouched(&rig);
         let request = crate::service_status::StatusRequest::decode(
-            br#"{"operation":"recoverHyperBoostRestore","version":94,"requestId":"aaaaaaaa-bbbb-cccc-ffff-000000000001"}"#,
+            br#"{"operation":"recoverHyperBoostRestore","version":95,"requestId":"aaaaaaaa-bbbb-cccc-ffff-000000000001"}"#,
         )
         .unwrap();
         let mutation = rig.source.lock().await.mutate(

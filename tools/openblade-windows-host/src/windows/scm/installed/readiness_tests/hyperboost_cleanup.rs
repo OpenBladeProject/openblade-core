@@ -873,7 +873,7 @@ mod beside_the_keyboard {
     /// `rig` once the owner claimed its keyboard.
     async fn claimed(rig: Rig) -> Rig {
         let observed = rig
-            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{observed}");
         keyboard_tick(&rig).await;
@@ -1498,7 +1498,7 @@ mod under_a_stalled_observer {
         let rig = applied_game().await;
         cleanup(&rig);
         let observed = rig
-            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000073","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000073","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{observed}");
         rig.held(
@@ -1594,7 +1594,7 @@ mod under_a_stalled_observer {
         for stall in [UNTIL_CANCELLED, THROUGH_CANCEL] {
             let rig = owned_with_cleanup().await;
             let observed = rig
-                .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+                .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
                 .await;
             assert_eq!(observed["success"], true, "{observed}");
             rig.held(

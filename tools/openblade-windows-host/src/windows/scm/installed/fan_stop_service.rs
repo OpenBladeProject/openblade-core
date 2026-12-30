@@ -389,11 +389,13 @@ impl Service {
     /// its supply: Fan Stop evidence, an available backend, nothing owned
     /// or blocking ordinary writes, and the Service not ending.
     fn stop_possible(&self) -> bool {
+        self.hold.evident() && self.stop_unowned()
+    }
+
+    /// `stop_possible` apart from the evidence.
+    fn stop_unowned(&self) -> bool {
         let view = self.guardian.view();
-        view.backend_available
-            && self.hold.evident()
-            && !view.blocks_ordinary_thermal_writes()
-            && !self.continuity.ended()
+        view.backend_available && !view.blocks_ordinary_thermal_writes() && !self.continuity.ended()
     }
 
     /// The supply `canStop` projects a Stop on: battery when Windows says
@@ -1373,10 +1375,24 @@ impl Runtime {
         store: &Storage,
         fresh: &dyn Fresh,
     ) -> bool {
+        self.fan_stop_service()
+            .is_some_and(|service| service.stop_possible())
+            && self.fan_stop_would_stop(projected, store, fresh)
+    }
+
+    /// `fan_stop_can_stop` apart from the Fan Stop evidence, which a status
+    /// may show clients from its last completed observation
+    /// (`Snapshot::with_retained_fan_stop_offer`). It admits nothing.
+    pub(super) fn fan_stop_would_stop(
+        &self,
+        projected: &Snapshot,
+        store: &Storage,
+        fresh: &dyn Fresh,
+    ) -> bool {
         let Some(service) = self.fan_stop_service() else {
             return false;
         };
-        service.stop_possible()
+        service.stop_unowned()
             && !store.pending()
             && projected
                 .confirmed_preset()

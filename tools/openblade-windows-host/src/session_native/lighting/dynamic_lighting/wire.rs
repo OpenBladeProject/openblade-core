@@ -1,4 +1,4 @@
-//! The managed v94 `reportWindowsDynamicLightingAdvisory` request. Members
+//! The managed v95 `reportWindowsDynamicLightingAdvisory` request. Members
 //! are written in managed order: the operation, the model and the advisory, then
 //! the version and request id every request carries.
 use std::io;
