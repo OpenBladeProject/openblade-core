@@ -6,7 +6,7 @@
 //! constant fails a case rather than moving with it.
 use super::*;
 use crate::thermal_history::SEGMENT;
-use journal_space::{left, reservation, rolled, settled_rows, used};
+use journal_space::{left, reservation, rolled, settled_rows, stopped_return, used};
 
 /// The space only an exit may use, 64 KiB.
 const RESERVE: usize = 65_536;
@@ -396,6 +396,27 @@ async fn manual_fans_leave_the_reserve_and_always_return() {
     assert!(!fits.storage.outstanding_fan() && !rolled(&fits));
     stop(&fits).await.unwrap();
     assert!(!owns(&fits));
+}
+
+/// Returns that were stopped before their first setter have used up the fans'
+/// own 64 KiB. The next one still works: it may take the exit's space too.
+#[tokio::test]
+async fn a_return_may_use_the_exit_s_space() {
+    let rig = restarted_with(RESERVE * 3, SELECTOR_BALANCED).await;
+    let fan = rig.request(manual(180)).await;
+    assert!(confirmed(&fan), "{fan}");
+    let mut n = 190;
+    while left(&rig) >= RESERVE {
+        assert!(stopped_return(&rig, fan_request(n, None, 0)).await);
+        n += 1;
+        assert!(n < 500);
+    }
+    let back = rig.request(fan_request(n, None, 0)).await;
+    assert!(confirmed(&back), "{back}");
+    assert_eq!(fans(&rig), [0; 2]);
+    assert!(!rig.storage.outstanding_fan() && !rolled(&rig));
+    stop(&rig).await.unwrap();
+    assert!(!owns(&rig));
 }
 
 /// Automatic is a return only of fans OpenBlade holds. Fans something else

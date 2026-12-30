@@ -9,7 +9,7 @@ use crate::installed::readiness::thermal_mutation::{
     FAN_CURVE_HANDED_BACK, FAN_CURVE_NOT_HANDED_BACK, FAN_CURVE_REFUSED, FAN_CURVE_UNCONFIRMED,
 };
 use crate::thermal_history::SEGMENT;
-use journal_space::{left, reservation, rolled, settled_rows, used};
+use journal_space::{at_power_read, left, reservation, rolled, settled_rows, stopped_return, used};
 
 const JOURNAL: &str = "thermal-mutation.journal";
 /// The space only a return and Stop may use, 64 KiB.
@@ -117,8 +117,11 @@ fn exchanges(rig: &Rig) -> usize {
 async fn text(rig: &Rig) -> String {
     message(rig).await.as_str().unwrap().to_owned()
 }
+fn automatic_request(n: u32) -> Value {
+    fan_override(n, None, Value::Null)
+}
 async fn automatic(rig: &Rig, n: u32) -> Value {
-    rig.request(fan_override(n, None, Value::Null)).await
+    rig.request(automatic_request(n)).await
 }
 async fn limit(rig: &Rig, n: u32, percent: u8) -> Value {
     let value = json!({"chargeLimitPercent":percent});
@@ -128,17 +131,6 @@ async fn limit(rig: &Rig, n: u32, percent: u8) -> Value {
 async fn full_charge(rig: &Rig, n: u32, on: bool) -> Value {
     let request = battery_request(n, "setFullChargeOverride", json!(on));
     rig.request(request).await
-}
-/// Runs `act` at the `at`th adapter reading from now.
-fn at_power_read(rig: &Rig, at: usize, act: impl Fn(&Custody) + Send + Sync + 'static) {
-    let custody = Arc::downgrade(&rig.custody);
-    let mut state = rig.port.state.lock().unwrap();
-    let read = state.power_reads + at;
-    state.on_power = Some(Arc::new(move |reads| {
-        if reads == read {
-            act(&custody.upgrade().unwrap());
-        }
-    }));
 }
 /// Asserts that `reply` refused a change for the return's space, and that the
 /// journal stays `rows` bytes with no setter after `sent`.
@@ -467,18 +459,7 @@ async fn automatic_without_room_is_not_saved() {
     let (rig, script) = full().await;
     let written = writes(&rig);
     let mut n = 102;
-    loop {
-        at_power_read(&rig, 2, |custody| {
-            custody.controller.store(true, Ordering::Release);
-        });
-        let rows = used(&rig);
-        let reply = automatic(&rig, n).await;
-        rig.custody.controller.store(false, Ordering::Release);
-        rig.port.state.lock().unwrap().on_power = None;
-        assert!(!confirmed(&reply), "{reply}");
-        if used(&rig) == rows {
-            break;
-        }
+    while stopped_return(&rig, automatic_request(n)).await {
         n += 1;
         assert!(n < 400, "the reserve was not used up");
     }
@@ -499,6 +480,32 @@ async fn automatic_without_room_is_not_saved() {
     drop(script);
     rig.stop().await;
     assert_eq!(fans(&rig), [0; 2]);
+}
+
+/// Returns stopped before their first setter have used up the 64 KiB beside a
+/// live temporary charge. The cancel an unplug owes still has the space its
+/// enable reserved, and the fans return with it.
+#[tokio::test]
+async fn an_unplug_ends_the_charge_once_the_return_s_space_is_used_up() {
+    let (rig, _) = entered_with(RESERVE + 60_000).await;
+    let on = full_charge(&rig, 900, true).await;
+    assert!(confirmed(&on), "{on}");
+    let mut n = 102;
+    while left(&rig) >= RESERVE {
+        assert!(stopped_return(&rig, automatic_request(n)).await);
+        n += 1;
+        assert!(n < 400);
+    }
+    unplug(&rig);
+    let sent = writes(&rig);
+    rig.process_power_source().await.unwrap();
+    let cancel = fan_rows(&rig).last().unwrap().clone();
+    assert_eq!((writes(&rig), &cancel["progress"]), (sent + 1, &json!(72)));
+    assert_eq!(fans(&rig), [1; 2]);
+    tick(&rig).await;
+    assert_eq!(fans(&rig), [0; 2]);
+    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending() && !rolled(&rig));
+    rig.stop().await;
 }
 
 /// A preset chosen while the curve holds the fans is stored without a row, and

@@ -36,3 +36,28 @@ pub(super) fn rolled(rig: &Rig) -> bool {
 pub(super) fn reservation(rig: &Rig) -> usize {
     rig.files.last_reservation.load(Ordering::Acquire)
 }
+/// Runs `act` at the `at`th adapter reading from now.
+pub(super) fn at_power_read(rig: &Rig, at: usize, act: impl Fn(&Custody) + Send + Sync + 'static) {
+    let custody = Arc::downgrade(&rig.custody);
+    let mut state = rig.port.state.lock().unwrap();
+    let read = state.power_reads + at;
+    state.on_power = Some(Arc::new(move |reads| {
+        if reads == read {
+            act(&custody.upgrade().unwrap());
+        }
+    }));
+}
+/// Sends `back`, a return of held fans that a controller arriving before its
+/// first setter stops. Whether it left rows.
+pub(super) async fn stopped_return(rig: &Rig, back: Value) -> bool {
+    let before = (used(rig), writes(rig));
+    at_power_read(rig, 2, |custody| {
+        custody.controller.store(true, Ordering::Release);
+    });
+    let reply = rig.request(back).await;
+    rig.custody.controller.store(false, Ordering::Release);
+    rig.port.state.lock().unwrap().on_power = None;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert_eq!(writes(rig), before.1, "{reply}");
+    used(rig) > before.0
+}
