@@ -3469,9 +3469,10 @@ decides from those readings, not from the retained status:
 
 The step shares the reconciliation's deadline. When the pace it measured
 cannot finish the setter and all nine confirmation reads, it is refused
-before the setter (`Permit::follows`). That refusal is owed for two retries,
-like a thermal step's; after them the next trigger decides again from its own
-reading. A lasting refusal of
+before the setter (`Permit::follows`). While HyperBoost is owned, it is refused
+before its first row when the journal has only the space kept for the exit
+(`EXIT_RESERVE`). Either refusal is owed for two retries, like a thermal step's;
+after them the next trigger decides again from its own reading. A lasting refusal of
 this step does not hold back a thermal retry, and its own retry never repeats
 a thermal step that may have submitted. A save that makes a temporary limit or
 protection the saved one ends it (`Storage::retire_battery_overrides`, managed
