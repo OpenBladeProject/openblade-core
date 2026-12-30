@@ -541,3 +541,64 @@ async fn a_suspend_or_a_stop_ends_the_wait_for_a_held_owner_run() {
         assert_eq!(retired_writes(&rig), 0);
     }
 }
+
+/// A refused request that reaches `mutate` with `left` of its time.
+async fn refused_change(
+    rig: &Rig,
+    admission: Option<ReadAdmission>,
+    left: Duration,
+) -> io::ErrorKind {
+    let deadline = Instant::now() + left;
+    let change = rig.reader.mutate(Arc::new(Refused(admission)), deadline);
+    change.await.unwrap_err().kind()
+}
+
+/// The reader's own admission refuses a later change as it refuses the first
+/// one, although the owner run is open.
+#[tokio::test]
+async fn an_open_run_still_needs_the_readers_admission() {
+    let rig = Rig::new(MemoryFiles::default());
+    assert!(reads(&rig).await);
+    assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 1);
+    let writes = rig.port.state.lock().unwrap().writes;
+    let another = ReadAdmission {
+        generation: [8; 32],
+        ..ReadCustody::authorize(rig.custody.as_ref()).unwrap()
+    };
+    for admission in [None, Some(another)] {
+        let refused = refused_change(&rig, admission, Duration::from_secs(3)).await;
+        assert_eq!(refused, io::ErrorKind::PermissionDenied);
+    }
+    assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+    rig.stop().await;
+}
+
+/// The wait for a holder of the owner run ends with the request's own time,
+/// long before the most it may take.
+#[tokio::test]
+async fn the_wait_for_a_held_owner_run_ends_with_the_requests_time() {
+    let rig = Rig::new(MemoryFiles::default());
+    let held = &rig.custody.activation_held;
+    held.store(usize::MAX, Ordering::Release);
+    assert!(reads(&rig).await);
+    let current = ReadCustody::authorize(rig.custody.as_ref());
+    let started = Instant::now();
+    refused_change(&rig, current, Duration::from_millis(100)).await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(700), "{took:?}");
+    rig.stop().await;
+}
+
+/// Only a holder is waited for. An activation that is refused for another
+/// reason is not tried again, and leaves the reader usable.
+#[tokio::test]
+async fn a_refused_owner_run_is_not_tried_again() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.custody.activation_refusal.store(1, Ordering::Release);
+    assert!(reads(&rig).await);
+    let current = ReadCustody::authorize(rig.custody.as_ref());
+    refused_change(&rig, current, Duration::from_secs(3)).await;
+    assert_eq!(rig.custody.activation_tries.load(Ordering::Acquire), 1);
+    assert!(reads(&rig).await);
+    rig.stop().await;
+}

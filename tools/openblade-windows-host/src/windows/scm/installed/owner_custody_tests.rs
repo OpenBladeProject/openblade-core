@@ -238,6 +238,17 @@ fn an_activation_goes_on_after_each_step_that_met_a_holder() {
     }
 }
 
+/// A program that holds only the first stage holds nobody up: the run goes
+/// through the second one.
+#[test]
+fn an_activation_takes_the_second_stage_beside_a_holder_of_the_first() {
+    let root = OwnerRoot::new("custody-second-stage");
+    let mut store = root.store().unwrap();
+    let _holder = hold(&root, RECORD_STAGES[0]);
+    store.activate_injected(reservation('4')).unwrap();
+    assert_eq!(phases(&root), RUN[..2]);
+}
+
 /// The last step is the proof of the Active record. Until it succeeds the
 /// activation has not, although nothing is in doubt.
 #[test]
