@@ -263,6 +263,7 @@ try {
         foreach ($channel in @(
             @{ Name = 'Stable'; Number = 7; Expected = '*Only a Nightly build*' },
             @{ Name = 'Nightly'; Number = 0; Expected = '*non-zero build revision*' },
+            @{ Name = 'nightly'; Number = 0; Expected = '*non-zero build revision*' },
             @{ Name = 'LocalDev'; Number = 7; Expected = '*Only a Nightly build*' },
             @{ Name = 'Preview'; Number = 0; Expected = '*BuildChannel*' }
         )) {

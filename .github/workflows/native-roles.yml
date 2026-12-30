@@ -87,7 +87,8 @@ jobs:
         run: ./build/Build-NativeRoles.ps1 -Output (Join-Path $env:RUNNER_TEMP 'native-roles') -BuildChannel $env:CHANNEL -BuildRevision $env:REVISION
 
       # Written out here, not taken from the build scripts, so that a wrong
-      # version there fails. The images are read, not started.
+      # version there fails. The images are read, not started. build.rs keeps
+      # the whole text in a section of each image.
       - name: Check the version that the record and the images state
         shell: pwsh
         env:

@@ -48,10 +48,10 @@ pub(crate) fn stated(version: &str, named: &str, revision: &str) -> Result<Strin
     }
 }
 
-/// Embeds the version as `OPENBLADE_PRODUCT_VERSION`. A tree without the
-/// definition has no version to state, so the build fails.
+/// Embeds the version as `OPENBLADE_PRODUCT_VERSION` and returns it. A tree
+/// without the definition has no version to state, so the build fails.
 #[allow(dead_code)] // Only the build script embeds it; tests include this file.
-pub(crate) fn embed(revision: &str) {
+pub(crate) fn embed(revision: &str) -> String {
     let props = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Directory.Build.props");
     println!("cargo:rerun-if-changed={}", props.display());
     println!("cargo:rerun-if-env-changed=OPENBLADE_NATIVE_VERSION");
@@ -62,4 +62,5 @@ pub(crate) fn embed(revision: &str) {
     let named = std::env::var("OPENBLADE_NATIVE_VERSION").unwrap_or_default();
     let stated = stated(version, &named, revision).unwrap_or_else(|error| panic!("{error}"));
     println!("cargo:rustc-env=OPENBLADE_PRODUCT_VERSION={stated}");
+    stated
 }

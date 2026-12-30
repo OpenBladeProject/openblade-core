@@ -173,6 +173,24 @@ fn the_service_version_is_the_product_version() {
     }
 }
 
+/// This image holds the whole version in a section of its own, however the
+/// code that sends it is compiled. build.rs gives every role the same one.
+#[test]
+fn the_image_holds_its_version_in_one_piece() {
+    let image = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    let header = image[..4096]
+        .windows(8)
+        .position(|name| name == b".obver\0\0")
+        .unwrap();
+    let word =
+        |at: usize| u32::from_le_bytes(image[header + at..][..4].try_into().unwrap()) as usize;
+    let (size, start) = (word(8), word(20));
+    assert_eq!(
+        &image[start..][..size],
+        env!("OPENBLADE_PRODUCT_VERSION").as_bytes()
+    );
+}
+
 /// Each package channel's version is embedded as it is named, and a bound
 /// build that names none, or another build's, fails.
 #[test]

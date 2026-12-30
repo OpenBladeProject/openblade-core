@@ -43,6 +43,10 @@ of that release show. A Stable program file holds the whole revision, because
 `Publish.ps1` leaves its version to the SDK; the programs show eight digits of it.
 `Publish-NativePackage.ps1` passes the channel of its package.
 
+Each image also holds the version in a section of its own, `.obver`. Without it, the
+compiler may spread a short version over several instructions, and no one could read
+it from the file.
+
 The script hands the version to `build.rs` as `OPENBLADE_NATIVE_VERSION`. A bound
 build stops when it is missing, has another form, or names another product version
 or revision. A build without a nonce and a source revision states `X.Y.Z` and

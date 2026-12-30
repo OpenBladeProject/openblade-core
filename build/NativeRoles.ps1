@@ -301,7 +301,7 @@ function Get-OpenBladeNativeRoleVersion {
     # there. A local development package does not state its own 65535 version.
     [xml]$properties = Get-Content -LiteralPath (Join-Path $Repository 'Directory.Build.props') -Raw
     $base = $properties.SelectSingleNode('//OpenBladeVersion').InnerText
-    if ($BuildChannel -ceq 'Nightly') {
+    if ($BuildChannel -eq 'Nightly') {
         return (Resolve-OpenBladeBuildIdentity -BaseVersion $base -Channel Nightly -BuildRevision $BuildRevision -SourceRevision $Revision).InformationalVersion
     }
     if ($BuildRevision -ne 0) { throw 'Only a Nightly build has a build revision.' }
