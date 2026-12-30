@@ -487,10 +487,14 @@ impl Runtime {
             // Never replayed: the store's fence is reconciled read-only, and
             // only a fresh owner ends the halt.
             *loop_.halted.borrow_mut() = Some([held.request, request]);
+            // A setter goes out only after answered prereads, and no try
+            // follows until then.
+            loop_.spacing.answered();
+        } else {
+            loop_
+                .spacing
+                .failed(step_spacing::LOOP, before, reader.answers(), Instant::now());
         }
-        loop_
-            .spacing
-            .failed(step_spacing::LOOP, before, reader.answers(), Instant::now());
         loop_.reset();
         Ok(Curved {
             snapshot: stepped.and_then(|stepped| stepped.snapshot),

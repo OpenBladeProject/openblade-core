@@ -19,8 +19,9 @@
 //!   If the try after it gets no reply either, the first wait follows and not
 //!   the one the tries had grown to, as in `thermal_pause`.
 //!
-//! A try that applies starts the waits over. A user's request and Stop's
-//! handback do not pass through here.
+//! A try that applies starts the waits over, and so does a curve step that may
+//! have sent its setter: the device answered what comes before one. A user's
+//! request and Stop's handback do not pass through here.
 use super::{ReadSource, thermal_pause::ThermalPause};
 use crate::discovery::performance::ReadAdmission;
 use std::{cell::Cell, time::Duration};
