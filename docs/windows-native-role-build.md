@@ -40,7 +40,7 @@ reports and diagnostic exports. `-BuildChannel` and `-BuildRevision` choose it:
 `X.Y.Z` comes from `Directory.Build.props` and `<rev>` is the first eight digits
 of the source revision. Stable and Nightly images state what the managed programs
 of that release show. A Stable program file holds the whole revision, because
-`Publish.ps1` leaves its version to the SDK; the programs show eight digits of it.
+`ManagedBuild.ps1` leaves its version to the SDK; the programs show eight digits of it.
 `Publish-NativePackage.ps1` passes the channel of its package.
 
 Each image also holds the version in a section of its own, `.obver`. Without it, the

@@ -7,8 +7,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BuildIdentity.ps1')
 . (Join-Path $PSScriptRoot 'PublishPayloadValidation.ps1')
 . (Join-Path $PSScriptRoot 'InstallerPrerequisites.ps1')
-. (Join-Path $PSScriptRoot 'PawnIoPrerequisite.ps1')
-. (Join-Path $PSScriptRoot 'WindowsAppRuntimeNotificationResource.ps1')
+. (Join-Path $PSScriptRoot 'ManagedBuild.ps1')
 . (Join-Path $PSScriptRoot 'development-deployment/LocalDevBuildVersion.ps1')
 . (Join-Path $PSScriptRoot 'NativeRoles.ps1')
 
@@ -24,8 +23,7 @@ $script:OpenBladeDeploymentFilePatterns = @('OpenBlade.Deployment.*', 'OpenBlade
     'OpenBlade.NativeInventory.Tool.*')
 # MSBuild takes a property from the environment when the command line does not give
 # it. Every build gets these, so that no variable adds test or validation code.
-$script:OpenBladeSwitchesOff = @(
-    '--property:OpenBladeNativePackageTests=false',
+$script:OpenBladeSwitchesOff = $script:OpenBladeManagedSwitchesOff + @(
     '--property:OpenBladeCandidateReceiptFixture=false',
     '--property:OpenBladePackageProofFixture=false',
     '--property:OpenBladeScratchNativeReceiver=false',
@@ -34,8 +32,7 @@ $script:OpenBladeSwitchesOff = @(
     '--property:OpenBladeLocalizationPreview=false',
     '--property:OpenBladePadlessHyperBoostLifecycleValidation=false',
     '--property:OpenBladeCpuVoltageValidation=false',
-    '--property:OpenBladeThermalExternalDriftValidation=false',
-    '--property:OpenBladeIncludePseudoLocalization=false')
+    '--property:OpenBladeThermalExternalDriftValidation=false')
 # Git ignores these paths and no build of the package reads them, so a checkout may
 # hold them. bin and obj count only at the root or beside a project, because Cargo
 # builds every source file in a crate's src\bin.
@@ -215,28 +212,6 @@ function Get-OpenBladeBuildArguments {
     )
 }
 
-function Get-OpenBladePackagePublishArguments {
-    param(
-        [Parameter(Mandatory)][psobject]$BuildIdentity,
-        [Parameter(Mandatory)][string]$NativePayload
-    )
-
-    # With the arguments of every build, the options that Publish.ps1 gives a LocalDev build.
-    return @(
-        '--runtime', 'win-x64',
-        '--property:PublishTrimmed=false',
-        "--property:Version=$($BuildIdentity.Version)",
-        "--property:AssemblyVersion=$($BuildIdentity.AssemblyVersion)",
-        "--property:FileVersion=$($BuildIdentity.FileVersion)",
-        "--property:InformationalVersion=$($BuildIdentity.InformationalVersion)",
-        '--property:IncludeSourceRevisionInInformationalVersion=false',
-        '--property:DebugType=None',
-        '--property:DebugSymbols=false',
-        '--property:SatelliteResourceLanguages=en-US%3Bzh-CN%3Bru-RU',
-        "--property:OpenBladeNativePayloadDirectory=$NativePayload",
-        '--property:OpenBladeNativeDevelopmentBuild=false')
-}
-
 function Invoke-OpenBladePackagePublish {
     param(
         [Parameter(Mandatory)][string]$Project,
@@ -324,18 +299,13 @@ function New-OpenBladePackageManagedApp {
         -Output $ordinaryService -Arguments ((Get-OpenBladeBuildArguments) + $framework)
     Assert-OpenBladeServiceAdditions -Service $programs['Service'] -OrdinaryService $ordinaryService
 
-    foreach ($file in @('openblade_ffi.dll', 'OpenBlade.Native.provenance.json', 'OpenBlade.Native.NOTICE.txt')) {
-        Copy-Item -LiteralPath (Join-Path $NativePayload $file) -Destination $Payload
-    }
+    Copy-OpenBladeNativeLibrary -NativePayload $NativePayload -Payload $Payload
     Add-OpenBladePublishOutput -Source $programs['Service'] -Payload $Payload
     Add-GuardianPublishPayload -Guardian $programs['FanStop.Guardian'] -Payload $Payload
     Add-OpenBladePublishOutput -Source $programs['SessionAgent'] -Payload $Payload
     Add-OpenBladePublishOutput -Source $programs['Tray'] -Payload $Payload
-    Add-CpuTemperaturePublishPayload -Helper $programs['CpuTemperature'] -Payload $Payload
-    [void](Copy-OpenBladePawnIoPrerequisite -SourcePath $PawnIoInstallerPath -DestinationDirectory $Payload)
-    Add-CpuTemperatureLicensePayload -Repository $Repository -Payload $Payload
-    Add-WindowsAppRuntimeNotificationResource -Payload $Payload -RuntimeVersion (Get-WindowsAppRuntimeVersionFromAssets `
-            -AssetsPath (Join-Path $source 'OpenBlade.Tray\obj\fixtures.Fixtures.l\project.assets.json'))
+    Complete-OpenBladeManagedPayload -Repository $Repository -Payload $Payload -CpuTemperature $programs['CpuTemperature'] `
+        -TrayAssets (Join-Path $source 'OpenBlade.Tray\obj\fixtures.Fixtures.l\project.assets.json') -PawnIoInstallerPath $PawnIoInstallerPath
 }
 
 function Add-OpenBladePackageSetup {
@@ -349,8 +319,7 @@ function Add-OpenBladePackageSetup {
     # This Setup can install a native epoch from the package.
     $setup = Join-Path $Work 'setup'
     Invoke-OpenBladePackagePublish -Project (Join-Path $Repository 'src\OpenBlade.Setup\OpenBlade.Setup.csproj') -Output $setup `
-        -Arguments ((Get-OpenBladeBuildArguments -LocalDev -NativeSetup) + $PublishArguments + @('--self-contained', 'true',
-            '--property:PublishSingleFile=true', '--property:IncludeNativeLibrariesForSelfExtract=true', '--property:EnableCompressionInSingleFile=true'))
+        -Arguments ((Get-OpenBladeBuildArguments -LocalDev -NativeSetup) + $PublishArguments + (Get-OpenBladeSetupArguments))
     Remove-OpenBladeBrokerStartFiles -Directory $setup
     Add-OpenBladePublishOutput -Source $setup -Payload $Bundle
 }
@@ -362,8 +331,7 @@ function New-OpenBladePackageInstallerUi {
     )
 
     Invoke-OpenBladePackagePublish -Project (Join-Path $Repository 'build\installer\OpenBlade.Installer.UI\OpenBlade.Installer.UI.csproj') `
-        -Output $Output -Arguments ((Get-OpenBladeBuildArguments -LocalDev) + @('--framework', 'net472', '--runtime', 'win-x64',
-            '--self-contained', 'false', '--property:DebugType=None', '--property:DebugSymbols=false'))
+        -Output $Output -Arguments ((Get-OpenBladeBuildArguments -LocalDev) + (Get-OpenBladeInstallerUiArguments))
 }
 
 function Assert-OpenBladeManagedBundle {
@@ -400,15 +368,18 @@ function Get-OpenBladeProductVersion {
 function Assert-OpenBladeProgramVersions {
     param(
         [Parameter(Mandatory)][string]$Bundle,
-        [Parameter(Mandatory)][psobject]$BuildIdentity
+        [Parameter(Mandatory)][psobject]$BuildIdentity,
+        [Parameter(Mandatory)][string]$Revision
     )
 
-    # Installed programs that disagree on their version count as different builds.
-    foreach ($path in @(Get-OpenBladeProgramFiles -Bundle $Bundle) + (Join-Path $Bundle 'payload\openblade_ffi.dll')) {
+    # Installed programs that disagree on their version count as different builds. The
+    # native library takes its text from the build identity, which has no revision in Stable.
+    $programVersion = Get-OpenBladeManagedProductVersion -BuildIdentity $BuildIdentity -Revision $Revision
+    $library = Join-Path $Bundle 'payload\openblade_ffi.dll'
+    foreach ($path in @(Get-OpenBladeProgramFiles -Bundle $Bundle) + $library) {
+        $expected = if ($path -ceq $library) { $BuildIdentity.InformationalVersion } else { $programVersion }
         $version = Get-OpenBladeProductVersion -Path $path
-        if ($version -cne $BuildIdentity.InformationalVersion) {
-            throw "$($path.Substring($Bundle.Length + 1)) has version '$version' instead of '$($BuildIdentity.InformationalVersion)'."
-        }
+        if ($version -cne $expected) { throw "$($path.Substring($Bundle.Length + 1)) has version '$version' instead of '$expected'." }
     }
 }
 
@@ -534,6 +505,7 @@ function Write-OpenBladePackageProvenance {
     param(
         [Parameter(Mandatory)][string]$Directory,
         [Parameter(Mandatory)][psobject]$BuildIdentity,
+        [Parameter(Mandatory)][string]$Revision,
         [Parameter(Mandatory)][object[]]$Roles,
         [Parameter(Mandatory)][psobject]$Verified,
         [Parameter(Mandatory)][string]$ManifestSigner,
@@ -541,7 +513,7 @@ function Write-OpenBladePackageProvenance {
     )
 
     $provenance = [ordered]@{
-        schemaVersion = 1; channel = $BuildIdentity.Channel; version = $BuildIdentity.Version; sourceRevision = $BuildIdentity.SourceRevision
+        schemaVersion = 1; channel = $BuildIdentity.Channel; version = $BuildIdentity.Version; sourceRevision = $Revision
         imageSigner = if ($null -ne $Signer) { $Signer.Thumbprint.ToLowerInvariant() } else { $null }
         manifestSigner = $ManifestSigner
         roles = $Roles
@@ -647,14 +619,14 @@ function New-OpenBladeNativePackage {
             Update-OpenBladeNativePayloadHash -Payload $library
         }
 
-        $arguments = Get-OpenBladePackagePublishArguments -BuildIdentity $identity -NativePayload $library
+        $arguments = Get-OpenBladeManagedProgramArguments -BuildIdentity $identity -NativePayload $library
         New-OpenBladePackageManagedApp -Repository $Repository -Work $work -Payload $payload -NativePayload $library `
             -PublishArguments $arguments -PawnIoInstallerPath $PawnIoInstallerPath
         Add-OpenBladePackageSetup -Repository $Repository -Work $work -Bundle $bundle -PublishArguments $arguments
         $installerUi = Join-Path $work 'installer-ui'
         New-OpenBladePackageInstallerUi -Repository $Repository -Output $installerUi
         Assert-OpenBladeManagedBundle -Bundle $bundle
-        Assert-OpenBladeProgramVersions -Bundle $bundle -BuildIdentity $identity
+        Assert-OpenBladeProgramVersions -Bundle $bundle -BuildIdentity $identity -Revision $revision
         if ($null -ne $signer) {
             Invoke-OpenBladeImageSigner -Signer $signer -Path (@(Get-OpenBladeProgramFiles -Bundle $bundle) + @(
                     (Join-Path $payload 'LibreHardwareMonitorLib.dll'), (Join-Path $installerUi 'OpenBlade.Installer.UI.exe')))
@@ -671,20 +643,21 @@ function New-OpenBladeNativePackage {
                 -Work $work -Signer $signer)
 
         # A signature changes the hash of an image, so the inventory is written from the final images.
+        # It states the numeric version of the installer; a Nightly has its number as the fourth part.
         $toolDirectory = Join-Path $work 'tool'
         $toolArguments = Get-OpenBladeBuildArguments
         & dotnet build (Join-Path $Repository 'build\tools\OpenBlade.NativeInventory.Tool\OpenBlade.NativeInventory.Tool.csproj') `
             @toolArguments --output $toolDirectory | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'The native inventory tool could not be built.' }
         $tool = Join-Path $toolDirectory 'OpenBlade.NativeInventory.Tool.dll'
-        foreach ($file in @(Invoke-OpenBladeNativeInventoryTool -Tool $tool -Arguments @('write', $images, $bundle, $revision, $identity.Version))) {
+        foreach ($file in @(Invoke-OpenBladeNativeInventoryTool -Tool $tool -Arguments @('write', $images, $bundle, $revision, $identity.BundleVersion))) {
             $files.Add($file.path, $file.sha256)
         }
 
         $installer = New-OpenBladePackageInstaller -Repository $Repository -Bundle $bundle -Prerequisites $prerequisites `
             -InstallerUi $installerUi -Version $identity.BundleVersion -Output (Join-Path $work 'installer') -Signer $signer
         Assert-OpenBladeBundleUnchanged -Bundle $bundle -Expected $files
-        $verified = Invoke-OpenBladeNativeInventoryTool -Tool $tool -Arguments @('verify', $installer, $bundle, $revision, $identity.Version)
+        $verified = Invoke-OpenBladeNativeInventoryTool -Tool $tool -Arguments @('verify', $installer, $bundle, $revision, $identity.BundleVersion)
         Assert-OpenBladePackagedRoles -Roles $roles -Actual @($verified.roles)
 
         Copy-Item -LiteralPath $installer -Destination $staged
@@ -692,7 +665,7 @@ function New-OpenBladeNativePackage {
         if ((Get-OpenBladeLowerSha256 -Path $checked) -cne $verified.sha256) { throw 'The installer changed after its check.' }
         Assert-OpenBladeInstallerSignature -Path $checked -Signer $signer
         Get-ChildItem -LiteralPath $rolePackage -File | Where-Object { $_.Extension -ne '.exe' } | Copy-Item -Destination $staged
-        Write-OpenBladePackageProvenance -Directory $staged -BuildIdentity $identity -Roles $roles -Verified $verified `
+        Write-OpenBladePackageProvenance -Directory $staged -BuildIdentity $identity -Revision $revision -Roles $roles -Verified $verified `
             -ManifestSigner $ManifestSigner -Signer $signer
         if ((Get-OpenBladePackageRevision -Repository $Repository) -cne $revision) { throw 'The source changed during the build.' }
         Publish-OpenBladePackageOutput -Repository $Repository -Staged $staged -Output $outputPath -BuildIdentity $identity `

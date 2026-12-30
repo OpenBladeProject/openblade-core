@@ -32,9 +32,8 @@ $artifacts = [IO.Path]::GetFullPath((Join-Path $repository 'artifacts'))
 . (Join-Path $PSScriptRoot 'PublishPayloadValidation.ps1')
 . (Join-Path $PSScriptRoot 'InstallerValidation.ps1')
 . (Join-Path $PSScriptRoot 'InstallerPrerequisites.ps1')
-. (Join-Path $PSScriptRoot 'PawnIoPrerequisite.ps1')
+. (Join-Path $PSScriptRoot 'ManagedBuild.ps1')
 . (Join-Path $PSScriptRoot 'StoreSubmissionValidation.ps1')
-. (Join-Path $PSScriptRoot 'WindowsAppRuntimeNotificationResource.ps1')
 . (Join-Path $PSScriptRoot 'BuildIdentity.ps1')
 . (Join-Path $PSScriptRoot 'SparsePackageIdentity.ps1')
 . (Join-Path $PSScriptRoot 'NativePayload.ps1')
@@ -165,10 +164,8 @@ function Invoke-OpenBladeSigning {
 }
 $publishArguments = @(
     '--configuration', $Configuration,
-    '--runtime', 'win-x64',
-    '--property:PublishTrimmed=false',
     '--property:OpenBladePadlessHyperBoostLifecycleValidation=false'
-)
+) + $script:OpenBladeManagedSwitchesOff
 # Every project must use the same profile: Protocol is shared by service and tools.
 if ($CpuVoltageValidation) {
     $publishArguments += '--property:OpenBladeCpuVoltageValidation=true', "--property:SourceRevision=$SourceRevision"
@@ -176,24 +173,7 @@ if ($CpuVoltageValidation) {
 else {
     $publishArguments += '--property:OpenBladeCpuVoltageValidation=false'
 }
-if ($buildIdentity.Channel -ne 'Stable') {
-    $publishArguments += @(
-        "--property:Version=$($buildIdentity.Version)",
-        "--property:AssemblyVersion=$($buildIdentity.AssemblyVersion)",
-        "--property:FileVersion=$($buildIdentity.FileVersion)",
-        "--property:InformationalVersion=$($buildIdentity.InformationalVersion)",
-        '--property:IncludeSourceRevisionInInformationalVersion=false'
-    )
-}
-$productionPublishArguments = @(
-    '--property:DebugType=None',
-    '--property:DebugSymbols=false',
-    # Keep only the supported production cultures. qps-ploc remains a
-    # development-only qualifier and satellite resource.
-    '--property:SatelliteResourceLanguages=en-US%3Bzh-CN%3Bru-RU',
-    '--property:OpenBladeIncludePseudoLocalization=false'
-)
-$installedPublishArguments = @('--self-contained', 'false') + $productionPublishArguments
+$installedPublishArguments = @('--self-contained', 'false')
 $serviceValidationArguments = @(
     if ($ThermalExternalDriftValidation) {
         '--property:OpenBladeThermalExternalDriftValidation=true',
@@ -203,12 +183,8 @@ $serviceValidationArguments = @(
         '--property:OpenBladeThermalExternalDriftValidation=false'
     }
 )
-$setupPublishArguments = @(
-    '--property:PublishSingleFile=true',
-    '--property:IncludeNativeLibrariesForSelfExtract=true',
-    '--property:EnableCompressionInSingleFile=true'
-)
-$installerUiPublishArguments = @()
+$setupPublishArguments = Get-OpenBladeSetupArguments
+$installerUiPublishArguments = (Get-OpenBladeInstallerUiArguments) + $script:OpenBladeManagedSwitchesOff
 if ($buildIdentity.Channel -eq 'LocalDev') {
     $setupPublishArguments += '--property:OpenBladeLocalDevDeployment=true'
     $installerUiPublishArguments += '--property:OpenBladeLocalDevDeployment=true'
@@ -241,12 +217,8 @@ try {
     }
     Assert-OpenBladeNativePayload -Payload $nativeOutput -Repository $repository `
         -BuildIdentity $buildIdentity -ExpectedUnsignedSha256 $nativeUnsignedSha256 -RequireSignature:$signingEnabled
-    $nativeBuildArguments = @("--property:OpenBladeNativePayloadDirectory=$nativeOutput", '--property:OpenBladeNativeDevelopmentBuild=false')
-    $installedPublishArguments += $nativeBuildArguments
-    $productionPublishArguments += $nativeBuildArguments
-    foreach ($nativeFile in @('openblade_ffi.dll', 'OpenBlade.Native.provenance.json', 'OpenBlade.Native.NOTICE.txt')) {
-        Copy-Item -LiteralPath (Join-Path $nativeOutput $nativeFile) -Destination (Join-Path $payload $nativeFile)
-    }
+    $publishArguments += Get-OpenBladeManagedProgramArguments -BuildIdentity $buildIdentity -NativePayload $nativeOutput
+    Copy-OpenBladeNativeLibrary -NativePayload $nativeOutput -Payload $payload
     & (Join-Path $repository 'rust/Compare-Shadow.ps1') -LibraryPath (Join-Path $payload 'openblade_ffi.dll') `
         -Configuration $Configuration -NativePayloadDirectory $nativeOutput
     if ($LASTEXITCODE -ne 0) { throw 'Developer native shadow comparison failed.' }
@@ -262,27 +234,20 @@ try {
         $payload $installedPublishArguments
     Invoke-CheckedPublish (Join-Path $repository 'src\OpenBlade.CpuTemperature\OpenBlade.CpuTemperature.csproj') `
         $stagingCpuTemperature $installedPublishArguments
-    Add-CpuTemperaturePublishPayload -Helper $stagingCpuTemperature -Payload $payload
-    [void](Copy-OpenBladePawnIoPrerequisite -SourcePath $PawnIoInstallerPath -DestinationDirectory $payload)
-    Add-CpuTemperatureLicensePayload -Repository $repository -Payload $payload
-    $trayAssets = Join-Path $repository (
-        'src\OpenBlade.Tray\obj\project.assets.json')
-    Add-WindowsAppRuntimeNotificationResource `
-        -Payload $payload `
-        -RuntimeVersion (
-            Get-WindowsAppRuntimeVersionFromAssets -AssetsPath $trayAssets)
+    Complete-OpenBladeManagedPayload -Repository $repository -Payload $payload -CpuTemperature $stagingCpuTemperature `
+        -TrayAssets (Join-Path $repository 'src\OpenBlade.Tray\obj\project.assets.json') -PawnIoInstallerPath $PawnIoInstallerPath
     # Protocol is shared by the installed service and the capture validator.
     # Publish both with identical debug/satellite properties so a clean build
     # cannot produce byte-different Protocol assemblies solely because one
     # contains a portable-PDB debug directory.
     Invoke-CheckedPublish (Join-Path $repository 'src\OpenBlade.Capture\OpenBlade.Capture.csproj') `
-        $stagingDeveloperTools ($productionPublishArguments + @('--self-contained', 'true'))
+        $stagingDeveloperTools @('--self-contained', 'true')
     # Capture carries the same native DLL and must retain its provenance and notices.
     foreach ($nativeMetadata in @('OpenBlade.Native.provenance.json', 'OpenBlade.Native.NOTICE.txt')) {
         Copy-Item -LiteralPath (Join-Path $nativeOutput $nativeMetadata) -Destination (Join-Path $stagingDeveloperTools $nativeMetadata)
     }
     Invoke-CheckedPublish (Join-Path $repository 'src\OpenBlade.Setup\OpenBlade.Setup.csproj') `
-        $stagingBundle ($productionPublishArguments + $setupPublishArguments + @('--self-contained', 'true'))
+        $stagingBundle $setupPublishArguments
     $forbiddenDevelopmentPayload = Get-ChildItem `
         -LiteralPath $stagingBundle `
         -Recurse `
@@ -315,13 +280,7 @@ try {
     }
     & dotnet publish $installerUiProject `
         --configuration $Configuration `
-        --framework net472 `
-        --runtime win-x64 `
-        --self-contained false `
         --property:NuGetAudit=false `
-        --property:DebugType=None `
-        --property:DebugSymbols=false `
-        --property:OpenBladeIncludePseudoLocalization=false `
         @installerUiPublishArguments `
         --output $stagingInstallerUi
     if ($LASTEXITCODE -ne 0) {

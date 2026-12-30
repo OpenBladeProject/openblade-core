@@ -90,7 +90,16 @@ try {
         function Get-OpenBladeProductVersion {
             param([string]$Path)
             $checkedVersions.Add($Path.Substring($Path.IndexOf('\bundle\') + 8))
-            if ($case.ContainsKey('OtherVersion') -and $Path.EndsWith($case.OtherVersion)) { '65535.1.2.4+other' } else { "$($fixture.Version)+$($fixture.Revision)" }
+            if ($case.ContainsKey('OtherVersion') -and $Path.EndsWith($case.OtherVersion)) { '65535.1.2.4+other' }
+            elseif ($Path.EndsWith('openblade_ffi.dll')) { $fixture.LibraryText } else { $fixture.ProgramText }
+        }
+        # The script always asks for LocalDev. A case may stand for the package of another channel.
+        $resolveIdentity = ${function:Resolve-OpenBladeBuildIdentity}
+        function Resolve-OpenBladeBuildIdentity {
+            param([string]$BaseVersion, [string]$Channel, [string]$LocalDevVersion, [string]$SourceRevision)
+            Assert-True ($Channel -ceq 'LocalDev') 'No other channel has a native package yet.'
+            if (-not $case.ContainsKey('Channel')) { return & $resolveIdentity @PSBoundParameters }
+            & $resolveIdentity -BaseVersion $BaseVersion -Channel $case.Channel -BuildRevision $case.Number -SourceRevision $SourceRevision
         }
         $removeWork = ${function:Remove-ValidatedPublishPath}
         function Remove-ValidatedPublishPath {
@@ -118,7 +127,8 @@ try {
         }
         function New-OpenBladeNativeRolePackage {
             param([string]$Repository, [string]$Output, [string]$BuildChannel, [int]$BuildRevision)
-            Assert-True ($BuildChannel -ceq 'LocalDev' -and $BuildRevision -eq 0) 'The roles must be built for the channel of the package.'
+            $expected = if ($case.ContainsKey('Channel')) { "$($case.Channel) $($case.Number)" } else { 'LocalDev 0' }
+            Assert-True ("$BuildChannel $BuildRevision" -ceq $expected) 'The roles must be built for the channel of the package.'
             $steps.Add('build roles')
             # A role build that fails leaves its work folder beside the output.
             Write-Fixture "$Output.work-12345678\left.txt" ''
@@ -197,7 +207,7 @@ try {
                 }
                 '^build .*NativeInventory\.Tool\.csproj ' { $steps.Add('build tool') }
                 'NativeInventory\.Tool\.dll write ' {
-                    Assert-Same $args[4..5] @($fixture.Revision, $version) 'The inventory must name this build.'
+                    Assert-Same $args[4..5] @($fixture.Revision, $fixture.Version) 'The inventory must name this build.'
                     $steps.Add("write inventory for $(@(Get-ChildItem -LiteralPath $args[2]).Name -join ' ')")
                     foreach ($image in @(Get-ChildItem -LiteralPath $args[2])) { Write-Fixture (Join-Path $args[3] "payload\native\$($image.Name)") ([IO.File]::ReadAllText($image.FullName)) }
                     Write-Fixture (Join-Path $args[3] 'payload\native\inventory.bin') 'inventory'
@@ -207,7 +217,7 @@ try {
                     }
                 }
                 'NativeInventory\.Tool\.dll verify ' {
-                    Assert-Same $args[4..5] @($fixture.Revision, $version) 'The check must name this build.'
+                    Assert-Same $args[4..5] @($fixture.Revision, $fixture.Version) 'The check must name this build.'
                     $steps.Add('verify installer')
                     $result = [ordered]@{
                         size = (Get-Item -LiteralPath $args[2]).Length; sha256 = Get-OpenBladeLowerSha256 $args[2]; files = 7
@@ -246,7 +256,8 @@ try {
         $build = {
             param([string]$Name, [hashtable]$Extra = @{})
             foreach ($list in @($steps, $publishes, $installerArguments, $commands, $checkedVersions, $removed)) { $list.Clear() }
-            $fixture.Version = $version
+            $fixture.Version = if ($case.ContainsKey('Version')) { $case.Version } else { $version }
+            foreach ($text in @('ProgramText', 'LibraryText')) { $fixture[$text] = if ($case.ContainsKey($text)) { $case[$text] } else { "$version+$($fixture.Revision)" } }
             $fixture.Installer = Join-Path $parent "$Name\OpenBlade-Setup.exe"
             $request = @{ Repository = $repo; Output = (Join-Path $parent $Name); LocalDevVersion = $version }
             foreach ($key in $Extra.Keys) { $request[$key] = $Extra[$key] }
@@ -286,7 +297,8 @@ try {
         Assert-Same @($provenance.files | ForEach-Object { "$($_.name) $($_.sha256)" }) @($expectedFiles | Where-Object { $_ -cne 'OpenBlade.NativePackage.provenance.json' } | ForEach-Object {
                 "$_ $(Get-OpenBladeLowerSha256 (Join-Path $parent "unsigned\$_"))" }) 'The package provenance must name every other file.'
 
-        # The options are those of Publish.ps1, so the managed app is the one that ships.
+        # The options are those of Publish.ps1, so the managed app is the one that ships. ManagedBuild.Tests.ps1
+        # has the common ones; here are those that only one of the two scripts gives.
         $publishSource = [IO.File]::ReadAllText((Join-Path $repository 'build/Publish.ps1'))
         $packageSource = [IO.File]::ReadAllText((Join-Path $repository 'build/NativePackage.ps1'))
         $propertiesOf = { param([string]$Source) @([regex]::Matches($Source.ToLowerInvariant(), '--property:[a-z]+=[^''"\s]+') | ForEach-Object { $_.Value.Replace('$($signer.', '$(') } | Sort-Object -Unique) }
@@ -295,8 +307,8 @@ try {
         Assert-Same @($packaged | Where-Object { $_ -cnotin $published }) @(
             '--property:openbladealgorithmtestimport=false', '--property:openbladebundle=$bundle', '--property:openbladecandidatereceiptfixture=false',
             '--property:openbladedeveloperharness=false', '--property:openbladeembeddotnetruntime=no', '--property:openbladeinstallerui=$installerui',
-            '--property:openbladelocaldevdeployment=false', '--property:openbladelocalizationpreview=false', '--property:openbladenativepackagetests=false',
-            '--property:openbladenativepayloaddirectory=$nativepayload', '--property:openbladenativestatusintegration=false', '--property:openbladenativestatusintegration=true',
+            '--property:openbladelocaldevdeployment=false', '--property:openbladelocalizationpreview=false',
+            '--property:openbladenativestatusintegration=false', '--property:openbladenativestatusintegration=true',
             '--property:openbladepackageprooffixture=false', '--property:openbladeprerequisites=$prerequisites', '--property:openbladescratchnativereceiver=false',
             '--property:openbladesigningthumbprint=$(thumbprint)', '--property:openbladesigntool=$(signtool)', '--property:openbladetimestampurl=$(timestampurl)',
             '--property:openbladeversion=$version', '--property:signoutput=false'
@@ -304,7 +316,7 @@ try {
         Assert-Same @($published | Where-Object { $_ -cnotin $packaged }) @(
             '--property:baseintermediateoutputpath=$stagingupgradeprobeobj', '--property:msbuildprojectextensionspath=$stagingupgradeprobeobj',
             '--property:openbladebundle=$stagingbundle', '--property:openbladecpuvoltagevalidation=true', '--property:openbladeembeddotnetruntime=$embeddotnetruntime',
-            '--property:openbladeinstallerui=$staginginstallerui', '--property:openbladenativepayloaddirectory=$nativeoutput',
+            '--property:openbladeinstallerui=$staginginstallerui',
             '--property:openbladeprerequisites=$stagingprerequisites', '--property:openbladesigningthumbprint=$signingthumbprint',
             '--property:openbladesigntool=$resolvedsigntool', '--property:openbladethermalexternaldriftvalidation=true',
             '--property:openbladetimestampurl=$timestampurl', '--property:openbladeversion=$($buildidentity.bundleversion)',
@@ -344,8 +356,37 @@ try {
         }
         & $assertPinned 10 $signingOff
 
+        # The managed programs have the version that Publish.ps1 gives them in each channel, and the inventory
+        # tool gets one that it can read. The package itself stays LocalDev only: no parameter selects a channel.
+        Assert-True (-not (Get-Command New-OpenBladeNativePackage).Parameters.ContainsKey('BuildChannel')) 'A release package needs the release signer first.'
+        $short = $fixture.Revision.Substring(0, 8)
+        foreach ($channel in @(
+            @{ Channel = 'Stable'; Number = 0; Version = '1.2.3'; ProgramText = "1.2.3+$($fixture.Revision)"; LibraryText = '1.2.3' },
+            @{ Channel = 'Nightly'; Number = 7; Version = '1.2.3.7'; ProgramText = "1.2.3-nightly.7+$short"; LibraryText = "1.2.3-nightly.7+$short" }
+        )) {
+            $case = $channel + @{ Roles = @('service', 'agent') }
+            & $build $channel.Channel
+            $identity = & $resolveIdentity -BaseVersion '1.2.3' -Channel $channel.Channel -BuildRevision $channel.Number -SourceRevision $fixture.Revision
+            foreach ($publish in $publishes | Where-Object { $_.Name -cne 'OpenBlade.Installer.UI' }) {
+                $library = @($publish.Arguments | Where-Object { $_ -like '--property:OpenBladeNativePayloadDirectory=*' })[0].Split('=')[1]
+                $common = @(Get-OpenBladeManagedProgramArguments -BuildIdentity $identity -NativePayload $library)
+                Assert-Same @($publish.Arguments | Where-Object { $_ -in $common }) $common "The $($channel.Channel) $($publish.Name) differs from the one of Publish.ps1."
+                Assert-True (@($publish.Arguments | Where-Object { $_ -match 'Version=' }).Count -eq @($common | Where-Object { $_ -match 'Version=' }).Count) "The $($channel.Channel) $($publish.Name) gets another version."
+            }
+            Assert-True ($installerArguments.Contains("--property:OpenBladeVersion=$($channel.Version)")) "The $($channel.Channel) installer needs its numeric version."
+            $provenance = Get-Content -LiteralPath (Join-Path $parent "$($channel.Channel)\OpenBlade.NativePackage.provenance.json") -Raw | ConvertFrom-Json
+            Assert-True ($provenance.channel -ceq $channel.Channel -and $provenance.sourceRevision -ceq $fixture.Revision) "The $($channel.Channel) provenance must name its source."
+            foreach ($wrong in @(@{ ProgramText = '1.2.3' }, @{ LibraryText = "1.2.3+$($fixture.Revision)" })) {
+                $case = $channel + @{ Roles = @('service', 'agent') }
+                foreach ($key in $wrong.Keys) { $case[$key] = $wrong[$key] }
+                Assert-Throws { & $build 'refused' } '*has version*instead of*'
+            }
+            & $assertClean
+        }
+
         # With a certificate, the images are final before the inventory and the manifest exist.
         Set-Alias -Name $signTool -Value Invoke-FixtureSignTool
+        $case = @{ Roles = @('service', 'agent') }
         & $build 'signed' @{ ImageSignerThumbprint = $thumbprint; SignTool = $signTool; ManifestSigner = 'LocalDev'; TpmKeyName = 'fixture-key' }
         $programs = @('CpuTemperature', 'FanStop.Guardian', 'Service', 'SessionAgent', 'Tray') | ForEach-Object { "OpenBlade.$_.dll"; "OpenBlade.$_.exe" }
         $signedFiles = @('LibreHardwareMonitorLib.dll', 'OpenBlade.Contracts.dll', 'OpenBlade.Deployment.dll', "$broker.dll", 'zh-CN\OpenBlade.Tray.Core.resources.dll') + $programs
@@ -543,7 +584,7 @@ try {
     }
 
     # CI: the scripts select this suite.
-    foreach ($path in @('build/NativePackage.ps1', 'build/Publish-NativePackage.ps1', 'build/NativeRoles.ps1', 'build/Publish.ps1')) {
+    foreach ($path in @('build/NativePackage.ps1', 'build/Publish-NativePackage.ps1', 'build/ManagedBuild.ps1', 'build/NativeRoles.ps1', 'build/Publish.ps1')) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($path)
         Assert-True ($plan.ContractTests -ccontains 'tests/Build.Tests/NativePackage.Tests.ps1') "$path must select this suite."
     }
