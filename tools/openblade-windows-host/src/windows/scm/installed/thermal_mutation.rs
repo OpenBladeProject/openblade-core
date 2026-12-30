@@ -2014,8 +2014,9 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             #[cfg(feature = "service-cooling-pad-v1")]
-            let projected = projected
-                .with_cooling_pad_profile(super::cooling_pad::profile(&layer, class, &runtime)?);
+            let projected = projected.with_cooling_pad_settings(Some(
+                super::cooling_pad::saved_settings(&layer, &runtime)?,
+            ));
             runtime.project_saved_members(
                 projected,
                 &store,

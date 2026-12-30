@@ -184,7 +184,7 @@ impl Snapshot {
     /// Managed `ProjectFanStopStatus`'s `WritesBlocked`, which recovery
     /// sets whatever every other projection decided.
     pub(crate) fn with_fan_stop_writes_blocked(mut self, recovery: bool) -> Self {
-        self.writes_blocked |= recovery;
+        self.add_write_block(recovery);
         self
     }
 

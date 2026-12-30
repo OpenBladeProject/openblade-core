@@ -114,9 +114,7 @@ impl super::Snapshot {
             self.feature_fields
                 .insert("gamingModeEnabled".into(), Value::Bool(enabled));
         }
-        if paused {
-            self.writes_blocked = true;
-        }
+        self.add_write_block(paused);
         self
     }
 
