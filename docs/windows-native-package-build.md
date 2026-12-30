@@ -84,7 +84,7 @@ of the other channels, which `NativePackage.Tests.ps1` checks:
 | --- | --- | --- |
 | LocalDev | `65535.x.y.z+<whole revision>` | `65535.x.y.z` |
 | Nightly | `X.Y.Z-nightly.N+<8 digits>` | `X.Y.Z.N` |
-| Stable | `X.Y.Z+<whole revision>`, written by the SDK | `X.Y.Z` |
+| Stable | `X.Y.Z+<whole revision>`, written by the SDK | `X.Y.Z`, listed as `X.Y.Z.0` in the inventory |
 
 Every build gets each of its switches from the script: signing without a signer,
 and test and validation code always, are off. An environment variable cannot turn
