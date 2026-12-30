@@ -164,7 +164,8 @@ function Invoke-OpenBladeSigning {
 }
 $publishArguments = @(
     '--configuration', $Configuration,
-    '--property:OpenBladePadlessHyperBoostLifecycleValidation=false'
+    '--property:OpenBladePadlessHyperBoostLifecycleValidation=false',
+    '--property:OpenBladeNativeStatusIntegration=false'
 ) + $script:OpenBladeManagedSwitchesOff
 # Every project must use the same profile: Protocol is shared by service and tools.
 if ($CpuVoltageValidation) {
@@ -173,7 +174,9 @@ if ($CpuVoltageValidation) {
 else {
     $publishArguments += '--property:OpenBladeCpuVoltageValidation=false'
 }
-$installedPublishArguments = @('--self-contained', 'false')
+# Here only Setup and the installer window have a LocalDev build, and only in that channel.
+$localDevOff = '--property:OpenBladeLocalDevDeployment=false'
+$installedPublishArguments = @('--self-contained', 'false', $localDevOff)
 $serviceValidationArguments = @(
     if ($ThermalExternalDriftValidation) {
         '--property:OpenBladeThermalExternalDriftValidation=true',
@@ -188,6 +191,10 @@ $installerUiPublishArguments = (Get-OpenBladeInstallerUiArguments) + $script:Ope
 if ($buildIdentity.Channel -eq 'LocalDev') {
     $setupPublishArguments += '--property:OpenBladeLocalDevDeployment=true'
     $installerUiPublishArguments += '--property:OpenBladeLocalDevDeployment=true'
+}
+else {
+    $setupPublishArguments += $localDevOff
+    $installerUiPublishArguments += $localDevOff
 }
 $signingEnabled = -not [string]::IsNullOrWhiteSpace($SigningThumbprint)
 $resolvedSignTool = $null
@@ -241,7 +248,7 @@ try {
     # cannot produce byte-different Protocol assemblies solely because one
     # contains a portable-PDB debug directory.
     Invoke-CheckedPublish (Join-Path $repository 'src\OpenBlade.Capture\OpenBlade.Capture.csproj') `
-        $stagingDeveloperTools @('--self-contained', 'true')
+        $stagingDeveloperTools @('--self-contained', 'true', $localDevOff)
     # Capture carries the same native DLL and must retain its provenance and notices.
     foreach ($nativeMetadata in @('OpenBlade.Native.provenance.json', 'OpenBlade.Native.NOTICE.txt')) {
         Copy-Item -LiteralPath (Join-Path $nativeOutput $nativeMetadata) -Destination (Join-Path $stagingDeveloperTools $nativeMetadata)

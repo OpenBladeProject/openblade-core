@@ -24,12 +24,6 @@ $script:OpenBladeDeploymentFilePatterns = @('OpenBlade.Deployment.*', 'OpenBlade
 # MSBuild takes a property from the environment when the command line does not give
 # it. Every build gets these, so that no variable adds test or validation code.
 $script:OpenBladeSwitchesOff = $script:OpenBladeManagedSwitchesOff + @(
-    '--property:OpenBladeCandidateReceiptFixture=false',
-    '--property:OpenBladePackageProofFixture=false',
-    '--property:OpenBladeScratchNativeReceiver=false',
-    '--property:OpenBladeAlgorithmTestImport=false',
-    '--property:OpenBladeDeveloperHarness=false',
-    '--property:OpenBladeLocalizationPreview=false',
     '--property:OpenBladePadlessHyperBoostLifecycleValidation=false',
     '--property:OpenBladeCpuVoltageValidation=false',
     '--property:OpenBladeThermalExternalDriftValidation=false')

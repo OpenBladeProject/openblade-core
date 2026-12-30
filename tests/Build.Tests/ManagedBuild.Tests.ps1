@@ -90,6 +90,19 @@ try {
         & (Join-Path $repo 'build\Publish.ps1') -PawnIoInstallerPath 'pawn' @Arguments 6>$null | Out-Null
     }
 
+    # Every switch that a product project reads, by the program it can reach. The thermal
+    # validation is a part of the Service, and the installer window shares no project.
+    $switchesOf = { param([string[]]$Path)
+        @($Path | ForEach-Object { & git -C $repository ls-files -- $_ } | ForEach-Object {
+                [regex]::Matches([IO.File]::ReadAllText((Join-Path $repository $_)), "'\$\((?<name>OpenBlade[A-Za-z]+)\)' == 'true'") } | ForEach-Object { $_.Groups['name'].Value } | Sort-Object -Unique)
+    }
+    $all = & $switchesOf @('Directory.Build.props', 'src/*.csproj', 'src/*.props', 'src/*.targets')
+    if ($all.Count -lt 10) { throw 'The product build switches were not found.' }
+    $switches = @{ 'OpenBlade.Installer.UI' = & $switchesOf @('build/installer/OpenBlade.Installer.UI/*.csproj') }
+    foreach ($program in @('Service', 'FanStop.Guardian', 'SessionAgent', 'Tray', 'CpuTemperature', 'Capture', 'Setup')) {
+        $switches["OpenBlade.$program"] = @($all | Where-Object { $_ -cne 'OpenBladeThermalExternalDriftValidation' -or $program -in @('Service', 'FanStop.Guardian') })
+    }
+
     $programs = @('Service', 'FanStop.Guardian', 'SessionAgent', 'Tray', 'CpuTemperature', 'Capture', 'Setup' | ForEach-Object { "OpenBlade.$_" })
     $versionOptions = { param([string]$Version, [string]$Binary, [string]$Text)
         "--property:Version=$Version"; "--property:AssemblyVersion=$Binary"; "--property:FileVersion=$Binary"
@@ -108,16 +121,15 @@ try {
         $identity = Resolve-OpenBladeBuildIdentity -BaseVersion '1.2.3' -Channel $channel.Name @arguments
         Assert-Same @(Get-OpenBladeManagedProductVersion -BuildIdentity $identity -Revision $revision) @($channel.Text) "$($channel.Name) programs have another version."
 
-        # The environment must not add test code to a published program.
-        $env:OpenBladeNativePackageTests = 'true'
-        try { & $publish ($arguments + @{ BuildChannel = $channel.Name }) }
-        finally { Remove-Item -LiteralPath Env:OpenBladeNativePackageTests }
+        & $publish ($arguments + @{ BuildChannel = $channel.Name })
 
-        $localDev = if ($channel.Name -ceq 'LocalDev') { '--property:OpenBladeLocalDevDeployment=true' }
+        $localDev = "--property:OpenBladeLocalDevDeployment=$(if ($channel.Name -ceq 'LocalDev') { 'true' } else { 'false' })"
         $published = @($commands | Where-Object { $_[0] -ceq 'publish' })
         Assert-Same @($published | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_[1]) }) ($programs + 'OpenBlade.Installer.UI') "$($channel.Name) publishes other programs."
         $common = @('--configuration Release', '--property:DebugType=None', '--property:DebugSymbols=false', '--runtime win-x64',
-            '--property:OpenBladeIncludePseudoLocalization=false', '--property:OpenBladeNativePackageTests=false')
+            '--property:OpenBladeIncludePseudoLocalization=false', '--property:OpenBladeNativePackageTests=false', '--property:OpenBladeCandidateReceiptFixture=false',
+            '--property:OpenBladePackageProofFixture=false', '--property:OpenBladeScratchNativeReceiver=false', '--property:OpenBladeAlgorithmTestImport=false',
+            '--property:OpenBladeDeveloperHarness=false', '--property:OpenBladeLocalizationPreview=false')
         foreach ($command in $published) {
             $name = [IO.Path]::GetFileNameWithoutExtension($command[1])
             $output = $command[[Array]::IndexOf($command, '--output') + 1]
@@ -127,14 +139,18 @@ try {
                 } else {
                     '--property:PublishTrimmed=false', '--property:SatelliteResourceLanguages=en-US%3Bzh-CN%3Bru-RU',
                     "--property:OpenBladeNativePayloadDirectory=$staging\native", '--property:OpenBladeNativeDevelopmentBuild=false',
-                    '--property:OpenBladePadlessHyperBoostLifecycleValidation=false', '--property:OpenBladeCpuVoltageValidation=false'
+                    '--property:OpenBladePadlessHyperBoostLifecycleValidation=false', '--property:OpenBladeCpuVoltageValidation=false', '--property:OpenBladeNativeStatusIntegration=false'
                     "--self-contained $(if ($name -in @('OpenBlade.Capture', 'OpenBlade.Setup')) { 'true' } else { 'false' })"
                     $channel.Version
                 })
             if ($name -in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian')) { $expected += '--property:OpenBladeThermalExternalDriftValidation=false' }
             if ($name -ceq 'OpenBlade.Setup') { $expected += '--property:PublishSingleFile=true', '--property:IncludeNativeLibrariesForSelfExtract=true', '--property:EnableCompressionInSingleFile=true' }
-            if ($name -in @('OpenBlade.Setup', 'OpenBlade.Installer.UI') -and $localDev) { $expected += $localDev }
+            $expected += if ($name -in @('OpenBlade.Setup', 'OpenBlade.Installer.UI')) { $localDev } else { '--property:OpenBladeLocalDevDeployment=false' }
             Assert-Same (& $optionsOf $command) @($expected | Sort-Object) "The $($channel.Name) options of $name changed."
+            # A switch that is not given comes from the environment.
+            foreach ($switch in $switches[$name]) {
+                if (@($command | Where-Object { $_ -like "--property:$switch=*" }).Count -ne 1) { throw "The $($channel.Name) build of $name must be given $switch." }
+            }
         }
 
         # The managed payload has no role image, and no asset is added to a release.

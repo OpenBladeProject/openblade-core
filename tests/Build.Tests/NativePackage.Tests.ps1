@@ -305,11 +305,8 @@ try {
         $published = & $propertiesOf $publishSource
         $packaged = & $propertiesOf $packageSource
         Assert-Same @($packaged | Where-Object { $_ -cnotin $published }) @(
-            '--property:openbladealgorithmtestimport=false', '--property:openbladebundle=$bundle', '--property:openbladecandidatereceiptfixture=false',
-            '--property:openbladedeveloperharness=false', '--property:openbladeembeddotnetruntime=no', '--property:openbladeinstallerui=$installerui',
-            '--property:openbladelocaldevdeployment=false', '--property:openbladelocalizationpreview=false',
-            '--property:openbladenativestatusintegration=false', '--property:openbladenativestatusintegration=true',
-            '--property:openbladepackageprooffixture=false', '--property:openbladeprerequisites=$prerequisites', '--property:openbladescratchnativereceiver=false',
+            '--property:openbladebundle=$bundle', '--property:openbladeembeddotnetruntime=no', '--property:openbladeinstallerui=$installerui',
+            '--property:openbladenativestatusintegration=true', '--property:openbladeprerequisites=$prerequisites',
             '--property:openbladesigningthumbprint=$(thumbprint)', '--property:openbladesigntool=$(signtool)', '--property:openbladetimestampurl=$(timestampurl)',
             '--property:openbladeversion=$version', '--property:signoutput=false'
         ) 'The package uses an option that Publish.ps1 does not.'

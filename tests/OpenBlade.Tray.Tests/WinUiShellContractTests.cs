@@ -2111,7 +2111,7 @@ public sealed class WinUiShellContractTests
         string buildProperties = ReadRepositoryFile("Directory.Build.props");
 
         Assert.Contains(
-            "$installedPublishArguments = @('--self-contained', 'false')",
+            "$installedPublishArguments = @('--self-contained', 'false', $localDevOff)",
             publish,
             StringComparison.Ordinal);
         Assert.Contains("'--property:PublishTrimmed=false'", managedBuild, StringComparison.Ordinal);
@@ -2127,7 +2127,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("$payload ($installedPublishArguments + $serviceValidationArguments)", normalizedPublish);
         Assert.Contains("$payload $installedPublishArguments", normalizedPublish);
         Assert.Contains(
-            "$stagingDeveloperTools @('--self-contained', 'true')",
+            "$stagingDeveloperTools @('--self-contained', 'true', $localDevOff)",
             normalizedPublish);
         Assert.Contains("$setupPublishArguments = Get-OpenBladeSetupArguments", normalizedPublish);
         Assert.Contains("$stagingBundle $setupPublishArguments", normalizedPublish);

@@ -10,6 +10,12 @@ $ErrorActionPreference = 'Stop'
 # it. These belong to tests and to development, so no published program may have them.
 $script:OpenBladeManagedSwitchesOff = @(
     '--property:OpenBladeNativePackageTests=false',
+    '--property:OpenBladeCandidateReceiptFixture=false',
+    '--property:OpenBladePackageProofFixture=false',
+    '--property:OpenBladeScratchNativeReceiver=false',
+    '--property:OpenBladeAlgorithmTestImport=false',
+    '--property:OpenBladeDeveloperHarness=false',
+    '--property:OpenBladeLocalizationPreview=false',
     # qps-ploc remains a development-only qualifier and satellite resource.
     '--property:OpenBladeIncludePseudoLocalization=false')
 
