@@ -77,6 +77,21 @@ fn a_halt_ends_only_at_a_fresh_owner_the_loop_did_not_make() {
     assert!(!loop_.halted_for(&owner));
 }
 
+/// While the fans are to be handed back the halt lets the loop run for that
+/// owner, and a run that is not admitted keeps it.
+#[test]
+fn a_reset_keeps_the_hand_back() {
+    let loop_ = Loop::new(Box::new(Silent));
+    let owner = curve_request();
+    loop_.halt(Halt::Returning, owner.clone(), owner.clone());
+    loop_.hand_back.borrow_mut().made = 3;
+    loop_.reset();
+    assert!(loop_.returning(&owner) && !loop_.halted_for(&owner));
+    assert_eq!(loop_.hand_back.borrow().made, 3);
+    assert!(!loop_.returning("explicit-2") && !loop_.halted_for("explicit-2"));
+    assert!(!loop_.returning(&owner));
+}
+
 /// Every step has its own journal id, a GUID as the journal requires.
 #[test]
 fn step_ids_are_distinct_guids() {

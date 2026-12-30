@@ -225,8 +225,9 @@ pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
 #[cfg(all(test, feature = "service-fan-curve-v1"))]
 pub(super) use triggers::curve_loop::{
     CPU_UNAVAILABLE as FAN_CURVE_CPU_UNAVAILABLE, HALTED as FAN_CURVE_HALTED,
-    HANDED_BACK as FAN_CURVE_HANDED_BACK, NOT_HANDED_BACK as FAN_CURVE_NOT_HANDED_BACK,
-    REFUSED as FAN_CURVE_REFUSED, Sampled as FanCurveSampled, Sampler as FanCurveSampler,
+    HANDED_BACK as FAN_CURVE_HANDED_BACK, HANDING_BACK as FAN_CURVE_HANDING_BACK,
+    NOT_HANDED_BACK as FAN_CURVE_NOT_HANDED_BACK, REFUSED as FAN_CURVE_REFUSED,
+    Sampled as FanCurveSampled, Sampler as FanCurveSampler,
     THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY, UNCONFIRMED_HAND_BACK as FAN_CURVE_UNCONFIRMED,
 };
 #[cfg(feature = "service-brightness-hid-usage-v1")]

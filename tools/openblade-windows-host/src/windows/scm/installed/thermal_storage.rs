@@ -2037,6 +2037,23 @@ impl Storage {
         }
         Ok(())
     }
+    /// Whether the curve loop may try the return of the held fans again
+    /// (`curve_loop::Runtime::hand_back_curve`): the two rows of an attempt
+    /// refused before its first setter leave half of `RETURN_RESERVE`, beside
+    /// a live charge's cancel and an owned HyperBoost's exit. That half holds
+    /// one return of ten rows and Stop's six at the largest row, so a request,
+    /// an unplug and Stop still return the fans once the loop has given up.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn another_return_fits(&self) -> io::Result<bool> {
+        const REFUSED_ROWS: usize = 2;
+        let s = self.state.lock().map_err(|_| denied())?;
+        let journal = s.journal.as_deref();
+        let Some(held) = held_fans(journal)? else {
+            return Ok(true);
+        };
+        let needed = fan_row(&held)? * REFUSED_ROWS + s.temporary_capacity + RETURN_RESERVE / 2;
+        Ok(keep_exit_reserve(journal, needed).is_ok() && fits(journal, needed))
+    }
     /// Why the journal has no room for an explicit fan request of `requested`
     /// over fans it holds, before that request stores anything: `manual` fans
     /// that would use `RETURN_RESERVE`, or a return that no longer fits, which

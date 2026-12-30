@@ -32,11 +32,14 @@
 //!
 //! A step the change record has no room for is not retried: held fans keep the
 //! record from rolling, so every later one would be refused too, whatever the
-//! temperature. The loop then returns the fans to Automatic once
-//! (`Runtime::hand_back_curve`), stops until another fan write establishes an
-//! owner, and the status says which of the two the fans run. So does a saved
-//! fan change that replaces the curve and is refused for the same reason
-//! (`Runtime::curve_out_of_room`), since no step would follow the curve then.
+//! temperature. The loop then returns the fans to Automatic
+//! (`Runtime::hand_back_curve`), runs no step until another fan write
+//! establishes an owner, and the status says which of the two the fans run. It
+//! does the same where a saved fan change that replaces the curve is refused
+//! for that reason (`Runtime::curve_out_of_room`), since no step would follow
+//! the curve then. An attempt known to have sent nothing is made again after 1,
+//! 2, 5, 10 and then every 30 s, whenever the curve would be admitted; one that
+//! may have been submitted never is.
 //!
 //! # Deviations
 //!
@@ -75,8 +78,9 @@
 //!   capability, power source or performance mode. The hand-back is its own
 //!   (`RestoreOwnedAutomaticFansCoreAsync`, 14123): Automatic fans under the
 //!   selector they run, with no saved mode carried and the saved fan settings
-//!   kept. Managed tries again on its next run where nothing was sent; native
-//!   tries once.
+//!   kept. Managed tries again on every run where nothing was sent; native
+//!   waits longer each time, and stops while the change record still has room
+//!   for the user's own return.
 use super::super::fan::{CurveOwner, CurveSample, FanStep, curve_targets};
 use super::*;
 use crate::installed::readiness::mailbox_read::ReadSource;
@@ -99,6 +103,9 @@ const STALE_SAMPLE: Duration = Duration::from_secs(10);
 /// What a run's write waits for the operation gate, as the automatic Fan
 /// Stop monitor's decision does; a gate held longer skips the run.
 const DECISION_WAIT: Duration = Duration::from_millis(500);
+/// How long after an attempt to hand the fans back that sent nothing the next
+/// one starts, in seconds; the last holds from then on.
+const HAND_BACK_AGAIN: [u64; 5] = [1, 2, 5, 10, 30];
 /// A step's deadline, a reconciliation step's.
 const STEP_BUDGET: Duration = crate::service_frame::RECONCILE_BUDGET;
 /// The domain of the trigger id each step's journal id derives from.
@@ -116,7 +123,10 @@ pub(in super::super::super) const HALTED: &str = "Automatic fan-curve maintenanc
 /// The status while the fans of a curve without room for its next step are back
 /// on Automatic (`Halt::Room`).
 pub(in super::super::super) const HANDED_BACK: &str = "The fan curve stopped, and the fans are back on Automatic, because OpenBlade's change record had no space left for its next step. Choose your fan setting again to restart it.";
-/// The same once the hand-back was refused.
+/// The same while the fans are not back and the loop tries again
+/// (`Halt::Returning`).
+pub(in super::super::super) const HANDING_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for its next step. The fans are not back on Automatic yet and keep a fixed speed. OpenBlade will try again.";
+/// The same once the loop has given up.
 pub(in super::super::super) const NOT_HANDED_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for its next step. The fans could not be returned to Automatic, so they keep a fixed speed. Set the fans to Automatic, then choose your fan setting again.";
 /// The same while the hand-back's outcome is open.
 pub(in super::super::super) const UNCONFIRMED_HAND_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for its next step. The return of the fans to Automatic is not confirmed, so they may keep a fixed speed. OpenBlade will not send it again. If this message stays, restart the laptop.";
@@ -152,9 +162,23 @@ impl Sampler for Workers {
 enum Halt {
     /// A step may have been submitted without confirmation (`HALTED`).
     Uncertain,
-    /// The change record has no room for the owner's next step, so the loop
-    /// tried once to hand the fans back.
+    /// The change record has no room for the owner's next step. The loop runs
+    /// no step, and tries to hand the fans back (`HandBack`).
+    Returning,
+    /// The same once the loop tries no more: the fans are back, an attempt may
+    /// have been submitted, or another one could take the space that the
+    /// user's own return needs.
     Room,
+}
+
+/// The attempts of `Halt::Returning`.
+#[derive(Default)]
+struct HandBack {
+    made: usize,
+    /// The earliest start of the next one.
+    due: Option<Instant>,
+    /// The journal id of the last one.
+    last: Option<String>,
 }
 
 /// The loop's state on one runtime.
@@ -173,9 +197,9 @@ pub(in super::super) struct Loop {
     /// nothing is written until another fan write establishes an owner that is
     /// neither.
     halted: RefCell<Option<(Halt, [String; 2])>>,
-    /// The curve owner that has no room for its next step, by journal id
-    /// (`Runtime::curve_out_of_room`).
-    out_of_room: RefCell<Option<String>>,
+    /// What the hand-back of that owner's fans has tried. A reset keeps both: a
+    /// curve that is admitted again still has no room.
+    hand_back: RefCell<HandBack>,
     /// Why the last step was refused with nothing sent, until a step applies
     /// or the curve is no longer admitted.
     refused: RefCell<Option<String>>,
@@ -198,7 +222,7 @@ impl Loop {
             filter: RefCell::new(Filter::new()),
             sampled: Cell::new(None),
             halted: RefCell::new(None),
-            out_of_room: RefCell::new(None),
+            hand_back: RefCell::default(),
             refused: RefCell::new(None),
             user: RefCell::default(),
             stale: Cell::new(true),
@@ -217,15 +241,15 @@ impl Loop {
         self.stale.set(true);
         self.refused.replace(None);
     }
-    /// Whether the halt still holds for the owner `request`: it ends at a
-    /// fresh owner that no step of this loop made. No step runs while it
-    /// holds, so the owner it was set at and the halted step are the only
-    /// owners this loop can have made.
+    /// Whether the halt still holds for the owner `request` and the loop writes
+    /// nothing, not even a return of its fans: it ends at a fresh owner that no
+    /// step of this loop made. No step runs while it holds, so the owner it was
+    /// set at and the halted step are the only owners this loop can have made.
     fn halted_for(&self, request: &str) -> bool {
         let mut halted = self.halted.borrow_mut();
         match halted.as_ref() {
             None => false,
-            Some((_, made)) if made.iter().any(|at| at == request) => true,
+            Some((why, made)) if made.iter().any(|at| at == request) => *why != Halt::Returning,
             Some(_) => {
                 *halted = None;
                 false
@@ -235,9 +259,13 @@ impl Loop {
     fn halt(&self, why: Halt, owner: String, step: String) {
         self.halted.replace(Some((why, [owner, step])));
     }
-    /// Whether the owner `request` has no room for its next step.
-    fn out_of_room_for(&self, request: &str) -> bool {
-        self.out_of_room.borrow().as_deref() == Some(request)
+    /// Whether the owner `request` has no room for its next step and its fans
+    /// are to be handed back.
+    fn returning(&self, request: &str) -> bool {
+        self.halted
+            .borrow()
+            .as_ref()
+            .is_some_and(|(why, made)| *why == Halt::Returning && made[0] == request)
     }
     /// Records why a step was refused. Whether that is news to a status that
     /// showed `before`.
@@ -357,8 +385,9 @@ impl Runtime {
                 (Halt::Uncertain, made) => made.map(|_| HALTED),
                 (Halt::Room, _) if store.pending() => Some(UNCONFIRMED_HAND_BACK),
                 (Halt::Room, Some(true)) => Some(NOT_HANDED_BACK),
+                (Halt::Returning, Some(true)) => Some(HANDING_BACK),
                 // No profile applies while the power source is not known.
-                (Halt::Room, None) => (!(0..=2).contains(&power)
+                (Halt::Returning | Halt::Room, None) => (!(0..=2).contains(&power)
                     || store.desired_manual_fans(power, profile)?)
                 .then_some(HANDED_BACK),
             };
@@ -373,16 +402,27 @@ impl Runtime {
             loop_
                 .halted
                 .borrow_mut()
-                .take_if(|(why, _)| *why == Halt::Room);
+                .take_if(|(why, _)| *why != Halt::Uncertain);
         }
     }
     /// A fan step found no room in the change record and sent nothing. While a
-    /// curve holds the fans, no later step of it finds room either, so its next
-    /// run hands them back (`hand_back_curve`).
+    /// curve holds the fans, no later step of it finds room either, so the loop
+    /// hands them back (`hand_back_curve`). An owner the loop already halted at
+    /// stays as it is.
     pub(in super::super) fn curve_out_of_room(&self) {
-        if let (Some(loop_), Some(owner)) = (self.fan_curve.get(), self.curve_owner()) {
-            loop_.out_of_room.replace(Some(owner.request));
+        if let (Some(loop_), Some(owner)) = (self.fan_curve.get(), self.curve_owner())
+            && !loop_.halted_for(&owner.request)
+            && !loop_.returning(&owner.request)
+        {
+            loop_.hand_back.take();
+            loop_.halt(Halt::Returning, owner.request.clone(), owner.request);
         }
+    }
+    /// How long the loop still waits before it tries the hand-back again.
+    #[cfg(test)]
+    pub(in super::super::super) fn hand_back_wait(&self) -> Option<Duration> {
+        let due = self.fan_curve.get()?.hand_back.borrow().due?;
+        Some(due.saturating_duration_since(Instant::now()))
     }
     /// Whether a step left the loop halted.
     #[cfg(test)]
@@ -548,9 +588,13 @@ impl Runtime {
     }
 
     /// Returns the fans of `held` to Automatic under the held gate, because
-    /// their curve has no room for its next step: once, whatever comes of it.
-    /// The loop is halted before the attempt, so the attempt's own status
-    /// already says so.
+    /// their curve has no room for its next step.
+    ///
+    /// An attempt that is known to have sent nothing is made again after
+    /// `HAND_BACK_AGAIN`, as managed does on its next run: the fans keep a fixed
+    /// speed until then, whatever the temperature. One that may have been
+    /// submitted is not, and neither is one whose rows could take the space
+    /// the user's own return needs (`Storage::another_return_fits`).
     async fn hand_back_curve(
         &self,
         loop_: &Loop,
@@ -559,17 +603,39 @@ impl Runtime {
         pair: &super::lifecycle::Pair,
         held: CurveOwner,
     ) -> io::Result<Curved> {
-        loop_.out_of_room.replace(None);
         loop_.reset();
-        loop_.halt(Halt::Room, held.request.clone(), held.request);
-        let written = self
-            .write_curve(loop_, mailbox, status(), pair, None)
-            .await?;
+        let over = |last: &str| -> io::Result<bool> {
+            Ok(held.storage.pending()
+                || submission_possible(&held.storage, last)
+                || !held.storage.another_return_fits().unwrap_or(false))
+        };
+        // An attempt dropped at its bound may have settled since, and other
+        // requests may have written rows.
+        let last = loop_.hand_back.borrow().last.clone();
+        let mut snapshot = None;
+        let ended = match last {
+            Some(last) if over(&last)? => true,
+            _ => {
+                let Written { request, stepped } = self
+                    .write_curve(loop_, mailbox, status(), pair, None)
+                    .await?;
+                snapshot = stepped.and_then(|stepped| stepped.snapshot);
+                let ended = self.curve_owner().is_none() || over(&request)?;
+                let mut tried = loop_.hand_back.borrow_mut();
+                let wait = HAND_BACK_AGAIN[tried.made.min(HAND_BACK_AGAIN.len() - 1)];
+                *tried = HandBack {
+                    made: tried.made + 1,
+                    due: Some(Instant::now() + Duration::from_secs(wait)),
+                    last: Some(request),
+                };
+                ended
+            }
+        };
+        if ended {
+            loop_.halt(Halt::Room, held.request.clone(), held.request);
+        }
         Ok(Curved {
-            snapshot: written
-                .stepped
-                .and_then(|stepped| stepped.snapshot)
-                .or_else(|| Some(status())),
+            snapshot: snapshot.or_else(|| Some(status())),
             message: None,
         })
     }
@@ -596,7 +662,11 @@ impl Runtime {
             return Ok(Curved::default());
         };
         // A curve without room for a step needs no temperature.
-        let step = if loop_.out_of_room_for(&owner.request) {
+        let step = if loop_.returning(&owner.request) {
+            let due = loop_.hand_back.borrow().due;
+            if due.is_some_and(|due| Instant::now() < due) {
+                return Ok(Curved::default());
+            }
             None
         } else {
             match self.next_step(loop_, reader, &owner).await {
@@ -654,7 +724,7 @@ impl Runtime {
                 message: fail_safe.then(|| fail_safe_message(&sample.raw)),
             });
         }
-        if !possible && loop_.out_of_room_for(&held.request) {
+        if !possible && loop_.returning(&held.request) {
             return self
                 .hand_back_curve(loop_, mailbox, &status, &pair, held)
                 .await;

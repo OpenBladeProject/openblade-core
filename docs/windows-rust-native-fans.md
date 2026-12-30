@@ -712,13 +712,33 @@ Automatic, once some thirty returns refused for another reason have used the
 fans.
 
 A curve step without room is not retried. The temperature may still rise, so the
-loop returns the fans to Automatic once, in the same run and under a step's
-admission, and halts. It does the same when a reconciliation's change of the
-saved fans has no room, since nothing follows the curve then. The saved fan
-settings stay. The status leads with what happened: the fans are back on
-Automatic, or they could not be returned and keep a fixed speed, or the return is
-not confirmed. A return that is not confirmed is not sent again. The halt ends at
-the next fan change, which rolls the journal first.
+loop runs no further step and returns the fans to Automatic, for the first time in
+the same run, under a step's admission. It does the same when a reconciliation's
+change of the saved fans has no room, since nothing follows the curve then. The
+saved fan settings stay.
+
+- An attempt that is known to have sent nothing is made again 1, 2, 5, 10 and then
+  every 30 seconds after it ended, for as long as the same owner holds the fans.
+  Each one has an admission of its own. A run that finds the gate busy is no
+  attempt, and the next second tries again.
+- Where the curve is not admitted, the loop waits: beside a controller, in sleep,
+  or at an unknown power source. It goes on when the curve would be admitted again.
+- An attempt that may have been submitted is not made again. A look at the fans
+  settles it.
+- An attempt refused after its first row leaves two rows. The loop stops while half
+  of the 64 KiB is left, some 25 attempts and ten minutes later. One more return and
+  Stop's handback fit in that half at the largest row, so Automatic, an unplug and
+  Stop still return the fans.
+
+Until the first attempt that succeeds the fans keep the speed of the last step,
+whatever the temperature. Attempts start about 0, 1, 3, 8, 18, 48 and 78 seconds
+after the refused step, later by what each attempt took (12 seconds at most) and by
+up to 1.5 seconds for the loop's own run and the gate.
+
+The status leads with what happened: the fans are back on Automatic, they are not
+back yet and OpenBlade tries again, they could not be returned and keep a fixed
+speed, or the return is not confirmed. The halt ends at the next fan change, which
+rolls the journal first once the fans are back.
 
 A status never says "Thermal settings read." to the curve's user beside a refused
 or halted curve. A step refused for another reason is tried again every second,
@@ -729,7 +749,8 @@ Deviations from managed:
 - Managed keeps no durable change record, so it refuses no step for room. It
   hands a curve back only once the curve itself is unavailable by capability,
   power source or performance mode (`NeedsUnavailableOwnedFanHandback`), and
-  tries again on later runs. Native's hand-back is the same write
+  tries again on every later run, without an end. Native's attempts leave rows, so
+  they wait longer each time and end. Native's hand-back is the same write
   (`RestoreOwnedAutomaticFansCoreAsync`): Automatic under the selector the fans
   run, with no saved mode carried.
 - Managed's loop hands curve fans back to Automatic itself when the curve
