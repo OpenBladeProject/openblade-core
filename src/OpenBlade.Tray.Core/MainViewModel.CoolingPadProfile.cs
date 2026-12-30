@@ -29,13 +29,13 @@ public sealed partial class MainViewModel
                             : TrayText.Get("This power profile has its own settings. Changes on this page last until the profile changes.");
 
     private PowerProfile? ActivePowerProfile =>
-        ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC && HasConfirmedPowerSource
-            ? GetProfile(ActivePowerSource) : null;
+        HasProfileSource
+            ? GetProfile(ProfilePowerSource) : null;
 
     // The running settings are then the application's, not this power profile's.
-    private bool ApplicationSetsCoolingPad => latestStatus?.ActiveApplicationProfileId is { } id
+    private bool ApplicationSetsCoolingPad => HasProfileSource && latestStatus?.ActiveApplicationProfileId is { } id
         && Profiles.ApplicationProfiles.FirstOrDefault(profile => profile.Enabled && profile.Id == id)?
-            .Overrides.ForPowerSource(ActivePowerSource)?.CoolingPad is not null;
+            .Overrides.ForPowerSource(ProfilePowerSource)?.CoolingPad is not null;
 
     private bool CanSaveCoolingPadProfile => CanMutate && !ApplicationSetsCoolingPad
         && !CoolingPad.HasPendingChange
@@ -46,12 +46,12 @@ public sealed partial class MainViewModel
 
     private Task SaveCoolingPadProfileAsync(object? parameter, CancellationToken token) =>
         CanSaveCoolingPadProfile
-            ? PersistCoolingPadProfileAsync(ActivePowerSource, CoolingPad.RunningSettings!.ToProfileEntry(), token)
+            ? PersistCoolingPadProfileAsync(ProfilePowerSource, CoolingPad.RunningSettings!.ToProfileEntry(), token)
             : Task.CompletedTask;
 
     private Task ClearCoolingPadProfileAsync(object? parameter, CancellationToken token) =>
         CanClearCoolingPadProfile
-            ? PersistCoolingPadProfileAsync(ActivePowerSource, null, token)
+            ? PersistCoolingPadProfileAsync(ProfilePowerSource, null, token)
             : Task.CompletedTask;
 
     private async Task PersistCoolingPadProfileAsync(PowerSource source, CoolingPadSettings? settings, CancellationToken token)
@@ -63,7 +63,7 @@ public sealed partial class MainViewModel
         try
         {
             // The click was for the profile shown then; a power change since makes it stale.
-            if (!CanMutate || ActivePowerSource != source)
+            if (!CanMutate || ProfilePowerSource != source)
             {
                 return;
             }

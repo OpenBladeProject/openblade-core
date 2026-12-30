@@ -331,8 +331,9 @@ fn retained_power_source_is_unconfirmed_for_display_admission() {
 }
 
 /// Managed `DisplayAutomationCoordinator.Observe` manual-external evidence:
-/// an ExternalUnknown or retained source, external power, a verified device
-/// and Active control, all from the same status.
+/// an unnamed source no preference follows (here for blocked writes),
+/// external power, a verified device and Active control, all from the same
+/// status.
 #[cfg(openblade_display_write)]
 #[test]
 fn manual_external_power_needs_every_managed_condition() {
@@ -345,6 +346,7 @@ fn manual_external_power_needs_every_managed_condition() {
         status.insert("externalPowerPresent".into(), json!(true));
         status.insert("deviceVerified".into(), json!(true));
         status.insert("controlAccess".into(), json!(0));
+        status.insert("writesBlocked".into(), json!(true));
         change(status);
         let payload = serde_json::to_vec(&frame).unwrap();
         StatusResponse::decode(&payload, &request, None)
@@ -361,6 +363,11 @@ fn manual_external_power_needs_every_managed_condition() {
         ("no external power", "externalPowerPresent", json!(false)),
         ("unverified device", "deviceVerified", json!(false)),
         ("inactive session", "controlAccess", json!(1)),
+        (
+            "the plugged-in preferences apply",
+            "writesBlocked",
+            json!(false),
+        ),
     ] {
         assert!(
             !decode(&|status| {

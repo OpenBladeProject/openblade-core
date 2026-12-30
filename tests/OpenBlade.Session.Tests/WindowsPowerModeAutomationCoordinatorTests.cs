@@ -29,25 +29,28 @@ public sealed class WindowsPowerModeAutomationCoordinatorTests
         Assert.True(coordinator.LastResult?.Result.Succeeded);
     }
 
-    [Fact]
-    public async Task RetainedSourceDoesNotApplyAClassifiedWindowsAssociation()
+    [Theory]
+    [InlineData(PowerSource.ExternalUnknown, DeviceObservationReason.None)]
+    [InlineData(PowerSource.UsbC, DeviceObservationReason.RetainedPowerSource)]
+    public async Task UnclassifiedExternalPowerUsesAcOnlyWithFreshPresence(
+        PowerSource presented, DeviceObservationReason reason)
     {
         var controller = new FakeController();
         await using var coordinator = new WindowsPowerModeAutomationCoordinator(controller);
-        var status = Status(PowerSource.PluggedIn,
+        var status = Status(presented,
             Profiles(PerformancePreset.Balanced, WindowsPowerMode.BestPerformance),
             PerformancePreset.Balanced) with
         {
-            ObservationReason = DeviceObservationReason.RetainedPowerSource,
-            ExternalPowerPresent = true,
+            ObservationReason = reason,
+            ExternalPowerPresent = false,
         };
         Assert.Equal(WindowsPowerModeAutomationObservation.IgnoredUnavailable, coordinator.Observe(status));
         await coordinator.WhenIdleAsync();
         Assert.Empty(controller.Requests);
         Assert.Equal(WindowsPowerModeAutomationObservation.ApplyScheduled,
-            coordinator.Observe(status with { ObservationReason = DeviceObservationReason.None }));
+            coordinator.Observe(status with { ExternalPowerPresent = true }));
         await coordinator.WhenIdleAsync();
-        Assert.Single(controller.Requests);
+        Assert.Equal((PowerSource.PluggedIn, WindowsPowerMode.BestPerformance), Assert.Single(controller.Requests));
     }
 
     [Fact]

@@ -18,7 +18,7 @@ pub(crate) struct LightingIdleFields<'a> {
 impl Snapshot {
     pub(crate) fn lighting_idle(&self) -> LightingIdleFields<'_> {
         LightingIdleFields {
-            active_power_source: self.active_power_source,
+            active_power_source: self.profile_power_source(),
             observation_reason: self.feature_fields.get("observationReason"),
             policies: [
                 policy(&self.profiles.plugged_in),
