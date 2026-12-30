@@ -170,6 +170,32 @@ async fn a_late_refresh_keeps_the_laptops_own_reason() {
     }
 }
 
+/// The battery and laptop-control readings this source holds are the exact
+/// RZ09-0581's. A reviewed laptop's status has none of them.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_reviewed_laptop_shows_no_exact_model_reading() {
+    let (reviewed, _script) = read_of(model::ALL.last().unwrap());
+    for (rig, shown) in [(reviewed, false), (Rig::new(), true)] {
+        rig.source
+            .retain_battery_readings(control_readings::BatterySink {
+                observe: Box::new(|_, _| {}),
+                held: Box::new(|| Some((0xc6, Some(false)))),
+            });
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        rig.source.one_shot.borrow_mut().confirm(
+            openblade_protocol::laptop_control::Setting::StartupAnimation(true),
+        );
+        let reply = rig.observe().await.unwrap();
+        for status in rig.published().iter().chain(&refreshed(&rig)).chain([&reply]) {
+            assert!(status["confirmedState"].is_object(), "{status}");
+            assert_eq!(status["confirmedState"]["battery"].is_object(), shown);
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            assert_eq!(status.get("startupAnimationEnabled").is_some(), shown);
+        }
+    }
+}
+
 /// A failed read keeps the earlier one, as the exact model's does.
 #[tokio::test]
 async fn a_failed_reviewed_read_keeps_the_last_one() {

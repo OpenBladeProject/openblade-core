@@ -295,6 +295,58 @@ pin the codec and the published value against managed. Their recorder is
 rows compare Rust with itself; only the payload decode and the status rows are
 independent managed evidence.
 
+#### Battery and laptop-control readings
+
+A Service built with `service-battery-policy-v1` also reads the charge policy
+(`07/92`) and the temporary full charge (`07/8F`) with its own observations,
+and one built with `service-one-shot-laptop-controls-v1` reads the startup
+animation (`0F/98`), the function-key mode (`02/86`) and Gaming Mode
+(`00/88`), as managed `ReadFullDeviceObservationAsync` does. The first read
+after start, which the Service makes for itself, publishes them, so the tray's
+battery and laptop controls and the Agent's function row work before any
+request. They are the getters the write recipes read back with, on exact
+RZ09-0581; the read sends no setter.
+
+They follow every other query of the read job, in managed's order, share one
+second, and never take the job's last 500 ms. A getter whose
+exchange no longer fits is not sent and stays due. A reply that carries no
+value, such as a FAILED status or a policy this model does not have, leaves its
+own member unknown. The battery is known only while both of its getters are, as
+in managed: this model's temporary charge changes how its policy reads. An exchange that does not complete seals the Reader, so
+the getters after it wait for the next job; the thermal reading stands.
+
+Each getter is read under every new read admission and then at most every ten
+seconds while a client observes, managed's `FullObservationInterval`. With no
+client, native does not read an answered getter again. Managed does while it
+maintains desired state or a transition is pending: its periodic loop then reads
+the full state every 15 seconds. So with no client connected, native notices a
+battery change from outside, or the end of a full charge, only at the next
+client's observation. A getter whose
+exchange did not complete waits 10, 20, 40, 80 and 160 seconds, and after six in
+a row it is not sent again until the next session, power or suspend notice or a
+new device proof: each one keeps its transaction ID out of the pool. Managed
+retries every ten seconds without an end. Five answered getters take three
+reserved pairs per job and return them, so repeated reads burn no ID.
+
+The laptop-control values belong to the verified device: a device that is no
+longer verified has none until the next read job reads them, also when a write's
+own reading verifies it first. The battery is published inside `confirmedState`
+and retired with it. The newest value of each battery getter is the published
+one, whether a request or an observation read it, for at most 15 seconds: the
+interval and the confirmed state's own retention. A reading settles no unresolved write. A pending battery
+row or laptop-control record keeps its pause until its own reconciliation.
+
+A policy or temporary charge that differs from its last reading is an external
+change (`externalChanges` 2) unless OpenBlade confirmed or submitted it, and a
+temporary full charge that ends ends OpenBlade's request for it without one.
+See [lifecycle reconciliation](windows-native-thermal-mutation.md#lifecycle-reconciliation)
+for how changes are held.
+
+The rows in `tests/data/control-reading-native-frames.json` are the statuses a
+freshly started Service publishes; the tray test
+`NativeControlReadingFramesEnableTheBatteryAndLaptopControls` decodes them
+and checks that each control is enabled.
+
 #### Keyboard Driver mode ownership
 
 A Service built with `service-keyboard-driver-mode-v1` acquires and maintains

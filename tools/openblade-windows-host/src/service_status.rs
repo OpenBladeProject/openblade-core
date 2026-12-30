@@ -3046,6 +3046,17 @@ pub(crate) use openblade_domain::thermal_history::PerformanceOverride;
 #[cfg(feature = "service-thermal-mutation-v1")]
 pub(crate) use openblade_domain::thermal_history::validate_gpu_tuning;
 
+/// Managed `ConfirmedBatteryState` of a raw 07/92 policy.
+#[cfg(feature = "service-thermal-mutation-v1")]
+fn battery_member(raw: u8, temporary: Option<bool>) -> Value {
+    let limit = (raw != 0x50).then_some(raw & 0x7f);
+    serde_json::json!({
+        "protectionEnabled": limit.is_some(),
+        "chargeLimitPercent": limit,
+        "temporaryFullCharge": temporary,
+    })
+}
+
 #[cfg(feature = "service-thermal-mutation-v1")]
 impl Snapshot {
     pub(crate) fn battery_projection(
@@ -3082,7 +3093,7 @@ impl Snapshot {
                         ("hyperBoostActive".into(), Value::Null),
                     ])
                 });
-                state.insert("battery".into(),serde_json::json!({"protectionEnabled":raw!=0x50,"chargeLimitPercent":if raw==0x50{None}else{Some(raw&0x7f)},"temporaryFullCharge":temporary}));
+                state.insert("battery".into(), battery_member(raw, temporary));
                 self.confirm(Some(state));
             }
         }
@@ -3106,6 +3117,24 @@ impl Snapshot {
             state.insert("battery".into(), Value::Null);
         }
         self
+    }
+    /// The confirmed state's battery as `observation`, the raw policy and the
+    /// temporary charge, or null without one. A status without a confirmed
+    /// state gets none, and neither does a source-reviewed laptop's state
+    /// (`reviewed_model`): the reading is the exact RZ09-0581's.
+    #[cfg(feature = "service-battery-policy-v1")]
+    pub(crate) fn with_battery_reading(mut self, observation: Option<(u8, Option<bool>)>) -> Self {
+        let exact = self.reviewed_model().is_none();
+        if let Some(state) = self.confirmed_state.as_mut().filter(|_| exact) {
+            let battery = observation.map_or(Value::Null, |(raw, on)| battery_member(raw, on));
+            state.insert("battery".into(), battery);
+        }
+        self
+    }
+    /// Whether this status confirms device state.
+    #[cfg(feature = "service-battery-policy-v1")]
+    pub(crate) fn confirms_state(&self) -> bool {
+        self.confirmed_state.is_some()
     }
     pub(crate) fn battery_public_projection(
         self,

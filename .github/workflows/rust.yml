@@ -1569,7 +1569,17 @@ jobs:
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'reviewed'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'functional_tests'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'reviewed'),
-              @('openblade-windows-discovery', 'firmware-performance-compile-check', 'functional_tests'))) {
+              @('openblade-windows-discovery', 'firmware-performance-compile-check', 'functional_tests'),
+              # The Service's own battery and laptop-control readings: their
+              # cadence in each group alone, then the read job, the published
+              # values and the recorded Tray input.
+              @('openblade-windows-service-candidate', 'service-battery-policy-v1', 'control_readings'),
+              ($oneShot + 'control_readings'),
+              ($oneShotTemporary + 'control_reading'),
+              ($oneShotTriggers + 'control_reading'),
+              ($oneShotTriggers + 'thermal_drift'),
+              ($specialKeysRecorded + 'control_reading'),
+              ($complete + 'control_reading'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

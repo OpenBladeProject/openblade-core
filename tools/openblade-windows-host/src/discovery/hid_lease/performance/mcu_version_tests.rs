@@ -374,6 +374,11 @@ fn the_shared_job_sends_the_query_last_and_only_when_asked() {
             device_mode: false,
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             fan_stop_supply: None,
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            controls: None,
         };
         let reading = tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -428,6 +433,11 @@ fn an_unread_supply_query_costs_only_the_queries_after_it() {
             windows_on_battery: Arc::new(|| Some(false)),
             sends: supply.clone(),
         }),
+        #[cfg(any(
+            feature = "service-battery-policy-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
+        controls: None,
     };
     let reading = tokio::runtime::Builder::new_current_thread()
         .enable_time()
