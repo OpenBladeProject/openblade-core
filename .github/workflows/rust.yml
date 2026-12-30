@@ -1584,7 +1584,10 @@ jobs:
               ($complete + 'control_reading'),
               # The automatic battery step with its admission lost at each of
               # its checks: about two minutes, so in this lane alone.
-              ($complete + 'lost_at_any_check' + '--ignored'))) {
+              ($complete + 'lost_at_any_check' + '--ignored'),
+              # A temporary full charge's automatic cancel that sent no setter:
+              # its wait, its pace and its bound.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'cancel_retry'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

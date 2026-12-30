@@ -98,7 +98,9 @@ fresh IDs instead, and its row names the reserved ones in the optional member
 - The first superseding request replaces the reserved IDs for that enable.
   The journal refuses any other automatic cancel request of the same enable
   after it, with reserved or fresh IDs, until the next temporary-charge 72
-  or 73 row. So one enable's cancels send at most two ID sets.
+  or 73 row. An attempt that failed before its Prepared row leaves no row, so
+  an enable's cancels can draw fresh IDs more than once before one is named.
+  The Service bounds those attempts.
 
 Rows without the member keep their bytes, canonical form and intent digest,
 and no existing row changes meaning. A reader that predates the member
