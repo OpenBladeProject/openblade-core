@@ -283,7 +283,10 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
         Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released));
         File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "current.bin"), [1]);
 
-        await Assert.ThrowsAsync<TimeoutException>(() => computer.InstallManagedAsync("managed 2"));
+        await Assert.ThrowsAsync<SetupServiceBlockedException>(() => computer.InstallManagedAsync("managed 2"));
+
+        Assert.Empty(computer.ProgramFilesEntries());
+        Assert.Equal((null, null, null), (computer.Windows.ServicePath, computer.Windows.RunningImage, computer.Windows.SignInAgent));
     }
 
     // The later version may have a kind of package that this one does not admit.

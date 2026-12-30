@@ -399,6 +399,80 @@ public sealed class WindowsSetupPlatformServiceTests
         Assert.Equal(["run:stop", "wait:Stopped:00:00:30"], serviceControl.Operations);
     }
 
+    // Only native records and handoffs can block a managed Service. On every
+    // other computer Setup asks nothing before it goes on. A managed Service
+    // creates the ManagedHandoff folder everywhere.
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData("ManagedHandoff", 0)]
+    [InlineData("ManagedHandoff/exclusion.lock", 0)]
+    [InlineData("ManagedHandoff/transfer-1.bin", 1)]
+    [InlineData("../OpenBlade.ManagedHandoff", 1)]
+    [InlineData("../OpenBlade.NativeEpochs", 1)]
+    public async Task CaptureInstallLifecycle_AsksWhetherTheServiceIsBlockedOnlyBesideNativeRecords(string? records, int questions)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        Assert.Equal(Path.Combine(tree.Paths.MachineDataRoot, "OpenBlade.NativeEpochs"), tree.Paths.NativeStoreDirectory);
+        if (records is not null)
+        {
+            string path = Path.GetFullPath(Path.Combine(tree.Paths.MachineDataDirectory, records));
+            bool file = Path.GetExtension(records) is ".bin" or ".lock";
+            Directory.CreateDirectory(file ? Path.GetDirectoryName(path)! : path);
+            if (file) { File.WriteAllText(path, "record"); }
+        }
+        RecordingHealthProbe health = new() { Failure = new SetupServiceBlockedException() };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
+            new RecordingServiceControl { State = SetupServiceState.Running }, healthProbe: health, paths: tree.Paths);
+        platform.ReadPredecessorService = _ => Task.FromResult(
+            new SetupCandidateServiceObservation(1, true, 0x10, 2, "LocalSystem", $"\"{Path.Combine(tree.Install, "OpenBlade.Service.exe")}\""));
+
+        SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.Equal((questions, questions == 1), (health.Verifications, prior.Service.WasBlocked));
+    }
+
+    // Only that one answer says so. No answer is no reason to stop.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(IpcProtocolVersionMismatchException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task CaptureInstallLifecycle_TakesNoOtherAnswerForABlock(Type? failure)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        Directory.CreateDirectory(Path.Combine(tree.Paths.MachineDataRoot, "OpenBlade.ManagedHandoff"));
+        RecordingHealthProbe health = new()
+        {
+            Failure = failure == typeof(IpcProtocolVersionMismatchException) ? new IpcProtocolVersionMismatchException(1, 2)
+                : failure is null ? null : (Exception)Activator.CreateInstance(failure)!,
+        };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
+            new RecordingServiceControl { State = SetupServiceState.Running }, healthProbe: health, paths: tree.Paths);
+
+        SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.False(prior.Service.WasBlocked);
+        Assert.Equal(1, health.Verifications);
+        using CancellationTokenSource caller = new();
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => platform.CaptureInstallLifecycleStateAsync(caller.Token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestoreServiceInstallState_AcceptsABlockedServiceOnlyWhereItWasBlockedBefore(bool before)
+    {
+        RecordingHealthProbe health = new() { Failure = new SetupServiceBlockedException() };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
+            new RecordingServiceControl { State = SetupServiceState.Running }, healthProbe: health);
+
+        Task restored = platform.RestoreServiceInstallStateAsync(new(true, true) { WasBlocked = before }, CancellationToken.None);
+
+        if (before) { await restored; } else { await Assert.ThrowsAsync<SetupServiceBlockedException>(() => restored); }
+        Assert.Equal(1, health.Verifications);
+    }
+
     [Fact]
     public async Task CaptureThenPrepareService_StoppedService_RecordsStateWithoutStartingOrStoppingIt()
     {
@@ -1607,11 +1681,13 @@ public sealed class WindowsSetupPlatformServiceTests
     private sealed class RecordingHealthProbe : ISetupServiceHealthProbe
     {
         public int Verifications { get; private set; }
+        public Exception? Failure { get; init; }
 
         public Task VerifyAsync(CancellationToken cancellationToken)
         {
             Verifications++;
-            return Task.CompletedTask;
+            cancellationToken.ThrowIfCancellationRequested();
+            return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
         }
     }
 

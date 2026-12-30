@@ -48,6 +48,8 @@ public sealed record SetupServiceInstallState(bool Existed, bool WasRunning)
     // Why a managed Service could not start beside the native store, which this
     // Setup did not open. Null when nothing is known to stop it.
     public string? ManagedStartRefusal { get; init; }
+    // It ran, but only to say that it did not take over the laptop.
+    public bool WasBlocked { get; init; }
     // What the managed Service has to finish before a native one may replace it.
     public string? NativeSwitchRefusal { get; init; }
 }

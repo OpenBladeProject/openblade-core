@@ -61,4 +61,7 @@ Do you want to continue?</value>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Nothing was changed.</value>
   </data>
+  <data name="OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem and attach the setup log." xml:space="preserve">
+    <value>OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem and attach the setup log.</value>
+  </data>
 </root>

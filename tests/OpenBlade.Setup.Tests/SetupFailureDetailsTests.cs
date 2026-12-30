@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text;
 using OpenBlade.Setup;
 
@@ -49,6 +50,28 @@ public sealed class SetupFailureDetailsTests
         Assert.Equal("Cannot copy; File locked", failure.Arguments[2]);
         Assert.Equal("inner transaction; Staging cleanup failed; outer transaction; Service rollback denied", failure.Arguments[3]);
         Assert.DoesNotContain("rollback", failure.Arguments[2], StringComparison.Ordinal);
+    }
+
+    // The sentence that says what to do comes last, so it must not be cut.
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("ru-RU")]
+    [InlineData("zh-CN")]
+    [InlineData("qps-ploc")]
+    public void ABlockedServiceIsReportedWithTheNextStep(string culture)
+    {
+        CultureInfo before = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            var blocked = new SetupServiceBlockedException();
+
+            SetupProgressEvent failure = SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.InstallService), blocked);
+
+            Assert.Equal(blocked.Message, failure.Arguments[2]);
+            Assert.Equal(culture == "en-US", blocked.Message.EndsWith("report a problem and attach the setup log.", StringComparison.Ordinal));
+        }
+        finally { CultureInfo.CurrentUICulture = before; }
     }
 
     [Theory]

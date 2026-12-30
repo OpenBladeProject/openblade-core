@@ -115,9 +115,13 @@ internal sealed class RehearsedComputer : IDisposable
         { File.WriteAllText(Path.Combine(tree.Payload, file), release + " " + file); }
     }
 
+    // Start of the content of a managed Service that ends when it may not take
+    // over the laptop. The later ones stay and say so.
+    internal const string EndsWhenBlocked = "released ";
+
     internal Task<int> InstallManagedAsync(string release, SetupBuild setup = SetupBuild.Ordinary)
     {
-        WritePayload(release);
+        WritePayload(setup == SetupBuild.Released ? EndsWhenBlocked + release : release);
         return RunAsync(["install"], setup, null);
     }
 
@@ -400,7 +404,8 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     ISetupServiceHealthProbe, ISignInTaskScheduler, IStartupShortcutWriter, IUninstallRegistration, IBundleOwnershipRegistration,
     IDynamicLightingIdentityRegistration, IInstalledUninstallerWriter, IPawnIoPrerequisite
 {
-    private sealed record ServiceProcess(string Image, uint Id, long Created);
+    // A blocked one runs only to say that it may not take over the laptop.
+    private sealed record ServiceProcess(string Image, uint Id, long Created, bool Blocked = false);
 
     // Fan Stop guardians, which run apart from the Service, and how many of
     // them Setup holds a handle to.
@@ -466,6 +471,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal string? ServicePath { get; private set; }
     internal string? CommandLine => ServicePath is null ? null : $"\"{ServicePath}\"";
     internal string? RunningImage => process?.Image;
+    internal bool RunsBlocked => process?.Blocked ?? false;
     internal uint? RunningProcessId => process?.Id;
     internal DateTime? RunningSinceUtc => process is null ? null : DateTime.FromFileTimeUtc(process.Created);
     internal string? SignInAgent => tasks.GetValueOrDefault(SignInTaskNames.SessionAgent)?.ExecutablePath;
@@ -521,8 +527,8 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     }
 
     // Windows starts whatever the service names. The managed Service then asks
-    // custody and stops when it is refused; the native one records its launch
-    // before it runs, and only for the epoch that is selected.
+    // custody and, when it is refused, only says so; the native one records its
+    // launch before it runs, and only for the epoch that is selected.
     internal void Start(bool bySetup = false)
     {
         Assert.Null(process);
@@ -534,7 +540,9 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
         if (!ServicePath!.StartsWith(epochs.Root, StringComparison.OrdinalIgnoreCase))
         {
             Assert.Equal(Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe"), ServicePath);
-            if (admitsManaged()) { process = started; }
+            bool blocked = !admitsManaged();
+            if (!blocked || !File.ReadAllText(ServicePath).StartsWith(RehearsedComputer.EndsWhenBlocked, StringComparison.Ordinal))
+            { process = started with { Blocked = blocked }; }
             return;
         }
         var selected = NativeEpochRecord.Parse(epochs.ReadCurrent()!);
@@ -665,7 +673,18 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     public bool TrySignalEvent(string eventName) => throw new InvalidOperationException("No process may be signaled.");
 
     Task ISetupServiceHealthProbe.VerifyAsync(CancellationToken cancellationToken)
-    { Step("health"); return NeverAnswers ? Task.FromCanceled(new(canceled: true)) : process is not null ? Task.CompletedTask : Task.FromException(new TimeoutException("The Service did not answer.")); }
+    { Step("health"); return AnswerAsync(); }
+
+    // The question before Setup changes anything. It is no step that can fail:
+    // only one answer to it counts.
+    Task ISetupServiceHealthProbe.VerifyWithTimingAsync(CancellationToken cancellationToken, SetupServiceHealthTiming timing)
+    {
+        return timing.Purpose == "capture" ? AnswerAsync() : ((ISetupServiceHealthProbe)this).VerifyAsync(cancellationToken);
+    }
+
+    private Task AnswerAsync() => NeverAnswers ? Task.FromCanceled(new(canceled: true))
+        : process is null ? Task.FromException(new TimeoutException("The Service did not answer."))
+        : process.Blocked ? Task.FromException(new SetupServiceBlockedException()) : Task.CompletedTask;
 
     public SignInTaskState GetState(string taskName) => tasks.ContainsKey(taskName) ? SignInTaskState.Enabled : SignInTaskState.Missing;
     public void Register(SignInTaskDefinition definition) { Step(definition.TaskName); tasks[definition.TaskName] = definition; }

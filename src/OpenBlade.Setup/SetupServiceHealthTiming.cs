@@ -9,6 +9,7 @@ namespace OpenBlade.Setup;
 internal sealed class SetupServiceHealthTiming(string purpose, TimeSpan budget)
 {
     internal readonly IpcRequestWriteTiming RequestWrite = new();
+    internal string Purpose => purpose;
     internal IpcStageTiming Connect;
     internal IpcStageTiming ResponseRead;
     internal long DeadlineArmedQpc;

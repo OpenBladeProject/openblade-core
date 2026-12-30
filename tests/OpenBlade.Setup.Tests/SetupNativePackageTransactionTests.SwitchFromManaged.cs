@@ -129,6 +129,21 @@ public sealed partial class SetupNativePackageTransactionTests
         Assert.Equal(SwitchWorld.Record(left).Bytes, File.ReadAllBytes(world.FileOf(left)));
     }
 
+    // It has no run that it could hand over, so it is neither asked nor stopped.
+    [Fact]
+    public async Task ABlockedManagedServiceIsNotAskedForAHandoff()
+    {
+        using var world = await SwitchWorld.CreateAsync();
+        world.Block();
+        await using var staged = await world.Platform.StagePayloadAsync(CancellationToken.None);
+        Assert.True((await world.Platform.CaptureInstallLifecycleStateAsync(CancellationToken.None)).Service.WasBlocked);
+
+        await Assert.ThrowsAsync<SetupServiceBlockedException>(() => world.Platform.PrepareServiceForInstallAsync(CancellationToken.None));
+
+        Assert.Empty(world.Scm.Commands);
+        Assert.Equal((SetupServiceState.Running, SetupServiceTransition.Unchanged), (world.Scm.State, world.Platform.ServiceTransition));
+    }
+
     // A computer that runs a managed Service and receives a mailbox package.
     // Its folders are private fixtures, because the test does not run as SYSTEM.
     private sealed class SwitchWorld : IDisposable
@@ -145,6 +160,13 @@ public sealed partial class SetupNativePackageTransactionTests
         internal WindowsSetupPlatform Platform { get; private set; } = null!;
         internal int RecordReads { get; private set; }
         internal int HealthChecks { get; private set; }
+        // The Service says that native records do not let it take over.
+        internal bool IsBlocked { get; private set; }
+        internal void Block()
+        {
+            Directory.CreateDirectory(Path.Combine(tree.Paths.MachineDataRoot, "OpenBlade.ManagedHandoff"));
+            IsBlocked = true;
+        }
         // Runs when the old process ends, which is later than its Stopped state.
         internal Action? OnExit { get; set; }
         internal static (string File, byte[] Bytes) Record(string row) => row == "laptop-control"
@@ -182,7 +204,7 @@ public sealed partial class SetupNativePackageTransactionTests
                 : new Incoming(await OpenPackage(packages.Native, world.source), new Trust(packages.Managed, run));
             var platform = world.Platform = WindowsSetupPlatformTestFactory.Create(serviceControl: world.Scm, paths: tree.Paths, payloadDirectory: tree.Payload,
                 fileOperations: new InertNativeFiles(), nativePackage: incoming, nativeRequest: Guid.NewGuid(),
-                healthProbe: new InertNativeHealth { Verified = () => world.HealthChecks++ });
+                healthProbe: new InertNativeHealth { Verified = () => { world.HealthChecks++; if (world.IsBlocked) { throw new SetupServiceBlockedException(); } } });
             platform.OpenNativeProductStore = world.Epochs.RetainFixtureView;
             platform.OpenManagedHandoffStore = world.Handoff.RetainFixtureView;
             platform.OpenProtectedFolder = folder =>

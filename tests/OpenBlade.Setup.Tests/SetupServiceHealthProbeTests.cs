@@ -185,6 +185,33 @@ public sealed class SetupServiceHealthProbeTests
         Assert.Equal("Service health response ID does not match the request.", error.Message);
     }
 
+    // Every other reason is one of a Service that has the laptop, and an update
+    // must not be rolled back over it.
+    [Theory]
+    [InlineData(ControlsOffReason.None)]
+    [InlineData(ControlsOffReason.FansNotReturned)]
+    [InlineData(ControlsOffReason.TakeoverRefused)]
+    public async Task SetupHealthCheck_RefusesAServiceThatDidNotTakeOverTheLaptop(ControlsOffReason reason)
+    {
+        GetStatusRequest request = new(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());
+        ServiceResponse answer = CreateStatusResponse(request);
+        int connections = 0;
+        var probe = new SetupServiceHealthProbe(async token =>
+        {
+            connections++;
+            var response = new MemoryStream();
+            await IpcMessageCodec.WriteServerFrameAsync(response, answer with { Status = answer.Status! with { ControlsOffReason = reason } }, token);
+            response.Position = 0;
+            return new TestDuplexStream(response);
+        }, () => request);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(healthProbe: probe);
+
+        Exception? failure = await Record.ExceptionAsync(() => platform.VerifyServiceHealthAsync(CancellationToken.None));
+
+        Assert.Equal(reason == ControlsOffReason.TakeoverRefused ? typeof(SetupServiceBlockedException) : null, failure?.GetType());
+        Assert.Equal(1, connections);
+    }
+
     [Fact]
     public async Task SetupHealthCheck_RejectsIncompatibleResponseWithoutReconnect()
     {
