@@ -618,6 +618,8 @@ async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
     }
 }
 
+const JOURNAL: &str = "thermal-mutation.journal";
+
 /// An exit the Service makes on its own journals its rows for the session
 /// that entered, so only that user's store names an owner; another user's
 /// store reads the ownership and writes nothing for it.
@@ -1617,6 +1619,9 @@ mod under_a_stalled_observer {
         }
     }
 }
+
+#[path = "hyperboost_exit_reserve.rs"]
+mod exit_reserve;
 
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "hyperboost_display_off.rs"]

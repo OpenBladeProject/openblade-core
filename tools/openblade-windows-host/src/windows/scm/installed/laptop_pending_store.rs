@@ -6,9 +6,9 @@
 //! This layer holds bytes only; the document's validation is the runtime's
 //! (`one_shot_mutation`), as managed's `Load` validates after reading. Reads
 //! fail closed: a record larger than managed's 8 KiB bound, or one beside a
-//! stage left by an earlier replace, is refused, and nothing here rewrites
-//! or removes it; the stage is kept as evidence, as a thermal `.pending` is.
-//! A file of the wrong identity or protection is fatal admission evidence,
+//! stage left by an earlier replace, is refused. A later start removes such a
+//! stage after a clean end (`laptop_remove_leftover_stage`); the record itself
+//! is never repaired. A file of the wrong identity or protection is fatal admission evidence,
 //! as for every owner record.
 //!
 //! Only the generation that activated this custody replaces the record, by
@@ -16,6 +16,7 @@
 //! publication as the thermal journal (`replace_staged`). A recovery-only
 //! process never activates, so it can read the record but never write it.
 use super::*;
+use crate::installed::readiness::thermal_mutation::one_shot_readable;
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 /// The record.
@@ -66,6 +67,22 @@ impl Store {
             &|| Ok(self.laptop_file()?.as_deref() == expected),
             &|| Ok(self.laptop_pending_read()?.as_deref() == Some(next)),
         )
+    }
+
+    /// Removes a stage that an earlier process left beside a record this
+    /// Service reads, or beside none (`Store::remove_leftover`). It runs
+    /// after a clean end, before anything reads the record.
+    pub(super) fn laptop_remove_leftover_stage(&self, _: &continuity::CleanEnd) -> io::Result<()> {
+        if !self.laptop_stage_present()? {
+            return Ok(());
+        }
+        if self
+            .laptop_file()?
+            .is_some_and(|bytes| !one_shot_readable(&bytes))
+        {
+            return Err(deny());
+        }
+        self.remove_leftover(STAGE)
     }
 
     /// The generation that may write: the last owner record, Active, made by

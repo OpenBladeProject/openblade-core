@@ -40,6 +40,15 @@ impl Files for Journal {
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         self.0.lock().unwrap().journal_reserve(expected, needed)
     }
+    fn reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let store = self.0.lock().unwrap();
+        store.journal_reserve_again(expected, needed, until)
+    }
     fn replace(&self, _: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.0.lock().unwrap().journal_replace(expected, bytes)
     }
@@ -194,6 +203,7 @@ fn the_cost_of_a_row_by_sealed_segments() {
                         42,
                         7,
                         progress,
+                        tokio::time::Instant::now(),
                     )
                     .unwrap();
             }
@@ -216,7 +226,11 @@ fn the_cost_of_a_row_by_sealed_segments() {
                     let mut row = row.clone();
                     row.request = id.clone();
                     storage
-                        .record_fan(row, cleanup.then_some(CleanupScope::OwnedStop))
+                        .record_fan(
+                            row,
+                            cleanup.then_some(CleanupScope::OwnedStop),
+                            tokio::time::Instant::now(),
+                        )
                         .unwrap();
                 }
                 costs.push((started.elapsed(), thread_cpu() - cpu));

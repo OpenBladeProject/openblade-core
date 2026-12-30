@@ -5,7 +5,7 @@
 //!
 //! - **Names.** Every signal is a session-local object named by the process
 //!   that creates it: the Agent names the helper's stop, the supervisor
-//!   names its worker's stop, heartbeat, admission window, start gate and
+//!   names its worker's stop, heartbeat, progress window, start gate and
 //!   progress record.
 //! - **Containment.** A worker runs in a kill-on-close job whose handle
 //!   cannot be inherited; a child that could not be put in it is ended
@@ -79,8 +79,8 @@ pub(crate) fn start_name(supervisor: u32) -> String {
     format!(r"Local\OpenBlade.SnapTap.Start.{supervisor}")
 }
 
-/// Managed `AdmissionName`.
-pub(crate) fn admission_name(supervisor: u32) -> String {
+/// Managed `ProgressWindowName`; the event keeps its first name.
+pub(crate) fn progress_window_name(supervisor: u32) -> String {
     format!(r"Local\OpenBlade.SnapTap.Admission.{supervisor}")
 }
 

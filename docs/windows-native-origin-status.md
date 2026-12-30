@@ -260,6 +260,26 @@ bytes, the identity, the owner and the DACL stays as it was. The handle denies
 writers, so the bytes cannot change between two reads. A lock on a record, a
 package file or an image therefore delays neither a start nor a running process.
 
+The files of a Razer driver package (`driver_trust::package`) are read the same
+way, since every user may read them too. So is OpenBlade's own hash of them
+when the package is verified. Two things can still refuse the driver:
+
+- Windows' own signature and catalog check cannot read past a lock, so a lock
+  that is there when the package is verified refuses it. A verified package is
+  trusted for a minute and then verified again. A refused one is not
+  remembered: the next use verifies it again.
+- A user can open one of these files sharing nothing. OpenBlade's own open then
+  fails (32) for as long as that handle is open.
+
+Machine data, `%ProgramData%\OpenBlade`, needs neither these reads nor the
+bounded renames of `held_file`. Setup gives it to SYSTEM and Administrators
+alone, what is in it inherits that, and native custody checks the folder before
+it opens a store there. A standard user can neither list these folders nor open
+a file in them, so no user can lock one or take an oplock on it. This
+covers the user settings, the cooling pad state and the Fan Stop guardian
+store. The native root, `%ProgramData%\OpenBlade.NativeEpochs`, is the one that
+users may list.
+
 ### What a user's hold on a record does to a running process
 
 The native Service and Agent verify their package again and again, and a failed

@@ -512,10 +512,11 @@ replace returned `Ok`, so memory never runs ahead of the file.
   reopens it: after an error the file may hold the old record or the new one.
   A record that cannot be read or is refused (corrupt, another version, a
   leftover stage) closes it at load and is kept byte for byte; startup does
-  not fail. A closed owner runs no acquire, maintain or release write, and
-  the status projects confirmed reads only. A settle whose custody admission
-  is refused before anything is written leaves the record, and its doubt, as
-  they are without closing it.
+  not fail. After a clean end, the stage of an interrupted replace is removed
+  before the load, because its setter was never sent. A closed owner runs no
+  acquire, maintain or release write, and the status projects confirmed reads
+  only. A settle whose custody admission is refused before anything is written
+  leaves the record, and its doubt, as they are without closing it.
 - An intent is resolved read-only, never replayed. An intent a later process
   loads is resolved by that process's first due step with one `00/84` read
   and no `00/04` (`resolve_indeterminate`), and that job also activates the
@@ -527,15 +528,13 @@ replace returned `Ok`, so memory never runs ahead of the file.
   left is resolved from the read cadence, as below. While a release intent
   stands, every release reports `Uncertain` and sends nothing.
 
-Setup refuses to retire the custody or hand back while an intent record is
-present, and keeps its bytes; an `Owned` record is only reported. Letting
-managed resolve an intent at handback, a v2 handback item with a managed
-read-before-write, is a separate follow-up because it changes the managed
-Service and needs a versioned header. Until then an intent left by the last
-native Stop blocks retirement until a native Service resolves it. Setup also
-refuses an unreadable or unknown record and a leftover record stage, and it
-refuses to install any build over a record or its stage, because no packaged
-build can open the owner custody over them. See "Keyboard Driver-mode record
+Setup hands an intent or an `Owned` record to managed in a schema 2 handback
+record, keeps its bytes and retires the custody. Managed reads the keyboard
+mode before it writes it, so an intent whose setter may have reached firmware
+needs nothing more. Setup refuses an unreadable or unknown record and ignores
+the stage of a replace that never finished. It refuses to install any build over
+a record or its stage, because no packaged build can open the owner custody over
+them. See "Keyboard Driver-mode record
 in Setup" in `windows-rust-thermal-history.md`.
 
 ##### Cleanup admission
@@ -682,7 +681,10 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
 - A release job whose caller was dropped, as by a Stop during the low-power
   release, stays registered. The next release joins it with the active work
   and reads how far it got before it decides anything.
-- A process whose read lease is recovery-only cannot write.
+- A process whose read lease is recovery-only cannot write. The
+  display-brightness input does not pass that lease's mailbox lane, so its
+  press checks the lease itself, at its admission and again just before the
+  IOCTL. A release still goes, so a key left down comes up.
 
 Managed retries the keyboard release once after the fan handback when the fan
 guardian blocked it and the handback cleared that block
@@ -889,8 +891,8 @@ Known limits, pinned by tests and left for the attended checks below:
   can resolve it, and no client runs at the logon screen. The first client
   read after sign-in resolves it, and that settle needs no console user
   (`a_fast_startup_release_intent_waits_for_a_client_read`). Until then
-  every release reports `Uncertain` and sends nothing, Setup refuses
-  retirement and handback, and a full shutdown leaves the intent for the
+  every release reports `Uncertain` and sends nothing, Setup hands the
+  intent to managed, and a full shutdown leaves the intent for the
   next process, whose first console-captured step resolves it read-only if
   that process follows a clean end.
 
@@ -1787,6 +1789,10 @@ Native differs from managed in these ways, each failing safe:
   keyboard Driver-mode owner (`service-keyboard-driver-mode-v1`). Without it,
   a usage held across a suspend is released by the next request or by Stop.
 - SYSTEM is refused as "The active interactive Windows user is required."
+- A release that no press of this Service process owes, such as the key-up of
+  a press the process before it sent, is refused while this process may not
+  write yet. The driver cannot say whether the usage is still asserted, so the
+  release is otherwise sent as managed sends it.
 - A Stop or a confirmed suspend ends a brightness request still waiting, and
   its release does not take the operation gate.
 - A pending neutralization is retried once every 15 s, also while the
@@ -1878,12 +1884,12 @@ handoff directly, and its writes touch none of the one-shot controls.
 The feature adds the capability marker `service-one-shot-laptop-controls-v1`
 after keyboard lighting's. Both package readers refuse the feature and the
 marker by name ("One-shot laptop controls are not admitted for packaging.").
-Admission is blocked by the handback: native keeps its record in its own
-custody store, the native handback document has no one-shot family
-(`WindowsNativeHandback.cs` admits performance, HyperBoost, fan, battery and
-temporary charge), and managed does not read native's record, so a pending
-entry would be lost when managed takes over. Admitting the feature needs that
-family in managed first. The feature is source-reviewed and has not been run
+Native keeps its record in its own custody store. A handback carries the
+entries that still block writes, and managed takes them into its own record
+([thermal history](windows-rust-thermal-history.md#native-to-managed-handback)).
+Admission is blocked by the change from one native build to another: no build
+can open the owner directory over the record yet, so Setup refuses that install
+before it changes anything. The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
 
 #### Firmware compatibility override

@@ -315,7 +315,10 @@ pub(super) use lighting::{StepRequest, step_lifetime};
 #[path = "one_shot_mutation.rs"]
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-pub(super) use one_shot::{OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause};
+pub(super) use one_shot::{
+    OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause,
+    readable as one_shot_readable,
+};
 #[cfg(test)]
 #[path = "cleanup_guard_tests.rs"]
 mod cleanup_guard_tests;
@@ -2452,7 +2455,6 @@ impl Runtime {
             gpu_half: Mutex::new(None),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu_seen: Mutex::new(None),
-            #[cfg(feature = "service-gpu-clock-tuning-v1")]
             deadline,
             gpu_fence: self.gpu_fence(),
             #[cfg(feature = "service-hyperboost-v1")]
@@ -2957,8 +2959,8 @@ struct RequestPermit {
     // for its own read (`observe_gpu`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu_seen: Mutex<Option<GpuObserved>>,
-    // The request's deadline, which bounds both GPU halves.
-    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    // The request's deadline, which bounds the second try of its reservation
+    // (`Storage::reserve_rows`) and both GPU halves.
     deadline: Instant,
     gpu_fence: GpuFence,
     // An owned HyperBoost request (`hyperboost::Step`), which stores nothing.
@@ -3171,6 +3173,15 @@ enum Cause {
     },
 }
 impl Cause {
+    /// Why a row was not journaled. A HyperBoost entry refused for room
+    /// replies with the reason alone, as its other refusals do.
+    fn unrecorded(error: &io::Error) -> Self {
+        #[cfg(feature = "service-hyperboost-v1")]
+        if let Some(message) = crate::thermal_history::capacity_reason(error) {
+            return Self::HyperBoost { message, status: 2 };
+        }
+        Self::Storage(error.to_string())
+    }
     fn message(&self) -> String {
         match self {
             Self::CurrentAdmission => "Current admission or independent readback did not complete; no successful application is reported.".into(),
@@ -4144,7 +4155,7 @@ impl Permit for RequestPermit {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.record_progress(progress)
-            .inspect_err(|e| self.set_cause(Cause::Storage(e.to_string())))?;
+            .inspect_err(|e| self.set_cause(Cause::unrecorded(e)))?;
         if progress.is_intent() {
             self.fresh.enter_flight();
         }
@@ -4236,6 +4247,7 @@ impl RequestPermit {
                 self.caller_pid,
                 self.session,
                 progress,
+                self.deadline,
             )
             .inspect_err(|error| self.remember_failure(error))
     }

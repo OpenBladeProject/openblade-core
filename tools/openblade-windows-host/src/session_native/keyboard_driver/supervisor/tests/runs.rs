@@ -16,7 +16,7 @@ use super::{
         evidence,
         files::Store,
         journal,
-        policy::{ADMISSION_HEARTBEAT_MS, INPUT_HEARTBEAT_MS, POLL_MS},
+        policy::{EXTENDED_HEARTBEAT_MS, INPUT_HEARTBEAT_MS, POLL_MS},
         run::{Host, Machine, RECOVERY, Supervisor, Worker, Workers},
     },
     BOOT, Memory, STARTED, foreign, hook,
@@ -83,12 +83,14 @@ struct Script {
     evidence_offset_ms: i64,
     unreadable_evidence: bool,
     /// Once its heartbeats are spent it hangs inside a device admission,
-    /// with the admission window open.
+    /// with the progress window open.
     stalls_admitting: bool,
     /// The admission ends after this many heartbeat waits: its last
     /// heartbeat lands just after the last wait ran out, as it closes the
     /// window, and the worker then beats as its `end` says.
     admission_ends_after: Option<u32>,
+    /// How long after its kill it exits: it was finishing a file flush.
+    exits_after_kill_ms: i64,
 }
 
 impl Script {
@@ -105,6 +107,7 @@ impl Script {
             unreadable_evidence: false,
             stalls_admitting: false,
             admission_ends_after: None,
+            exits_after_kill_ms: 0,
         }
     }
 }
@@ -122,6 +125,8 @@ struct Running {
     beats: u32,
     stop_requested: bool,
     exit: Option<i32>,
+    /// When a killed worker exits, and its code.
+    dying: Option<(i64, i32)>,
     /// Heartbeat waits spent inside its stalled admission.
     stalled: u32,
     /// A heartbeat set and not yet consumed.
@@ -160,6 +165,12 @@ struct World {
     guardians: u32,
     released: bool,
     console: bool,
+    /// The session display states, each from its time on; Windows reports
+    /// none before `None` ends.
+    display: Vec<(i64, Option<bool>)>,
+    /// The registration's Win32 error, and whether it was made.
+    display_error: Option<u32>,
+    display_watched: bool,
     live: Vec<i32>,
     launches: VecDeque<Launch>,
     launched: u32,
@@ -193,6 +204,9 @@ impl World {
             guardians: 0,
             released: true,
             console: true,
+            display: vec![(0, Some(true))],
+            display_error: None,
+            display_watched: false,
             live: Vec::new(),
             launches: launches.into_iter().collect(),
             launched: 0,
@@ -221,6 +235,19 @@ impl World {
 
     fn event(&mut self, event: impl Into<String>) {
         self.events.push(event.into());
+    }
+
+    fn display_on(&self) -> Option<bool> {
+        self.display
+            .iter()
+            .take_while(|(from, _)| *from <= self.now_ms)
+            .last()
+            .filter(|_| self.display_watched)
+            .and_then(|(_, state)| *state)
+    }
+
+    fn count(&self, event: &str) -> usize {
+        self.events.iter().filter(|seen| *seen == event).count()
     }
 
     fn position(&self, event: &str) -> Option<usize> {
@@ -359,6 +386,21 @@ impl Machine for SimMachine {
         Ok(SimGuardian(self.0.clone(), purpose))
     }
 
+    fn watch_display(&mut self) -> Result<(), Unavailable> {
+        let mut world = self.0.borrow_mut();
+        if let Some(code) = world.display_error {
+            return Err(Unavailable {
+                native_error: Some(code),
+            });
+        }
+        world.display_watched = true;
+        Ok(())
+    }
+
+    fn display_on(&self) -> Option<bool> {
+        self.0.borrow().display_on()
+    }
+
     fn enter_gate(&mut self) -> Result<(), ()> {
         Ok(())
     }
@@ -433,6 +475,7 @@ impl Workers for SimWorkers {
             script,
             stop_requested: false,
             exit: None,
+            dying: None,
             stalled: 0,
             beat_pending: false,
         });
@@ -460,7 +503,7 @@ impl Workers for SimWorkers {
         }
     }
 
-    fn admitting(&mut self) -> bool {
+    fn progress_window(&mut self) -> bool {
         self.0
             .borrow()
             .current
@@ -555,7 +598,14 @@ impl Worker for SimWorker {
             {
                 return Some(code);
             }
-            world.now_ms += i64::from(milliseconds);
+            let end = world.now_ms + i64::from(milliseconds);
+            if let Some((at, code)) = running.dying
+                && at <= end
+            {
+                world.now_ms = world.now_ms.max(at);
+                return Some(code);
+            }
+            world.now_ms = end;
             None
         });
         if let Some(code) = exit {
@@ -567,10 +617,15 @@ impl Worker for SimWorker {
     fn kill(&mut self) {
         let code = self.with(|world, running| {
             world.event(format!("kill {}", running.id));
-            match running.script.end {
+            let code = match running.script.end {
                 End::Hang { on_kill, .. } => on_kill,
                 _ => Some(1),
+            }?;
+            if running.script.exits_after_kill_ms == 0 {
+                return Some(code);
             }
+            running.dying = Some((world.now_ms + running.script.exits_after_kill_ms, code));
+            None
         });
         if let Some(code) = code {
             self.world.borrow_mut().finish(code);
@@ -825,7 +880,7 @@ fn a_hung_worker_is_stopped_then_killed_before_its_hooks_are_touched() {
 #[test]
 fn a_stall_inside_a_device_admission_gets_the_admission_budget() {
     // How long after its last heartbeat a worker that stops beating, with
-    // or without its admission window open, is asked to stop.
+    // or without its progress window open, is asked to stop.
     let stalled = |admitting: bool| {
         let hung = Script {
             restores: false,
@@ -842,10 +897,10 @@ fn a_stall_inside_a_device_admission_gets_the_admission_budget() {
         silent.unwrap()
     };
     let admitting = stalled(true);
-    assert!(admitting >= ADMISSION_HEARTBEAT_MS, "{admitting}");
+    assert!(admitting >= EXTENDED_HEARTBEAT_MS, "{admitting}");
     let input = stalled(false);
     assert!(
-        (INPUT_HEARTBEAT_MS..ADMISSION_HEARTBEAT_MS).contains(&input),
+        (INPUT_HEARTBEAT_MS..EXTENDED_HEARTBEAT_MS).contains(&input),
         "{input}"
     );
 }
@@ -891,6 +946,7 @@ fn a_worker_that_survives_its_kill_leaves_its_hooks_and_a_latched_journal() {
     );
     assert_eq!(world.owned(), [A, D]);
     assert!(world.journal().unwrap().latched);
+    assert_eq!(world.count("kill 1001"), 1, "{:?}", world.events);
     let (state, failure) = world.terminal().unwrap();
     assert_eq!(*state, State::Failed);
     // The stall that started the stop is the published cause.
@@ -1602,4 +1658,168 @@ fn a_terminated_owner_of_another_purpose_is_cleaned_through_its_own_guardian() {
     assert_eq!(world.guardians, 2);
     assert!(world.table.is_empty());
     assert!(world.records().is_empty(), "{:?}", world.records());
+}
+
+/// A worker that ignores its stop and exits this long after its kill.
+fn killed_after(milliseconds: i64) -> Script {
+    Script {
+        restores: false,
+        exits_after_kill_ms: milliseconds,
+        ..Script::new(End::Hang {
+            on_stop: None,
+            on_kill: Some(1),
+        })
+    }
+}
+
+#[test]
+fn a_killed_worker_that_stalled_gets_longer_to_prove_its_exit() {
+    // It was still finishing an ownership record: the late exit is proof,
+    // so its hooks are cleaned up and the next worker starts.
+    let world = World::new([Launch::Runs(killed_after(7_000)), Launch::Runs(stopping())]);
+    stop_after(&world, 120_000);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    assert_eq!(world.count("kill 1001"), 1, "{:?}", world.events);
+    let exit = world.position("exit 1001 1").unwrap();
+    assert!(exit < world.position("clear").unwrap());
+    assert_eq!(world.launched, 2);
+    assert!(world.table.is_empty());
+}
+
+#[test]
+fn a_requested_stop_never_waits_longer_for_a_killed_worker() {
+    let world = World::new([Launch::Runs(killed_after(4_000))]);
+    stop_after(&world, 100);
+    assert_eq!(supervise(&world, false), 1);
+    let world = world.borrow();
+    assert_eq!(world.count("kill 1001"), 1, "{:?}", world.events);
+    // The stop wait and the kill wait, and nothing after them.
+    assert!(
+        world.now_ms <= 100 + 6_000 + 1_500 + 100,
+        "{}",
+        world.now_ms
+    );
+    assert_eq!(world.count("clear"), 0);
+    assert!(world.journal().unwrap().latched);
+    let (_, failure) = world.terminal().unwrap();
+    assert_eq!(reason(failure.as_ref()), Some("WorkerDidNotExit"));
+}
+
+#[test]
+fn a_launch_waits_for_the_display_outside_the_watchdog_and_the_budget() {
+    // Off, or not reported yet: neither is on.
+    for dark in [Some(false), None] {
+        let world = World::new((0..6).map(|_| Launch::Runs(crash())));
+        world.borrow_mut().display = vec![(0, dark), (120_000, Some(true))];
+        assert_eq!(run(&world, false), RECOVERY);
+        let world = world.borrow();
+        let launches = world.launch_times();
+        assert!((120_000..120_500).contains(&launches[0]), "{launches:?}");
+        assert_eq!(world.published[0], (State::Paused, None));
+        let paused = world
+            .published
+            .iter()
+            .filter(|(state, _)| *state == State::Paused)
+            .count();
+        assert_eq!(paused, 1, "once for the whole wait");
+        // All five rearms are left after the wait.
+        assert_eq!(launches.len(), 6);
+    }
+}
+
+#[test]
+fn a_stop_while_the_display_is_off_ends_cleanly_without_a_worker() {
+    let world = World::new([]);
+    world.borrow_mut().display = vec![(0, Some(false))];
+    stop_after(&world, 5_000);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    assert_eq!(world.launched, 0);
+    assert!(world.now_ms <= 5_250, "{}", world.now_ms);
+    assert!(world.position(&format!("create {JOURNAL}")).is_some());
+    assert!(world.records().is_empty(), "{:?}", world.records());
+    assert_eq!(world.published, [(State::Paused, None)]);
+}
+
+#[test]
+fn a_display_that_turns_off_during_the_launch_backoff_holds_the_next_attempt() {
+    let world = World::new([Launch::Fails, Launch::Runs(stopping())]);
+    world.borrow_mut().display = vec![(0, Some(true)), (500, Some(false)), (30_000, Some(true))];
+    stop_after(&world, 40_000);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    let launches = world.launch_times();
+    assert!((30_000..30_500).contains(&launches[0]), "{launches:?}");
+    assert_eq!(world.published, [(State::Paused, None)]);
+}
+
+#[test]
+fn a_rearm_waits_for_the_display_before_it_spends_a_launch() {
+    // Off, or no longer reported: neither is on.
+    for dark in [Some(false), None] {
+        let world = World::new([Launch::Runs(crash()), Launch::Runs(stopping())]);
+        world.borrow_mut().display = vec![(0, Some(true)), (10, dark), (60_000, Some(true))];
+        stop_after(&world, 90_000);
+        assert_eq!(run(&world, false), 0);
+        let world = world.borrow();
+        let launches = world.launch_times();
+        assert!((60_000..60_500).contains(&launches[1]), "{launches:?}");
+        // The recovery wait held it, with the journal still latched: the
+        // launch found the display on and published no Paused.
+        assert_eq!(
+            world.published,
+            [(State::Starting, None), (State::WaitingForRelease, None)],
+            "{dark:?}"
+        );
+    }
+}
+
+#[test]
+fn a_display_that_turns_off_never_ends_a_working_subscription() {
+    let world = World::new([Launch::Runs(stopping())]);
+    world.borrow_mut().display = vec![(0, Some(true)), (1_000, Some(false))];
+    stop_after(&world, 60_000);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    assert_eq!(world.launched, 1);
+    assert!(world.exits[0] >= 60_000, "{:?}", world.exits);
+    assert!(world.published.is_empty(), "{:?}", world.published);
+}
+
+#[test]
+fn evidence_from_before_the_display_wait_ended_is_not_the_workers() {
+    // The worker starts when it is launched, not when the wait began.
+    let stale = Script {
+        evidence_offset_ms: -1_000,
+        ..crash()
+    };
+    let world = World::new([Launch::Runs(stale)]);
+    world.borrow_mut().display = vec![(0, Some(false)), (5_000, Some(true))];
+    assert_eq!(run(&world, false), 1);
+    let world = world.borrow();
+    assert_eq!(world.count("clear"), 0);
+    assert_eq!(world.owned(), [A, D]);
+    assert!(world.journal().unwrap().latched);
+}
+
+#[test]
+fn a_refused_display_registration_owns_no_journal_and_starts_no_worker() {
+    let world = World::new([]);
+    world.borrow_mut().display_error = Some(5);
+    assert_eq!(run(&world, false), 1);
+    let world = world.borrow();
+    assert_eq!(world.launched, 0);
+    assert!(world.events.is_empty(), "{:?}", world.events);
+    let (state, failure) = world.terminal().unwrap();
+    let failure = failure.as_ref().unwrap();
+    assert_eq!(*state, State::Failed);
+    assert_eq!(
+        (
+            failure.reason.as_ref(),
+            failure.stage.as_ref(),
+            failure.native_error_code
+        ),
+        ("UnexpectedFailure", "SessionDisplay", Some(5))
+    );
 }

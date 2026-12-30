@@ -9,10 +9,23 @@
 //! active interactive session, retained fatal evidence refuses, and a press
 //! takes a fresh device capture (exact device, session, power and
 //! competing-controller admission at the current lifecycle epoch) at
-//! managed's device check and asks it again just before the IOCTL. That
+//! managed's device check and asks it again just before the IOCTL. A
+//! recovery-only process (`ReadCustody::unclean_end`) refuses a press at
+//! both points: its writes are blocked, and this input does not pass the
+//! mailbox lane that refuses every other write there. That
 //! capture needs no profile store, as managed's device check needs none. The
-//! package and device binding is the transport's, before every write. A
-//! release needs no device admission, as managed's does not.
+//! package and device binding is the transport's, before every write.
+//!
+//! A release takes no press-only check, as managed's does not (3435-3437 and
+//! 3499-3520, before the device check at 3451-3460): a Razer app, a new
+//! lifecycle epoch such as a lock, the power context, a pending
+//! laptop-control record and a recovery-only process refuse presses only. It
+//! asks for what managed asks (a caller that controls the console session, a
+//! defined usage, the operation gate and no Fan Stop guardian, 3415-3433) and
+//! the exact device and driver package before the write. Unless a press of this process owes
+//! it, it also needs this process's own write authority
+//! (`Runtime::may_release_display_brightness`), so a provisional Service or
+//! one without its mailbox custody sends nothing.
 //!
 //! Managed persists nothing for this input, and neither does native: the
 //! held usage lives in memory, and a restarted Service neutralizes before
@@ -57,7 +70,7 @@ pub(in super::super) const INTERRUPTED: &str = "the laptop entered low power or 
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 const NEUTRALIZATION_FAILED: &str = "Stale native display-brightness input could not be released";
 
-/// A fresh device capture for one press: managed's device check, without a
+/// A fresh device capture for one usage: managed's device check, without a
 /// profile store (`Runtime::admit_display_brightness`).
 pub(in super::super) type Guard =
     dyn Fn(&str, u32, Arc<dyn ReadCustody>) -> io::Result<Arc<dyn Fresh>>;
@@ -162,7 +175,7 @@ impl Runtime {
         self.brightness.lane.get().cloned()
     }
 
-    /// A fresh device capture for a press (managed's device check:
+    /// A fresh device capture for a usage (managed's device check:
     /// `DeviceVerified`, writes not blocked, the verified device and a fresh
     /// power context). It opens no profile store and selects no profile
     /// root, so it admits any interactive user the session admission does.
@@ -176,6 +189,20 @@ impl Runtime {
             Some(guard) => guard(sid, session, custody),
             None => (self.factory)(sid, session, custody, Capture::Write).map(|(_, fresh)| fresh),
         }
+    }
+
+    /// Whether a release that no press of this process owes may be written:
+    /// this process's committed native epoch, its unretired mailbox custody
+    /// and an active lifecycle, which every native write needs. None of a
+    /// press's own checks (`admit_display_brightness`, a recovery-only
+    /// process): a key an unclean end left down must come up. The exact device is
+    /// the transport's check, before the write. So a key that an earlier
+    /// Service process left asserted comes up as soon as this process may
+    /// write.
+    /// Lost custody integrity is retained by the check itself
+    /// (`GuardedReadCustody`), and the request then fails.
+    fn may_release_display_brightness(mailbox: &MailboxSource) -> bool {
+        matches!(mailbox, MailboxSource::Reader(reader) if reader.custody().authorize().is_some())
     }
 
     /// Managed `SetDisplayBrightnessHidUsageAsync`.
@@ -235,27 +262,30 @@ impl Runtime {
             return Ok(Outcome::blocked(pause));
         }
         let lane = self.brightness.lane.get().map(Arc::as_ref);
+        let may_write = || Self::may_release_display_brightness(&mailbox);
         // A fatal admission is retained, as every other mutation retains it,
         // so later requests refuse before reaching the lane.
         let admit = || -> io::Result<Option<Box<dyn Fn() -> bool>>> {
             let MailboxSource::Reader(reader) = &mailbox else {
                 return Ok(None);
             };
-            reader
-                .custody()
+            let custody = reader.custody();
+            custody
                 .verify_integrity()
                 .inspect_err(|error| remember_failure(&self.fatal, error))?;
             // Managed refuses a press while `WritesBlocked`, the pending
             // laptop-control record's pause included, with its device reply
-            // (ServiceControlRuntime.cs 3451-3459), after any owed release,
-            // as `set_usage` releases before it admits.
-            if reader.laptop_control_pause().is_some() {
+            // (ServiceControlRuntime.cs 3451-3459), after a release, which
+            // `set_usage` sends before it admits. A recovery-only process is
+            // blocked for its whole life; the custody that found the unclean
+            // end says so, not the published status.
+            if custody.unclean_end().is_some() || reader.laptop_control_pause().is_some() {
                 return Ok(None);
             }
-            match self.admit_display_brightness(&sid, caller.session, reader.custody()) {
-                Ok(fresh) if fresh.authorize().is_some() => {
-                    Ok(Some(Box::new(move || fresh.authorize().is_some())))
-                }
+            match self.admit_display_brightness(&sid, caller.session, custody.clone()) {
+                Ok(fresh) if fresh.authorize().is_some() => Ok(Some(Box::new(move || {
+                    custody.unclean_end().is_none() && fresh.authorize().is_some()
+                }))),
                 Ok(_) => Ok(None),
                 Err(error) if is_fatal_admission(&error) => {
                     remember_failure(&self.fatal, &error);
@@ -264,7 +294,8 @@ impl Runtime {
                 Err(_) => Ok(None),
             }
         };
-        let outcome = hid::set_usage(&self.brightness.held, lane, usage, deadline, admit).await?;
+        let held = &self.brightness.held;
+        let outcome = hid::set_usage(held, lane, usage, deadline, may_write, admit).await?;
         verify_retained_failure(&self.fatal)?;
         Ok(outcome)
     }

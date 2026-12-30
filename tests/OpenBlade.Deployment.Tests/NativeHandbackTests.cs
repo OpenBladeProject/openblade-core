@@ -630,9 +630,9 @@ public sealed partial class NativeHandbackTests : IDisposable
     // the battery boundary's restore chain, its direct pair to managed's
     // Balanced restore, or the read-only settlement of firmware that already
     // left HyperBoost (a HyperBoost row Prepared then KnownNotSubmitted). Each
-    // settled history, and an entry a Stop left active, hands back empty, so
-    // managed adopts no native ownership; a crash inside the settlement or the
-    // exit is classified as before.
+    // settled history hands back no item of the run. An entry a Stop left active
+    // is reported to managed as owned HyperBoost, which it does not adopt; a crash
+    // inside the settlement or the exit is classified as before.
     [Theory]
     [InlineData("settled", 100, new[] { 0, 6 }, "")]
     [InlineData("battery", 3, new[] { 0, 80, 81, 82, 83, 1, 2, 3, 4, 5 }, "")]
@@ -656,8 +656,12 @@ public sealed partial class NativeHandbackTests : IDisposable
         byte[] journal = stream.ToArray();
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         Thermal(files, journal);
-        var handback = WindowsNativeThermalHistory.Read(files, [Original], Original).Handback!;
+        var history = WindowsNativeThermalHistory.Read(files, [Original], Original);
+        var handback = history.Handback!;
         AssertClassified(Lines(Encoding.UTF8.GetString(journal)), handback);
+        // The entry stays the owner until an exit is confirmed or settled unsent.
+        Assert.Equal(name is "entry only" or "settlement crash" or "exit crash"
+            ? new NativeHandbackItem("aaaaaaaa-bbbb-cccc-eeee-000000000001", "hyperBoost", 5, "S-1-5-21-111-222-333-1002", null, null, null) : null, history.OwnedHyperBoost);
         switch (slot)
         {
             case "":
@@ -761,7 +765,8 @@ public sealed partial class NativeHandbackTests : IDisposable
     internal static void AddUnsettledOwner(WindowsNativeEpochFiles epochs, NativeEpochRecord record, string process, int progress, string terminal = "Active")
     {
         string nonce = new('4', 64); string? previous = null; ulong sequence = 1;
-        foreach (string phase in terminal == "Active" ? new[] { "Reserved", "Active" } : ["Reserved", "Active", "Retiring"])
+        string[] phases = ["Reserved", "Active", "Retiring", "Retired"];
+        foreach (string phase in phases[..(Array.IndexOf(phases, terminal) + 1)])
         {
             byte[] bytes = NativeCanonical.Lines("OpenBlade.NativeOwner.v1", phase, sequence.ToString(CultureInfo.InvariantCulture), previous ?? new string('0', 64), record.Installation, record.Epoch, record.ServiceId, process, nonce);
             epochs.Publish(Path.Combine(epochs.Root, "owner", $"owner-{sequence:D20}.bin"), bytes);
