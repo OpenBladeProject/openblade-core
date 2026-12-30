@@ -401,12 +401,28 @@ function Invoke-OpenBladeNativeRoleReader {
     finally { Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment }
 }
 
+function Get-OpenBladeNativeImageVersion {
+    # One character for each byte of the image.
+    param([Parameter(Mandatory)][string]$Image)
+
+    # build.rs keeps the version in the section .obver. The entry of a section holds its
+    # name, its size at 8 and its place in the file at 20.
+    $entry = $Image.IndexOf(".obver`0`0", 0, [Math]::Min($Image.Length, 4096), [StringComparison]::Ordinal)
+    if ($entry -lt 0 -or $entry + 24 -gt $Image.Length) { return '' }
+    $number = { param([int]$Offset) [BitConverter]::ToUInt32([Text.Encoding]::GetEncoding(28591).GetBytes($Image.Substring($entry + $Offset, 4)), 0) }
+    $size = & $number 8
+    $start = & $number 20
+    if ($size -gt 64 -or $start + $size -gt $Image.Length) { return '' }
+    return $Image.Substring($start, $size)
+}
+
 function Assert-OpenBladeNativeRoleImage {
     param(
         [Parameter(Mandatory)][psobject]$Role,
         [Parameter(Mandatory)][string]$Images,
         [Parameter(Mandatory)][string]$Revision,
         [Parameter(Mandatory)][string]$Nonce,
+        [Parameter(Mandatory)][string]$ProductVersion,
         [Parameter(Mandatory)][string]$Compiler,
         [Parameter(Mandatory)][string[]]$PrivatePath
     )
@@ -429,6 +445,9 @@ function Assert-OpenBladeNativeRoleImage {
     # Latin-1 turns each byte into one character, so text search finds bytes.
     $latin1 = [Text.Encoding]::GetEncoding(28591)
     $bytes = $latin1.GetString([IO.File]::ReadAllBytes($image))
+    # The optimized image is the one that can lose the text, so it is checked here.
+    $version = Get-OpenBladeNativeImageVersion -Image $bytes
+    if ($version -cne $ProductVersion) { throw "The $($Role.role) image keeps the version '$version', not '$ProductVersion'." }
     foreach ($path in $PrivatePath) {
         foreach ($form in @($path.Replace('/', '\'), $path.Replace('\', '/'))) {
             foreach ($encoding in @([Text.Encoding]::UTF8, [Text.Encoding]::Unicode)) {
@@ -526,7 +545,7 @@ function New-OpenBladeNativeRolePackage {
         if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the pinned Rust toolchain.' }
         $roleRecords = @(foreach ($role in $roles) {
                 Assert-OpenBladeNativeRoleImage -Role $role -Images $images -Revision $revision -Nonce $nonce `
-                    -Compiler $toolchain.Compiler[0] -PrivatePath @($Repository, $work, $sysroot, $env:USERPROFILE)
+                    -ProductVersion $productVersion -Compiler $toolchain.Compiler[0] -PrivatePath @($Repository, $work, $sysroot, $env:USERPROFILE)
                 Copy-Item -LiteralPath (Join-Path $images "$($role.binary).exe") -Destination $staged
             })
 

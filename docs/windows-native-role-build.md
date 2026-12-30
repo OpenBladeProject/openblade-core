@@ -45,7 +45,8 @@ of that release show. A Stable program file holds the whole revision, because
 
 Each image also holds the version in a section of its own, `.obver`. Without it, the
 compiler may spread a short version over several instructions, and no one could read
-it from the file.
+it from the file. The script stops when that section of a finished image is missing
+or holds another version.
 
 The script hands the version to `build.rs` as `OPENBLADE_NATIVE_VERSION`. A bound
 build stops when it is missing, has another form, or names another product version

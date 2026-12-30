@@ -175,8 +175,15 @@ fn the_service_version_is_the_product_version() {
 
 /// This image holds the whole version in a section of its own, however the
 /// code that sends it is compiled. build.rs gives every role the same one.
+/// Only an optimized image loses a static without `#[used]`, so the generated
+/// source is checked for it; the role build checks the finished images.
 #[test]
 fn the_image_holds_its_version_in_one_piece() {
+    let source = include_str!(concat!(env!("OUT_DIR"), "/service_identity.rs"));
+    for section in [".obid", ".obver"] {
+        let kept = format!("#[used]\n#[unsafe(link_section = \"{section}\")]\nstatic ");
+        assert_eq!(source.matches(&kept).count(), 1, "{section}");
+    }
     let image = std::fs::read(std::env::current_exe().unwrap()).unwrap();
     let header = image[..4096]
         .windows(8)

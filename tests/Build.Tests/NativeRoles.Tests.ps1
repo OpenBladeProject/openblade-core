@@ -14,6 +14,11 @@ function Assert-Throws([scriptblock]$Action, [string]$Pattern) {
     if (-not $caught -or $caught -notlike $Pattern) { throw "Expected '$Pattern', got '$caught'." }
 }
 
+# A file with one section entry, for the version, and other content after it.
+function Get-RoleImageText([string]$Version, [string]$Content, [string]$Section = '.obver') {
+    return $Section.PadRight(8, "`0") + [char]$Version.Length + ("`0" * 11) + [char]32 + ("`0" * 11) + $Version + $Content
+}
+
 function Assert-True([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
@@ -107,13 +112,13 @@ try {
     $image = Join-Path $testRoot "$($role.binary).exe"
     $recordPath = Join-Path $testRoot "$($role.binary).record"
     $check = @{
-        Role = $role; Images = $testRoot; Revision = 'c' * 40; Nonce = 'd' * 64; Compiler = 'rustc 1.0.0 (test)'
+        Role = $role; Images = $testRoot; Revision = 'c' * 40; Nonce = 'd' * 64; ProductVersion = '1.2.3+cccccccc'; Compiler = 'rustc 1.0.0 (test)'
         PrivatePath = @('C:\Private Work', "C:\J$([char]0xFC)rgen", "C:\$([char]0x4F60)")
     }
-    [IO.File]::WriteAllBytes($image, [Text.Encoding]::ASCII.GetBytes('image'))
+    [IO.File]::WriteAllText($image, (Get-RoleImageText '1.2.3+cccccccc' 'image'))
     Assert-Throws { Assert-OpenBladeNativeRoleImage @check } '*wrote no service record*'
     $record = @('OpenBlade.NativeArtifactRecord.v2', ('d' * 64 + '-service'), 'service', 'x86_64-pc-windows-msvc', ('c' * 40),
-        ($role.features -join ','), 'rustc 1.0.0 (test)', 'release', '5', (Get-OpenBladeLowerSha256 $image), 'kernel32.dll,ntdll.dll',
+        ($role.features -join ','), 'rustc 1.0.0 (test)', 'release', "$((Get-Item -LiteralPath $image).Length)", (Get-OpenBladeLowerSha256 $image), 'kernel32.dll,ntdll.dll',
         ($role.capabilities -join ','), '')
     [IO.File]::WriteAllText($recordPath, $record -join "`n")
     $accepted = Assert-OpenBladeNativeRoleImage @check
@@ -127,6 +132,15 @@ try {
     }
     [IO.File]::WriteAllText($recordPath, $record[0..5] -join "`n")
     Assert-Throws { Assert-OpenBladeNativeRoleImage @check } '*differs from the reviewed recipe*'
+    # The version must be whole in its own section; the same text elsewhere does not count.
+    foreach ($text in @('1.2.3+cccccccc', (Get-RoleImageText '1.2.3+cccccccc' 'image' '.rdata'), (Get-RoleImageText '1.2.3+cccccccd' '1.2.3+cccccccc'),
+            (Get-RoleImageText '1.2.3+ccccccc' 'c'), '.obver', (Get-RoleImageText '1.2.3+cccccccc' '').Substring(0, 45))) {
+        [IO.File]::WriteAllText($image, $text)
+        $record[8] = "$($text.Length)"
+        $record[9] = Get-OpenBladeLowerSha256 $image
+        [IO.File]::WriteAllText($recordPath, $record -join "`n")
+        Assert-Throws { Assert-OpenBladeNativeRoleImage @check } "*image keeps the version *, not '1.2.3+cccccccc'*"
+    }
     foreach ($leak in @(
         [Text.Encoding]::ASCII.GetBytes('x C:\private work\src'),
         [Text.Encoding]::ASCII.GetBytes('x C:/Private Work/src'),
@@ -134,6 +148,7 @@ try {
         [Text.Encoding]::UTF8.GetBytes("x C:\J$([char]0xFC)rgen\src"),
         [Text.Encoding]::Unicode.GetBytes("C:\$([char]0x4F60)\src")
     )) {
+        $leak = [Text.Encoding]::ASCII.GetBytes((Get-RoleImageText '1.2.3+cccccccc' '')) + $leak
         [IO.File]::WriteAllBytes($image, $leak)
         $record[8] = "$($leak.Length)"
         $record[9] = Get-OpenBladeLowerSha256 $image
@@ -190,7 +205,7 @@ try {
                 'build' {
                     $binary = $args[[Array]::IndexOf($args, '--bin') + 1]
                     $builds.Add([pscustomobject]@{ Arguments = @($args); Environment = Get-OpenBladeProcessEnvironment })
-                    $content = "$binary $env:OPENBLADE_NATIVE_BUILD_NONCE $env:OPENBLADE_NATIVE_SOURCE $env:OPENBLADE_NATIVE_VERSION"
+                    $content = Get-RoleImageText $env:OPENBLADE_NATIVE_VERSION "$binary $env:OPENBLADE_NATIVE_BUILD_NONCE $env:OPENBLADE_NATIVE_SOURCE"
                     if ($case.ContainsKey('OnBuild')) { $content += & $case.OnBuild $builds.Count }
                     $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
                     [void][IO.Directory]::CreateDirectory($release)
