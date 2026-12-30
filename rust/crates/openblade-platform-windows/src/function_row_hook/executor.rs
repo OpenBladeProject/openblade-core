@@ -248,9 +248,15 @@ impl Executor {
                 hold.state = NativeState::PressUncertain;
                 match effects.display_brightness_usage(DisplayBrightnessUsage::Held(direction)) {
                     EffectOutcome::PossiblySubmitted => self.release_or_owe(effects).map(|_| ()),
-                    outcome => {
+                    // Not sent, as while the Service restarts: the usage held
+                    // before still is, and the key's release still releases it.
+                    // Failing here would end the run and lose that release.
+                    EffectOutcome::Confirmed(())
+                    | EffectOutcome::NoOp
+                    | EffectOutcome::Unsupported
+                    | EffectOutcome::NotSubmitted => {
                         hold.state = NativeState::Held;
-                        require_applied(outcome)
+                        Ok(())
                     }
                 }
             }
@@ -382,16 +388,6 @@ impl Executor {
                     NativeState::PressUncertain | NativeState::ReleaseUncertain
                 ),
             })
-    }
-}
-
-fn require_applied(outcome: EffectOutcome<()>) -> Result<(), ActionFailure> {
-    match outcome {
-        EffectOutcome::Confirmed(()) => Ok(()),
-        EffectOutcome::PossiblySubmitted => Err(ActionFailure::PossiblySubmitted),
-        EffectOutcome::NoOp | EffectOutcome::Unsupported | EffectOutcome::NotSubmitted => {
-            Err(ActionFailure::NotSubmitted)
-        }
     }
 }
 

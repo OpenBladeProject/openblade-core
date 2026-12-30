@@ -389,6 +389,44 @@ fn a_refresh_that_may_have_been_applied_is_neutralized_like_a_press() {
     assert!(slot.load(SeqCst));
 }
 
+/// The Service went away while the key was held: a refresh that was not sent
+/// leaves the hold and the run, and the key's release is asked for until the
+/// Service is back.
+#[test]
+fn an_unsent_refresh_keeps_the_hold_and_its_release_is_delivered() {
+    use Call::Native;
+    for unsent in [NotSubmitted, Unsupported, NoOp] {
+        let mut started = false;
+        let (result, control) = live(
+            [
+                (Native(Held(Increase)), Confirmed(0)),
+                (Native(Held(Increase)), unsent),
+                (Native(Held(Increase)), unsent),
+                (Native(Released), NotSubmitted),
+                (Native(Released), Confirmed(0)),
+            ],
+            |stroke, next, control| {
+                if std::mem::replace(&mut started, true) {
+                    return;
+                }
+                stroke(key(0x43, true), false);
+                let _ = next();
+                // One at a time: a repeat is coalesced into a running one.
+                for _ in 0..2 {
+                    stroke(key(0x43, true), true);
+                    let _ = next();
+                }
+                stroke(key(0x43, false), false);
+                let released = next();
+                assert!(next() - released >= RELEASE_RETRY);
+                control.stop();
+            },
+        );
+        assert_eq!(result, CLEAN, "{unsent:?}");
+        assert!(control.retired_cleanly(), "{unsent:?}");
+    }
+}
+
 #[test]
 fn failed_release_does_not_switch_routes_and_only_proven_non_submission_can_reset() {
     use Call::Native;
@@ -439,7 +477,7 @@ fn failed_release_does_not_switch_routes_and_only_proven_non_submission_can_rese
 /// of the effects and drives the hook until the run retires.
 fn live(
     calls: impl IntoIterator<Item = (Call, EffectOutcome<u8>)>,
-    mut pump: impl FnMut(&mut dyn FnMut(Stroke), &dyn Fn() -> Instant, &HookControl),
+    mut pump: impl FnMut(&mut dyn FnMut(Stroke, bool), &dyn Fn() -> Instant, &HookControl),
 ) -> (WorkerReport, HookControl) {
     let slot = Box::leak(Box::new(AtomicBool::new(false)));
     let (hook, control, worker) = FunctionRowHook::with_executor();
@@ -456,7 +494,7 @@ fn live(
         // A run that is left to retire by itself is pumped at a real pace.
         std::thread::sleep(Duration::from_millis(1));
         pump(
-            &mut |stroke| assert!(callback.route(stroke, false, now)),
+            &mut |stroke, repeat| assert!(callback.route(stroke, repeat, now)),
             &next,
             &control,
         );
@@ -487,12 +525,12 @@ fn a_refused_key_up_release_is_asked_for_again_until_it_is_taken() {
             if std::mem::replace(&mut started, true) {
                 return;
             }
-            stroke(key(0x42, true));
-            stroke(key(0x42, false));
+            stroke(key(0x42, true), false);
+            stroke(key(0x42, false), false);
             let _ = (next(), next());
             let released = next();
-            stroke(key(0x3d, true));
-            stroke(key(0x3d, false));
+            stroke(key(0x3d, true), false);
+            stroke(key(0x3d, false), false);
             let _ = next();
             let again = next();
             assert!(again - released >= RELEASE_RETRY);
@@ -522,8 +560,8 @@ fn a_retried_release_in_doubt_ends_the_run_and_is_never_sent_again() {
                 if std::mem::replace(&mut started, true) {
                     return;
                 }
-                stroke(key(0x43, true));
-                stroke(key(0x43, false));
+                stroke(key(0x43, true), false);
+                stroke(key(0x43, false), false);
                 let _ = (next(), next(), next());
             },
         );

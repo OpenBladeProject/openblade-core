@@ -151,9 +151,9 @@ struct Effects<'a, R, I> {
     /// route's repeats afresh.
     pressed: Option<Direction>,
     failure: Option<Cause>,
-    /// Why a release was not submitted, which fails the edge only when the
-    /// executor says it does.
-    unreleased: Option<Cause>,
+    /// Why a release, or a refresh of the held usage, was not submitted,
+    /// which fails the edge only when the executor says it does.
+    unsent: Option<Cause>,
 }
 
 impl<R: Relay, I: Inject> Effects<'_, R, I> {
@@ -183,10 +183,19 @@ impl<R: Relay, I: Inject> Effects<'_, R, I> {
     ) -> EffectOutcome<()> {
         let outcome = self.relay.request(operation);
         let (effect, reason) = classify(relay::reply(outcome));
-        if effect == EffectOutcome::NotSubmitted
-            && operation == Operation::DisplayUsage(wire::Usage::Released)
-        {
-            self.unreleased = Some(relay_cause(outcome));
+        let keeps_hold = match operation {
+            Operation::DisplayUsage(wire::Usage::Released) => effect == EffectOutcome::NotSubmitted,
+            Operation::DisplayUsage(wire::Usage::Held(_)) => {
+                self.holding.is_some()
+                    && matches!(
+                        effect,
+                        EffectOutcome::NotSubmitted | EffectOutcome::Unsupported
+                    )
+            }
+            _ => false,
+        };
+        if keeps_hold {
+            self.unsent = Some(relay_cause(outcome));
         } else if reason.is_some() {
             self.fail(relay_cause(outcome));
         }
@@ -326,7 +335,7 @@ impl<R: Relay, I: Inject> Actions<R, I> {
             holding: &mut self.holding,
             pressed: None,
             failure: None,
-            unreleased: None,
+            unsent: None,
         };
         let result = step(&mut self.executor, &mut effects);
         if result == Err(ActionFailure::PossiblySubmitted) {
@@ -334,9 +343,7 @@ impl<R: Relay, I: Inject> Actions<R, I> {
         }
         match (effects.failure, result) {
             (Some(cause), _) => Err(cause),
-            (None, Err(failure)) => {
-                Err(effects.unreleased.unwrap_or_else(|| failure_cause(failure)))
-            }
+            (None, Err(failure)) => Err(effects.unsent.unwrap_or_else(|| failure_cause(failure))),
             (None, Ok(())) => Ok(()),
         }
     }

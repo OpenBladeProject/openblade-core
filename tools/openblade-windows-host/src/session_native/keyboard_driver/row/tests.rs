@@ -963,6 +963,33 @@ fn the_pump_asks_again_for_a_refused_release_and_does_not_latch() {
     assert_eq!(pump.leftover(), Leftover::default());
 }
 
+/// The Service or the Agent went away while the key was held: a refresh that
+/// was not sent keeps the hold and the row, and the key's release is asked
+/// for until it is taken.
+#[test]
+fn the_pump_keeps_the_hold_of_a_refresh_that_was_not_sent() {
+    for unsent in [Answer::NotSent, Answer::Denied, Answer::Answered(BLOCKED)] {
+        let relayed = Relayed::new(Device::Rz09_0581);
+        let calls = Calls::default();
+        let relay = ScriptRelay::new(&calls);
+        let mut pump = pump(&calls, &relay, &relayed.lease);
+        assert!(pump.try_enqueue(display(Phase::Down)));
+        calls_reach(&calls, 1);
+        relay.answer(unsent);
+        relay.answer(unsent);
+        relay.answer(Answer::NotSent);
+        relay.answer(Answer::Answered(APPLIED));
+        for phase in [Phase::Repeat, Phase::Repeat, Phase::Up] {
+            assert!(pump.try_enqueue(display(phase)));
+        }
+        calls_reach(&calls, 5);
+        assert_eq!(pump.stop(), Outcome::Completed);
+        assert_eq!(take(&calls), ["u+", "u+", "u+", "u0", "u0"], "{unsent:?}");
+        assert!(!pump.guard().failed(), "{unsent:?}");
+        assert_eq!(pump.leftover(), Leftover::default(), "{unsent:?}");
+    }
+}
+
 /// The release asked for again may have been submitted: the guard latches as
 /// at a key's release, and nothing sends it again.
 #[test]
