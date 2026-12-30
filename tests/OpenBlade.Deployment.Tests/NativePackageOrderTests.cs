@@ -69,6 +69,33 @@ public sealed class NativePackageOrderTests : IDisposable
         Assert.Equal(NativeRecoveryReason.OlderThanHistory, await RefusedAsync(files, ran));
     }
 
+    // Power was lost while a version was being committed. Setup would finish that
+    // first, so an older package is refused before it and the store stays as it was.
+    [Theory]
+    [InlineData((int)NativeEpochBoundary.PhaseWritten)]
+    [InlineData((int)NativeEpochBoundary.FrontierWritten)]
+    public async Task AnInterruptedPublicationIsOrderedBeforeItIsFinished(int cut)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var ran = await WindowsNativeEpochTests.Package(files, schema: 2, sequence: 20);
+        using var older = await WindowsNativeEpochTests.Package(files, nonce: 'c', schema: 2, sequence: 19);
+        using var newer = await WindowsNativeEpochTests.Package(files, nonce: 'c', schema: 2, sequence: 21);
+        using (var epoch = WindowsNativeEpochTransaction.Begin(files, ran, Guid.NewGuid()))
+        {
+            epoch.MarkStartupSubmitted();
+            Assert.Throws<IOException>(() => epoch.CommitAfterBoundReadiness(new string('e', 64),
+                boundary => { if ((int)boundary == cut) { throw new IOException("power lost"); } }));
+        }
+        Assert.Equal(cut == (int)NativeEpochBoundary.FrontierWritten ? NativeInstallationState.InterruptedPublication : NativeInstallationState.Selected,
+            WindowsNativeRecoveryState.Inspect(files).State);
+        var before = Snapshot(files);
+        Assert.Equal(NativeRecoveryReason.OlderThanHistory, (await Assert.ThrowsAsync<NativeRecoveryException>(() =>
+            WindowsNativeInstalledSelection.OpenForSetupAsync(Trust, files.RetainFixtureView(), default, older))).Reason);
+        Assert.Equal(before, Snapshot(files));
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(Trust, files.RetainFixtureView(), default, newer);
+        Assert.Equal(NativeCanonical.Digest(ran.Record), selection!.Record.Package);
+    }
+
     [Fact]
     public async Task ASetupThatInstallsNoNativePackageIsNotOrdered()
     {

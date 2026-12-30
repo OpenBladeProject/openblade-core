@@ -125,8 +125,10 @@ native version can follow a managed one that the spare signed.
 
 The `sequence` in the manifest is the only order. For a release it is the time of
 signing in UTC seconds, one order for Stable and Nightly. The step that signs a release
-must refuse a value that is not above the newest published one. LocalDev builds count
-up by one. Version words are not compared.
+must refuse a value that is not above the newest published one, and one well above the
+current time, because a computer that ran it refuses every later release. A LocalDev
+build takes the larger of the last value plus one and the current time in .NET ticks.
+Version words are not compared.
 
 A native package never starts below the highest `sequence` that ran in the store,
 because the journals there can be newer than it can read. An equal `sequence` is a
