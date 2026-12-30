@@ -157,6 +157,12 @@ impl super::ReadSource {
                 .ended(false, self.lease.authorize(), Instant::now());
         }
     }
+    /// The pause `by` later.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn age_thermal_pause_for_tests(&self, by: std::time::Duration) {
+        let mut state = self.thermal_pause.state();
+        state.backoff = state.backoff.aged(by);
+    }
     /// `ThermalPause::end_for_tests` on this source.
     pub(in super::super) fn end_thermal_pause_for_tests(&self) {
         self.thermal_pause.end_for_tests();
