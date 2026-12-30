@@ -625,8 +625,10 @@ const OWNED_VECTORS: &str = include_str!("../../../../../tests/data/hyperboost-o
 /// confirmed state, source, pad and saved profiles, and matches its status
 /// and reply except for these deviations, each asserted literally:
 ///
-/// - An exit names the restored performance only: native restores no fan
-///   intent (the fan writer owns it), so " and fan intent" is dropped.
+/// - An exit in a build without the lifecycle triggers restores no fan intent
+///   and names the performance only, so " and fan intent" is dropped there.
+///   With them the reply is managed's (`hyperboost_lifecycle::exit_fans`
+///   covers the saved manual fans).
 /// - Entry from a confirmed Custom whose saved intent is not Custom: managed
 ///   cannot build a well-formed ownership journal for a Custom base with a
 ///   non-Custom restore intent and fails (3) before any write; native keeps
@@ -695,10 +697,14 @@ async fn managed_owned_hyperboost_vectors_replay_through_the_dispatcher() {
             result["result"]["status"].as_u64().unwrap(),
             result["result"]["message"].as_str().unwrap().to_owned(),
         );
-        let exit = managed.1.replace(
-            " performance and fan intent is restored.",
-            " performance is restored.",
-        );
+        let exit = if cfg!(feature = "service-profile-triggers-v1") {
+            managed.1.to_owned()
+        } else {
+            managed.1.replace(
+                " performance and fan intent is restored.",
+                " performance is restored.",
+            )
+        };
         let expected = match (managed, pad) {
             ((3, MANAGED_CUSTOM_ENTRY), Pad::Absent) if state == "CustomAutomatic" => {
                 (1, ENTERED.to_owned())

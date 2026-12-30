@@ -74,6 +74,8 @@
   <!-- With native package tests, the Deployment.Tests reference supplies this. -->
   <ItemGroup Condition="'$(OpenBladeNativePackageTests)' != 'true'">
     <Compile Include="../OpenBlade.Testing/NativeFixtureRoots.cs" Link="NativeFixtureRoots.cs" />
+    <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
+    <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(OpenBladeLocalDevDeployment)' != 'true'">
     <Compile Remove="LocalDevRelatedBundleCompatibilityTests.cs" />

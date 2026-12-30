@@ -11,22 +11,12 @@ use serde_json::Value;
 use super::policy::Policy;
 use crate::service_status::LightingIdleFields;
 
-/// Managed `DeviceObservationReason.RetainedPowerSource`.
-const RETAINED_POWER_SOURCE: i64 = 3;
-/// Managed `PowerSource.ExternalUnknown`.
-const EXTERNAL_UNKNOWN: usize = 3;
-
 pub(super) fn decode(fields: LightingIdleFields<'_>) -> Option<Policy> {
     // An absent reason is managed's default; a present one must be defined.
-    let reason = match fields.observation_reason {
-        None => 0,
-        Some(value) => value.as_i64().filter(|reason| (0..=3).contains(reason))?,
-    };
-    let source = if reason == RETAINED_POWER_SOURCE {
-        EXTERNAL_UNKNOWN
-    } else {
-        usize::try_from(fields.active_power_source).ok()?
-    };
+    if let Some(value) = fields.observation_reason {
+        value.as_i64().filter(|reason| (0..=3).contains(reason))?;
+    }
+    let source = usize::try_from(fields.active_power_source).ok()?;
     match fields.policies.get(source).copied().flatten() {
         None | Some(Value::Null) => Some(Policy::default()),
         Some(value) => policy(value),

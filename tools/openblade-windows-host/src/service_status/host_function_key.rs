@@ -61,28 +61,32 @@ impl Snapshot {
         })
     }
 
-    /// Managed `FunctionKeyPrimaryFromActiveProfile`: the effective laptop
-    /// behavior, which carries an application profile's override, or the
-    /// power source's own profile when that is not configured. None while
-    /// the power source is not classified.
+    /// Managed `PowerSourcePolicy.ProfileLaptopBehavior`'s primary mode: the
+    /// effective laptop behavior, which carries an application profile's
+    /// override, or the profile of the source whose preferences apply when
+    /// that is not configured or the source is not classified. No override
+    /// changes this member there. None where no profile applies.
     fn profile_function_key_primary(&self) -> Option<PrimaryMode> {
-        let retained = self
-            .feature_fields
-            .get("observationReason")
-            .and_then(Value::as_i64)
-            == Some(RETAINED_POWER_SOURCE);
-        let profile = match self.active_power_source {
-            _ if retained => return None,
+        let source = self.profile_power_source();
+        let profile = match source {
             PLUGGED_IN => &self.profiles.plugged_in,
             BATTERY => &self.profiles.battery,
             USB_C => &self.profiles.usb_c,
             _ => return None,
         };
+        // The Service's effective behavior may still be the last classified
+        // source's while Windows only reports external power.
+        let classified = self.active_power_source == source
+            && self
+                .feature_fields
+                .get("observationReason")
+                .and_then(Value::as_i64)
+                != Some(RETAINED_POWER_SOURCE);
         let behavior = self
             .feature_fields
             .get("effectiveLaptopBehavior")
             .and_then(Value::as_object)
-            .filter(|behavior| configured(behavior))
+            .filter(|behavior| classified && configured(behavior))
             .or_else(|| {
                 profile
                     .feature_fields

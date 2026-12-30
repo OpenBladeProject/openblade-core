@@ -10,6 +10,8 @@ use super::*;
 
 #[path = "hyperboost_cleanup.rs"]
 mod cleanup;
+#[path = "hyperboost_exit_fans.rs"]
+mod exit_fans;
 
 const SELECTOR_HYPERBOOST: u8 = 7;
 const SELECTOR_BALANCED: u8 = 0;

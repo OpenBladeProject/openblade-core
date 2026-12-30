@@ -303,9 +303,9 @@ impl Storage {
         let mut held = None;
         crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
             if e.fan.is_some() {
-                if e.progress == 30 {
+                if e.owns_fans() {
                     held = Some(e.clone())
-                } else if matches!(e.progress, 50 | 51) {
+                } else if e.ends_fans() {
                     held = None
                 }
             }
@@ -355,11 +355,9 @@ impl Storage {
             let mut retained = 0usize;
             crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
                 if e.fan.is_some() {
-                    if e.progress == 30 {
-                        let mut v = e.clone();
-                        v.progress = 50;
-                        retained = (serde_json::to_vec(&v)?.len() + 1) * 6;
-                    } else if matches!(e.progress, 50 | 51) {
+                    if e.owns_fans() {
+                        retained = (serde_json::to_vec(&e.widest_fan_row())?.len() + 1) * 6;
+                    } else if e.ends_fans() {
                         retained = 0;
                     }
                 }

@@ -941,7 +941,9 @@ function Set-ResourceCatalogText {
         }
         $escapedKey = ConvertTo-ResourceXmlValue `
             $key -UseNewlineCharacterReferences
-        $pattern = '(?s)(?<prefix><data\s+name="' + [regex]::Escape($escapedKey) +
+        # A catalog may write an apostrophe in a name as itself or as an entity.
+        $keyPattern = [regex]::Escape($escapedKey).Replace('&apos;', '(?:&apos;|'')')
+        $pattern = '(?s)(?<prefix><data\s+name="' + $keyPattern +
             '"[^>]*>.*?<value>)(?<value>.*?)(?<suffix></value>)'
         $matches = [regex]::Matches($Text, $pattern)
         if ($matches.Count -ne 1) {
