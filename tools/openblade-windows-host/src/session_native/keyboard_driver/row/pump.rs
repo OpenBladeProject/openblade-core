@@ -14,7 +14,7 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, sync_channel},
     },
     thread::{self, JoinHandle},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use openblade_domain::function_row::{Actions as ActionSet, Event, Phase};
@@ -117,7 +117,8 @@ enum Step {
 
 /// The thread: each work item through the guard, until the closed queue
 /// ran its final reset. While a release is due it is asked for again at its
-/// time, after what is queued.
+/// time, before what is queued, so other keys cannot postpone it. A closed
+/// queue's final reset sends it instead.
 fn run<R: Relay, I: Inject>(shared: &Shared, mut actions: Actions<R, I>) -> Actions<R, I> {
     let mut retry_at = None;
     loop {
@@ -125,6 +126,10 @@ fn run<R: Relay, I: Inject>(shared: &Shared, mut actions: Actions<R, I>) -> Acti
         let step = {
             let mut queue = shared.queue();
             loop {
+                let wait = retry_at.map(|at| at.saturating_duration_since(Instant::now()));
+                if wait == Some(Duration::ZERO) && !queue.closed() {
+                    break Step::RetryRelease;
+                }
                 match queue.next() {
                     Some(Work::Execute(event)) => break Step::Execute(event),
                     Some(Work::Reset) if queue.done() => break Step::Reset,
@@ -140,16 +145,12 @@ fn run<R: Relay, I: Inject>(shared: &Shared, mut actions: Actions<R, I>) -> Acti
                         .unwrap_or_else(PoisonError::into_inner) = actions.leftover();
                     return actions;
                 }
-                queue = match retry_at {
+                queue = match wait {
                     None => shared
                         .signal
                         .wait(queue)
                         .unwrap_or_else(PoisonError::into_inner),
-                    Some(at) => {
-                        let wait = at.saturating_duration_since(Instant::now());
-                        if wait.is_zero() {
-                            break Step::RetryRelease;
-                        }
+                    Some(wait) => {
                         shared
                             .signal
                             .wait_timeout(queue, wait)

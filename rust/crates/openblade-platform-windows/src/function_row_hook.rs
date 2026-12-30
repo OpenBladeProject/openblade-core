@@ -556,22 +556,20 @@ impl HookActions {
         self.dispatch_until(None, execute) != Next::Closed
     }
 
-    /// `dispatch`, waiting no longer than `until`. A delivery that is already
-    /// queued then comes first.
+    /// `dispatch`, waiting no longer than `until`. Past it nothing more is
+    /// taken, so queued deliveries cannot postpone what is due then.
     fn dispatch_until(
         &mut self,
         until: Option<Instant>,
         mut execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
     ) -> Next {
-        let received = match until {
+        let received = match until.map(|until| until.saturating_duration_since(Instant::now())) {
             None => self.0.recv().map_err(|_| Next::Closed),
-            Some(until) => self
-                .0
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-                .map_err(|error| match error {
-                    RecvTimeoutError::Timeout => Next::Elapsed,
-                    RecvTimeoutError::Disconnected => Next::Closed,
-                }),
+            Some(Duration::ZERO) => return Next::Elapsed,
+            Some(wait) => self.0.recv_timeout(wait).map_err(|error| match error {
+                RecvTimeoutError::Timeout => Next::Elapsed,
+                RecvTimeoutError::Disconnected => Next::Closed,
+            }),
         };
         let mut delivery = match received {
             Ok(delivery) => delivery,

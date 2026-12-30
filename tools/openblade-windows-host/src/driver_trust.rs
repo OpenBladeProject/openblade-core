@@ -247,6 +247,23 @@ pub(crate) fn content_identity(files: &[Content<'_>]) -> String {
     format!("SHA256:{digest}")
 }
 
+/// `content_identity` over each locked file's path, handle and length.
+pub(crate) fn locked_identity<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a std::fs::File, u64)>,
+) -> std::io::Result<String> {
+    let contents = files
+        .into_iter()
+        .map(|(path, file, length)| {
+            Ok(Content {
+                path,
+                length,
+                hash: content_hash(file, length)?,
+            })
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    Ok(content_identity(&contents))
+}
+
 /// The SHA256 of a verified file's `length` bytes, read from the handle that
 /// has denied writers since before the file was verified. A range that another
 /// user locked is read like the rest (`Unlocked`).

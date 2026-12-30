@@ -56,8 +56,8 @@ use windows_sys::{
 use super::package::{Machine as PackageMachine, Opened, Registry, registry_text};
 use super::paths::{self, full_path};
 use super::{
-    Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher,
-    reject, require_signature_from, validate_publishers, verify_member_algorithms,
+    MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher, reject,
+    require_signature_from, validate_publishers, verify_member_algorithms,
 };
 
 #[cfg(feature = "agent-thx-audio-v1")]
@@ -633,15 +633,9 @@ fn verified_publisher(data: &WINTRUST_DATA, description: &str) -> io::Result<Str
 
 /// Managed `ComputeObservedContentIdentity` over each locked file's hash.
 fn content_identity(files: &[LockedFile]) -> io::Result<String> {
-    let contents = files
-        .iter()
-        .map(|file| {
-            Ok(Content {
-                path: &file.path,
-                length: file.length,
-                hash: super::content_hash(&file.file, file.length)?,
-            })
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    Ok(super::content_identity(&contents))
+    super::locked_identity(
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), &file.file, file.length)),
+    )
 }

@@ -543,6 +543,62 @@ fn a_refused_key_up_release_is_asked_for_again_until_it_is_taken() {
     assert!(control.retired_cleanly());
 }
 
+/// The time of the next ask stands whatever other keys do meanwhile, and
+/// then it comes before what they have queued.
+#[test]
+fn other_keys_do_not_postpone_a_release_that_is_due() {
+    use Call::{Media, Native};
+    let edge = |action, phase| openblade_domain::function_row::Event {
+        scan_code: 0x43,
+        action,
+        phase,
+    };
+    use openblade_domain::function_row::Action::{DisplayBrightnessUp, VolumeUp};
+    let mut script = Script::new([
+        (Native(Held(Increase)), Confirmed(0)),
+        (Native(Released), NotSubmitted),
+        (Media(MediaEffect::VolumeUp), Confirmed(0)),
+    ]);
+    let mut executor = Executor::default();
+    for phase in [Phase::Down, Phase::Up] {
+        let display = edge(DisplayBrightnessUp, phase);
+        assert_eq!(executor.execute(display, &mut script), Ok(()));
+    }
+    let first = executor.retry_at(None);
+    assert!(first.is_some());
+    let volume = edge(VolumeUp, Phase::Down);
+    assert_eq!(executor.execute(volume, &mut script), Ok(()));
+    assert_eq!(executor.retry_at(first), first);
+    script.finished();
+
+    let mut script = Script::new([
+        (Native(Held(Decrease)), Confirmed(0)),
+        (Native(Released), NotSubmitted),
+        (Media(MediaEffect::VolumeUp), Confirmed(0)),
+        (Native(Released), Confirmed(0)),
+        (Media(MediaEffect::VolumeDown), Confirmed(0)),
+    ]);
+    // The first key's action lasts until the release is due.
+    script.after = Box::new(|call| {
+        if *call == Media(MediaEffect::VolumeUp) {
+            std::thread::sleep(RELEASE_RETRY);
+        }
+    });
+    let (result, control, _) = run(
+        [
+            (0x42, true, false),
+            (0x42, false, false),
+            (0x3d, true, false),
+            (0x3c, true, false),
+            (0x3d, false, false),
+            (0x3c, false, false),
+        ],
+        &mut script,
+    );
+    assert_eq!(result, CLEAN);
+    assert!(control.retired_cleanly());
+}
+
 /// The release asked for again may have been submitted: it is never sent
 /// again, and the run ends owning the hold, as at a key's release.
 #[test]

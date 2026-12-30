@@ -990,6 +990,32 @@ fn the_pump_keeps_the_hold_of_a_refresh_that_was_not_sent() {
     }
 }
 
+/// Keys queued behind a slow action wait for a release that is due by then.
+#[test]
+fn other_keys_do_not_postpone_a_release_the_pump_owes() {
+    let relayed = Relayed::new(Device::Rz09_0581);
+    let calls = Calls::default();
+    let relay = ScriptRelay::new(&calls);
+    let mut pump = pump(&calls, &relay, &relayed.lease);
+    assert!(pump.try_enqueue(display(Phase::Down)));
+    calls_reach(&calls, 1);
+    relay.answer(Answer::Answered(BLOCKED));
+    assert!(pump.try_enqueue(display(Phase::Up)));
+    calls_reach(&calls, 2);
+    let (release, gate) = channel();
+    *relay.state.gate.lock().unwrap() = Some(gate);
+    for _ in 0..3 {
+        assert!(pump.try_enqueue(keyboard()));
+    }
+    calls_reach(&calls, 3);
+    std::thread::sleep(RELEASE_RETRY);
+    release.send(()).unwrap();
+    calls_reach(&calls, 6);
+    assert_eq!(take(&calls), ["u+", "u0", "k+", "u0", "k+", "k+"]);
+    assert_eq!(pump.stop(), Outcome::Completed);
+    assert!(!pump.guard().failed());
+}
+
 /// The release asked for again may have been submitted: the guard latches as
 /// at a key's release, and nothing sends it again.
 #[test]

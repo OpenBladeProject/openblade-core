@@ -23,9 +23,9 @@ use super::paths::{
     resolve_image, resolve_service_image,
 };
 use super::{
-    MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, content_hash, inf,
-    matches_publisher, matches_publisher_identity, reject, require_signature_from,
-    validate_publishers, verify_member_algorithms,
+    Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, content_hash,
+    content_identity, inf, locked_identity, matches_publisher, matches_publisher_identity, reject,
+    require_signature_from, validate_publishers, verify_member_algorithms,
 };
 use crate::windows_protected_path::oplock_tests::Fixture;
 
@@ -1205,7 +1205,6 @@ fn a_signature_without_its_verified_signer_ends_the_check() {
 /// and its SHA256.
 #[test]
 fn the_content_identity_is_managed_byte_layout_over_file_names_and_hashes() {
-    use super::{Content, content_identity};
     use sha2::{Digest, Sha256};
     let catalog = Content {
         path: r"C:\Windows\System32\DriverStore\FileRepository\x\rzcommon.cat",
@@ -1438,11 +1437,23 @@ fn a_locked_file_has_its_content_hash() {
     let file = opened.hold.as_ref().unwrap();
     let hash = content_hash(file, 6).unwrap();
     assert_eq!(hash, <[u8; 32]>::from(Sha256::digest(b"record")));
+    let named = path.to_str().unwrap();
+    let identity = content_identity(&[Content {
+        path: named,
+        length: 6,
+        hash,
+    }]);
     let holder = locked_file(&path);
     assert_eq!(content_hash(file, 6).unwrap(), hash);
+    // The verification hands every locked file's own handle to this.
+    assert_eq!(locked_identity([(named, file, 6)]).unwrap(), identity);
     // A length the file no longer has is refused either way.
     for (length, kind) in [(5, io::ErrorKind::Other), (7, io::ErrorKind::UnexpectedEof)] {
         assert_eq!(content_hash(file, length).unwrap_err().kind(), kind);
+        assert_eq!(
+            locked_identity([(named, file, length)]).unwrap_err().kind(),
+            kind
+        );
     }
     drop(holder);
 }
