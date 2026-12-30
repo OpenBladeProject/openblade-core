@@ -1192,8 +1192,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 pendingWriteConfirmations.Set(subsystem, new(powerSource, resolved, UnknownConfirmedState,
                     NativeHandback: NativeHandbackClaim.Unresolvable));
             }
+            laptopControlExecutor.AdoptUnreadableNative();
             history.RecordSummary(ControlOperationStatus.Blocked,
-                $"{failure} Performance, fan and battery changes stay paused until it can be read.");
+                $"{failure} Performance, fan, battery and one-time laptop control changes stay paused until it can be read.");
             return;
         }
         if (adoption.Inheritance is { } inheritance) { SeedNativeInheritance(inheritance); }
@@ -5763,6 +5764,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             if (laptopControlExecutor.RequiresReconciliation)
             {
                 return new(ControlOperationStatus.Blocked, laptopControlExecutor.PendingMessage);
+            }
+            if (laptopControlExecutor.UnreadableNative is { } unreadable)
+            {
+                return unreadable;
             }
             if (!current.DeviceVerified
                 || current.WritesBlocked

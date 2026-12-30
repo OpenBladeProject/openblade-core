@@ -6,8 +6,13 @@ namespace OpenBlade.Service;
 // The one-shot laptop controls whose outcome the native Service never confirmed,
 // on their way into managed's own recovery record. Resolve makes the import
 // durable in the native handback's resolution; the caller saves the merged
-// document first. A crash between the two repeats the import, which then finds
-// every entry in place.
+// document first. A crash between the two repeats the import.
+//
+// Native's request is newer than any entry managed has for the same control.
+// Managed wrote its entry before native took over, and it submits no one-shot
+// while the import is not resolved: LaptopControlExecutor blocks on the import,
+// also after a restart, and on native evidence it cannot read. So a repeated
+// import never replaces a later request of managed.
 internal sealed record NativeOneShotImport(NativeHandbackOneShot OneShot, Func<bool> Resolve)
 {
     // Null when managed's record holds entries of another laptop: neither side's
@@ -23,10 +28,10 @@ internal sealed record NativeOneShotImport(NativeHandbackOneShot OneShot, Func<b
         foreach (ApplyOneShotLaptopControl request in Requests())
         {
             int index = entries.FindIndex(entry => entry.Requested.Control == request.Control);
+            // The reading decides about native's request. Kept instead, managed's
+            // older one would leave no trace that native's was already sent.
             if (index < 0) { entries.Add(new(request, true)); }
-            // Managed's own request stays. Native may have changed the control
-            // since, so the entry waits for a fresh read again.
-            else { entries[index] = entries[index] with { ReconciliationRequired = true }; }
+            else { entries[index] = new(request, true); }
         }
         return current with { Entries = [.. entries] };
     }

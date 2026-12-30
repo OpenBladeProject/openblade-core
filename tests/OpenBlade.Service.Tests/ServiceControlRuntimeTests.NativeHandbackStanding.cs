@@ -152,49 +152,81 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(saved, pending.Load().Sha256);
 
         // The next start finds the same record and the same unresolved item.
+        // Until that is resolved, no request of managed is submitted or saved, the
+        // user's own included, so the repeat cannot replace a newer one.
         Directory.Delete(resolution);
         var restarted = new LaptopControlExecutor(pending);
         int resolved = 0;
-        restarted.AdoptNative(new(LeftOneShot, () => { resolved++; return true; }));
+        bool published = false;
+        restarted.AdoptNative(new(LeftOneShot, () => { resolved++; return published; }));
+        await restarted.ReconcileAsync(context.Device, LaptopIdentity, CancellationToken.None);
+        foreach (bool explicitRequest in new[] { true, false })
+        {
+            LaptopControlApplyOutcome outcome = await restarted.ExecuteAsync(context.Device, LaptopIdentity, LeftAnimation with { Enabled = true }, explicitRequest, static () => true, CancellationToken.None);
+            Assert.Equal(ControlOperationStatus.Blocked, outcome.Result.Status);
+        }
+        Assert.Equal(saved, pending.Load().Sha256);
+        published = true;
         await restarted.ReconcileAsync(context.Device, LaptopIdentity, CancellationToken.None);
 
-        Assert.Equal(1, resolved);
+        Assert.Equal(2, resolved);
         Assert.False(restarted.RequiresReconciliation);
         Assert.Equal([new LaptopControlPendingEntry(LeftAnimation, false)], pending.Load().Document!.Entries);
         Assert.Equal(0, context.Device.OneShotSetCalls);
     }
 
-    // Managed's own entries keep their requests. One for a control native may have
-    // changed since waits for a fresh reading again.
-    [Fact]
-    public async Task NativeHandback_OneShotImportKeepsManagedEntries()
+    // Managed kept its own entry for a control before native took the laptop over,
+    // answered or not, for the same value or the other one. Native's request is the
+    // newer one, so the entry becomes it and waits for a reading. The profile asks
+    // for that same value and sends it neither before the reading nor after one that
+    // finds the other value.
+    [Theory]
+    [InlineData(FunctionKeyPrimaryMode.FunctionKeys, true)]
+    [InlineData(FunctionKeyPrimaryMode.FunctionKeys, false)]
+    [InlineData(FunctionKeyPrimaryMode.MultimediaKeys, true)]
+    [InlineData(FunctionKeyPrimaryMode.MultimediaKeys, false)]
+    public async Task NativeHandback_NativesNewerOneShotReplacesManagedsEntryAndIsNotSentAgain(FunctionKeyPrimaryMode managedMode, bool uncertain)
     {
         Directory.CreateDirectory(directory);
         LaptopControlPendingStore pending = ManagedOneShots();
-        var ownAnimation = LeftAnimation with { Enabled = true };
-        var ownFunctionKeys = LeftFunctionKeys with { FunctionKeyMode = FunctionKeyPrimaryMode.FunctionKeys };
-        var ownMicrophone = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+        var microphone = new LaptopControlPendingEntry(new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true), false);
         Assert.True(await pending.TrySaveAsync(null, new(1, "PRIOR", LaptopIdentity,
-            [new(ownMicrophone, false), new(ownAnimation, true), new(ownFunctionKeys, false)]), CancellationToken.None));
-        var executor = new LaptopControlExecutor(pending);
-        int resolved = 0;
-        executor.AdoptNative(new(LeftOneShot, () => { resolved++; return true; }));
-        var device = new CountingBladeDevice();
+            [microphone, new(LeftFunctionKeys with { FunctionKeyMode = managedMode }, uncertain)]), CancellationToken.None));
+        NativeHandbackStore store = HandbackStore(Left(new NativeHandbackOneShot(LaptopIdentity, null, FunctionKeyPrimary: 1, null)), out _);
+        TestContext context = CreateContext(providerAvailable: true, initialize: false, nativeHandbackStore: store,
+            profileValidator: ProfileSetValidator.CreateForDeviceCapabilities(HandbackCapabilities));
+        context.Device.ConfirmedState = SettledState;
+        context.Device.Capabilities = HandbackCapabilities with { OneShotLaptopControls = new HashSet<OneShotLaptopControl> { OneShotLaptopControl.FunctionKeyPrimary } };
+        context.Runtime.Initialize(await context.Store.LoadAsync(CancellationToken.None), PowerSource.PluggedIn,
+            PersistentOverrideState.Empty, recoveringUnexpectedExit: false, recoveringManagedRun: false);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        ProfileSet profiles = context.Runtime.GetStatus().Profiles;
+        var asked = new LaptopBehaviorProfileSettings(null, FunctionKeyPrimaryMode.MultimediaKeys, null);
+        await context.Runtime.UpdateProfilesAsync(profiles with
+        {
+            UsbC = profiles.UsbC with { LaptopBehavior = asked },
+            Battery = profiles.Battery with { LaptopBehavior = asked },
+        }, CancellationToken.None);
+        async Task ProfileAsksForItAsync(PowerSource source)
+        {
+            context.Telemetry.Current = CreateTelemetry(source);
+            await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+            Assert.Equal(source, context.Runtime.GetStatus().ActivePowerSource);
+        }
 
-        await executor.ReconcileAsync(device, LaptopIdentity, CancellationToken.None);
+        await ProfileAsksForItAsync(PowerSource.Battery);
+        Assert.Equal([microphone, new(LeftFunctionKeys, true)], pending.Load().Document!.Entries);
+        Assert.Equal("PRIOR", pending.Load().Document!.Machine);
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+        Assert.Equal(0, context.Device.OneShotSetCalls);
 
-        LaptopControlPendingDocument document = pending.Load().Document!;
-        Assert.Equal("PRIOR", document.Machine);
-        Assert.Equal([new(ownMicrophone, false), new(ownAnimation, true), new(ownFunctionKeys, true), new(LeftGamingMode, true)], document.Entries);
-        Assert.Equal(1, resolved);
-        Assert.True(executor.RequiresReconciliation);
-        // The reading decides. Managed's own request was not met, so it stays answered and unsent.
-        device.FunctionKeyPrimary = FunctionKeyPrimaryMode.MultimediaKeys;
-        device.StartupAnimationEnabled = device.GamingModeEnabled = true;
-        await executor.ReconcileAsync(device, LaptopIdentity, CancellationToken.None);
-        Assert.Equal([new(ownMicrophone, false), new(ownFunctionKeys, false)], pending.Load().Document!.Entries);
-        Assert.False(executor.RequiresReconciliation);
-        Assert.Equal(0, device.OneShotSetCalls);
+        context.Device.FunctionKeyPrimary = FunctionKeyPrimaryMode.FunctionKeys;
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        await ProfileAsksForItAsync(PowerSource.UsbC);
+        Assert.Equal([microphone, new(LeftFunctionKeys, false)], pending.Load().Document!.Entries);
+        Assert.False(context.Runtime.GetStatus().WritesBlocked);
+        Assert.Contains("will not be reapplied automatically", context.Runtime.GetStatus().Message, StringComparison.Ordinal);
+        Assert.Equal(0, context.Device.OneShotSetCalls);
     }
 
     // An import that cannot be saved drops nothing on either side: the item stays
@@ -227,8 +259,9 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(before, File.Exists(path) ? File.ReadAllBytes(path) : null);
     }
 
-    // With evidence that cannot be read, nobody knows which one-shots are open. The
-    // unconfirmed thermal and battery claims block them with every other write.
+    // With evidence that cannot be read, nobody knows which one-shots are open. They
+    // stay paused for the whole run by a rule of their own: a later start may read
+    // the evidence, and native's request must then still be the newer one.
     [Fact]
     public async Task NativeHandback_UnreadableRecordPausesOneShotWritesToo()
     {
@@ -246,6 +279,19 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.True(HistoryContains(context, "has schema 3, which this version of OpenBlade cannot read"));
         Assert.Equal((0, 0), (context.Device.OneShotSetCalls, context.Device.TotalSetterCalls));
         Assert.False(File.Exists(WindowsNativeHandbackStorage.ResolutionPath(files, HandbackEpoch)));
+
+        Assert.Contains("cannot read what the previous native service left", result.Message, StringComparison.Ordinal);
+
+        LaptopControlPendingStore pending = ManagedOneShots();
+        var executor = new LaptopControlExecutor(pending);
+        executor.AdoptUnreadableNative();
+        foreach (bool explicitRequest in new[] { true, false })
+        {
+            LaptopControlApplyOutcome outcome = await executor.ExecuteAsync(context.Device, LaptopIdentity, LeftGamingMode, explicitRequest, static () => true, CancellationToken.None);
+            Assert.Equal((ControlOperationStatus.Blocked, false), (outcome.Result.Status, outcome.StopFurtherWrites));
+        }
+        Assert.Null(pending.Load().Document);
+        Assert.Equal(0, context.Device.OneShotSetCalls);
     }
 
     // Only the last generation can hand anything back, standing state included.

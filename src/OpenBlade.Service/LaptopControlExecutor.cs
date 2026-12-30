@@ -39,6 +39,10 @@ internal sealed class LaptopControlExecutor
     // Entries the native Service left that are not in this record yet. Until they
     // are, they block like entries of this record.
     private volatile NativeOneShotImport? nativeImport;
+    // Set when the native Service may have left entries that this start cannot
+    // read. It blocks every submission of this process: a later start that can
+    // read the evidence takes native's request over managed's entry for the control.
+    private volatile ControlOperationResult? nativeUnreadable;
 
     internal LaptopControlExecutor(LaptopControlPendingStore? store)
     {
@@ -53,6 +57,11 @@ internal sealed class LaptopControlExecutor
     internal void Refresh() => loaded = store?.Load() ?? loaded;
 
     internal void AdoptNative(NativeOneShotImport import) => nativeImport = import;
+
+    internal void AdoptUnreadableNative() => nativeUnreadable = new(ControlOperationStatus.Blocked,
+        "OpenBlade cannot read what the previous native service left, so one-time laptop controls stay paused.");
+
+    internal ControlOperationResult? UnreadableNative => nativeUnreadable;
 
     // Storage only. The document is saved before the import is resolved, and a
     // step that fails leaves the import pending for the next reconciliation.
@@ -149,6 +158,10 @@ internal sealed class LaptopControlExecutor
             return Blocked(store is null ? "Laptop-control recovery storage is unavailable."
                 : string.IsNullOrWhiteSpace(identity) ? "The exact laptop identity is unavailable for recovery binding."
                 : PendingMessage);
+        }
+        if (UnreadableNative is { } unreadable)
+        {
+            return new(unreadable, Unknown, false);
         }
         LaptopControlPendingDocument document = loaded.Document ?? new(1, Environment.MachineName, identity, []);
         LaptopControlPendingDocument priorDocument = document;
