@@ -854,6 +854,32 @@ fn the_session_display_registration_reports_to_the_feed() {
     assert_eq!(display(), Some(false));
 }
 
+/// What `a_failed_display_unregistration_is_reported` runs in a process of its
+/// own: the notice goes to that process's diagnostics.
+#[test]
+#[ignore = "the child of a_failed_display_unregistration_is_reported"]
+fn failed_unregistration_child() {
+    let sink: Arc<dyn session_display::Sink> = Arc::new(Feed::default());
+    sink.unregistration_failed(5);
+}
+
+#[test]
+fn a_failed_display_unregistration_is_reported() {
+    // Without an open log the diagnostics print each event on standard error.
+    let test = concat!(module_path!(), "::failed_unregistration_child");
+    let (_, test) = test.split_once("::").unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "{child:?}");
+    let reported = String::from_utf8_lossy(&child.stderr);
+    assert!(
+        reported.contains("LightingSuppression(DisplayUnregistrationFailed(5))"),
+        "{child:?}"
+    );
+}
+
 #[test]
 fn the_wanted_state_follows_managed() {
     let idle = |minutes: u64| Some(Duration::from_secs(minutes * 60));

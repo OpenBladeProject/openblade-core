@@ -1756,19 +1756,23 @@ fn a_display_that_turns_off_during_the_launch_backoff_holds_the_next_attempt() {
 
 #[test]
 fn a_rearm_waits_for_the_display_before_it_spends_a_launch() {
-    let world = World::new([Launch::Runs(crash()), Launch::Runs(stopping())]);
-    world.borrow_mut().display = vec![(0, Some(true)), (10, Some(false)), (60_000, Some(true))];
-    stop_after(&world, 90_000);
-    assert_eq!(run(&world, false), 0);
-    let world = world.borrow();
-    let launches = world.launch_times();
-    assert!((60_000..60_500).contains(&launches[1]), "{launches:?}");
-    // The recovery wait held it, with the journal still latched: the launch
-    // found the display on.
-    assert_eq!(
-        world.published,
-        [(State::Starting, None), (State::WaitingForRelease, None)]
-    );
+    // Off, or no longer reported: neither is on.
+    for dark in [Some(false), None] {
+        let world = World::new([Launch::Runs(crash()), Launch::Runs(stopping())]);
+        world.borrow_mut().display = vec![(0, Some(true)), (10, dark), (60_000, Some(true))];
+        stop_after(&world, 90_000);
+        assert_eq!(run(&world, false), 0);
+        let world = world.borrow();
+        let launches = world.launch_times();
+        assert!((60_000..60_500).contains(&launches[1]), "{launches:?}");
+        // The recovery wait held it, with the journal still latched: the
+        // launch found the display on and published no Paused.
+        assert_eq!(
+            world.published,
+            [(State::Starting, None), (State::WaitingForRelease, None)],
+            "{dark:?}"
+        );
+    }
 }
 
 #[test]
