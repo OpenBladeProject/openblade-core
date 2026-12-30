@@ -68,7 +68,7 @@ fn a_halt_ends_only_at_a_fresh_owner_the_loop_did_not_make() {
     let loop_ = Loop::new(Box::new(Silent));
     let (owner, step) = (curve_request(), curve_request());
     assert!(!loop_.halted_for(&owner));
-    *loop_.halted.borrow_mut() = Some([owner.clone(), step.clone()]);
+    loop_.halt(Halt::Uncertain, owner.clone(), step.clone());
     assert!(loop_.halted_for(&owner));
     assert!(loop_.halted_for(&step));
     assert!(loop_.halted.borrow().is_some());

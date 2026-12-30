@@ -1796,6 +1796,9 @@ struct BatteryDiagnostic {
     request: Option<OwnedDiagnostic>,
 }
 
+/// The public message of a completed thermal read.
+const THERMAL_READ: &str = "Thermal settings read.";
+
 #[derive(Clone, Default)]
 struct Diagnostics {
     public: String,
@@ -1803,6 +1806,8 @@ struct Diagnostics {
     /// (`Snapshot::with_recovery_only`).
     recovery_only: Option<&'static str>,
     private: Option<String>,
+    /// Why the saved fan curve does not run (`Snapshot::with_curve_note`).
+    curve: Option<String>,
     battery: Option<BatteryDiagnostic>,
     caller_denied: bool,
     private_unavailable: [bool; 2],
@@ -2298,7 +2303,7 @@ impl Snapshot {
         // nothing. One without a writer has nothing to authorise, so its read
         // stays blocked.
         self.writes_blocked = !cfg!(feature = "service-thermal-mutation-v1");
-        self.set_public_message("Thermal settings read.");
+        self.set_public_message(THERMAL_READ);
         self.read_confirmation = Some(confirmation);
         self
     }
@@ -2417,7 +2422,18 @@ impl Snapshot {
 
     fn render_message(&mut self) {
         let d = &self.diagnostics;
-        let mut parts = vec![d.public.as_str()];
+        // A curve that does not run comes first, and a completed read is not
+        // named beside it: that reads as if the fans were in order.
+        let mut parts = match &d.curve {
+            Some(note) => vec![
+                note.as_str(),
+                d.public
+                    .strip_prefix(THERMAL_READ)
+                    .unwrap_or(&d.public)
+                    .trim_start(),
+            ],
+            None => vec![d.public.as_str()],
+        };
         if let Some(reason) = d.recovery_only {
             parts.push(reason);
         }
@@ -2487,15 +2503,13 @@ impl Snapshot {
             self.render_message();
         }
     }
-    /// This status with `note` after its private thermal message, which only a
+    /// This status with `note`, why the saved fan curve does not run, or
+    /// without one. It is part of the private thermal message, which only a
     /// caller of its user sees.
     #[cfg(feature = "service-fan-curve-v1")]
-    pub(crate) fn with_private_note(mut self, note: &str) -> Self {
-        if let Some(private) = &mut self.diagnostics.private {
-            private.push(' ');
-            private.push_str(note);
-            self.render_message();
-        }
+    pub(crate) fn with_curve_note(mut self, note: Option<String>) -> Self {
+        self.diagnostics.curve = note.filter(|_| self.diagnostics.private.is_some());
+        self.render_message();
         self
     }
     /// Managed `ExternalChanges`: the confirmed subsystems that changed
@@ -3246,6 +3260,7 @@ impl Snapshot {
         result.full_charge_override = false;
         result.drop_retained_private();
         result.diagnostics.private = None;
+        result.diagnostics.curve = None;
         if let Some(battery) = &mut result.diagnostics.battery {
             battery.request = None;
         }
@@ -3584,6 +3599,7 @@ impl Snapshot {
         self.copy_lighting_preferences(&mut result);
         result.carry_retained_private(self);
         result.diagnostics.private = self.diagnostics.private.clone();
+        result.diagnostics.curve = self.diagnostics.curve.clone();
         // Both accepted fan/performance deltas reaching this shared rebase
         // reconstructed and decoded private profiles before returning a status.
         // That resolves Thermal degradation only; Battery remains independent.

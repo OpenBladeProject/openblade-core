@@ -368,11 +368,14 @@ segments cost one second, which is where to look at it again. Folding would
 need a record that both readers accept in place of the original rows, and none
 exists: no segment is folded or deleted.
 
-A writer that journals on a timer would get there much sooner. Fan curves
-(`service-fan-curve-v1`, not packaged) journal a whole fan recipe for each
-applied step, at least six rows and 4 to 7 KB. One step a minute around the
-clock would seal 5 to 10 segments a day. Bound those rows, or fold, before it is
-packaged.
+Fan curves (`service-fan-curve-v1`, not packaged) meet another limit first. An
+applied step journals six rows, some 3.95 KB, and a segment is only sealed while
+the journal owns no fans. A held curve therefore seals nothing: it fills its own
+segment, which holds about 245 steps before the space kept for the fans' return
+([Room for the fans' return](windows-rust-native-fans.md#room-for-the-fans-return)).
+In a game that is one session, not days. The loop then hands the fans back and
+stops. Bound those rows before the feature is packaged: a held owner needs a
+segment that can roll around it, and settled steps that can be dropped.
 
 ## Positive managed admission and proof compatibility
 

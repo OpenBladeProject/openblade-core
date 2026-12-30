@@ -13,6 +13,9 @@ use crate::installed::readiness::thermal_mutation::{
 use openblade_domain::fan_curve::Temperatures;
 use std::cell::RefCell;
 
+#[path = "fan_journal_room.rs"]
+mod journal_room;
+
 /// The temperatures the loop's next samples answer: `None` answers nothing
 /// in time.
 #[derive(Clone, Default)]

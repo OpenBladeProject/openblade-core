@@ -684,8 +684,54 @@ That cleanup is admitted as every owner's is; the closed step scope does
 not refuse it. A confirmed low-power boundary leaves owned manual fans as
 they are and reports nothing.
 
+### Room for the fans' return
+
+While the active journal owns manual fans it cannot roll, so 64 KiB of it
+(`RETURN_RESERVE`) is for a return to Automatic and Stop's handback alone. A
+return writes at most ten rows and Stop's handback six; a curve's take some 12 KB
+together. The rule reads the journal, so it holds for every writer and after a
+restart:
+
+- A curve step, an explicit manual change, a battery change and a temporary
+  charge turned on or off keep that space free beside all they reserve
+  themselves. One that would use it is refused before its first row, and the
+  reply says to set the fans to Automatic first.
+- Manual fans taken from Automatic find that space or roll the journal first.
+  Beside a live temporary full charge the journal cannot roll, so they are
+  refused without it, and the reply says to unplug.
+- Beside an owned HyperBoost entry its own 64 KiB (`EXIT_RESERVE`) come on top.
+- A return and the cancel an unplug owes are not held to it. The cancel uses only
+  what its enable reserved.
+- A performance mode over held fans is stored without a row, and HyperBoost is
+  refused, so neither needs the rule.
+
+An explicit fan request that has no room over held fans is refused before it is
+saved, so the saved fans and the running ones still agree. That includes
+Automatic, once some thirty returns refused for another reason have used the
+64 KiB up. Stop's rows are never used, so stopping the Service still returns the
+fans.
+
+A curve step without room is not retried. The temperature may still rise, so the
+loop returns the fans to Automatic once, in the same run and under a step's
+admission, and halts. It does the same when a reconciliation's change of the
+saved fans has no room, since nothing follows the curve then. The saved fan
+settings stay. The status leads with what happened: the fans are back on
+Automatic, or they could not be returned and keep a fixed speed, or the return is
+not confirmed. A return that is not confirmed is not sent again. The halt ends at
+the next fan change, which rolls the journal first.
+
+A status never says "Thermal settings read." to the curve's user beside a refused
+or halted curve. A step refused for another reason is tried again every second,
+and until one applies the status leads with that reason.
+
 Deviations from managed:
 
+- Managed keeps no durable change record, so it refuses no step for room. It
+  hands a curve back only once the curve itself is unavailable by capability,
+  power source or performance mode (`NeedsUnavailableOwnedFanHandback`), and
+  tries again on later runs. Native's hand-back is the same write
+  (`RestoreOwnedAutomaticFansCoreAsync`): Automatic under the selector the fans
+  run, with no saved mode carried.
 - Managed's loop hands curve fans back to Automatic itself when the curve
   stops being admitted, on battery included. Native's loop writes nothing on
   battery and leaves the hand-back to the power-source reconciliation, an

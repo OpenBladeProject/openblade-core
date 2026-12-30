@@ -26,6 +26,9 @@ mod gpu_tuning_restore;
 #[cfg(feature = "service-hyperboost-v1")]
 #[path = "hyperboost_lifecycle.rs"]
 mod hyperboost_lifecycle;
+#[cfg(any(feature = "service-fan-curve-v1", feature = "service-hyperboost-v1"))]
+#[path = "journal_space.rs"]
+mod journal_space;
 #[cfg(feature = "service-power-observation-v1")]
 #[path = "power_class.rs"]
 mod power_class;

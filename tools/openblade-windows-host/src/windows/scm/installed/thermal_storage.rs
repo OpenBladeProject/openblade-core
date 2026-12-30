@@ -263,6 +263,28 @@ const EXIT_RESERVED: &str = "Nothing was sent to the laptop, because the space l
 /// can roll it to make room. The unplug's cancel always has its space; turning
 /// the charge off by hand needs more and may be refused here too.
 const ENTRY_BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
+/// The journal space that only a return to Automatic and Stop's handback may
+/// use while the active journal owns manual fans. Held fans keep the journal
+/// from rolling, so without room the fans could not return by request or at an
+/// unplug.
+///
+/// A return writes at most ten rows and Stop's handback six. The largest row,
+/// with two curves of ten points, takes 2 KB, so 64 KiB holds both twice over.
+/// A curve's return and Stop's rows take some 12 KB. A return refused before
+/// its first setter leaves two rows, so about thirty of those still leave room
+/// for the next one.
+const RETURN_RESERVE: usize = 64 * 1024;
+/// The rows of Stop's handback: 31, 40 to 43 and 50.
+const HANDBACK_ROWS: usize = 6;
+/// Why `keep_reserves` refuses a change over held fans.
+const RETURN_RESERVED: &str = "Nothing was sent to the laptop, because the space left in OpenBlade's change record is kept for returning the fans to Automatic. Set the fans to Automatic, then try again.";
+/// Why manual fans beside a live temporary charge are refused: the charge's
+/// reserved cancel must stay in the journal that holds its enable
+/// (`ENTRY_BESIDE_CHARGE`).
+const FANS_BESIDE_CHARGE: &str = "Nothing was sent to the laptop, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
+/// Why a return of held fans is refused. Only returns refused for another
+/// reason, over and over, use up `RETURN_RESERVE`; Stop's rows stay.
+const NO_RETURN_ROOM: &str = "The fans keep their speed, because OpenBlade's change record has no space left for returning them to Automatic. Restart the laptop to return them.";
 fn enters_hyperboost(destination: Destination) -> bool {
     #[cfg(feature = "service-hyperboost-v1")]
     return destination == Destination::HyperBoost;
@@ -294,6 +316,36 @@ fn keep_exit_reserve(journal: Option<&[u8]>, needed: usize) -> io::Result<()> {
     #[cfg(not(feature = "service-hyperboost-v1"))]
     let _ = (journal, needed);
     Ok(())
+}
+/// Refuses `needed` more bytes, `RETURN_RESERVE` included while the fans are
+/// `held`, where they would use a reserve (`keep_exit_reserve`). Held fans
+/// keep the journal from rolling, so what does not fit is refused.
+fn keep_reserves(journal: Option<&[u8]>, needed: usize, held: bool) -> io::Result<()> {
+    keep_exit_reserve(journal, needed)?;
+    if held && !fits(journal, needed) {
+        return Err(crate::thermal_history::capacity_refusal_because(
+            RETURN_RESERVED,
+        ));
+    }
+    Ok(())
+}
+/// Whether `needed` more bytes fit in the active journal without a roll.
+fn fits(journal: Option<&[u8]>, needed: usize) -> bool {
+    journal
+        .unwrap_or_default()
+        .len()
+        .checked_add(needed)
+        .is_some_and(|used| used <= crate::thermal_history::SEGMENT)
+}
+/// The row that took the manual fans the journal still owns.
+fn held_fans(journal: Option<&[u8]>) -> io::Result<Option<Entry>> {
+    let journal = journal.unwrap_or_default();
+    let (_, _, owners) = crate::thermal_history::rows_with_owners(journal, |_, _| Ok(()))?;
+    Ok(owners.fan)
+}
+/// The largest row `entry`'s fan request may still write.
+fn fan_row(entry: &Entry) -> io::Result<usize> {
+    Ok(serde_json::to_vec(&entry.widest_fan_row())?.len() + 1)
 }
 /// Whether the journal holds a fan change this Service owns without its
 /// handback; a journal the history cannot read counts as outstanding.
@@ -1985,6 +2037,44 @@ impl Storage {
         }
         Ok(())
     }
+    /// Why the journal has no room for an explicit fan request of `requested`
+    /// over fans it holds, before that request stores anything: `manual` fans
+    /// that would use `RETURN_RESERVE`, or a return that no longer fits, which
+    /// may carry a `custom` destination. The estimate is at least what
+    /// `record_fan` reserves for it, so a request that passes keeps both once
+    /// its intent is stored. `None` where it fits, and where the journal holds
+    /// no fans and may roll.
+    pub(super) fn held_fans_refusal(
+        &self,
+        requested: &Value,
+        manual: bool,
+        custom: bool,
+    ) -> io::Result<Option<&'static str>> {
+        /// What the request's own record adds to the held row: a curve's
+        /// targets, Custom's levels and IDs of three digits.
+        const MARGIN: usize = 256;
+        let s = self.state.lock().map_err(|_| denied())?;
+        let journal = s.journal.as_deref();
+        let Some(mut held) = held_fans(journal)? else {
+            return Ok(None);
+        };
+        let retained = fan_row(&held)? * HANDBACK_ROWS;
+        if let Some(record) = held.fan.as_mut() {
+            record.requested = requested.clone();
+        }
+        let row = fan_row(&held)? + MARGIN;
+        // As `FanRecord::setters`: four enter manual fans, which held ones may
+        // need once firmware left them, or carry Custom, and two do otherwise.
+        let setters = if manual || custom { 4 } else { 2 };
+        let own = 2 + 2 * setters;
+        let (rows, reserve, reason) = if manual {
+            (own + HANDBACK_ROWS, RETURN_RESERVE, RETURN_RESERVED)
+        } else {
+            (own, 0, NO_RETURN_ROOM)
+        };
+        let needed = row * rows + retained + s.temporary_capacity + reserve;
+        Ok((!fits(journal, needed)).then_some(reason))
+    }
     pub(super) fn record_fan(
         &self,
         mut entry: Entry,
@@ -2015,61 +2105,42 @@ impl Storage {
             }
             // Full manual operation plus owned Stop release, including two-digit
             // progress values, must fit without rollover while ownership is live.
-            let row = serde_json::to_vec(&entry.widest_fan_row())?.len() + 1;
-            let rows = if record.intent.manual() {
-                8 + 2 * record.setters()
-            } else {
-                2 + 2 * record.setters()
-            };
+            let row = fan_row(&entry)?;
+            let manual = record.intent.manual();
+            let mut rows = 2 + 2 * record.setters();
+            if manual {
+                rows += HANDBACK_ROWS;
+            }
             if row > crate::thermal_history::ROW {
                 return Err(denied());
             }
-            let mut held = None;
-            crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
-                if e.fan.is_some() {
-                    if e.owns_fans() {
-                        held = Some(e.clone());
-                    } else if e.ends_fans() {
-                        held = None;
-                    }
-                }
-                Ok(())
-            })?;
-            // A return of owned fans is never refused for an exit: they were
-            // taken from a reading out of HyperBoost, and the history admits
-            // no performance row before their return.
-            let returns_fans = held.is_some() && !record.intent.manual();
-            let retained = if let Some(old) = held {
-                (serde_json::to_vec(&old.widest_fan_row())?.len() + 1)
-                    .checked_mul(6)
-                    .ok_or_else(denied)?
-            } else {
-                0
-            };
-            let needed = row
-                .checked_mul(rows)
-                .and_then(|n| n.checked_add(retained))
-                .ok_or_else(denied)?;
-            if !returns_fans {
-                keep_exit_reserve(
-                    s.journal.as_deref(),
-                    needed.saturating_add(s.temporary_capacity),
-                )?;
+            let held = held_fans(s.journal.as_deref())?;
+            let retained = held.as_ref().map(fan_row).transpose()?.unwrap_or(0);
+            // Only manual fans leave a return to make room for.
+            let returning = if manual { RETURN_RESERVE } else { 0 };
+            let needed = [
+                row.checked_mul(rows),
+                retained.checked_mul(HANDBACK_ROWS),
+                Some(s.temporary_capacity),
+                Some(returning),
+            ]
+            .into_iter()
+            .try_fold(0usize, |total, part| total.checked_add(part?))
+            .ok_or_else(denied)?;
+            // A return of owned fans is never refused for a reserve: it is what
+            // theirs is for, they were taken from a reading out of HyperBoost,
+            // and the history admits no performance row before their return.
+            if manual || held.is_none() {
+                keep_reserves(s.journal.as_deref(), needed, held.is_some())?;
             }
-            if s.temporary_capacity > 0
-                && s.journal
-                    .as_deref()
-                    .unwrap_or_default()
-                    .len()
-                    .checked_add(needed)
-                    .and_then(|n| n.checked_add(s.temporary_capacity))
-                    .is_none_or(|n| n > crate::thermal_history::SEGMENT)
-            {
-                return Err(crate::thermal_history::capacity_refusal());
+            // Beside a live charge nothing rolls.
+            if s.temporary_capacity > 0 && !fits(s.journal.as_deref(), needed) {
+                return Err(if manual {
+                    crate::thermal_history::capacity_refusal_because(FANS_BESIDE_CHARGE)
+                } else {
+                    crate::thermal_history::capacity_refusal()
+                });
             }
-            let needed = needed
-                .checked_add(s.temporary_capacity)
-                .ok_or_else(denied)?;
             self.reserve_rows(&mut s, needed, until)?;
         }
         let mut bytes = s.journal.clone().unwrap_or_default();

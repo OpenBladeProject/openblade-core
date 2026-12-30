@@ -6,6 +6,7 @@
 //! constant fails a case rather than moving with it.
 use super::*;
 use crate::thermal_history::SEGMENT;
+use journal_space::{left, reservation, rolled, settled_rows, used};
 
 /// The space only an exit may use, 64 KiB.
 const RESERVE: usize = 65_536;
@@ -16,37 +17,6 @@ const SAVED_BATTERY: u8 = 3;
 const KEPT_FOR_EXIT: &str = "is kept for ending HyperBoost. Set the fans to Automatic, choose a different performance mode, then try again.";
 const BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
 
-/// Settled journal rows of `length` bytes. They are wide, padded with spaces,
-/// so a debug build reads a nearly full segment fast enough for the deadlines.
-fn settled_rows(length: usize) -> Vec<u8> {
-    let intent = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(b"null"));
-    let count = 2 * (length / 16_000).max(1);
-    let mut rows = Vec::with_capacity(length);
-    for n in 0..count {
-        let request = format!("aaaaaaaa-bbbb-cccc-dddd-{:012}", 100_000 + n / 2);
-        let progress = [0, 6][n % 2];
-        let row = json!({"request":request,"owner":"7".repeat(64),"user_sid":SID,"caller_pid":44,"session":7,"requested":null,"destination":1,"intent":intent,"progress":progress});
-        rows.extend(serde_json::to_vec(&row).unwrap());
-        rows.resize(length * (n + 1) / count - 1, b' ');
-        rows.push(b'\n');
-    }
-    assert_eq!(rows.len(), length);
-    rows
-}
-fn used(rig: &Rig) -> usize {
-    rig.files.read(JOURNAL).unwrap().unwrap().len()
-}
-fn left(rig: &Rig) -> usize {
-    SEGMENT - used(rig)
-}
-fn rolled(rig: &Rig) -> bool {
-    let bytes = rig.files.bytes.lock().unwrap();
-    bytes.contains_key("retained-segment")
-}
-/// The space the last accepted reservation asked for.
-fn reservation(rig: &Rig) -> usize {
-    rig.files.last_reservation.load(Ordering::Acquire)
-}
 fn charge_reserve(rig: &Rig) -> usize {
     rig.storage.temporary_capacity_for_tests().0
 }
@@ -402,7 +372,7 @@ async fn settling_an_ended_ownership_rolls_nothing() {
 /// return to Automatic: another manual change is refused.
 #[tokio::test]
 async fn manual_fans_leave_the_reserve_and_always_return() {
-    let measured = restarted_with(RESERVE * 2, SELECTOR_BALANCED).await;
+    let measured = restarted_with(RESERVE * 3, SELECTOR_BALANCED).await;
     let fan = measured.request(manual(180)).await;
     assert!(confirmed(&fan), "{fan}");
     let needed = reservation(&measured);
@@ -468,6 +438,8 @@ async fn a_change_counts_what_another_one_reserved() {
         let held = RESERVE * 3 - left(&measured);
         let reply = second(&measured).await;
         assert!(confirmed(&reply), "{reply}");
+        // The fans' own 64 KiB are part of what the second change reserves.
+        assert!(reservation(&measured) > RESERVE, "{charge_first}");
         let needed = held + reservation(&measured) + RESERVE;
 
         let short = restarted_with(needed - 1, SELECTOR_BALANCED).await;
@@ -495,7 +467,7 @@ async fn the_refusals_steps_work_in_every_state() {
         FansHeld,
         FansForeign,
     }
-    let measured = restarted_with(RESERVE * 2, SELECTOR_BALANCED).await;
+    let measured = restarted_with(RESERVE * 3, SELECTOR_BALANCED).await;
     let fan = measured.request(manual(180)).await;
     assert!(confirmed(&fan), "{fan}");
     let take = reservation(&measured);

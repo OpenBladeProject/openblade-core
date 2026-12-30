@@ -342,18 +342,8 @@ impl Storage {
     }
     pub(in super::super) fn retained_fan_binding(&self) -> io::Result<Option<String>> {
         let s = self.state.lock().map_err(|_| denied())?;
-        let mut held = None;
-        crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
-            if e.fan.is_some() {
-                if e.owns_fans() {
-                    held = Some(e.clone())
-                } else if e.ends_fans() {
-                    held = None
-                }
-            }
-            Ok(())
-        })?;
-        held.as_ref()
+        held_fans(s.journal.as_deref())?
+            .as_ref()
             .map(crate::thermal_history::battery_fan_binding)
             .transpose()
     }
@@ -398,17 +388,15 @@ impl Storage {
             largest.progress = if largest.tfc.is_some() { 72 } else { 62 };
             let row = serde_json::to_vec(&largest)?.len() + 1;
             // Preserve exact original fan handback rows as well as its transaction IDs.
-            let mut retained = 0usize;
-            crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
-                if e.fan.is_some() {
-                    if e.owns_fans() {
-                        retained = (serde_json::to_vec(&e.widest_fan_row())?.len() + 1) * 6;
-                    } else if e.ends_fans() {
-                        retained = 0;
-                    }
-                }
-                Ok(())
-            })?;
+            let held = held_fans(s.journal.as_deref())?;
+            let handback = held.as_ref().map(fan_row).transpose()?.unwrap_or(0) * HANDBACK_ROWS;
+            // An automatic cancel spends only what its enable reserved.
+            let cancels = entry.tfc.as_ref().is_some_and(|t| t.origin.is_some());
+            let retained = if held.is_some() && !cancels {
+                handback + RETURN_RESERVE
+            } else {
+                handback
+            };
             let own = match entry.tfc.as_ref().filter(|t| t.origin.is_some()) {
                 // An automatic cancel with its enable's reserved IDs also leaves
                 // room for a fresh-ID retry after its own Prepared and
@@ -431,14 +419,12 @@ impl Storage {
             if !ends_charge {
                 keep_exit_reserve(s.journal.as_deref(), needed)?;
             }
-            if s.temporary_capacity > 0
-                && s.journal
-                    .as_deref()
-                    .unwrap_or_default()
-                    .len()
-                    .checked_add(needed)
-                    .is_none_or(|n| n > crate::thermal_history::SEGMENT)
-            {
+            if held.is_some() && !cancels && !fits(s.journal.as_deref(), needed) {
+                return Err(crate::thermal_history::capacity_refusal_because(
+                    RETURN_RESERVED,
+                ));
+            }
+            if s.temporary_capacity > 0 && !fits(s.journal.as_deref(), needed) {
                 return Err(crate::thermal_history::capacity_refusal());
             }
             self.reserve_rows(&mut s, needed, until)?;

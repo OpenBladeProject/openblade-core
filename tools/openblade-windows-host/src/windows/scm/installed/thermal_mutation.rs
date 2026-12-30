@@ -225,8 +225,9 @@ pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
 #[cfg(all(test, feature = "service-fan-curve-v1"))]
 pub(super) use triggers::curve_loop::{
     CPU_UNAVAILABLE as FAN_CURVE_CPU_UNAVAILABLE, HALTED as FAN_CURVE_HALTED,
-    Sampled as FanCurveSampled, Sampler as FanCurveSampler,
-    THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY,
+    HANDED_BACK as FAN_CURVE_HANDED_BACK, NOT_HANDED_BACK as FAN_CURVE_NOT_HANDED_BACK,
+    REFUSED as FAN_CURVE_REFUSED, Sampled as FanCurveSampled, Sampler as FanCurveSampler,
+    THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY, UNCONFIRMED_HAND_BACK as FAN_CURVE_UNCONFIRMED,
 };
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness_mutation.rs"]
@@ -2056,7 +2057,7 @@ impl Runtime {
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
     /// managed's Fan Stop automation, a fan curve that waits at `query`
     /// (`Storage::waiting_curve`) or whose steps ended at an uncertain one
-    /// (`halted_curve`), the lighting override there, the
+    /// (`curve_note`), the lighting override there, the
     /// committed lighting preferences, the firmware compatibility override,
     /// and the active application and laptop behaviour of `layer`. The caller
     /// has compared the override document with `store`'s bytes
@@ -2117,10 +2118,12 @@ impl Runtime {
             projected
         };
         #[cfg(feature = "service-fan-curve-v1")]
-        let projected = match self.halted_curve() {
-            Some(halted) => projected.with_private_note(halted),
-            None => projected,
-        };
+        let projected = projected.with_curve_note(self.curve_note(
+            sid,
+            store,
+            layer.at(query)?.as_ref(),
+            query,
+        )?);
         let _ = (fresh, sid, session);
         let application = |projected: Snapshot, class| {
             projected

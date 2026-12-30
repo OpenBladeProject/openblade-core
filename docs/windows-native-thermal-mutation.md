@@ -889,6 +889,9 @@ Native differs from managed here in these ways:
     the journal, so it holds after a restart. It also holds for an entry whose
     HyperBoost something else already turned off, until a performance mode, a
     battery boundary or a Stop ends that entry in the journal.
+  - Manual fans have 64 KiB of their own on top
+    ([Room for the fans' return](windows-rust-native-fans.md#room-for-the-fans-return)).
+    Where both hold, the reply names the exit first.
   - Two changes are not held to it, because each ends something OpenBlade
     owes: turning off a live temporary full charge, which frees more space
     than it takes once it is confirmed, and returning fans OpenBlade holds to

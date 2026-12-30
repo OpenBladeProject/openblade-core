@@ -141,6 +141,32 @@ fn ac_presence_needs_windows_ac_and_the_active_client() {
     }
 }
 
+/// Why the saved fan curve does not run leads the message of the curve's own
+/// user and takes the place of a completed read. Another caller's copy keeps
+/// the read alone, and a rebase carries the note with the private message.
+#[cfg(feature = "service-fan-curve-v1")]
+#[test]
+fn a_curve_that_does_not_run_leads_its_user_s_message() {
+    let note = || Some("The curve stopped.".to_owned());
+    let mut read = status(0);
+    read.set_public_message(THERMAL_READ);
+    // Without a private message there is no user to tell.
+    assert_eq!(read.clone().with_curve_note(note()).message, THERMAL_READ);
+    let mut own = read.clone();
+    own.set_private_message("Saved fan intent.");
+    let told = own.clone().with_curve_note(note());
+    assert_eq!(told.message, "The curve stopped. Saved fan intent.");
+    assert_eq!(told.redact_private().message, read.redact_private().message);
+    assert_eq!(told.rebase_thermal_mutation(&read).message, told.message);
+    assert_eq!(told.with_curve_note(None).message, own.message);
+    // Any other public message stays.
+    own.set_public_message("Thermal settings read. HyperBoost is on.");
+    assert_eq!(
+        own.with_curve_note(note()).message,
+        "The curve stopped. HyperBoost is on. Saved fan intent."
+    );
+}
+
 /// The one version the build embeds: `Directory.Build.props`', with the
 /// channel and revision a bound build names.
 #[test]

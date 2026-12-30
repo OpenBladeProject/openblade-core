@@ -45,6 +45,13 @@ pub(super) enum FanStep {
     /// performance step stored the preset; this one stores nothing and
     /// replies to that step alone.
     Return(Destination),
+    /// The curve loop's return of the fans its owner holds, once the change
+    /// record has no room for that owner's next step
+    /// (`curve_loop::Runtime::hand_back_curve`): Automatic fans under the
+    /// selector they run, whatever fans are saved, as managed
+    /// `RestoreOwnedAutomaticFansCoreAsync`. It stores nothing.
+    #[cfg(feature = "service-fan-curve-v1")]
+    HandBack,
 }
 impl FanStep {
     /// The classes a step that stores nothing applies at.
@@ -53,6 +60,10 @@ impl FanStep {
             Self::Request => None,
             Self::Reconcile(classes) => Some(classes),
             Self::Return(_) => Some(Classes(1 << BATTERY)),
+            // The classes a curve steps at: on battery the power source's own
+            // reconciliation returns the fans.
+            #[cfg(feature = "service-fan-curve-v1")]
+            Self::HandBack => Some(Classes::of([0, 2])),
         }
     }
     /// The preset a `Return` writes.
@@ -61,6 +72,12 @@ impl FanStep {
             Self::Return(destination) => Some(destination),
             _ => None,
         }
+    }
+    fn hands_back(self) -> bool {
+        #[cfg(feature = "service-fan-curve-v1")]
+        return matches!(self, Self::HandBack);
+        #[cfg(not(feature = "service-fan-curve-v1"))]
+        false
     }
 }
 /// A fan request refused by `Refusal::Deadline` after its intent was saved.
@@ -96,6 +113,8 @@ pub(super) struct FanPermit {
     reconcile: Option<Classes>,
     // The preset a hand-over returns the owned fans with (`FanStep::Return`).
     returned: Option<Destination>,
+    // A hand-back of a stopped curve's fans (`FanStep::HandBack`).
+    hand_back: bool,
     // The curve loop's step (`FanRequest::curve`), and the targets it
     // computed from the saved curve it resolved (`resolve_fan`).
     #[cfg(feature = "service-fan-curve-v1")]
@@ -159,6 +178,8 @@ pub(super) struct FanPermit {
     // fan recipe reaches the intent from the observed state
     // (`Refusal::NoFanRecipe`), or `FAN_SELECTOR_CHANGED`.
     unsent: OnceLock<&'static str>,
+    // The journal had no room for this step's rows: it sent nothing.
+    no_room: AtomicBool,
     gpu_fence: GpuFence,
     // The GPU clock lane's observer when the Service composes one, for a
     // reconciliation's drift decision (`observe_gpu`).
@@ -247,6 +268,9 @@ impl FanPermit {
                 if let Some(reason) = crate::thermal_history::capacity_reason(e) {
                     let _ = self.unsent.set(reason);
                 }
+                if crate::thermal_history::known_capacity_refusal(e) {
+                    self.no_room.store(true, Ordering::Release);
+                }
                 remember_failure(&self.fatal, e);
             })
     }
@@ -287,6 +311,32 @@ impl FanPermit {
             return Ok(None);
         }
         Ok(desired.map(|(p, _)| p))
+    }
+    /// Why this explicit request, planned as `save`, has no room over the fans
+    /// the journal holds (`Storage::held_fans_refusal`). One that selects no
+    /// fan settings writes nothing and needs none, except a clear on
+    /// unclassified power, which hands the held fans back.
+    fn held_fans_refusal(
+        &self,
+        save: &crate::installed::readiness::thermal_storage::FanSave,
+        power: i32,
+        profile: Option<&Resolution<'_>>,
+    ) -> io::Result<Option<&'static str>> {
+        let hands_back = power == UNCLASSIFIED_EXTERNAL && self.value.is_none();
+        let manual = match &save.settings {
+            _ if hands_back => false,
+            Some(settings) => saved_intent(settings).is_some_and(FanIntent::manual),
+            None => return Ok(None),
+        };
+        let custom = !hands_back
+            && !manual
+            && save.leaving_manual
+            && matches!(
+                self.saved_preset(power, profile)?,
+                Some(Destination::Custom(_))
+            );
+        self.storage
+            .held_fans_refusal(&self.requested, manual, custom)
     }
     /// `resolve_fan` for a hand-over (`FanStep::Return`): Automatic fans with
     /// `destination`. The saved fans stay as they are, and every admission from
@@ -904,6 +954,13 @@ impl Permit for FanPermit {
                     power,
                     profile,
                 )?;
+                // Over held fans the journal cannot roll. A request it has no
+                // room for would change the saved fans and not the running
+                // ones, so it stores nothing.
+                if let Some(reason) = self.held_fans_refusal(&plan, power, profile)? {
+                    let _ = self.unsent.set(reason);
+                    return Ok(None);
+                }
                 self.storage
                     .save_fan(self.value.clone(), self.settings.clone(), power)?;
                 (plan.leaving_manual, Some(plan.settings))
@@ -938,6 +995,12 @@ impl Permit for FanPermit {
         {
             *self.excluded.lock().map_err(|_| io::ErrorKind::Other)? = Some(exclusion);
             return Ok(None);
+        }
+        if self.hand_back {
+            self.returning.store(true, Ordering::Release);
+            *self.selected.lock().map_err(|_| io::ErrorKind::Other)? =
+                Some((power, settings.unwrap_or(Value::Null)));
+            return Ok(FanIntent::checked(0, 3700).map(|intent| (intent, None)));
         }
         let Some(settings) = settings else {
             return Ok(None);
@@ -2006,6 +2069,7 @@ impl Runtime {
             settings,
             reconcile,
             returned: step.returned(),
+            hand_back: step.hands_back(),
             #[cfg(feature = "service-fan-curve-v1")]
             curve,
             #[cfg(feature = "service-fan-curve-v1")]
@@ -2034,6 +2098,7 @@ impl Runtime {
             until: deadline,
             thermal_pending: AtomicBool::new(false),
             unsent: OnceLock::new(),
+            no_room: AtomicBool::new(false),
             gpu_fence: self.gpu_fence(),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu: self.gpu.get().map(|lane| {
@@ -2142,6 +2207,17 @@ impl Runtime {
         } else if !permit.storage.outstanding_fan() && !permit.storage.pending() {
             self.fan_owner.borrow_mut().take();
         }
+        #[cfg(feature = "service-fan-curve-v1")]
+        if permit.no_room.load(Ordering::Acquire) && !permit.hand_back {
+            self.curve_out_of_room();
+        }
+        #[cfg(feature = "service-fan-curve-v1")]
+        if matches!(step, FanStep::Request)
+            && permit.accepted.load(Ordering::Acquire)
+            && !permit.storage.outstanding_fan()
+        {
+            self.curve_handed_over();
+        }
         // Whatever this step journaled reached its confirmed end.
         let settled = !permit.storage.pending()
             && (permit.owned.load(Ordering::Acquire)
@@ -2202,6 +2278,9 @@ impl Runtime {
                 "Fan override intent was stored."
             };
             refused = format!("{stored} Hardware result: {reason}");
+            &refused
+        } else if let Some(reason) = permit.unsent.get() {
+            refused = format!("The saved fan setting was not changed. {reason}");
             &refused
         } else if permit.accepted.load(Ordering::Acquire) {
             if permit.value.is_none() {
