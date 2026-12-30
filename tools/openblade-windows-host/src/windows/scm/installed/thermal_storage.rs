@@ -241,14 +241,18 @@ const HYPERBOOST_ROOM: usize = crate::thermal_history::SEGMENT / 4;
 /// first setter leaves two rows, 0.6 KB for a preset, so about a hundred of
 /// those still leave room for the next one.
 const EXIT_RESERVE: usize = 64 * 1024;
-/// Why `keep_exit_reserve` refuses a change. A performance mode also ends an
-/// ownership whose HyperBoost something else already turned off.
+/// Why `keep_exit_reserve` refuses a change. The journal can still name an
+/// entry whose HyperBoost something else already turned off, so the text does
+/// not say that it is on, and its steps end the entry either way: a performance
+/// mode that firmware does not show yet writes the row that ends it, and only
+/// under Automatic fans.
 #[cfg(feature = "service-hyperboost-v1")]
-const EXIT_RESERVED: &str = "Nothing was sent to the laptop, because the space left in OpenBlade's change record is kept for turning HyperBoost off. Turn HyperBoost off or choose a performance mode, then try again.";
+const EXIT_RESERVED: &str = "Nothing was sent to the laptop, because the space left in OpenBlade's change record is kept for ending HyperBoost. Set the fans to Automatic, choose a different performance mode, then try again.";
 /// Why an entry beside a live temporary charge is refused: the charge's
 /// reserved cancel must stay in the journal that holds its enable, so nothing
-/// can roll it to make room.
-const ENTRY_BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Turn temporary full charge off, then try again.";
+/// can roll it to make room. The unplug's cancel always has its space; turning
+/// the charge off by hand needs more and may be refused here too.
+const ENTRY_BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
 fn enters_hyperboost(destination: Destination) -> bool {
     #[cfg(feature = "service-hyperboost-v1")]
     return destination == Destination::HyperBoost;
@@ -1034,7 +1038,7 @@ impl Storage {
     /// OpenBlade's own, which the lifecycle exits leave. A poisoned state or
     /// an unreadable journal reads as not owned, so the reading stays
     /// external and nothing is written. A rollover moves rows into a sealed
-    /// segment, so only an exit or another entry may roll an owned one
+    /// segment, so no fan or battery change may roll an owned one
     /// (`keep_exit_reserve`).
     #[cfg(all(
         feature = "service-hyperboost-v1",

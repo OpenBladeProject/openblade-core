@@ -13,8 +13,8 @@ const RESERVE: usize = 65_536;
 const ENTRY_ROOM: usize = 262_144;
 /// The selector of the preset the profiles save for battery.
 const SAVED_BATTERY: u8 = 3;
-const KEPT_FOR_EXIT: &str = "is kept for turning HyperBoost off. Turn HyperBoost off or choose a performance mode, then try again.";
-const BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Turn temporary full charge off, then try again.";
+const KEPT_FOR_EXIT: &str = "is kept for ending HyperBoost. Set the fans to Automatic, choose a different performance mode, then try again.";
+const BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
 
 /// Settled journal rows of `length` bytes. They are wide, padded with spaces,
 /// so a debug build reads a nearly full segment fast enough for the deadlines.
@@ -100,6 +100,16 @@ async fn limit(rig: &Rig, n: u32, percent: u8) -> Value {
     let value = json!({"chargeLimitPercent":percent});
     rig.request(battery_request(n, "setBatteryPolicy", value))
         .await
+}
+fn manual(n: u32) -> Value {
+    fan_request(n, Some(1), 3700)
+}
+fn fans(rig: &Rig) -> [u8; 2] {
+    rig.port.state.lock().unwrap().fans
+}
+/// Whether firmware's temporary full charge is on.
+fn charging(rig: &Rig) -> bool {
+    rig.port.state.lock().unwrap().temporary_raw & 4 != 0
 }
 async fn full_charge(rig: &Rig, n: u32, on: bool) -> Value {
     let request = battery_request(n, "setFullChargeOverride", json!(on));
@@ -243,10 +253,10 @@ async fn an_explicit_exit_without_room_still_rolls() {
 }
 
 /// A live temporary full charge beside an owned HyperBoost, turned on with the
-/// last space the exit does not keep: turning the charge off by hand is accepted, since a
-/// confirmed off gives back more than it takes, and the cancel an unplug owes
-/// keeps the space its enable reserved. Both leave the entry where it is, and
-/// the exit works after them.
+/// last space the exit does not keep: turning it on again is refused, but
+/// turning it off by hand is accepted, since a confirmed off gives back more
+/// than it takes, and the cancel an unplug owes keeps the space its enable
+/// reserved. Both leave the entry where it is, and the exit works after them.
 #[tokio::test]
 async fn a_live_charge_always_ends_beside_an_owned_entry() {
     let measured = owned_with(RESERVE * 2).await;
@@ -257,11 +267,14 @@ async fn a_live_charge_always_ends_beside_an_owned_entry() {
         let rig = owned_with(RESERVE + needed).await;
         let on = full_charge(&rig, 901, true).await;
         assert!(confirmed(&on), "{on}");
-        assert!(charge_reserve(&rig) > 0);
+        assert!(charge_reserve(&rig) > 0 && charging(&rig));
+        let (rows, sent) = (used(&rig), writes(&rig));
+        let again = full_charge(&rig, 902, true).await;
+        assert_kept_for_exit(&rig, &again, rows, sent);
         if unplugged {
             unplug(&rig);
             rig.process_power_source().await.unwrap();
-            assert_eq!(charge_reserve(&rig), 0);
+            assert!(charge_reserve(&rig) == 0 && !charging(&rig));
             assert!(owns(&rig) && !rolled(&rig) && !pending(&rig));
             tick(&rig).await;
             assert!(!owns(&rig) && !rolled(&rig) && !pending(&rig));
@@ -269,17 +282,41 @@ async fn a_live_charge_always_ends_beside_an_owned_entry() {
         } else {
             let off = full_charge(&rig, 903, false).await;
             assert!(confirmed(&off), "{off}");
-            assert_eq!(charge_reserve(&rig), 0);
+            assert!(charge_reserve(&rig) == 0 && !charging(&rig));
             assert!(left(&rig) >= RESERVE);
             assert_stop_exits(&rig).await;
         }
     }
 }
 
+/// Only a charge with space reserved in this process gives any back. Without
+/// one, as after a restart, an off is a change like any other: each would take
+/// 1.4 KB for good and the 47th would roll the entry away. Once the entry ends
+/// the off is accepted.
+#[tokio::test]
+async fn an_off_without_a_live_charge_leaves_the_reserve() {
+    for on_in_firmware in [false, true] {
+        let rig = owned_with(RESERVE + 1000).await;
+        if on_in_firmware {
+            rig.port.state.lock().unwrap().temporary_raw = 4;
+        }
+        let (rows, sent) = (used(&rig), writes(&rig));
+        for n in 901..904 {
+            let off = full_charge(&rig, n, false).await;
+            assert_kept_for_exit(&rig, &off, rows, sent);
+        }
+        let exit = hyperboost(&rig, 7, false).await;
+        assert!(confirmed(&exit) && !owns(&rig), "{exit}");
+        let off = full_charge(&rig, 910, false).await;
+        assert!(confirmed(&off) && !charging(&rig), "{off}");
+        stop(&rig).await.unwrap();
+    }
+}
+
 /// An entry beside a live temporary full charge cannot roll the journal the
 /// charge's reserved cancel is in, so it needs its rows, the cancel and the
 /// exit's 64 KiB as they are. One byte short of that it is refused before
-/// anything is sent, and the charge can still end. With them it is accepted
+/// anything is sent. With them it is accepted
 /// without the 256 KiB an entry otherwise asks for.
 #[tokio::test]
 async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
@@ -307,12 +344,24 @@ async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
     assert_eq!((used(&short), writes(&short)), (rows, sent));
     assert!(!owns(&short) && !rolled(&short) && !pending(&short));
     assert_eq!(charge_reserve(&short), cancel);
-    let off = full_charge(&short, 802, false).await;
-    assert!(confirmed(&off) && !rolled(&short), "{off}");
-    // Without the charge the entry rolls and is accepted.
-    let entered = hyperboost(&short, 2, true).await;
-    assert!(confirmed(&entered) && rolled(&short), "{entered}");
     stop(&short).await.unwrap();
+
+    // The reply names the unplug, not an off by hand: with little more than
+    // the reserved cancel left an off is refused, and the unplug still works.
+    let little = charged(charge + cancel + 1000).await;
+    let entered = hyperboost(&little, 1, true).await;
+    assert_eq!(entered["result"]["message"], BESIDE_CHARGE, "{entered}");
+    let off = full_charge(&little, 802, false).await;
+    assert!(!confirmed(&off) && charging(&little), "{off}");
+    unplug(&little);
+    little.process_power_source().await.unwrap();
+    assert!(!charging(&little) && !pending(&little));
+    tick(&little).await;
+    replug(&little, 15);
+    tick(&little).await;
+    let entered = hyperboost(&little, 2, true).await;
+    assert!(confirmed(&entered) && owns(&little), "{entered}");
+    stop(&little).await.unwrap();
 
     for unplugged in [false, true] {
         let fits = charged(needed).await;
@@ -323,7 +372,7 @@ async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
         if unplugged {
             unplug(&fits);
             fits.process_power_source().await.unwrap();
-            assert_eq!(fits.port.state.lock().unwrap().temporary_raw & 1, 0);
+            assert!(!charging(&fits));
             tick(&fits).await;
             assert!(!owns(&fits) && !rolled(&fits) && !pending(&fits));
             stop(&fits).await.unwrap();
@@ -349,11 +398,10 @@ async fn settling_an_ended_ownership_rolls_nothing() {
 
 /// Firmware left the owned HyperBoost outside OpenBlade, and the user takes
 /// manual fans. The entry keeps its space until the journal settles it, so the
-/// fans are refused one byte short of it, and choosing a performance mode
-/// settles it.
+/// fans are refused one byte short of it. Fans that were accepted may only
+/// return to Automatic: another manual change is refused.
 #[tokio::test]
-async fn manual_fans_leave_the_reserve_and_a_performance_mode_ends_it() {
-    let manual = |n| fan_request(n, Some(1), 3700);
+async fn manual_fans_leave_the_reserve_and_always_return() {
     let measured = restarted_with(RESERVE * 2, SELECTOR_BALANCED).await;
     let fan = measured.request(manual(180)).await;
     assert!(confirmed(&fan), "{fan}");
@@ -363,21 +411,120 @@ async fn manual_fans_leave_the_reserve_and_a_performance_mode_ends_it() {
     let (rows, sent) = (used(&short), writes(&short));
     let fan = short.request(manual(180)).await;
     assert_kept_for_exit(&short, &fan, rows, sent);
-    let performance = short.set(20, value(2, 1)).await;
-    assert!(confirmed(&performance), "{performance}");
-    assert!(!owns(&short) && !rolled(&short));
     stop(&short).await.unwrap();
 
-    // The return of the fans it accepted is never refused for the reserve.
     let fits = restarted_with(RESERVE + needed, SELECTOR_BALANCED).await;
     let fan = fits.request(manual(180)).await;
     assert!(confirmed(&fan), "{fan}");
-    let held = |rig: &Rig| rig.port.state.lock().unwrap().fans;
-    assert_eq!(held(&fits), [1; 2]);
+    assert_eq!(fans(&fits), [1; 2]);
+    let (rows, sent) = (used(&fits), writes(&fits));
+    let faster = fits.request(fan_request(181, Some(1), 3900)).await;
+    assert_kept_for_exit(&fits, &faster, rows, sent);
     let back = fits.request(fan_request(190, None, 0)).await;
     assert!(confirmed(&back), "{back}");
-    assert_eq!(held(&fits), [0; 2]);
+    assert_eq!(fans(&fits), [0; 2]);
     assert!(!fits.storage.outstanding_fan() && !rolled(&fits));
     stop(&fits).await.unwrap();
     assert!(!owns(&fits));
+}
+
+/// Automatic is a return only of fans OpenBlade holds. Fans something else
+/// made manual are not, and with no held fans the journal could roll, so that
+/// request leaves the reserve as any other does.
+#[tokio::test]
+async fn automatic_for_fans_openblade_does_not_hold_leaves_the_reserve() {
+    let rig = restarted_with(RESERVE + 1000, SELECTOR_BALANCED).await;
+    rig.port.state.lock().unwrap().fans = [1; 2];
+    let (rows, sent) = (used(&rig), writes(&rig));
+    let back = rig.request(fan_request(190, None, 0)).await;
+    assert_kept_for_exit(&rig, &back, rows, sent);
+    assert_eq!(fans(&rig), [1; 2]);
+    stop(&rig).await.unwrap();
+}
+
+/// What another change holds in the journal counts beside its own rows: the
+/// cancel of a live charge for a fan change, and the return of held fans for a
+/// battery change. One byte short of both and the reserve it is refused.
+#[tokio::test]
+async fn a_change_counts_what_another_one_reserved() {
+    for charge_first in [true, false] {
+        let first = async |rig: &Rig| {
+            let reply = if charge_first {
+                full_charge(rig, 901, true).await
+            } else {
+                rig.request(manual(180)).await
+            };
+            assert!(confirmed(&reply), "{reply}");
+        };
+        let second = async |rig: &Rig| {
+            if charge_first {
+                rig.request(manual(181)).await
+            } else {
+                limit(rig, 902, 55).await
+            }
+        };
+        let measured = restarted_with(RESERVE * 3, SELECTOR_BALANCED).await;
+        first(&measured).await;
+        let held = RESERVE * 3 - left(&measured);
+        let reply = second(&measured).await;
+        assert!(confirmed(&reply), "{reply}");
+        let needed = held + reservation(&measured) + RESERVE;
+
+        let short = restarted_with(needed - 1, SELECTOR_BALANCED).await;
+        first(&short).await;
+        let (rows, sent) = (used(&short), writes(&short));
+        let reply = second(&short).await;
+        assert_kept_for_exit(&short, &reply, rows, sent);
+
+        let fits = restarted_with(needed, SELECTOR_BALANCED).await;
+        first(&fits).await;
+        let reply = second(&fits).await;
+        assert!(confirmed(&reply), "{charge_first}: {reply}");
+    }
+}
+
+/// The steps the refusal names end the entry in every state it is given in, so
+/// the refused change is then accepted: HyperBoost is on, firmware already left
+/// it, and firmware left it and the fans are manual, held by OpenBlade or not.
+#[tokio::test]
+async fn the_refusals_steps_work_in_every_state() {
+    #[derive(Clone, Copy, Debug)]
+    enum State {
+        On,
+        Left,
+        FansHeld,
+        FansForeign,
+    }
+    let measured = restarted_with(RESERVE * 2, SELECTOR_BALANCED).await;
+    let fan = measured.request(manual(180)).await;
+    assert!(confirmed(&fan), "{fan}");
+    let take = reservation(&measured);
+    for state in [State::On, State::Left, State::FansHeld, State::FansForeign] {
+        let rig = match state {
+            State::On => owned_with(RESERVE + 1000).await,
+            State::FansHeld => restarted_with(RESERVE + take, SELECTOR_BALANCED).await,
+            _ => restarted_with(RESERVE + 1000, SELECTOR_BALANCED).await,
+        };
+        match state {
+            State::FansHeld => {
+                let fan = rig.request(manual(180)).await;
+                assert!(confirmed(&fan), "{fan}");
+            }
+            State::FansForeign => rig.port.state.lock().unwrap().fans = [1; 2],
+            _ => {}
+        }
+        let (rows, sent) = (used(&rig), writes(&rig));
+        let refused = limit(&rig, 901, 55).await;
+        assert_kept_for_exit(&rig, &refused, rows, sent);
+        // Automatic returns the fans OpenBlade holds. For others it only saves
+        // the choice, and the performance mode sets them.
+        rig.request(fan_request(190, None, 0)).await;
+        let performance = rig.set(20, value(2, 1)).await;
+        assert!(confirmed(&performance), "{state:?}: {performance}");
+        assert_eq!((selectors(&rig), fans(&rig)), ([2; 2], [0; 2]), "{state:?}");
+        assert!(!owns(&rig) && !rolled(&rig), "{state:?}");
+        let change = limit(&rig, 902, 55).await;
+        assert!(confirmed(&change), "{state:?}: {change}");
+        stop(&rig).await.unwrap();
+    }
 }
