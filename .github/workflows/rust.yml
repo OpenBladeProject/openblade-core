@@ -1563,14 +1563,17 @@ jobs:
               ($agentPerformanceShortcut + 'session_native::log_health'),
               ($agentPerformanceShortcut + 'session_native::crash_report'),
               # A late user return ends either exit at a clear gate.
-              ($coolingPadExits + 'cleanup_admission'))) {
+              ($coolingPadExits + 'cleanup_admission'),
+              # The automatic battery step with its admission lost at each of
+              # its checks: about two minutes, so in this lane alone.
+              ($complete + 'lost_at_any_check' + '--ignored'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
             $ran++
             # Capture the exit code instead of throwing, so the output is printed first.
             $PSNativeCommandUseErrorActionPreference = $false
-            $output = cargo test --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $run[0] --features $run[1] -- $run[2]
+            $output = cargo test --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $run[0] --features $run[1] -- $run[2] @($run | Select-Object -Skip 3)
             $exit = $LASTEXITCODE
             $output
             if ($exit -ne 0) {

@@ -3467,9 +3467,14 @@ Differences from managed:
   transition.
 - A battery setter that may have been submitted and was not confirmed fences
   every later write until the handback to managed resolves it. Managed reads
-  the policy back and goes on. A battery percentage or a lock notice between
-  the setter and its confirmation does not end it there (`InFlight`); an
-  unplug, a suspend, another user or a lost admission does.
+  the policy back and goes on. A battery percentage between the setter and
+  its confirmation does not end it there (`InFlight`). An unplug, a suspend, a
+  lock, another user or any other lost admission does.
+- A user's battery startup stays open until the saved policy was matched or
+  confirmed, so a step that was refused or skipped leaves it open. A policy
+  set outside OpenBlade after such a step is overwritten once, at the next
+  trigger. Managed ends its startup with the first transition, whether or not
+  the battery policy was written, and would keep that policy.
 - The status base reports 3 for any power but battery, and only a step's own
   adapter reading tells the two classified external classes apart. On AC a
   save is compared at both and reconciles at the classes it changed; a step
