@@ -75,6 +75,11 @@ Native paths:
   status writer (`publish`), and, outside tests, the Windows machines and
   Raw Input sink (`system`), the helper and worker entry (`host`) and the
   Agent role (`role`).
+- `tools/openblade-windows-host/src/session_native/session_display.rs`: this
+  session's display state from its power-setting notification (managed
+  `WindowsSessionDisplayStateSource`), shared by the driver supervisor, its
+  worker and the
+  [lighting suppression role](windows-native-agent-lighting-policy.md).
 - `tools/openblade-windows-host/src/session_native/ui_preferences/input.rs`:
   the keyboard backend reader and the polled preference the function row and
   SnapTap share.
@@ -130,11 +135,40 @@ Native paths:
   temporary file and an atomic replace, from a writer thread that keeps one
   pending status and drops older ones. The hook thread never touches a file.
 
+## Standby and the session display
+
+A resume in Modern Standby can arrive with the screen still off, where a
+worker's file writes can stall past its watchdog. With the Razer driver, the
+supervisor and its worker therefore each register for the session display
+state and wait for it, for SnapTap and the function row alike, as managed does
+([SnapTap](snap-tap.md)). Dimmed counts as on. A state Windows has not
+reported yet is neither on nor off.
+
+- **Launch.** The supervisor registers before it owns a journal. Before every
+  launch attempt it waits until the display is on and publishes `Paused`,
+  outside the worker watchdog and the rearm budget. A stop during the wait
+  closes the journal and launches nothing. The worker's start time is taken
+  after the wait, so an older status or evidence is never taken for its own.
+- **Hook setup.** The worker waits for its own first notification with
+  heartbeats. An off display ends it with the clean pause before any hook. The
+  display is checked again right before each hook and the subscription is
+  submitted.
+- **Rearm.** After an exit, the next worker also needs the display on.
+- **Working subscription.** A display that turns off later does not end it.
+- **Ownership record.** Recording an owned hook after its readback gets the
+  same 10-second heartbeat budget as a device admission. Driver requests keep
+  the input budget.
+- **Killed worker.** One killed for a stall has 6 seconds more to prove its
+  exit, so its hooks can still be cleaned up. A requested stop does not wait
+  longer, and a worker is killed once.
+
 ## Not part of this stage
 
 - Physical validation of the native hook and of the driver backend: callback
   and SendInput order, typematic takeover, session and desktop transitions,
   the driver subscription, its cleanup and the helper and worker lifetimes.
+- A real display notification in the helper or the worker, and a Modern
+  Standby cycle with the driver selected.
 
 ## Deviations from managed
 
@@ -285,6 +319,9 @@ The Agent's driver coordinator and the helper and worker modes differ in:
 - The selection is the polled preference the Windows-hook role reads.
 - The helper's `UnsupportedModel` write for the function row marks its
   status writer failed when it fails, where managed's exception ends the run.
+- The helper and worker do not report a failed display unregistration, where
+  managed throws from its `Dispose`: each registration is released as its
+  process ends.
 - The supervisor does not read its worker's progress record; it creates the
   record for the worker's diagnostics only.
 
@@ -314,9 +351,9 @@ admission rows.
 `snap-tap-driver-worker-vectors.txt`, recorded by
 `SnapTapDriverWorkerNativeVectorTests`, holds the worker's rows: the input
 processor, delivery tracker, output gate and progress record, which the
-platform crate replays, and the pause, release, failure and stop decisions,
-which the Agent replays before running the worker over a scripted driver,
-desktop and supervisor. No test opens the RzCommon device, enumerates
+platform crate replays, and the setup, pause, release, failure and stop
+decisions, which the Agent replays before running the worker over a scripted
+driver, desktop and supervisor. No test opens the RzCommon device, enumerates
 devices or creates the mutation gate.
 
 `function-row-driver-context-vectors.txt`, recorded by
@@ -338,13 +375,15 @@ primary mode and Fn resets), which the Agent's relayed status replays.
 `snap-tap-driver-supervisor-vectors.txt`, recorded by
 `SnapTapDriverSupervisorNativeVectorTests` from the managed supervisor and
 owned-hook evidence, holds the supervisor's rows: heartbeat budgets, the
-rearm budget, backoff and wait, clean pauses and matching failures, the stop
-outcome, journal discard, retry and start rules, published failures,
-admission exit codes, journal and evidence bytes and latch, evidence
-validation and the terminated-owner read. The Agent replays them
-(`supervisor` filter), then runs whole supervisor runs over a simulated
-machine, hook table, store, clock and worker processes: crashes, aborts,
-hangs past the stop wait, unrequested exits, failed launches, a supervisor
+rearm budget, backoff and wait, the wait for the display, the proof of a
+killed worker's exit, clean pauses and matching failures, the stop outcome,
+journal discard, retry and start rules, published failures, admission exit
+codes, journal and evidence bytes and latch, evidence validation and the
+terminated-owner read. The Agent replays them (`supervisor` filter), then runs
+whole supervisor runs over a simulated machine, hook table, store, clock and
+worker processes: crashes, aborts,
+hangs past the stop wait, late exits after a kill, a display that is off or
+not reported, unrequested exits, failed launches, a supervisor
 terminated mid-cleanup, journal write failures, changed hook ownership, an
 exhausted budget, clean pauses, explicit retry and admission failures.
 

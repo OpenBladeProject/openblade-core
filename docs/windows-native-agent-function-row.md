@@ -497,6 +497,10 @@ until it retired cleanly or was settled, so the coordinator never takes a row
 the hook holds; the coordinator's ownership changes end the backoff of an ownership
 refusal and note the next refusal again
 ([SnapTap](windows-native-agent-snap-tap.md#deviations-from-managed)).
+A row the Razer driver serves also waits for the session display after a
+standby, in the driver supervisor and its worker
+([SnapTap](windows-native-agent-snap-tap.md#standby-and-the-session-display));
+the Windows hook does not read the display.
 Then the shared reader reads
 `function-row-driver-ownership.json` and `snaptap-driver-ownership.json`,
 which can hold a combined or legacy session, as managed
