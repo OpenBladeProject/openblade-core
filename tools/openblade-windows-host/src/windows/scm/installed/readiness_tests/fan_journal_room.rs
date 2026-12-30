@@ -6,7 +6,8 @@
 //! rather than moving with it.
 use super::*;
 use crate::installed::readiness::thermal_mutation::{
-    FAN_CURVE_HANDED_BACK, FAN_CURVE_NOT_HANDED_BACK, FAN_CURVE_REFUSED, FAN_CURVE_UNCONFIRMED,
+    FAN_CURVE_HANDED_BACK, FAN_CURVE_HANDING_BACK, FAN_CURVE_NOT_HANDED_BACK, FAN_CURVE_REFUSED,
+    FAN_CURVE_UNCONFIRMED,
 };
 use crate::thermal_history::SEGMENT;
 use journal_space::{at_power_read, left, reservation, rolled, settled_rows, stopped_return, used};
@@ -217,10 +218,71 @@ async fn a_step_leaves_the_return_64_kib() {
     short.stop().await;
 }
 
-/// A hand-back refused before its first setter is not tried again. The fans
-/// keep their speed, the status says so and what to do, and that works.
+/// The fans follow the curve while the journal has no room for the 4,500 RPM a
+/// Game rule asks for, so the loop is to hand them back at its next run.
+async fn returning() -> (Rig, Script) {
+    let (rig, script) = full_by(Saved::Profile).await;
+    report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some(COOL)));
+    (rig, script)
+}
+/// `returning` beside a live temporary full charge. The curve is still at its
+/// entry's maximum.
+async fn returning_beside_a_charge() -> (Rig, Script) {
+    let (measured, _) = entered_by(Saved::Profile, PLENTY).await;
+    let on = full_charge(&measured, 900, true).await;
+    assert!(confirmed(&on), "{on}");
+    let needed = reservation(&measured);
+    measured.stop().await;
+    let (rig, script) = entered_by(Saved::Profile, needed).await;
+    let on = full_charge(&rig, 900, true).await;
+    assert!(confirmed(&on), "{on}");
+    report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some([54; 2])));
+    (rig, script)
+}
+/// One run whose hand-back a controller stops, before its first setter with
+/// `rows` or before any row. The bytes it left in the journal.
+async fn refused(rig: &Rig, script: &Script, rows: bool) -> usize {
+    let before = (used(rig), writes(rig));
+    let exchanged = exchanges(rig);
+    if rows {
+        at_power_read(rig, 2, |custody| {
+            custody.controller.store(true, Ordering::Release);
+        });
+    } else {
+        rig.custody.controller.store(true, Ordering::Release);
+    }
+    step(rig, script, Some(96), Some(80)).await;
+    rig.custody.controller.store(false, Ordering::Release);
+    rig.port.state.lock().unwrap().on_power = None;
+    assert_eq!((fans(rig), writes(rig)), ([1; 2], before.1));
+    assert!(
+        !rows || exchanges(rig) > exchanged,
+        "the hand-back was not tried"
+    );
+    assert!(rig.storage.outstanding_fan() && !rig.storage.pending());
+    used(rig) - before.0
+}
+/// What the loop still waits for its next attempt, rounded up to seconds.
+fn wait(rig: &Rig) -> u64 {
+    let wait = rig.runtime.hand_back_wait().unwrap();
+    wait.as_millis().div_ceil(1000) as u64
+}
+async fn assert_handed_back(rig: &Rig, script: &Script) {
+    assert_eq!(fans(rig), [0; 2]);
+    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+    let said = text(rig).await;
+    assert!(said.starts_with(FAN_CURVE_HANDED_BACK), "{said}");
+    skip(60).await;
+    assert_idle(rig, script).await;
+}
+
+/// A hand-back refused before its first setter is tried again, here in the
+/// step's own run and once more after a second. The status says that the fans
+/// are not back until they are.
 #[tokio::test]
-async fn a_refused_hand_back_says_that_the_fans_keep_a_fixed_speed() {
+async fn a_hand_back_refused_twice_is_tried_again() {
     let (rig, script) = full().await;
     let written = writes(&rig);
     // The step reads the adapter before its row is refused; the first
@@ -243,42 +305,195 @@ async fn a_refused_hand_back_says_that_the_fans_keep_a_fixed_speed() {
     rig.port.state.lock().unwrap().on_power = None;
     assert_eq!((fans(&rig), writes(&rig)), ([1; 2], written));
     assert!(rig.storage.outstanding_fan() && !rig.storage.pending());
-    assert_idle(&rig, &script).await;
     observe(&rig, 2).await;
     let said = text(&rig).await;
-    assert!(said.starts_with(FAN_CURVE_NOT_HANDED_BACK), "{said}");
+    assert!(said.starts_with(FAN_CURVE_HANDING_BACK), "{said}");
     assert!(!said.contains(THERMAL_READ), "{said}");
 
-    let back = automatic(&rig, 102).await;
-    assert!(confirmed(&back), "{back}");
-    assert_eq!(fans(&rig), [0; 2]);
+    skip(1).await;
+    assert!(refused(&rig, &script, true).await > 0);
     observe(&rig, 3).await;
     let said = text(&rig).await;
-    assert!(!said.contains("fan curve stopped"), "{said}");
+    assert!(said.starts_with(FAN_CURVE_HANDING_BACK), "{said}");
+    skip(2).await;
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_eq!(writes(&rig), written + 2);
+    assert_handed_back(&rig, &script).await;
     let again = rig.request(fan_override(103, Some(2), curve())).await;
     assert!(confirmed(&again) && fans(&rig) == [1; 2], "{again}");
     rig.stop().await;
     probe.stop().await;
 }
 
+/// Attempts refused before any row cost no space, so they go on, first after
+/// 1, 2, 5 and 10 s and then every 30 s. A run before that asks the laptop
+/// nothing.
+#[tokio::test]
+async fn a_hand_back_refused_before_its_rows_is_tried_every_30_seconds() {
+    let (rig, script) = returning().await;
+    for seconds in [1, 2, 5, 10, 30, 30, 30, 30] {
+        assert_eq!(refused(&rig, &script, false).await, 0);
+        assert_eq!(wait(&rig), seconds);
+        if seconds > 2 {
+            skip(seconds - 2).await;
+            assert_idle(&rig, &script).await;
+            assert!(wait(&rig) > 0);
+            skip(2).await;
+        } else {
+            skip(seconds).await;
+        }
+    }
+    observe(&rig, 3).await;
+    let said = text(&rig).await;
+    assert!(said.starts_with(FAN_CURVE_HANDING_BACK), "{said}");
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_handed_back(&rig, &script).await;
+    rig.stop().await;
+}
+
+/// Attempts that leave rows end while half of the 64 KiB is left. The status
+/// then says that the fans keep a fixed speed and what to do. A request, an
+/// unplug, with a live charge to end too, and Stop still return them.
+#[tokio::test]
+async fn refused_hand_backs_leave_the_user_s_own_return_its_space() {
+    for (end, charging) in [
+        ("a request", false),
+        ("an unplug", false),
+        ("an unplug", true),
+        ("Stop", false),
+    ] {
+        let (rig, script) = if charging {
+            returning_beside_a_charge().await
+        } else {
+            returning().await
+        };
+        let mut tried = 0;
+        loop {
+            assert!(refused(&rig, &script, true).await > 0, "{end}: {tried}");
+            tried += 1;
+            observe(&rig, 10 + tried).await;
+            let said = text(&rig).await;
+            if said.starts_with(FAN_CURVE_NOT_HANDED_BACK) {
+                break;
+            }
+            assert!(said.starts_with(FAN_CURVE_HANDING_BACK), "{end}: {said}");
+            assert!(tried < 60, "{end}: the attempts never ended");
+            skip(30).await;
+        }
+        assert!(tried > 5, "{end}: {tried}");
+        assert!(left(&rig) >= RESERVE / 2, "{end}: {}", left(&rig));
+        skip(60).await;
+        assert_idle(&rig, &script).await;
+        match end {
+            "a request" => {
+                let back = rig.request(fan_override(902, Some(0), Value::Null)).await;
+                assert!(confirmed(&back), "{back}");
+                let said = text(&rig).await;
+                assert!(!said.contains("fan curve stopped"), "{said}");
+            }
+            "an unplug" => {
+                unplug(&rig);
+                rig.process_power_source().await.unwrap();
+                tick(&rig).await;
+            }
+            _ => rig.stop().await,
+        }
+        assert_eq!(fans(&rig), [0; 2], "{end}");
+        assert!(!rig.storage.outstanding_fan() && !rolled(&rig), "{end}");
+        assert_eq!(rig.storage.temporary_capacity_for_tests().0, 0, "{end}");
+        rig.stop().await;
+    }
+}
+
 /// A hand-back whose first setter was not acknowledged is not sent again,
 /// neither by the loop nor for a request, and the status says that the fans
-/// may keep their speed.
+/// may keep their speed. So is one that was refused before.
 #[tokio::test]
 async fn an_unconfirmed_hand_back_is_not_replayed() {
-    let (rig, script) = full().await;
-    let written = writes(&rig);
-    rig.port.state.lock().unwrap().fail_write = Some(written + 1);
-    step(&rig, &script, Some(96), Some(80)).await;
-    assert_eq!(writes(&rig), written + 1);
-    assert!(rig.storage.pending());
+    for refused_before in [false, true] {
+        let (rig, script) = returning().await;
+        if refused_before {
+            assert!(refused(&rig, &script, true).await > 0);
+            skip(1).await;
+        }
+        let written = writes(&rig);
+        rig.port.state.lock().unwrap().fail_write = Some(written + 1);
+        step(&rig, &script, Some(96), Some(80)).await;
+        assert_eq!(writes(&rig), written + 1);
+        assert!(rig.storage.pending());
+        let said = text(&rig).await;
+        assert!(said.starts_with(FAN_CURVE_UNCONFIRMED), "{said}");
+        assert!(!said.contains(THERMAL_READ), "{said}");
+        skip(60).await;
+        assert_idle(&rig, &script).await;
+        let back = automatic(&rig, 102).await;
+        assert!(!confirmed(&back), "{back}");
+        assert_eq!(writes(&rig), written + 1);
+    }
+}
+
+/// The attempts are for one owner. The user returned its fans and chose the
+/// curve again in between, so the loop steps the new one.
+#[tokio::test]
+async fn a_new_owner_ends_the_attempts() {
+    let (rig, script) = returning().await;
+    assert!(refused(&rig, &script, true).await > 0);
+    let back = rig.request(fan_override(102, Some(0), Value::Null)).await;
+    assert!(confirmed(&back), "{back}");
+    observe(&rig, 3).await;
     let said = text(&rig).await;
-    assert!(said.starts_with(FAN_CURVE_UNCONFIRMED), "{said}");
-    assert!(!said.contains(THERMAL_READ), "{said}");
+    assert!(!said.contains("fan curve stopped"), "{said}");
+    let again = rig.request(fan_override(103, Some(2), curve())).await;
+    assert!(confirmed(&again) && rolled(&rig), "{again}");
+    observe(&rig, 4).await;
+    skip(60).await;
+    step(&rig, &script, Some(45), Some(45)).await;
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some(COOL)));
+    rig.stop().await;
+}
+
+/// Stop ends the attempts and returns the fans itself.
+#[tokio::test]
+async fn stop_ends_the_attempts() {
+    let (rig, script) = returning().await;
+    assert!(refused(&rig, &script, true).await > 0);
+    skip(60).await;
+    rig.runtime.stop_fan_curve();
     assert_idle(&rig, &script).await;
-    let back = automatic(&rig, 102).await;
-    assert!(!confirmed(&back), "{back}");
-    assert_eq!(writes(&rig), written + 1);
+    assert_eq!(fans(&rig), [1; 2]);
+    rig.stop().await;
+    assert_eq!(fans(&rig), [0; 2]);
+}
+
+/// While another controller is present, or the laptop sleeps, the loop tries
+/// nothing. It goes on once the curve would be admitted again.
+#[tokio::test]
+async fn the_attempts_wait_while_the_curve_is_not_admitted() {
+    for asleep in [false, true] {
+        let (rig, script) = returning().await;
+        assert!(refused(&rig, &script, true).await > 0);
+        if asleep {
+            suspend(&rig);
+        } else {
+            rig.custody.controller.store(true, Ordering::Release);
+            observe(&rig, 3).await;
+        }
+        skip(60).await;
+        assert_idle(&rig, &script).await;
+        assert_eq!(fans(&rig), [1; 2], "{asleep}");
+        if asleep {
+            resume(&rig);
+            tick(&rig).await;
+        } else {
+            rig.custody.controller.store(false, Ordering::Release);
+        }
+        observe(&rig, 4).await;
+        // A run that met the controller at its own admission was an attempt.
+        skip(30).await;
+        step(&rig, &script, Some(96), Some(80)).await;
+        assert_handed_back(&rig, &script).await;
+        rig.stop().await;
+    }
 }
 
 /// A hand-back that stopped after its first setter was acknowledged. A look
