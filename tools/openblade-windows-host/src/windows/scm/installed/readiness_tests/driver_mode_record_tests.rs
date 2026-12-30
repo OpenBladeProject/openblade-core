@@ -684,7 +684,8 @@ async fn a_suspend_between_an_acquire_claim_and_its_setter_releases_as_not_drive
 }
 
 /// A closed record cannot hold a release's claim, so the release sends no
-/// setter: a corrupt record found at Stop is kept byte for byte, and a
+/// setter: a corrupt record found at Stop is kept byte for byte, unread by a
+/// process that holds no write lease, and a
 /// claim that cannot be written closes the record after the baseline read
 /// with the mode unchanged.
 #[tokio::test]
@@ -701,7 +702,7 @@ async fn a_release_without_a_written_claim_sends_no_setter() {
     assert!(release_fails(&corrupt).await);
     assert_eq!(
         corrupt.runtime.driver_mode_release(),
-        Some(Release::Unrecorded)
+        Some(Release::Unadmitted)
     );
     assert!(keyboard(&corrupt).is_empty());
     assert!(corrupt.custody.driver_mode.writes().is_empty());

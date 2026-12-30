@@ -263,30 +263,75 @@ async fn a_release_that_could_not_write_its_claim_fails_the_stop() {
     assert_eq!((mode(&rig), state(&rig)), (DRIVER, Some(State::Owned)));
 }
 
-/// A record that cannot be read is a doubt beside every store, and lost
-/// origin trust cannot authorize the release: both keep the files and fail
-/// the Stop.
+const UNREADABLE: &[u8] = b"not a record";
+/// Replaces the Driver-mode record of `files` with one that cannot be read.
+fn unreadable(files: &MemoryFiles) {
+    let mut held = files.bytes.lock().unwrap();
+    held.insert(RECORD.into(), UNREADABLE.to_vec());
+}
+
+/// A record that cannot be read may hide a claim, so the Stop reads the mode
+/// itself, once, and never writes it. Normal leaves nothing to hand back.
+/// Driver, a failed read and a refused one fail the Stop with the reason. The
+/// file stays as it is, for Setup and the person who clears it.
 #[tokio::test]
-async fn an_unread_record_or_a_lost_origin_fails_the_stop() {
-    for (damage, activated) in [(STORES[0].2, 1), (unknown_member(), 0)] {
-        let files = claimed(damage).await;
-        let unread = b"not a record".to_vec();
-        files
-            .bytes
-            .lock()
-            .unwrap()
-            .insert(RECORD.into(), unread.clone());
-        let (rig, _) = started(files).await;
-        wire_lifecycle(&rig).await;
-        // The valid store's own writes take the lease, and the doubt stays.
-        assert_eq!(activations(&rig), activated);
-        let left = (Some(Release::Unrecorded), Some(UNREAD.to_string()));
-        assert_eq!(stop(&rig).await, left);
-        assert_eq!(rig.files.read(RECORD).unwrap(), Some(unread));
-        assert!(keyboard(&rig).is_empty());
-        let lost = rig.runtime.refuse_release_driver_mode(&mailbox(&rig));
-        assert_eq!(lost.unwrap_err().to_string(), UNREAD);
+async fn a_stop_beside_an_unread_record_reads_the_mode_and_writes_nothing() {
+    type Arrange = fn(&Rig);
+    let cases: [(&str, Arrange, Release, &[u8]); 4] = [
+        ("Normal", |_| {}, Release::NotDriver, &[0x84]),
+        (
+            "Driver",
+            |rig| rig.port.state.lock().unwrap().device_mode = DRIVER,
+            Release::Unrecorded,
+            &[0x84],
+        ),
+        (
+            "a failed read",
+            |rig| rig.port.state.lock().unwrap().device_mode_mute = true,
+            Release::Unconfirmed,
+            &[0x84],
+        ),
+        (
+            "a controller",
+            |rig| rig.custody.controller.store(true, Ordering::Release),
+            Release::Unadmitted,
+            &[],
+        ),
+    ];
+    for damage in [STORES[0].2, unknown_member()] {
+        for (case, arrange, release, sent) in cases {
+            let files = claimed(damage).await;
+            unreadable(&files);
+            let (rig, _) = started(files).await;
+            wire_lifecycle(&rig).await;
+            // Its reading needs the lease, as a release does. A suspend reads
+            // nothing beside such a record: only the Stop reports.
+            assert_eq!(activations(&rig), 1, "{case}");
+            suspend(&rig);
+            tick(&rig).await;
+            assert_eq!(prepared(&rig), Some(Release::Unrecorded), "{case}");
+            rig.custody.lifecycle.ingress(POWER, RESUME);
+            assert!(keyboard(&rig).is_empty(), "{case}");
+            rig.port.state.lock().unwrap().device_mode = NORMAL;
+            arrange(&rig);
+            let left = (release != Release::NotDriver).then(|| UNREAD.to_string());
+            assert_eq!(stop(&rig).await, (Some(release), left), "{case}");
+            assert_eq!(commands(&rig, 0), sent, "{case}");
+            assert_eq!(rig.files.read(RECORD).unwrap(), Some(UNREADABLE.to_vec()));
+        }
     }
+}
+
+/// Lost origin trust can authorize neither the release nor the reading beside
+/// an unread record: both keep the files and fail the Stop.
+#[tokio::test]
+async fn a_lost_origin_fails_the_stop() {
+    let files = claimed(unknown_member()).await;
+    unreadable(&files);
+    let (rig, _) = started(files).await;
+    let lost = rig.runtime.refuse_release_driver_mode(&mailbox(&rig));
+    assert_eq!(lost.unwrap_err().to_string(), UNREAD);
+    assert!(keyboard(&rig).is_empty());
     let rig = next_process(unknown_member()).await;
     let lost = rig.runtime.refuse_release_driver_mode(&mailbox(&rig));
     assert_eq!(lost.unwrap_err().to_string(), LEFT);

@@ -513,7 +513,14 @@ replace returned `Ok`, so memory never runs ahead of the file.
   A record that cannot be read or is refused (corrupt, another version, a
   leftover stage) closes it at load and is kept byte for byte; startup does
   not fail. A closed owner runs no acquire, maintain or release write, and
-  the status projects confirmed reads only. A settle whose custody admission
+  the status projects confirmed reads only. Stop still has to know whether the
+  keyboard was left in Driver mode. Beside a record that could not be read it
+  makes one `00/84` read under its ordinary cleanup admission, and no setter
+  (`DriverModePermit::check`). Normal means nothing was left on: Stop succeeds
+  and the record stays as it is. Driver, or a read that failed or was refused,
+  fails the Stop, which names the unread record. Setup refuses that record
+  either way
+  ([by hand](windows-rust-thermal-history.md#clearing-an-unreadable-record-by-hand)). A settle whose custody admission
   is refused before anything is written leaves the record, and its doubt, as
   they are without closing it.
 - An intent is resolved read-only, never replayed. An intent a later process

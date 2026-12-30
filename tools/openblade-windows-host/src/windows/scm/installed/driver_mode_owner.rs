@@ -293,8 +293,19 @@ impl DriverModePermit {
             fatal: fatal.clone(),
         }
     }
-    /// The only constructor a cleanup admission reaches: Normal, written only
-    /// after a fresh read of Driver, claimed as a `ReleaseIntent` under the
+    /// The Stop's fresh 00/84 read beside a record that could not be read: it
+    /// writes nothing and claims nothing, whatever it reads.
+    fn check(cleanup: Arc<dyn Cleanup>, fatal: &Arc<Mutex<Option<&'static str>>>) -> Self {
+        Self {
+            authority: Authority::Release(cleanup),
+            job: DeviceModeJob::new(DeviceMode::Normal, None, Duration::ZERO, |_| {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }),
+            fatal: fatal.clone(),
+        }
+    }
+    /// The only constructor of a cleanup admission's write: Normal, written
+    /// only after a fresh read of Driver, claimed as a `ReleaseIntent` under the
     /// release's own cleanup scope before the setter can be sent.
     fn release(
         cleanup: Arc<dyn Cleanup>,
@@ -410,10 +421,12 @@ impl Runtime {
     }
 
     /// Whether the record says a claim of Driver mode is still to be handed
-    /// back (`Standing::owns`).
+    /// back (`Standing::owns`), or could not be read, so that the Stop reads the
+    /// mode itself.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn driver_mode_owed(&self, reader: &ReadSource) -> io::Result<bool> {
-        Ok(self.driver_mode_ledger(reader)?.standing().owns())
+        let ledger = self.driver_mode_ledger(reader)?;
+        Ok(ledger.unread() || ledger.standing().owns())
     }
 
     /// When the release doubt the record holds began, `None` without one: no
@@ -796,7 +809,7 @@ impl Runtime {
     /// Fails a Stop whose `release` left a Driver mode this process only had
     /// to hand back: it never took the write lease, or its saved configuration
     /// is refused, so it does not maintain the mode. A record that could not
-    /// be read may hold such a claim.
+    /// be read may hold such a claim, unless the Stop read a mode of Normal.
     fn driver_mode_left(&self, mailbox: &MailboxSource, release: Release) -> io::Result<()> {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(());
@@ -938,9 +951,12 @@ impl Runtime {
         // custody, so a release refused before it never reads it. A closed
         // record cannot hold the release's claim, so no setter is sent; one
         // an earlier process left in release doubt is resolved by a read.
+        // The Stop still reads the mode beside a record it could not read:
+        // Normal leaves nothing to hand back, and the file stays as it is.
         let ledger = self.driver_mode_ledger(reader)?;
+        let check = boundary == Boundary::Shutdown && ledger.unread();
         match ledger.standing() {
-            Standing::Closed => return Ok(Release::Unrecorded),
+            Standing::Closed if !check => return Ok(Release::Unrecorded),
             Standing::ReleaseIntent { .. } => return Ok(Release::Uncertain),
             _ => {}
         }
@@ -955,7 +971,11 @@ impl Runtime {
             return Ok(Release::Exhausted);
         }
         let deadline = (now + RELEASE_JOB_BUDGET).min(end);
-        let permit = Arc::new(DriverModePermit::release(cleanup, ledger, &self.fatal));
+        let permit = Arc::new(if check {
+            DriverModePermit::check(cleanup, &self.fatal)
+        } else {
+            DriverModePermit::release(cleanup, ledger, &self.fatal)
+        });
         // The boundary's one attempt, returned only when the lane refuses
         // before registering the job.
         let mark = |started: bool| match boundary {
@@ -1042,7 +1062,11 @@ impl Runtime {
             // Normal is resolved as its read-only resolution does, `Clear`,
             // since its setter never took effect (`resolve_indeterminate`).
             // A `ReleaseIntent` is another job's, left for its resolution.
-            DeviceModeStep::Observed(_) => match ledger.as_ref().map(|ledger| ledger.standing()) {
+            // Beside a closed record a job only read (`check`), and any mode
+            // but Normal may still be the claim the record held.
+            DeviceModeStep::Observed(mode) => match ledger.as_ref().map(|ledger| ledger.standing())
+            {
+                Some(Standing::Closed) if mode != DeviceMode::Normal => Release::Unrecorded,
                 Some(Standing::Owned) => {
                     settle(Some(Settled::Clear))?;
                     Release::ForeignChange

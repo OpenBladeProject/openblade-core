@@ -575,7 +575,28 @@ Normal, and, with no native Service running, move owner\keyboard-driver-mode.bin
 and any .pending stage out of %ProgramData%\OpenBlade.NativeEpochs as an
 administrator before the next native install. This applies to a settled
 record only: an intent, an unknown record or a stage also refuses the
-uninstall's retirement and stays until it is resolved, as below.
+uninstall's retirement. An intent stays until a native generation resolves it,
+as below; an unknown record or a stage is cleared by hand.
+
+### Clearing an unreadable record by hand
+
+Nothing in the product repairs a record that cannot be read. The Service then
+claims no Driver mode, and its Stop reads the keyboard once: it succeeds on
+Normal and otherwise fails and names the record. On a development machine, as
+an administrator:
+
+1. Disable the Service, then stop it. Windows restarts a Service whose Stop
+   reported a failure, so stopping it alone is not enough:
+   `sc.exe config OpenBlade start= disabled`, then `sc.exe stop OpenBlade`, and
+   wait until `sc.exe query OpenBlade` shows STOPPED.
+2. Confirm that the keyboard reads Normal. A Stop that succeeded beside such a
+   record read it: the query then shows WIN32_EXIT_CODE 0. If the Stop failed,
+   read its reason in the Service's log first. Clearing the record does not
+   turn Driver mode off, and no later process would hand it back.
+3. Move owner\keyboard-driver-mode.bin and any .pending stage out of
+   %ProgramData%\OpenBlade.NativeEpochs. Leave every other file.
+4. Restore the start type, `sc.exe config OpenBlade start= auto`, and start the
+   Service or continue with Setup.
 
 Still deferred (stage 6a-5 D2 option a): a versioned handback item for the
 record, pending for an intent and reported for Owned, with a managed 00/84 read
