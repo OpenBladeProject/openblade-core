@@ -423,6 +423,14 @@ impl Storage {
                 None => row * 4 + cancellation_capacity(&entry)? + s.temporary_capacity,
             };
             let needed = own + retained;
+            // Ending a live charge is never refused for a HyperBoost exit. The
+            // reserved cancel has its own room, and once an off is confirmed it
+            // frees more than its rows took.
+            let ends_charge = s.temporary_capacity > 0
+                && entry.tfc.as_ref().is_some_and(|t| !t.desired.temporary);
+            if !ends_charge {
+                keep_exit_reserve(s.journal.as_deref(), needed)?;
+            }
             if s.temporary_capacity > 0
                 && s.journal
                     .as_deref()

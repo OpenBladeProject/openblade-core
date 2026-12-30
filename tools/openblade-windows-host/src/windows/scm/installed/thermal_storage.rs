@@ -236,6 +236,65 @@ pub(super) trait Files: Send + Sync {
         Err(denied())
     }
 }
+/// The journal space a HyperBoost entry finds or rolls for, its own rows
+/// included. All but `EXIT_RESERVE` of it is for the battery changes of the
+/// session, some 2.8 KB each.
+const HYPERBOOST_ROOM: usize = crate::thermal_history::SEGMENT / 4;
+/// The journal space that only an exit may use while the active journal owns
+/// a HyperBoost entry (`thermal_history::hyperboost_owned`). Ownership is read
+/// from that journal alone, so a row that rolled it would hide the entry, and
+/// Stop, a suspend and a display-off would leave HyperBoost on; and their
+/// exit never rolls it, so without room it is refused.
+///
+/// 64 KiB holds the largest exit, some 7 KB for the ten rows of a Custom
+/// request with GPU clock tuning, nine times over. An exit refused before its
+/// first setter leaves two rows, 0.6 KB for a preset, so about a hundred of
+/// those still leave room for the next one.
+const EXIT_RESERVE: usize = 64 * 1024;
+/// Why `keep_exit_reserve` refuses a change. The journal can still name an
+/// entry whose HyperBoost something else already turned off, so the text does
+/// not say that it is on, and its steps end the entry either way: a performance
+/// mode that firmware does not show yet writes the row that ends it, and only
+/// under Automatic fans.
+#[cfg(feature = "service-hyperboost-v1")]
+const EXIT_RESERVED: &str = "Nothing was sent to the laptop, because the space left in OpenBlade's change record is kept for ending HyperBoost. Set the fans to Automatic, choose a different performance mode, then try again.";
+/// Why an entry beside a live temporary charge is refused: the charge's
+/// reserved cancel must stay in the journal that holds its enable, so nothing
+/// can roll it to make room. The unplug's cancel always has its space; turning
+/// the charge off by hand needs more and may be refused here too.
+const ENTRY_BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
+fn enters_hyperboost(destination: Destination) -> bool {
+    #[cfg(feature = "service-hyperboost-v1")]
+    return destination == Destination::HyperBoost;
+    #[cfg(not(feature = "service-hyperboost-v1"))]
+    {
+        let _ = destination;
+        false
+    }
+}
+/// Refuses `needed` more bytes of rows that end no HyperBoost ownership where
+/// they would roll an owned entry away or use its `EXIT_RESERVE`. The journal
+/// is read only once the space is short, and it alone decides, so a restarted
+/// Service keeps the reserve too.
+fn keep_exit_reserve(journal: Option<&[u8]>, needed: usize) -> io::Result<()> {
+    #[cfg(feature = "service-hyperboost-v1")]
+    {
+        let journal = journal.unwrap_or_default();
+        let kept = journal
+            .len()
+            .checked_add(needed)
+            .and_then(|used| used.checked_add(EXIT_RESERVE))
+            .is_some_and(|used| used <= crate::thermal_history::SEGMENT);
+        if !kept && crate::thermal_history::hyperboost_owned(journal)? {
+            return Err(crate::thermal_history::capacity_refusal_because(
+                EXIT_RESERVED,
+            ));
+        }
+    }
+    #[cfg(not(feature = "service-hyperboost-v1"))]
+    let _ = (journal, needed);
+    Ok(())
+}
 /// Whether the journal holds a fan change this Service owns without its
 /// handback; a journal the history cannot read counts as outstanding.
 fn fan_owner_outstanding(journal: Option<&[u8]>) -> bool {
@@ -997,7 +1056,8 @@ impl Storage {
     /// OpenBlade's own, which the lifecycle exits leave. A poisoned state or
     /// an unreadable journal reads as not owned, so the reading stays
     /// external and nothing is written. A rollover moves rows into a sealed
-    /// segment, so a session whose entry rolled out reads as not owned too.
+    /// segment, so no fan or battery change may roll an owned one
+    /// (`keep_exit_reserve`).
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
@@ -1070,6 +1130,8 @@ impl Storage {
                 progress,
                 cleanup,
                 until,
+                // It ends an entry and keeps no room for one.
+                false,
             )?;
         }
         Ok(())
@@ -1973,6 +2035,10 @@ impl Storage {
                 }
                 Ok(())
             })?;
+            // A return of owned fans is never refused for an exit: they were
+            // taken from a reading out of HyperBoost, and the history admits
+            // no performance row before their return.
+            let returns_fans = held.is_some() && !record.intent.manual();
             let retained = if let Some(old) = held {
                 (serde_json::to_vec(&old.widest_fan_row())?.len() + 1)
                     .checked_mul(6)
@@ -1984,6 +2050,12 @@ impl Storage {
                 .checked_mul(rows)
                 .and_then(|n| n.checked_add(retained))
                 .ok_or_else(denied)?;
+            if !returns_fans {
+                keep_exit_reserve(
+                    s.journal.as_deref(),
+                    needed.saturating_add(s.temporary_capacity),
+                )?;
+            }
             if s.temporary_capacity > 0
                 && s.journal
                     .as_deref()
@@ -2236,6 +2308,7 @@ impl Storage {
             progress,
             None,
             until,
+            enters_hyperboost(destination),
         )
     }
     /// `record` for a row of the Service's own cleanup under `scope`
@@ -2261,14 +2334,18 @@ impl Storage {
         progress: Progress,
     ) -> io::Result<()> {
         // A cleanup reserves nothing, so no time bounds that.
-        self.append(row, progress, Some(scope), Instant::now())
+        self.append(row, progress, Some(scope), Instant::now(), false)
     }
+    /// `enters` marks a row of a HyperBoost entry, which keeps room for the
+    /// session it starts. Every other performance row ends a HyperBoost
+    /// ownership once it settles, so it may use `EXIT_RESERVE`.
     fn append(
         &self,
         row: Row<'_>,
         progress: Progress,
         cleanup: Option<CleanupScope>,
         until: Instant,
+        enters: bool,
     ) -> io::Result<()> {
         let Row {
             request,
@@ -2358,6 +2435,17 @@ impl Storage {
                 .try_fold(0usize, |total, step| total.checked_add(row + extra(step)))
                 .and_then(|n| n.checked_add(s.temporary_capacity))
                 .ok_or_else(denied)?;
+            // An entry is made from a reading out of HyperBoost, so an
+            // ownership the journal still names is over and it may roll that.
+            // Beside a live charge nothing rolls: only the exit's room is
+            // asked for, so that little is refused.
+            let needed = if !enters {
+                needed
+            } else if s.temporary_capacity == 0 {
+                needed.max(HYPERBOOST_ROOM)
+            } else {
+                needed.checked_add(EXIT_RESERVE).ok_or_else(denied)?
+            };
             // A live process-scoped TFC origin and its reserved cancellation
             // must stay together. Performance cannot spend or roll this quota.
             if s.temporary_capacity > 0
@@ -2368,7 +2456,11 @@ impl Storage {
                     .checked_add(needed)
                     .is_none_or(|n| n > crate::thermal_history::SEGMENT)
             {
-                return Err(crate::thermal_history::capacity_refusal());
+                return Err(if enters {
+                    crate::thermal_history::capacity_refusal_because(ENTRY_BESIDE_CHARGE)
+                } else {
+                    crate::thermal_history::capacity_refusal()
+                });
             }
             if cleanup.is_some() {
                 // No rollover under a cleanup admission (`record_cleanup`).

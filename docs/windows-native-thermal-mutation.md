@@ -875,9 +875,44 @@ Native differs from managed here in these ways:
   settled KnownNotSubmitted (`thermal_history::hyperboost_owned`,
   `Storage::owns_hyperboost`). Managed holds `ownsHyperBoost` in memory beside
   its ownership journal. A HyperBoost reading native does not own stays
-  external and excluded, as before. A rollover seals rows into a segment, so
-  a session whose entry rolled out reads as not owned and is no longer exited
-  by a lifecycle boundary; an explicit exit still works.
+  external and excluded, as before. A rollover seals rows into a segment, and
+  a session whose entry rolled out reads as not owned. So a fan or
+  battery change never rolls an owned entry out. Only performance rows can,
+  whichever user they are for: those of an exit, a performance mode or another
+  entry.
+  - While the active journal owns an entry, 64 KiB of it (`EXIT_RESERVE`) is
+    for exits alone. The largest exit takes some 7 KB, and one refused before
+    its first setter leaves 0.6 KB for a preset. A fan or battery change that
+    would use that space, or roll the journal, is refused before its first
+    row (`keep_exit_reserve`), and the reply says what to do first: set the
+    fans to Automatic and choose a different performance mode. The rule reads
+    the journal, so it holds after a restart. It also holds for an entry whose
+    HyperBoost something else already turned off, until a performance mode, a
+    battery boundary or a Stop ends that entry in the journal.
+  - Two changes are not held to it, because each ends something OpenBlade
+    owes: turning off a live temporary full charge, which frees more space
+    than it takes once it is confirmed, and returning fans OpenBlade holds to
+    Automatic. Neither rolls the journal while the charge or the fans are
+    held. After a restart no charge counts as live, so turning off one that is
+    still on is refused inside the 64 KiB until the entry ends. Turning a live
+    charge off by hand can use the 64 KiB up when it is refused between its
+    first row and its setter some 45 times; a Custom exit is then refused until
+    an unplug ends the charge.
+  - An entry finds 256 KiB of the active journal (`HYPERBOOST_ROOM`) or rolls
+    first, so that the battery changes of a session fit before the reserve.
+    Beside a live temporary full charge the journal cannot roll. The entry
+    then needs its own rows, the charge's reserved cancel and the exit's
+    64 KiB, and is refused before its first row without them. The reply says
+    to unplug, because the cancel an unplug owes always fits and an off by hand
+    may not.
+  - The rows that settle an ownership firmware already left take no such room.
+  - An explicit or battery-boundary exit that still does not fit, as in a
+    journal an earlier build filled, rolls as any request does. If it is then
+    refused before its first setter, the entry is sealed and no longer owned.
+  - A roll is timed as part of the entry's Prepared row, whose pace the
+    entry is charged for its later rows. A roll slower than about a second can
+    therefore refuse the entry for time before its first setter. Nothing was
+    sent, and the next attempt finds the journal already rolled.
 - The history's ownership counts only while no reading since the entry has
   shown firmware out of HyperBoost (`Tracker::left_hyperboost`,
   `Runtime::owns_hyperboost`). Managed clears `ownsHyperBoost` at any
@@ -996,7 +1031,9 @@ Native differs from managed here in these ways:
     The exits at a display-off and of a cooling pad that left have seconds
     and keep no margin.
   - The rows must fit the active journal segment as it is. A cleanup never
-    rolls the journal over, which only the ordinary admission may do.
+    rolls the journal over, which only the ordinary admission may do. The
+    64 KiB that other changes leave an owned entry (`EXIT_RESERVE`) are there
+    for it.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
     captured no store reads no ownership: it exits nothing and its Stop
