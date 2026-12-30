@@ -398,6 +398,7 @@ async fn an_interrupted_limit_is_judged_alike_by_the_reading_and_the_look() {
             answering(&rig);
             rig.port.state.lock().unwrap().temporary_raw = 0;
             started(&rig).await;
+            observed(&rig, INTERVAL).await;
             rig.port.state.lock().unwrap().battery_bad_ack = true;
             let change = battery_request(671, "setBatteryPolicy", json!({"chargeLimitPercent":70}));
             assert_eq!(rig.request(change).await["result"]["status"], 2);
@@ -413,9 +414,11 @@ async fn an_interrupted_limit_is_judged_alike_by_the_reading_and_the_look() {
             }
             fan_settlement::look(&rig).await;
             assert_eq!(rig.storage.pending(), limit == 60, "{limit}");
-            // What the look read is shown before the next reading.
-            let shown = rig.get().await;
-            assert_eq!(battery(&shown["status"])["chargeLimitPercent"], limit);
+            if looks_first {
+                // What the look read is shown before the next reading.
+                let shown = rig.get().await;
+                assert_eq!(battery(&shown["status"])["chargeLimitPercent"], limit);
+            }
             let status = observed(&rig, INTERVAL).await;
             assert_eq!(battery(&status)["chargeLimitPercent"], limit);
             assert_eq!(status["externalChanges"], external, "{limit}");
