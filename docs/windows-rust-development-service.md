@@ -682,7 +682,10 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
 - A release job whose caller was dropped, as by a Stop during the low-power
   release, stays registered. The next release joins it with the active work
   and reads how far it got before it decides anything.
-- A process whose read lease is recovery-only cannot write.
+- A process whose read lease is recovery-only cannot write. The
+  display-brightness input does not pass that lease's mailbox lane, so its
+  press checks the lease itself, at its admission and again just before the
+  IOCTL. A release still goes, so a key left down comes up.
 
 Managed retries the keyboard release once after the fan handback when the fan
 guardian blocked it and the handback cleared that block
@@ -1787,6 +1790,10 @@ Native differs from managed in these ways, each failing safe:
   keyboard Driver-mode owner (`service-keyboard-driver-mode-v1`). Without it,
   a usage held across a suspend is released by the next request or by Stop.
 - SYSTEM is refused as "The active interactive Windows user is required."
+- A release that no press of this Service process owes, such as the key-up of
+  a press the process before it sent, is refused while this process may not
+  write yet. The driver cannot say whether the usage is still asserted, so the
+  release is otherwise sent as managed sends it.
 - A Stop or a confirmed suspend ends a brightness request still waiting, and
   its release does not take the operation gate.
 - A pending neutralization is retried once every 15 s, also while the
