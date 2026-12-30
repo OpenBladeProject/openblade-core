@@ -9,16 +9,20 @@
 //! active interactive session, retained fatal evidence refuses, and a press
 //! takes a fresh device capture (exact device, session, power and
 //! competing-controller admission at the current lifecycle epoch) at
-//! managed's device check and asks it again just before the IOCTL. That
+//! managed's device check and asks it again just before the IOCTL. A
+//! recovery-only process (`ReadCustody::unclean_end`) refuses a press at
+//! both points: its writes are blocked, and this input does not pass the
+//! mailbox lane that refuses every other write there. That
 //! capture needs no profile store, as managed's device check needs none. The
 //! package and device binding is the transport's, before every write.
 //!
 //! A release takes no press-only check, as managed's does not (3435-3437 and
-//! 3499-3520, before the device check at 3451-3460): a Razer app, a session
-//! that changed, the power context and a pending laptop-control record refuse
-//! presses only. It asks for what managed asks (a defined usage, the
-//! operation gate and no Fan Stop guardian, 3415-3433) and the exact device
-//! and driver package before the write. Unless a press of this process owes
+//! 3499-3520, before the device check at 3451-3460): a Razer app, a new
+//! lifecycle epoch such as a lock, the power context, a pending
+//! laptop-control record and a recovery-only process refuse presses only. It
+//! asks for what managed asks (a caller that controls the console session, a
+//! defined usage, the operation gate and no Fan Stop guardian, 3415-3433) and
+//! the exact device and driver package before the write. Unless a press of this process owes
 //! it, it also needs this process's own write authority
 //! (`Runtime::may_release_display_brightness`), so a provisional Service or
 //! one without its mailbox custody sends nothing.
@@ -190,7 +194,8 @@ impl Runtime {
     /// Whether a release that no press of this process owes may be written:
     /// this process's committed native epoch, its unretired mailbox custody
     /// and an active lifecycle, which every native write needs. None of a
-    /// press's own checks (`admit_display_brightness`). The exact device is
+    /// press's own checks (`admit_display_brightness`, a recovery-only
+    /// process): a key an unclean end left down must come up. The exact device is
     /// the transport's check, before the write. So a key that an earlier
     /// Service process left asserted comes up as soon as this process may
     /// write.
@@ -264,21 +269,23 @@ impl Runtime {
             let MailboxSource::Reader(reader) = &mailbox else {
                 return Ok(None);
             };
-            reader
-                .custody()
+            let custody = reader.custody();
+            custody
                 .verify_integrity()
                 .inspect_err(|error| remember_failure(&self.fatal, error))?;
             // Managed refuses a press while `WritesBlocked`, the pending
             // laptop-control record's pause included, with its device reply
             // (ServiceControlRuntime.cs 3451-3459), after a release, which
-            // `set_usage` sends before it admits.
-            if reader.laptop_control_pause().is_some() {
+            // `set_usage` sends before it admits. A recovery-only process is
+            // blocked for its whole life; the custody that found the unclean
+            // end says so, not the published status.
+            if custody.unclean_end().is_some() || reader.laptop_control_pause().is_some() {
                 return Ok(None);
             }
-            match self.admit_display_brightness(&sid, caller.session, reader.custody()) {
-                Ok(fresh) if fresh.authorize().is_some() => {
-                    Ok(Some(Box::new(move || fresh.authorize().is_some())))
-                }
+            match self.admit_display_brightness(&sid, caller.session, custody.clone()) {
+                Ok(fresh) if fresh.authorize().is_some() => Ok(Some(Box::new(move || {
+                    custody.unclean_end().is_none() && fresh.authorize().is_some()
+                }))),
                 Ok(_) => Ok(None),
                 Err(error) if is_fatal_admission(&error) => {
                     remember_failure(&self.fatal, &error);

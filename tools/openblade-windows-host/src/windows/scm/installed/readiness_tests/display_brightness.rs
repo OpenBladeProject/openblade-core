@@ -5,6 +5,7 @@
 //! persists nothing for this input. The state machine's managed vectors are
 //! replayed in `display_brightness_hid_tests.rs`.
 use super::*;
+use crate::installed::readiness::ownership::durable::continuity::Unclean;
 use crate::installed::readiness::thermal_mutation::brightness_hid::{
     AVAILABILITY_AVAILABLE, DEVICE_REQUIRED, REMAINS_ASSERTED, SUBMITTED, fake,
 };
@@ -542,6 +543,55 @@ async fn a_pending_one_shot_record_refuses_a_press_until_read() {
     );
     assert_eq!(usages(&rig), [0, 0x70]);
     rig.stop().await;
+}
+
+/// A recovery-only process refuses a press as managed does while writes are
+/// blocked (ServiceControlRuntime.cs 3451-3459), before the neutralization
+/// it still owes. A release goes: the one its own press owes, and the one an
+/// earlier process left.
+#[tokio::test]
+async fn a_recovery_only_process_refuses_a_press_and_sends_a_release() {
+    for own_press in [false, true] {
+        let rig = Rig::new(MemoryFiles::default());
+        rig.get().await;
+        let files = rig.files.bytes.lock().unwrap().clone();
+        if own_press {
+            assert_eq!(
+                rig.request(usage(1, 0x6F)).await["result"],
+                result(1, SUBMITTED)
+            );
+        }
+        *rig.custody.unclean.lock().unwrap() = Some(Unclean::UnretiredOwner);
+        assert_eq!(
+            rig.request(usage(2, 0x70)).await["result"],
+            result(2, DEVICE_REQUIRED)
+        );
+        // The other direction's press released the held one, as in managed.
+        let before: &[u16] = if own_press { &[0, 0x6F, 0] } else { &[] };
+        assert_eq!(usages(&rig), before);
+        assert_eq!(
+            rig.request(usage(3, 0)).await["result"],
+            result(1, SUBMITTED)
+        );
+        assert_eq!(usages(&rig), [before, &[0]].concat());
+        untouched(&rig, &files);
+    }
+}
+
+/// The press asks again just before its IOCTL, after the neutralization.
+#[tokio::test]
+async fn a_press_found_recovery_only_after_its_admission_sends_nothing() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.get().await;
+    let custody = rig.custody.clone();
+    rig.brightness.lock().unwrap().on_usage = Some(Arc::new(move |_| {
+        *custody.unclean.lock().unwrap() = Some(Unclean::UnretiredOwner);
+    }));
+    assert_eq!(
+        rig.request(usage(1, 0x70)).await["result"],
+        result(2, DEVICE_REQUIRED)
+    );
+    assert_eq!(usages(&rig), [0]);
 }
 
 /// The guardian fence (`fan_stop_startup`) refuses every usage, a release
