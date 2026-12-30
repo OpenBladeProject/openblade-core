@@ -1441,8 +1441,8 @@ fn a_locked_file_has_its_content_hash() {
     let holder = locked_file(&path);
     assert_eq!(content_hash(file, 6).unwrap(), hash);
     // A length the file no longer has is refused either way.
-    for length in [5, 7] {
-        assert!(content_hash(file, length).is_err());
+    for (length, kind) in [(5, io::ErrorKind::Other), (7, io::ErrorKind::UnexpectedEof)] {
+        assert_eq!(content_hash(file, length).unwrap_err().kind(), kind);
     }
     drop(holder);
 }

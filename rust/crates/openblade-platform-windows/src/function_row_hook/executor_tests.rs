@@ -1,7 +1,7 @@
 use super::*;
 use crate::function_row_hook::executor::{
-    ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect, RELEASE_RETRY,
-    WorkerReport,
+    ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, Executor, MediaEffect,
+    RELEASE_RETRY, WorkerReport,
 };
 use std::collections::VecDeque;
 
@@ -541,6 +541,32 @@ fn a_retried_release_in_doubt_ends_the_run_and_is_never_sent_again() {
         );
         assert!(control.needs_recovery(Recovery::ReleaseLost));
         assert!(!control.retired_cleanly());
+    }
+}
+
+/// Only a release that was not sent is asked for again: once a retry may have
+/// been submitted, no owner has a time for the next.
+#[test]
+fn a_release_in_doubt_is_no_longer_due() {
+    let display = |phase| openblade_domain::function_row::Event {
+        scan_code: 0x43,
+        action: openblade_domain::function_row::Action::DisplayBrightnessUp,
+        phase,
+    };
+    for outcome in [PossiblySubmitted, Unsupported] {
+        let mut script = Script::new([
+            (Call::Native(Held(Increase)), Confirmed(0)),
+            (Call::Native(Released), NotSubmitted),
+            (Call::Native(Released), outcome),
+        ]);
+        let mut executor = Executor::default();
+        for phase in [Phase::Down, Phase::Up] {
+            assert_eq!(executor.execute(display(phase), &mut script), Ok(()));
+        }
+        assert!(executor.retry_at(None).is_some());
+        assert!(executor.retry_release(&mut script).is_err());
+        assert_eq!(executor.retry_at(None), None);
+        script.finished();
     }
 }
 
