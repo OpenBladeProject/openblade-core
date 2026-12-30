@@ -474,9 +474,10 @@ published, refuses retirement.
 A record without standing state has schema 1, byte for byte as before. Standing
 state gives it schema 2: the three members oneShot, driverMode and
 ownedHyperBoost at the end, one line for each under the same names in the history
-commitment, and the v2 headers of both commitments. A reader that knows only
-schema 1 refuses the unknown members and keeps performance, fan and battery
-writes paused. This reader names a schema it does not know: "Native handback
+commitment, and the v2 headers of both commitments. A managed version that knows
+only schema 1 cannot use such a record, and what it does depends on its age. One
+from before these records were handed over wants them absent, so its custody gate
+refuses and its Service does not start. A current reader names a schema it does not know: "Native handback
 record has schema 3, which this version of OpenBlade cannot read."
 
 The history commitment is the SHA-256 of canonical lines headed
@@ -646,14 +647,18 @@ an earlier one left. Uninstalling or going back to the managed version works.
 The install gate checks
 presence only, so it never holds the record open while a native Service may be
 replacing it. Any record or stage blocks every later native install, a settled
-Clear record included, and nothing in the product removes it. Only uninstall
+Clear record included, and nothing in Setup removes it. Only uninstall
 opens the selection without an incoming package: re-running Install passes the
-incoming package, and the product registers no Repair. On a development
-machine the remedy is by hand: uninstall, confirm that the keyboard reads
-Normal, and, with no native Service running, move owner\keyboard-driver-mode.bin
-and any .pending stage out of %ProgramData%\OpenBlade.NativeEpochs as an
-administrator before the next native install. An unknown record or a stage also
-refuses the uninstall's retirement and stays until it is resolved.
+incoming package, and the product registers no Repair.
+
+Do not move or delete these files by hand, on a development machine either. The
+handback record is bound to them, so the managed version would find a history
+that differs from its record and keep performance, fan and battery changes
+paused. After a development build with one of these features, uninstall or
+install the managed version: Setup hands over what the record holds, and the
+managed version works on. The next native install stays refused until a native
+version reads these records at installation. An unknown record also refuses the
+uninstall; report its message.
 
 ## Verification limits
 
