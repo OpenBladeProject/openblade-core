@@ -470,6 +470,18 @@ fn ends_by(
 }
 
 impl<P: Port> Reader<P, ReadAdmission> {
+    /// One mutation job, whose thermal reads and own end `queries` hears of
+    /// (`ThermalReads`).
+    pub(super) async fn mutation_job(
+        &mut self,
+        permit: &dyn Permit,
+        queries: &worker::Queries,
+        limit: Limit<'_>,
+    ) -> Option<ObservedPerformance> {
+        self.thermal_reads = queries.thermal_reads.clone();
+        self.apply_preset(permit, limit).await
+    }
+
     pub(super) async fn apply_preset(
         &mut self,
         permit: &dyn Permit,
