@@ -1364,10 +1364,19 @@ impl Runtime {
 }
 
 #[cfg(test)]
+#[path = "one_shot_handback_tests.rs"]
+mod handback_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn entry(control: i32, enabled: Option<bool>, mode: Option<i32>, pending: bool) -> Entry {
+    pub(super) fn entry(
+        control: i32,
+        enabled: Option<bool>,
+        mode: Option<i32>,
+        pending: bool,
+    ) -> Entry {
         Entry {
             requested: Requested {
                 control,
@@ -1376,44 +1385,6 @@ mod tests {
             },
             reconciliation_required: pending,
         }
-    }
-
-    /// Setup's reader takes every entry with a reading from this file and hands
-    /// it to managed. Its known answers start from the bytes written
-    /// here, so the two cannot drift apart.
-    #[test]
-    fn the_record_is_the_one_a_handback_reads() {
-        let vector: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../../tests/Fixtures/Parity/native-handback-record-v2.json"
-        ))
-        .unwrap();
-        let case = &vector["afterCrash"];
-        let written = Document {
-            version: 1,
-            machine: "HOST".into(),
-            identity: IDENTITY.into(),
-            entries: vec![
-                entry(0, Some(false), None, true),
-                entry(1, None, Some(1), true),
-                entry(2, Some(true), None, false),
-                entry(3, Some(true), None, false),
-            ],
-        };
-        let bytes = written.bytes().unwrap();
-        assert_eq!(bytes, case["oneShotRecord"].as_str().unwrap().as_bytes());
-        let read_back: Vec<i32> = written
-            .entries
-            .iter()
-            .filter(|entry| !entry.write_only())
-            .map(|entry| entry.requested.control)
-            .collect();
-        assert_eq!(read_back, [0, 1, 2]);
-        let record: serde_json::Value =
-            serde_json::from_str(case["record"].as_str().unwrap()).unwrap();
-        assert_eq!(
-            record["oneShot"],
-            serde_json::json!({"identity": IDENTITY, "startupAnimation": false, "functionKeyPrimary": 1, "gamingMode": true})
-        );
     }
 
     /// The document as managed `JsonSerializer.SerializeToUtf8Bytes` writes
