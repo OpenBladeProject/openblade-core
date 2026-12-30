@@ -98,8 +98,8 @@ public sealed class NativeStandingRehearsalTests : IDisposable
         });
 
         // A new native build is refused over any such record, readable or not.
-        Assert.Contains(command == "upgrade" ? "which this native version cannot open. It was not installed and nothing was changed. Install the managed version of OpenBlade instead"
-            : "The native service's one-shot laptop-control record", refused.ToString(), StringComparison.Ordinal);
+        Assert.Contains(command == "upgrade" ? "which this native version cannot open. It was not installed and nothing was changed. Keep using the installed version."
+            : "The native service's one-time laptop-control record", refused.ToString(), StringComparison.Ordinal);
         Assert.Equal(service, computer.Windows.ServicePath);
         Assert.Equal(files, computer.InstalledFiles());
         Assert.Equal(store, Store(computer));

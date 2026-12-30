@@ -21,7 +21,7 @@ internal sealed record NativeHandbackOneShot(string Identity, bool? StartupAnima
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeOneShotHistory
 {
-    internal static readonly NativeOwnerStagedRecord Record = new("laptop-control-pending.json", "one-shot laptop-control", 8192);
+    internal static readonly NativeOwnerStagedRecord Record = new("laptop-control-pending.json", "one-time laptop-control", 8192);
     private const int StartupAnimation = 0, FunctionKeyPrimary = 1, GamingMode = 2, MicrophoneMuteIndicator = 3;
     private readonly byte[]? bytes;
     private readonly string? doubt;
@@ -89,5 +89,5 @@ internal sealed class WindowsNativeOneShotHistory
         }
         return unmet.IsEmpty ? null : unmet.IsValid ? unmet : throw Invalid();
     }
-    private static InvalidDataException Invalid() => new("The one-shot laptop-control record is unsupported or invalid.");
+    private static InvalidDataException Invalid() => new("The one-time laptop-control record is unsupported or invalid.");
 }

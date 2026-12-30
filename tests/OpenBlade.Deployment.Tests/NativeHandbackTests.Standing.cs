@@ -114,7 +114,7 @@ public sealed partial class NativeHandbackTests
             Assert.Equal(KeyValuePair.Create(ended.Record.Epoch, handback.Commitment), Assert.Single(native.Handbacks));
             ManagedMailboxRecovery.Resolve(ended.Managed, native, _ => { });
         }
-        await AssertNextGenerationIsRefused(ended, family == "one-shot" ? "one-shot laptop-control record" : "keyboard Driver-mode record");
+        await AssertNextGenerationIsRefused(ended, family == "one-shot" ? "one-time laptop-control record" : "keyboard Driver-mode record");
         Assert.Equal(owner, Snapshot(ended.Owner));
     }
 
@@ -300,7 +300,7 @@ public sealed partial class NativeHandbackTests
         {
             var refusal = Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, new WindowsNativeHandbackWriter(null)));
             Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refusal.Reason);
-            Assert.Contains("one-shot laptop-control record", refusal.Message, StringComparison.Ordinal);
+            Assert.Contains("one-time laptop-control record", refusal.Message, StringComparison.Ordinal);
             Assert.Contains(doubt, refusal.Message, StringComparison.Ordinal);
             Assert.False(selection.RetirementMayHaveBegun);
         }

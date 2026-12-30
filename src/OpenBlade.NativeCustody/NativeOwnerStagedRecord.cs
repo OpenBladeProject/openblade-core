@@ -51,7 +51,7 @@ internal sealed record NativeOwnerStagedRecord(string Name, string Subject, int 
     {
         string? found = Attributes(files, StageName) is not null ? "record stage" : Attributes(files, Name) is not null ? "record" : null;
         if (found is not null)
-        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, $"The previous native service left a {Subject} {found}, which this native version cannot open. It was not installed and nothing was changed. Install the managed version of OpenBlade instead; it takes over what the previous service left."); }
+        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, $"An earlier native version of OpenBlade left a {Subject} {found}, which this native version cannot open. It was not installed and nothing was changed. Keep using the installed version. To use the managed version instead, remove OpenBlade in Windows Installed apps, then run the managed version's installer."); }
     }
 
     internal NativeRecoveryException Refused(string doubt) => new(NativeRecoveryReason.FirmwareOwnerUnresolved,
