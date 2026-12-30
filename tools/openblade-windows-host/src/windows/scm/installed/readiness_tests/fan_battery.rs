@@ -936,7 +936,7 @@ async fn a_return_refused_by_the_store_names_the_store_and_not_the_return() {
     assert!(progress(&r, 235).is_empty());
     assert_eq!(setters(&r, from), []);
     assert!(!r.storage.pending() && r.storage.outstanding_fan());
-    // The reply's own status already names the refusal and shows defaults.
+    // The next status names the refusal.
     let status = r.get().await;
     let message = status["status"]["message"].as_str().unwrap();
     assert!(message.starts_with(refused), "{message}");

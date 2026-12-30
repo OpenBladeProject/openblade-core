@@ -4037,13 +4037,7 @@ impl ReadSource {
     }
     /// Whether this source can never activate a mutation: a recovery-only
     /// lease, whose every write would only stop and rebuild the reader.
-    #[cfg(any(
-        feature = "service-keyboard-driver-mode-v1",
-        all(
-            feature = "service-hyperboost-v1",
-            feature = "service-profile-triggers-v1"
-        )
-    ))]
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
     pub(super) fn recovery_only(&self) -> bool {
         !self.activated.get() && self.lease.unclean_end().is_some()
     }
@@ -4051,7 +4045,8 @@ impl ReadSource {
     /// admission, for a handback an earlier process left (`Runtime::take_owed_lease`).
     /// `mutate_cleanup_in` needs an activated lease and cannot activate one at
     /// a Stop or a suspend, where that admission has ended. Nothing is read
-    /// from firmware or sent, and the next observation restarts the reader.
+    /// from firmware or sent, and the next observation restarts the reader. A
+    /// recovery-only lease refuses, as it refuses every activation.
     #[cfg(all(
         feature = "service-profile-triggers-v1",
         any(
@@ -4063,10 +4058,6 @@ impl ReadSource {
         &self,
         fresh: &dyn super::thermal_mutation::Fresh,
     ) -> io::Result<()> {
-        // A recovery-only lease activates for nobody.
-        if self.recovery_only() {
-            return Ok(());
-        }
         let _serial = self.operation.lock().await;
         if self.activated.get() {
             return Ok(());

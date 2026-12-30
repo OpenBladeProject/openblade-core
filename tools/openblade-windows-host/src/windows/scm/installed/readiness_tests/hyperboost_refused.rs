@@ -11,6 +11,8 @@ use crate::installed::readiness::tests::mutation::refused_stores::{
 };
 
 const REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+const DEFAULTS_SHOWN: &str =
+    "The saved profiles can't be read, so the profiles shown are OpenBlade's defaults.";
 const STAGE: &str = "thermal-mutation.journal.pending";
 const UNREAD: &str = "HyperBoost was not exited at Stop: the journal that says whether OpenBlade turned it on can't be read; evidence is retained.";
 
@@ -293,9 +295,17 @@ async fn an_unplug_exits_owned_hyperboost_beside_every_store() {
             let before = kept(&rig.files);
             unplug(&rig);
             tick(&rig).await;
+            let published = {
+                let source = rig.source.lock().await;
+                let publication = source.publications().unwrap().borrow().clone();
+                serde_json::to_value(&publication.active).unwrap()
+            };
             let status = rig.get().await;
             assert!(hyperboost_off(&status), "{case}: {status}");
             if refused {
+                // The status the exit itself publishes names the refusal.
+                let message = published["message"].as_str().unwrap();
+                assert!(message.contains(DEFAULTS_SHOWN), "{case}: {message}");
                 assert_exited(&rig, &case, (rows, from), &before);
                 assert_eq!(performance(&status), 1, "{case}: {status}");
                 let message = status["status"]["message"].as_str().unwrap();

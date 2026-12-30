@@ -2829,24 +2829,22 @@ impl Runtime {
             };
             // A lifecycle exit is accepted over a refused configuration, and
             // another writer may damage the files after a request was
-            // accepted. The status says so, and the reply keeps its outcome.
-            let refused = profiles.as_ref().is_err_and(is_configuration_refused);
-            let profiles = if refused { None } else { profiles? };
+            // accepted. The reply keeps its outcome, and the projection that
+            // publishes this status says so (`current_policy`).
+            let profiles = match profiles {
+                Err(error) if is_configuration_refused(&error) => None,
+                read => read?,
+            };
             let status = if accepted {
                 status.thermal_profiles(profiles)?
             } else {
                 status
             };
             Ok(accepted.then(|| {
-                let status = status
+                status
                     .thermal_intent(intent_value.as_ref(), projected, &outcome.message, power)
                     .bind_private_user(&sid)
-                    .thermal_provenance(selected_source);
-                if refused {
-                    status.with_configuration_refused(&sid)
-                } else {
-                    status
-                }
+                    .thermal_provenance(selected_source)
             }))
         };
         let unchanged = matches!(

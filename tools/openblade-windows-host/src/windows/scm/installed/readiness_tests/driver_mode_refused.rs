@@ -231,12 +231,7 @@ async fn a_stop_names_the_driver_mode_it_left_on() {
             if at_start {
                 refuse(&rig, &named);
             }
-            let retired = rig.port.state.lock().unwrap().retired;
             wire_lifecycle(&rig).await;
-            if case == "a recovery-only lease" {
-                // Its reads go on: no activation is tried.
-                assert_eq!(rig.port.state.lock().unwrap().retired, retired);
-            }
             if !at_start {
                 refuse(&rig, &named);
             }

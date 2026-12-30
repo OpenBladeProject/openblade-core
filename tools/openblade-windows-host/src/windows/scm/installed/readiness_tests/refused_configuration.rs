@@ -206,6 +206,17 @@ async fn a_status_without_a_write_capture_names_the_refusal_to_its_owner() {
     let rig = Rig::new(files);
     fresh_observe(&rig).await;
     assert_refused(name, &rig.set(1, value(2, 1)).await);
+    // An admission lost at any check of the status, and one refused before it.
+    for lost in 1..=6 {
+        rig.custody.refuse_at.store(lost, Ordering::Release);
+        let own = rig.get().await["status"]["message"].clone();
+        assert!(
+            own.as_str().unwrap().contains(DEFAULTS_SHOWN),
+            "{lost}: {own}"
+        );
+        rig.custody.refuse_at.store(0, Ordering::Release);
+        rig.custody.fresh_refuse.store(false, Ordering::Release);
+    }
     rig.custody.write_denied.store(true, Ordering::Release);
 
     let own = rig.get().await["status"]["message"].clone();
