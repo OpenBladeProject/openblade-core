@@ -1192,10 +1192,12 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 pendingWriteConfirmations.Set(subsystem, new(powerSource, resolved, UnknownConfirmedState,
                     NativeHandback: NativeHandbackClaim.Unresolvable));
             }
+            laptopControlExecutor.AdoptUnreadableNative();
             history.RecordSummary(ControlOperationStatus.Blocked,
-                $"{failure} Performance, fan and battery changes stay paused until it can be read.");
+                $"{failure} Performance, fan, battery and one-time laptop control changes stay paused until it can be read.");
             return;
         }
+        if (adoption.Inheritance is { } inheritance) { SeedNativeInheritance(inheritance); }
 
         NativeHandbackObligation[] battery = [.. adoption.Obligations.Where(o =>
             o.Key is "pending" or "liveTemporaryCharge" && o.Item.Family is "battery" or "temporaryCharge")];
@@ -1252,6 +1254,37 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 NativeHandback: new(primary.Epoch, primary.RecordCommitment, [.. battery.Select(o => o.Key)],
                     primary.Item.UserSid, EnablesTemporaryFullCharge: desired.Temporary,
                     ActiveChargeOnly: battery.All(o => o.Confirmed || o.Key == "liveTemporaryCharge"))));
+        }
+    }
+
+    // Nothing here is written to the laptop. HyperBoost and Driver mode are
+    // reported: an observed HyperBoost managed did not start is never written over
+    // without a request, and the keyboard mode is read before managed sets it. The
+    // one-shot controls join managed's own recovery record, which reads each of
+    // them before any further control write.
+    private void SeedNativeInheritance(NativeHandbackInheritance inheritance)
+    {
+        NativeHandbackStanding standing = inheritance.Standing;
+        bool Resolve(string key, string outcome) => nativeHandbackStore.TryResolve(
+            new(inheritance.Epoch, inheritance.RecordCommitment, [key], null, EnablesTemporaryFullCharge: false), outcome);
+        // Persist first, then report; a failed write reports again next start.
+        if (standing.OwnedHyperBoost is not null)
+        {
+            _ = Resolve(NativeHandbackStore.OwnedHyperBoostKey, "reported");
+            history.RecordSummary(ControlOperationStatus.Stored,
+                "The previous native service may have left HyperBoost on. OpenBlade did not change it; turn it off if you don't need it.");
+        }
+        if (standing.DriverMode is not null)
+        {
+            _ = Resolve(NativeHandbackStore.DriverModeKey, "reported");
+            history.RecordSummary(ControlOperationStatus.Stored,
+                "The previous native service may have left the keyboard in Driver mode. OpenBlade reads the keyboard mode before it changes it.");
+        }
+        if (standing.OneShot is { } oneShot)
+        {
+            laptopControlExecutor.AdoptNative(new(oneShot, () => Resolve(NativeHandbackStore.OneShotKey, NativeHandbackStore.Imported)));
+            history.RecordSummary(ControlOperationStatus.Stored,
+                "The previous native service left a one-time laptop control that was not confirmed or did not take effect. OpenBlade reads its state before any further change and does not send it again.");
         }
     }
 
@@ -5731,6 +5764,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             if (laptopControlExecutor.RequiresReconciliation)
             {
                 return new(ControlOperationStatus.Blocked, laptopControlExecutor.PendingMessage);
+            }
+            if (laptopControlExecutor.UnreadableNative is { } unreadable)
+            {
+                return unreadable;
             }
             if (!current.DeviceVerified
                 || current.WritesBlocked
