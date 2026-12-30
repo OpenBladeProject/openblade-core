@@ -629,7 +629,10 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
 - A release job whose caller was dropped, as by a Stop during the low-power
   release, stays registered. The next release joins it with the active work
   and reads how far it got before it decides anything.
-- A process whose read lease is recovery-only cannot write.
+- A process whose read lease is recovery-only cannot write. The
+  display-brightness input does not pass that lease's mailbox lane, so its
+  press checks the lease itself, at its admission and again just before the
+  IOCTL. A release still goes, so a key left down comes up.
 
 Managed retries the keyboard release once after the fan handback when the fan
 guardian blocked it and the handback cleared that block

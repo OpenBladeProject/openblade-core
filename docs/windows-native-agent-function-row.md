@@ -630,9 +630,12 @@ admission; the Agent opens no device.
   route. A press is sent only while the latest verified status reports
   `displayBrightnessHidAvailability` Available; otherwise it takes the WMI
   route without a request. A held usage is refreshed and released whatever
-  the status says. As in managed, a Razer app, a changed session or an
-  unread laptop-control record refuses a press but never a release. The
-  Service sends the release its own press owes at once. A release left over
+  the status says. As in managed, a Razer app, a screen lock or an
+  unread laptop-control record refuses a press but not a release, and so does
+  a Service that found an unclean end and only recovers. Two things refuse a
+  release as well, as in managed: the caller's session is no longer the
+  console session, or the Fan Stop guardian owns the hardware. The Service
+  otherwise sends the release its own press owes at once. A release left over
   from an earlier Service process waits only until the new one may write at
   all, so it is Blocked while that Service is still being verified.
 
@@ -656,13 +659,15 @@ release is confirmed. A refresh that may have been applied is neutralized the
 same way, but the usage it refreshed was already held, so that release is owed
 whether or not the refresh took effect. A release that was not sent stays
 owed to the key's release, and its repeats refresh nothing meanwhile.
+A refresh that was not sent, or that the Service blocked, changes nothing: as
+in managed's hook, the run goes on and the key's release is still sent.
 If the key's own release is not sent either, or the Service answers Blocked,
 as a Service that has just restarted may, the run keeps the hold and goes on.
-It asks again once a second (`executor::RELEASE_RETRY`) until the Service
-releases the usage. Until then a brightness press asks for the release first
-and does nothing while that is refused. The other keys work. The run's own
-reset asks once more; if that is not sent either, the run ends with
-output it could not confirm. Managed's hook goes on after the same answer but
+It asks again once a second (`executor::RELEASE_RETRY`), before any key still
+queued by then, until the Service releases the usage. Until then a brightness
+press asks for the release first and does nothing while that is refused. The
+other keys work. The run's own reset asks once more; if that is not sent
+either, the run ends with output it could not confirm. Managed's hook goes on after the same answer but
 does not ask again.
 A possibly sent release is never sent again, and retires the run. A stopping
 run withdraws a press or a keyboard step before its write, but still sends a

@@ -671,6 +671,8 @@ Remaining:
      which managed leaves to that key-up or reset.
    - A key's release that was certainly not submitted stays owed and does
      not latch the guard, as in the Windows hook; managed latches on it.
+     A refresh of the held usage that was not submitted keeps the hold and
+     does not latch the guard either; managed latches on it too.
    - The keyboard and display brightness keys are performable only while
      the leased status says the Service takes them, or for the display
      keys that the Agent can step the panel; managed sends every request
