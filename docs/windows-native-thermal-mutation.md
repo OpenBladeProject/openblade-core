@@ -3410,10 +3410,11 @@ decides from those readings, not from the retained status:
   OpenBlade's own and leaves no journal row.
 - A policy that is neither the saved one nor the last one OpenBlade confirmed
   was changed outside OpenBlade. It is kept and published in
-  `externalChanges`, with managed's "Automatic battery profile application is
-  paused because the setting changed outside OpenBlade." A user's activation applies over it, and so does that user's
-  battery startup. After a Service restart nothing is OpenBlade's own until a
-  reading matches or a setter is confirmed.
+  `externalChanges`, once the temporary full charge can be read too, with
+  managed's "Automatic battery profile application is paused because the
+  setting changed outside OpenBlade." A user's activation applies over it, and
+  so does that user's battery startup. After a Service restart nothing is
+  OpenBlade's own until a reading matches or a setter is confirmed.
 - A user's battery startup lasts until OpenBlade has matched or confirmed that
   user's policy once (`BatteryObservation::started`), or until a competing
   controller drops the reconciliation the user was owed. It is kept apart from

@@ -135,7 +135,9 @@ impl BatteryObservation {
 impl BatteryPermit {
     /// The change this step's reading calls for, or `None` when it writes
     /// nothing. A reading that shows the saved intent makes it OpenBlade's own,
-    /// and a policy it keeps is reported as changed outside OpenBlade.
+    /// and a policy it keeps is reported as changed outside OpenBlade once the
+    /// temporary charge is known too: managed's `ObserveBattery` compares no
+    /// battery without it.
     pub(super) fn follow(
         &self,
         follow: &Follow,
@@ -158,7 +160,7 @@ impl BatteryPermit {
                 drift.own_battery(Some(raw), temporary);
                 observation.started.insert(self.sid.clone());
             }
-            Decision::External => drift.keep_battery(raw),
+            Decision::External if temporary.is_some() => drift.keep_battery(raw),
             _ => {}
         }
         drop((drift, observation));
