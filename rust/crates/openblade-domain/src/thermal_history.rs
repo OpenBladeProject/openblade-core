@@ -5,7 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::prelude::rust_2024::*;
-use std::{collections::HashSet, fmt, format, io};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt, format, io,
+    ops::Range,
+};
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -306,7 +310,7 @@ pub fn rows(
     bytes: &[u8],
     visit: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
 ) -> io::Result<(u64, Option<Entry>)> {
-    rows_from(bytes, None, visit).map(|(count, last, _)| (count, last))
+    rows_from(bytes, None, visit).map(|rows| (rows.records, rows.last))
 }
 /// The owners still live after a run of rows, as `rows` admits each row
 /// against them.
@@ -318,19 +322,48 @@ pub struct Owners {
     /// The temporary-charge enable that settled (72 or 73) with the charge
     /// enabled, until another temporary-charge request settles.
     pub temporary: Option<Entry>,
+    /// The Confirmed row that leaves HyperBoost owned (`hyperboost_owned`).
+    pub hyperboost: Option<Entry>,
+}
+impl Owners {
+    fn bytes(&self) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&[
+            &self.fan,
+            &self.temporary,
+            &self.hyperboost,
+        ])?)
+    }
+    fn any(&self) -> bool {
+        self.fan.is_some() || self.temporary.is_some() || self.hyperboost.is_some()
+    }
+}
+/// What a run of rows ends as.
+struct Rows {
+    records: u64,
+    last: Option<Entry>,
+    owners: Owners,
+    settled: Boundary,
+}
+/// The end of the last row that settled with nothing live after it: the bytes
+/// and rows up to there and the last of them. All zero where no row did.
+#[derive(Default)]
+struct Boundary {
+    length: usize,
+    records: u64,
+    last: Option<Entry>,
 }
 /// `rows`, with the owners its rows leave live.
 pub fn rows_with_owners(
     bytes: &[u8],
     visit: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
 ) -> io::Result<(u64, Option<Entry>, Owners)> {
-    rows_from(bytes, None, visit)
+    rows_from(bytes, None, visit).map(|rows| (rows.records, rows.last, rows.owners))
 }
 fn rows_from(
     bytes: &[u8],
     mut last: Option<Entry>,
     mut visit: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
-) -> io::Result<(u64, Option<Entry>, Owners)> {
+) -> io::Result<Rows> {
     if bytes.len() > SEGMENT || !bytes.is_empty() && !bytes.ends_with(b"\n") {
         return Err(deny());
     }
@@ -340,6 +373,9 @@ fn rows_from(
     // IDs. No other automatic cancel of that enable may follow it, so one
     // enable sends at most its reserved set and one fresh set.
     let mut replaced_by: Option<String> = None;
+    let mut hyperboost: Option<Entry> = None;
+    let mut boundary = Boundary::default();
+    let mut position = 0;
     let mut count = 0u64;
     for line in bytes.split_inclusive(|b| *b == b'\n') {
         if line.len() < 2 || line.len() > ROW {
@@ -573,15 +609,48 @@ fn rows_from(
             temporary_owner = t.desired.temporary.then(|| entry.clone());
             replaced_by = None;
         }
+        own_hyperboost(&mut hyperboost, &entry);
         visit(&entry, line)?;
         count = count.checked_add(1).ok_or_else(deny)?;
+        position += line.len();
+        if settled(entry.progress)
+            && owned.is_none()
+            && temporary_owner.is_none()
+            && hyperboost.is_none()
+        {
+            boundary = Boundary {
+                length: position,
+                records: count,
+                last: Some(entry.clone()),
+            };
+        }
         last = Some(entry);
     }
-    let owners = Owners {
-        fan: owned,
-        temporary: temporary_owner,
-    };
-    Ok((count, last, owners))
+    Ok(Rows {
+        records: count,
+        last,
+        owners: Owners {
+            fan: owned,
+            temporary: temporary_owner,
+            hyperboost,
+        },
+        settled: boundary,
+    })
+}
+/// Follows the ownership of HyperBoost over one row (`hyperboost_owned`).
+fn own_hyperboost(owner: &mut Option<Entry>, e: &Entry) {
+    #[cfg(feature = "hyperboost")]
+    if e.tfc.is_none() && e.battery.is_none() && e.fan.is_none() {
+        use crate::thermal_mutation::{HYPERBOOST, Progress};
+        if e.progress == Progress::Confirmed as u8 {
+            *owner = (e.destination == HYPERBOOST).then(|| e.clone());
+        } else if e.progress == Progress::KnownNotSubmitted as u8 && e.destination == HYPERBOOST {
+            *owner = None;
+        }
+    }
+    // Without the feature no reader admits a row that could own it.
+    #[cfg(not(feature = "hyperboost"))]
+    let _ = (owner, e);
 }
 fn lines(header: &str, fields: &[String]) -> Vec<u8> {
     format!("{}\n{}\n", header, fields.join("\n")).into_bytes()
@@ -609,6 +678,53 @@ fn number(v: &str) -> io::Result<u64> {
 pub fn name(kind: &str, seq: u64) -> String {
     format!("{kind}-{seq:020}.bin")
 }
+/// The curve steps that compactions took out of a journal since its last
+/// checkpoint (`compacted`). The digest is evidence of what they were and can
+/// not be computed again once they are gone. A record names them only where
+/// there are any, and is a v2 one then; every other record keeps its v1 bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    pub requests: u64,
+    /// SHA-256 over the one before it and that of the request's rows, one
+    /// request at a time in the order of their first rows. 64 zeroes for none.
+    pub digest: String,
+}
+impl Default for Dropped {
+    fn default() -> Self {
+        Self {
+            requests: 0,
+            digest: "0".repeat(64),
+        }
+    }
+}
+impl Dropped {
+    fn any(&self) -> bool {
+        self.requests > 0
+    }
+    fn fields(&self) -> [String; 2] {
+        [self.requests.to_string(), self.digest.clone()]
+    }
+    fn parse(requests: &str, digest: &str) -> io::Result<Self> {
+        let requests = number(requests)?;
+        if requests == 0 || !hex(digest, 64) {
+            return Err(deny());
+        }
+        Ok(Self {
+            requests,
+            digest: digest.into(),
+        })
+    }
+    /// These and one more request, whose rows are `rows`.
+    fn and(&self, rows: &[u8]) -> io::Result<Self> {
+        Ok(Self {
+            requests: self.requests.checked_add(1).ok_or_else(deny)?,
+            digest: digest(&lines(
+                "OpenBlade.ThermalDroppedRequest.v1",
+                &[self.digest.clone(), digest(rows)],
+            )),
+        })
+    }
+}
 #[derive(Clone)]
 pub struct Checkpoint {
     pub sequence: u64,
@@ -616,29 +732,44 @@ pub struct Checkpoint {
     pub segment: String,
     pub length: u64,
     pub records: u64,
+    pub dropped: Dropped,
 }
 impl Checkpoint {
     pub fn bytes(&self) -> Vec<u8> {
-        lines(
-            "OpenBlade.ThermalCheckpoint.v1",
-            &[
-                self.sequence.to_string(),
-                self.previous.clone(),
-                self.segment.clone(),
-                self.length.to_string(),
-                self.records.to_string(),
-                CONTRACT.into(),
-            ],
-        )
+        let mut fields = vec![
+            self.sequence.to_string(),
+            self.previous.clone(),
+            self.segment.clone(),
+            self.length.to_string(),
+            self.records.to_string(),
+        ];
+        let header = if self.dropped.any() {
+            fields.extend(self.dropped.fields());
+            "OpenBlade.ThermalCheckpoint.v2"
+        } else {
+            "OpenBlade.ThermalCheckpoint.v1"
+        };
+        fields.push(CONTRACT.into());
+        lines(header, &fields)
     }
     pub fn parse(b: &[u8]) -> io::Result<Self> {
-        let f = parse(b, "OpenBlade.ThermalCheckpoint.v1", 6)?;
+        let v2 = b.starts_with(b"OpenBlade.ThermalCheckpoint.v2\n");
+        let f = if v2 {
+            parse(b, "OpenBlade.ThermalCheckpoint.v2", 8)?
+        } else {
+            parse(b, "OpenBlade.ThermalCheckpoint.v1", 6)?
+        };
         let v = Self {
             sequence: number(f[0])?,
             previous: f[1].into(),
             segment: f[2].into(),
             length: number(f[3])?,
             records: number(f[4])?,
+            dropped: if v2 {
+                Dropped::parse(f[5], f[6])?
+            } else {
+                Dropped::default()
+            },
         };
         if v.sequence == 0
             || !hex(&v.previous, 64)
@@ -647,7 +778,7 @@ impl Checkpoint {
             || v.length > SEGMENT as u64
             || v.records == 0
             || v.records > v.length
-            || f[5] != CONTRACT
+            || f.last() != Some(&CONTRACT)
             || v.bytes() != b
         {
             return Err(deny());
@@ -660,12 +791,22 @@ pub struct View {
     pub tail: Vec<u8>,
     pub sequence: u64,
     pub head: String,
+    /// What compactions took out of this tail.
+    pub dropped: Dropped,
 }
 pub fn envelope(sequence: u64, head: &str, tail: &[u8]) -> Vec<u8> {
-    let mut b = lines(
-        "OpenBlade.ThermalActive.v1",
-        &[sequence.to_string(), head.into(), CONTRACT.into()],
-    );
+    enveloped(sequence, head, &Dropped::default(), tail)
+}
+fn enveloped(sequence: u64, head: &str, dropped: &Dropped, tail: &[u8]) -> Vec<u8> {
+    let mut fields = vec![sequence.to_string(), head.into()];
+    let header = if dropped.any() {
+        fields.extend(dropped.fields());
+        "OpenBlade.ThermalActive.v2"
+    } else {
+        "OpenBlade.ThermalActive.v1"
+    };
+    fields.push(CONTRACT.into());
+    let mut b = lines(header, &fields);
     b.push(b'\n');
     b.extend(tail);
     b
@@ -677,18 +818,35 @@ pub fn active(physical: Option<Vec<u8>>) -> io::Result<View> {
     }
     if b.starts_with(b"OpenBlade.ThermalActive.") {
         let end = b.windows(2).position(|v| v == b"\n\n").ok_or_else(deny)?;
-        let f = parse(&b[..end + 1], "OpenBlade.ThermalActive.v1", 3)?;
+        let v2 = b.starts_with(b"OpenBlade.ThermalActive.v2\n");
+        let (f, dropped) = if v2 {
+            let f = parse(&b[..end + 1], "OpenBlade.ThermalActive.v2", 5)?;
+            let dropped = Dropped::parse(f[2], f[3])?;
+            (f, dropped)
+        } else {
+            let f = parse(&b[..end + 1], "OpenBlade.ThermalActive.v1", 3)?;
+            (f, Dropped::default())
+        };
         let sequence = number(f[0])?;
-        if sequence == 0 || !hex(f[1], 64) || f[2] != CONTRACT || b.len() - end - 2 > SEGMENT {
-            return Err(deny());
-        }
         let tail = b[end + 2..].to_vec();
         let head = f[1].to_owned();
+        // Only a compacted journal has a header before the first segment, and
+        // it always keeps rows.
+        let first = v2 && head.bytes().all(|b| b == b'0');
+        if (sequence == 0) != first
+            || !hex(&head, 64)
+            || f.last() != Some(&CONTRACT)
+            || tail.len() > SEGMENT
+            || v2 && tail.is_empty()
+        {
+            return Err(deny());
+        }
         Ok(View {
             physical,
             tail,
             sequence,
             head,
+            dropped,
         })
     } else {
         if b.len() > SEGMENT {
@@ -700,6 +858,7 @@ pub fn active(physical: Option<Vec<u8>>) -> io::Result<View> {
             tail,
             sequence: 0,
             head: "0".repeat(64),
+            dropped: Dropped::default(),
         })
     }
 }
@@ -707,27 +866,43 @@ pub fn active(physical: Option<Vec<u8>>) -> io::Result<View> {
 /// relative handles under the SAME owner writer and a durable readback.
 ///
 /// `once` and `publish_active` make their file new, and fail where it exists.
-/// With `cut` it must exist instead, as an unfinished roll left it
-/// (`Roll::unfinished`), and its bytes are written again from the start.
+/// With `cut` it must exist instead, as an unfinished roll or compaction left
+/// it (`Roll::unfinished`), and its bytes are written again from the start.
 pub trait Backend {
     fn read(&self, name: &str, max: usize) -> io::Result<Option<Vec<u8>>>;
     fn once(&self, name: &str, bytes: &[u8], cut: bool) -> io::Result<()>;
     fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8], cut: bool) -> io::Result<()>;
     /// Refuses every name but the files of the segments up to `sequence`, all
-    /// of them there, and the first files of the next roll in the order a roll
-    /// writes them. It returns how many of those there are: `segment`,
-    /// `checkpoint` and `roll`, then the stage of the active journal.
-    fn namespace(&self, sequence: u64) -> io::Result<usize>;
+    /// of them there, and the files an operation that was cut off left.
+    fn namespace(&self, sequence: u64) -> io::Result<Left>;
 }
-/// The count `Backend::namespace` returns, from which files of the next roll
-/// exist in the order it writes them. A file without the ones before it is
-/// not what a roll leaves.
-pub fn roll_files(present: [bool; 4]) -> io::Result<usize> {
+/// The files that an unfinished operation left beside the active journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    Nothing,
+    /// The first files of the next roll in the order it writes them, at least
+    /// one: `segment`, `checkpoint` and `roll`, then the stage of the active
+    /// journal.
+    Roll(usize),
+    /// The stage of the active journal alone, which is all a compaction writes.
+    Compaction,
+}
+/// What `Backend::namespace` returns, from which files of the next roll exist
+/// in the order it writes them. A file without the ones before it is not what
+/// a roll leaves, and the stage alone is a compaction's.
+pub fn left_files(present: [bool; 4]) -> io::Result<Left> {
+    if present == [false, false, false, true] {
+        return Ok(Left::Compaction);
+    }
     let count = present.iter().take_while(|there| **there).count();
     if present[count..].contains(&true) {
         return Err(deny_roll());
     }
-    Ok(count)
+    Ok(if count == 0 {
+        Left::Nothing
+    } else {
+        Left::Roll(count)
+    })
 }
 fn required(b: &impl Backend, n: &str, max: usize) -> io::Result<Vec<u8>> {
     b.read(n, max)?.ok_or_else(deny)
@@ -738,10 +913,27 @@ fn required(b: &impl Backend, n: &str, max: usize) -> io::Result<Vec<u8>> {
 /// known not to have changed. No checkpoint replaces original evidence or
 /// original owner/producer joins: only `authenticate`, and sealing one more
 /// authenticated tail (`Roll`), make one.
+#[derive(Clone)]
 pub struct Sealed {
     sequence: u64,
     head: String,
     last: Option<Entry>,
+    /// Set where the last roll was a split one.
+    carried: Option<Carried>,
+}
+/// What a split roll (`ThermalRoll.v2`) says of the rows it carried into the
+/// journal after it. They begin that journal's rows, and later the next
+/// segment, unless a compaction took some of them out: then its count says so
+/// and the roll's digests of whole journals have nothing left to be compared
+/// with.
+#[derive(Clone)]
+struct Carried {
+    length: usize,
+    rows: String,
+    old: String,
+    new: String,
+    /// The old journal up to the end of the segment.
+    before: Sha256,
 }
 impl Sealed {
     /// Reads every segment up to `sequence` with its checkpoint and roll,
@@ -755,15 +947,21 @@ impl Sealed {
             sequence: 0,
             head: "0".repeat(64),
             last: None,
+            carried: None,
         };
         for seq in 1..=sequence {
             let checkpoint = required(b, &name("checkpoint", seq), 2048)?;
             let segment = required(b, &name("segment", seq), SEGMENT)?;
-            let next = sealed.then(&checkpoint, &segment, &mut join)?;
-            if required(b, &name("roll", seq), 2048)? != sealed.roll(&next, &segment) {
+            let (next, dropped, live) = sealed.then(&checkpoint, &segment, &mut join)?;
+            let roll = required(b, &name("roll", seq), 2048)?;
+            let before = sealed.active(&dropped, &segment);
+            sealed = if roll.starts_with(b"OpenBlade.ThermalRoll.v2\n") {
+                next.carrying(&roll, &before, segment.len(), live)?
+            } else if roll == rolled(&before, &next, &[]) {
+                next
+            } else {
                 return Err(deny());
-            }
-            sealed = next;
+            };
         }
         Ok(sealed)
     }
@@ -777,32 +975,88 @@ impl Sealed {
         }
         Ok(())
     }
-    /// Validates the complete rows of `tail` as the ones after these segments.
+    /// Validates the complete rows of `tail`, from which `dropped` were taken,
+    /// as the ones after these segments.
     pub fn continues(
         &self,
         tail: &[u8],
+        dropped: &Dropped,
         join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
+        self.begins(tail, dropped)?;
         rows_from(tail, self.last.clone(), join).map(drop)
     }
-    /// The physical active journal that holds `tail` after these segments.
-    pub fn active(&self, tail: &[u8]) -> Vec<u8> {
-        if self.sequence == 0 {
+    /// Refuses `rows` that do not begin with the ones the last roll carried.
+    fn begins(&self, rows: &[u8], dropped: &Dropped) -> io::Result<()> {
+        let Some(carried) = self.carried.as_ref().filter(|_| !dropped.any()) else {
+            return Ok(());
+        };
+        let rows = rows.get(..carried.length).ok_or_else(deny)?;
+        let mut old = carried.before.clone();
+        old.update(rows);
+        if digest(rows) != carried.rows
+            || !rows.ends_with(b"\n")
+            || format!("{:x}", old.finalize()) != carried.old
+            || digest(&self.active(&Dropped::default(), rows)) != carried.new
+        {
+            return Err(deny());
+        }
+        Ok(())
+    }
+    /// The physical active journal that holds `tail`, from which `dropped` were
+    /// taken, after these segments.
+    pub fn active(&self, dropped: &Dropped, tail: &[u8]) -> Vec<u8> {
+        if self.sequence == 0 && !dropped.any() {
             tail.to_vec()
         } else {
-            envelope(self.sequence, &self.head, tail)
+            enveloped(self.sequence, &self.head, dropped, tail)
         }
     }
-    /// These segments and `segment`, which `checkpoint` must describe. A
-    /// segment ends settled, with no owned fan.
+    /// These segments, after the split roll `roll` of a journal that was
+    /// `before` up to the end of the last of them. Unlike a v1 roll it seals
+    /// only rows that leave nothing live, so `live` refuses it.
+    fn carrying(self, roll: &[u8], before: &[u8], sealed: usize, live: bool) -> io::Result<Self> {
+        let f = parse(roll, "OpenBlade.ThermalRoll.v2", 6)?;
+        let length = usize::try_from(number(f[3])?).map_err(|_| deny())?;
+        if live
+            || !hex(f[0], 64)
+            || !hex(f[1], 64)
+            || f[2] != self.head
+            || length == 0
+            || length > SEGMENT - sealed
+            || !hex(f[4], 64)
+            || f[5] != CONTRACT
+        {
+            return Err(deny());
+        }
+        Ok(Self {
+            carried: Some(Carried {
+                length,
+                rows: f[4].into(),
+                old: f[0].into(),
+                new: f[1].into(),
+                before: Sha256::new_with_prefix(before),
+            }),
+            ..self
+        })
+    }
+    /// These segments and `segment`, which `checkpoint` must describe, with
+    /// what was dropped from it and whether it leaves anything live. A segment
+    /// ends settled, with no owned fan.
     fn then(
         &self,
         checkpoint: &[u8],
         segment: &[u8],
         join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
-    ) -> io::Result<Self> {
+    ) -> io::Result<(Self, Dropped, bool)> {
         let cp = Checkpoint::parse(checkpoint)?;
-        let (records, last, owners) = rows_from(segment, self.last.clone(), join)?;
+        self.begins(segment, &cp.dropped)?;
+        let Rows {
+            records,
+            last,
+            owners,
+            ..
+        } = rows_from(segment, self.last.clone(), join)?;
         if self.sequence.checked_add(1) != Some(cp.sequence)
             || cp.previous != self.head
             || cp.segment != digest(segment)
@@ -813,93 +1067,162 @@ impl Sealed {
         {
             return Err(deny());
         }
-        Ok(Self {
-            sequence: cp.sequence,
-            head: digest(checkpoint),
-            last,
-        })
-    }
-    /// The one roll record that takes the active journal from `segment` after
-    /// these segments to an empty tail after `next`.
-    fn roll(&self, next: &Self, segment: &[u8]) -> Vec<u8> {
-        lines(
-            "OpenBlade.ThermalRoll.v1",
-            &[
-                digest(&self.active(segment)),
-                digest(&next.active(&[])),
-                next.head.clone(),
-                CONTRACT.into(),
-            ],
-        )
+        Ok((
+            Self {
+                sequence: cp.sequence,
+                head: digest(checkpoint),
+                last,
+                carried: None,
+            },
+            cp.dropped,
+            owners.any(),
+        ))
     }
 }
-/// The one roll that seals the whole tail of an active journal: its files, in
-/// the order they are written, and the journal that replaces it last. Every
-/// byte follows from the journal and the segments before it, so the old
-/// journal is the authority until the new one takes its name, and a roll that
-/// was cut off can be finished from that journal alone, as often as it takes.
-/// A roll is metadata, NEVER a firmware submission: it seals only a settled
-/// tail that owns no fan, and it changes no row.
+/// The one roll record that takes the active journal `old` to the one after
+/// `next` that holds only `carried`.
+fn rolled(old: &[u8], next: &Sealed, carried: &[u8]) -> Vec<u8> {
+    let mut fields = vec![
+        digest(old),
+        digest(&next.active(&Dropped::default(), carried)),
+        next.head.clone(),
+    ];
+    let header = if carried.is_empty() {
+        "OpenBlade.ThermalRoll.v1"
+    } else {
+        fields.extend([carried.len().to_string(), digest(carried)]);
+        "OpenBlade.ThermalRoll.v2"
+    };
+    fields.push(CONTRACT.into());
+    lines(header, &fields)
+}
+/// The one change that makes room in an active journal: its files, in the order
+/// they are written, and the journal that replaces it last. Every byte follows
+/// from the journal and the segments before it, so the old journal is the
+/// authority until the new one takes its name, and one that was cut off can be
+/// finished from that journal alone, as often as it takes. It is metadata,
+/// NEVER a firmware submission: it starts only at a settled row and changes no
+/// row.
+///
+/// - A full roll seals the whole tail, which leaves nothing live.
+/// - A split roll seals the rows up to the last one that left nothing live, and
+///   carries the ones after it, byte for byte, into the new journal.
+/// - A compaction (`compacted`) seals nothing and leaves the segments as they
+///   are.
 pub struct Roll {
-    files: [(String, Vec<u8>); 3],
+    /// None for a compaction.
+    files: Vec<(String, Vec<u8>)>,
     active: Vec<u8>,
     next: Sealed,
+    /// How many of its files and the stage an earlier try left.
+    left: usize,
 }
 impl Roll {
-    /// The roll of `tail`, the rows after `sealed`.
+    /// The full roll of `view`, which `sealed` precedes.
     fn new(
         sealed: &Sealed,
-        tail: &[u8],
+        view: &View,
         join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<Self> {
-        let (records, last, owners) = rows_from(tail, sealed.last.clone(), join)?;
-        if owners.fan.is_some() {
+        let rows = rows_from(&view.tail, sealed.last.clone(), join)?;
+        if rows.owners.fan.is_some() {
             return Err(capacity_refusal());
         }
-        if tail.is_empty() || last.as_ref().is_none_or(|e| !settled(e.progress)) {
+        if rows.last.as_ref().is_none_or(|e| !settled(e.progress)) {
+            return Err(deny());
+        }
+        let whole = Boundary {
+            length: view.tail.len(),
+            records: rows.records,
+            last: rows.last,
+        };
+        Self::at(sealed, view, whole)
+    }
+    /// The full roll of `view`, or the split one where its rows leave anything
+    /// live. No row before the first live one is a refusal of capacity: a roll
+    /// makes no room there.
+    fn split(
+        sealed: &Sealed,
+        view: &View,
+        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let rows = rows_from(&view.tail, sealed.last.clone(), join)?;
+        if rows.last.as_ref().is_none_or(|e| !settled(e.progress)) {
+            return Err(deny());
+        }
+        if rows.settled.length == 0 {
+            return Err(capacity_refusal());
+        }
+        Self::at(sealed, view, rows.settled)
+    }
+    /// The roll that seals the rows of `view` up to `end`.
+    fn at(sealed: &Sealed, view: &View, end: Boundary) -> io::Result<Self> {
+        let (segment, carried) = view.tail.split_at_checked(end.length).ok_or_else(deny)?;
+        if segment.is_empty() {
             return Err(deny());
         }
         let sequence = sealed.sequence.checked_add(1).ok_or_else(deny)?;
         let checkpoint = Checkpoint {
             sequence,
             previous: sealed.head.clone(),
-            segment: digest(tail),
-            length: tail.len() as u64,
-            records,
+            segment: digest(segment),
+            length: segment.len() as u64,
+            records: end.records,
+            dropped: view.dropped.clone(),
         }
         .bytes();
         let next = Sealed {
             sequence,
             head: digest(&checkpoint),
-            last,
+            last: end.last,
+            carried: None,
+        };
+        let old = sealed.active(&view.dropped, &view.tail);
+        let record = rolled(&old, &next, carried);
+        let next = if carried.is_empty() {
+            next
+        } else {
+            let before = &old[..old.len() - carried.len()];
+            next.carrying(&record, before, segment.len(), false)?
         };
         Ok(Self {
-            active: next.active(&[]),
-            files: [
-                (name("segment", sequence), tail.to_vec()),
+            active: next.active(&Dropped::default(), carried),
+            files: vec![
+                (name("segment", sequence), segment.to_vec()),
                 (name("checkpoint", sequence), checkpoint),
-                (name("roll", sequence), sealed.roll(&next, tail)),
+                (name("roll", sequence), record),
             ],
             next,
+            left: 0,
         })
     }
-    /// The roll that left the first `left` of its files (`namespace`) beside
-    /// `view`, which `sealed` precedes. A roll writes a file only once the
-    /// one before it is flushed and read back, so every file but the last must
+    /// The operation that left `left` of its files (`namespace`) beside
+    /// `view`, which `sealed` precedes. A file is written only once the one
+    /// before it is flushed and read back, so every file but the last must
     /// hold exactly its bytes. The last was being written: it may hold any
-    /// bytes a write of that length can leave. A row being staged, an
-    /// unsettled tail or an owned fan is never a roll's, and refuses.
+    /// bytes a write of that length can leave. No operation starts beside a
+    /// row being staged, at an unsettled row or where it would make no room, so
+    /// files beside such a journal refuse.
     pub fn unfinished(
         b: &impl Backend,
         view: &View,
         sealed: &Sealed,
-        left: usize,
+        left: Left,
         join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<Self> {
         if b.read(PENDING, SEGMENT + 2048)?.is_some() {
             return Err(deny_roll());
         }
-        let roll = Self::new(sealed, &view.tail, join).map_err(|error| {
+        let (roll, left) = match left {
+            Left::Nothing => return Err(deny()),
+            Left::Roll(left) => (Self::split(sealed, view, join), left),
+            Left::Compaction => (
+                compacted(sealed, view, join)
+                    .and_then(|compacted| compacted.ok_or_else(capacity_refusal)),
+                1,
+            ),
+        };
+        let roll = roll.map_err(|error| {
             if known_capacity_refusal(&error) {
                 deny_roll()
             } else {
@@ -916,21 +1239,133 @@ impl Roll {
                 }
             }
         }
-        Ok(roll)
+        Ok(Self { left, ..roll })
     }
-    /// Writes the files after the first `left`, the last of those again, and
-    /// replaces the active journal of `view`. Immutable evidence is published
-    /// before the journal that names it.
-    pub fn finish(self, b: &impl Backend, view: &View, left: usize) -> io::Result<Sealed> {
+    /// Writes the files after the ones an earlier try left, the last of those
+    /// again, and replaces the active journal of `view`. Immutable evidence is
+    /// published before the journal that names it.
+    pub fn finish(self, b: &impl Backend, view: &View) -> io::Result<Sealed> {
+        let stage = self.files.len() + 1;
         for (index, (name, bytes)) in self.files.iter().enumerate() {
-            if index + 1 >= left {
-                b.once(name, bytes, index + 1 == left)?;
+            if index + 1 >= self.left {
+                b.once(name, bytes, index + 1 == self.left)?;
             }
         }
         // Compares the active journal with `view` before it stages the new one.
-        b.publish_active(view.physical.as_deref(), &self.active, left == 4)?;
+        b.publish_active(view.physical.as_deref(), &self.active, self.left == stage)?;
         Ok(self.next)
     }
+}
+/// The progress rows of a curve step that a compaction may drop: applied, or
+/// known not to have been submitted. One that needed a reading to settle
+/// (`fan_history::RECONCILED`), or that a return has closed, is never one.
+const DROPPED: [&[u8]; 2] = [&[0, 10, 11, 12, 13, 30], &[0, 6]];
+/// One request of a tail, as `compacted` judges it.
+struct Request {
+    rows: Vec<Range<usize>>,
+    progress: Vec<u8>,
+    /// A curve's step, not its entry.
+    step: bool,
+    owner: String,
+    /// What a battery row that names it as the fans' owner holds.
+    binding: Option<String>,
+}
+/// The compaction of `view`, which `sealed` precedes: the same journal without
+/// the curve steps that later ones replaced, byte for byte otherwise. Nothing
+/// where there is none.
+///
+/// Held fans keep their journal from rolling, and a curve that runs for days
+/// writes a request each minute. A step goes only as a whole request, and only
+/// if all of these hold:
+/// - It is a curve's step (`CURVE_CONTRACT`) and not its entry, and its rows are
+///   exactly `DROPPED`.
+/// - It is older than the step or entry that owns the fans now, and of the
+///   same Service run: a run that ended is committed to with its rows.
+/// - No battery or temporary-charge row names it as the fans' owner.
+///
+/// What is left must be a valid tail with the same live owners.
+fn compacted(
+    sealed: &Sealed,
+    view: &View,
+    mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+) -> io::Result<Option<Roll>> {
+    let mut requests: Vec<Request> = Vec::new();
+    let mut indices = BTreeMap::<String, usize>::new();
+    let mut bound = HashSet::new();
+    let mut position = 0;
+    let before = rows_from(&view.tail, sealed.last.clone(), |entry, row| {
+        let index = *indices.entry(entry.request.clone()).or_insert_with(|| {
+            requests.push(Request {
+                rows: Vec::new(),
+                progress: Vec::new(),
+                step: false,
+                owner: entry.owner.clone(),
+                binding: None,
+            });
+            requests.len() - 1
+        });
+        let request = &mut requests[index];
+        if let Some(fan) = &entry.fan {
+            request.step = fan.contract == crate::fan_history::CURVE_CONTRACT && !fan.entry;
+            request.binding = Some(battery_fan_binding(entry)?);
+        }
+        let named = entry.battery.as_ref().map(|b| &b.fan_owner);
+        bound.extend(named.or(entry.tfc.as_ref().map(|t| &t.fan_owner)).cloned());
+        request.rows.push(position..position + row.len());
+        request.progress.push(entry.progress);
+        position += row.len();
+        join(entry, row)
+    })?;
+    if before.last.as_ref().is_none_or(|e| !settled(e.progress)) {
+        return Err(deny());
+    }
+    let Some(owner) = &before.owners.fan else {
+        return Ok(None);
+    };
+    let current = *indices.get(&owner.request).ok_or_else(deny)?;
+    let mut dropped = view.dropped.clone();
+    let mut kept = vec![true; requests.len()];
+    for (index, request) in requests[..current].iter().enumerate() {
+        if request.step
+            && request.owner == owner.owner
+            && DROPPED.contains(&&request.progress[..])
+            && !bound.contains(&request.binding)
+        {
+            let rows: Vec<u8> = request
+                .rows
+                .iter()
+                .flat_map(|row| view.tail[row.clone()].iter().copied())
+                .collect();
+            dropped = dropped.and(&rows)?;
+            kept[index] = false;
+        }
+    }
+    if dropped == view.dropped {
+        return Ok(None);
+    }
+    let mut rows: Vec<_> = requests
+        .iter()
+        .zip(kept)
+        .filter(|(_, kept)| *kept)
+        .flat_map(|(request, _)| request.rows.iter().cloned())
+        .collect();
+    rows.sort_by_key(|row| row.start);
+    let tail: Vec<u8> = rows
+        .into_iter()
+        .flat_map(|row| view.tail[row].iter().copied())
+        .collect();
+    let after = rows_from(&tail, sealed.last.clone(), |_, _| Ok(()))?;
+    if serde_json::to_vec(&after.last)? != serde_json::to_vec(&before.last)?
+        || after.owners.bytes()? != before.owners.bytes()?
+    {
+        return Err(deny());
+    }
+    Ok(Some(Roll {
+        files: Vec::new(),
+        active: sealed.active(&dropped, &tail),
+        next: sealed.clone(),
+        left: 0,
+    }))
 }
 pub fn validate_prepared_retirement(expected: &[u8], bytes: &[u8], owner: &str) -> io::Result<()> {
     let (n, last) = rows(expected, |_, _| Ok(()))?;
@@ -968,20 +1403,7 @@ pub fn hyperboost_owned(bytes: &[u8]) -> io::Result<bool> {
 /// makes on its own, at Stop or at a suspend, journals its rows.
 #[cfg(feature = "hyperboost")]
 pub fn hyperboost_owner(bytes: &[u8]) -> io::Result<Option<Entry>> {
-    use crate::thermal_mutation::{HYPERBOOST, Progress};
-    let mut owner = None;
-    rows(bytes, |e, _| {
-        if e.tfc.is_none() && e.battery.is_none() && e.fan.is_none() {
-            if e.progress == Progress::Confirmed as u8 {
-                owner = (e.destination == HYPERBOOST).then(|| e.clone());
-            } else if e.progress == Progress::KnownNotSubmitted as u8 && e.destination == HYPERBOOST
-            {
-                owner = None;
-            }
-        }
-        Ok(())
-    })?;
-    Ok(owner)
+    rows_with_owners(bytes, |_, _| Ok(())).map(|(_, _, owners)| owners.hyperboost)
 }
 pub fn handback_complete(bytes: &[u8]) -> io::Result<bool> {
     let (_, _, owners) = rows_with_owners(bytes, |_, _| Ok(()))?;
@@ -1032,12 +1454,12 @@ pub fn reserve(
     if view.tail.len().checked_add(needed).ok_or_else(deny)? <= SEGMENT {
         return Ok(None);
     }
-    let roll = Roll::new(sealed, &view.tail, join)?;
+    let roll = Roll::new(sealed, view, join)?;
     // Beside a row being staged a roll could not be told from its leftovers.
     if b.read(PENDING, SEGMENT + 2048)?.is_some() {
         return Err(deny());
     }
-    roll.finish(b, view, 0).map(Some)
+    roll.finish(b, view).map(Some)
 }
 
 #[cfg(test)]
@@ -1128,7 +1550,7 @@ mod tests {
             self.files.borrow_mut().remove(STAGING);
             self.point()
         }
-        fn namespace(&self, seq: u64) -> io::Result<usize> {
+        fn namespace(&self, seq: u64) -> io::Result<Left> {
             let files = self.files.borrow();
             let roll = [
                 name("segment", seq + 1),
@@ -1136,7 +1558,7 @@ mod tests {
                 name("roll", seq + 1),
                 STAGING.into(),
             ];
-            let left = roll_files(roll.each_ref().map(|name| files.contains_key(name)))?;
+            let left = left_files(roll.each_ref().map(|name| files.contains_key(name)))?;
             let sealed = (1..=seq).flat_map(|n| KINDS.map(|kind| name(kind, n)));
             let known: Vec<_> = sealed
                 .chain(roll)
@@ -1157,7 +1579,7 @@ mod tests {
     fn authenticated(b: &Memory, view: &View, join: Join<'_>) -> io::Result<Sealed> {
         let sealed = Sealed::authenticate(b, view.sequence, &mut *join)?;
         sealed.precedes(view)?;
-        sealed.continues(&view.tail, join)?;
+        sealed.continues(&view.tail, &view.dropped, join)?;
         Ok(sealed)
     }
     fn inspect(
@@ -1166,7 +1588,7 @@ mod tests {
         mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         authenticated(b, view, &mut join)?;
-        if b.namespace(view.sequence)? != 0 {
+        if b.namespace(view.sequence)? != Left::Nothing {
             return Err(deny_roll());
         }
         Ok(())
@@ -1178,10 +1600,10 @@ mod tests {
     ) -> io::Result<View> {
         let sealed = authenticated(b, &view, &mut join)?;
         let left = b.namespace(view.sequence)?;
-        if left == 0 {
+        if left == Left::Nothing {
             return Ok(view);
         }
-        let sealed = Roll::unfinished(b, &view, &sealed, left, join)?.finish(b, &view, left)?;
+        let sealed = Roll::unfinished(b, &view, &sealed, left, join)?.finish(b, &view)?;
         let view = active(b.read(ACTIVE, SEGMENT + 2048)?)?;
         sealed.precedes(&view)?;
         Ok(view)
@@ -1208,14 +1630,20 @@ mod tests {
     fn a_roll_of_no_rows_is_refused() {
         let vector = vector();
         let rows = vector["segment"].as_str().unwrap().as_bytes();
-        let empty = |sealed: &Sealed| Roll::new(sealed, &[], |_, _| Ok(())).is_err();
-        let first = Sealed {
+        let view = |rows: &[u8]| View {
+            physical: None,
+            tail: rows.to_vec(),
             sequence: 0,
             head: "0".repeat(64),
-            last: None,
+            dropped: Dropped::default(),
         };
+        let empty = |sealed: &Sealed| {
+            Roll::new(sealed, &view(&[]), |_, _| Ok(())).is_err()
+                && Roll::split(sealed, &view(&[]), |_, _| Ok(())).is_err()
+        };
+        let first = Sealed::authenticate(&Memory::default(), 0, |_, _| Ok(())).unwrap();
         assert!(empty(&first));
-        let sealed = Roll::new(&first, rows, |_, _| Ok(())).unwrap().next;
+        let sealed = Roll::new(&first, &view(rows), |_, _| Ok(())).unwrap().next;
         assert!(sealed.last.is_some());
         assert!(empty(&sealed));
     }
@@ -1589,13 +2017,238 @@ mod tests {
             }
         }
     }
-    /// The order of the files is the only thing `roll_files` accepts.
+    /// The order of the files is the only thing `left_files` accepts, beside
+    /// the stage alone.
     #[test]
     fn only_a_prefix_of_the_files_of_a_roll_counts() {
         for bits in 0..16u8 {
             let present = core::array::from_fn(|i| bits >> i & 1 == 1);
-            let prefix = [0, 1, 3, 7, 15].iter().position(|prefix| *prefix == bits);
-            assert_eq!(roll_files(present).ok(), prefix, "{bits:04b}");
+            let left = match bits {
+                0 => Some(Left::Nothing),
+                1 => Some(Left::Roll(1)),
+                3 => Some(Left::Roll(2)),
+                7 => Some(Left::Roll(3)),
+                15 => Some(Left::Roll(4)),
+                8 => Some(Left::Compaction),
+                _ => None,
+            };
+            assert_eq!(left_files(present).ok(), left, "{bits:04b}");
+        }
+    }
+    /// The files of one state of the v2 vectors, by the names a `Backend` uses.
+    fn files_of(v: &Value, files: &Value) -> BTreeMap<String, Vec<u8>> {
+        let files = files.as_object().unwrap().iter();
+        files
+            .map(|(name, parts)| {
+                let mut parts = parts
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap());
+                let mut bytes = parts.next().unwrap().as_bytes().to_vec();
+                for row in parts {
+                    bytes.extend(v["rows"][row].as_str().unwrap().as_bytes());
+                    bytes.push(b'\n');
+                }
+                let name = name.strip_prefix("thermal-history/").unwrap_or(name);
+                (name.to_owned(), bytes)
+            })
+            .collect()
+    }
+    fn holding(files: &BTreeMap<String, Vec<u8>>) -> Memory {
+        Memory {
+            files: RefCell::new(files.clone()),
+            ..Memory::default()
+        }
+    }
+    fn read_view(b: &Memory) -> io::Result<View> {
+        active(b.read(ACTIVE, SEGMENT + 2048)?)
+    }
+    fn v2() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/thermal-history-v2.json"
+        ))
+        .unwrap()
+    }
+    /// The cases of `key` that this build admits rows of.
+    fn admitted<'a>(v: &'a Value, key: &str) -> Vec<&'a Value> {
+        let cases = v[key].as_array().unwrap().iter();
+        cases
+            .filter(|case| cfg!(feature = "hyperboost") || case.get("hyperBoost").is_none())
+            .collect()
+    }
+    /// The managed reader consumes the same vectors
+    /// (`NativeThermalHistoryV2Tests`): every history with a v2 record that
+    /// both accept, and the ones that break one rule each.
+    #[test]
+    fn v2_histories_match_the_managed_reader() {
+        let v = v2();
+        let mut refused = 0;
+        for case in admitted(&v, "histories") {
+            let b = holding(&files_of(&v, &case["files"]));
+            let read =
+                read_view(&b).and_then(|view| inspect(&b, &view, |_, _| Ok(())).map(|()| view));
+            if case["accepted"] == false {
+                assert!(read.is_err(), "{}", case["name"]);
+                refused += 1;
+                continue;
+            }
+            let view = read.unwrap_or_else(|error| std::panic!("{}: {error}", case["name"]));
+            assert_eq!(view.dropped.requests, case["dropped"], "{}", case["name"]);
+            assert_eq!(rows_in(&view.tail), case["rows"], "{}", case["name"]);
+            // What was read is what a writer writes.
+            let sealed = Sealed::authenticate(&b, view.sequence, |_, _| Ok(())).unwrap();
+            let physical = sealed.active(&view.dropped, &view.tail);
+            assert_eq!(view.physical, Some(physical), "{}", case["name"]);
+        }
+        assert!(refused > 40, "{refused}");
+    }
+    fn rows_in(bytes: &[u8]) -> usize {
+        bytes.iter().filter(|b| **b == b'\n').count()
+    }
+    /// The operation the vectors describe, begun on the files before it.
+    fn begin(b: &Memory, kind: &Value) -> io::Result<Sealed> {
+        let view = read_view(b)?;
+        let sealed = authenticated(b, &view, &mut |_, _| Ok(()))?;
+        let roll = if kind == "roll" {
+            Roll::split(&sealed, &view, |_, _| Ok(()))?
+        } else {
+            compacted(&sealed, &view, |_, _| Ok(()))?.ok_or_else(deny)?
+        };
+        roll.finish(b, &view)
+    }
+    /// Each split roll and compaction leaves the files the vectors say, with
+    /// the same live owners, and every state a cut one leaves is finished to
+    /// the same files from the old journal alone, also where the finishing is
+    /// cut again.
+    #[test]
+    fn v2_operations_match_the_managed_reader_at_every_cut() {
+        let v = v2();
+        let operations = admitted(&v, "operations");
+        assert!(operations.len() > 20);
+        for case in operations {
+            let name = &case["name"];
+            let (before, after) = (files_of(&v, &case["before"]), files_of(&v, &case["after"]));
+            let whole = holding(&before);
+            begin(&whole, &case["kind"]).unwrap_or_else(|error| std::panic!("{name}: {error}"));
+            assert_eq!(*whole.files.borrow(), after, "{name}");
+            let live = |b: &Memory| {
+                let view = read_view(b).unwrap();
+                inspect(b, &view, |_, _| Ok(())).unwrap();
+                rows_with_owners(&view.tail, |_, _| Ok(()))
+                    .unwrap()
+                    .2
+                    .bytes()
+                    .unwrap()
+            };
+            assert_eq!(live(&holding(&before)), live(&whole), "{name}");
+            let cuts = whole.step.get();
+            assert_eq!(cuts, if case["kind"] == "roll" { CUTS } else { 5 });
+            for cut in 1..=cuts {
+                for again in [0, cut / 2 + 1, cuts] {
+                    let b = holding(&before);
+                    b.cut.set(cut);
+                    assert!(begin(&b, &case["kind"]).is_err());
+                    b.step.set(0);
+                    b.cut.set(again);
+                    let _ = recover(&b, read_view(&b).unwrap(), |_, _| Ok(()));
+                    b.cut.set(0);
+                    let view = recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
+                    inspect(&b, &view, |_, _| Ok(())).unwrap();
+                    let nothing = cut == 1;
+                    let files = if nothing { &before } else { &after };
+                    assert_eq!(*b.files.borrow(), *files, "{name}: {cut} {again}");
+                }
+            }
+        }
+    }
+    /// The files an operation leaves up to each one, for a case of the vectors:
+    /// their names in order, the last file of each state being complete.
+    fn states(v: &Value, case: &Value) -> Vec<(Vec<String>, BTreeMap<String, Vec<u8>>)> {
+        let (before, mut after) = (files_of(v, &case["before"]), files_of(v, &case["after"]));
+        let stage = after.remove(ACTIVE).unwrap();
+        let new = after
+            .into_iter()
+            .filter(|(name, _)| !before.contains_key(name));
+        let mut new: Vec<_> = new.collect();
+        new.sort_by_key(|(name, _)| KINDS.iter().position(|kind| name.starts_with(kind)));
+        new.push((STAGING.into(), stage));
+        (1..=new.len())
+            .map(|left| {
+                let mut files = before.clone();
+                files.extend(new[..left].iter().cloned());
+                (
+                    new[..left].iter().map(|(name, _)| name.clone()).collect(),
+                    files,
+                )
+            })
+            .collect()
+    }
+    /// Files that no cut of the journal's own operation leaves refuse, and
+    /// nothing is written.
+    #[test]
+    fn files_that_no_cut_of_a_v2_operation_leaves_are_refused() {
+        let v = v2();
+        let refused = |case: &Value, what: &str, files: &BTreeMap<String, Vec<u8>>| {
+            let b = holding(files);
+            let result = recover(&b, read_view(&b).unwrap(), |_, _| Ok(()));
+            assert!(result.is_err(), "{}: {what}", case["name"]);
+            assert_eq!(*b.files.borrow(), *files, "{}: {what}", case["name"]);
+        };
+        for case in admitted(&v, "operations") {
+            for (names, files) in states(&v, case) {
+                let (last, whole) = names.split_last().unwrap();
+                let mut any = files.clone();
+                any.get_mut(last).unwrap().fill(0);
+                let b = holding(&any);
+                recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
+                assert_eq!(*b.files.borrow(), files_of(&v, &case["after"]));
+                let mut long = files.clone();
+                long.get_mut(last).unwrap().push(0);
+                refused(case, "a longer last file", &long);
+                let mut staged = files.clone();
+                staged.insert(PENDING.into(), Vec::new());
+                refused(case, "a row's stage", &staged);
+                for name in whole {
+                    let mut changed = files.clone();
+                    *changed.get_mut(name).unwrap().last_mut().unwrap() ^= 1;
+                    refused(case, "a changed file", &changed);
+                    let mut missing = files.clone();
+                    missing.remove(name);
+                    refused(case, "a missing file", &missing);
+                }
+            }
+        }
+        for case in admitted(&v, "idle") {
+            let mut files = files_of(&v, &case["before"]);
+            let view = read_view(&holding(&files)).unwrap();
+            let file = if case["kind"] == "roll" {
+                name("segment", view.sequence + 1)
+            } else {
+                STAGING.into()
+            };
+            assert!(begin(&holding(&files), &case["kind"]).is_err());
+            files.insert(file, Vec::new());
+            refused(case, "a file beside it", &files);
+        }
+    }
+    /// Until something writes the v2 records, only the full roll makes room,
+    /// and held fans refuse it as before.
+    #[test]
+    fn a_reservation_writes_no_v2_record() {
+        let v = v2();
+        for case in admitted(&v, "operations") {
+            let before = files_of(&v, &case["before"]);
+            let b = holding(&before);
+            let view = read_view(&b).unwrap();
+            let sealed = authenticated(&b, &view, &mut |_, _| Ok(())).unwrap();
+            let owners = rows_with_owners(&view.tail, |_, _| Ok(())).unwrap().2;
+            let done = super::reserve(&b, &view, &sealed, SEGMENT, |_, _| Ok(()));
+            assert_eq!(done.is_err(), owners.fan.is_some(), "{}", case["name"]);
+            if owners.fan.is_some() {
+                assert!(known_capacity_refusal(&done.err().unwrap()));
+                assert_eq!(*b.files.borrow(), before);
+            }
         }
     }
     #[test]
@@ -1655,6 +2308,7 @@ mod tests {
                         segment: digest(raw),
                         length: raw.len() as u64,
                         records: raw.iter().filter(|&&c| c == b'\n').count() as u64,
+                        dropped: Dropped::default(),
                     }
                     .bytes();
                     let empty = envelope(1, &digest(&cp), &[]);
@@ -1778,6 +2432,7 @@ mod tests {
                 segment: digest(&raw),
                 length: raw.len() as u64,
                 records: raw.iter().filter(|&&c| c == b'\n').count() as u64,
+                dropped: Dropped::default(),
             }
             .bytes();
             let empty = envelope(1, &digest(&cp), &[]);
@@ -1919,6 +2574,7 @@ mod tests {
                     segment: digest(segment),
                     length: segment.len() as u64,
                     records: 6,
+                    dropped: Dropped::default(),
                 }
                 .bytes();
                 if sequence > 1 {
@@ -1952,6 +2608,7 @@ mod tests {
             segment: digest(&segment),
             length: segment.len() as u64,
             records,
+            dropped: Dropped::default(),
         };
         type Forge = fn(&mut Checkpoint);
         let cases: [(&str, Forge); 6] = [

@@ -29,7 +29,7 @@
 //! is proven to have ended.
 use super::*;
 use crate::thermal_history::{
-    self as history, ACTIVE, Backend, Entry, PENDING, Roll, SEGMENT, STAGING, Sealed, View,
+    self as history, ACTIVE, Backend, Entry, Left, PENDING, Roll, SEGMENT, STAGING, Sealed, View,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -87,7 +87,7 @@ impl Backend for ReleaseHistory<'_> {
     fn publish_active(&self, _: Option<&[u8]>, _: &[u8], _: bool) -> io::Result<()> {
         Err(deny())
     }
-    fn namespace(&self, sequence: u64) -> io::Result<usize> {
+    fn namespace(&self, sequence: u64) -> io::Result<Left> {
         self.0.namespace_checked(sequence, true)
     }
 }
@@ -234,13 +234,13 @@ impl<'a> History<'a> {
         Ok(f)
     }
     /// That the directory holds the three files of each segment up to
-    /// `sequence`, and how many files an unfinished roll left after them.
-    fn namespace_checked(&self, sequence: u64, release: bool) -> io::Result<usize> {
+    /// `sequence`, and the files an operation that was cut off left after them.
+    fn namespace_checked(&self, sequence: u64, release: bool) -> io::Result<Left> {
         let stage = self.read_checked(STAGING, SEGMENT + 2048, release)?;
         let mut next = [false, false, false, stage.is_some()];
         let Some(_dir) = self.directory(false)? else {
             return if sequence == 0 {
-                history::roll_files(next)
+                history::left_files(next)
             } else {
                 Err(deny())
             };
@@ -270,7 +270,7 @@ impl<'a> History<'a> {
         if count != sequence.checked_mul(3).ok_or_else(deny)? {
             return Err(deny());
         }
-        history::roll_files(next)
+        history::left_files(next)
     }
 }
 impl Backend for History<'_> {
@@ -320,7 +320,7 @@ impl Backend for History<'_> {
         self.boundary("active", "verified")?;
         Ok(())
     }
-    fn namespace(&self, sequence: u64) -> io::Result<usize> {
+    fn namespace(&self, sequence: u64) -> io::Result<Left> {
         self.namespace_checked(sequence, false)
     }
 }
@@ -353,9 +353,9 @@ impl Store {
     pub(super) fn journal_observed(&self, b: &impl Backend) -> io::Result<(View, Option<Kept>)> {
         let (view, kept) = self.journal_sealed(b)?;
         let left = b.namespace(view.sequence)?;
-        if left == 0 {
+        if left == Left::Nothing {
             kept.sealed
-                .continues(&view.tail, |e, r| self.join_row(e, r))?;
+                .continues(&view.tail, &view.dropped, |e, r| self.join_row(e, r))?;
             return Ok((view, Some(kept)));
         }
         // The process that rolls holds a run, which a later one finds open.
@@ -421,7 +421,7 @@ impl Store {
             return Err(deny());
         }
         let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
-        if b.namespace(view.sequence)? != 0 {
+        if b.namespace(view.sequence)? != Left::Nothing {
             return Err(history::deny_roll());
         }
         Ok(view.tail)
@@ -502,7 +502,7 @@ impl Store {
     pub(super) fn journal_head(&self, b: &History<'_>) -> io::Result<(View, Kept)> {
         let (view, mut kept) = self.journal_sealed(b)?;
         let left = b.namespace(view.sequence)?;
-        if left == 0 {
+        if left == Left::Nothing {
             self.rolling.set(false);
             return Ok((view, kept));
         }
@@ -510,11 +510,11 @@ impl Store {
             return Err(history::deny_roll());
         }
         kept.sealed = Roll::unfinished(b, &view, &kept.sealed, left, |e, r| self.join_row(e, r))?
-            .finish(b, &view, left)?;
+            .finish(b, &view)?;
         self.rolling.set(false);
         let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
         kept.sealed.precedes(&view)?;
-        if b.namespace(view.sequence)? != 0 {
+        if b.namespace(view.sequence)? != Left::Nothing {
             return Err(history::deny_roll());
         }
         Ok((view, kept))
@@ -523,7 +523,7 @@ impl Store {
     pub(super) fn journal_view(&self, b: &History<'_>) -> io::Result<(View, Kept)> {
         let (view, kept) = self.journal_head(b)?;
         kept.sealed
-            .continues(&view.tail, |e, r| self.join_row(e, r))?;
+            .continues(&view.tail, &view.dropped, |e, r| self.join_row(e, r))?;
         Ok((view, kept))
     }
     pub(in crate::installed) fn journal_reserve(
@@ -583,7 +583,7 @@ impl Store {
         let tail = match rolled {
             Ok(None) => view.physical.map(|_| view.tail),
             Ok(Some(sealed)) => {
-                if b.namespace(sealed.sequence())? != 0 {
+                if b.namespace(sealed.sequence())? != Left::Nothing {
                     return Err(history::deny_roll());
                 }
                 self.rolling.set(false);

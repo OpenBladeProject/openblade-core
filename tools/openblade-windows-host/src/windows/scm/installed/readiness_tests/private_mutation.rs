@@ -1082,6 +1082,7 @@ fn battery_correction_protected_complete_rehashed_active_and_archived_inputs() {
                     segment: crate::thermal_history::digest(raw),
                     length: raw.len() as u64,
                     records: raw.iter().filter(|&&c| c == b'\n').count() as u64,
+                    dropped: Default::default(),
                 }
                 .bytes();
                 let empty =

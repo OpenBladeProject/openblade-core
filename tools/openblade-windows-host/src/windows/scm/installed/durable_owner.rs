@@ -453,8 +453,9 @@ impl Store {
         {
             return Err(deny());
         }
-        kept.sealed.continues(bytes, |e, r| self.join_row(e, r))?;
-        let physical = kept.sealed.active(bytes);
+        kept.sealed
+            .continues(bytes, &view.dropped, |e, r| self.join_row(e, r))?;
+        let physical = kept.sealed.active(&view.dropped, bytes);
         self.replace_staged(
             Staged {
                 stage: PENDING,

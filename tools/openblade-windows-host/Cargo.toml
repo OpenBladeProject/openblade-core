@@ -517,7 +517,12 @@ driver-api-trust = [
 ]
 # Thermal overrides are checked with the managed ProfileSetValidator thermal
 # rules before anything is stored, so this lane needs the domain profile set.
-service-thermal-mutation-v1 = ["service-mailbox-observation-v1", "controller-admission-compile-check", "openblade-domain/profile-set"]
+service-thermal-mutation-v1 = ["service-mailbox-observation-v1", "controller-admission-compile-check", "openblade-domain/profile-set", "thermal-history-record-v2"]
+# The newest thermal-history records this reader takes: ThermalActive.v2,
+# ThermalCheckpoint.v2 and ThermalRoll.v2. It selects no code: the authenticated
+# build identity lists it, and Setup installs a native build over such a record
+# only when the build names it (WindowsNativeThermalHistory.NotReadBy).
+thermal-history-record-v2 = []
 service-mailbox-observation-v1 = ["service-hardware-compile-check"]
 # Read-only RZ09-0581 keyboard Driver mode: the reviewed 00/84 query on the
 # installed mailbox read job and the managed `keyboardDriverModeActive` member.
