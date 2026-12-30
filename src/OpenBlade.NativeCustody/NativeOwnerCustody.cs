@@ -36,7 +36,7 @@ internal static class NativeOwnerCustody
             string commitment = thermal.Present ? NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerHistory.v2", ownerCommitment, thermal.Commitment)) : ownerCommitment;
             // The last owner hands back what stands, whichever run left it standing.
             var handback = thermal.Handback ?? (references.Count == 0 ? null : new(references[^1].Epoch, null, null, null, null, null));
-            if (handback is not null) { handback = handback with { Standing = new(oneShot.Unconfirmed, driverMode.Standing, thermal.OwnedHyperBoost) }; }
+            if (handback is not null) { handback = handback with { Standing = new(oneShot.Unmet, driverMode.Standing, thermal.OwnedHyperBoost) }; }
             return new OwnerLease(directory, writer, oneShot.Commit(driverMode.Commit(commitment)), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, handback, driverMode, pending);
         }
         catch (NativeRecoveryException) { writer?.Dispose(); directory?.Dispose(); throw; }

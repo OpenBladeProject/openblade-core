@@ -21,7 +21,8 @@ public sealed partial class NativeHandbackTests
         $"{{\"Requested\":{{\"Control\":{control},\"Enabled\":{enabled},\"FunctionKeyMode\":{mode}}},\"ReconciliationRequired\":{(blocking ? "true" : "false")}}}";
     private static string OneShotDocument(params string[] entries) =>
         $"{{\"Version\":1,\"Machine\":\"HOST\",\"Identity\":\"{OneShotIdentity}\",\"Entries\":[{string.Join(',', entries)}]}}";
-    // The advisory microphone entry and an answered request never block a write.
+    // Two entries that block writes, an answered request and the advisory
+    // microphone entry. All but the last are handed back.
     private static readonly string BlockingOneShot = OneShotDocument(OneShotEntry(0, "false", "null", true), OneShotEntry(1, "null", "1", true),
         OneShotEntry(2, "true", "null", false), OneShotEntry(3, "true", "null", true));
 
@@ -35,7 +36,7 @@ public sealed partial class NativeHandbackTests
         void DriverModeRecord(string state, string prior) => ended.Epochs.Publish(Path.Combine(ended.Owner, WindowsNativeDriverModeHistory.Record.Name),
             DriverMode(state, prior, NonceOf(LastRun(ended)), sequence: 3));
         void OneShotRecord() => ended.Epochs.Publish(Path.Combine(ended.Owner, WindowsNativeOneShotHistory.Record.Name), Bytes(BlockingOneShot));
-        var oneShot = new NativeHandbackOneShot(OneShotIdentity, false, 1, null);
+        var oneShot = new NativeHandbackOneShot(OneShotIdentity, false, 1, true);
         switch (family)
         {
             case "one-shot": OneShotRecord(); return new(oneShot, null, null);
@@ -61,7 +62,7 @@ public sealed partial class NativeHandbackTests
         }
         epochs.Publish(Path.Combine(epochs.Root, "owner", WindowsNativeDriverModeHistory.Record.Name), DriverMode("Owned", "Owned"));
         epochs.Publish(Path.Combine(epochs.Root, "owner", WindowsNativeOneShotHistory.Record.Name), Bytes(BlockingOneShot));
-        return new(new(OneShotIdentity, false, 1, null), NativeDriverModeState.Owned, null);
+        return new(new(OneShotIdentity, false, 1, true), NativeDriverModeState.Owned, null);
     }
 
     public static TheoryData<string, string> StandingEnds()
@@ -220,6 +221,7 @@ public sealed partial class NativeHandbackTests
             case "stage without bytes": File.WriteAllBytes(stage, []); break;
             case "stage directory": Directory.CreateDirectory(stage); break;
             case "settled": epochs.Publish(record, Bytes(OneShotDocument(OneShotEntry(0, "true", "null", false), OneShotEntry(3, "true", "null", true)))); break;
+            case "microphone": epochs.Publish(record, Bytes(OneShotDocument(OneShotEntry(3, "true", "null", true)))); break;
             case "no entries": epochs.Publish(record, Bytes(OneShotDocument())); break;
             default: throw new ArgumentOutOfRangeException(nameof(kind));
         }
@@ -272,13 +274,13 @@ public sealed partial class NativeHandbackTests
         Assert.Equal(generation, Entries(ended.Generation));
     }
 
-    // Entries that block nothing leave nothing to hand back, so the generation
+    // An entry that has no reading leaves nothing to hand back, so the generation
     // keeps its schema 1 form: no record and an unchanged proof. The record still
     // joins the owner commitment.
     [Theory]
-    [InlineData("settled")]
+    [InlineData("microphone")]
     [InlineData("no entries")]
-    public async Task OneShotEntriesThatBlockNothingAreNotHandedBack(string kind)
+    public async Task OneShotEntriesWithoutAReadingAreNotHandedBack(string kind)
     {
         using var ended = await Generation(CleanStop);
         string without;
@@ -293,6 +295,17 @@ public sealed partial class NativeHandbackTests
         using (var selection = await ended.Open()) { selection.RetireRecoverableSelection(17, 1); }
         Assert.False(File.Exists(Path.Combine(ended.Generation, "handback.json")));
         Assert.StartsWith("OpenBlade.NativeRetirementProof.v3\n", File.ReadAllText(Assert.Single(ended.Proofs)), StringComparison.Ordinal);
+    }
+
+    // An answered request blocks nothing in native, but managed must know of it: it
+    // never sends an exact repeat of its own answered requests either.
+    [Fact]
+    public async Task AnAnsweredOneShotRequestAloneIsHandedBack()
+    {
+        using var ended = await Generation(CleanStop);
+        PlaceOneShot(ended.Epochs, "settled");
+        using var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs);
+        Assert.Equal(new NativeHandbackStanding(new(OneShotIdentity, true, null, null), null, null), owner.Handback!.Standing);
     }
 
     // Packaging refuses owned HyperBoost, so its producer is the inspected
@@ -394,7 +407,7 @@ public sealed partial class NativeHandbackTests
             var history = WindowsNativeThermalHistory.Read(files, [reference], reference);
             Assert.Equal(history.Handback! with
             {
-                Standing = new(WindowsNativeOneShotHistory.Read(files, hadActiveOwner: true).Unconfirmed,
+                Standing = new(WindowsNativeOneShotHistory.Read(files, hadActiveOwner: true).Unmet,
                     WindowsNativeDriverModeHistory.Read(files, [reference]).Standing, history.OwnedHyperBoost),
             }, handback);
         }
@@ -431,7 +444,7 @@ public sealed partial class NativeHandbackTests
             text.Replace("\"driverMode\":\"Owned\",", "", StringComparison.Ordinal),
             text.Replace("\"driverMode\":\"Owned\"", "\"driverMode\":\"ReleaseIntent\"", StringComparison.Ordinal),
             text.Replace("\"functionKeyPrimary\":1", "\"functionKeyPrimary\":0", StringComparison.Ordinal),
-            text.Replace("\"gamingMode\":null", "\"gamingMode\":null,\"microphone\":true", StringComparison.Ordinal),
+            text.Replace("\"gamingMode\":true", "\"gamingMode\":true,\"microphone\":true", StringComparison.Ordinal),
         })
         { Assert.NotEqual(text, bad); Assert.Throws<InvalidDataException>(() => WindowsNativeHandback.Parse(Bytes(bad))); }
         // Consistent digests over a value that is still not one of these.

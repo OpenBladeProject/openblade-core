@@ -3,7 +3,7 @@ using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Service;
 
-// The one-shot laptop controls whose outcome the native Service never confirmed,
+// The one-shot laptop controls that the native Service never saw take effect,
 // on their way into managed's own recovery record. Resolve makes the import
 // durable in the native handback's resolution; the caller saves the merged
 // document first. A crash between the two repeats the import.

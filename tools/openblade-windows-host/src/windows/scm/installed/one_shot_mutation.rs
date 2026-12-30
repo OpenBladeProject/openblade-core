@@ -1372,8 +1372,8 @@ mod tests {
         }
     }
 
-    /// Setup's reader takes the entries that block writes from this file and
-    /// hands them to managed. Its known answers start from the bytes written
+    /// Setup's reader takes every entry with a reading from this file and hands
+    /// it to managed. Its known answers start from the bytes written
     /// here, so the two cannot drift apart.
     #[test]
     fn the_record_is_the_one_a_handback_reads() {
@@ -1395,18 +1395,18 @@ mod tests {
         };
         let bytes = written.bytes().unwrap();
         assert_eq!(bytes, case["oneShotRecord"].as_str().unwrap().as_bytes());
-        let blocking: Vec<i32> = written
+        let read_back: Vec<i32> = written
             .entries
             .iter()
-            .filter(|entry| entry.blocks_writes())
+            .filter(|entry| !entry.write_only())
             .map(|entry| entry.requested.control)
             .collect();
-        assert_eq!(blocking, [0, 1]);
+        assert_eq!(read_back, [0, 1, 2]);
         let record: serde_json::Value =
             serde_json::from_str(case["record"].as_str().unwrap()).unwrap();
         assert_eq!(
             record["oneShot"],
-            serde_json::json!({"identity": IDENTITY, "startupAnimation": false, "functionKeyPrimary": 1, "gamingMode": null})
+            serde_json::json!({"identity": IDENTITY, "startupAnimation": false, "functionKeyPrimary": 1, "gamingMode": true})
         );
     }
 

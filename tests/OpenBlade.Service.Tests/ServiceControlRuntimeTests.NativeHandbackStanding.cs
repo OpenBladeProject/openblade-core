@@ -54,7 +54,7 @@ public sealed partial class ServiceControlRuntimeTests
         bool crashed = name == "afterCrash";
         Assert.Equal(crashed ? ["pending"] : [], adoption.Obligations.Select(o => o.Key));
         Assert.Equal(crashed, adoption.RequiresRecovery);
-        Assert.Equal(crashed ? new NativeHandbackOneShot(LaptopIdentity, false, 1, null) : new(LaptopIdentity, null, null, true), adoption.Inheritance!.Standing.OneShot);
+        Assert.Equal(crashed ? new NativeHandbackOneShot(LaptopIdentity, false, 1, true) : new(LaptopIdentity, null, null, true), adoption.Inheritance!.Standing.OneShot);
         Assert.Equal(crashed ? NativeDriverModeState.Owned : NativeDriverModeState.ReleaseIntent, adoption.Inheritance.Standing.DriverMode);
         Assert.Equal(crashed, adoption.Inheritance.Standing.OwnedHyperBoost is not null);
     }

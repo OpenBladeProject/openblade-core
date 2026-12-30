@@ -2,9 +2,11 @@ using System.Text.Json;
 
 namespace OpenBlade.NativeCustody;
 
-// The one-shot laptop controls whose outcome the native Service never confirmed,
-// by the value it asked for. Only controls that can be read back are here: the
-// microphone light has no reading, so its entry never blocks a write.
+// The one-shot laptop controls that the native Service asked for and never saw
+// take effect, by the value it asked for. An answered request, whose reading
+// differed, is among them: managed keeps its own ones too, so that no profile
+// sends the same request again. Only controls that can be read back are here. The
+// microphone light has no reading, and no profile sends it.
 internal sealed record NativeHandbackOneShot(string Identity, bool? StartupAnimation, int? FunctionKeyPrimary, bool? GamingMode)
 {
     internal bool IsEmpty => StartupAnimation is null && FunctionKeyPrimary is null && GamingMode is null;
@@ -23,10 +25,10 @@ internal sealed class WindowsNativeOneShotHistory
     private const int StartupAnimation = 0, FunctionKeyPrimary = 1, GamingMode = 2, MicrophoneMuteIndicator = 3;
     private readonly byte[]? bytes;
     private readonly string? doubt;
-    private WindowsNativeOneShotHistory(byte[]? bytes = null, NativeHandbackOneShot? unconfirmed = null, string? doubt = null)
-    { this.bytes = bytes; Unconfirmed = unconfirmed; this.doubt = doubt; }
-    // Null when the record is absent or names nothing that blocks a write.
-    internal NativeHandbackOneShot? Unconfirmed { get; }
+    private WindowsNativeOneShotHistory(byte[]? bytes = null, NativeHandbackOneShot? unmet = null, string? doubt = null)
+    { this.bytes = bytes; Unmet = unmet; this.doubt = doubt; }
+    // Null when the record is absent or names no control that can be read back.
+    internal NativeHandbackOneShot? Unmet { get; }
 
     // Only an Active owner writes the record, so one without any is unknown.
     internal static WindowsNativeOneShotHistory Read(WindowsNativeEpochFiles files, bool hadActiveOwner)
@@ -58,7 +60,7 @@ internal sealed class WindowsNativeOneShotHistory
         if (e.GetProperty("Version").GetInt32() != 1) { throw Invalid(); }
         string Bounded(string name) => e.GetProperty(name).GetString() is { Length: <= 256 } text && !string.IsNullOrWhiteSpace(text) ? text : throw Invalid();
         _ = Bounded("Machine");
-        var unconfirmed = new NativeHandbackOneShot(Bounded("Identity"), null, null, null);
+        var unmet = new NativeHandbackOneShot(Bounded("Identity"), null, null, null);
         var controls = new HashSet<int>();
         foreach (var entry in e.GetProperty("Entries").EnumerateArray())
         {
@@ -75,16 +77,17 @@ internal sealed class WindowsNativeOneShotHistory
                 _ => false,
             };
             if (!wellFormed || !controls.Add(control)) { throw Invalid(); }
-            if (!entry.GetProperty("ReconciliationRequired").GetBoolean()) { continue; }
-            unconfirmed = control switch
+            // Read for its type alone: managed reads each of these controls again.
+            _ = entry.GetProperty("ReconciliationRequired").GetBoolean();
+            unmet = control switch
             {
-                StartupAnimation => unconfirmed with { StartupAnimation = enabled },
-                FunctionKeyPrimary => unconfirmed with { FunctionKeyPrimary = mode },
-                GamingMode => unconfirmed with { GamingMode = enabled },
-                _ => unconfirmed,
+                StartupAnimation => unmet with { StartupAnimation = enabled },
+                FunctionKeyPrimary => unmet with { FunctionKeyPrimary = mode },
+                GamingMode => unmet with { GamingMode = enabled },
+                _ => unmet,
             };
         }
-        return unconfirmed.IsEmpty ? null : unconfirmed.IsValid ? unconfirmed : throw Invalid();
+        return unmet.IsEmpty ? null : unmet.IsValid ? unmet : throw Invalid();
     }
     private static InvalidDataException Invalid() => new("The one-shot laptop-control record is unsupported or invalid.");
 }

@@ -434,8 +434,8 @@ These are the items of a run. The owner directory can also hold standing state,
 which outlasts the run that left it, so it is handed back after a clean Stop
 too, for the last generation in the owner history:
 
-- oneShot: the one-shot laptop controls whose change was never confirmed, from
-  the entries of laptop-control-pending.json that block writes, with their
+- oneShot: the one-shot laptop controls whose change was never confirmed or did
+  not take effect, from the entries of laptop-control-pending.json, with their
   requested values and the laptop they belong to;
 - driverMode: the keyboard Driver-mode record when it says AcquireIntent, Owned
   or ReleaseIntent;
@@ -618,8 +618,10 @@ managed mailbox custody and Begin.
 The one-shot record, owner\laptop-control-pending.json with its .pending stage,
 follows the same rules (WindowsNativeOneShotHistory). Its SHA-256 joins the
 commitment after the Driver-mode record's, under
-OpenBlade.NativeOwnerOneShot.v1. Entries that block writes are handed back; the
-microphone light, which has no reading, and answered requests are not. Unknown is
+OpenBlade.NativeOwnerOneShot.v1. Every entry is handed back except the microphone
+light, which has no reading. An answered request is among them: managed does not
+send an exact repeat of its own answered requests, after a restart either
+(LaptopControlExecutor.ExecuteAsync), so it has to know native's too. Unknown is
 anything the Service's own reader (one_shot_mutation.rs) refuses, and anything it
 would not have written itself: an unknown, missing or repeated member, another version, a control that is named twice or has no valid
 value, more than 8192 bytes, or a record without an Active owner.

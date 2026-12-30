@@ -1284,7 +1284,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             laptopControlExecutor.AdoptNative(new(oneShot, () => Resolve(NativeHandbackStore.OneShotKey, NativeHandbackStore.Imported)));
             history.RecordSummary(ControlOperationStatus.Stored,
-                "The previous native service did not confirm a one-time laptop control. OpenBlade reads its state before any further change and does not send it again.");
+                "The previous native service left a one-time laptop control that was not confirmed or did not take effect. OpenBlade reads its state before any further change and does not send it again.");
         }
     }
 
