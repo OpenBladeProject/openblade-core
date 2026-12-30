@@ -228,7 +228,12 @@ impl BatteryPermit {
                 progress,
                 reconciled: None,
             })
-            .inspect_err(|e| remember_failure(&self.fatal, e))
+            .inspect_err(|e| {
+                if let Some(reason) = crate::thermal_history::capacity_reason(e) {
+                    self.reason(reason);
+                }
+                remember_failure(&self.fatal, e);
+            })
     }
     fn historical_observation(&self) -> io::Result<Option<(u8, Option<bool>)>> {
         let observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;

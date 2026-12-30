@@ -3167,6 +3167,15 @@ enum Cause {
     },
 }
 impl Cause {
+    /// Why a row was not journaled. A HyperBoost entry refused for room
+    /// replies with the reason alone, as its other refusals do.
+    fn unrecorded(error: &io::Error) -> Self {
+        #[cfg(feature = "service-hyperboost-v1")]
+        if let Some(message) = crate::thermal_history::capacity_reason(error) {
+            return Self::HyperBoost { message, status: 2 };
+        }
+        Self::Storage(error.to_string())
+    }
     fn message(&self) -> String {
         match self {
             Self::CurrentAdmission => "Current admission or independent readback did not complete; no successful application is reported.".into(),
@@ -4140,7 +4149,7 @@ impl Permit for RequestPermit {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.record_progress(progress)
-            .inspect_err(|e| self.set_cause(Cause::Storage(e.to_string())))?;
+            .inspect_err(|e| self.set_cause(Cause::unrecorded(e)))?;
         if progress.is_intent() {
             self.fresh.enter_flight();
         }

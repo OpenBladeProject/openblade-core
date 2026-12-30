@@ -239,9 +239,12 @@ impl FanPermit {
             fan: Some(record),
             reconciled,
         };
-        self.storage
-            .record_fan(entry, cleanup)
-            .inspect_err(|e| remember_failure(&self.fatal, e))
+        self.storage.record_fan(entry, cleanup).inspect_err(|e| {
+            if let Some(reason) = crate::thermal_history::capacity_reason(e) {
+                let _ = self.unsent.set(reason);
+            }
+            remember_failure(&self.fatal, e);
+        })
     }
     /// Queues the record's pins for the next Reader to unpin. Called only
     /// after a durable row closes the record: its own 50, 51 or 6, or a newer
