@@ -86,7 +86,7 @@ public interface ISetupPlatform
     // After the capture and before the first change of an install. Refuses when
     // the native records on this computer would keep this installer's managed
     // Service from starting. An uninstall starts none and does not ask.
-    Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken);
     Task PrepareServiceForInstallAsync(CancellationToken cancellationToken);
     Task RestoreServiceInstallStateAsync(
         SetupServiceInstallState priorState,

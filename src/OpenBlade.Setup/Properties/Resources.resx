@@ -61,13 +61,19 @@ Do you want to continue?</value>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Nothing was changed.</value>
   </data>
-  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first." xml:space="preserve">
-    <value>Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first.</value>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
+    <value>Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.</value>
   </data>
-  <data name="This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again." xml:space="preserve">
-    <value>This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again.</value>
+  <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
+    <value>This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again.</value>
   </data>
-  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log." xml:space="preserve">
-    <value>This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log.</value>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.</value>
+  </data>
+  <data name="Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again." xml:space="preserve">
+    <value>Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again.</value>
   </data>
 </root>

@@ -261,8 +261,8 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
         // This version's ordinary Setup knows that its Service could not run.
         var (files, service) = (computer.InstalledFiles(), computer.Windows.ServicePath);
         var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 3"));
-        Assert.Equal("This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. "
-            + "Nothing was installed. Run the installer of that later version again.", refused.Message);
+        Assert.Equal("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. "
+            + "Nothing was changed. Run the installer of the later version again.", refused.Message);
         Assert.Equal(files, computer.InstalledFiles());
         Assert.Equal(service, computer.Windows.ServicePath);
         Assert.Equal(files.Count == 0 ? [] : ["OpenBlade"], computer.ProgramFilesEntries());
@@ -311,7 +311,7 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
 
         var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 2"));
 
-        Assert.StartsWith("This installer cannot start OpenBlade on this computer.", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith("This installer's version of OpenBlade cannot start on this computer", refused.Message, StringComparison.Ordinal);
         Assert.Empty(computer.ProgramFilesEntries());
         Assert.Null(computer.Windows.ServicePath);
         Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged());
@@ -388,7 +388,7 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
         Assert.Null(computer.Windows.RunningImage);
 
         var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 1"));
-        Assert.Contains(recordsOpen ? "Run the installer of that later version again." : "To update it, use its own installer.", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(recordsOpen ? "Run the installer of the later version again." : "To update it, use its own installer.", refused.Message, StringComparison.Ordinal);
 
         if (!recordsOpen)
         {

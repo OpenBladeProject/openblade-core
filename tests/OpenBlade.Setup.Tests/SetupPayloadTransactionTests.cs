@@ -1341,6 +1341,9 @@ public sealed class SetupPayloadTransactionTests
             Task.FromException<SetupInstallLifecycleState>(
                 new InvalidOperationException("lifecycle capture failed"));
 
+        public Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task PrepareServiceForInstallAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

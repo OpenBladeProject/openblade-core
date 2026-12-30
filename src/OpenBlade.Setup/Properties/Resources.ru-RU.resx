@@ -61,13 +61,19 @@
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Изменения не вносились.</value>
   </data>
-  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first." xml:space="preserve">
-    <value>Установщику не удалось проверить записи другой версии OpenBlade: их использует какая-то программа. Изменения не вносились. Запустите этот установщик ещё раз. Если это повторится, сначала перезагрузите компьютер.</value>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
+    <value>Установщику не удалось проверить записи другой версии OpenBlade: их использует какая-то программа. Изменения не вносились. Снова запустите этот установщик. Если это повторится, перезагрузите компьютер и повторите попытку.</value>
   </data>
-  <data name="This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again." xml:space="preserve">
-    <value>С этим установщиком OpenBlade не запустится на этом компьютере. Более поздняя версия OpenBlade удалена не полностью. Ничего не установлено. Снова запустите установщик той более поздней версии.</value>
+  <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
+    <value>Версия OpenBlade из этого установщика не запустится на этом компьютере: более поздняя версия удалена не полностью. Изменения не вносились. Снова запустите установщик более поздней версии.</value>
   </data>
-  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log." xml:space="preserve">
-    <value>Эта версия OpenBlade не запустится на этом компьютере: ей не удаётся прочитать записи, которые оставила другая версия. Изменения не вносились. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме и приложите журнал установки.</value>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>Эта версия OpenBlade не запустится на этом компьютере: ей не удаётся прочитать записи, которые оставила другая версия. Изменения не вносились. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме на GitHub и приложите журнал установки.</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>Эта версия OpenBlade не запустится на этом компьютере: ей не удаётся прочитать записи, которые оставила другая версия. Изменения не вносились. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме на GitHub.</value>
+  </data>
+  <data name="Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again." xml:space="preserve">
+    <value>Удалённая папка {0} всё ещё открыта в другой программе. Установленная версия не изменена. Перезагрузите компьютер и снова запустите установщик.</value>
   </data>
 </root>

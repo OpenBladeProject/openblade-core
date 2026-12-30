@@ -358,7 +358,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         if (nativeStore is NativeStorePresence.Absent or NativeStorePresence.Foreign or NativeStorePresence.Unreadable) { return; }
         if (nativeStore == NativeStorePresence.DeletePending)
-        { throw new InvalidOperationException(WindowsNativeEpochFiles.StoreIsBeingDeleted(paths.NativeStoreDirectory).Message); }
+        { throw new InvalidOperationException(SetupStrings.Format(WindowsNativeEpochFiles.StoreIsBeingDeletedText, paths.NativeStoreDirectory)); }
         if (selectedNativePackage is not null || selectedNativeTransaction is not null) { return; }
         if (await Task.Run(() => DescribeUnreadNativeRecords(cancellationToken), cancellationToken) is { } refusal)
         { throw new SetupNativeRecordsRefusedException(refusal); }
@@ -383,15 +383,19 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         catch (NativeCustodyContentionException held)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), held);
-            return SetupStrings.Get("Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first.");
+            return SetupStrings.Get("Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.");
         }
         catch (Exception refused) when (refused is NativeCustodyFenceException or Win32Exception)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), refused);
             if (HoldsFencingSelection())
-            { return SetupStrings.Get("This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again."); }
+            { return SetupStrings.Get("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again."); }
             if (ManagedServiceTrustsMore && refused.InnerException is NativePackageTrustRefusedException) { return null; }
-            return SetupStrings.Get("This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log.");
+            // Setup writes a log for the graphical installer, not when it is
+            // started on its own from a command line.
+            return progressReporter.WritesLog
+                ? SetupStrings.Get("This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.")
+                : SetupStrings.Get("This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.");
         }
     }
 
@@ -405,7 +409,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             using var store = ReadNativeStore(paths.NativeStoreDirectory);
             return store.ReadCurrent() is { } selected && NativeEpochRecord.FencesManagedService(selected);
         }
-        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(HoldsFencingSelection), failure);
             return false;

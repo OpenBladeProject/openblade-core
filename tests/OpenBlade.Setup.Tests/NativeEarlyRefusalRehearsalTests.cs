@@ -13,9 +13,9 @@ namespace OpenBlade.Setup.Tests;
 public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
 {
     private const string Unreadable = "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. "
-        + "Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log.";
+        + "Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.";
     private const string InUse = "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. "
-        + "Run this installer again. If this happens again, restart the computer first.";
+        + "Run this installer again. If this happens again, restart the computer and try again.";
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();
 

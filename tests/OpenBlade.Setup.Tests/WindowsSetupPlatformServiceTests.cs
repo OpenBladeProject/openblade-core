@@ -517,6 +517,30 @@ public sealed class WindowsSetupPlatformServiceTests
         Assert.Equal(refuses, await Record.ExceptionAsync(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None)) is SetupNativeRecordsRefusedException);
     }
 
+    // An open can fail with the plain Windows error, which stops the Service.
+    // The text names the setup log only when this run writes one.
+    [Theory]
+    [InlineData(null, "report a problem on GitHub.")]
+    [InlineData("setup.log", "report a problem on GitHub and attach the setup log.")]
+    // Nothing can be appended to a folder.
+    [InlineData("", "report a problem on GitHub.")]
+    public async Task ManagedServiceCheck_ReportsAWindowsErrorAndOnlyALogThatExists(string? log, string ending)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        var setupLog = new SetupLog(log is null ? null : Path.Combine(tree.Root, log));
+        using var progress = new LoggingSetupProgressReporter(new RecordingSetupProgressReporter(), setupLog);
+        setupLog.Write("Started");
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(new RecordingServiceControl { Exists = false }, paths: tree.Paths, progressReporter: progress);
+        platform.ObserveNativeStore = _ => NativeStorePresence.Present;
+        platform.ReadNativeStore = _ => throw new Win32Exception(5);
+        _ = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        string text = (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None))).Message;
+
+        Assert.StartsWith("This version of OpenBlade cannot start on this computer, because it cannot read the records", text, StringComparison.Ordinal);
+        Assert.EndsWith(ending, text, StringComparison.Ordinal);
+    }
+
     // A failure that the Service does not take for a fence says nothing about
     // the records. It ends Setup as it is, before any change.
     [Fact]
