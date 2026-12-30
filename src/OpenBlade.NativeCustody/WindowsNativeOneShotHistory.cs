@@ -107,7 +107,7 @@ internal sealed class WindowsNativeOneShotHistory
                 _ => false,
             };
             string owner = WindowsNativeHandback.Text(entry, "Owner");
-            if (!wellFormed || entries.Any(earlier => earlier.Control == control) || !NativeCanonical.IsHex(owner, 64)) { throw Invalid(); }
+            if (!wellFormed || entries.Any(earlier => earlier.Control == control)) { throw Invalid(); }
             // The microphone light has no reading, so its entry waits for none.
             entries.Add(new(control, enabled, mode, entry.GetProperty("ReconciliationRequired").GetBoolean() && control != MicrophoneMuteIndicator, owner));
         }

@@ -264,7 +264,7 @@ public sealed partial class NativeHandbackTests
             case "a torn resolution": File.WriteAllBytes(resolution, File.ReadAllBytes(resolution)[..^3]); break;
             case "the resolution of another record": File.WriteAllBytes(record, (handback with { Standing = handback.Standing with { DriverMode = null } }).Serialize([])); break;
             case "a torn handback": File.WriteAllBytes(record, File.ReadAllBytes(record)[..^3]); break;
-            default: File.WriteAllBytes(record, (handback with { Epoch = new string('9', 32) }).Serialize([])); break;
+            default: File.WriteAllBytes(record, (handback with { Epoch = NativeEpochRecord.Parse(ended.Epochs.ReadCurrent()!).Epoch }).Serialize([])); break;
         }
         string[] store = Snapshot(ended.Epochs.Root), owner = Snapshot(ended.Owner), generation = Snapshot(ended.Generation);
         Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, (await Assert.ThrowsAsync<NativeRecoveryException>(() => Retire(ended))).Reason);
