@@ -11,9 +11,6 @@ use openblade_domain::{
 use openblade_protocol::{custom_performance::CustomLevelPair, thermal_preset::PresetPair};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
-/// Internal host evidence. Clients cannot construct a permit or journal progress.
-/// The implementation retains the actual owner, original request, loaded epoch,
-/// user configuration and durable journal through callback retirement.
 /// What a look at an open row reads (`Permit::settles`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Settles {
@@ -23,6 +20,9 @@ pub(crate) enum Settles {
     #[cfg_attr(not(feature = "service-battery-policy-v1"), allow(dead_code))]
     Battery,
 }
+/// Internal host evidence. Clients cannot construct a permit or journal progress.
+/// The implementation retains the actual owner, original request, loaded epoch,
+/// user configuration and durable journal through callback retirement.
 pub(crate) trait Permit: Send + Sync {
     /// Called synchronously before the Reader registers a native mutation worker.
     fn mutation_registered(&self) {}

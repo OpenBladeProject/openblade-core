@@ -45,9 +45,9 @@
 //!
 //! Only the process that wrote the open row settles it: that request's permit
 //! (`FanPermit`) or what is kept of it (`RowRequest`) holds the user, the store
-//! and the custody it ran under, and the state it started from. A later process stays with the pending row (`owner_continuity`),
-//! so it needs no record of a controller this one met: it never makes an owner
-//! of the open row.
+//! and the custody it ran under, and the state it started from. A later process
+//! stays with the pending row (`owner_continuity`), so it needs no record of a
+//! controller this one met: it never makes an owner of the open row.
 use super::super::super::mailbox_read::step_spacing;
 use super::*;
 use crate::discovery::performance::mutation::Settles;
