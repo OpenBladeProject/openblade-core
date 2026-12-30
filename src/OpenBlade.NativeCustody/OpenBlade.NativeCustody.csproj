@@ -12,6 +12,7 @@
     <DefineConstants>$(DefineConstants);OPENBLADE_NATIVE_PACKAGE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="OpenBlade.NativePackages" />
     <InternalsVisibleTo Include="OpenBlade.Deployment" />
     <InternalsVisibleTo Include="OpenBlade.DeploymentBroker" />
     <InternalsVisibleTo Include="OpenBlade.DeploymentBroker.Tests" />

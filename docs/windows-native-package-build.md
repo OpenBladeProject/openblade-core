@@ -72,7 +72,7 @@ not inside it.
    mailbox handoff and another build of an assembly has different bytes.
 3. A Setup that can install a native epoch, and the installer window.
 4. The [native role images](windows-native-role-build.md), each built twice.
-5. The [role inventory](../build/development-deployment/WindowsNativeRoleInventory.md),
+5. The [role inventory](../src/OpenBlade.NativePackages/WindowsNativeRoleInventory.md),
    written from the final images. A signature changes the hash of an image, so
    this comes after signing.
 6. The installer.
