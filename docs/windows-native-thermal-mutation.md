@@ -876,11 +876,33 @@ Native differs from managed here in these ways:
   `Storage::owns_hyperboost`). Managed holds `ownsHyperBoost` in memory beside
   its ownership journal. A HyperBoost reading native does not own stays
   external and excluded, as before. A rollover seals rows into a segment, and
-  a session whose entry rolled out reads as not owned. An entry therefore keeps
-  256 KiB of the active journal behind it (`HYPERBOOST_ROOM`) and rolls first
-  when less is left. Only a session with more rows than that, or an entry made
-  beside a live temporary full charge near the end of a segment, can still roll
-  out; no lifecycle boundary exits it then, but an explicit exit still works.
+  a session whose entry rolled out reads as not owned. So nothing but its own
+  exit may roll an owned entry out:
+  - While the active journal owns an entry, 64 KiB of it (`EXIT_RESERVE`) is
+    for exits alone. The largest exit takes some 7 KB, and one refused before
+    its first setter leaves 0.6 KB for a preset. A fan or battery change that
+    would use that space, or roll the journal, is refused before its first
+    row (`keep_exit_reserve`), and the reply says to turn HyperBoost off or
+    choose a performance mode first. The rule reads the journal, so it holds
+    after a restart.
+  - Two changes are not held to it, because each ends something OpenBlade
+    owes: turning off a live temporary full charge, which frees more space
+    than it takes once it is confirmed, and returning fans OpenBlade holds to
+    Automatic. Neither rolls the journal while the charge or the fans are
+    held.
+  - An entry finds 256 KiB of the active journal (`HYPERBOOST_ROOM`) or rolls
+    first, so that the battery changes of a session fit before the reserve.
+    Beside a live temporary full charge the journal cannot roll. The entry
+    then needs its own rows, the charge's reserved cancel and the exit's
+    64 KiB, and is refused before its first row without them.
+  - The rows that settle an ownership firmware already left take no such room.
+  - An explicit or battery-boundary exit that still does not fit, as in a
+    journal an earlier build filled, rolls as any request does. If it is then
+    refused before its first setter, the entry is sealed and no longer owned.
+  - A roll is timed as part of the entry's Prepared row, whose pace the
+    entry is charged for its later rows. A roll slower than about a second can
+    therefore refuse the entry for time before its first setter. Nothing was
+    sent, and the next attempt finds the journal already rolled.
 - The history's ownership counts only while no reading since the entry has
   shown firmware out of HyperBoost (`Tracker::left_hyperboost`,
   `Runtime::owns_hyperboost`). Managed clears `ownsHyperBoost` at any
@@ -999,7 +1021,9 @@ Native differs from managed here in these ways:
     The exits at a display-off and of a cooling pad that left have seconds
     and keep no margin.
   - The rows must fit the active journal segment as it is. A cleanup never
-    rolls the journal over, which only the ordinary admission may do.
+    rolls the journal over, which only the ordinary admission may do. The
+    64 KiB that other changes leave an owned entry (`EXIT_RESERVE`) are there
+    for it.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
     captured no store reads no ownership: it exits nothing and its Stop
