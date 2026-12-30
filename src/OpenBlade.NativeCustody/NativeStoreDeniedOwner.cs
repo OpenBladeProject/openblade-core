@@ -11,13 +11,21 @@ namespace OpenBlade.NativeCustody;
 // that cannot be read counts as Setup's store, so it would keep the managed
 // Service from starting. The Service uses this as LocalSystem, and Setup as an
 // administrator, on a duplicate of its own token that has SeBackupPrivilege
-// enabled and that only this thread impersonates for the one open. Every failure is an unknown owner (null).
+// enabled and that only this thread impersonates for the one open. Every
+// failure is an unknown owner (null).
 [SupportedOSPlatform("windows")]
 internal sealed class NativeStoreDeniedOwner(Func<bool> mayRead, Func<SafeAccessTokenHandle?> openBackupToken,
     Func<string, SecurityIdentifier?> readOwner)
 {
     internal static NativeStoreDeniedOwner LocalSystem { get; } = new(IsLocalSystem, OpenBackupToken, WindowsNativeEpochFiles.ReadOwner);
-    internal static NativeStoreDeniedOwner Setup { get; } = new(static () => true, OpenBackupToken, WindowsNativeEpochFiles.ReadOwner);
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+    // A test is no administrator, so it says whose entry it is.
+    internal static AsyncLocal<NativeStoreDeniedOwner?> SetupForTests { get; } = new();
+    internal static NativeStoreDeniedOwner Setup => SetupForTests.Value ?? Administrator;
+#else
+    internal static NativeStoreDeniedOwner Setup => Administrator;
+#endif
+    private static NativeStoreDeniedOwner Administrator { get; } = new(static () => true, OpenBackupToken, WindowsNativeEpochFiles.ReadOwner);
 
     internal SecurityIdentifier? Read(string path)
     {

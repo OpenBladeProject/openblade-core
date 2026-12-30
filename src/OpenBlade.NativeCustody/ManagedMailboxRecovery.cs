@@ -172,11 +172,11 @@ internal static partial class ManagedMailboxRecovery
     internal static void ValidateTerminal(WindowsNativeEpochFiles files, ManagedMailboxSelection selected) =>
         new RetainedRecords(files, selected).RequireCompleted();
     // readOnly answers for Setup whether the Service will resolve this history.
-    // It judges every record the same way and publishes nothing.
+    // It judges every record the same way and publishes nothing. The caller's
+    // reading open already holds the writer lock of the folder.
     internal static void Resolve(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
         Action<ManagedMailboxSelection>? authenticate = null, bool readOnly = false)
     {
-        using var writer = readOnly ? files.AcquireExistingWriter() : null;
         var selected = readOnly ? ReadSnapshot(files).Last : Selected(files);
         if (selected is null) { native.RequireSafe(); return; }
         // Fresh custody authenticates every retained predecessor before the
@@ -257,8 +257,7 @@ internal static partial class ManagedMailboxRecovery
             Publish(PathFor(files, selected, "epoch-intent"), intent!);
             byte[] mapping = Mapping(selected, epoch);
             Publish(PathFor(files, selected, "mapping"), mapping);
-            // RequireBinding above already compared the native copy.
-            if (!readOnly) { native.PublishMapping(epoch, mapping); }
+            native.PublishMapping(epoch, mapping, readOnly);
         }
         byte[] terminal = Terminal(files, selected, resolution.Disposition, proof);
         if (alreadyTerminal)

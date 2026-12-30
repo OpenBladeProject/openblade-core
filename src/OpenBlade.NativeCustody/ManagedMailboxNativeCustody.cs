@@ -351,12 +351,18 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
             || !ManagedMailboxRecovery.Read(files!, Path.Combine(files!.Root, epoch.Epoch, "managed-handoff.bin")).AsSpan().SequenceEqual(mapping))
         { throw new IOException("Historical native mapping is missing or differs."); }
     }
-    internal void PublishMapping(NativeEpochRecord epoch, byte[] mapping)
+    // readOnly only checks that nothing different is there.
+    internal void PublishMapping(NativeEpochRecord epoch, byte[] mapping, bool readOnly = false)
     {
+        void Publish(string name, byte[] bytes)
+        {
+            string path = Path.Combine(files!.Root, epoch.Epoch, name);
+            if (readOnly) { _ = ManagedMailboxRecovery.IsPublished(files, path, bytes); }
+            else { ManagedMailboxRecovery.ExactOrPublish(files, path, bytes); }
+        }
         RequireBinding(epoch, mapping);
-        ManagedMailboxRecovery.ExactOrPublish(files!, Path.Combine(files!.Root, epoch.Epoch, "managed-handoff.bin"), mapping);
-        if (generations[epoch.Epoch].PreparationBinding is not null)
-        { ManagedMailboxRecovery.ExactOrPublish(files!, Path.Combine(files!.Root, epoch.Epoch, "origin.bin"), epoch.Encode()); }
+        Publish("managed-handoff.bin", mapping);
+        if (generations[epoch.Epoch].PreparationBinding is not null) { Publish("origin.bin", epoch.Encode()); }
     }
     internal (string Disposition, byte[] Proof) Resolve(ManagedMailboxSelection transfer, NativeEpochRecord? epoch)
     {

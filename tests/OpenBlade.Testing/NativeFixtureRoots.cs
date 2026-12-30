@@ -39,7 +39,7 @@ internal sealed class NativeFixtureRoots : IDisposable
         if (left.Count > 0) { throw new AggregateException("A native fixture folder could not be removed.", left); }
     }
 
-    private static void Remove(string path)
+    internal static void Remove(string path)
     {
         var directory = new DirectoryInfo(path);
         for (int attempt = 0; ; attempt++)

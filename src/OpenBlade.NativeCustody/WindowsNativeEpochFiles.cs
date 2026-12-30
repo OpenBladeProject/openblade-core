@@ -121,10 +121,27 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 #endif
     }
 
+    // ProgramData, below which every product root has a fixed name.
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+    // A test may put a private folder of its own in place of ProgramData. The
+    // product's own opens then run on it, with the fixture recipe for that
+    // owner, and no other folder is trusted more than before.
+    internal sealed record PrivateMachineData(string Root, SecurityIdentifier Owner);
+    internal static AsyncLocal<PrivateMachineData?> MachineDataForTests { get; } = new();
+    private static string MachineData => MachineDataForTests.Value?.Root ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+    private static SecurityIdentifier? PrivateOwner(string root) => MachineDataForTests.Value is { } data
+        && root.StartsWith(data.Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? data.Owner : null;
+    private static bool IsPrivateOwner(SecurityIdentifier owner) => owner == MachineDataForTests.Value?.Owner;
+#else
+    private static string MachineData => Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+    private static SecurityIdentifier? PrivateOwner(string root) => null;
+    private static bool IsPrivateOwner(SecurityIdentifier owner) => false;
+#endif
+
     // Product callers use only the fixed protected namespace. Its provisioning is
     // an installer operation; this reader never creates an unprotected product root.
-    internal static string ProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade.NativeEpochs");
-    internal static string LegacyProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade", "NativeEpochs");
+    internal static string ProductRoot => Path.Combine(MachineData, "OpenBlade.NativeEpochs");
+    internal static string LegacyProductRoot => Path.Combine(MachineData, "OpenBlade", "NativeEpochs");
     // The product root's staging directory (#1041). Users can list the product
     // root and its epoch folders, so Publish stages their records here instead.
     // It is inside the installer-protected OpenBlade machine-data folder, where
@@ -138,8 +155,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // takes that lock. The Service's admission open never changes a DACL.
     internal static WindowsNativeEpochFiles OpenProductForSetup(string root) => OpenProduct(OpenProtectedProduct(root), protectLegacyWriterLock: true);
 
-    // The signed-in user's open of the product store. It repairs nothing, takes
-    // no lock and never opens the private owner store.
+    // The open for a reader that changes nothing: the signed-in user's, and
+    // Setup's before a managed install. It repairs nothing and takes no lock.
+    // It opens nothing below the root, so whoever may not read the private
+    // owner store can use it too.
     internal static WindowsNativeEpochFiles OpenProductForReading(string root)
     {
         var files = OpenProtectedProduct(root);
@@ -183,7 +202,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     private static WindowsNativeEpochFiles OpenProtected(string root, string? staging)
     {
-        var value = new WindowsNativeEpochFiles(Path.GetFullPath(root), null, staging);
+        root = Path.GetFullPath(root);
+        var value = new WindowsNativeEpochFiles(root, PrivateOwner(root), staging);
         try
         {
             var lease = value.PinDirectory(value.Root);
@@ -282,11 +302,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // is gone once its holder closes it, so custody asks for a retry and Setup
     // for a restart. It never counts as absent.
     //
-    // An entry that cannot be read is Unreadable. Custody and Setup treat it
-    // as Present, because it can be the store. The Tray does not have to: the
-    // service configuration tells it which backend runs. Only the Service's
-    // admission passes deniedOwner, which reads the owner of an entry that
-    // denies that read with the backup privilege.
+    // An entry that cannot be read is Unreadable. Custody and a native Setup
+    // treat it as Present, because it can be the store. A managed Setup leaves
+    // it to its Service. The Tray does not have to decide: the service
+    // configuration tells it which backend runs. The Service's
+    // admission and Setup pass deniedOwner, which reads the owner of an entry
+    // that denies that read with the backup privilege.
     internal static NativeStorePresence ObserveStore(string root, NativeStoreDeniedOwner? deniedOwner = null)
     {
         NativeStorePresence presence;
@@ -315,7 +336,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     // A descriptor without an owner is never Foreign.
     private static NativeStorePresence ClassifyOwner(SecurityIdentifier? owner) =>
-        owner is not null && !IsTrustedPrincipal(owner) ? NativeStorePresence.Foreign : NativeStorePresence.Present;
+        owner is not null && !IsTrustedPrincipal(owner) && !IsPrivateOwner(owner) ? NativeStorePresence.Foreign : NativeStorePresence.Present;
 
     // The owner of the entry itself, never of a reparse target. The open asks
     // for READ_CONTROL and attributes with backup intent, so it can read no
@@ -403,8 +424,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
-    internal static IOException StoreIsBeingDeleted(string root) => new("Another program still holds the deleted folder " + root
-        + " open. The installed version was not changed. Restart the computer, then run Setup again.");
+    // Setup translates it for the check before a managed install.
+    internal const string StoreIsBeingDeletedText = "Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again.";
+    internal static IOException StoreIsBeingDeleted(string root) => new(string.Format(System.Globalization.CultureInfo.InvariantCulture, StoreIsBeingDeletedText, root));
 
     // The product root's installer recipe, which AcceptsPublicRoot admits:
     // protected, owned by Administrators, full control to Administrators and
@@ -469,9 +491,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     // The installer-protected machine-data namespace is the creation anchor.
     // Never create a migration leaf directly under writable ProgramData.
-    internal static string ManagedHandoffAnchor => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade");
+    internal static string ManagedHandoffAnchor => Path.Combine(MachineData, "OpenBlade");
     internal static string ManagedHandoffRoot => Path.Combine(ManagedHandoffAnchor, "ManagedHandoff");
-    internal static string LegacyManagedHandoffRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade.ManagedHandoff");
+    internal static string LegacyManagedHandoffRoot => Path.Combine(MachineData, "OpenBlade.ManagedHandoff");
     internal static WindowsNativeEpochFiles CreateOrOpenManagedHandoff()
     {
         using var anchor = OpenProtected(ManagedHandoffAnchor);
@@ -484,6 +506,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // The same store for a reader that creates nothing. CreateOrOpen gives the
     // Service a store with history only when its creation was completed; any
     // other one it finishes empty or refuses, so here that is no store.
+    // It takes the writer locks that CreateOrOpen takes, at the same place, so
+    // a lock that cannot be taken makes the folder unavailable for both. A
+    // missing lock is one that CreateOrOpen adds. The folder's own lock stays
+    // with the returned view, which keeps the records as they are.
     internal static WindowsNativeEpochFiles OpenManagedHandoffForReading()
     {
         using var anchor = OpenProtected(ManagedHandoffAnchor);
@@ -492,6 +518,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     internal WindowsNativeEpochFiles OpenManagedHandoffChildForReading()
     {
         using var anchor = RetainDirectory(Root);
+        using var writer = AcquireExistingWriter();
         string child = Path.Combine(Root, "ManagedHandoff");
         using (var held = OpenFile(Path.Combine(Root, "managed-handoff-bootstrap-v2.bin"))) { RequireExact(held, HandoffCreation); }
         using (var held = OpenFile(Path.Combine(Root, "managed-handoff-complete-v2.bin"))) { RequireExact(held, HandoffComplete); }
@@ -499,6 +526,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         try
         {
             files.retained.Add(files.PinDirectory(child));
+            if (files.AcquireExistingWriter() is { } childWriter) { files.retained.Add(childWriter); }
             using (var held = files.OpenFile(Path.Combine(child, "handoff-root.bin"))) { RequireExact(held, HandoffMarker); }
             return files;
         }
@@ -837,6 +865,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     internal FileStream AcquireServiceCustody(string path, bool authenticatedLegacyCleanup = false) =>
         new NativeEpochStream(OpenChecked(path, false, this, exclusive: true, privateCustody: true, legacyCustody: authenticatedLegacyCleanup));
+
+    // Whether AcquireServiceCustody could take the lock once its holder ends:
+    // the same checks of its path, type, owner and access, through an open that
+    // takes no part in sharing. It neither waits for a holder nor keeps anyone
+    // from taking the lock.
+    internal void RequireServiceCustody(string path)
+    {
+        using SafeFileHandle judged = OpenChecked(path, directory: false, this, privateCustody: true, metadataAccess: AttributeAccess);
+    }
 
     // SAME lock as native durable Store::open. Recovery never creates it.
     internal FileStream AcquireOwnerWriter() =>

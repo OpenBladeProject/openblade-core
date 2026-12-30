@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using OpenBlade.Deployment;
 using OpenBlade.NativeCustody;
 
@@ -64,6 +66,7 @@ public sealed partial class ManagedMailboxCorrectionTests
     [InlineData("another terminal", false)]
     [InlineData("another run history", false)]
     [InlineData("the native mapping differs", false)]
+    [InlineData("the native origin differs", false)]
     [InlineData("without the key", false)]
     public async Task SetupKnowsWhetherAnInterruptedHandoffAdmitsTheService(string stopped, bool admitted)
     {
@@ -105,6 +108,12 @@ public sealed partial class ManagedMailboxCorrectionTests
             case "another run history": File.WriteAllBytes(ManagedMailboxHistory.RunPath(files, Run().Run), "another"u8.ToArray()); break;
             case "the native mapping differs":
                 File.WriteAllBytes(Assert.Single(Directory.EnumerateFiles(epochs.Root, "managed-handoff.bin", SearchOption.AllDirectories)), "another"u8.ToArray()); break;
+            case "the native origin differs":
+                // The same version in another phase, which the native copy of the mapping does not name.
+                var origin = NativeEpochRecord.Parse(File.ReadAllBytes(Assert.Single(Directory.EnumerateFiles(epochs.Root, "origin.bin", SearchOption.AllDirectories))));
+                File.WriteAllBytes(At("epoch-intent"), NativeCanonical.Lines("OpenBlade.ManagedMailboxEpochIntent.v2",
+                    NativeCanonical.Digest(ManagedMailboxRecovery.Selected(files)!.Encode()), Convert.ToBase64String((origin with { Phase = NativeEpochPhase.Unresolved }).Encode())));
+                break;
         }
         SameVerdict(epochs, Storage(files), trust, admitted, files);
         // Once the Service has finished the handoff, Setup accepts its result.
@@ -143,20 +152,139 @@ public sealed partial class ManagedMailboxCorrectionTests
         Ask(epochs, Storage(files, legacy), RefusingNativePackageAuthenticator.Instance);
     }
 
-    // A stopping Service or another Setup holds a writer for a moment.
-    [Theory]
-    [InlineData("native")]
-    [InlineData("handoff")]
-    public void AStoreThatAnotherProcessIsUsingIsNotAnUnreadableOne(string name)
+    // The same while that version really runs: its whole admission is held.
+    [Fact]
+    public void SetupDoesNotWaitForARunningService()
     {
-        using var files = Handoff(); using var epochs = Bootstrap();
+        using var data = new PrivateMachineData();
+        data.CreateFolder(PrivateMachineData.LegacyHandoff);
+        using (var legacy = WindowsNativeEpochFiles.OpenProtected(PrivateMachineData.LegacyHandoff))
+        { legacy.PublishCustody(Path.Combine(legacy.Root, "exclusion.lock"), [1]); }
         var trust = RefusingNativePackageAuthenticator.Instance;
-        using (name == "native" ? epochs.AcquireWriter() : files.AcquireWriter())
+        using var running = PrivateMachineData.StartService(trust);
+        AskProduct(trust);
+        foreach (string folder in (string[])[PrivateMachineData.Handoff, PrivateMachineData.LegacyHandoff])
+        { Assert.ThrowsAny<IOException>(() => File.OpenRead(Path.Combine(folder, "exclusion.lock")).Dispose()); }
+    }
+
+    // A stopping Service or another Setup holds a writer for a moment. Setup
+    // waits for the locks that its Service would wait for, and for no other.
+    [Theory]
+    [InlineData("native", true)]
+    [InlineData("anchor", true)]
+    [InlineData("handoff", true)]
+    [InlineData("legacy", false)]
+    public async Task AStoreThatAnotherProcessIsUsingIsNotAnUnreadableOne(string name, bool waits)
+    {
+        using var data = new PrivateMachineData();
+        PrivateMachineData.CreateHandoff();
+        var trust = LocalDevNativePackageTrust.Default;
+        if (name == "legacy") { await LegacyHandoffAsync(data); }
+        using (var folder = WindowsNativeEpochFiles.OpenProtected(Folder(name)))
+        using (folder.AcquireWriter())
         {
-            var held = Record.Exception(() => Ask(epochs, Storage(files), trust));
-            Assert.Equal(NativeCustodyAdmission.Failure.Contention, NativeCustodyAdmission.Classify(held!, trust));
+            var asked = Record.Exception(() => AskProduct(trust));
+            var started = Record.Exception(() => PrivateMachineData.StartService(trust).Dispose());
+            foreach (var held in (Exception?[])[asked, started])
+            {
+                if (waits) { Assert.Equal(NativeCustodyAdmission.Failure.Contention, NativeCustodyAdmission.Classify(held!, trust)); }
+                else { Assert.Null(held); }
+            }
         }
-        Ask(epochs, Storage(files), trust);
+        AskProduct(trust);
+    }
+
+    // A lock that is there but that OpenBlade cannot take. The Service gives up
+    // the handoff folder when it cannot take a writer lock, also with a record
+    // in it that would stop it, and it never takes the older folder's writer
+    // lock. An exclusion lock stops it. Setup must say the same of each.
+    [Theory]
+    [InlineData("anchor", "writer.lock", "folder", true)]
+    [InlineData("anchor", "writer.lock", "more access", true)]
+    [InlineData("anchor", "writer.lock", "nothing", false)]
+    [InlineData("handoff", "writer.lock", "folder", true)]
+    [InlineData("handoff", "writer.lock", "more access", true)]
+    [InlineData("handoff", "writer.lock", "nothing", false)]
+    [InlineData("handoff", "exclusion.lock", "folder", false)]
+    [InlineData("handoff", "exclusion.lock", "more access", false)]
+    [InlineData("handoff", "exclusion.lock", "missing", false)]
+    [InlineData("handoff", "exclusion.lock", "nothing", true)]
+    [InlineData("legacy", "writer.lock", "folder", true)]
+    [InlineData("legacy", "writer.lock", "more access", true)]
+    [InlineData("legacy", "exclusion.lock", "folder", false)]
+    [InlineData("legacy", "exclusion.lock", "more access", false)]
+    [InlineData("legacy", "exclusion.lock", "missing", false)]
+    [InlineData("legacy", "exclusion.lock", "nothing", true)]
+    [InlineData("native", "writer.lock", "folder", false)]
+    [InlineData("native", "writer.lock", "more access", false)]
+    public async Task SetupKnowsWhetherADamagedLockAdmitsTheService(string name, string file, string damage, bool admitted)
+    {
+        using var data = new PrivateMachineData();
+        PrivateMachineData.CreateHandoff();
+        if (name == "legacy") { await LegacyHandoffAsync(data); }
+        if (name is "anchor" or "handoff" && file == "writer.lock") { File.WriteAllBytes(Path.Combine(PrivateMachineData.Handoff, "transfer-current.bin"), [1]); }
+        string path = Path.Combine(Folder(name), file);
+        switch (damage)
+        {
+            case "missing": File.Delete(path); break;
+            case "folder": File.Delete(path); Directory.CreateDirectory(path); break;
+            case "more access":
+                if (!File.Exists(path)) { File.WriteAllBytes(path, []); }
+                var entry = new FileInfo(path);
+                var security = entry.GetAccessControl();
+                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Read, AccessControlType.Allow));
+                entry.SetAccessControl(security);
+                break;
+        }
+        // For the native store, the Service fails to create the lock whose name
+        // is taken, and Setup to open it. Both are a fence.
+        SameProductVerdict(data, LocalDevNativePackageTrust.Default, admitted, sameReason: (name, damage) != ("native", "folder"));
+    }
+
+    // The Service looks for a store in the older location before anything else.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SetupKnowsThatAnOlderStoreLocationStopsTheService(bool present)
+    {
+        using var data = new PrivateMachineData();
+        if (present) { data.CreateFolder(WindowsNativeEpochFiles.LegacyProductRoot); }
+        SameProductVerdict(data, RefusingNativePackageAuthenticator.Instance, !present);
+    }
+
+    private static string Folder(string name) => name switch
+    {
+        "native" => PrivateMachineData.Store,
+        "anchor" => PrivateMachineData.Anchor,
+        "handoff" => PrivateMachineData.Handoff,
+        _ => PrivateMachineData.LegacyHandoff,
+    };
+
+    private static async Task LegacyHandoffAsync(PrivateMachineData data)
+    {
+        data.CreateFolder(PrivateMachineData.LegacyHandoff);
+        using var current = Handoff(); using var epochs = PrivateMachineData.OpenStore();
+        using var legacy = WindowsNativeEpochFiles.OpenProtected(PrivateMachineData.LegacyHandoff);
+        legacy.PublishCustody(Path.Combine(legacy.Root, "exclusion.lock"), [1]);
+        await LegacyHandoffAsync(current, legacy, epochs, ManagedMailboxLegacyRecovery.ExitBeforeBindingSource);
+    }
+
+    // Setup's question over the product roots, as its platform asks it.
+    private static void AskProduct(INativePackageAuthenticator trust) => ManagedMailboxStartup.RequireAdmissible(() =>
+    {
+        WindowsNativeEpochFiles.RequireLegacyStoreAbsent();
+        return ManagedMailboxNativeCustody.AcquireForReading(WindowsNativeEpochFiles.OpenProductForReading(PrivateMachineData.Store), trust);
+    }, ManagedMailboxStorage.ProductForReading);
+
+    private static void SameProductVerdict(PrivateMachineData data, INativePackageAuthenticator trust, bool admitted, bool sameReason = true)
+    {
+        var before = Snapshot(data.Root);
+        var asked = Record.Exception(() => AskProduct(trust));
+        Preserved(data.Root, before);
+        var started = Record.Exception(() => PrivateMachineData.StartService(trust).Dispose());
+        NativeCustodyAdmission.Failure? Verdict(Exception? error) => error is null ? null : NativeCustodyAdmission.Classify(error, trust);
+        Assert.Equal((admitted, Verdict(started)), (asked is null, Verdict(asked)));
+        if (sameReason) { Assert.Equal((started?.GetType(), started?.Message), (asked?.GetType(), asked?.Message)); }
     }
 
     // The Service finishes an interrupted creation of its handoff folder. No
@@ -209,8 +337,6 @@ public sealed partial class ManagedMailboxCorrectionTests
             return ManagedMailboxNativeCustody.AcquireForTests(trust, files);
         }, native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, storage), _ => null,
             native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, storage)).Dispose());
-        // The Service names the lock that it cannot open, and Setup only looks for it.
-        string? Reason(Exception? error) => error?.Message.Contains("exclusion.lock", StringComparison.Ordinal) == true ? "Mailbox handoff storage is missing its custody lock." : error?.Message;
-        Assert.Equal((admitted, started?.GetType(), Reason(started)), (asked is null, asked?.GetType(), Reason(asked)));
+        Assert.Equal((admitted, started?.GetType(), started?.Message), (asked is null, asked?.GetType(), asked?.Message));
     }
 }
