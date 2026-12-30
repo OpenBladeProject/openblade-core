@@ -65,7 +65,7 @@ internal sealed class NativeLocalDevEnrollment : IDisposable
         var enrollment = document.RootElement;
         if (required.Any(name => !names.Contains(name)) || enrollment.GetProperty("schemaVersion").GetInt32() != 1
             || !Guid.TryParseExact(enrollment.GetProperty("installationId").GetString(), "D", out var installation)
-            || installation == Guid.Empty)
+            || installation == Guid.Empty || installation == Guid.Parse(NativeReleaseTrust.Installation))
         { throw new InvalidDataException("Native LocalDev enrollment is unavailable."); }
         string key = enrollment.GetProperty("developmentSigningKeyId").GetString() ?? throw new InvalidDataException();
         string spki = enrollment.GetProperty("developmentSigningSubjectPublicKeyInfoBase64").GetString() ?? throw new InvalidDataException();
