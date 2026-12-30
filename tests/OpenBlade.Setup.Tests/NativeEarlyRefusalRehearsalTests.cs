@@ -130,8 +130,10 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         using (computer.Epochs.AcquireWriter())
         {
             computer.ScriptsRecordWaits = false;
-            stop.CancelAfter(TimeSpan.FromMilliseconds(50));
+            int reads = computer.RecordReads;
+            computer.ReadingRecords = () => { if (computer.RecordReads == reads + 2) { stop.Cancel(); } };
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => computer.InstallManagedAsync("managed 2", cancellation: stop.Token));
+            Assert.Equal(reads + 2, computer.RecordReads);
         }
         Assert.Equal(before, computer.State());
     }

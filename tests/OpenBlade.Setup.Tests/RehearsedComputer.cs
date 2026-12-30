@@ -80,6 +80,7 @@ internal sealed class RehearsedComputer : IDisposable
     internal int StoreLooks { get; private set; }
     internal int RecordReads { get; private set; }
     internal List<TimeSpan> RecordWaits { get; } = [];
+    internal Action? ReadingRecords { get; set; }
     internal Action? WaitingForRecords { get; set; }
     internal bool ScriptsRecordWaits { get; set; } = true;
     // The keys of the managed Service that the next Setup installs.
@@ -287,7 +288,7 @@ internal sealed class RehearsedComputer : IDisposable
             StoreLooks++;
             return setup == SetupBuild.Released ? NativeStorePresence.Absent : ObservedStore;
         };
-        platform.ReadNativeStore = _ => { RecordReads++; return epochs.RetainFixtureView(); };
+        platform.ReadNativeStore = _ => { RecordReads++; ReadingRecords?.Invoke(); return epochs.RetainFixtureView(); };
         platform.ReadManagedHandoff = HandoffStorage;
         platform.ManagedServiceTrust = ManagedTrust;
         if (ScriptsRecordWaits) { platform.NativeRecordsWait = time => { RecordWaits.Add(time); WaitingForRecords?.Invoke(); }; }

@@ -49,7 +49,9 @@ public sealed partial class ManagedMailboxCorrectionTests
     // A handoff from the managed version to a first native one that stopped at
     // each of its records. The Service finishes every one of them at its start.
     [Theory]
+    [InlineData("only the selection", true)]
     [InlineData("before the native version began", true)]
+    [InlineData("preparation", true)]
     [InlineData("epoch-intent", true)]
     [InlineData("mapping", true)]
     [InlineData("history", true)]
@@ -70,11 +72,18 @@ public sealed partial class ManagedMailboxCorrectionTests
         string At(string record) => ManagedMailboxRecovery.PathFor(files, ManagedMailboxRecovery.Selected(files)!, record);
         using (var transfer = SignedTransfer(files, packages, Run(), '6'))
         {
-            if (stopped != "before the native version began")
+            if (stopped == "only the selection")
+            {
+                foreach (string path in new[] { At("selection"), At("request"), At("run"), Path.Combine(files.Root, "transfer-current.bin") }) { Assert.True(File.Exists(path)); File.Delete(path); }
+            }
+            else if (stopped != "before the native version began")
             {
                 string last = At(stopped == "epoch-intent" ? "epoch-intent" : "mapping");
-                transfer.FilesForTests.PublishedForTests = path => { if (path == last) { throw new IOException("stopped"); } };
-                Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs.RetainFixtureView(), packages.Native, Guid.ParseExact(new string('6', 32), "N"),
+                var store = epochs.RetainFixtureView();
+                void Stop(string path) { if (stopped == "preparation" ? Path.GetFileName(path) == "preparation.bin" : path == last) { throw new IOException("stopped"); } }
+                store.PublishedForTests = Stop;
+                transfer.FilesForTests.PublishedForTests = Stop;
+                Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(store, packages.Native, Guid.ParseExact(new string('6', 32), "N"),
                     managedTransfer: transfer, storage: Storage(files)));
             }
         }
