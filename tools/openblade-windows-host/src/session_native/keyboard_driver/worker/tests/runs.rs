@@ -270,3 +270,111 @@ fn uncertain_a_or_d_output_skips_the_function_row_drain() {
         "F1's release is never read"
     );
 }
+
+#[test]
+fn an_unknown_display_keeps_the_setup_waiting_with_heartbeats() {
+    let sim = Sim::new("1E+ 1E-");
+    sim.display.set(None);
+    // Its supervisor already sees the display on: this worker must outlast
+    // its own first notification, however late.
+    sim.at_sleep
+        .set(Some((400, |sim| sim.display.set(Some(true)))));
+    sim.before_request.set(Some((SET_INPUT_HOOK, 0, |sim| {
+        assert!(sim.heartbeats.get() >= 400, "{}", sim.heartbeats.get());
+    })));
+    assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN);
+    assert_eq!(states(&sim)[0], State::WaitingForRelease);
+    assert_eq!(sim.sent(), "1E+ 1E-");
+
+    // It hooks nothing while it waits, and a stop still ends it cleanly.
+    let sim = Sim::new("");
+    sim.display.set(None);
+    sim.at_sleep.set(Some((400, |sim| sim.stop.set(true))));
+    assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN);
+    assert!(sim.requests.borrow().is_empty());
+    assert_eq!(sim.last(), (State::Off, None));
+}
+
+#[test]
+fn an_off_display_pauses_the_setup_before_any_hook() {
+    let off_at_start: fn(&Sim) = |sim| sim.display.set(Some(false));
+    let off_after_unknown: fn(&Sim) = |sim| {
+        sim.display.set(None);
+        sim.at_sleep
+            .set(Some((3, |sim| sim.display.set(Some(false)))));
+    };
+    for prepare in [off_at_start, off_after_unknown] {
+        let sim = Sim::new("");
+        prepare(&sim);
+        assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN_PAUSE);
+        assert_eq!(sim.last(), (State::Paused, Some(subscription_deferred())));
+        assert!(sim.requests.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_display_turning_off_refuses_the_next_hook_and_the_enable() {
+    // After every earlier check and before the transport's final one: the
+    // second hook, then the enable.
+    for (request, index, requests) in [
+        (SET_INPUT_HOOK, 1, &["set"][..]),
+        (ENABLE_INPUT_HOOK, 0, &["set", "set"][..]),
+    ] {
+        let sim = Sim::new("");
+        sim.before_request
+            .set(Some((request, index, |sim| sim.display.set(Some(false)))));
+        assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN_PAUSE);
+        assert_eq!(sim.last(), (State::Paused, Some(subscription_deferred())));
+        assert_eq!(*sim.requests.borrow(), requests);
+        assert!(!sim.enabled.get());
+    }
+}
+
+#[test]
+fn a_display_turning_off_during_the_first_record_defers_the_rest_of_the_setup() {
+    let sim = Sim::new("");
+    // Standby during the record's flush, which takes four seconds.
+    sim.on_record.set(Some(|sim| {
+        sim.display.set(Some(false));
+        sim.now.set(sim.now.get() + 4_000 * TICKS_PER_MS);
+    }));
+    assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN_PAUSE);
+    assert_eq!(sim.last(), (State::Paused, Some(subscription_deferred())));
+    // The set hook is recorded for the supervisor's cleanup, and the setup
+    // stops before the next hook's admission.
+    assert_eq!(*sim.owned_records.borrow(), [1]);
+    assert_eq!(*sim.requests.borrow(), ["set"]);
+    assert_eq!(sim.admissions.get(), 3);
+}
+
+#[test]
+fn a_failed_ownership_record_ends_the_setup_with_its_window_closed() {
+    let sim = Sim::new("");
+    sim.record_fails.set(true);
+    assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), FAILED);
+    assert_eq!(*sim.requests.borrow(), ["set"]);
+    assert!(!sim.enabled.get());
+    assert!(!sim.window_open.get());
+    assert!(sim.failure().may_have_submitted);
+}
+
+#[test]
+fn a_display_that_turns_off_never_ends_a_working_subscription() {
+    let sim = Sim::new("1E+ 20+ 20- 1E-");
+    sim.at_read
+        .set(Some((2, |sim| sim.display.set(Some(false)))));
+    assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN);
+    assert_eq!(sim.sent(), "1E+ 1E- 20+ 20- 1E+ 1E-");
+    assert!(!states(&sim).contains(&State::Paused));
+}
+
+#[test]
+fn a_refused_display_registration_opens_nothing() {
+    let sim = Sim::new("");
+    sim.display_error.set(Some(5));
+    assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), FAILED);
+    let failure = sim.failure();
+    assert_eq!(failure.stage, "SessionDisplay");
+    assert_eq!(failure.native_error_code, Some(5));
+    assert_eq!(sim.admissions.get(), 0);
+}

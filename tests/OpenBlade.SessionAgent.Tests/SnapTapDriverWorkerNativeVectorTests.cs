@@ -7,8 +7,8 @@ namespace OpenBlade.SessionAgent.Tests;
 // The native Razer-driver worker's pure parts are pinned against the managed
 // classes they port: SnapTapDriverInputProcessor over SnapTapPriorityCore,
 // SnapTapDeliveryTracker with SnapTapKeyboardFeed, DriverKeyboardOutput,
-// SnapTapWorkerProgress, StopRefusalExit and the SnapTapDriverLoop pause and
-// output decisions. Operation rows are seeded random sequences plus fixed
+// SnapTapWorkerProgress, StopRefusalExit and the SnapTapDriverLoop setup,
+// pause and output decisions. Operation rows are seeded random sequences plus fixed
 // edges; each records its operations, every callback and result in order,
 // and the final state. The platform crate replays the processor, delivery,
 // output and progress rows and openblade-windows-host the decision rows.
@@ -404,6 +404,16 @@ public sealed class SnapTapDriverWorkerNativeVectorTests
                     var action = SnapTapDriverLoop.DecideFocusLoss(target, () => { read = true; return receives; }, suspend);
                     text.Append($"focus {Bit(target)} {Bit(receives)} {Bit(suspend)} {action} {Bit(read)}\n");
                 }
+            }
+        }
+
+        foreach (bool? display in new bool?[] { null, false, true })
+        {
+            foreach (bool ready in new[] { false, true })
+            {
+                bool read = false;
+                var decision = SnapTapDriverLoop.DecideHookSetup(display, () => { read = true; return ready; });
+                text.Append($"setup {(display is { } on ? Bit(on) : "~")} {Bit(ready)} {decision} {Bit(read)}\n");
             }
         }
 

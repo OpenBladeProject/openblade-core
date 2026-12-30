@@ -143,7 +143,7 @@ impl Link for Signals {
     fn heartbeat(&self) {
         self.push("heartbeat".to_owned());
     }
-    fn admitting(&self, open: bool) {
+    fn progress_window(&self, open: bool) {
         self.push(format!("window {open}"));
     }
     fn record_owned(
