@@ -92,12 +92,12 @@
     {
       "patterns": ["build/development-deployment/*.cs"],
       "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj", "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj", "tests/OpenBlade.LocalDevDeployment.Tool.Tests/OpenBlade.LocalDevDeployment.Tool.Tests.csproj"],
-      "reason": "OpenBlade.Deployment compiles the native package reader from this folder."
+      "reason": "OpenBlade.Deployment compiles the native package role proof from this folder."
     },
     {
-      "patterns": ["src/OpenBlade.Deployment/*"],
+      "patterns": ["src/OpenBlade.Deployment/*", "src/OpenBlade.NativePackages/*"],
       "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj", "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj", "tests/OpenBlade.LocalDevDeployment.Tool.Tests/OpenBlade.LocalDevDeployment.Tool.Tests.csproj"],
-      "reason": "The signed local-development manifest is shared by staging and the elevated broker."
+      "reason": "The signed manifest and the package readers are shared by staging, the elevated broker and native custody tests."
     },
     {
       "patterns": ["src/OpenBlade.DeploymentBroker/*"],
