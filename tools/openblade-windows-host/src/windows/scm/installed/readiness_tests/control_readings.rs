@@ -413,6 +413,9 @@ async fn an_interrupted_limit_is_judged_alike_by_the_reading_and_the_look() {
             }
             fan_settlement::look(&rig).await;
             assert_eq!(rig.storage.pending(), limit == 60, "{limit}");
+            // What the look read is shown before the next reading.
+            let shown = rig.get().await;
+            assert_eq!(battery(&shown["status"])["chargeLimitPercent"], limit);
             let status = observed(&rig, INTERVAL).await;
             assert_eq!(battery(&status)["chargeLimitPercent"], limit);
             assert_eq!(status["externalChanges"], external, "{limit}");

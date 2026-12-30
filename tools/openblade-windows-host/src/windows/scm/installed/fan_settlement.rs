@@ -667,10 +667,12 @@ impl Runtime {
         {
             return Err(error);
         }
+        let answered = permit.looked.load(Ordering::Acquire);
+        if answered {
+            self.row_spacing.answered();
+        }
         if storage.pending() {
-            if permit.looked.load(Ordering::Acquire) {
-                self.row_spacing.answered();
-            } else if permit.authorize().is_some() {
+            if !answered && permit.authorize().is_some() {
                 // The laptop did not answer, or answered twice differently. A
                 // changed admission says nothing about it.
                 storage.row_says(target.unread());
@@ -685,7 +687,6 @@ impl Runtime {
     /// proved, or none, and the lifecycle cause that the open row refused,
     /// which can run now though no epoch moves with it.
     fn settled_row(&self) {
-        self.row_spacing.answered();
         let owner = self.owned_fan_permit();
         *self.fan_owner.borrow_mut() = owner;
         // The Service's own exit that turned out done leaves its session the

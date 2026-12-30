@@ -1413,7 +1413,8 @@ impl Runtime {
             follow,
         })
     }
-    /// Keeps a policy change for a look at the row it may leave open.
+    /// Keeps a change for a look at the row it may leave open. No look is taken
+    /// at a temporary charge's (`Storage::open_row`).
     #[cfg(feature = "service-fan-mutation-v2")]
     fn register_battery_row(&self, permit: &Arc<BatteryPermit>) {
         self.register_row(super::fan::settlement::RowRequest {
@@ -1523,9 +1524,7 @@ impl Runtime {
             *self.temporary_pending.borrow_mut() = Some(permit.clone());
         }
         #[cfg(feature = "service-fan-mutation-v2")]
-        if !matches!(permit.requested, Request::SetFullChargeOverride { .. }) {
-            self.register_battery_row(&permit);
-        }
+        self.register_battery_row(&permit);
         let awaiting = BatteryAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
         drop(awaiting);

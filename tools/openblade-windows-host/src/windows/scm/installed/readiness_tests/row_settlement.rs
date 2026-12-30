@@ -155,6 +155,13 @@ async fn an_unanswered_look_waits_longer_and_pauses_no_reading() {
     rig.runtime.age_row_look(8 * LOOK_PACE);
     look(&rig).await;
     assert!(reason(&rig).ends_with(MODE_HELD), "{}", reason(&rig));
+    rig.port.state.lock().unwrap().silent = vec![(13, 0x82, 0)];
+    for sends in [1, 1, 0] {
+        let from = sent(&rig);
+        look_again(&rig).await;
+        assert_eq!(sent(&rig) - from, sends);
+    }
+    rig.port.state.lock().unwrap().silent = vec![];
     fans(&rig, [PERFORMANCE; 2], [0; 2]);
     look_again(&rig).await;
     assert!(!rig.storage.pending());
@@ -388,6 +395,10 @@ mod battery {
                 assert!(gap >= std::time::Duration::from_millis(250), "{gap:?}");
             }
             assert_eq!(last(&rig)["reconciled"], reading(60, [[read, 0]; 2]));
+            // Prepared reserved each of the request's four rows at this width.
+            let widest = last(&rig).to_string().len() + 1;
+            let reserved = rig.files.last_reservation.load(Ordering::Acquire);
+            assert_eq!(reserved, 4 * widest);
             assert!(!rig.storage.pending());
             assert_eq!(saved(&rig).limit, if landed { 70 } else { 60 });
             assert_eq!(controls_off(&rig).await, 0);
