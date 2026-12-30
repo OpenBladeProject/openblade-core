@@ -195,7 +195,7 @@ public sealed class SessionAgentLauncherTests : IDisposable
     public void VersionsComeFromTheNativePackageAndNeverFromTheSiblingsOfAnUnverifiedOne()
     {
         using var store = new Store();
-        foreach ((byte nightly, string stated) in new[] { ((byte)0, "1.2.3"), ((byte)4, "1.2.3-nightly.4+abababab") })
+        foreach ((byte nightly, string stated) in new[] { ((byte)0, "1.2.3+abababab"), ((byte)4, "1.2.3-nightly.4+abababab") })
         {
             store.Commit(nightly: nightly);
             Assert.Equal((stated, stated), InstalledComponentVersion.ReadNative(() => Resolve(() => store.Open(store.Service))));
