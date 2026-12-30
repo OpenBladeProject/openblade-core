@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 

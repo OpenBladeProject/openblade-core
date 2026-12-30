@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 public sealed record OpenBladeReleaseTrustKey(string KeyId, string SubjectPublicKeyInfoBase64);
 

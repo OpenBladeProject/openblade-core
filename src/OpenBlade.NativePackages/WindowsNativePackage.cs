@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // A signed manifest that its trust domain verified, and the projection that the
 // package's records keep. The domain and the build follow from the manifest.

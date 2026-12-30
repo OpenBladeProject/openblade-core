@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 

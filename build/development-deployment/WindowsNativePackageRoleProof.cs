@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.Deployment;
 

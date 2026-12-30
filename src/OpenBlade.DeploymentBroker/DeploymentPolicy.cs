@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using OpenBlade.Contracts;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 

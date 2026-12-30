@@ -70,7 +70,7 @@ try
         BundleOwnerId: invocation.BundleOwnerId, CurrentUserSid: enrolledUserSid);
     WindowsSetupPlatform platform;
 #if OPENBLADE_NATIVE_STATUS_INTEGRATION
-    OpenBlade.Deployment.WindowsNativePackage? incomingNative = null;
+    OpenBlade.NativePackages.WindowsNativePackage? incomingNative = null;
     if (invocation.Command is SetupCommand.Install)
     {
         var selected = await OpenBlade.DeploymentBroker.BrokerNativePackageCommitmentProducer.OpenCurrentAsync(CancellationToken.None);

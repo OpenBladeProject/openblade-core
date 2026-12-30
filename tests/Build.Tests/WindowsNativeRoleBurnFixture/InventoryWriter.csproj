@@ -5,7 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../../src/OpenBlade.Deployment/OpenBlade.Deployment.csproj" />
+    <ProjectReference Include="../../../src/OpenBlade.NativePackages/OpenBlade.NativePackages.csproj" />
     <Compile Include="../../../src/OpenBlade.NativePackages/WindowsNativeRoleInventory.cs" Link="WindowsNativeRoleInventory.cs" />
     <Compile Include="../../../src/OpenBlade.NativePackages/WindowsNativePayloadPaths.cs" Link="WindowsNativePayloadPaths.cs" />
     <Compile Include="../../../src/OpenBlade.NativeCustody/NativePayloadFolder.cs" Link="NativePayloadFolder.cs" />

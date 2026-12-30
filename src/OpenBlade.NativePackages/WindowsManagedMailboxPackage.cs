@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // The original signed managed upgrade, retained before broker staging cleanup.
 // Hashes reported by a running Service are never their own trust anchor.

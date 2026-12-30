@@ -8,7 +8,7 @@ using System.Xml;
 using System.Xml.Linq;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 internal enum WindowsNativeBurnProfile
 {

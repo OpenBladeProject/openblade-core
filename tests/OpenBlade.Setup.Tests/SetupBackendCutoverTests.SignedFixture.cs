@@ -1,9 +1,9 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using OpenBlade.Deployment;
-using static OpenBlade.Deployment.OpenBladeReleaseVerificationFailure;
+using static OpenBlade.NativePackages.OpenBladeReleaseVerificationFailure;
 using static OpenBlade.Setup.Tests.SetupPayloadTransactionTests;
-using ManifestCodec = OpenBlade.Deployment.OpenBladeReleaseManifestCodec;
+using ManifestCodec = OpenBlade.NativePackages.OpenBladeReleaseManifestCodec;
 
 namespace OpenBlade.Setup.Tests;
 
