@@ -44,7 +44,7 @@ mod seal;
 #[path = "thermal_history_store.rs"]
 mod thermal_history_store;
 #[cfg(feature = "service-thermal-mutation-v1")]
-pub(in crate::installed) use thermal_history_store::SegmentCount;
+pub(in crate::installed) use thermal_history_store::{SegmentCount, held_elsewhere};
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "owner_continuity.rs"]
@@ -103,6 +103,9 @@ pub(in crate::installed) struct Store {
     /// This process created files of a roll and has not finished it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     rolling: std::cell::Cell<bool>,
+    /// How long this process last took to authenticate every sealed segment.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    authenticated: std::cell::Cell<std::time::Duration>,
     root: File,
     _ancestors: Vec<File>,
     lock: File,
@@ -164,6 +167,8 @@ impl Store {
             segments: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             rolling: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            authenticated: Default::default(),
             root,
             _ancestors: ancestors,
             lock,
@@ -214,6 +219,8 @@ impl Store {
             segments: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             rolling: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            authenticated: Default::default(),
             root,
             _ancestors: vec![],
             lock,
@@ -512,6 +519,31 @@ impl Store {
             return Err(deny());
         }
         self.boundary(names.boundary, "verified")
+    }
+    /// Removes a stage that an earlier process's `replace_staged` left.
+    ///
+    /// It was never renamed, so the replace returned no `Ok`, and a setter is
+    /// sent only after one: `run_one_shot_write` and `run_device_mode` claim
+    /// before `SendMutation`. The record beside the stage, or its absence,
+    /// therefore says everything, once the caller has read it. Only the
+    /// ordinary protected file that a replace creates is removed. Setup ignores
+    /// the same stages (NativeOwnerStagedRecord.cs).
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    fn remove_leftover(&self, stage: &str) -> io::Result<()> {
+        let file = paths::open_relative(
+            &self.root,
+            OsStr::new(stage),
+            FILE_GENERIC_READ | windows_sys::Win32::Storage::FileSystem::DELETE,
+            0,
+            FILE_OPEN,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+        )?;
+        paths::check_regular_file(&file)?;
+        self.check(&file, Policy::Record)?;
+        crate::held_file::delete(file, record_end())
     }
     /// The test-only crash point `history_boundary` at `label:stage`.
     fn boundary(&self, _label: &str, _stage: &str) -> io::Result<()> {

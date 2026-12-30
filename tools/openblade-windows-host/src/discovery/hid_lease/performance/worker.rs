@@ -14,9 +14,15 @@ use tokio::time::{Instant, sleep, timeout_at};
 
 #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
 use super::DeviceModeRead;
+use super::functional::ReviewedQuery;
 use super::{
     Admission, Limit, MAX_OBSERVATION, ObservationProof, ObservedPerformance, POLL, blocked,
 };
+#[cfg(any(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+use super::{ControlQueries, ControlReads};
 #[cfg(feature = "service-live-readings-v1")]
 use super::{FanPairSends, FanRpmRead, McuQuerySends, McuVersionRead};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -39,6 +45,12 @@ pub(crate) struct Reading<A = Admission> {
     // `canStop` supply.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     pub(crate) fan_stop_supply: SupplyRead,
+    // Only the installed mailbox reader asks for them, as they come due.
+    #[cfg(any(
+        feature = "service-battery-policy-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    pub(crate) controls: ControlReads,
 }
 
 impl<A> Reading<A> {
@@ -55,6 +67,11 @@ impl<A> Reading<A> {
             mcu_version: McuVersionRead::NotRequested,
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             fan_stop_supply: SupplyRead::NotRequested,
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            controls: ControlReads::default(),
         }
     }
 }
@@ -64,6 +81,9 @@ impl<A> Reading<A> {
 /// field order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Queries {
+    /// The ordinary read of a laptop without a reviewed usage pair, in place
+    /// of the thermal observation. Only the installed mailbox reader asks.
+    pub(crate) reviewed: Option<ReviewedQuery>,
     #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
     pub(crate) device_mode: bool,
     /// The fan speed pair, counted where it is sent.
@@ -76,6 +96,13 @@ pub(crate) struct Queries {
     /// query and only for a pair in its scope on Windows AC.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     pub(crate) fan_stop_supply: Option<SupplyQuery>,
+    /// The battery and laptop-control getters, marked where they are sent,
+    /// after every other query.
+    #[cfg(any(
+        feature = "service-battery-policy-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    pub(crate) controls: Option<ControlQueries>,
 }
 
 pub(super) struct Job {
@@ -235,11 +262,6 @@ impl<A: ObservationProof> Worker<A> {
             .await
     }
     /// A thermal observation that also sends each asked query once.
-    #[cfg(any(
-        feature = "service-keyboard-driver-mode-read-v1",
-        feature = "service-live-readings-v1",
-        feature = "service-fan-stop-guardian-client-v1"
-    ))]
     pub(crate) async fn observe_with_queries(
         &self,
         deadline: Instant,

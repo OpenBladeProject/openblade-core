@@ -236,7 +236,8 @@ pub(in crate::installed) fn clean_end(
 /// A fold of earlier records, and what a failure of it is called.
 pub(in crate::installed) type Fold<'a> = (&'a str, &'a dyn Fn(&CleanEnd) -> io::Result<()>);
 
-/// Runs `folds` after a clean end, and none after any other. A fold is
+/// Runs `folds` after a clean end, and none after any other, once `owner` has
+/// removed the stages that earlier replaces of its own records left. A fold is
 /// upkeep: what it could not fold stays as it was, and a later start tries
 /// again. The failures, that of sealing `owner`'s runs included, are for the
 /// diagnostics only.
@@ -252,9 +253,21 @@ pub(in crate::installed) fn fold_earlier(
         .map(|error| failed("Sealing closed owner runs", error))
         .collect();
     if let Ok(clean) = clean_end {
+        let stages: &[Fold<'_>] = &[
+            #[cfg(feature = "service-keyboard-driver-mode-v1")]
+            (
+                "Removing an unfinished keyboard Driver-mode record",
+                &|clean| owner.driver_mode_remove_leftover_stage(clean),
+            ),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            ("Removing an unfinished laptop-control record", &|clean| {
+                owner.laptop_remove_leftover_stage(clean)
+            }),
+        ];
         failures.extend(
-            folds
+            stages
                 .iter()
+                .chain(folds)
                 .filter_map(|(what, fold)| Some(failed(what, &fold(clean).err()?))),
         );
     }

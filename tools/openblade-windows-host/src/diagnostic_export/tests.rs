@@ -842,8 +842,10 @@ fn an_archive_writes_no_lighting_parameters_from_the_status() {
 /// where a managed UTF-16 substring could split a surrogate pair.
 #[test]
 fn a_log_line_carries_managed_prefix_redaction_and_line_cuts() {
-    let prefix =
-        "2026-11-26T10:00:00.1234567+00:00 pid=42 run=0123abcd version=1.2.3 Warning Cat: ";
+    let version = "1.2.3-nightly.4+01234567";
+    let prefix = format!(
+        "2026-11-26T10:00:00.1234567+00:00 pid=42 run=0123abcd version={version} Warning Cat: "
+    );
     let history = History::new(
         Limits {
             line: prefix.len() + 5,
@@ -852,7 +854,7 @@ fn a_log_line_carries_managed_prefix_redaction_and_line_cuts() {
         vec!["CONTOSO".to_owned()],
         Box::new(|| at("2026-11-26T10:00:00.1234567+00:00")),
     )
-    .with_process(42, "0123abcd", "1.2.3");
+    .with_process(42, "0123abcd", version);
     history.record_summary("Stored", "kept");
     history.record_log("Warning", "Cat", "abc\r\n\nabcd\u{1F600}e\rCONTOSO");
     let snapshot = history.snapshot().unwrap();

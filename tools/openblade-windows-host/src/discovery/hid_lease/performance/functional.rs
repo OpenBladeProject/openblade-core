@@ -8,9 +8,11 @@
 //! does the same on the native Reader custody. RZ09-0581 and RZ09-0528 have a
 //! reviewed usage pair and are refused here before any HID scan.
 //!
-//! **What it sends.** The two getters of `openblade_protocol::thermal_selector`
-//! with the profile byte of the exact model's row, and nothing else: `Probe`
-//! refuses every other report, a setter included.
+//! **What it sends.** The two 0D/82 getters of
+//! `openblade_protocol::thermal_selector` with the profile byte of the exact
+//! model's row. `Probe` refuses every other report, a setter included, except
+//! that the collection which answered both carries the getters of the ordinary
+//! read (`read`).
 //!
 //! **Transaction IDs.** Canceling a probe or closing its handle does not drain
 //! the device's reply mailbox, so an unanswered ID is never issued again
@@ -30,26 +32,35 @@
 //!   `Exhausted` until the process restarts, and a session keeps the rest.
 //!
 //! **What it grants.** A `Found` collection is evidence and an open handle. The
-//! installed read source keeps which collection it was (`kept`). No Service
-//! status, capability or writer reads it, and `model::served::NATIVE_SERVED`
-//! does not change with it.
+//! installed read source keeps which collection it was (`kept`) and publishes
+//! what the ordinary read of it established (`read`). No writer uses either,
+//! and `model::served::NATIVE_SERVED` does not change with them.
 use super::*;
 use crate::discovery::{CandidateHint, DiscoverySource, Inventory, Model, ScanState, scan};
 use openblade_domain::model::{self, ControlCollection, ModelContract};
-use openblade_protocol::thermal_selector::{ThermalChannel, ThermalSelectorQuery};
-use std::{collections::VecDeque, sync::Arc};
+use openblade_protocol::thermal_selector::{
+    ThermalChannel, ThermalSelectorQuery, ThermalSelectorReply,
+};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, atomic::Ordering},
+};
 
 mod kept;
+mod read;
+pub(super) use kept::Kept;
+pub(crate) use read::ReviewedQuery;
+pub(super) use read::read;
 #[cfg(test)]
-pub(super) use kept::find;
-pub(super) use kept::{Kept, locate};
+#[allow(unused_imports)] // Only the Service's publication tests use it.
+pub(crate) use read::reviewed_worker;
 
 /// Managed `ExchangeTimeout`: from one getter's submission to its reply.
 pub(super) const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// What one host and HID scan may take of a discovery's limit. The ordinary
-/// 3 s read of a reviewed collection makes eight of them, so a laptop whose
-/// scans take longer completes no read either.
+/// What one host and HID scan may take of a discovery's limit: an eighth of the
+/// ordinary 3 s. A job that reads a kept collection makes four scans, and five
+/// in Custom, so it completes on a laptop as slow as this too.
 const SCAN: Duration = Duration::from_millis(375);
 
 /// The limit a discovery of `candidates` needs: a whole exchange for each one
@@ -100,6 +111,9 @@ pub(super) enum Refusal {
     Replaced,
     /// The pause after an earlier attempt still runs (`kept`).
     Paused,
+    /// The collection answered, but not with a state the model defines
+    /// (`read`), as managed's content rejection.
+    Rejected,
 }
 
 impl From<io::Error> for Refusal {
@@ -118,6 +132,9 @@ pub(super) struct Candidates {
     contract: &'static ModelContract,
     device: (u16, u16),
     hints: Vec<CandidateHint>,
+    /// A getter that this job sent to one of them got no terminal reply, so the
+    /// job may have cost an ID (`kept`). A rejection is such a reply.
+    unanswered: AtomicBool,
 }
 
 impl Candidates {
@@ -180,6 +197,7 @@ impl Candidates {
             contract,
             device,
             hints: hints.into_iter().map(|(_, hint)| hint).collect(),
+            unanswered: AtomicBool::new(false),
         })
     }
 
@@ -210,7 +228,13 @@ impl Candidates {
     }
 }
 
-/// One opened candidate. It carries the 0D/82 getter and no other report.
+/// The getters of the ordinary read beside 0D/82: the stored Custom levels,
+/// and the Power Mode Control byte that holds the maximum-fans bit.
+const LEVEL: (u8, u8) = (CLASS, 0x87);
+const POWER_MODE_CONTROL: (u8, u8) = (0x07, 0x8f);
+
+/// One opened candidate. It carries the 0D/82 getter, the two getters above
+/// once it answered that one coherently, and no other report.
 struct Probe<'s, S: ProbeSource> {
     source: &'s S,
     candidates: Arc<Candidates>,
@@ -219,7 +243,21 @@ struct Probe<'s, S: ProbeSource> {
     /// Pinned from the opened handle. `None` leaves nothing to verify, so
     /// nothing is sent.
     descriptor: Option<Descriptor>,
+    /// Both selector replies of a collection that answered coherently.
+    selectors: Option<[ThermalSelectorReply; 2]>,
+    /// How long the last scan took, as the measure of the next one.
+    scan: Duration,
     port: S::Port,
+}
+
+impl<S: ProbeSource> Probe<'_, S> {
+    /// The handle is present and still shows its pinned descriptor.
+    fn same_handle(&self) -> io::Result<()> {
+        if Some(self.source.describe(&self.port)?) != self.descriptor {
+            return Err(blocked("opened HID candidate metadata changed"));
+        }
+        Ok(())
+    }
 }
 
 impl<S: ProbeSource> Port for Probe<'_, S> {
@@ -230,22 +268,29 @@ impl<S: ProbeSource> Port for Probe<'_, S> {
     /// The handle still shows its pinned descriptor, and the candidates are
     /// unchanged.
     fn verify(&mut self, limit: Limit<'_>) -> io::Result<()> {
-        if Some(self.source.describe(&self.port)?) != self.descriptor {
-            return Err(blocked("opened HID candidate metadata changed"));
-        }
-        self.candidates.unchanged(self.source, limit.cancelled)
+        self.same_handle()?;
+        let started = Instant::now();
+        let unchanged = self.candidates.unchanged(self.source, limit.cancelled);
+        self.scan = started.elapsed();
+        unchanged
     }
 
     fn submit(&mut self, transfer: Transfer, limit: Limit<'_>) -> io::Result<()> {
         let admitted = match &transfer {
             // Report ID, then the envelope with its class at 6 and command at 7.
-            Transfer::SendGetter(frame) => (frame[7], frame[8]) == (CLASS, GET_THERMAL),
+            Transfer::SendGetter(frame) => match (frame[7], frame[8]) {
+                (CLASS, GET_THERMAL) => true,
+                LEVEL | POWER_MODE_CONTROL => self.selectors.is_some(),
+                _ => false,
+            },
             #[cfg(feature = "service-thermal-mutation-v1")]
             Transfer::SendMutation(_) => false,
             Transfer::ReceiveReply => true,
         };
         if !admitted {
-            return Err(blocked("a functional probe sends the 0D/82 getter only"));
+            return Err(blocked(
+                "a functional probe sends its reviewed getters only",
+            ));
         }
         self.port.submit(transfer, limit)
     }
@@ -406,6 +451,8 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
                 candidates: Arc::clone(candidates),
                 index,
                 descriptor: None,
+                selectors: None,
+                scan: Duration::ZERO,
                 port,
             },
             admission,
@@ -508,55 +555,131 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
         .ok_or(Refusal::Exhausted)?;
         self.reader.held.extend(transactions);
         let mut coherent = true;
+        let mut replies = Vec::with_capacity(2);
         for (transaction, channel) in transactions
             .into_iter()
             .zip([ThermalChannel::First, ThermalChannel::Second])
         {
-            let now = Instant::now();
-            // A getter the caller has no time for would cost its ID.
-            if limit.deadline.saturating_duration_since(now) < EXCHANGE {
-                return Err(Refusal::TimedOut);
-            }
-            let mut exchange = Limit {
-                deadline: limit.deadline.min(now + EXCHANGE_TIMEOUT),
-                ..limit
-            };
             let query = ThermalSelectorQuery::new(
                 transaction,
                 wire.query_profiles.selector,
                 wire.query_profiles.selector_echo,
                 channel,
             );
-            let mut frame = [0; FRAME_LENGTH];
-            frame[1..].copy_from_slice(&query.request().encode());
-            let sent = self.transfer(Transfer::SendGetter(frame), exchange).await;
-            if sent.is_err() {
-                return Ok(false);
-            }
-            // Nothing of this host's has run in the exchange yet, so its end
-            // in the settle is the candidate's, as in managed.
-            if exchange.wait(SETTLE).await.is_err() {
-                return Ok(false);
-            }
-            // The checkpoint's scan is this host's time, not the candidate's:
-            // the reply keeps the whole of managed's limit, within the
-            // caller's.
-            let scan = Instant::now();
-            self.checkpoint(authorize, admission, limit)?;
-            exchange.deadline = limit.deadline.min(exchange.deadline + scan.elapsed());
-            let Ok((length, frame)) = self.transfer(Transfer::ReceiveReply, exchange).await else {
-                return Ok(false);
-            };
-            let reply =
-                report_id_zero_reply(length, &frame).and_then(|_| query.decode(&frame[1..]).ok());
+            let reply = self
+                .ask_getter(
+                    query.request().encode(),
+                    |reply| query.decode(reply).ok(),
+                    session,
+                    &mut *authorize,
+                    admission,
+                    limit,
+                )
+                .await?;
             let Some(reply) = reply else {
                 return Ok(false);
             };
             // Managed sends both getters before it judges either selector.
             coherent &= query.accepts(reply);
-            self.checkpoint(authorize, admission, limit)?;
+            replies.push(reply);
+        }
+        if coherent {
+            self.reader.port.selectors = replies.try_into().ok();
         }
         Ok(coherent)
+    }
+
+    /// One getter and what `decode` reads in its reply, or `None` when the
+    /// collection gave no reply it accepts within managed's own limit. Call it
+    /// after a checkpoint; it ends with the check that the next getter needs.
+    async fn ask_getter<T>(
+        &mut self,
+        request: [u8; REPORT_LENGTH],
+        decode: impl FnOnce(&[u8]) -> Option<T>,
+        session: bool,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> Result<Option<T>, Refusal> {
+        // A getter the caller has no time for would cost its ID. A discovery
+        // scans in the exchange and after it. A session still needs the scan
+        // that ends it.
+        let scans = if session { 1 } else { 2 };
+        let time = EXCHANGE.saturating_add(self.reader.port.scan.saturating_mul(scans));
+        if limit.deadline.saturating_duration_since(Instant::now()) < time {
+            return Err(Refusal::TimedOut);
+        }
+        let mut frame = [0; FRAME_LENGTH];
+        frame[1..].copy_from_slice(&request);
+        let reply = self
+            .getter_reply(frame, session, &mut *authorize, admission, limit)
+            .await;
+        let terminal = matches!(&reply, Ok(Some((length, reply)))
+            if transactions::terminal_reply(&frame, *length, reply).is_some());
+        if !terminal {
+            let candidates = &self.reader.port.candidates;
+            candidates.unanswered.store(true, Ordering::Relaxed);
+        }
+        let reply = reply?.and_then(|(length, reply)| {
+            report_id_zero_reply(length, &reply)?;
+            decode(&reply[1..])
+        });
+        if reply.is_some() {
+            self.check(session, authorize, admission, limit)?;
+        }
+        Ok(reply)
+    }
+
+    /// Whatever Windows returned for the getter in `frame`, or `None` without a
+    /// reply in time.
+    async fn getter_reply(
+        &mut self,
+        frame: Frame,
+        session: bool,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> Result<Option<(usize, Frame)>, Refusal> {
+        let mut exchange = Limit {
+            deadline: limit.deadline.min(Instant::now() + EXCHANGE_TIMEOUT),
+            ..limit
+        };
+        let sent = self.transfer(Transfer::SendGetter(frame), exchange).await;
+        if sent.is_err() {
+            return Ok(None);
+        }
+        // Nothing of this host's has run in the exchange yet, so its end
+        // in the settle is the candidate's, as in managed.
+        if exchange.wait(SETTLE).await.is_err() {
+            return Ok(None);
+        }
+        // The check is this host's time, not the candidate's: the reply keeps
+        // the whole of managed's limit, within the caller's.
+        let check = Instant::now();
+        self.check(session, authorize, admission, limit)?;
+        exchange.deadline = limit.deadline.min(exchange.deadline + check.elapsed());
+        Ok(self.transfer(Transfer::ReceiveReply, exchange).await.ok())
+    }
+
+    /// The check beside each getter. A discovery scans the candidates every
+    /// time, since a change could hide a second answer. A session has one open
+    /// handle, which names the same collection until it is closed. It checks
+    /// the admission and that handle, and scans before its first getter, after
+    /// the selectors and after the levels (`checkpoint`). So it publishes
+    /// nothing after the candidates changed.
+    fn check(
+        &mut self,
+        session: bool,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> io::Result<()> {
+        if !session {
+            return self.checkpoint(authorize, admission, limit);
+        }
+        limit.check()?;
+        verify_admission(authorize, admission)?;
+        self.reader.port.same_handle()
     }
 }
 
@@ -568,5 +691,9 @@ impl<S: ProbeSource, A: ObservationProof> Found<'_, S, A> {
         limit: Limit<'_>,
     ) -> io::Result<()> {
         self.reader.port.submit(transfer, limit)
+    }
+
+    pub(super) fn forget_answer_for_tests(&mut self) {
+        self.reader.port.selectors = None;
     }
 }

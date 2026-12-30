@@ -1645,6 +1645,9 @@ const RECONCILE_EXCHANGES: u32 = RECIPE_EXCHANGES + 17;
 /// exchanges the time per exchange a performance request has: 2 x 133.3 ms
 /// x 38 + 275 ms is about 10.41 s. Each step still refuses before its first
 /// setter when its measured pace cannot finish before the shared deadline.
+/// The battery step after them (`battery_step`) has no share of its own: it uses
+/// what is left and refuses the same way. At the slowest admitted pace it is
+/// owed for the retries of one change and then waits for the next trigger.
 #[cfg(feature = "service-profile-triggers-v1")]
 const _: () = assert!(
     crate::service_frame::RECONCILE_BUDGET.as_nanos()
@@ -1798,8 +1801,8 @@ async fn serve_mutation(
         let mut source = source.lock().await;
         source.verify_origin().map_err(Runtime)?;
         // A display-brightness request observes nothing first: managed answers
-        // a repeat of the held usage and a release before its device check,
-        // and a press takes its own fresh admission before it writes
+        // a repeat of the held usage and a release before its device check, and
+        // a press takes its own fresh admission before it writes
         // (`Runtime::set_display_brightness_hid_usage`). The Session Agent
         // repeats a held key at about 30 Hz, so an observation per repeat
         // would queue the key-up behind them.

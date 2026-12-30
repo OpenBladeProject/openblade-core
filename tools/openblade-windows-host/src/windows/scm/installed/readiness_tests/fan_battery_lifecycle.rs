@@ -84,7 +84,8 @@ async fn battery_profile_fans_enter_on_unplug_and_return_on_replug() {
     {
         let replies = rig.runtime.step_replies.borrow();
         let statuses: Vec<u8> = replies.iter().map(|reply| reply.status).collect();
-        assert_eq!(statuses, [0, 1]);
+        // The third is the battery step's.
+        assert_eq!(statuses, [0, 1, 2]);
         assert_eq!(
             replies[0].message,
             "Performance intent was stored and will be applied when fans return to Automatic."
@@ -389,7 +390,10 @@ async fn the_settings_an_unplug_left_follow_the_classified_adapter() {
         rig.stop().await;
     }
 }
-#[cfg(feature = "service-thermal-convergence-v1")]
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    feature = "service-power-observation-v1"
+))]
 async fn changed(rig: &Rig, n: u8) -> Value {
     observe(rig, n).await["status"]["externalChanges"].clone()
 }
@@ -415,6 +419,45 @@ async fn an_open_submission_ends_the_line_on_unapplied_battery_settings() {
         rig.origin.stop();
         assert!(rig.source.lock().await.drain().await.is_err(), "{lost}");
     }
+}
+
+/// The saved values stay shown to clients through a late refresh, so the line
+/// that says the laptop does not run them does too, until a submission is
+/// open. The status the Service decides from shows neither.
+#[tokio::test]
+async fn a_late_refresh_keeps_the_line_on_unapplied_battery_settings_for_clients() {
+    let rig = unplugged_under(value(2, 0), 2).await;
+    let status = observe(&rig, 1).await;
+    assert!(message(&status).contains(UNAPPLIED), "{status}");
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    assert_eq!(late["status"]["activePowerSource"], 1, "{late}");
+    assert_eq!(late["status"]["desiredState"]["fans"]["value"], FIXED);
+    assert_eq!(message(&late).matches(UNAPPLIED).count(), 1, "{late}");
+    let decided = {
+        let source = rig.source.lock().await;
+        let publication = source.publications().unwrap().borrow().clone();
+        serde_json::to_value(&publication.active).unwrap()
+    };
+    assert_eq!(decided["activePowerSource"], 3, "{decided}");
+    assert!(!decided["message"].as_str().unwrap().contains(UNAPPLIED));
+
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
+    observe(&rig, 2).await;
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.fail_write = Some(state.writes + 1);
+    }
+    let reply = rig.set(7, value(3, 1)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert!(rig.storage.pending());
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    assert_eq!(late["status"]["activePowerSource"], 1, "{late}");
+    assert!(!message(&late).contains(UNAPPLIED), "{late}");
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
+    rig.origin.stop();
+    assert!(rig.source.lock().await.drain().await.is_err());
 }
 
 /// Selecting Automatic fans there writes the preset that waits, from every

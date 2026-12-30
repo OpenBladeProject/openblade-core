@@ -595,6 +595,66 @@ async fn no_supply_query_is_sent_where_no_stop_could_be_admitted() {
     guarded.rig.stop().await;
 }
 
+/// A status refresh that misses its budget keeps showing clients the host and
+/// the Fan Stop status it last observed, the offer of a Stop included, and is
+/// no Fan Stop evidence itself: it admits no supply query and no Stop.
+#[tokio::test]
+async fn a_late_status_refresh_shows_the_host_and_admits_no_stop() {
+    const HOST: &str = "Matched RZ09-0581 host (matching control HID metadata).";
+    let guarded = guarded();
+    let host = |reply: &Value| {
+        let message = reply["status"]["message"].as_str().unwrap();
+        (
+            message.contains(HOST),
+            reply["status"]["firmwareCompatibility"].clone(),
+        )
+    };
+    let shown = guarded.rig.get().await;
+    assert_eq!(host(&shown), (true, json!(1)));
+    bind(&guarded).await;
+    assert!(guarded.observes().await);
+    assert!(guarded.hold().evident());
+    assert_eq!(guarded.supply_sends(), 1);
+    let shown = guarded.rig.get().await;
+    assert_eq!(shown["status"]["fanStopStatus"]["canStop"], true);
+
+    guarded
+        .rig
+        .metadata
+        .fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = guarded.rig.get().await;
+    assert_eq!(host(&late), (true, json!(1)));
+    assert_eq!(late["status"]["writesBlocked"], true);
+    assert_eq!(
+        late["status"]["fanStopStatus"],
+        shown["status"]["fanStopStatus"]
+    );
+    assert_eq!(late["status"]["fanStopStatus"]["canStop"], true);
+    assert!(!guarded.hold().evident());
+    let decided = {
+        let source = guarded.rig.source.lock().await;
+        let publication = source.publications().unwrap().borrow().clone();
+        serde_json::to_value(&publication.active).unwrap()
+    };
+    assert_eq!(decided["fanStopStatus"]["canStop"], false);
+    // The offer follows everything else a Stop needs now.
+    guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(None);
+    let unpowered = guarded.rig.get().await;
+    assert_eq!(unpowered["status"]["fanStopStatus"]["canStop"], false);
+    guarded.rig.port.state.lock().unwrap().windows_on_battery = None;
+    guarded.age_supply(INTERVAL);
+    guarded.observes().await;
+    assert_eq!(guarded.supply_sends(), 1);
+    let reply = guarded.rig.request(mode(1, 1)).await;
+    assert_eq!(
+        reply["result"]["message"], "Fan stop has no reviewed evidence for this device.",
+        "{reply}"
+    );
+    assert_eq!(guarded.starts(), 0);
+    assert_eq!(guarded.rig.port.state.lock().unwrap().writes, 0);
+    guarded.rig.stop().await;
+}
+
 /// A supply query that is not read clears the kept class, so `canStop` is
 /// false, and is not sent again within the shared back-off, however often
 /// the reader observes; the thermal reading beside it still publishes.
@@ -1120,13 +1180,20 @@ async fn the_entry_supply_follows_windows_power_after_the_job() {
 /// is discarded, whatever it read, so the Stop is refused, as unobserved
 /// once its 07/8C query was sent. A Stop starts only once the controller
 /// appears after that check.
+///
+/// Each Stop runs on a frozen clock: a status observer a loaded host starts
+/// more than `status_source::REFRESH_BUDGET` late leaves the request no
+/// evidence, which refuses the Stop with its admission intact.
 #[tokio::test]
 async fn admission_lost_at_each_authorization_never_admits_a_discarded_reading() {
     let mut discarded = 0;
     for n in 1..=64usize {
         let guarded = guarded();
-        fresh_observe(&guarded.rig).await;
-        let (reads, sent) = guarded.since();
+        let (reads, sent) = frozen(&guarded.rig.port, async {
+            fresh_observe(&guarded.rig).await;
+            guarded.since()
+        })
+        .await;
         // Whether the entry job's result is discarded: its admission was
         // lost by its retirement, or is lost at the worker's check that
         // follows it, the next fresh authorization. Unset while nothing
@@ -1140,7 +1207,7 @@ async fn admission_lost_at_each_authorization_never_admits_a_discarded_reading()
             );
         }));
         guarded.rig.custody.refuse_at.store(n, Ordering::Release);
-        let reply = guarded.stop(1).await;
+        let reply = frozen(&guarded.rig.port, guarded.stop(1)).await;
         let lost = guarded.rig.custody.fresh_refuse.load(Ordering::Acquire);
         let queried = guarded.power_reads() > reads;
         {
@@ -1163,7 +1230,7 @@ async fn admission_lost_at_each_authorization_never_admits_a_discarded_reading()
         }
         guarded.rig.port.state.lock().unwrap().on_mutation_retired = None;
         if !lost {
-            assert_eq!(guarded.starts(), 1, "{n}");
+            assert_eq!(guarded.starts(), 1, "{n} {reply}");
             break;
         }
         assert!(n < 64, "admission was still lost at {n}");
@@ -1606,6 +1673,55 @@ async fn a_write_is_refused_while_the_owner_has_not_handed_back() {
     assert!(!guarded.hold().blocks());
     assert_eq!(guarded.autos(), 1);
     guarded.rig.stop().await;
+}
+
+/// The automatic battery policy waits for an owned Stop as every other write
+/// does: a save that changes only the charge limit returns the fans to Auto
+/// with one request and then applies it, and sends no setter while the owner
+/// has not handed back, for the cleanup's own reason.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn an_automatic_battery_policy_returns_an_owned_stop_to_auto_first() {
+    for returns in [true, false] {
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let mut document = files.document("profiles.json");
+        let profiles = &mut document["profiles"];
+        profiles["usbC"]["performance"] = json!(1);
+        profiles["usbC"]["batteryProtectionEnabled"] = json!(true);
+        profiles["batteryPolicy"]["chargeLimitPercent"] = json!(80);
+        files.put("profiles.json", document);
+        files.commit_configuration();
+        let guarded = guarded_over(files);
+        let rig = &guarded.rig;
+        fresh_observe(rig).await;
+        let active = rig.request(json!({"operation":"reportApplicationContext","version":PROTOCOL_VERSION,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+        assert_eq!(active["result"]["status"], 1, "{active}");
+        guarded.stop(1).await;
+        assert!(guarded.hold().delegated());
+        guarded.client.complete_on_auto(returns);
+        let policy = |rig: &Rig| rig.port.state.lock().unwrap().battery_raw;
+        assert_eq!(policy(rig), 0xd0);
+        let mut saved = rig.files.document("profiles.json")["profiles"].clone();
+        saved["batteryPolicy"]["chargeLimitPercent"] = json!(70);
+        let reply = rig.request(json!({"operation":"updateProfiles","version":PROTOCOL_VERSION,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000002","profiles":saved})).await;
+        assert_eq!(guarded.autos(), 1, "{returns}");
+        if returns {
+            assert_eq!(reply["result"]["status"], 1, "{reply}");
+            assert_eq!(policy(rig), 0xc6);
+            assert!(!guarded.hold().blocks());
+        } else {
+            assert_eq!(
+                reply["result"],
+                json!({"status": 0, "message": format!("Profiles were stored. {EXPIRED}")})
+            );
+            assert_eq!(policy(rig), 0xd0);
+            assert!(guarded.hold().delegated());
+            guarded.client.complete(EndReason::CallerRequest);
+            guarded.maintain().await;
+        }
+        guarded.rig.stop().await;
+    }
 }
 
 /// The maintenance pass keeps the pump's admission fresh while the Stop is

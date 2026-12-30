@@ -76,7 +76,10 @@ fn every_name_is_the_managed_name() {
     );
     assert_eq!(heartbeat_name(42), r"Local\OpenBlade.SnapTap.Heartbeat.42");
     assert_eq!(start_name(42), r"Local\OpenBlade.SnapTap.Start.42");
-    assert_eq!(admission_name(42), r"Local\OpenBlade.SnapTap.Admission.42");
+    assert_eq!(
+        progress_window_name(42),
+        r"Local\OpenBlade.SnapTap.Admission.42"
+    );
     assert_eq!(progress_name(42), r"Local\OpenBlade.SnapTap.Progress.42");
     // Managed `Convert.ToHexString(SHA256.HashData(UTF8(sid)))[..16]`.
     let [backend, pair] = exclusion_names("razer-driver", 3, "S-1-5-21-1-2-3-1001");

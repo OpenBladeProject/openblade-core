@@ -79,11 +79,13 @@ public sealed partial class MainViewModelTests
         Assert.Equal(audio, viewModel.Profiles.PluggedIn.ThxAudio);
     }
 
-    [Fact]
-    public async Task ProfilePersistence_CoolingPadSettingsAreSavedToAndRemovedFromTheActiveProfile()
+    [Theory]
+    [InlineData(PowerSource.PluggedIn)]
+    [InlineData(PowerSource.ExternalUnknown)]
+    public async Task ProfilePersistence_CoolingPadSettingsAreSavedToAndRemovedFromTheActiveProfile(PowerSource source)
     {
         ApplicationProfileDefinition game = PersistenceApplication("game");
-        ServiceStatusSnapshot status = PersistenceStatus(game);
+        ServiceStatusSnapshot status = PersistenceStatus(game) with { ActivePowerSource = source, ExternalPowerPresent = true };
         var running = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900, AllowDemandApi = true };
         status = status with { CoolingPad = new() { Connected = true, Active = true, Requested = running, ConfirmedTargetRpm = 900 } };
         var client = new GatedProfileServiceClient(status);
@@ -101,7 +103,7 @@ public sealed partial class MainViewModelTests
         viewModel.SaveCoolingPadProfileCommand.Execute(null);
         await WaitUntilAsync(() => viewModel.HasActiveCoolingPadProfile
             && changed.Contains(nameof(MainViewModel.ActiveCoolingPadProfileStatus)));
-        Assert.Equal(running.ToProfileEntry(), viewModel.Profiles.ForPowerSource(viewModel.ActivePowerSource).CoolingPad);
+        Assert.Equal(running.ToProfileEntry(), viewModel.Profiles.PluggedIn.CoolingPad);
         Assert.False(viewModel.Profiles.PluggedIn.CoolingPad!.AllowDemandApi);
         Assert.Null(viewModel.Profiles.Battery.CoolingPad);
         Assert.Contains(nameof(MainViewModel.HasActiveCoolingPadProfile), changed);

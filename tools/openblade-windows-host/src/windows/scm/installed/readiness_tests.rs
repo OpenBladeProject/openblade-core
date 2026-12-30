@@ -1099,6 +1099,12 @@ impl StatusSource for DriverModeSource {
     fn drain(&mut self) -> Pending<'_, ()> {
         self.inner.drain()
     }
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<Reconciling> {
+        // This tick's keyboard step already ran.
+        assert_eq!(self.maintained.get(), self.inner.reconciled.get() + 1);
+        self.inner.settle_fans()
+    }
     fn reconcile_lifecycle(&mut self) -> Option<Reconciling> {
         // This tick's keyboard step already ran.
         assert_eq!(self.maintained.get(), self.inner.reconciled.get() + 1);

@@ -258,6 +258,46 @@ fn a_cut_at_each_boundary_leaves_the_old_or_the_new_record() {
     }
 }
 
+/// The claim of an interrupted replace never returned, so its setter was never
+/// sent. After a clean end the next process removes the stage before it reads
+/// the record; beside a record it cannot read, or as a directory, it stays.
+#[test]
+fn a_later_start_removes_the_stage_of_a_replace_that_never_happened() {
+    let first = claimed(OWNER, [11, 12, 13, 14]);
+    for (tag, record, keeps) in [
+        ("none", None, false),
+        ("readable", Some(first.bytes()), false),
+        ("unreadable", Some(b"unreadable".to_vec()), true),
+        ("directory", Some(first.bytes()), true),
+    ] {
+        let root = OwnerRoot::new(&format!("record-leftover-{tag}"));
+        let mut store = root.active(OWNER);
+        store.retire_unhurried().unwrap();
+        drop(store);
+        if let Some(record) = &record {
+            std::fs::write(root.path(RECORD), record).unwrap();
+        }
+        if tag == "directory" {
+            std::fs::create_dir(root.path(STAGE)).unwrap();
+        } else {
+            std::fs::write(root.path(STAGE), b"partial").unwrap();
+        }
+        let mut later = root.store().unwrap();
+        let clean = continuity::clean_end(&crate::native_package::Undrained::of(&[]), &mut later);
+        let unclean = Err(continuity::Unclean::UnretiredOwner);
+        assert!(continuity::fold_earlier(&unclean, &later, &[]).is_empty());
+        assert!(later.driver_mode_record_read().is_err(), "{tag}");
+        let failures = continuity::fold_earlier(&clean, &later, &[]);
+        assert_eq!(failures.len(), usize::from(keeps), "{tag}");
+        assert_eq!(root.path(STAGE).exists(), keeps, "{tag}");
+        assert_eq!(on_disk(&root, RECORD), record, "{tag}");
+        if !keeps {
+            let read = later.driver_mode_record_read().unwrap();
+            assert_eq!(read.map(|record| record.bytes()), record, "{tag}");
+        }
+    }
+}
+
 #[test]
 fn a_leftover_stage_refuses_the_record_and_is_kept() {
     let root = OwnerRoot::new("record-stage");

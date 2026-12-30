@@ -497,6 +497,10 @@ until it retired cleanly or was settled, so the coordinator never takes a row
 the hook holds; the coordinator's ownership changes end the backoff of an ownership
 refusal and note the next refusal again
 ([SnapTap](windows-native-agent-snap-tap.md#deviations-from-managed)).
+A row the Razer driver serves also waits for the session display after a
+standby, in the driver supervisor and its worker
+([SnapTap](windows-native-agent-snap-tap.md#standby-and-the-session-display));
+the Windows hook does not read the display.
 Then the shared reader reads
 `function-row-driver-ownership.json` and `snaptap-driver-ownership.json`,
 which can hold a combined or legacy session, as managed
@@ -630,7 +634,14 @@ admission; the Agent opens no device.
   route. A press is sent only while the latest verified status reports
   `displayBrightnessHidAvailability` Available; otherwise it takes the WMI
   route without a request. A held usage is refreshed and released whatever
-  the status says.
+  the status says. As in managed, a Razer app, a screen lock or an
+  unread laptop-control record refuses a press but not a release, and so does
+  a Service that found an unclean end and only recovers. Two things refuse a
+  release as well, as in managed: the caller's session is no longer the
+  console session, or the Fan Stop guardian owns the hardware. The Service
+  otherwise sends the release its own press owes at once. A release left over
+  from an earlier Service process waits only until the new one may write at
+  all, so it is Blocked while that Service is still being verified.
 
 What a request came to is decided from where its exchange stopped:
 
@@ -651,8 +662,17 @@ held usage is released at once, as managed
 release is confirmed. A refresh that may have been applied is neutralized the
 same way, but the usage it refreshed was already held, so that release is owed
 whether or not the refresh took effect. A release that was not sent stays
-owed to the key's release and then the run's reset, and its repeats refresh
-nothing meanwhile.
+owed to the key's release, and its repeats refresh nothing meanwhile.
+A refresh that was not sent, or that the Service blocked, changes nothing: as
+in managed's hook, the run goes on and the key's release is still sent.
+If the key's own release is not sent either, or the Service answers Blocked,
+as a Service that has just restarted may, the run keeps the hold and goes on.
+It asks again once a second (`executor::RELEASE_RETRY`), before any key still
+queued by then, until the Service releases the usage. Until then a brightness
+press asks for the release first and does nothing while that is refused. The
+other keys work. The run's own reset asks once more; if that is not sent
+either, the run ends with output it could not confirm. Managed's hook goes on after the same answer but
+does not ask again.
 A possibly sent release is never sent again, and retires the run. A stopping
 run withdraws a press or a keyboard step before its write, but still sends a
 release.
@@ -848,19 +868,19 @@ data directory and run the managed test.
 
 ## Not matched yet
 
-- A native Service status feed that carries Driver mode on every status. Since
-  S12 every publication, subscription refreshes included, carries the
-  Service's `deviceVerified`, so the unverified-status gap of S11 is closed.
-  The mode itself still comes only from a Service built with the unadmitted
-  read or ownership feature, only for RZ09-0581, and only in a status built
-  from a fresh read job (`with_keyboard_driver_mode` in `mailbox_read.rs`); a
-  refresh copies it only while that read is fresh and is `null` otherwise
-  (see
+- Driver mode from every native Service. Every publication, subscription
+  refreshes included, carries the Service's `deviceVerified` and the Driver
+  mode it last confirmed (`ReadSource::project_device`), so the row keeps
+  working while the OpenBlade window is closed. The mode comes only from a
+  Service built with the unadmitted read or ownership feature, and only for
+  RZ09-0581. It is `null` once the read failed, is 15 seconds old or was made
+  before a suspend, a session change or a lost device, and every key then
+  passes through (see
   [Keyboard Driver mode](windows-rust-development-service.md#keyboard-driver-mode-read-only)
   and
   [Keyboard Driver mode ownership](windows-rust-development-service.md#keyboard-driver-mode-ownership)).
-  With a native Service every key therefore passes through between reads, and
-  always on RZ09-0528.
+  With a native Service every key therefore always passes through on
+  RZ09-0528.
 - A press is not sent to a Service whose status does not report the display
   usage Available, so it takes the WMI route at once; managed asks and falls
   back on Blocked.

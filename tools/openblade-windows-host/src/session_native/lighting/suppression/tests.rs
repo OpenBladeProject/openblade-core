@@ -661,6 +661,47 @@ fn the_policy_is_the_active_sources_and_a_retained_source_has_none() {
     );
 }
 
+// Managed `PowerSourcePolicy.ProfileSource`: only current Windows presence on
+// a verified, writable, controlled device selects the plugged-in preferences.
+#[test]
+fn an_unnamed_source_follows_the_plugged_in_preferences_only_on_confirmed_power() {
+    let source = |active: i32, reason: Option<i64>, change: &dyn Fn(&mut Value)| {
+        let mut status = status_value(active, reason, [Value::Null, Value::Null, Value::Null]);
+        status["externalPowerPresent"] = json!(true);
+        status["deviceVerified"] = json!(true);
+        status["writesBlocked"] = json!(false);
+        status["controlAccess"] = json!(0);
+        change(&mut status);
+        snapshot(status).profile_power_source()
+    };
+    let same = |_: &mut Value| {};
+    // A classified source is its own, whatever else the status says.
+    for active in 0..3 {
+        for reason in [None, Some(0), Some(1), Some(2)] {
+            let blocked = |status: &mut Value| status["writesBlocked"] = json!(true);
+            assert_eq!(source(active, reason, &same), active);
+            assert_eq!(source(active, reason, &blocked), active);
+        }
+        assert_eq!(source(active, Some(3), &same), 0, "retained {active}");
+    }
+    for reason in [None, Some(0), Some(3)] {
+        assert_eq!(source(3, reason, &same), 0, "reason {reason:?}");
+    }
+    for reason in [1, 2] {
+        assert_eq!(source(3, Some(reason), &same), 3, "reason {reason}");
+    }
+    for (member, value) in [
+        ("externalPowerPresent", json!(false)),
+        ("deviceVerified", json!(false)),
+        ("writesBlocked", json!(true)),
+        ("controlAccess", json!(1)),
+    ] {
+        let change = |status: &mut Value| status[member] = value.clone();
+        assert_eq!(source(3, Some(0), &change), 3, "{member}");
+        assert_eq!(source(1, Some(3), &change), 3, "{member}, retained");
+    }
+}
+
 #[test]
 fn a_profile_without_a_saved_policy_is_disabled_and_a_refused_one_is_unreadable() {
     let none = || [Value::Null, Value::Null, Value::Null];
@@ -803,13 +844,40 @@ fn a_reply_is_a_status_or_a_refusal() {
 // The rules.
 
 #[test]
-fn the_display_state_names_off_on_and_dimmed() {
-    // Managed: SessionDisplayState_MapsOffOnAndDimmed and _IgnoresUnknownValues.
-    assert_eq!(classify_display(0), Some(false));
-    assert_eq!(classify_display(1), Some(true));
-    assert_eq!(classify_display(2), Some(true));
-    assert_eq!(classify_display(3), None);
-    assert_eq!(classify_display(u32::MAX), None);
+fn the_session_display_registration_reports_to_the_feed() {
+    let feed = Arc::new(Feed::default());
+    let sink: Arc<dyn session_display::Sink> = feed.clone();
+    feed.connected(Policy::default());
+    let display = || feed.observe().and_then(|observed| observed.display_on);
+    assert_eq!(display(), None);
+    sink.display(false);
+    assert_eq!(display(), Some(false));
+}
+
+/// What `a_failed_display_unregistration_is_reported` runs in a process of its
+/// own: the notice goes to that process's diagnostics.
+#[test]
+#[ignore = "the child of a_failed_display_unregistration_is_reported"]
+fn failed_unregistration_child() {
+    let sink: Arc<dyn session_display::Sink> = Arc::new(Feed::default());
+    sink.unregistration_failed(5);
+}
+
+#[test]
+fn a_failed_display_unregistration_is_reported() {
+    // Without an open log the diagnostics print each event on standard error.
+    let test = concat!(module_path!(), "::failed_unregistration_child");
+    let (_, test) = test.split_once("::").unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "{child:?}");
+    let reported = String::from_utf8_lossy(&child.stderr);
+    assert!(
+        reported.contains("LightingSuppression(DisplayUnregistrationFailed(5))"),
+        "{child:?}"
+    );
 }
 
 #[test]

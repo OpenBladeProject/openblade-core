@@ -119,9 +119,10 @@
 //!   waiting to apply (ServiceControlRuntime.cs 17943-17946); with profile
 //!   triggers, the lifecycle tick applies a power change the pause parked
 //!   once it clears (`Pending::paused`).
-//! - Native observation reads none of the three getters outside its
-//!   reconciliation of a pending record, so their status members are what
-//!   one-shot requests and reconciliations read.
+//!
+//! The three getters are also read by the ordinary observation
+//! (`mailbox_read::control_readings`), which publishes their values and
+//! settles no record.
 //!
 //! A paused write is refused before its intent is stored, in managed's
 //! order: `ApplyScopedIntentAsync` refuses at ServiceControlRuntime.cs 15176
@@ -352,6 +353,11 @@ fn parse(bytes: &[u8]) -> Option<Document> {
             .all(|e| e.requested.setting().is_some())
         && controls.len() == document.entries.len())
     .then_some(document)
+}
+
+/// Whether this Service reads `bytes` as a record.
+pub(in super::super) fn readable(bytes: &[u8]) -> bool {
+    parse(bytes).is_some()
 }
 
 /// Why the record `read` returned pauses control writes: managed
@@ -1370,6 +1376,44 @@ mod tests {
             },
             reconciliation_required: pending,
         }
+    }
+
+    /// Setup's reader takes every entry with a reading from this file and hands
+    /// it to managed. Its known answers start from the bytes written
+    /// here, so the two cannot drift apart.
+    #[test]
+    fn the_record_is_the_one_a_handback_reads() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../tests/Fixtures/Parity/native-handback-record-v2.json"
+        ))
+        .unwrap();
+        let case = &vector["afterCrash"];
+        let written = Document {
+            version: 1,
+            machine: "HOST".into(),
+            identity: IDENTITY.into(),
+            entries: vec![
+                entry(0, Some(false), None, true),
+                entry(1, None, Some(1), true),
+                entry(2, Some(true), None, false),
+                entry(3, Some(true), None, false),
+            ],
+        };
+        let bytes = written.bytes().unwrap();
+        assert_eq!(bytes, case["oneShotRecord"].as_str().unwrap().as_bytes());
+        let read_back: Vec<i32> = written
+            .entries
+            .iter()
+            .filter(|entry| !entry.write_only())
+            .map(|entry| entry.requested.control)
+            .collect();
+        assert_eq!(read_back, [0, 1, 2]);
+        let record: serde_json::Value =
+            serde_json::from_str(case["record"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            record["oneShot"],
+            serde_json::json!({"identity": IDENTITY, "startupAnimation": false, "functionKeyPrimary": 1, "gamingMode": true})
+        );
     }
 
     /// The document as managed `JsonSerializer.SerializeToUtf8Bytes` writes

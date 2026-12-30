@@ -58,8 +58,7 @@ public sealed class Blade18FnActionExecutor
         if (shortcut == Blade18FnShortcut.RefreshRate)
         {
             await CycleRefreshRateAsync(
-                    status.ObservationReason == DeviceObservationReason.RetainedPowerSource
-                        ? PowerSource.ExternalUnknown : status.ActivePowerSource,
+                    PowerSourcePolicy.ProfileSource(status),
                     cancellationToken)
                 .ConfigureAwait(false);
             return;

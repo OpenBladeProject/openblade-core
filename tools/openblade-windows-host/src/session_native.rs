@@ -105,7 +105,8 @@ mod power_relay;
 #[cfg(any(
     feature = "agent-power-mode-automation-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    feature = "agent-lighting-policy-v1",
+    feature = "agent-snap-tap-driver-v1"
 ))]
 #[cfg_attr(test, allow(dead_code))]
 // Only the production supplier and registrations load it.
@@ -116,6 +117,14 @@ mod restart;
 #[allow(dead_code)]
 mod scm_peer;
 pub(crate) mod service_client;
+#[cfg(any(
+    feature = "agent-lighting-policy-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+#[cfg_attr(any(test, not(feature = "agent-snap-tap-driver-v1")), allow(dead_code))]
+// The lighting suppression role holds a registration of its own; the
+// Razer-driver supervisor and worker read the latest state.
+mod session_display;
 // The names one Agent holds per sign-in, taken before any role starts.
 mod sign_in_lease;
 #[cfg(feature = "agent-snap-tap-windows-v1")]

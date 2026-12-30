@@ -145,13 +145,11 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
             // All original custody precedes the one global owner writer.
             var owner = NativeOwnerCustody.AcquireRetiredOwner(files); held.Add(owner);
             ownerCommitment = owner.Commitment;
-            // A crashed generation hands back only what this fresh read derives.
-            if (owner.Thermal.Handback is { IsEmpty: false } handback) { Handbacks = new Dictionary<string, string>(StringComparer.Ordinal) { [handback.Epoch] = handback.Commitment }; }
-            // Setup writes a record only for the generation its history hands back.
+            // A generation hands back only what this fresh read derives.
+            if (owner.Handback is { } handback) { Handbacks = new Dictionary<string, string>(StringComparer.Ordinal) { [handback.Epoch] = handback.Commitment }; }
             foreach (var item in authenticated.Where(item => !Handbacks.ContainsKey(item.Record.Epoch)))
             {
-                WindowsNativeEpochFiles.RequireAbsent(WindowsNativeHandbackStorage.RecordPath(files, item.Record.Epoch));
-                WindowsNativeEpochFiles.RequireAbsent(WindowsNativeHandbackStorage.ResolutionPath(files, item.Record.Epoch));
+                WindowsNativeHandbackStorage.RequireAbsentOrSuperseded(files, item.Record.Epoch, owner.References.Any(reference => reference.Epoch == item.Record.Epoch));
             }
             // A complete owner chain is not proof that its native generations
             // survived. Never reset ordinal/predecessor against retained owners.

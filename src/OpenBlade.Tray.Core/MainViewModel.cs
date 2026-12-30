@@ -372,6 +372,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private bool startupStateKnown;
     private string startupStatusMessage = string.Empty;
     private TrayIconState trayIconState = TrayIconState.GenericError;
+    private PerformancePreset? trayIconPerformance;
     private int disposed;
     private long latestAcceptedRevision = -1;
     private long connectionGeneration;
@@ -907,7 +908,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             LiveReadings?.GpuTemperatureCelsius);
 
     public string TrayDashboardPowerSourceLabel =>
-        TrayDashboardStatusPresentation.PowerSourceText(IsConnected, ActivePowerSource);
+        IsConnected && IsPowerClassificationUnavailable && HasProfileSource
+            ? ActivePowerSourceLabel
+            : TrayDashboardStatusPresentation.PowerSourceText(IsConnected, ActivePowerSource);
 
     public string TrayDashboardFanSpeedLabel =>
         TrayDashboardStatusPresentation.FanSpeed(
@@ -1067,7 +1070,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         get => activePowerSource;
         private set
         {
-            if (activePowerSource == value)
+            PowerSource profileSource = latestStatus is { } status
+                ? PowerSourcePolicy.ProfileSource(status) : value;
+            if (activePowerSource == value && ProfilePowerSource == profileSource)
             {
                 return;
             }
@@ -1075,19 +1080,20 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             // Update the backing state before draft notifications so every
             // dependent property observes one coherent power-source snapshot.
             activePowerSource = value;
-
-            if (activeProfileDraft.ChangePowerSource(value))
+            ProfilePowerSource = profileSource;
+            if (activeProfileDraft.ChangePowerSource(profileSource))
             {
                 NotifyActiveProfileDraft();
             }
 
             Notify(nameof(ActivePowerSource));
+            Notify(nameof(ProfilePowerSource));
             Notify(nameof(ProfileComparisonOptions));
             SelectActiveProfileComparison();
-            NotifySelectedProfilePresentation();
             Notify(nameof(IsPluggedInProfileActive));
             Notify(nameof(IsBatteryProfileActive));
             Notify(nameof(IsUsbCProfileActive));
+            NotifySelectedProfilePresentation();
             Notify(nameof(AvailableActivePerformanceOptions));
             Notify(nameof(SelectedPerformanceOption));
             RefreshLaptopPerformanceOptions();
@@ -1119,13 +1125,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
     }
 
-    public bool IsPluggedInProfileActive => ActivePowerSource == PowerSource.PluggedIn;
+    public bool IsPluggedInProfileActive => ProfilePowerSource == PowerSource.PluggedIn;
 
-    public bool IsBatteryProfileActive => ActivePowerSource == PowerSource.Battery;
+    public bool IsBatteryProfileActive => ProfilePowerSource == PowerSource.Battery;
 
-    public bool IsUsbCProfileActive => ActivePowerSource == PowerSource.UsbC;
+    public bool IsUsbCProfileActive => ProfilePowerSource == PowerSource.UsbC;
 
-    public string SaveToActiveProfileLabel => ActivePowerSource switch
+    public string SaveToActiveProfileLabel => ProfilePowerSource switch
     {
         PowerSource.PluggedIn => TrayText.Get("Save to AC profile"),
         PowerSource.Battery => TrayText.Get("Save to battery profile"),
@@ -1138,14 +1144,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         : TrayText.Get("Save profile changes");
 
     public IReadOnlyList<ProfileComparisonOption> ProfileComparisonOptions => ComparisonOptions
-        .OrderBy(option => option.Source == ActivePowerSource ? 0 : 1)
+        .OrderBy(option => option.Source == ProfilePowerSource ? 0 : 1)
         .ToArray();
 
     public void SelectActiveProfileComparison()
     {
-        if (ActivePowerSource is PowerSource.PluggedIn or PowerSource.UsbC or PowerSource.Battery)
+        if (ProfilePowerSource is PowerSource.PluggedIn or PowerSource.UsbC or PowerSource.Battery)
         {
-            SelectedProfileComparisonOption = ComparisonOptions.First(option => option.Source == ActivePowerSource);
+            SelectedProfileComparisonOption = ComparisonOptions.First(option => option.Source == ProfilePowerSource);
         }
     }
 
@@ -1167,7 +1173,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     public string ActivePerformanceLabel => IsConnected
         ? HyperBoostActive
             ? TrayText.Get("HyperBoost")
-            : PerformancePresetPresentation.Label(SelectedPerformance, ActivePowerSource)
+            : PresentedPerformance is { } performance
+                ? PerformancePresetPresentation.Label(performance, ActivePowerSource)
+                : TrayText.Get("Unknown")
         : UnavailableLabel;
 
     public string ActiveFanModeLabel => IsConnected
@@ -1178,9 +1186,22 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             FanStopState.Stopped => TrayText.Get("Fans are stopped"),
             FanStopState.RecoveryRequired => TrayText.Get("Fan control needs recovery"),
             FanStopState.Automatic => TrayText.Format("{0} fans", FanModePresentation.Label(FanMode.Automatic)),
-            _ => TrayText.Format("{0} fans", FanModePresentation.Label(SelectedFanMode)),
+            _ => PresentedFanMode is { } fans
+                ? TrayText.Format("{0} fans", FanModePresentation.Label(fans))
+                : TrayText.Get("Unknown"),
         }
         : UnavailableLabel;
+
+    // The selections are what the controls edit, and they fall back to the
+    // saved settings. A laptop whose record offers no preset or no fan mode has
+    // no such control, so its state is the service's reading or unknown.
+    private PerformancePreset? PresentedPerformance => Capabilities.PerformancePresets.Count > 0
+        ? SelectedPerformance
+        : latestStatus?.ConfirmedState?.Performance;
+
+    private FanMode? PresentedFanMode => Capabilities.FanModes.Count > 0
+        ? SelectedFanMode
+        : latestStatus?.ConfirmedState?.Fans;
 
     public string ProfileStateLabel => !IsConnected
         ? TrayText.Get("Service unavailable")
@@ -1188,7 +1209,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             ? TrayText.Get("Checking laptop")
             : latestStatus?.DeviceVerified == false
                 ? UnavailableLaptopReason
-                : ActivePowerSource == PowerSource.ExternalUnknown
+                : ActivePowerSource == PowerSource.ExternalUnknown && !HasProfileSource
                     ? PowerSourcePresentation.Label(ActivePowerSource)
                     : CanControlHardware
                         ? TrayText.Get("Ready")
@@ -2447,7 +2468,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 SelectedWindowsPowerModeOption.Description);
 
     public bool CanEditWindowsPowerMode =>
-        CanMutate && HasConfirmedPowerSource;
+        CanMutate && HasProfileSource;
 
     public IReadOnlyList<FanMode> AvailableFanModes
     {
@@ -3173,13 +3194,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         CanMutate && SupportsFunctionKeyPrimary && !IsFunctionKeyFieldLoading
         && !observation.FunctionKeyReadPending
         && (!Capabilities.HostManagedLaptopControls.Contains(OneShotLaptopControl.FunctionKeyPrimary)
-            || HasConfirmedPowerSource);
+            || HasProfileSource);
 
     public bool CanEditGamingMode =>
         CanMutate && SupportsGamingMode && !IsGamingModeFieldLoading
         && !observation.GamingModeReadPending
         && (!Capabilities.HostManagedLaptopControls.Contains(OneShotLaptopControl.GamingMode)
-            || HasConfirmedPowerSource);
+            || HasProfileSource);
 
     public FanControlSettings CurrentFanControlSettings =>
         fanControlEditor.ToSettings(SelectedFanMode);
@@ -3809,7 +3830,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         CurrentGamingModeKeyPolicy.BlockAltTab;
 
     public bool CanEditGamingModeKeyPolicy =>
-        CanMutate && SupportsGamingMode && HasConfirmedPowerSource;
+        CanMutate && SupportsGamingMode && HasProfileSource;
 
     public async Task<bool> SetGamingModeKeyPolicyAsync(
         bool blockWindowsKey,
@@ -3820,7 +3841,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         {
             return false;
         }
-        PowerSource source = ActivePowerSource;
+        PowerSource source = ProfilePowerSource;
         using var persistenceCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, lifetime.Token);
         cancellationToken = persistenceCancellation.Token;
@@ -3830,7 +3851,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
         try
         {
-            if (ActivePowerSource != source)
+            if (ProfilePowerSource != source)
             {
                 await ReportProfilePersistenceBlockedAsync(
                     TrayText.Get("The power source changed. Review the current profile and try again."), cancellationToken);
@@ -3888,8 +3909,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     }
 
     private GamingModeKeyPolicy CurrentGamingModeKeyPolicy =>
-        ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
-            ? GetProfile(ActivePowerSource).EffectiveLaptopBehavior.EffectiveGamingModeKeyPolicy
+        ProfilePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
+            ? GetProfile(ProfilePowerSource).EffectiveLaptopBehavior.EffectiveGamingModeKeyPolicy
             : GamingModeKeyPolicy.Disabled;
 
     public LiveReadings? LiveReadings
@@ -4205,9 +4226,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         HasLightingProfileDraft || HasSaveableUnsetLightingProfileField;
 
     public bool HasLightingProfileDifference =>
-        HasConfirmedPowerSource
+        HasProfileSource
         && (HasLightingHardwareProfileDifference
-            || GetProfile(ActivePowerSource).EffectiveLightingPowerPolicy
+            || GetProfile(ProfilePowerSource).EffectiveLightingPowerPolicy
                 != (activeProfileDraft.LightingPowerPolicy ?? LightingPowerPolicyDraft));
 
     public bool HasLightingProfileActionOpportunity =>
@@ -4232,7 +4253,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
         WindowsPowerModeAssociations updated = PresentedWindowsPowerModes
             .WithPerformance(SelectedPerformance, mode);
-        MarkActiveProfileDraft(ActivePowerSource, windowsPowerModes: updated);
+        MarkActiveProfileDraft(ProfilePowerSource, windowsPowerModes: updated);
     }
 
     public bool HasGlobalBatteryPolicyDraft => pendingBatteryPolicy is not null;
@@ -4243,10 +4264,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         HasLaptopPageProfileDraft || HasSaveableUnsetLaptopProfileField;
 
     public bool HasThermalProfileDifference =>
-        HasConfirmedPowerSource && HasThermalProfileDifferenceCore;
+        HasProfileSource && HasThermalProfileDifferenceCore;
 
     public bool HasLaptopBehaviorProfileDifference =>
-        HasConfirmedPowerSource && HasLaptopBehaviorProfileDifferenceCore;
+        HasProfileSource && HasLaptopBehaviorProfileDifferenceCore;
 
     public bool HasLaptopPageProfileDifference =>
         HasThermalProfileDifference || HasLaptopBehaviorProfileDifference;
@@ -4255,8 +4276,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         HasLaptopPageProfileSaveOpportunity || HasLaptopPageProfileDifference;
 
     public bool HasBatteryProtectionProfileDifference =>
-        HasConfirmedPowerSource
-        && GetProfile(ActivePowerSource).EffectiveBatteryProtectionEnabled
+        HasProfileSource
+        && GetProfile(ProfilePowerSource).EffectiveBatteryProtectionEnabled
             != BatteryProtectionEnabled;
 
     public bool HasGlobalBatteryPolicyDifference =>
@@ -4359,7 +4380,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     }
 
     public bool IsSelectedProfileActive =>
-        SelectedProfileComparisonOption.Source == ActivePowerSource;
+        SelectedProfileComparisonOption.Source == ProfilePowerSource;
 
     public bool IsSelectedProfileDraft => SelectedProfileComparisonOption.Source switch
     {
@@ -4370,8 +4391,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     };
 
     public DisplayProfileSettings ActiveSavedDisplayProfile =>
-        ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
-            ? GetProfile(ActivePowerSource).Display ?? DisplayProfileSettings.Unconfigured()
+        ProfilePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
+            ? GetProfile(ProfilePowerSource).Display ?? DisplayProfileSettings.Unconfigured()
             : DisplayProfileSettings.Unconfigured();
 
     public string ActiveProfileDraftName => activeProfileDraft.Source switch
@@ -4406,13 +4427,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        if (ActivePowerSource is not (
+        if (ProfilePowerSource is not (
                 PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC))
         {
             return;
         }
 
-        PowerSource source = ActivePowerSource;
+        PowerSource source = ProfilePowerSource;
         DisplayProfileSettings saved =
             GetProfile(source).Display ?? DisplayProfileSettings.Unconfigured();
         if (!saved.IsConfigured)
@@ -4421,11 +4442,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
 
         bool restored = await RestoreSavedDisplayProfileAsync(source, saved, token);
-        if (restored && ActivePowerSource == source)
+        if (restored && ProfilePowerSource == source)
         {
             ClearActiveProfileDraft(ProfileDraftGroup.Display);
         }
-        else if (ActivePowerSource != source)
+        else if (ProfilePowerSource != source)
         {
             await ReportProfileRestoreSourceChangedAsync(token);
         }
@@ -5163,6 +5184,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     public PowerSource ControlPowerSource => IsPowerClassificationUnavailable
         ? PowerSource.ExternalUnknown : latestStatus?.ActivePowerSource ?? ActivePowerSource;
 
+    public PowerSource ProfilePowerSource { get; private set; } = PowerSource.PluggedIn;
+
+    private bool HasProfileSource => ProfilePowerSource is
+        PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC;
+
     private bool IsPowerClassificationUnavailable => (latestStatus?.ActivePowerSource ?? ActivePowerSource) == PowerSource.ExternalUnknown
         || latestStatus?.ObservationReason == DeviceObservationReason.RetainedPowerSource;
 
@@ -5280,7 +5306,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         && CanMutate
         && (CommandCapabilities.OneShotLaptopControls.Contains(value.Control)
             || value.Control is OneShotLaptopControl.GamingMode or OneShotLaptopControl.FunctionKeyPrimary
-                && HasConfirmedPowerSource
+                && HasProfileSource
                 && CommandCapabilities.HostManagedLaptopControls.Contains(value.Control));
 
     private bool HasOneShotReadback(OneShotLaptopControl control) => control switch
@@ -5805,7 +5831,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
         independentLightingEditorActive = false;
         ConfirmedDeviceState? confirmed = status.ConfirmedState;
-        lightingEditor.PrepareForPowerSource(status.ActivePowerSource);
+        lightingEditor.PrepareForPowerSource(PowerSourcePolicy.ProfileSource(status));
         if (!checkingLaptopConnection
             && !lightingEditor.IsDirty
             && !IsLightingOperationInProgress
@@ -5920,18 +5946,23 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             ?? GpuClockOffsetSettings.Default;
         GpuCoreClockOffsetMegahertz = presentedGpuOffsets.CoreMegahertz;
         GpuMemoryClockOffsetMegahertz = presentedGpuOffsets.MemoryMegahertz;
+        // A reading lasts seconds and nothing renews it while the tray is
+        // closed. The icon keeps the last one, not the saved preset.
+        trayIconPerformance = PresentedPerformance ?? trayIconPerformance;
         TrayIconState = TrayIconStateResolver.Resolve(
             isConnected: true,
             status.DeviceVerified,
             status.ActivePowerSource,
-            SelectedPerformance,
+            // HyperBoost has one icon, whatever the preset below it.
+            HyperBoostActive ? SelectedPerformance : trayIconPerformance,
             HyperBoostActive, externalPowerPresent: CanPresentUnclassifiedExternalPower(status));
         ApplyLiveReadings(status);
         PerformanceOverride = status.PerformanceOverride;
         FanOverride = status.FanOverride;
         LightingOverride = status.LightingOverride;
-        ActivePowerSourceLabel = PowerSourcePresentation.ProfileLabel(
-            status.ActivePowerSource);
+        ActivePowerSourceLabel = IsPowerClassificationUnavailable && HasProfileSource
+            ? TrayText.Get("AC profile · Wattage unknown")
+            : PowerSourcePresentation.ProfileLabel(status.ActivePowerSource);
     }
 
     private void ApplySourcePresentation(
@@ -6020,11 +6051,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         Profiles = status.Profiles;
         if (!lightingPowerPolicyEditorDirty)
         {
+            PowerSource profileSource = PowerSourcePolicy.ProfileSource(status);
             LoadLightingPowerPolicyEditor(
-                status.ActivePowerSource is PowerSource.PluggedIn
+                profileSource is PowerSource.PluggedIn
                     or PowerSource.Battery
                     or PowerSource.UsbC
-                    ? GetPresentedProfile(status.ActivePowerSource)
+                    ? GetPresentedProfile(profileSource)
                         .EffectiveLightingPowerPolicy
                     : LightingPowerPolicy.Disabled);
         }
@@ -6880,7 +6912,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         CancellationToken token,
         bool gpuOnly = false)
     {
-        PowerSource sourceAtStart = ActivePowerSource;
+        PowerSource sourceAtStart = ProfilePowerSource;
         PerformancePreset previousPerformance = SelectedPerformance;
         CustomPerformanceSettings previousCustom = CurrentCustomPerformanceSettings;
         GpuClockTuningSettings? previousGpuClockTuning = gpuClockTuningConfigured
@@ -6970,7 +7002,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
 
         bool statusCaughtUp = status.PerformanceOverride == pending.Requested;
-        bool sourceChanged = status.ActivePowerSource != pending.PowerSource;
+        bool sourceChanged = PowerSourcePolicy.ProfileSource(status) != pending.PowerSource;
         bool gracePeriodExpired = pending.ExpiresAt is { } expiresAt
             && timeProvider.GetUtcNow() >= expiresAt;
         if (!statusCaughtUp && !sourceChanged && !gracePeriodExpired)
@@ -7025,7 +7057,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         FanControlSettings requested,
         CancellationToken token)
     {
-        PowerSource sourceAtStart = ActivePowerSource;
+        PowerSource sourceAtStart = ProfilePowerSource;
         FanControlSettings previous = CurrentFanControlSettings;
         bool applied = false;
         pendingFanControl = new PendingFanControlHold(
@@ -7096,7 +7128,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
 
         bool statusCaughtUp = status.FanControlOverride == pending.Requested;
-        bool sourceChanged = status.ActivePowerSource != pending.PowerSource;
+        bool sourceChanged = PowerSourcePolicy.ProfileSource(status) != pending.PowerSource;
         bool gracePeriodExpired = pending.ExpiresAt is { } expiresAt
             && timeProvider.GetUtcNow() >= expiresAt;
         if (!statusCaughtUp && !sourceChanged && !gracePeriodExpired)
@@ -7118,7 +7150,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             await SetIndependentLightingAsync(requested, token);
             return;
         }
-        PowerSource sourceAtStart = ActivePowerSource;
+        PowerSource sourceAtStart = ProfilePowerSource;
         long revisionAtStart = latestAcceptedRevision;
         long connectionAtStart = connectionGeneration;
         InvalidatePendingLightingHold();
@@ -7198,9 +7230,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
         bool statusCaughtUp = status.Revision > pending.StartingRevision
             && LightingStatusReflectsRequest(status, pending.SubmittedIntent);
-        bool sourceChanged = status.ActivePowerSource is
+        PowerSource source = PowerSourcePolicy.ProfileSource(status);
+        bool sourceChanged = source is
                 (PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC)
-            && status.ActivePowerSource != pending.PowerSource;
+            && source != pending.PowerSource;
         bool gracePeriodExpired = timeProvider.GetUtcNow() >= pending.ExpiresAt;
         if (!statusCaughtUp && !sourceChanged && !gracePeriodExpired)
         {
@@ -7241,7 +7274,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             return;
         }
 
-        PowerSource sourceAtStart = ActivePowerSource;
+        PowerSource sourceAtStart = ProfilePowerSource;
         bool enablesProtection = CommandCapabilities.ChargeLimits.Contains(100);
         BatteryPolicy requestedPolicy = BatteryPolicy.Create(requestedLimit);
         long revisionAtStart = latestAcceptedRevision;
@@ -7301,7 +7334,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         long editorRevisionAtStart,
         CancellationToken token)
     {
-        PowerSource sourceAtStart = ActivePowerSource;
+        PowerSource sourceAtStart = ProfilePowerSource;
         long revisionAtStart = latestAcceptedRevision;
         ControlOperationStatus? resultStatus = null;
         IsChargeLimitOperationInProgress = true;
@@ -7352,7 +7385,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     private async Task ToggleBatteryProtectionAsync(object? parameter, CancellationToken token)
     {
-        PowerSource sourceAtStart = ActivePowerSource;
+        PowerSource sourceAtStart = ProfilePowerSource;
         bool requestedEnabled = !BatteryProtectionEnabled;
         ControlOperationStatus? resultStatus = null;
         IsBatteryProtectionOperationInProgress = true;
@@ -7638,18 +7671,18 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     previousFunctionKeyPrimary,
                     previousGamingMode);
             }
-            else if (ActivePowerSource is PowerSource.PluggedIn
+            else if (ProfilePowerSource is PowerSource.PluggedIn
                 or PowerSource.Battery
                 or PowerSource.UsbC)
             {
                 MarkActiveProfileDraft(
-                    ActivePowerSource,
+                    ProfilePowerSource,
                     laptopBehavior: new LaptopBehaviorProfileSettings(
                         StartupAnimationEnabled,
                         FunctionKeyPrimary,
                         GamingModeEnabled)
                     {
-                        GamingModeKeyPolicy = GetPresentedProfile(ActivePowerSource)
+                        GamingModeKeyPolicy = GetPresentedProfile(ProfilePowerSource)
                             .EffectiveLaptopBehavior
                             .GamingModeKeyPolicy,
                     },
@@ -7658,7 +7691,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                         previousFunctionKeyPrimary,
                         previousGamingMode)
                     {
-                        GamingModeKeyPolicy = GetProfile(ActivePowerSource)
+                        GamingModeKeyPolicy = GetProfile(ProfilePowerSource)
                             .EffectiveLaptopBehavior
                             .GamingModeKeyPolicy,
                     });
@@ -7672,7 +7705,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     private async Task SetHostLaptopControlAsync(ApplyOneShotLaptopControl requested, CancellationToken token)
     {
-        PowerSource source = ActivePowerSource;
+        PowerSource source = ProfilePowerSource;
         using var persistenceCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             token, lifetime.Token);
         token = persistenceCancellation.Token;
@@ -7682,7 +7715,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
         try
         {
-            if (ActivePowerSource != source)
+            if (ProfilePowerSource != source)
             {
                 await ReportProfilePersistenceBlockedAsync(
                     TrayText.Get("The power source changed. Review the current profile and try again."), token);
@@ -7721,7 +7754,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     await dispatcher.InvokeAsync(
                         () =>
                         {
-                            if (ActivePowerSource != source)
+                            if (ProfilePowerSource != source)
                             {
                                 return;
                             }
@@ -7847,7 +7880,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 {
                     try
                     {
-                        if (HasActiveProfileDraft)
+                        if (HasActiveProfileDraft && HasConfirmedPowerSource)
                         {
                             await ClearActiveProfileHardwareOverridesAsync(token);
                         }
@@ -7883,7 +7916,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             return;
         }
 
-        if (ActivePowerSource is not (
+        if (ProfilePowerSource is not (
                 PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC))
         {
             return;
@@ -7893,7 +7926,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             () =>
             {
                 MarkActiveProfileDraft(
-                    ActivePowerSource,
+                    ProfilePowerSource,
                     lightingPowerPolicy: policy);
                 if (LightingPowerPolicyDraft == policy)
                 {
@@ -7907,7 +7940,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         Volatile.Read(ref disposed) == 0
         && IsConnected
         && CanMutate
-        && ActivePowerSource is (
+        && ProfilePowerSource is (
             PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC)
         && lightingPowerPolicyEditorDirty
         && parameter is LightingPowerPolicy policy
@@ -7922,10 +7955,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             : profileEditorsDirty && TryGetSupportedProfileDraft(parameter, out _));
 
     private bool CanSaveActiveProfileDraft(ProfileDraftGroup group) =>
-        CanMutate && HasConfirmedPowerSource
+        CanMutate && HasProfileSource
         && (group != ProfileDraftGroup.Lighting || CanControlLighting)
         && (HasActiveProfileDraftFor(group)
-            && activeProfileDraft.Source == ActivePowerSource
+            && activeProfileDraft.Source == ProfilePowerSource
             && TryGetSupportedProfileDraft(CreateProfileSetWithActiveDraft(group), out _)
             || HasSaveableUnsetProfileField(group));
 
@@ -7959,7 +7992,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
             try
             {
-                await ClearActiveProfileHardwareOverridesAsync(token, group);
+                // Saving the AC preference does not make it the firmware target
+                // while wattage is unavailable. Preserve any manual override.
+                if (HasConfirmedPowerSource)
+                {
+                    await ClearActiveProfileHardwareOverridesAsync(token, group);
+                }
             }
             finally
             {
@@ -7980,13 +8018,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     {
         token.ThrowIfCancellationRequested();
         if (!HasProfileDifferenceFor(group)
-            || ActivePowerSource is not (
+            || ProfilePowerSource is not (
                 PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC))
         {
             return;
         }
 
-        PowerSource source = ActivePowerSource;
+        PowerSource source = ProfilePowerSource;
 
         bool restored;
         if (group == ProfileDraftGroup.Display)
@@ -8048,7 +8086,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 force: true);
         }
 
-        if (restored && ActivePowerSource == source)
+        if (restored && ProfilePowerSource == source)
         {
             ClearActiveProfileDraft(group);
             if (group == ProfileDraftGroup.Lighting)
@@ -8062,7 +8100,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     GetProfile(source).EffectiveLightingPowerPolicy);
             }
         }
-        else if (ActivePowerSource != source)
+        else if (ProfilePowerSource != source)
         {
             await ReportProfileRestoreSourceChangedAsync(token);
         }
@@ -8072,8 +8110,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     {
         token.ThrowIfCancellationRequested();
         PowerSource? source = activeProfileDraft.Source
-            ?? (HasDashboardProfileDifference && HasConfirmedPowerSource
-                ? ActivePowerSource
+            ?? (HasDashboardProfileDifference && HasProfileSource
+                ? ProfilePowerSource
                 : null);
         if (source is null && pendingBatteryPolicy is null
             && !HasDashboardProfileDifference)
@@ -8081,7 +8119,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             return;
         }
 
-        if (source is not null && ActivePowerSource != source)
+        if (source is not null && ProfilePowerSource != source)
         {
             await ReportProfileRestoreSourceChangedAsync(token);
             return;
@@ -8157,14 +8195,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             && batteryPolicyRestored
             && displayRestored
             && laptopRestored
-            && ActivePowerSource == source.Value)
+            && ProfilePowerSource == source.Value)
         {
             ClearActiveProfileDraft();
             ClearPendingBatteryPolicy();
             LoadLightingPowerPolicyEditor(
                 GetProfile(source.Value).EffectiveLightingPowerPolicy);
         }
-        else if (ActivePowerSource != source.Value)
+        else if (ProfilePowerSource != source.Value)
         {
             await ReportProfileRestoreSourceChangedAsync(token);
         }
@@ -8256,7 +8294,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         {
             foreach (Delegate handler in handlers)
             {
-                if (ActivePowerSource != expectedPowerSource)
+                if (ProfilePowerSource != expectedPowerSource)
                 {
                     await ReportProfileRestoreSourceChangedAsync(token);
                     return false;
@@ -8702,7 +8740,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         bool? batteryProtectionEnabled = null,
         WindowsPowerModeAssociations? windowsPowerModes = null)
     {
-        if (activeProfileDraft.Stage(Profiles, ActivePowerSource, source, performance, customPerformance, gpuClockTuning, fans, fanControl,
+        if (activeProfileDraft.Stage(Profiles, ProfilePowerSource, source, performance, customPerformance, gpuClockTuning, fans, fanControl,
             lighting, lightingPowerPolicy, display, previousDisplay, laptopBehavior,
             previousLaptopBehavior, batteryProtectionEnabled, windowsPowerModes))
         {
@@ -8751,7 +8789,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     {
         get
         {
-            PowerProfile saved = GetProfile(ActivePowerSource);
+            PowerProfile saved = GetProfile(ProfilePowerSource);
             PerformancePreset currentPerformance =
                 activeProfileDraft.Performance ?? SelectedPerformance;
             if (saved.Performance != currentPerformance)
@@ -8800,7 +8838,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         get
         {
             LaptopBehaviorProfileSettings saved =
-                GetProfile(ActivePowerSource).EffectiveLaptopBehavior;
+                GetProfile(ProfilePowerSource).EffectiveLaptopBehavior;
             LaptopBehaviorProfileSettings current =
                 activeProfileDraft.LaptopBehavior
                 ?? new LaptopBehaviorProfileSettings(
@@ -8827,7 +8865,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     {
         get
         {
-            PowerProfile saved = GetProfile(ActivePowerSource);
+            PowerProfile saved = GetProfile(ProfilePowerSource);
             LightingSettings current = activeProfileDraft.Lighting ?? LightingDraft;
             if (UsesIndependentLightingControls)
             {
@@ -8888,8 +8926,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 ? GamingModeEnabled : null);
 
     private bool HasSaveableUnsetProfileField(ProfileDraftGroup group) =>
-        HasConfirmedPowerSource && ActiveProfileDraftState.HasSaveableUnsetField(
-            group, GetProfile(ActivePowerSource), SaveableProfileValues);
+        HasProfileSource && ActiveProfileDraftState.HasSaveableUnsetField(
+            group, GetProfile(ProfilePowerSource), SaveableProfileValues);
 
     private bool HasSaveableUnsetLightingProfileField =>
         HasSaveableUnsetProfileField(ProfileDraftGroup.Lighting);
@@ -8899,8 +8937,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     private void CaptureSaveableUnsetProfileFields(ProfileDraftGroup group)
     {
-        if (HasConfirmedPowerSource && activeProfileDraft.CaptureSaveableUnsetFields(
-            Profiles, ActivePowerSource, group, SaveableProfileValues))
+        if (HasProfileSource && activeProfileDraft.CaptureSaveableUnsetFields(
+            Profiles, ProfilePowerSource, group, SaveableProfileValues))
         {
             NotifyActiveProfileDraft();
         }
@@ -9024,7 +9062,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private string ProfileRelationshipStatus(bool hasDraft, bool changedOutside) =>
         !IsConnected || latestStatus?.DeviceVerified != true
             ? UnavailableLabel
-            : !HasConfirmedPowerSource
+            : !HasProfileSource
                 ? TrayText.Get("Waiting for power source")
                 : hasDraft
                     ? TrayText.Get("Temporary change not saved to this profile")
@@ -9304,7 +9342,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     cancellationToken),
                 token);
         }
-        if (expectedPowerSource != ActivePowerSource)
+        if (expectedPowerSource != ProfilePowerSource)
         {
             return false;
         }
@@ -9319,7 +9357,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     cancellationToken),
                 token);
         }
-        if (expectedPowerSource != ActivePowerSource)
+        if (expectedPowerSource != ProfilePowerSource)
         {
             return false;
         }
@@ -9333,7 +9371,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     cancellationToken),
                 token);
         }
-        return restored && expectedPowerSource == ActivePowerSource;
+        return restored && expectedPowerSource == ProfilePowerSource;
     }
 
     private static string LiveReadingLabel(LiveReadingItemKind kind) => kind switch
@@ -9520,6 +9558,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             return UnavailableLaptopReason;
         }
 
+        if (PowerSourcePolicy.ProfileSource(status) == PowerSource.PluggedIn
+            && (status.ActivePowerSource == PowerSource.ExternalUnknown
+                || status.ObservationReason == DeviceObservationReason.RetainedPowerSource))
+        {
+            return TrayText.Get("AC profile · Wattage unknown");
+        }
         if (status.ActivePowerSource == PowerSource.ExternalUnknown)
         {
             return PowerSourcePresentation.Label(status.ActivePowerSource);
@@ -9658,10 +9702,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             GamingModeReadPending = readbacks.GamingModeReadPending,
         };
         StartupAnimationEnabled = readbacks.StartupAnimationEnabled;
+        PowerSource profileSource = PowerSourcePolicy.ProfileSource(status);
         FunctionKeyPrimary = status.DeviceVerified
             && status.Capabilities?.HostManagedLaptopControls.Contains(OneShotLaptopControl.FunctionKeyPrimary) is true
-            && status.ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
-                ? status.Profiles.ForPowerSource(status.ActivePowerSource).EffectiveLaptopBehavior.FunctionKeyPrimary
+            && profileSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
+                ? status.Profiles.ForPowerSource(profileSource).EffectiveLaptopBehavior.FunctionKeyPrimary
                     ?? FunctionKeyPrimaryMode.FunctionKeys
                 : readbacks.FunctionKeyPrimary;
         // Host-managed Gaming Mode is the saved input policy. Do not manufacture
@@ -9669,9 +9714,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         GamingModeEnabled = status.DeviceVerified
             && status.Capabilities?.HostManagedLaptopControls.Contains(
                 OneShotLaptopControl.GamingMode) is true
-            && status.ActivePowerSource is
+            && profileSource is
                 PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
-                ? status.Profiles.ForPowerSource(status.ActivePowerSource)
+                ? status.Profiles.ForPowerSource(profileSource)
                     .EffectiveLaptopBehavior.GamingModeEnabled ?? false
                 : readbacks.GamingModeEnabled;
 
@@ -9812,13 +9857,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 .Select(option => option.Kind),
             IsConnected,
             ActivePowerSource,
-            SelectedPerformance,
+            PresentedPerformance ?? SelectedPerformance,
             BatteryPowerFlowLabel,
             LiveReadings?.CpuTemperatureCelsius,
             LiveReadings?.GpuTemperatureCelsius,
             LiveReadings?.Fan1Rpm,
             LiveReadings?.Fan2Rpm,
-            HyperBoostActive ? TrayText.Get("HyperBoost") : null);
+            HyperBoostActive ? TrayText.Get("HyperBoost")
+                : PresentedPerformance is null ? TrayText.Get("Unknown") : null);
 
     private void NotifyTrayHoverLabel()
     {

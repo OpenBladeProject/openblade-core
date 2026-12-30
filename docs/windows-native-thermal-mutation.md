@@ -875,9 +875,44 @@ Native differs from managed here in these ways:
   settled KnownNotSubmitted (`thermal_history::hyperboost_owned`,
   `Storage::owns_hyperboost`). Managed holds `ownsHyperBoost` in memory beside
   its ownership journal. A HyperBoost reading native does not own stays
-  external and excluded, as before. A rollover seals rows into a segment, so
-  a session whose entry rolled out reads as not owned and is no longer exited
-  by a lifecycle boundary; an explicit exit still works.
+  external and excluded, as before. A rollover seals rows into a segment, and
+  a session whose entry rolled out reads as not owned. So a fan or
+  battery change never rolls an owned entry out. Only performance rows can,
+  whichever user they are for: those of an exit, a performance mode or another
+  entry.
+  - While the active journal owns an entry, 64 KiB of it (`EXIT_RESERVE`) is
+    for exits alone. The largest exit takes some 7 KB, and one refused before
+    its first setter leaves 0.6 KB for a preset. A fan or battery change that
+    would use that space, or roll the journal, is refused before its first
+    row (`keep_exit_reserve`), and the reply says what to do first: set the
+    fans to Automatic and choose a different performance mode. The rule reads
+    the journal, so it holds after a restart. It also holds for an entry whose
+    HyperBoost something else already turned off, until a performance mode, a
+    battery boundary or a Stop ends that entry in the journal.
+  - Two changes are not held to it, because each ends something OpenBlade
+    owes: turning off a live temporary full charge, which frees more space
+    than it takes once it is confirmed, and returning fans OpenBlade holds to
+    Automatic. Neither rolls the journal while the charge or the fans are
+    held. After a restart no charge counts as live, so turning off one that is
+    still on is refused inside the 64 KiB until the entry ends. Turning a live
+    charge off by hand can use the 64 KiB up when it is refused between its
+    first row and its setter some 45 times; a Custom exit is then refused until
+    an unplug ends the charge.
+  - An entry finds 256 KiB of the active journal (`HYPERBOOST_ROOM`) or rolls
+    first, so that the battery changes of a session fit before the reserve.
+    Beside a live temporary full charge the journal cannot roll. The entry
+    then needs its own rows, the charge's reserved cancel and the exit's
+    64 KiB, and is refused before its first row without them. The reply says
+    to unplug, because the cancel an unplug owes always fits and an off by hand
+    may not.
+  - The rows that settle an ownership firmware already left take no such room.
+  - An explicit or battery-boundary exit that still does not fit, as in a
+    journal an earlier build filled, rolls as any request does. If it is then
+    refused before its first setter, the entry is sealed and no longer owned.
+  - A roll is timed as part of the entry's Prepared row, whose pace the
+    entry is charged for its later rows. A roll slower than about a second can
+    therefore refuse the entry for time before its first setter. Nothing was
+    sent, and the next attempt finds the journal already rolled.
 - The history's ownership counts only while no reading since the entry has
   shown firmware out of HyperBoost (`Tracker::left_hyperboost`,
   `Runtime::owns_hyperboost`). Managed clears `ownsHyperBoost` at any
@@ -996,7 +1031,9 @@ Native differs from managed here in these ways:
     The exits at a display-off and of a cooling pad that left have seconds
     and keep no margin.
   - The rows must fit the active journal segment as it is. A cleanup never
-    rolls the journal over, which only the ordinary admission may do.
+    rolls the journal over, which only the ordinary admission may do. The
+    64 KiB that other changes leave an owned entry (`EXIT_RESERVE`) are there
+    for it.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
     captured no store reads no ownership: it exits nothing and its Stop
@@ -1160,8 +1197,9 @@ Native differs from managed here in these ways:
   - Low power starts no such exit. The suspend's own preparation makes it.
   - An unplug that reaches the laptop and the pad together exits once: the
     exit that runs second finds nothing owned.
-- After a native Stop, managed adopts no native ownership, and the handback
-  record carries no ownership item (option b). Managed's own shutdown exits
+- After a native Stop, managed adopts no native ownership. The handback record
+  names a HyperBoost that is still on (`ownedHyperBoost`), which managed only
+  reports. Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next
   start rather than adopting a session, and the handback already declines
   inherited fan ownership. A native session left active, by a refused Stop
@@ -3093,8 +3131,8 @@ Without it, `updateProfiles` stores profiles only and
 existed.
 
 With it, three requests apply saved intent, as managed
-`ApplyFullTransitionAsync` does, for performance and fans only
-(`Runtime::reconcile_locked` in `request_triggers.rs`):
+`ApplyFullTransitionAsync` does, for performance, fans, the charge limit and
+battery protection (`Runtime::reconcile_locked` in `request_triggers.rs`):
 
 - A foreground report (`Runtime::application`, managed
   `ReportApplicationContextAsync`) that changes the active pair. The reply is
@@ -3123,13 +3161,13 @@ With it, three requests apply saved intent, as managed
   so none is replayed.
 - A profile save (`Runtime::save_profiles_locked`, managed
   `UpdateProfilesAsync`) while an application profile is active, when the save
-  changes the active id or the performance or fan members at a class fresh
-  Windows power admits (`SaveIntent::thermal_changed`, over managed
+  changes the active id or the performance, fan or battery members at a class
+  fresh Windows power admits (`SaveIntent::applied_changed`, over managed
   `activeApplicationIntentChanged`). The reply is "Profiles were stored."
   followed by the hardware result. A member an explicit override decides is
   masked, so an edit under that override is no change. A save that changes
-  only lighting, battery policy or laptop behaviour has nothing native applies
-  and replies Stored "Profiles stored without automatic hardware application."
+  only lighting or laptop behaviour has nothing native applies and replies
+  Stored "Profiles stored without automatic hardware application."
   The save owes its changed classes together with any debt from before it. A
   step whose reading finds a class the save did not change writes nothing and
   leaves the earlier debt as it was; otherwise the earlier debt is settled only
@@ -3390,14 +3428,55 @@ class the trigger applies at returns them to Automatic (`fans_first`, managed
 `DeviceSubsystemOrder.ForTransition`). That fan step reads firmware's manual
 fans and carries the saved preset in the same pair, as an explicit return to
 Automatic does; the performance step that follows finds it confirmed.
-Otherwise performance goes first. Both steps run unless the store becomes
-fenced. The reply status is managed's `ToOperationResult(intentStored)`
+Otherwise performance goes first. The battery step follows both. Every step
+runs unless the store becomes fenced. The reply status is managed's `ToOperationResult(intentStored)`
 (`operation_status`): Applied when every step ran and each one that needed a
 change was confirmed, else Stored for a save, else Failed when a step's
 journal row was not known unsubmitted or the fence may hide a submission
 (`Storage::submission_possible`), else Blocked. A performance step deferred
 under manual fans is not counted as applied. The step messages are joined and
-a message both steps return is said once.
+a message two steps return is said once.
+
+The battery step (`battery_step.rs`) is the explicit battery request's own
+operation: one fresh capture, the adapter, policy (07/92) and full-charge
+(07/8F) readings, one journaled 07/12 setter and its independent readback. It
+decides from those readings, not from the retained status:
+
+- An adapter class the trigger did not change needs nothing.
+- A policy that already matches the saved limit and protection is recorded as
+  OpenBlade's own and leaves no journal row.
+- A policy that is neither the saved one nor the last one OpenBlade confirmed
+  was changed outside OpenBlade. It is kept and published in
+  `externalChanges`, once the temporary full charge can be read too, with
+  managed's "Automatic battery profile application is paused because the
+  setting changed outside OpenBlade." A user's activation applies over it, and
+  so does that user's battery startup. After a Service restart nothing is
+  OpenBlade's own until a reading matches or a setter is confirmed.
+- A user's battery startup lasts until OpenBlade has matched or confirmed that
+  user's policy once (`BatteryObservation::started`), or until a competing
+  controller drops the reconciliation the user was owed. It is kept apart from
+  the startup of performance and fans (`Startup`), whose steps can go on
+  without a comparison after the battery policy was confirmed, and whose end
+  does not wait for a refused battery step. So a startup step that applied
+  nothing, for its pace, a full charge or a limit the laptop does not offer,
+  leaves the next trigger to apply the saved policy.
+- A temporary full charge that is on, or cannot be read, is never written
+  over. The user's own charge over the saved policy needs nothing. On battery
+  the Service cancels that charge first (`battery_source_event`), and the
+  saved policy follows on a later tick.
+- Any other difference is one change: the protection, which carries the whole
+  policy, or the limit when protection stays on.
+
+The step shares the reconciliation's deadline. When the pace it measured
+cannot finish the setter and all nine confirmation reads, it is refused
+before the setter (`Permit::follows`). While HyperBoost is owned, it is refused
+before its first row when the journal has only the space kept for the exit
+(`EXIT_RESERVE`). Either refusal is owed for two retries, like a thermal step's;
+after them the next trigger decides again from its own reading. A lasting refusal of
+this step does not hold back a thermal retry, and its own retry never repeats
+a thermal step that may have submitted. A save that makes a temporary limit or
+protection the saved one ends it (`Storage::retire_battery_overrides`, managed
+`ProfileAutomationState.UpdateProfiles`).
 
 `request-trigger-vectors.json` pins the parity. `NativeRequestTriggerVectors`
 records managed's `ToOperationResult` over every combination of its inputs,
@@ -3408,8 +3487,32 @@ the rule, a report with no application and a caller outside the session.
 
 Differences from managed:
 
-- Battery and lighting are not applied, and the lighting restore after a save
-  is not composed.
+- Lighting is not applied, and the lighting restore after a save is not
+  composed.
+- A temporary full charge that OpenBlade did not start is left on. The
+  first trigger after it ended decides from its own reading, under the rules
+  above. Managed cancels the charge.
+- A competing controller refuses the battery step, as it refuses every native
+  write. Managed writes the battery policy beside one.
+- A battery policy that firmware still shows as OpenBlade last confirmed it is
+  followed at every trigger, a save and the first trigger after a save that
+  was only stored included. Managed reads its own previous value there as a
+  change outside OpenBlade and pauses, as for performance (its source says so;
+  it was not run for the battery policy). Nothing set outside OpenBlade is
+  overwritten by the difference.
+- A battery step refused for a passing reason is retried twice, each time
+  with a fresh capture and its own readings; managed waits for the next
+  transition.
+- A battery setter that may have been submitted and was not confirmed fences
+  every later write until the handback to managed resolves it. Managed reads
+  the policy back and goes on. A battery percentage between the setter and
+  its confirmation does not end it there (`InFlight`). An unplug, a suspend, a
+  lock, another user or any other lost admission does.
+- A user's battery startup stays open until the saved policy was matched or
+  confirmed, so a step that was refused or skipped leaves it open. A policy
+  set outside OpenBlade after such a step is overwritten once, at the next
+  trigger. Managed ends its startup with the first transition, whether or not
+  the battery policy was written, and would keep that policy.
 - The status base reports 3 for any power but battery, and only a step's own
   adapter reading tells the two classified external classes apart. On AC a
   save is compared at both and reconciles at the classes it changed; a step
@@ -3663,6 +3766,13 @@ and stops on ambiguity.
 
 Native differs from managed in these ways:
 
+- Battery. Between reconciliations the battery policy and the temporary full
+  charge are compared with their last readings only, so a value that already
+  differed when the Service started is not reported. The battery step compares
+  the policy with the saved one: it applies the saved policy, or keeps a policy
+  set outside OpenBlade and reports it. It compares no temporary full charge,
+  and leaves one that OpenBlade did not start on, unreported if it was on at
+  the start. Managed reports that one and cancels it.
 - Convergence. Managed's convergence loop reconverges confirmed drift under
   MaintainDesiredState (above). Without `service-thermal-convergence-v1`
   native has none, so a subsystem stays excluded until a reconciliation
@@ -4097,15 +4207,18 @@ aborts, or whose step is dropped past `RECONCILE_MARGIN`, still leaves the
 rearmed status published; a client disconnect drops nothing. After a
 rearm the next evaluation of the same drift reserves a fresh claim.
 The drift reapply is one reconciliation scoped to the drifted
-subsystems native tracks, performance and fans, ordered as managed's
-transition order and overwriting the drift. Each step keeps its own capture,
+subsystems native tracks, performance, fans and the battery policy, ordered as
+managed's transition order and overwriting the drift. Each step keeps its own capture,
 write admission, readback and stop-on-ambiguity path, and spends no claim.
 Manual fans on both sides of a performance reapply block both, with
-managed's per-subsystem reasons. The reply names what was reapplied and
+managed's per-subsystem reasons; a changed battery policy is still reapplied. The reply names what was reapplied and
 what is still changed, with each remaining subsystem's reason.
 
 Native differs from managed in these ways:
 
+- A temporary full charge that OpenBlade did not start is left on. The reply
+  then names Battery as still changed with the battery step's reason, and the
+  saved policy is not written. Managed cancels the charge.
 - A caller outside the control session is closed without a reply, as for
   every mutation, where managed replies Blocked.
 - The request capture precedes the pending and ledger checks, so a
@@ -5484,6 +5597,10 @@ Deviations from managed:
   caller; here a status for another pair, which no projection decided it
   for (another user, or the owner outside the console session, whose Stop
   the entry admission refuses), shows it false.
+- While a status refresh is late, clients keep the offer the last completed
+  observation gave, decided from everything else a Stop needs now
+  ([a late status refresh](windows-rust-development-service.md#a-late-status-refresh)).
+  The request itself is refused until a refresh completes.
 - Managed's idle maintenance fences when an admission reports an unresolved
   transaction. Here only a Stop request and an owned reconciliation do; an
   idle pass withholds `canStop`.
