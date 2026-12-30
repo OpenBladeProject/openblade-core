@@ -179,6 +179,7 @@ public sealed class SetupPayloadTransactionTests
     [InlineData("OpenBlade.Service.dll")]
     [InlineData("OpenBlade.Service.deps.json")]
     [InlineData("OpenBlade.Service.runtimeconfig.json")]
+    [InlineData("OpenBlade.NativePackages.dll")]
     [InlineData("OpenBlade.FanStop.Core.dll")]
     [InlineData("OpenBlade.FanStop.Guardian.exe")]
     [InlineData("OpenBlade.FanStop.Guardian.dll")]
@@ -1163,6 +1164,7 @@ public sealed class SetupPayloadTransactionTests
             "OpenBlade.Service.dll",
             "OpenBlade.Service.deps.json",
             "OpenBlade.Service.runtimeconfig.json",
+            "OpenBlade.NativePackages.dll",
             "OpenBlade.FanStop.Core.dll",
             "OpenBlade.FanStop.Guardian.exe",
             "OpenBlade.FanStop.Guardian.dll",

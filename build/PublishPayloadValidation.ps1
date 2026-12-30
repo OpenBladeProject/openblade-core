@@ -224,6 +224,7 @@ function Assert-ServicePublishPayload {
         'PawnIO-NOTICE.txt',
         'licenses\LibreHardwareMonitor-source.zip',
         'OpenBlade.Platform.dll',
+        'OpenBlade.NativePackages.dll',
         'OpenBlade.FanStop.Core.dll',
         'OpenBlade.FanStop.Guardian.exe',
         'OpenBlade.FanStop.Guardian.dll',
