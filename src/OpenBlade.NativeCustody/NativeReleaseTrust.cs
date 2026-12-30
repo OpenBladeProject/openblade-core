@@ -6,6 +6,11 @@ namespace OpenBlade.NativeCustody;
 // nothing signed or recorded for one is accepted for the other.
 internal enum NativeTrustDomain { LocalDev, Release }
 
+// One built-in release key: its P-256 SPKI as base64, and that key's digest. A key
+// for records only opens kept history and the installed package, and no package or
+// enrollment that is new to the computer.
+internal sealed record NativeReleaseKey(string Id, string Spki, bool RecordsOnly);
+
 // The Release domain's trust: public keys built into the program, and one
 // installation ID that every release shares. The Rust reader states the same
 // values in native_package/trust_domain.rs, and native-release-trust-v1.json
@@ -20,15 +25,16 @@ internal sealed class NativeReleaseTrust
     private const string Policy = "built-in-release-keys";
 
     // The signing key and a spare, each as base64 of its P-256 SPKI. The list
-    // may only grow: records signed by a removed key can never be read again.
+    // may only grow: records signed by a removed key can never be read again. A
+    // key that must sign nothing more is marked for records only instead.
     internal static NativeReleaseTrust BuiltIn => new([]);
 
     // A key that is malformed or listed twice makes the whole list untrusted,
     // as in the Rust reader. LocalDev never reads the list.
-    private NativeReleaseTrust(ImmutableArray<string> keys)
+    private NativeReleaseTrust(ImmutableArray<(string Spki, bool RecordsOnly)> keys)
     {
-        Keys = [.. keys.Select(spki => (NativeCanonical.Digest(Decode(spki)), spki))];
-        if (Keys.Distinct().Count() != Keys.Length)
+        Keys = [.. keys.Select(key => new NativeReleaseKey(NativeCanonical.Digest(Decode(key.Spki)), key.Spki, key.RecordsOnly))];
+        if (Keys.DistinctBy(key => key.Id).Count() != Keys.Length)
         { throw new InvalidDataException("A built-in release key is listed twice."); }
     }
 
@@ -39,15 +45,20 @@ internal sealed class NativeReleaseTrust
             : throw new InvalidDataException("A built-in release key is not canonical base64.");
     }
 
-    internal ImmutableArray<(string Id, string Spki)> Keys { get; }
+    // Every key. Each opens a release whose records the computer already holds.
+    internal ImmutableArray<NativeReleaseKey> Keys { get; }
+
+    // The keys that a package new to the computer may be signed with.
+    internal ImmutableArray<NativeReleaseKey> IncomingKeys => [.. Keys.Where(key => !key.RecordsOnly)];
 
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     // Throwaway test keys. It does not exist in product builds.
-    internal static NativeReleaseTrust ForTests(params string[] keys) => new([.. keys]);
+    internal static NativeReleaseTrust ForTests(params string[] keys) => new([.. keys.Select(spki => (spki, false))]);
+    internal static NativeReleaseTrust ForTests(params (string Spki, bool RecordsOnly)[] keys) => new([.. keys]);
 #endif
 
     // The one verification projection of a built-in key. No enrollment took
     // part, so the enrollment digest is zero.
-    internal static byte[] Projection((string Id, string Spki) key) => NativeCanonical.Lines(NativeVerificationProjection.Header,
-        nameof(NativeTrustDomain.Release), Installation, Policy, key.Id, key.Spki, new string('0', 64));
+    internal static byte[] Projection(string id, string spki) => NativeCanonical.Lines(NativeVerificationProjection.Header,
+        nameof(NativeTrustDomain.Release), Installation, Policy, id, spki, new string('0', 64));
 }
