@@ -8,8 +8,8 @@ using OpenBlade.Testing;
 
 namespace OpenBlade.DeploymentBroker.Tests;
 
-// This project references the product builds of Deployment and NativeCustody,
-// without the test seams, so it shows what a shipped build can trust.
+// This project references the product builds of Deployment, NativePackages and
+// NativeCustody, without the test seams, so it shows what a shipped build can trust.
 [SupportedOSPlatform("windows")]
 public sealed class ProductReleaseTrustTests : IDisposable
 {
@@ -18,15 +18,16 @@ public sealed class ProductReleaseTrustTests : IDisposable
 
     private const BindingFlags All = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
     private static readonly NativeReleaseTrustVectors Vectors = NativeReleaseTrustVectors.Read();
+    private static readonly Assembly[] Product =
+        [typeof(NativeReleaseTrust).Assembly, typeof(ReleaseNativePackageTrust).Assembly, typeof(LocalDevNativePackageTrust).Assembly];
 
     [Fact]
     public void TheOnlyReleaseTrustIsTheBuiltInOneAndItHoldsNoKey()
     {
         Assert.Null(typeof(NativeReleaseTrust).GetMethod("ForTests", All));
         Assert.All(typeof(NativeReleaseTrust).GetConstructors(All), constructor => Assert.True(constructor.IsPrivate || constructor.IsStatic));
-        // Nothing else in either assembly makes one, and only the Release authenticator keeps the one it is given.
-        var sources = new[] { typeof(NativeReleaseTrust).Assembly, typeof(OpenBladeSignedReleaseVerifier).Assembly }
-            .SelectMany(assembly => assembly.GetTypes()).SelectMany(type => type.GetMembers(All))
+        // Nothing else in the three assemblies makes one, and only the Release authenticator keeps the one it is given.
+        var sources = Product.SelectMany(assembly => assembly.GetTypes()).SelectMany(type => type.GetMembers(All))
             .Where(member => member switch
             {
                 MethodInfo method => method.ReturnType == typeof(NativeReleaseTrust),
@@ -45,9 +46,10 @@ public sealed class ProductReleaseTrustTests : IDisposable
     [Fact]
     public void NoProductAuthenticatorOpensAKeptRelease()
     {
-        Assert.Equal(["LocalDevNativePackageTrust", "RefusingNativePackageAuthenticator", "ReleaseNativePackageTrust"],
-            new[] { typeof(NativeReleaseTrust).Assembly, typeof(OpenBladeSignedReleaseVerifier).Assembly }.SelectMany(assembly => assembly.GetTypes())
-                .Where(type => type.IsClass && type.IsAssignableTo(typeof(INativePackageAuthenticator))).Select(type => type.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["OpenBlade.Deployment.LocalDevNativePackageTrust", "OpenBlade.NativeCustody.RefusingNativePackageAuthenticator", "OpenBlade.NativePackages.ReleaseNativePackageTrust"],
+            Product.SelectMany(assembly => assembly.GetTypes().Where(type => type.IsClass && type.IsAssignableTo(typeof(INativePackageAuthenticator)))
+                .Select(type => assembly.GetName().Name + "." + type.Name)).Order(StringComparer.Ordinal));
         Assert.All(Vectors.Cases, item =>
         {
             byte[] projection = Encoding.UTF8.GetBytes(item.Projection), manifest = Encoding.UTF8.GetBytes(item.Manifest);

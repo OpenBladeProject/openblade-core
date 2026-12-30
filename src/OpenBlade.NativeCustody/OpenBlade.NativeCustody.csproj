@@ -3,7 +3,8 @@
   <!-- Production native custody: epochs, managed-mailbox custody, recovery,
        handback and history. Package trust is injected through
        INativePackageAuthenticator; this assembly carries no LocalDev trust
-       domain, broker, enrollment or Burn extraction code. -->
+       domain, broker or enrollment code. OpenBlade.NativePackages, which builds
+       on it, reads the packages. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
