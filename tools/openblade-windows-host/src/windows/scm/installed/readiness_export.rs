@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::*;
 use crate::diagnostic_export::{self as export, Cancel, CancelOnDrop, Failure, hid_descriptors};
 use crate::service_frame::{ArchiveFrame, encode_archive_frame};
+use crate::service_status::ClientStatus;
 
 /// Managed's refusal of an interactive caller that does not control the
 /// console session (`ServiceRequestAccessPolicy.Evaluate`).
@@ -166,7 +167,7 @@ async fn capture(
     // The archive reads this value by member name and writes no status
     // record whole, so the member order serde_json gives it never reaches
     // the archive (`an_archive_writes_no_lighting_parameters_from_the_status`).
-    let status = serde_json::to_value(&status).map_err(|e| Runtime(e.into()))?;
+    let status = serde_json::to_value(ClientStatus::of(status)).map_err(|e| Runtime(e.into()))?;
     Ok(Some((status, source.diagnostics())))
 }
 

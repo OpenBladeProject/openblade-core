@@ -17,7 +17,7 @@ const MILLISECOND: Duration = Duration::from_millis(1);
 fn request(mask: u8) -> crate::service_status::StatusRequest {
     serde_json::from_value(json!({
         "operation": "observeState",
-        "version": 94,
+        "version": crate::service_frame::PROTOCOL_VERSION,
         "requestId": "11111111-2222-4333-8444-555555555555",
         "includeLiveReadings": mask != 0,
         "requestedLiveReadings": mask,

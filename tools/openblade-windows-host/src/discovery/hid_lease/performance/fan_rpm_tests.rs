@@ -527,12 +527,18 @@ fn the_shared_job_sends_the_pair_only_when_asked() {
         let queries = Queries {
             at_once: false,
             thermal_reads: None,
+            reviewed: None,
             fan_rpm: fan_rpm.then(FanPairSends::default),
             mcu_version: None,
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             device_mode: false,
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             fan_stop_supply: None,
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            controls: None,
         };
         let reading = tokio::runtime::Builder::new_current_thread()
             .enable_time()

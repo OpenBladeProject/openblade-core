@@ -4,6 +4,12 @@ use super::*;
 #[cfg(feature = "service-fan-mutation-v2")]
 #[path = "cleanup_admission.rs"]
 mod cleanup_admission;
+#[cfg(all(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[path = "control_readings.rs"]
+mod control_readings;
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "cooling_pad.rs"]
 mod cooling_pad;
@@ -18,6 +24,8 @@ mod driver_mode_record_model;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 #[path = "gpu_clock_tuning.rs"]
 mod gpu_clock_tuning;
+#[path = "late_refresh.rs"]
+mod late_refresh;
 #[cfg(any(
     feature = "service-lifecycle-shutdown-v1",
     feature = "service-session-power-relay-v1"
@@ -88,7 +96,7 @@ use crate::installed::readiness::thermal_native::in_flight_proof;
 use crate::installed::readiness::thermal_storage::{Files, Storage};
 use crate::installed::readiness::{
     mailbox_read::{CleanupScope, MailboxSource, MutationFactories, ReadCustody, ReadSource},
-    status_source::{StatusOrigin, injected_mutation_source},
+    status_source::{OBSERVER_EXPIRES, StatusOrigin, injected_mutation_source},
     thermal_mutation::{Fresh, Runtime, Settle},
 };
 use crate::origin_lifetime::in_flight::InFlight;
@@ -1313,7 +1321,12 @@ impl Fresh for PinnedFresh {
     fn verify_health(&self) -> io::Result<()> {
         Fresh::verify_health(self.custody.as_ref())
     }
+    // The Service's write captures also refuse a locked console at every
+    // admission (`Gates::STRICT`).
     fn authorize(&self) -> Option<ReadAdmission> {
+        if self.custody.console_locked.load(Ordering::Acquire) {
+            return None;
+        }
         self.admit(|| Fresh::authorize(self.custody.as_ref()))
     }
     fn enter_flight(&self) {
@@ -1637,7 +1650,7 @@ struct Rig {
     #[cfg_attr(not(feature = "service-lifecycle-shutdown-v1"), allow(dead_code))]
     lifecycle: lifecycle_ops::LifecycleProbes,
     #[cfg(feature = "service-battery-policy-v1")]
-    battery_clock: Rc<dyn Fn() -> Option<Instant>>,
+    battery_clock: Rc<dyn Fn() -> [Option<Instant>; 2]>,
 }
 /// Every setter applies intent saved before it: an explicit request's
 /// override, or, for a reconciliation step's journal id (`is_step_request`),
@@ -2134,16 +2147,21 @@ impl Rig {
     }
     /// Asks whether the test has made a job thread wait for something other
     /// than the clock: a held transfer it has not released, or a deliberate
-    /// stall of real time. A request in that state can end only at its own
-    /// bound on the real clock, which these tests exercise, so a held exchange
-    /// does not hold the clock back for it. (A test hook that parks a thread is
+    /// stall of real time, or a status observer that outlasts its refresh
+    /// budget. A request in that state can end only at its own bound on the real
+    /// clock, which these tests exercise, so a held exchange does not hold the
+    /// clock back for it. (A test hook that parks a thread is
     /// seen while it runs: `Fixture::hooked`. A stalled owned-Stop
     /// authorization costs the clock of the runtime it runs on:
     /// `Custody::stall_owned_stop`.)
     fn parks(&self) -> Rc<dyn Fn() -> bool> {
         let state = self.port.state.clone();
+        let metadata = self.metadata.clone();
         let stalled = self.files.stalled_replace.clone();
         Rc::new(move || {
+            if metadata.load(Ordering::Acquire) & OBSERVER_EXPIRES != 0 {
+                return true;
+            }
             let waiting = |release: &Arc<AtomicBool>| !release.load(Ordering::Acquire);
             // A job inside a test hook holds this lock (the fixture calls hooks under
             // it), so it is never waited for: a locked fixture is a parked job.
@@ -9949,7 +9967,11 @@ async fn battery_correction_sibling_publication_does_not_extend_battery_history(
         .await["result"]["status"],
         1
     );
-    tokio::time::sleep(Duration::from_millis(4000)).await;
+    let window = crate::installed::readiness::mailbox_read::control_readings::BATTERY_WINDOW;
+    r.held(HeldClock::CatchUp, async {
+        tokio::time::advance(window - Duration::from_secs(1)).await;
+    })
+    .await;
     assert_eq!(r.set(245, value(1, 1)).await["result"]["status"], 1);
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let status = r.get().await;
@@ -10207,27 +10229,25 @@ async fn battery_publication_policy_confirmation_does_not_renew_temporary_age() 
         .await["result"]["status"],
         1
     );
-    // The status request ages the policy by 3.2 s inside a held exchange, so the
-    // observation it starts always finishes: on a clock the test paused, the
-    // observer would race the request's refresh budget, which skips to its
-    // deadline as soon as the Service waits on the observer's thread.
+    // The policy ages inside a held exchange until the temporary reading taken
+    // before it left the window, so the observation it starts always finishes:
+    // on a clock the test paused, the observer would race the request's
+    // refresh budget, which skips to its deadline as soon as the Service waits
+    // on the observer's thread.
     let status = r
         .held(
             HeldClock::CatchUp,
             Box::pin(async {
-                tokio::time::advance(Duration::from_millis(3200)).await;
-                r.get().await
+                let window =
+                    crate::installed::readiness::mailbox_read::control_readings::BATTERY_WINDOW;
+                tokio::time::advance(window - Duration::from_millis(1800)).await;
+                r.get().await;
+                r.request(json!({"operation":"observeState","version":PROTOCOL_VERSION,"requestId":"dddddddd-bbbb-cccc-dddd-000000000405","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
             }),
         )
         .await;
-    assert_eq!(
-        status["status"]["confirmedState"]["battery"]["chargeLimitPercent"], 70,
-        "{status}"
-    );
-    assert!(
-        status["status"]["confirmedState"]["battery"]["temporaryFullCharge"].is_null(),
-        "{status}"
-    );
+    let state = &status["status"]["confirmedState"];
+    assert!(!state.is_null() && state["battery"].is_null(), "{status}");
     assert_eq!(r.port.state.lock().unwrap().writes, 1);
     r.stop().await;
 }
@@ -10256,7 +10276,7 @@ async fn battery_publication_delayed_temporary_does_not_rejuvenate_policy() {
     );
     tokio::time::pause();
     assert!(
-        (r.battery_clock)().unwrap() <= temporary_started.lock().unwrap().unwrap(),
+        (r.battery_clock)()[0].unwrap() <= temporary_started.lock().unwrap().unwrap(),
         "policy completion must precede the independently delayed temporary getter"
     );
     tokio::time::advance(Duration::from_millis(4700)).await;
@@ -10304,7 +10324,8 @@ async fn battery_publication_active_subscription_expires_at_unaligned_battery_de
             .await["result"]["status"],
         1
     );
-    let completed = (r.battery_clock)().unwrap();
+    // The battery ends with the older of its two readings.
+    let completed = (r.battery_clock)().into_iter().min().flatten().unwrap();
     let expires = completed + crate::installed::readiness::mailbox_read::RETENTION_WINDOW;
     let original_thermal = r.reader.last_completed_for_tests();
     tokio::time::pause();
@@ -11650,6 +11671,9 @@ mod fan_battery;
 #[cfg(feature = "service-battery-policy-v1")]
 #[path = "fan_publication.rs"]
 mod fan_publication;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_settlement.rs"]
+mod fan_settlement;
 #[cfg(feature = "service-fan-mutation-v2")]
 #[path = "fan_silent.rs"]
 mod fan_silent;

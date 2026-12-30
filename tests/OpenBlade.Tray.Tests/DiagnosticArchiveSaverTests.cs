@@ -403,7 +403,7 @@ public sealed class DiagnosticArchiveSaverTests
             Assert.Equal(3, agent.GetProperty("failedWrites").GetInt64());
             Assert.Equal(1, agent.GetProperty("healthPersistenceFailures").GetInt64());
             Assert.Equal(4321, agent.GetProperty("processId").GetInt32());
-            Assert.Equal("0.93.3", agent.GetProperty("version").GetString());
+            Assert.Equal("0.93.3-nightly.126+01234567", agent.GetProperty("version").GetString());
             Assert.Equal(new DateTimeOffset(2026, 12, 23, 10, 5, 0, 500, TimeSpan.Zero),
                 agent.GetProperty("lastFailureAt").GetDateTimeOffset());
             Assert.Equal(112, agent.GetProperty("lastFailure").GetProperty("nativeErrorCode").GetInt32());

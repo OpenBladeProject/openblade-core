@@ -5,8 +5,11 @@ namespace OpenBlade.SessionAgent.Tests;
 
 public sealed partial class ServiceReactiveLightingLoopTests
 {
-    [Fact]
-    public async Task RetainedSourceDoesNotActivateAnOldProfileGamingPolicy()
+    [Theory]
+    [InlineData(PowerSource.ExternalUnknown, DeviceObservationReason.None)]
+    [InlineData(PowerSource.UsbC, DeviceObservationReason.RetainedPowerSource)]
+    public async Task FreshExternalPowerUsesAcHostPreferencesInsteadOfRetainedBehavior(
+        PowerSource source, DeviceObservationReason reason)
     {
         var client = new WatchClient();
         var factory = new RecordingSourceFactory();
@@ -14,26 +17,55 @@ public sealed partial class ServiceReactiveLightingLoopTests
         using var cancellation = new CancellationTokenSource();
         Task running = loop.RunAsync(cancellation.Token);
         ServiceStatusSnapshot initial = Status(LightingRendererOwnershipState.Static);
-        client.Publish(initial with
+        ServiceStatusSnapshot external = initial with
         {
-            ObservationReason = DeviceObservationReason.RetainedPowerSource,
+            ActivePowerSource = source,
+            ObservationReason = reason,
             ExternalPowerPresent = true,
             Capabilities = initial.Capabilities! with
             {
-                HostManagedLaptopControls = new HashSet<OneShotLaptopControl> { OneShotLaptopControl.GamingMode },
+                HostManagedLaptopControls = new HashSet<OneShotLaptopControl>
+                {
+                    OneShotLaptopControl.GamingMode,
+                    OneShotLaptopControl.FunctionKeyPrimary,
+                },
             },
             GamingModeEnabled = null,
+            FunctionKeyPrimary = null,
+            EffectiveLaptopBehavior = new(null, FunctionKeyPrimaryMode.FunctionKeys, false),
             Profiles = initial.Profiles with
             {
                 PluggedIn = initial.Profiles.PluggedIn with
                 {
-                    LaptopBehavior = new LaptopBehaviorProfileSettings(null, null, true)
+                    LaptopBehavior = new LaptopBehaviorProfileSettings(null, FunctionKeyPrimaryMode.MultimediaKeys, true)
                     { GamingModeKeyPolicy = new GamingModeKeyPolicy(true, true) },
                 },
             },
+        };
+        client.Publish(external);
+        await WaitUntilAsync(() => factory.Last?.ReadGamingModeKeyPolicy() == new GamingModeKeyPolicy(true, true));
+        Assert.Equal(FunctionKeyPrimaryMode.MultimediaKeys, factory.Last!.ReadFunctionKeyPrimaryMode());
+
+        Guid id = Guid.NewGuid();
+        client.Publish(external with
+        {
+            Revision = 2,
+            ActiveApplicationProfileId = id,
+            Profiles = external.Profiles with
+            {
+                ApplicationProfiles =
+                [
+                    new ApplicationProfileDefinition(id, "Game", @"C:\Game.exe", ApplicationActivationMode.Foreground,
+                        new ApplicationProfileOverrideSet
+                        {
+                            PluggedIn = new() { GamingModeKeyPolicy = new GamingModeKeyPolicy(false, true) },
+                        }),
+                ],
+            },
         });
-        await WaitUntilAsync(() => factory.Last is not null);
-        Assert.Equal(GamingModeKeyPolicy.Disabled, factory.Last!.ReadGamingModeKeyPolicy());
+        await WaitUntilAsync(() => factory.Last?.ReadGamingModeKeyPolicy() == new GamingModeKeyPolicy(false, true));
+        client.Publish(external with { Revision = 3, ExternalPowerPresent = false });
+        await WaitUntilAsync(() => factory.Last?.ReadGamingModeKeyPolicy() == GamingModeKeyPolicy.Disabled);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
     }

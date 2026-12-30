@@ -334,16 +334,18 @@ type Observation = Pin<Box<dyn Future<Output = io::Result<Option<Snapshot>>> + '
 type Mutation = Pin<
     Box<dyn Future<Output = io::Result<(thermal_mutation::Outcome, Option<Snapshot>)>> + 'static>,
 >;
-/// One lifecycle reconciliation, keyboard Driver-mode step, lighting
-/// keepalive or device-verification read, or an observation's laptop-control
-/// reconciliation, awaited without the source lock.
+/// One look at an interrupted fan change, lifecycle reconciliation, keyboard
+/// Driver-mode step, lighting keepalive or device-verification read, or an
+/// observation's laptop-control reconciliation, awaited without the source
+/// lock.
 #[cfg(any(
     feature = "service-mailbox-observation-v1",
     feature = "service-profile-triggers-v1",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-v1",
     feature = "service-one-shot-laptop-controls-v1",
-    feature = "service-fan-stop-guardian-client-v1"
+    feature = "service-fan-stop-guardian-client-v1",
+    feature = "service-fan-mutation-v2"
 ))]
 type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
 /// An observation's laptop-control reconciliation, which yields whether it
@@ -358,6 +360,13 @@ trait StatusSource {
     fn admit_user(&mut self, _: Caller, _: &str) {}
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async { Ok(()) })
+    }
+    // The origin tick's look at a fan change that stopped between its setters
+    // (`Runtime::settle_fans`), taken under the source lock and awaited after
+    // it is released.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<Reconciling> {
+        None
     }
     // The origin tick's reconciliation of what a lifecycle transition left
     // owed (`Runtime::reconcile_lifecycle`). It is taken under the source
@@ -952,6 +961,22 @@ impl Ports {
                         maintain.await?;
                     }
                 }
+                // A fan change that a notice cut between its setters refuses
+                // every other write, so it is looked at before the
+                // reconciliation that same notice may owe.
+                #[cfg(feature = "service-fan-mutation-v2")]
+                {
+                    #[cfg(any(
+                        feature = "service-keyboard-driver-mode-v1",
+                        feature = "service-lighting-v1"
+                    ))]
+                    let mut source = self.source.lock().await;
+                    let settle = source.settle_fans();
+                    drop(source);
+                    if let Some(settle) = settle {
+                        settle.await?;
+                    }
+                }
                 // A resume, a gate-clearing DisplayOn, a power-kind change or
                 // an expired lease reconciles what the reporting pair owes.
                 // It is bounded by its own steps and serialized with requests
@@ -961,7 +986,8 @@ impl Ports {
                 {
                     #[cfg(any(
                         feature = "service-keyboard-driver-mode-v1",
-                        feature = "service-lighting-v1"
+                        feature = "service-lighting-v1",
+                        feature = "service-fan-mutation-v2"
                     ))]
                     let mut source = self.source.lock().await;
                     let reconcile = source.reconcile_lifecycle();
@@ -980,6 +1006,7 @@ impl Ports {
                     #[cfg(any(
                         feature = "service-keyboard-driver-mode-v1",
                         feature = "service-lighting-v1",
+                        feature = "service-fan-mutation-v2",
                         feature = "service-profile-triggers-v1"
                     ))]
                     let mut source = self.source.lock().await;
@@ -999,6 +1026,7 @@ impl Ports {
                     #[cfg(any(
                         feature = "service-keyboard-driver-mode-v1",
                         feature = "service-lighting-v1",
+                        feature = "service-fan-mutation-v2",
                         feature = "service-profile-triggers-v1",
                         feature = "service-one-shot-laptop-controls-v1"
                     ))]
@@ -1617,6 +1645,9 @@ const RECONCILE_EXCHANGES: u32 = RECIPE_EXCHANGES + 17;
 /// exchanges the time per exchange a performance request has: 2 x 133.3 ms
 /// x 38 + 275 ms is about 10.41 s. Each step still refuses before its first
 /// setter when its measured pace cannot finish before the shared deadline.
+/// The battery step after them (`battery_step`) has no share of its own: it uses
+/// what is left and refuses the same way. At the slowest admitted pace it is
+/// owed for the retries of one change and then waits for the next trigger.
 #[cfg(feature = "service-profile-triggers-v1")]
 const _: () = assert!(
     crate::service_frame::RECONCILE_BUDGET.as_nanos()

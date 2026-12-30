@@ -2341,6 +2341,12 @@ public sealed class WindowsNativeEpochTests : IDisposable
         Assert.Equal(source.InstallationId, reconstructed.InstallationId);
         Assert.Equal(source.Policy.TrustedKeys, reconstructed.Policy.TrustedKeys);
         Assert.Throws<InvalidDataException>(() => NativeLocalDevEnrollment.FromProtectedProjection(Encoding.ASCII.GetBytes(text.Replace("LocalDev", "Stable"))));
+        // The product's installation cannot be enrolled.
+        string product = Path.Combine(files.Root, "product.json");
+        File.WriteAllText(product, Encoding.UTF8.GetString(enrollment).Replace(source.InstallationId.ToString("D"), NativeReleaseTrust.Installation, StringComparison.Ordinal));
+        using var productHeld = files.OpenFile(product);
+        Assert.Equal("Native LocalDev enrollment is unavailable.",
+            Assert.Throws<InvalidDataException>(() => NativeLocalDevEnrollment.FromHeld(productHeld)).Message);
     }
 
     [Theory]

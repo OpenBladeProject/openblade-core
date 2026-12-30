@@ -85,6 +85,31 @@ public sealed class NativeInventoryToolTests : IDisposable
         Assert.InRange(Limit(verified, "cabinet bytes"), sizes.Sum() - 3, new FileInfo(Installer).Length);
     }
 
+    // build/NativePackage.ps1 gives both steps the version of the installer, which Burn registers.
+    [Theory]
+    [InlineData("1.2.3", "1.2.3.7")]
+    [InlineData("1.2.3.7", "1.2.3")]
+    [InlineData("65535.1.2.3", "65535.1.2.4")]
+    public void WriteAndVerifyAgreeOnTheVersionOfEachChannel(string version, string other)
+    {
+        _ = Accept("write", Images, version);
+        BuildInstaller(version: version);
+        Assert.Equal(2, Accept("verify", Installer, version).GetProperty("roles").GetArrayLength());
+        Assert.Contains("identity and version", Refuse("verify", Installer, version: other), StringComparison.Ordinal);
+        // An installer of the other version with this inventory.
+        BuildInstaller(version: other);
+        Assert.Contains("selected Windows x64 build", Refuse("verify", Installer, version: other), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("1.2")]
+    [InlineData("65535.1.2")]
+    public void WriteRefusesAnIncompleteVersion(string version)
+    {
+        Assert.Contains("a product version of three parts, or four for LocalDev", Refuse("write", Images, version: version), StringComparison.Ordinal);
+        Assert.False(Path.Exists(Native));
+    }
+
     [Fact]
     public void WriteRefusesAnIncompleteOrLargerRoleSet()
     {
@@ -267,9 +292,11 @@ public sealed class NativeInventoryToolTests : IDisposable
         Assert.NotEmpty(Refuse("verify", Installer));
     }
 
-    private void BuildInstaller(byte[]? service = null, byte[]? agent = null, Dictionary<string, byte[]>? managed = null) =>
+    private void BuildInstaller(byte[]? service = null, byte[]? agent = null, Dictionary<string, byte[]>? managed = null,
+        string version = ProductVersion) =>
         Put(Installer, WindowsNativeInventoryBurnExtractorTests.SeparateBundle(
-            File.ReadAllBytes(Path.Combine(Native, InventoryName)), service ?? Service, agent ?? Agent, managed ?? Managed));
+            File.ReadAllBytes(Path.Combine(Native, InventoryName)), service ?? Service, agent ?? Agent, managed ?? Managed,
+            manifest => manifest.Elements().Single(element => element.Name.LocalName == "Registration").SetAttributeValue("Version", version)));
 
     private static byte[] WithAttachedCabinet(byte[] bundle, byte[] cabinet)
     {
@@ -278,11 +305,11 @@ public sealed class NativeInventoryToolTests : IDisposable
         return result;
     }
 
-    private JsonElement Accept(string command, string input)
+    private JsonElement Accept(string command, string input, string version = ProductVersion)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        int exitCode = NativeInventoryToolApplication.Run([command, input, Bundle, Source, ProductVersion], output, error);
+        int exitCode = NativeInventoryToolApplication.Run([command, input, Bundle, Source, version], output, error);
         Assert.True(exitCode == 0, error.ToString());
         return JsonDocument.Parse(output.ToString()).RootElement;
     }

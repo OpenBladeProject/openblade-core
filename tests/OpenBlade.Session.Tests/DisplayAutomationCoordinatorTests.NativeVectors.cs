@@ -186,6 +186,8 @@ public sealed partial class DisplayAutomationCoordinatorTests
                     return coordinator.Observe(Status(PowerSource.ExternalUnknown, Profiles("unavailable")) with
                     {
                         ExternalPowerPresent = manual,
+                        // Writable external power follows the plugged-in profile instead.
+                        WritesBlocked = manual,
                     }).ToString();
                 case "begin":
                     return coordinator.BeginManualOperation(NativeSettings(value));

@@ -8,11 +8,17 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 pub(crate) type PowerEdit = Arc<dyn Fn(&mut [u8; FRAME_LENGTH]) + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct State {
+    /// Read jobs answer the battery and laptop-control getters they are
+    /// asked for (`ControlQueries`); a job otherwise sends none.
+    pub(crate) control_readings: bool,
     pub(crate) battery_getter_hook: Option<Arc<dyn Fn(u8, usize) + Send + Sync>>,
     pub(crate) battery_raw: u8,
     pub(crate) temporary_raw: u8,
     pub(crate) temporary_reads: usize,
     pub(crate) temporary_replies: std::collections::VecDeque<u8>,
+    /// The selector and manual flag the next 0D/82 reads answer, in order,
+    /// before the fixture's own.
+    pub(crate) zone_replies: std::collections::VecDeque<[u8; 2]>,
     pub(crate) temporary_bad_ack: bool,
     pub(crate) temporary_fail_read: bool,
     pub(crate) temporary_bad_read: bool,
@@ -84,6 +90,9 @@ pub(crate) struct State {
     // `change_windows_after_write`: Windows, when derived from the level,
     // changes before the next setter samples it.
     pub(crate) change_power_after_write: Option<(usize, u8)>,
+    // The adapter level from the first 07/8C read after that 0D setter
+    // (1-based) on: the setter keeps its acknowledgement.
+    pub(crate) change_power_past_write: Option<(usize, u8)>,
     // Edits every raw 07/8C reply frame (byte 0 is the HID report ID).
     pub(crate) power_edit: Option<PowerEdit>,
     // Getters (class, command) whose replies time out, from that one of the
@@ -269,6 +278,9 @@ pub(crate) struct State {
     /// The next one-shot query's reply times out.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     pub(crate) one_shot_query_timeout: bool,
+    /// Every one-shot query's reply carries this status instead of success.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(crate) one_shot_query_status: Option<u8>,
     /// Holds the next one-shot frame, a setter or a query, after it was
     /// sent, on real time until released, as `held_write` holds a thermal
     /// setter.
@@ -624,6 +636,25 @@ impl Fixture {
                             }),
                             (observed, _) => observed,
                         };
+                        // The battery and laptop-control getters come last, as
+                        // `Reader::job` sends them, for a test that opts in.
+                        #[cfg(any(
+                            feature = "service-battery-policy-v1",
+                            feature = "service-one-shot-laptop-controls-v1"
+                        ))]
+                        let observed = match (observed, &job.queries.controls) {
+                            (Some(reading), Some(queries))
+                                if fixture.state.lock().unwrap().control_readings =>
+                            {
+                                Some(Reading {
+                                    controls: reader
+                                        .read_controls(&mut || authorize(), limit, queries)
+                                        .await,
+                                    ..reading
+                                })
+                            }
+                            (observed, _) => observed,
+                        };
                         reader.retire(None).await?;
                         #[cfg(feature = "service-keyboard-driver-mode-v1")]
                         if permit.as_ref().is_some_and(|p| p.device_mode().is_some()) {
@@ -819,10 +850,12 @@ impl Port for MemoryPort {
                             s.holding.notify_one();
                         }
                         let index = (payload[1] - 1) as usize;
+                        let next = s.zone_replies.pop_front();
                         vec![
                             1,
                             payload[1],
                             match s.reads_after {
+                                _ if next.is_some() => next.unwrap()[0],
                                 Some((at, selector, _)) if at == s.writes => selector,
                                 _ if s.mismatch && s.writes == 2
                                     || s.mismatch_after == Some(s.writes) =>
@@ -832,6 +865,7 @@ impl Port for MemoryPort {
                                 _ => s.selectors[index],
                             },
                             match s.reads_after {
+                                _ if next.is_some() => next.unwrap()[1],
                                 Some((at, _, fans)) if at == s.writes => fans,
                                 _ => s.fans[index],
                             },
@@ -909,6 +943,11 @@ impl Port for MemoryPort {
                         }
                         if let Some((at, actual)) = s.change_power
                             && at == s.power_reads
+                        {
+                            s.actual = actual;
+                        }
+                        if let Some((at, actual)) = s.change_power_past_write
+                            && at == s.writes
                         {
                             s.actual = actual;
                         }
@@ -1076,6 +1115,7 @@ impl Port for MemoryPort {
                             if std::mem::take(&mut s.one_shot_query_timeout) {
                                 self.reply_timeout = true;
                             }
+                            one_shot_status = s.one_shot_query_status;
                             match (class, payload) {
                                 (0x0f, [0]) => vec![s.one_shot[0]],
                                 (2, [1, 0]) => vec![1, s.one_shot[1]],
@@ -1223,6 +1263,13 @@ impl Port for MemoryPort {
         self.matrix.as_mut()?.take()
     }
 }
+// Every getter the job sends is answered only with both groups composed.
+#[cfg(all(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[path = "control_readings_tests.rs"]
+mod control_readings_tests;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_entry_tests.rs"]
 mod fan_stop_entry_tests;

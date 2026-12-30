@@ -4,6 +4,7 @@ param()
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $repository 'build/ManagedBuild.ps1')
 . (Join-Path $repository 'build/NativeRoles.ps1')
 . (Join-Path $repository 'build/CiBuildScope.ps1')
 
@@ -11,6 +12,11 @@ function Assert-Throws([scriptblock]$Action, [string]$Pattern) {
     $caught = $null
     try { & $Action | Out-Null } catch { $caught = $_.Exception.Message }
     if (-not $caught -or $caught -notlike $Pattern) { throw "Expected '$Pattern', got '$caught'." }
+}
+
+# A file with one section entry, for the version, and other content after it.
+function Get-RoleImageText([string]$Version, [string]$Content, [string]$Section = '.obver') {
+    return $Section.PadRight(8, "`0") + [char]$Version.Length + ("`0" * 11) + [char]32 + ("`0" * 11) + $Version + $Content
 }
 
 function Assert-True([bool]$Condition, [string]$Message) {
@@ -106,13 +112,13 @@ try {
     $image = Join-Path $testRoot "$($role.binary).exe"
     $recordPath = Join-Path $testRoot "$($role.binary).record"
     $check = @{
-        Role = $role; Images = $testRoot; Revision = 'c' * 40; Nonce = 'd' * 64; Compiler = 'rustc 1.0.0 (test)'
+        Role = $role; Images = $testRoot; Revision = 'c' * 40; Nonce = 'd' * 64; ProductVersion = '1.2.3+cccccccc'; Compiler = 'rustc 1.0.0 (test)'
         PrivatePath = @('C:\Private Work', "C:\J$([char]0xFC)rgen", "C:\$([char]0x4F60)")
     }
-    [IO.File]::WriteAllBytes($image, [Text.Encoding]::ASCII.GetBytes('image'))
+    [IO.File]::WriteAllText($image, (Get-RoleImageText '1.2.3+cccccccc' 'image'))
     Assert-Throws { Assert-OpenBladeNativeRoleImage @check } '*wrote no service record*'
     $record = @('OpenBlade.NativeArtifactRecord.v2', ('d' * 64 + '-service'), 'service', 'x86_64-pc-windows-msvc', ('c' * 40),
-        ($role.features -join ','), 'rustc 1.0.0 (test)', 'release', '5', (Get-OpenBladeLowerSha256 $image), 'kernel32.dll,ntdll.dll',
+        ($role.features -join ','), 'rustc 1.0.0 (test)', 'release', "$((Get-Item -LiteralPath $image).Length)", (Get-OpenBladeLowerSha256 $image), 'kernel32.dll,ntdll.dll',
         ($role.capabilities -join ','), '')
     [IO.File]::WriteAllText($recordPath, $record -join "`n")
     $accepted = Assert-OpenBladeNativeRoleImage @check
@@ -126,6 +132,15 @@ try {
     }
     [IO.File]::WriteAllText($recordPath, $record[0..5] -join "`n")
     Assert-Throws { Assert-OpenBladeNativeRoleImage @check } '*differs from the reviewed recipe*'
+    # The version must be whole in its own section; the same text elsewhere does not count.
+    foreach ($text in @('1.2.3+cccccccc', (Get-RoleImageText '1.2.3+cccccccc' 'image' '.rdata'), (Get-RoleImageText '1.2.3+cccccccd' '1.2.3+cccccccc'),
+            (Get-RoleImageText '1.2.3+ccccccc' 'c'), '.obver', (Get-RoleImageText '1.2.3+cccccccc' '').Substring(0, 45))) {
+        [IO.File]::WriteAllText($image, $text)
+        $record[8] = "$($text.Length)"
+        $record[9] = Get-OpenBladeLowerSha256 $image
+        [IO.File]::WriteAllText($recordPath, $record -join "`n")
+        Assert-Throws { Assert-OpenBladeNativeRoleImage @check } "*image keeps the version *, not '1.2.3+cccccccc'*"
+    }
     foreach ($leak in @(
         [Text.Encoding]::ASCII.GetBytes('x C:\private work\src'),
         [Text.Encoding]::ASCII.GetBytes('x C:/Private Work/src'),
@@ -133,6 +148,7 @@ try {
         [Text.Encoding]::UTF8.GetBytes("x C:\J$([char]0xFC)rgen\src"),
         [Text.Encoding]::Unicode.GetBytes("C:\$([char]0x4F60)\src")
     )) {
+        $leak = [Text.Encoding]::ASCII.GetBytes((Get-RoleImageText '1.2.3+cccccccc' '')) + $leak
         [IO.File]::WriteAllBytes($image, $leak)
         $record[8] = "$($leak.Length)"
         $record[9] = Get-OpenBladeLowerSha256 $image
@@ -154,6 +170,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $repo 'tools/openblade-windows-host/Cargo.lock'), $locked.Replace('a' * 64, (Get-OpenBladeLowerSha256 $crateFile)))
         [IO.File]::WriteAllText((Join-Path $repo 'rust/rust-toolchain.toml'), "channel = `"1.0.0`"`n")
         [IO.File]::WriteAllText((Join-Path $repo 'LICENSE'), 'GPL')
+        [IO.File]::WriteAllText((Join-Path $repo 'Directory.Build.props'), '<Project><PropertyGroup><OpenBladeVersion>1.2.3</OpenBladeVersion></PropertyGroup></Project>')
         Copy-Item -LiteralPath $listPath -Destination (Join-Path $repo 'build')
         & git init --quiet $repo
         & git -C $repo config core.autocrlf false
@@ -188,7 +205,7 @@ try {
                 'build' {
                     $binary = $args[[Array]::IndexOf($args, '--bin') + 1]
                     $builds.Add([pscustomobject]@{ Arguments = @($args); Environment = Get-OpenBladeProcessEnvironment })
-                    $content = "$binary $env:OPENBLADE_NATIVE_BUILD_NONCE $env:OPENBLADE_NATIVE_SOURCE"
+                    $content = Get-RoleImageText $env:OPENBLADE_NATIVE_VERSION "$binary $env:OPENBLADE_NATIVE_BUILD_NONCE $env:OPENBLADE_NATIVE_SOURCE"
                     if ($case.ContainsKey('OnBuild')) { $content += & $case.OnBuild $builds.Count }
                     $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
                     [void][IO.Directory]::CreateDirectory($release)
@@ -223,23 +240,51 @@ try {
         $case = @{}
         $builds = [Collections.Generic.List[object]]::new()
         $package = Join-Path $testRoot 'accepted'
-        New-OpenBladeNativeRolePackage -Repository $repo -Output $package
+        $short = (& git -C $repo rev-parse HEAD).Substring(0, 8)
+        New-OpenBladeNativeRolePackage -Repository $repo -Output $package -BuildChannel LocalDev
         Assert-True ((& $environmentText) -ceq $before) 'The environment must be restored.'
         Assert-True (@(Get-ChildItem -LiteralPath $package).Count -eq 6 -and @(Get-ChildItem -LiteralPath $testRoot -Filter 'accepted.work-*').Count -eq 0) 'The package must hold its six files and leave no work directory.'
         $provenance = Get-Content -LiteralPath (Join-Path $package 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json
         Assert-True (($provenance.flags -join ' ') -ceq ("-Ctarget-feature=+crt-static -Clink-arg=/Brepro -Ccodegen-units=1 --remap-path-prefix=$repo=/openblade " +
                 '--remap-path-prefix=<crates>=/crates --remap-path-prefix=<target>=/build')) 'The recorded flags changed.'
         Assert-True ($builds.Count -eq 4) 'Each role must be built twice.'
+        Assert-True ($provenance.productVersion -ceq "1.2.3+$short") 'A local build states the product version and its revision.'
         for ($index = 0; $index -lt $builds.Count; $index++) {
             $build = $builds[$index]
             $expected = $roles[$index % 2]
             foreach ($name in $hostile) { Assert-True (-not $build.Environment.ContainsKey($name)) "$name must not reach Cargo." }
+            Assert-True ($build.Environment['OPENBLADE_NATIVE_VERSION'] -ceq $provenance.productVersion) 'Both builds must state the recorded version.'
             $target = Split-Path -Parent $build.Environment['CARGO_TARGET_DIR']
             $crateRoot = Join-Path (Split-Path -Parent $target) 'vendor'
             Assert-True ($build.Environment['CARGO_ENCODED_RUSTFLAGS'] -ceq ($provenance.flags -join [char]31).Replace('<crates>', $crateRoot).Replace('<target>', $target)) 'The build must use the recorded flags.'
             Assert-True (($build.Arguments -join ' ') -ceq ("+1.0.0 build --frozen --release --config $(Split-Path -Parent $target)\crates.toml " +
                     "--manifest-path $repo\tools\openblade-windows-host\Cargo.toml --target x86_64-pc-windows-msvc " +
                     "--no-default-features --features $($expected.features -join ',') --bin $($expected.binary)")) 'The Cargo command changed; update the guide as well.'
+        }
+
+        # A release channel states the version of its managed programs, in both builds.
+        foreach ($channel in @(
+            @{ Name = 'Stable'; Number = 0; Version = "1.2.3+$short" },
+            @{ Name = 'Nightly'; Number = 7; Version = "1.2.3-nightly.7+$short" },
+            @{ Name = 'Nightly'; Number = 65535; Version = "1.2.3-nightly.65535+$short" }
+        )) {
+            $builds.Clear()
+            $output = Join-Path $testRoot "$($channel.Name)-$($channel.Number)"
+            New-OpenBladeNativeRolePackage -Repository $repo -Output $output -BuildChannel $channel.Name -BuildRevision $channel.Number
+            $stated = @(@($builds | ForEach-Object { $_.Environment['OPENBLADE_NATIVE_VERSION'] }) +
+                (Get-Content -LiteralPath (Join-Path $output 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json).productVersion)
+            Assert-True ($stated.Count -eq 5 -and @($stated | Where-Object { $_ -cne $channel.Version }).Count -eq 0) "$($channel.Name) $($channel.Number) states '$($stated -join "', '")'."
+        }
+        $builds.Clear()
+        foreach ($channel in @(
+            @{ Name = 'Stable'; Number = 7; Expected = '*Only a Nightly build*' },
+            @{ Name = 'Nightly'; Number = 0; Expected = '*non-zero build revision*' },
+            @{ Name = 'nightly'; Number = 0; Expected = '*non-zero build revision*' },
+            @{ Name = 'LocalDev'; Number = 7; Expected = '*Only a Nightly build*' },
+            @{ Name = 'Preview'; Number = 0; Expected = '*BuildChannel*' }
+        )) {
+            Assert-Throws { New-OpenBladeNativeRolePackage -Repository $repo -Output (Join-Path $testRoot 'refused') -BuildChannel $channel.Name -BuildRevision $channel.Number } $channel.Expected
+            Assert-True ($builds.Count -eq 0) "$($channel.Name) $($channel.Number) must be refused before a build."
         }
 
         # Each guard refuses the package and leaves no output directory.
@@ -270,7 +315,7 @@ try {
         )) {
             $builds.Clear()
             if ($case.ContainsKey('Before')) { & $case.Before }
-            Assert-Throws { New-OpenBladeNativeRolePackage -Repository $repo -Output (Join-Path $testRoot 'refused') } $case.Expected
+            Assert-Throws { New-OpenBladeNativeRolePackage -Repository $repo -Output (Join-Path $testRoot 'refused') -BuildChannel LocalDev } $case.Expected
             Assert-True ($builds.Count -eq $case.Builds) "'$($case.Expected)' must stop the script after $($case.Builds) builds, not $($builds.Count)."
             Assert-True (-not (Test-Path -LiteralPath (Join-Path $testRoot 'refused'))) 'A refused package must leave no output directory.'
             if ($case.ContainsKey('After')) { & $case.After }
@@ -278,9 +323,14 @@ try {
 
         # A package is compared only at the revision and path that it records.
         $recordedPath = Join-Path $testRoot 'provenance.json'
+        $case = @{}
+        Assert-OpenBladeNativeRolesReproduce -ProvenancePath (Join-Path $package 'OpenBlade.NativeRoles.provenance.json') -Repository $repo `
+            -CrateDirectory $vendor -CrateConfiguration $lockPath -TargetDirectory (Join-Path $testRoot 'same') -Destination $testRoot
         foreach ($change in @(
             @{ Property = 'sourceRevision'; Value = 'e' * 40; Expected = '*recorded revision is not checked out*' },
-            @{ Property = 'sourceDirectory'; Value = 'C:\elsewhere'; Expected = '*recorded checkout path differs*' }
+            @{ Property = 'sourceDirectory'; Value = 'C:\elsewhere'; Expected = '*recorded checkout path differs*' },
+            # The fixture's images state the version they are given, as real ones do.
+            @{ Property = 'productVersion'; Value = "1.2.4+$short"; Expected = '*Two builds of the service image differ*' }
         )) {
             $changed = $provenance | ConvertTo-Json -Depth 8 | ConvertFrom-Json
             $changed.($change.Property) = $change.Value
@@ -293,9 +343,29 @@ try {
     }
     Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment
 
+    # The managed programs of each release channel, from what ManagedBuild.ps1 passes to the build and what
+    # the build makes of it. BuildIdentity.ps1 alone does not say: Stable takes the SDK's own text.
+    # Publish.ps1 and NativePackage.ps1 take the arguments from there and may not add to them.
+    $rules = @('ManagedBuild', 'Publish', 'NativePackage' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repository "build/$_.ps1")) })
+    foreach ($property in @('InformationalVersion', '(IncludeSourceRevisionInInformationalVersion|SourceRevisionId)')) {
+        $found = @($rules | ForEach-Object { [regex]::Matches($_, "\b$property=").Count })
+        Assert-True (($found -join ' ') -ceq '1 0 0') "Only ManagedBuild.ps1 may set $property, and once; found $found."
+    }
+    $head = & git -C $repository rev-parse HEAD
+    [xml]$properties = Get-Content -LiteralPath (Join-Path $repository 'Directory.Build.props') -Raw
+    foreach ($channel in @(@{ Name = 'Stable'; Number = 0; Digits = 40 }, @{ Name = 'Nightly'; Number = 7; Digits = 8 })) {
+        $buildIdentity = Resolve-OpenBladeBuildIdentity -BaseVersion $properties.SelectSingleNode('//OpenBladeVersion').InnerText -Channel $channel.Name -BuildRevision $channel.Number -SourceRevision $head
+        $versionArguments = @(Get-OpenBladeManagedVersionArguments -BuildIdentity $buildIdentity)
+        $managed = & dotnet msbuild (Join-Path $repository 'src/OpenBlade.Contracts/OpenBlade.Contracts.csproj') -target:AddSourceRevisionToInformationalVersion -getProperty:InformationalVersion @versionArguments
+        Assert-True ($LASTEXITCODE -eq 0) "The managed $($channel.Name) version could not be read: $managed"
+        $native = Get-OpenBladeNativeRoleVersion -Repository $repository -BuildChannel $channel.Name -BuildRevision $channel.Number -Revision $head
+        # OpenBladeProductVersion.Read shows at most eight digits of the revision, which the images state.
+        Assert-True ($managed -cmatch "\+[0-9a-f]{$($channel.Digits)}\z" -and $native -ceq ($managed -creplace '(?<=\+[0-9a-f]{8})[0-9a-f]+\z', '')) "$($channel.Name) images state '$native' and the managed programs '$managed'."
+    }
+
     # CI: the list reaches the managed reader's tests, and this suite covers the recipe.
     $deployment = 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj'
-    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1')) {
+    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1', 'build/Publish.ps1', 'build/NativePackage.ps1', 'build/ManagedBuild.ps1')) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($path)
         Assert-True ($plan.Mode -cne 'full' -and $plan.ContractTests -ccontains 'tests/Build.Tests/NativeRoles.Tests.ps1') "$path must select this suite."
         Assert-True (($plan.TestProjects -ccontains $deployment) -eq ($path -like '*.json')) "$path selects the wrong managed tests."
@@ -328,11 +398,15 @@ try {
     # The release images themselves are built by their own workflow, for main and for changes of what builds them.
     $release = [IO.File]::ReadAllText((Join-Path $repository '.github/workflows/native-roles.yml'))
     Assert-True ($release -cmatch '(?m)^  push:\r?\n    branches:\r?\n      - main\r?\n  pull_request:\r?$') 'Every push to main must build the release images.'
-    foreach ($path in @('.github/workflows/native-roles.yml', 'build/Build-NativeRoles.ps1', 'build/NativePayload.ps1', 'build/NativeRoleFeatures.json',
+    foreach ($path in @('.github/workflows/native-roles.yml', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1', 'build/NativePayload.ps1', 'build/NativeRoleFeatures.json',
             'build/NativeRoles.ps1', 'build/Prepare-NativeToolchain.ps1')) {
         Assert-True ($release.Contains("- '$path'")) "native-roles.yml must watch $path."
     }
     Assert-True ($release.Contains('./build/Build-NativeRoles.ps1 -Output')) 'native-roles.yml must run the role build.'
+    # A run by hand chooses the channel. Its inputs reach the scripts as environment variables, never as script text.
+    Assert-True ($release.Contains('-BuildChannel $env:CHANNEL -BuildRevision $env:REVISION')) 'native-roles.yml must build the chosen channel.'
+    $inputLines = @($release -split '\r?\n' | Where-Object { $_.Contains('inputs.') })
+    Assert-True ($inputLines.Count -ne 0 -and @($inputLines | Where-Object { $_ -cnotmatch '^          (CHANNEL|REVISION): \$\{\{ inputs\.(channel|revision) \|\| ''\w+'' \}\}$' }).Count -eq 0) 'native-roles.yml may use an input only as an environment variable.'
 
     Write-Host 'Native role build contracts passed (reviewed list, clean source, notices, image records, reproduction, CI paths).'
 }

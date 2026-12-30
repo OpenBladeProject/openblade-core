@@ -31,7 +31,7 @@ fn main() {
     {
         panic!("native binding requires a fresh 32-byte lowercase nonce and exact source revision");
     }
-    product_version::embed(&source);
+    let version = product_version::embed(&source);
     if !nonce.is_empty()
         && env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc")
         && !env::var("CARGO_CFG_TARGET_FEATURE")
@@ -433,9 +433,13 @@ fn main() {
             record.len()
         );
         let bytes = format!("{:?}", record.as_bytes());
+        // The compiler may keep a short version only as parts of instructions,
+        // so its own section holds the whole text, for whoever reads the image.
         let generated = format!(
-            "#[allow(unsafe_code)]\n#[used]\n#[unsafe(link_section = \".obid\")]\nstatic NATIVE_ARTIFACT_IDENTITY: [u8; {}] = {bytes};\n",
-            record.len()
+            "#[allow(unsafe_code)]\n#[used]\n#[unsafe(link_section = \".obid\")]\nstatic NATIVE_ARTIFACT_IDENTITY: [u8; {}] = {bytes};\n\
+             #[allow(unsafe_code)]\n#[used]\n#[unsafe(link_section = \".obver\")]\nstatic NATIVE_PRODUCT_VERSION: [u8; {}] = *b{version:?};\n",
+            record.len(),
+            version.len()
         );
         fs::write(
             PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(name),

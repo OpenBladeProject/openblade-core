@@ -126,6 +126,40 @@ public sealed class WindowsNativeRoleInventoryTests
         Assert.Equal(three, GuardianResource().AsSpan().ToArray());
     }
 
+    [Theory]
+    [InlineData("1.2.3", 1, 2, 3, 0)]
+    [InlineData("1.2.3.0", 1, 2, 3, 0)]
+    [InlineData("1.2.3.7", 1, 2, 3, 7)]
+    [InlineData("65533.1.2", 65533, 1, 2, 0)]
+    [InlineData("65535.1.2.3", 65535, 1, 2, 3)]
+    public void AVersionIsListedAsFourWordsAndAnAbsentFourthPartIsZero(
+        string version, ushort major, ushort minor, ushort build, ushort fourth)
+    {
+        byte[] expected = Resource(Build with { ProductVersion = new(major, minor, build, fourth) }).AsSpan().ToArray();
+        byte[] words = new byte[8];
+        foreach (var (index, word) in new[] { major, minor, build, fourth }.Index())
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(words.AsSpan(2 * index), word);
+        }
+
+        Assert.Equal(words, expected.AsSpan(expected.Length - (2 * SHA256.HashSizeInBytes) - words.Length, words.Length).ToArray());
+        var identity = Build with { ProductVersion = Version.Parse(version) };
+        Assert.Equal(expected, Resource(identity).AsSpan().ToArray());
+        _ = WindowsNativeRoleInventory.DecodeForBuild(identity, expected);
+        var other = Build with { ProductVersion = new(major, minor, build, fourth + 1) };
+        Assert.Throws<InvalidDataException>(() => WindowsNativeRoleInventory.DecodeForBuild(other, expected));
+        Assert.Throws<InvalidDataException>(() => WindowsNativeRoleInventory.DecodeForBuild(identity, Resource(other).AsSpan()));
+    }
+
+    [Theory]
+    [InlineData("1.2")]
+    [InlineData("65534.1.2")]
+    [InlineData("65535.1.2")]
+    [InlineData("1.2.65536")]
+    [InlineData("1.2.3.65536")]
+    public void AnIncompleteOrLargerVersionIsRefused(string version) =>
+        Assert.Throws<InvalidDataException>(() => Resource(Build with { ProductVersion = Version.Parse(version) }));
+
     [Fact]
     public void GuardianVersionIdentifiesThreeRolesForACallerThatNamesIt()
     {

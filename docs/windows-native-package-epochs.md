@@ -7,7 +7,9 @@ It changes neither Contracts nor IPC. Windows is the only target in scope.
 
 ## Trust and artifact identity
 
-The supported domain is the existing LocalDev deployment signature domain,
+LocalDev is the only domain a build can use today; [the Release
+domain](#the-release-domain) is defined but holds no key. LocalDev is the existing
+deployment signature domain,
 OpenBlade-Local-Dev-Deployment-Manifest-v1 followed by NUL. The product producer
 acquires the existing fixed protected broker enrollment and accepted transaction.
 It accepts no caller public key as installed trust. Missing enrollment, unknown
@@ -28,10 +30,12 @@ The publisher records its full file digest and rejects a conflicting
 mapping for an artifact ID across retained epochs, including abandoned complete
 preparations. Rebuilding with a reused nonce and different bytes is denied.
 
-A bound build supplies OPENBLADE_NATIVE_BUILD_NONCE (fresh lowercase 32-byte hex)
-and OPENBLADE_NATIVE_SOURCE (exact 40-character revision). The marker is retained
-in each executable. Ordinary builds need neither variable and emit an explicitly
-unbound marker that the package producer rejects. Build metadata is identification,
+A bound build supplies OPENBLADE_NATIVE_BUILD_NONCE (fresh lowercase 32-byte hex),
+OPENBLADE_NATIVE_SOURCE (exact 40-character revision) and OPENBLADE_NATIVE_VERSION
+([the version it states](windows-native-role-build.md#the-version-the-images-state)).
+The marker is retained in each executable and does not hold that version. Ordinary
+builds need none of the variables and emit an explicitly unbound marker that the
+package producer rejects. Build metadata is identification,
 not trust; only the authenticated package and protected publisher establish its
 accepted mapping. The publishing caller is responsible for honest exact-source
 build inputs, like the existing release process.
@@ -46,6 +50,47 @@ an external platform boundary; this recipe grants no dynamic-load origin or opti
 Razer/NVIDIA/THX module authority. It installs no CIG policy. Additional app-local
 assets or optional module consumers require the next integrated loader/origin
 recipe and their existing admission, rather than inheriting another backend.
+
+### The Release domain
+
+C# and Rust know a second domain for signed releases, Release. Its list of
+built-in public keys is empty in both languages, so every Release package is
+refused, and no Service, Setup or tool asks for the domain yet.
+
+| | LocalDev | Release |
+|---|---|---|
+| Manifest channel, first field of `package.bin` and `verification.bin` | LocalDev | Release |
+| Text hashed before the manifest | OpenBlade-Local-Dev-Deployment-Manifest-v1, NUL | OpenBlade-Release-Deployment-Manifest-v1, NUL |
+| Installation ID | The one of the enrolled computer | One fixed product ID |
+| Version | 65535.x.y.z | X.Y.Z, or X.Y.Z-nightly.N with N from 1 |
+| Trusted key | The one in the protected verification record | One from the built-in list |
+
+The signature algorithm, the manifest fields and the limits are the same. A
+release always uses manifest schema 1. The version words in `roles.bin` are X, Y,
+Z and N, with 0 in place of N for a stable release. X is at most 65533, because
+65534 and 65535 mark LocalDev builds.
+
+A Release `verification.bin` has no free field. A reader accepts it only when it
+is byte for byte the record of a key in its own list, so a file on the computer
+can never add a key.
+
+The domains never mix. The channel and the hashed text separate the signatures,
+also when both domains know the same key. LocalDev refuses the product
+installation ID and Release takes no other, so the existing installation check
+between epochs keeps their histories apart. A LocalDev computer with the product
+installation ID cannot be enrolled. C# refuses a record of the other domain with a
+message that names both. Rust reads either domain, so it does the same when the
+manifest is of another domain than its record.
+
+The key list can hold a spare next to the signing key. Keys may only be added:
+the records of a removed key could never be read again. A malformed or repeated key
+makes the whole list untrusted and leaves LocalDev alone. Tests use throwaway keys
+that product builds cannot reach: the C# test factory is compiled only with
+OPENBLADE_NATIVE_PACKAGE_TESTS, and the Rust production reader passes only its
+constant list. `native-release-trust-v1.json` holds the inputs, verdicts and reasons
+that both languages replay. `NativeReleaseTrustVectorGenerator` in
+OpenBlade.Deployment.Tests makes the whole file with new throwaway keys, whose private
+halves are never stored; its comment says how to run it.
 
 ## Records and publication
 
@@ -181,17 +226,18 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 | 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
-| 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`). Nothing sets it yet |
+| 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`): the 38 models of [Reading the other models](windows-native-model-contracts.md#reading-the-other-models) |
 
 `Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
 causes hold, it names 8 before 6, then what the last process left, then a row
 this process left unsettled, then 7 before 9, and 10 last.
 
 Value 10 is the one reason where nothing went wrong. The Tray keeps Check
-current state for it, because the check still reads the laptop. The code that
-reads the other laptops sets `no_writer` in `ReadSource::derive_writes_blocked`
-when the last reading is of a model without a served write area. It must report
-`writesBlocked` as well, because the Tray shows no reason without that.
+current state for it, because the check still reads the laptop.
+`ReadSource::derive_writes_blocked` sets `no_writer` when the last reading is of
+a model without a served write area (`served::serves_any`). Such a status reports
+`writesBlocked` as well (`Snapshot::with_reviewed_model`), because the Tray shows
+no reason without that.
 
 Only a cause that stays until the process ends gives a reason. These block
 writes without one:
@@ -223,14 +269,16 @@ command was sent. The Tray asks for a restart, and the controls come back when
 the failure left no stage, no row and no open run. If it did leave one, the
 next start names it with value 1, 2 or 4.
 
-An interrupted fan change is an unsettled row too, and today value 4 names it at
-once. A Service that reads the fans again after an interruption may close that
-row within about 15 seconds. While such a reading is due, the row must not give a
-reason, or the message would appear and go away again. `Storage::row_left_open`
-is the place for that: it leaves out a fan row until a reading has looked at the
-fans and left the row open. Until then the status has `writesBlocked` and
-`unconfirmedWrites` without a reason. A later reading that closes the row also
-ends the reason.
+An interrupted fan change is an unsettled row too. The Service that sent it
+reads the fans again and may close that row, usually within about 15 seconds
+([Interrupted fan changes](windows-rust-native-fans.md#interrupted-fan-changes)).
+Value 4 would then appear and go away again, so `Storage::row_left_open` leaves
+out a fan row until a reading has looked at the fans and left the row open. Until
+then the status has `writesBlocked` and `unconfirmedWrites` without a reason. A
+later reading that closes the row also ends the reason. Value 4 comes at once
+where no such reading can follow: another user's request replaced the saved
+settings and the journal, the user signed in again, or the laptop's control
+connection was opened again.
 
 Value 7 belongs to the signed-in user's settings, and another caller does not
 get it. The Service keeps one user's settings open, together with the journal.
@@ -771,10 +819,11 @@ Decisions that differ from the managed Tray or need a reason:
   change, and the [sign-in lease](windows-native-agent-sign-in-lease.md) keeps
   them from running together. When the selection is refused, an epoch's Agent is not signalled; the
   Tray traces the reason and still exits.
-- About shows the package version and source revision from roles.bin for both
-  components, because the native images carry no version resource. It shows
-  Unavailable when the selection is refused. A local-development version keeps
-  its fourth number when that is zero, as its signed manifest does.
+- About shows the package version from roles.bin for both components, because
+  the native images carry no version resource. The text is the one the managed
+  files of that build state: `X.Y.Z+<rev>` for Stable, `X.Y.Z-nightly.N+<rev>` for
+  a Nightly, whose number is the fourth part in roles.bin, and `65535.x.y.z+<rev>`
+  for local development. It shows Unavailable when the selection is refused.
 - THX setup keeps its managed host in %ProgramFiles% for either backend (see
   [THX audio](windows-native-agent-thx-audio.md)), but does not start while the
   selection is refused.

@@ -143,8 +143,8 @@ public sealed class DisplayAutomationCoordinator : IAsyncDisposable
 
         lock (sync)
         {
-            PowerSource source = status.ActivePowerSource;
-            if (source == PowerSource.ExternalUnknown || status.ObservationReason == DeviceObservationReason.RetainedPowerSource)
+            PowerSource source = PowerSourcePolicy.ProfileSource(status);
+            if (source == PowerSource.ExternalUnknown)
             {
                 return MarkUnavailableCore(status.ExternalPowerPresent && status.DeviceVerified
                     && status.ControlAccess == SessionControlAccess.Active);

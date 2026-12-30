@@ -324,7 +324,6 @@ async fn windows_power_is_observed_once_per_epoch() {
 /// the source instead.
 #[tokio::test]
 async fn windows_power_without_evidence_is_not_retried_within_its_epoch() {
-    use crate::installed::readiness::status_source::OBSERVER_EXPIRES;
     let rig = blocked(false).await;
     let before = published(&rig).await;
     unplug(&rig);
