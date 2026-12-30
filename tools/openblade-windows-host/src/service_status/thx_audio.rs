@@ -44,7 +44,7 @@ impl Snapshot {
                 .get("firmware")
                 .and_then(|firmware| firmware.get("modelNumber")),
             observation_reason: self.feature_fields.get("observationReason"),
-            active_power_source: self.active_power_source,
+            active_power_source: self.profile_power_source(),
             profiles: [
                 settings(&self.profiles.plugged_in),
                 settings(&self.profiles.battery),

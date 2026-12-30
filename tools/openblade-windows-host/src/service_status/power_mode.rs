@@ -37,7 +37,7 @@ impl Snapshot {
             device_verified: self.device_verified,
             observation_reason: self.feature_fields.get("observationReason"),
             unconfirmed_writes: self.feature_fields.get("unconfirmedWrites"),
-            active_power_source: self.active_power_source,
+            active_power_source: self.profile_power_source(),
             confirmed_performance: self
                 .confirmed_state
                 .as_ref()

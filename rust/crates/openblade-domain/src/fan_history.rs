@@ -26,6 +26,21 @@ pub fn coexists(contract: &str) -> bool {
 pub fn closes_observed(contract: &str) -> bool {
     matches!(contract, CONTRACT | PREVIOUS_CONTRACT | CURVE_CONTRACT)
 }
+/// The Reconciled row: a fan request that stopped with its row open, closed by
+/// a read-only look at the fans. It repeats the request's own row and adds
+/// [`Reconciled`]; no other row carries that member.
+pub const RECONCILED: u8 = 90;
+/// What a Reconciled row closes and what the read showed. Its result is not
+/// written down: it follows from the record and these two
+/// ([`FanRecord::reconciles`]), so a row cannot claim more than was read.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Reconciled {
+    /// The progress of the open row this one closes.
+    pub of: u8,
+    /// Fan 1 and fan 2 as read (0D/82): the selector and the manual flag.
+    pub observed: [[u8; 2]; 2],
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FanRecord {
@@ -147,6 +162,40 @@ impl FanRecord {
             }
             _ => false,
         }
+    }
+    /// The settled progress a Reconciled row stands for: 30, manual fans this
+    /// request owns, or 50, fans in firmware's hands. `None` where the
+    /// reading proves neither, and the row stays open.
+    ///
+    /// - Both fans Automatic under one selector end the request from any
+    ///   progress a setter may have reached, acknowledged or not, and any
+    ///   ownership with it (managed `ExactFanControlOwnership.ObserveTopology`).
+    /// - Both fans manual under this record's selector are owned only where
+    ///   every setter this request sent was acknowledged (an odd progress of
+    ///   its entry or target setters). A reading alone never makes an owner.
+    pub fn reconciles(&self, reading: &Reconciled) -> Option<u8> {
+        let end = 9 + self.setters() as u8 * 2;
+        let entering = (10..=end).contains(&reading.of);
+        let releasing = self.intent.manual() && matches!(reading.of, 31 | 40..=43);
+        let [[selector, flag], other] = reading.observed;
+        if !(entering || releasing) || other != [selector, flag] {
+            return None;
+        }
+        match flag {
+            0 => matches!(selector, 0 | 2..=7).then_some(50),
+            1 => (entering
+                && self.intent.manual()
+                && reading.of % 2 == 1
+                && selector == self.selector)
+                .then_some(30),
+            _ => None,
+        }
+    }
+    /// Whether a Reconciled row that found manual fans closed the request
+    /// before its last setter: OpenBlade owns the fans, but the record's
+    /// speeds were not all sent.
+    pub fn partial(&self, reading: &Reconciled) -> bool {
+        self.reconciles(reading) == Some(30) && reading.of < 9 + self.setters() as u8 * 2
     }
     pub fn hash(&self) -> io::Result<std::string::String> {
         Ok(digest(&serde_json::to_vec(self)?))
@@ -680,5 +729,89 @@ mod tests {
             unsafe_resume.push(10);
         }
         assert!(crate::thermal_history::rows(&unsafe_resume, |_, _| Ok(())).is_err());
+    }
+    /// The managed reader consumes the same vector
+    /// (`NativeThermalHistoryTests`): every history a Reconciled row may
+    /// stand in, who owns the fans after it, and the rows both refuse.
+    #[test]
+    fn reconciled_rows_match_the_managed_reader() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/thermal-reconcile-v1.json"
+        ))
+        .unwrap();
+        let journal = |case: &Value| -> Vec<u8> {
+            case["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|row| {
+                    let line = v["rows"][row.as_str().unwrap()].as_str().unwrap();
+                    [line.as_bytes(), b"\n"].concat()
+                })
+                .collect()
+        };
+        let read = |bytes: &[u8]| crate::thermal_history::rows(bytes, |_, _| Ok(()));
+        let accepted = v["accepted"].as_array().unwrap();
+        assert!(accepted.len() >= 15);
+        for case in accepted {
+            let bytes = journal(case);
+            read(&bytes).unwrap_or_else(|_| panic!("{}", case["name"]));
+            assert_eq!(
+                !crate::thermal_history::handback_complete(&bytes).unwrap(),
+                case["owned"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+            // Rust writes the row the vector holds, byte for byte.
+            for line in bytes.split_inclusive(|b| *b == b'\n') {
+                let entry: crate::thermal_history::Entry = serde_json::from_slice(line).unwrap();
+                assert_eq!(serde_json::to_vec(&entry).unwrap(), line[..line.len() - 1]);
+            }
+        }
+        let refused = v["refused"].as_array().unwrap();
+        assert!(refused.len() >= 32);
+        for case in refused {
+            let bytes = journal(case);
+            assert!(read(&bytes).is_err(), "{}", case["name"]);
+            // Only the last row is refused.
+            let prior = bytes[..bytes.len() - 1]
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(0, |at| at + 1);
+            assert!(read(&bytes[..prior]).is_ok(), "{}", case["name"]);
+        }
+    }
+    /// What each progress of a manual entry proves, for every pair of
+    /// readings: manual fans are owned only after an acknowledged setter.
+    #[test]
+    fn a_reading_owns_manual_fans_only_after_an_acknowledged_setter() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/fan-history-v3.json"
+        ))
+        .unwrap();
+        let record: FanRecord = serde_json::from_value(v["fan"].clone()).unwrap();
+        let end = 9 + record.setters() as u8 * 2;
+        for of in 0..=u8::MAX {
+            let reading = |observed| Reconciled { of, observed };
+            let sent = (10..=end).contains(&of);
+            let manual = reading([[record.selector, 1]; 2]);
+            assert_eq!(
+                record.reconciles(&manual),
+                (sent && of % 2 == 1).then_some(30),
+                "{of}"
+            );
+            assert_eq!(
+                record.partial(&manual),
+                sent && of % 2 == 1 && of < end,
+                "{of}"
+            );
+            let automatic = reading([[0, 0]; 2]);
+            assert_eq!(
+                record.reconciles(&automatic),
+                (sent || matches!(of, 31 | 40..=43)).then_some(50),
+                "{of}"
+            );
+            assert!(!record.partial(&automatic), "{of}");
+        }
     }
 }

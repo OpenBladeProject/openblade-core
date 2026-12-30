@@ -70,7 +70,7 @@ public sealed partial class Blade18FnActionExecutorTests
             var row = new JsonObject
             {
                 ["name"] = name,
-                ["powerSource"] = (int)status.ActivePowerSource,
+                ["powerSource"] = (int)PowerSourcePolicy.ProfileSource(status),
                 ["state"] = new JsonObject
                 {
                     ["isAvailable"] = state.IsAvailable,
