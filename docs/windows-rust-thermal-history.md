@@ -475,10 +475,11 @@ A record without standing state has schema 1, byte for byte as before. Standing
 state gives it schema 2: the three members oneShot, driverMode and
 ownedHyperBoost at the end, one line for each under the same names in the history
 commitment, and the v2 headers of both commitments. A managed version that knows
-only schema 1 cannot use such a record, and what it does depends on its age. One
-from before these records were handed over wants them absent, so its custody gate
-refuses and its Service does not start. A current reader names a schema it does not know: "Native handback
-record has schema 3, which this version of OpenBlade cannot read."
+only schema 1 cannot use such a record. After a clean Stop it expects no record
+at all, so its custody gate refuses and its Service does not start. After a crash
+it refuses the unknown members and keeps performance, fan and battery writes
+paused. This reader names a schema it does not know: "Native handback record has
+schema 3, which this version of OpenBlade cannot read."
 
 The history commitment is the SHA-256 of canonical lines headed
 OpenBlade.NativeHandback.v1, or v2 with standing state. NativeRetirementProof.v4
