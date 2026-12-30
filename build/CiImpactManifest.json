@@ -155,6 +155,7 @@
         "src/OpenBlade.SessionAgent/Program.cs",
         "src/OpenBlade.SessionAgent/WindowsReactiveKeyboardSource.cs",
         "build/Publish.ps1",
+        "build/ManagedBuild.ps1",
         "build/PublishPayloadValidation.ps1"
       ],
       "testProjects": ["tests/OpenBlade.Tray.Tests/OpenBlade.Tray.Tests.csproj"],
@@ -228,11 +229,15 @@
     },
     {
       "test": "tests/Build.Tests/NativeRoles.Tests.ps1",
-      "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "rust/*"]
+      "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "build/BuildIdentity.ps1", "build/Publish.ps1", "build/NativePackage.ps1", "build/ManagedBuild.ps1", "rust/*"]
     },
     {
       "test": "tests/Build.Tests/NativePackage.Tests.ps1",
-      "patterns": ["build/NativePackage.ps1", "build/Publish-NativePackage.ps1", "build/Publish.ps1", "build/NativeRoles.ps1", "build/NativePayload.ps1", "build/PublishPayloadValidation.ps1", "build/PawnIoPrerequisite.ps1", "build/BuildIdentity.ps1"]
+      "patterns": ["build/NativePackage.ps1", "build/Publish-NativePackage.ps1", "build/Publish.ps1", "build/ManagedBuild.ps1", "build/NativeRoles.ps1", "build/NativePayload.ps1", "build/PublishPayloadValidation.ps1", "build/PawnIoPrerequisite.ps1", "build/BuildIdentity.ps1"]
+    },
+    {
+      "test": "tests/Build.Tests/ManagedBuild.Tests.ps1",
+      "patterns": ["build/ManagedBuild.ps1", "build/Publish.ps1", "build/BuildIdentity.ps1", "build/InstallerPrerequisites.ps1", "build/PawnIoPrerequisite.ps1", "build/PublishPayloadValidation.ps1", "build/WindowsAppRuntimeNotificationResource.ps1", "Directory.Build.props"]
     },
     {
       "test": "tests/Build.Tests/AffectedCiRunner.Tests.ps1",
@@ -263,6 +268,7 @@
       "patterns": [
         "build/BuildIdentity.ps1",
         "build/Publish.ps1",
+        "build/ManagedBuild.ps1",
         "Directory.Build.props"
       ]
     },
@@ -308,7 +314,7 @@
     },
     {
       "test": "tests/Build.Tests/LocalizationResources.Tests.ps1",
-      "patterns": ["build/*Localization*.ps1", "src/OpenBlade.Tray/*.xaml", "src/OpenBlade.Tray/*.cs", "src/OpenBlade.Tray/Strings/*", "src/OpenBlade.Tray.Core/*.cs", "src/OpenBlade.Tray.Core/Properties/*", "src/OpenBlade.Setup/*.cs", "src/OpenBlade.Setup/Properties/*", "build/installer/OpenBlade.Installer.UI/*", "build/installer/*.wxl", "build/installer/Bundle.wxs"]
+      "patterns": ["build/*Localization*.ps1", "build/Publish.ps1", "build/ManagedBuild.ps1", "src/OpenBlade.Tray/*.xaml", "src/OpenBlade.Tray/*.cs", "src/OpenBlade.Tray/Strings/*", "src/OpenBlade.Tray.Core/*.cs", "src/OpenBlade.Tray.Core/Properties/*", "src/OpenBlade.Setup/*.cs", "src/OpenBlade.Setup/Properties/*", "build/installer/OpenBlade.Installer.UI/*", "build/installer/*.wxl", "build/installer/Bundle.wxs"]
     },
     {
       "test": "tests/Build.Tests/LocalizationTranslatorWorkflow.Tests.ps1",
