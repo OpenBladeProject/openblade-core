@@ -8,7 +8,8 @@ internal enum NativeRecoveryReason
 {
     UnknownBootstrapHistory, InterruptedPublication, LegacyLaunchEvidenceUnavailable,
     UnknownAttemptHistory, ActiveOrUnknownCustody, MissingAttemptDrain, FirmwareOwnerUnresolved, PreStartTransitionInterrupted,
-    RetirementPublicationFailed, AttemptBudgetExhausted, AttemptHistoryOverLimit
+    RetirementPublicationFailed, AttemptBudgetExhausted, AttemptHistoryOverLimit,
+    OlderThanHistory, PackageHistoryUnreadable
 }
 internal sealed class NativeRecoveryException(NativeRecoveryReason reason, string message, Exception? inner = null) : IOException(message, inner)
 { internal NativeRecoveryReason Reason { get; } = reason; }

@@ -26,6 +26,13 @@ internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
             .ConfigureAwait(false);
     }
 
+    public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection)
+    {
+        using var enrollment = NativeLocalDevEnrollment.FromProtectedProjection(projection);
+        var release = WindowsNativePackage.VerifyLocalDev(manifest, signature, enrollment).Manifest;
+        return new(release.InstallationId.ToString("N"), release.Sequence, manifest);
+    }
+
     public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
         WindowsManagedMailboxPackage.OpenCached(files, digest, acquireEnrollment);
 

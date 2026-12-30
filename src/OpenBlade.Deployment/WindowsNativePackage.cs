@@ -108,6 +108,7 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
     public INativePackageAuthenticator Authenticator { get; }
     public string Installation => Release.Manifest.InstallationId.ToString("N");
     public string SourceRevision => Release.Manifest.SourceRevision;
+    public long Sequence => Release.Manifest.Sequence;
     public ImmutableArray<byte> ServiceImage { get; }
     public ImmutableArray<byte> AgentImage { get; }
     public ImmutableArray<byte> GuardianImage { get; } = [];
@@ -159,16 +160,23 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
         byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, CancellationToken cancellationToken) =>
         OpenLocalDevAsync(heldPackage, enrollmentLease, manifest, signature, enrollment, LocalDevNativePackageTrust.Default, cancellationToken);
 
+    // The signed manifest alone, for the enrolled installation.
+    internal static OpenBladeVerifiedRelease VerifyLocalDev(byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment)
+    {
+        var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, enrollment.Policy);
+        if (release.Manifest.InstallationId != enrollment.InstallationId
+            || release.Manifest.SchemaVersion != OpenBladeReleaseManifestCodec.CurrentSchemaVersion)
+        { throw new InvalidDataException("Native package is not bound to the enrolled standard LocalDev installation."); }
+        return release;
+    }
+
     internal static async Task<WindowsNativePackage> OpenLocalDevAsync(FileStream heldPackage, IDisposable enrollmentLease,
         byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, LocalDevNativePackageTrust trust,
         CancellationToken cancellationToken)
     {
         try
         {
-            var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, enrollment.Policy);
-            if (release.Manifest.InstallationId != enrollment.InstallationId
-                || release.Manifest.SchemaVersion != OpenBladeReleaseManifestCodec.CurrentSchemaVersion)
-            { throw new InvalidDataException("Native package is not bound to the enrolled standard LocalDev installation."); }
+            var release = VerifyLocalDev(manifest, signature, enrollment);
             heldPackage.Position = 0;
             await OpenBladeSignedReleaseVerifier.VerifyInstallerAsync(heldPackage, release, cancellationToken).ConfigureAwait(false);
             heldPackage.Position = 0;

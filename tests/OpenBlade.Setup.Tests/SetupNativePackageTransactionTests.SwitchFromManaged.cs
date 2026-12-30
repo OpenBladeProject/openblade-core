@@ -240,6 +240,7 @@ public sealed partial class SetupNativePackageTransactionTests
             throw new NotSupportedException();
         public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) => new Predecessor(managed, run);
         public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) => throw new NotSupportedException();
+        public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection) => throw new NotSupportedException();
         public bool IsAuthenticationFailure(Exception error) => false;
     }
 
@@ -262,6 +263,7 @@ public sealed partial class SetupNativePackageTransactionTests
         public INativePackageAuthenticator Authenticator => trust;
         public string Installation => package.Installation;
         public string SourceRevision => package.SourceRevision;
+        public long Sequence => package.Sequence;
         public byte[] Manifest => package.Manifest;
         public byte[] Signature => package.Signature;
         public byte[] Record => package.Record;

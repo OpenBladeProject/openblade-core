@@ -71,6 +71,8 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
                 AuthenticateMailboxHistory();
                 writer.Dispose(); files.Dispose(); return null;
             }
+            // Before the predecessor below is recovered or Setup stops anything.
+            if (incoming is not null) { NativePackageOrder.RequireNotOlder(files, trust, incoming); }
             var value = await OpenWithWriterAsync(trust, files, inspection.Selection!, writer, token,
                 inspection.State == NativeInstallationState.InterruptedPublication);
             return value;

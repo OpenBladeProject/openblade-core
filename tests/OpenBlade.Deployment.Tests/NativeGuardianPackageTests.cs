@@ -145,9 +145,10 @@ public sealed class NativeGuardianPackageTests : IDisposable
         using var two = await WindowsNativeEpochTests.Package(files, nonce: 'c');
         Commit(files, two);
         Assert.Equal((2, null), (Current(files).Ordinal, Current(files).GuardianId));
-        Commit(files, package);
+        using var three = await Package(files);
+        Commit(files, three);
         Assert.Equal((3, package.Guardian.Id), (Current(files).Ordinal, Current(files).GuardianId));
-        using (var next = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()))
+        using (var next = WindowsNativeEpochTransaction.Begin(files, three, Guid.NewGuid()))
         { next.CommitAfterBoundReadiness(Ready); next.RetirePackageSelection(); }
         Assert.Equal((NativeEpochPhase.Retired, package.Guardian.Id), (Current(files).Phase, Current(files).GuardianId));
     }

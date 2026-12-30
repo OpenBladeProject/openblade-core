@@ -82,7 +82,7 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
     internal static async Task<SignedPair> Packages(char nonce = 'b', string? sourceRevision = null, bool mutation = false, bool fan = false)
     {
         byte[] nativeBytes = WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(WindowsNativeEpochTests.Image("service", nonce, schema: 2, mailbox: true, sourceRevision: sourceRevision, mutation: mutation, fan: fan), WindowsNativeEpochTests.Image("agent", nonce, schema: 2, mailbox: true, sourceRevision: sourceRevision, mutation: mutation, fan: fan), sourceRevision);
-        using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(nativeBytes, sourceRevision);
+        using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(nativeBytes, sourceRevision, sequence: WindowsNativeEpochTests.NextSequence());
         var nativeFiles = WindowsNativeEpochFiles.CreatePrivateFixture();
         File.WriteAllBytes(Path.Combine(nativeFiles.Root, "package.exe"), nativeBytes);
         var native = await WindowsNativePackage.OpenLocalDevAsync(nativeFiles.OpenFile(Path.Combine(nativeFiles.Root, "package.exe")), nativeFiles,

@@ -20,6 +20,8 @@ internal interface IAuthenticatedNativePackage : IDisposable
     // Release installation identity, as 32 lowercase hex digits.
     string Installation { get; }
     string SourceRevision { get; }
+    // The signed manifest's place in the one order of releases (NativePackageOrder).
+    long Sequence { get; }
     byte[] Manifest { get; }
     byte[] Signature { get; }
     byte[] Record { get; }
@@ -51,6 +53,9 @@ internal static class AuthenticatedNativePackageRoles
         })];
 }
 
+// What the signed manifest of a kept native package says about the package.
+internal sealed record NativeSignedRelease(string Installation, long Sequence, byte[] Manifest);
+
 internal sealed record ManagedServiceBuildIdentity(string Executable, string Closure, string Module);
 
 // The original signed managed upgrade a trust domain authenticated.
@@ -75,6 +80,8 @@ internal interface INativePackageAuthenticator
     // returned package holds it.
     Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature,
         byte[] projection, CancellationToken token);
+    // The signed manifest of a kept native package, authenticated without the package.
+    NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection);
     // A cached managed upgrade under the domain's current enrollment.
     IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest);
     // A cached managed upgrade under the projection retained with its history.
@@ -103,6 +110,8 @@ internal sealed class RefusingNativePackageAuthenticator : INativePackageAuthent
         package.Dispose();
         throw new NativePackageTrustRefusedException(Message);
     }
+    public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection) =>
+        throw new NativePackageTrustRefusedException(Message);
     public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
         throw new NativePackageTrustRefusedException(Message);
     public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
