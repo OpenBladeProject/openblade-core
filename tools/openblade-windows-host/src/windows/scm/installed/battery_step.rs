@@ -246,6 +246,7 @@ impl Runtime {
             },
             // Never sent or journaled: the record names what `follow` decides.
             Request::SetBatteryProtection { enabled: true },
+            deadline,
             Some(Follow {
                 classes,
                 mode,

@@ -196,6 +196,8 @@ pub(super) struct BatteryPermit {
     caller_pid: u32,
     pub(super) session: u32,
     proof: ReadAdmission,
+    // The attempt's deadline (`Storage::reserve_rows`).
+    deadline: Instant,
     record: Mutex<Option<BatteryRecord>>,
     // The source-cancel IDs the Reader pinned for an enable's record, until
     // the enable no longer owns the charge, or a fresh-ID cancel's own IDs,
@@ -250,21 +252,24 @@ impl BatteryPermit {
             _ => return Err(io::ErrorKind::PermissionDenied.into()),
         };
         self.storage
-            .record_battery(Entry {
-                tfc,
-                battery: record,
-                fan: None,
-                request: self.request.clone(),
-                owner: self.owner.clone(),
-                user_sid: String::new(),
-                caller_pid: self.caller_pid,
-                session: self.session,
-                requested: None,
-                destination: 0,
-                intent,
-                progress,
-                reconciled: None,
-            })
+            .record_battery(
+                Entry {
+                    tfc,
+                    battery: record,
+                    fan: None,
+                    request: self.request.clone(),
+                    owner: self.owner.clone(),
+                    user_sid: String::new(),
+                    caller_pid: self.caller_pid,
+                    session: self.session,
+                    requested: None,
+                    destination: 0,
+                    intent,
+                    progress,
+                    reconciled: None,
+                },
+                self.deadline,
+            )
             .inspect_err(|e| remember_failure(&self.fatal, e))
     }
     fn historical_observation(&self) -> io::Result<Option<(u8, Option<bool>)>> {
@@ -1126,6 +1131,7 @@ impl Runtime {
             // Once an attempt sent the reserved IDs, which may still be
             // answered, every later attempt draws fresh ones instead.
             let spent = original.cancel_spent.load(Ordering::Acquire);
+            let deadline = Instant::now() + std::time::Duration::from_secs(4);
             let permit = Arc::new(BatteryPermit {
                 tfc: Mutex::new(None),
                 // The only permit that carries reserved IDs. The fenced
@@ -1150,6 +1156,7 @@ impl Runtime {
                 caller_pid: original.caller_pid,
                 session: original.session,
                 proof,
+                deadline,
                 record: Mutex::new(None),
                 pins: RecordPins::default(),
                 settled: self.settled_pins.clone(),
@@ -1171,12 +1178,7 @@ impl Runtime {
             });
             self.retain_battery_view(&reader, permit.clone());
             let awaiting = BatteryAwaitGuard(permit.clone());
-            let result = reader
-                .mutate(
-                    permit.clone(),
-                    Instant::now() + std::time::Duration::from_secs(4),
-                )
-                .await;
+            let result = reader.mutate(permit.clone(), deadline).await;
             drop(awaiting);
             attempted = Some(permit.clone());
             verify_retained_failure(&self.fatal)?;
@@ -1337,6 +1339,7 @@ impl Runtime {
             session,
         }: Requester,
         requested: Request,
+        deadline: Instant,
         #[cfg(feature = "service-profile-triggers-v1")] follow: Option<step::Follow>,
     ) -> Arc<BatteryPermit> {
         #[cfg(feature = "service-temporary-charge-v1")]
@@ -1362,6 +1365,7 @@ impl Runtime {
             caller_pid,
             session,
             proof,
+            deadline,
             record: Mutex::new(None),
             pins: RecordPins::default(),
             settled: self.settled_pins.clone(),
@@ -1464,6 +1468,7 @@ impl Runtime {
                 session: caller.session,
             },
             requested,
+            deadline,
             #[cfg(feature = "service-profile-triggers-v1")]
             None,
         );
