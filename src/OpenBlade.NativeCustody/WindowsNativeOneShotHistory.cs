@@ -37,7 +37,7 @@ internal sealed class WindowsNativeOneShotHistory
         switch (presence)
         {
             case NativeOwnerRecordPresence.Absent: return new();
-            case NativeOwnerRecordPresence.LeftoverStage: return new(doubt: "has a stage left by an unfinished replace");
+            case NativeOwnerRecordPresence.UnknownStage: return new(doubt: "has a stage that the native service did not write");
             case NativeOwnerRecordPresence.Present when hadActiveOwner:
                 try { return new(bytes, Parse(bytes)); }
                 catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or InvalidDataException) { break; }

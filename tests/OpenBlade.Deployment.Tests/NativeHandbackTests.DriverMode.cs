@@ -5,7 +5,7 @@ using OpenBlade.NativeCustody;
 namespace OpenBlade.Deployment.Tests;
 
 // The keyboard Driver-mode record beside a crashed generation's history
-// (stage 6a-5 D2 option b). An unknown record or a leftover stage refuses
+// (stage 6a-5 D2 option b). An unknown record or an unknown stage refuses
 // retirement and handback and keeps every byte. Clear retires with the exact
 // handback the history alone gives; NativeHandbackTests.Standing.cs covers Owned
 // and the intents, which are handed back.
@@ -35,6 +35,8 @@ public sealed partial class NativeHandbackTests
             case "foreign-owner": crash.Epochs.Publish(record, DriverMode("Owned", "Owned", owner: new string('a', 64))); break;
             case "record-directory": Directory.CreateDirectory(record); break;
             case "stage": crash.Epochs.Publish(record, DriverMode("Owned", "Owned")); crash.Epochs.Publish(stage, DriverMode("Clear", "Clear", sequence: 3)); break;
+            case "stage-oversize": crash.Epochs.Publish(record, DriverMode("Owned", "Owned")); crash.Epochs.Publish(stage, new byte[NativeDriverModeRecord.MaxBytes + 1]); break;
+            case "corrupt-stage": PlaceDriverMode(crash, "corrupt"); crash.Epochs.Publish(stage, DriverMode("Owned", "Owned")); break;
             case "stage-directory": crash.Epochs.Publish(record, DriverMode("Owned", "Owned")); Directory.CreateDirectory(stage); break;
             case "stage-only": crash.Epochs.Publish(stage, DriverMode("AcquireIntent", "Clear", sequence: 1)); break;
             case "stage-directory-only": Directory.CreateDirectory(stage); break;
@@ -50,9 +52,9 @@ public sealed partial class NativeHandbackTests
     [InlineData("oversize", 5, "unknown")]
     [InlineData("foreign-owner", 2, "unknown")]
     [InlineData("record-directory", 5, "unknown")]
-    [InlineData("stage", 2, "stage")]
+    [InlineData("corrupt-stage", 2, "unknown")]
+    [InlineData("stage-oversize", 2, "stage")]
     [InlineData("stage-directory", 5, "stage")]
-    [InlineData("stage-only", 2, "stage")]
     [InlineData("stage-directory-only", 5, "stage")]
     public async Task DriverModeDoubtRefusesRetirementAndHandbackAndKeepsItsBytes(string kind, int progress, string named)
     {

@@ -354,6 +354,11 @@ fn parse(bytes: &[u8]) -> Option<Document> {
     .then_some(document)
 }
 
+/// Whether this Service reads `bytes` as a record.
+pub(in super::super) fn readable(bytes: &[u8]) -> bool {
+    parse(bytes).is_some()
+}
+
 /// Why the record `read` returned pauses control writes: managed
 /// `PendingMessage` while `RequiresReconciliation` holds, for every writer
 /// and the status projection (`ReadSource::laptop_control_pause`). A paused

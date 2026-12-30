@@ -1,6 +1,6 @@
 namespace OpenBlade.NativeCustody;
 
-internal enum NativeOwnerRecordPresence { Absent, Present, Unreadable, LeftoverStage }
+internal enum NativeOwnerRecordPresence { Absent, Present, Unreadable, UnknownStage }
 
 // One owner-directory record that the native Service replaces through a stage of
 // its own: the keyboard Driver-mode record and the one-shot laptop-control one.
@@ -15,9 +15,7 @@ internal sealed record NativeOwnerStagedRecord(string Name, string Subject, int 
     // Caller holds the owner writer, so no native Service is replacing the record.
     internal (NativeOwnerRecordPresence Presence, byte[] Bytes) Read(WindowsNativeEpochFiles files)
     {
-        // A stage, or a directory of that name, may hold a replace that never
-        // finished. It is evidence of doubt whatever the record holds.
-        if (Attributes(files, StageName) is not null) { return (NativeOwnerRecordPresence.LeftoverStage, []); }
+        if (!StageSaysNothing(files)) { return (NativeOwnerRecordPresence.UnknownStage, []); }
         if (Attributes(files, Name) is not { } attributes) { return (NativeOwnerRecordPresence.Absent, []); }
         if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) { return (NativeOwnerRecordPresence.Unreadable, []); }
         using var held = files.OpenFile(PathOf(files, Name));
@@ -25,6 +23,21 @@ internal sealed record NativeOwnerStagedRecord(string Name, string Subject, int 
         byte[] bytes = new byte[held.Length];
         held.ReadExactly(bytes);
         return (NativeOwnerRecordPresence.Present, bytes);
+    }
+
+    // The Service writes the stage, flushes it and renames it over the record
+    // (durable_owner.rs replace_staged), and only then sends the setter that the
+    // record announces (one_shot.rs run_one_shot_write, device_mode.rs run_device_mode). A
+    // stage that is still there was never renamed, so nothing was sent on it and
+    // the record, or its absence, says everything. Its bytes may be torn and are
+    // not read. The Service removes it at a later start (remove_leftover). Whatever
+    // else has the stage's name is unknown.
+    private bool StageSaysNothing(WindowsNativeEpochFiles files)
+    {
+        if (Attributes(files, StageName) is not { } attributes) { return true; }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) { return false; }
+        using var held = files.OpenFile(PathOf(files, StageName));
+        return held.Length <= MaximumBytes;
     }
 
     // A native build without the record's feature refuses to open owner custody

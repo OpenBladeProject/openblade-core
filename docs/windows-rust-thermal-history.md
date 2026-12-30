@@ -612,8 +612,13 @@ managed mailbox custody and Begin.
   answer from Setup.
 - Unknown: a record that does not parse, is a directory or reparse point,
   exceeds 2048 bytes, or names an owner the chain never made Active. Refused.
-- A leftover stage, file or directory: refused, whatever the record holds. It
-  may belong to a replace that never finished.
+- A leftover stage, an ordinary file of at most the record's size: ignored and
+  kept, beside a readable record or beside none. The Service renames the stage
+  over the record before it sends the setter that the record announces, so a
+  stage that is still there announced nothing that was sent. Beside a record that
+  cannot be read, the record refuses. The Service's own store removes such a
+  stage at its next start after a clean end (Store::remove_leftover).
+- Anything else under the stage's name, such as a directory: refused.
 
 The one-shot record, owner\laptop-control-pending.json with its .pending stage,
 follows the same rules (WindowsNativeOneShotHistory). Its SHA-256 joins the

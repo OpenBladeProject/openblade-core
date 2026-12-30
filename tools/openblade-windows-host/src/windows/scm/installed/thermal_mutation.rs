@@ -315,7 +315,10 @@ pub(super) use lighting::{StepRequest, step_lifetime};
 #[path = "one_shot_mutation.rs"]
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-pub(super) use one_shot::{OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause};
+pub(super) use one_shot::{
+    OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause,
+    readable as one_shot_readable,
+};
 #[cfg(test)]
 #[path = "cleanup_guard_tests.rs"]
 mod cleanup_guard_tests;

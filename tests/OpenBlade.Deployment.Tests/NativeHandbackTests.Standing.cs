@@ -218,7 +218,8 @@ public sealed partial class NativeHandbackTests
             case "no bytes": File.WriteAllBytes(record, []); break;
             case "directory": Directory.CreateDirectory(record); break;
             case "stage": epochs.Publish(record, Bytes(document)); epochs.Publish(stage, Bytes(document)); break;
-            case "stage without bytes": File.WriteAllBytes(stage, []); break;
+            case "stage oversize": epochs.Publish(record, Bytes(document)); epochs.Publish(stage, new byte[8193]); break;
+            case "torn beside a stage": PlaceOneShot(epochs, "torn"); epochs.Publish(stage, Bytes(document)); break;
             case "stage directory": Directory.CreateDirectory(stage); break;
             case "settled": epochs.Publish(record, Bytes(OneShotDocument(OneShotEntry(0, "true", "null", false), OneShotEntry(3, "true", "null", true)))); break;
             case "microphone": epochs.Publish(record, Bytes(OneShotDocument(OneShotEntry(3, "true", "null", true)))); break;
@@ -230,8 +231,8 @@ public sealed partial class NativeHandbackTests
     {
         var data = new TheoryData<string, string>();
         foreach (string kind in new[] { "torn", "next version", "unknown member", "repeated member", "missing member", "unknown control", "unknown mode", "mode and value", "mode of another control", "no requested value",
-            "one control twice", "blank machine", "blank identity", "identity of two lines", "oversize", "no bytes", "directory", "stage", "stage without bytes", "stage directory" })
-        { data.Add(kind, kind is "torn" or "oversize" or "stage" ? CrashInAWrite : CleanStop); }
+            "one control twice", "blank machine", "blank identity", "identity of two lines", "oversize", "no bytes", "directory", "torn beside a stage", "stage oversize", "stage directory" })
+        { data.Add(kind, kind is "torn" or "oversize" or "stage oversize" ? CrashInAWrite : CleanStop); }
         return data;
     }
 
@@ -243,7 +244,43 @@ public sealed partial class NativeHandbackTests
     {
         using var ended = await Generation(end);
         PlaceOneShot(ended.Epochs, kind);
-        await AssertUnreadable(ended, kind.StartsWith("stage", StringComparison.Ordinal) ? "stage left by an unfinished replace" : "unknown, corrupt or has no Active owner");
+        await AssertUnreadable(ended, kind.StartsWith("stage", StringComparison.Ordinal) ? "a stage that the native service did not write" : "unknown, corrupt or has no Active owner");
+    }
+
+    // The native Service sends a setter only once the stage of its claim became the
+    // record. A stage a power cut left was never renamed, so the record beside it
+    // says everything, or its absence does. Setup leaves the stage alone.
+    [Theory]
+    [InlineData("one-shot", "whole", true)]
+    [InlineData("one-shot", "torn", true)]
+    [InlineData("one-shot", "empty", false)]
+    [InlineData("Driver mode owned", "whole", true)]
+    [InlineData("Driver mode acquire intent", "torn", true)]
+    [InlineData("Driver mode owned", "whole", false)]
+    public async Task AStageThatNeverBecameTheRecordSaysNothingAndIsKept(string family, string content, bool besideARecord)
+    {
+        using var ended = await Generation(CrashInAWrite);
+        var standing = besideARecord ? Place(ended, family) : NativeHandbackStanding.None;
+        (string, WindowsNativeHandback?) Custody()
+        {
+            using var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs, exitedUnderCustody: ended.Record.Epoch);
+            return (owner.Commitment, owner.Handback);
+        }
+        var before = Custody();
+        var record = family == "one-shot" ? WindowsNativeOneShotHistory.Record : WindowsNativeDriverModeHistory.Record;
+        byte[] whole = family == "one-shot" ? Bytes(OneShotDocument()) : DriverMode("Clear", "Clear", NonceOf(LastRun(ended)), sequence: 4);
+        string stage = Path.Combine(ended.Owner, record.StageName);
+        File.WriteAllBytes(stage, content switch { "whole" => whole, "torn" => whole[..9], _ => [] });
+        string[] owner = Snapshot(ended.Owner);
+
+        Assert.Equal(before, Custody());
+        using (var selection = await ended.Open())
+        {
+            selection.RetireRecoverableSelection(17, 1, new WindowsNativeHandbackWriter(null));
+            Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
+        }
+        Assert.Equal(owner, Snapshot(ended.Owner));
+        Assert.Equal(standing, WindowsNativeHandback.Parse(File.ReadAllBytes(Path.Combine(ended.Generation, "handback.json"))).Handback.Standing);
     }
 
     // Only an Active owner writes the record, so one beside no run is unknown too.

@@ -71,7 +71,7 @@ internal sealed class NativeDriverModeRecord
 }
 
 // What owner custody holds under the record's two names.
-internal enum NativeDriverModeFinding { Absent, Clear, Owned, AcquireIntent, ReleaseIntent, Unknown, LeftoverStage }
+internal enum NativeDriverModeFinding { Absent, Clear, Owned, AcquireIntent, ReleaseIntent, Unknown, UnknownStage }
 
 // Setup's reader of owner\keyboard-driver-mode.bin and its stage.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -101,7 +101,7 @@ internal sealed class WindowsNativeDriverModeHistory
         switch (presence)
         {
             case NativeOwnerRecordPresence.Absent: return new(NativeDriverModeFinding.Absent);
-            case NativeOwnerRecordPresence.LeftoverStage: return new(NativeDriverModeFinding.LeftoverStage);
+            case NativeOwnerRecordPresence.UnknownStage: return new(NativeDriverModeFinding.UnknownStage);
             case NativeOwnerRecordPresence.Unreadable: return new(NativeDriverModeFinding.Unknown);
         }
         NativeDriverModeRecord record;
@@ -124,7 +124,7 @@ internal sealed class WindowsNativeDriverModeHistory
         string? doubt = Finding switch
         {
             NativeDriverModeFinding.Unknown => "is unknown, corrupt or names no Active owner",
-            NativeDriverModeFinding.LeftoverStage => "has a stage left by an unfinished replace",
+            NativeDriverModeFinding.UnknownStage => "has a stage that the native service did not write",
             _ => null,
         };
         if (doubt is not null) { throw Record.Refused(doubt); }

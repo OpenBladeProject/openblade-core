@@ -459,7 +459,8 @@ replace returned `Ok`, so memory never runs ahead of the file.
   reopens it: after an error the file may hold the old record or the new one.
   A record that cannot be read or is refused (corrupt, another version, a
   leftover stage) closes it at load and is kept byte for byte; startup does
-  not fail. A closed owner runs no acquire, maintain or release write, and
+  not fail. A stage that an interrupted replace left is removed before the load,
+  after a clean end, because its setter was never sent. A closed owner runs no acquire, maintain or release write, and
   the status projects confirmed reads only. A settle whose custody admission
   is refused before anything is written leaves the record, and its doubt, as
   they are without closing it.
@@ -477,10 +478,10 @@ replace returned `Ok`, so memory never runs ahead of the file.
 Setup hands an intent or an `Owned` record to managed in a schema 2 handback
 record, keeps its bytes and retires the custody. Managed reads the keyboard
 mode before it writes it, so an intent whose setter may have reached firmware
-needs nothing more. Setup
-refuses an unreadable or unknown record and a leftover record stage, and it
-refuses to install any build over a record or its stage, because no packaged
-build can open the owner custody over them. See "Keyboard Driver-mode record
+needs nothing more. Setup refuses an unreadable or unknown record and ignores
+the stage of a replace that never finished. It refuses to install any build over
+a record or its stage, because no packaged build can open the owner custody over
+them. See "Keyboard Driver-mode record
 in Setup" in `windows-rust-thermal-history.md`.
 
 ##### Cleanup admission
