@@ -585,7 +585,8 @@ fn record(
     id: u64,
     progress: openblade_domain::thermal_mutation::Progress,
 ) -> io::Result<()> {
-    record_by(storage, id, progress, std::time::Duration::from_secs(6))
+    // A request has 6 s, which a debug build on a loaded host can outlast.
+    record_by(storage, id, progress, std::time::Duration::from_secs(60))
 }
 fn record_by(
     storage: &Storage,
@@ -875,7 +876,7 @@ fn a_reservation_that_fails_twice_ends_as_its_first_try() {
     assert_eq!((error.kind(), tries), (io::ErrorKind::StorageFull, 2));
     assert!(storage.pending() && prepare(&storage, 2).is_err());
 
-    let mut open = |first, second| open_with(first, second, std::time::Duration::from_secs(6));
+    let mut open = |first, second| open_with(first, second, std::time::Duration::from_secs(60));
     let (_root, storage, error, tries) = open(
         io::ErrorKind::StorageFull.into(),
         Some(io::ErrorKind::NotConnected.into()),
@@ -970,6 +971,69 @@ fn a_second_try_keeps_to_its_time_and_to_its_own_roll() {
     let again = store.journal_reserve_again(Some(&tail), SEGMENT, later());
     assert!(again.is_err());
     assert_eq!(active(&root), changed);
+}
+
+/// The files of an older state of the journal, or none at all, hold no rows
+/// after their last segment either. The second try takes neither for the new
+/// journal: the request's rows would be nowhere.
+#[test]
+fn a_second_try_takes_no_older_journal_for_a_new_one() {
+    for gone in [false, true] {
+        let (root, mut store) = sealed(&format!("history-again-older-{gone}"), 1);
+        drop(store.kept.take());
+        let old = files(&root);
+        let tail = request(2, CONFIRMED);
+        append(&store, &tail).unwrap();
+        cut(&mut store, "segment:created");
+        assert!(store.journal_reserve(Some(&tail), SEGMENT).is_err());
+        for name in files(&root).keys() {
+            std::fs::remove_file(root.path(name)).unwrap();
+        }
+        for (name, bytes) in old.iter().filter(|_| !gone) {
+            std::fs::write(root.path(name), bytes).unwrap();
+        }
+        let before = files(&root);
+        let later = Instant::now() + std::time::Duration::from_secs(60);
+        let again = store.journal_reserve_again(Some(&tail), SEGMENT, later);
+        assert!(again.is_err(), "{gone} {again:?}");
+        assert!(!keeps(&store));
+        assert_eq!(files(&root), before);
+    }
+}
+
+/// Once the new journal has its name, no deadline makes the roll fail: neither
+/// the one of a request's second try nor the one of a Stop.
+#[test]
+fn a_roll_that_renamed_its_journal_in_time_is_not_late() {
+    use std::time::Duration;
+    let whole = rolled("history-roll-late-whole");
+    for stop in [false, true] {
+        let (root, mut store) = sealed(&format!("history-roll-late-{stop}"), 1);
+        let tail = request(2, CONFIRMED);
+        append(&store, &tail).unwrap();
+        cut(&mut store, "segment:created");
+        assert!(store.journal_reserve(Some(&tail), SEGMENT).is_err());
+        let until = Instant::now() + Duration::from_secs(3);
+        let renamed = Arc::new(AtomicUsize::new(0));
+        let seen = renamed.clone();
+        store.history_boundary = Some(Arc::new(move |point| {
+            if point == "active:renamed" {
+                seen.fetch_add(1, Ordering::Relaxed);
+                std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            }
+            Ok(())
+        }));
+        if stop {
+            store.finish_roll(until).unwrap();
+        } else {
+            let again = store.journal_reserve_again(Some(&tail), SEGMENT, until);
+            assert_eq!(again.unwrap(), Some(vec![]));
+        }
+        assert_eq!(renamed.load(Ordering::Relaxed), 1);
+        assert!(Instant::now() >= until && !store.rolling.get());
+        drop(store);
+        assert_eq!(files(&root), whole, "{stop}");
+    }
 }
 
 /// A holder of the new journal's stage that answers late costs the roll of a

@@ -372,6 +372,14 @@ pub(super) trait ReadCustody: Send + Sync {
     fn verify_integrity(&self) -> io::Result<()> {
         Ok(())
     }
+    /// `verify_integrity` for the first try of a reservation, which has written
+    /// nothing. An owner record that another program has open
+    /// (`held_elsewhere`) is only returned: the second try proves the custody
+    /// again, and there it is a failure like any other.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn verify_reservation(&self) -> io::Result<()> {
+        self.verify_integrity()
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         Err(ActivationFailure::KnownUnpublished(deny()))
@@ -492,6 +500,17 @@ impl ReadCustody for GuardedReadCustody {
         super::thermal_mutation::verify_retained_failure(&self.fatal)?;
         result
     }
+    fn verify_reservation(&self) -> io::Result<()> {
+        super::thermal_mutation::verify_retained_failure(&self.fatal)?;
+        let result = self.original.verify_reservation();
+        if let Err(error) = &result
+            && !super::ownership::durable::held_elsewhere(error)
+        {
+            super::thermal_mutation::remember_failure(&self.fatal, error);
+        }
+        super::thermal_mutation::verify_retained_failure(&self.fatal)?;
+        result
+    }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.verify_integrity().ok()?;
         self.original.authorize()
@@ -570,7 +589,7 @@ impl ReadCustody for GuardedReadCustody {
         expected: Option<&[u8]>,
         needed: usize,
     ) -> io::Result<Option<Vec<u8>>> {
-        self.verify_integrity()?;
+        self.verify_reservation()?;
         self.original.journal_reserve(expected, needed)
     }
     fn journal_reserve_again(
@@ -934,6 +953,29 @@ fn record(root: &File, name: &str, held: &mut Vec<File>) -> io::Result<Vec<u8>> 
     Ok(bytes)
 }
 impl ReadLease {
+    /// Proves the original owner's custody. A failure that `ends` it revokes
+    /// this lease.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn verify_owner(&self, ends: impl FnOnce(&io::Error) -> bool) -> io::Result<()> {
+        let result = self
+            .resources
+            .lock()
+            .map_err(|_| {
+                super::thermal_mutation::fatal_admission("Thermal custody lock poisoned.")
+            })?
+            .as_ref()
+            .ok_or_else(|| {
+                super::thermal_mutation::fatal_admission(
+                    "Original thermal custody is no longer held.",
+                )
+            })?
+            ._owner
+            .verify_journal_custody();
+        if result.as_ref().is_err_and(ends) {
+            self.revoke();
+        }
+        result
+    }
     /// What `run` does to the owner's journal, under a full authorization of
     /// its own.
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1270,24 +1312,11 @@ impl ReadCustody for ReadLease {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn verify_integrity(&self) -> io::Result<()> {
-        let result = self
-            .resources
-            .lock()
-            .map_err(|_| {
-                super::thermal_mutation::fatal_admission("Thermal custody lock poisoned.")
-            })?
-            .as_ref()
-            .ok_or_else(|| {
-                super::thermal_mutation::fatal_admission(
-                    "Original thermal custody is no longer held.",
-                )
-            })?
-            ._owner
-            .verify_journal_custody();
-        if result.is_err() {
-            self.revoke();
-        }
-        result
+        self.verify_owner(|_| true)
+    }
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn verify_reservation(&self) -> io::Result<()> {
+        self.verify_owner(|error| !super::ownership::durable::held_elsewhere(error))
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
@@ -5052,6 +5081,88 @@ mod tests {
         assert!(fatal.lock().unwrap().is_some());
         original.0.store(false, Ordering::Release);
         assert!(again().is_err());
+    }
+
+    /// Another program that has the owner record open when a reservation begins
+    /// does not end the custody: the caller gets that error for its second try,
+    /// and once the record is free everything works. If it is still held then,
+    /// or something else is wrong with the record, the custody is gone.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_held_owner_record_ends_the_custody_only_at_the_second_try() {
+        use super::super::ownership::durable::{fixture::OwnerRoot, held_elsewhere};
+        use super::super::thermal_mutation::is_fatal_admission;
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        let root = OwnerRoot::new("lease-owner-held");
+        let directory = || {
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            open.open(root.path("")).unwrap()
+        };
+        let package = crate::native_package::InstalledPackage::unproven(directory());
+        let lease = Arc::new(ReadLease {
+            origin: Origin::unproven(package).unwrap(),
+            resources: Mutex::new(Some(Resources {
+                root: directory(),
+                _ancestors: vec![],
+                _exclusion: directory(),
+                _owner: root.active('4'),
+                _records: vec![],
+                _build: directory(),
+            })),
+            proof: ReadAdmission {
+                lifecycle: 1,
+                generation: [0; 32],
+            },
+            retirement_name: "read-retired-test.bin".into(),
+            clean_end: Err(Unclean::ThermalHistory),
+            fold_failures: vec![],
+            #[cfg(feature = "service-diagnostics-export-v1")]
+            segments: Default::default(),
+            state: AtomicU8::new(0),
+        });
+        let guarded = || GuardedReadCustody {
+            original: lease.clone(),
+            fatal: Arc::default(),
+        };
+        let guard = guarded();
+        let kept = || {
+            let latched = guard.fatal.lock().unwrap().is_some();
+            !latched && lease.state.load(Ordering::Acquire) == 0
+        };
+        let record = root.path("owner-00000000000000000002.bin");
+        let hold = || {
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true).share_mode(0).open(&record).unwrap()
+        };
+        let held = hold();
+        for _ in 0..2 {
+            let error = guard.journal_reserve(None, 1).unwrap_err();
+            assert!(is_fatal_admission(&error) && held_elsewhere(&error));
+            assert!(kept());
+        }
+        drop(held);
+        guard.verify_integrity().unwrap();
+        assert!(kept());
+
+        let held = hold();
+        let until = std::time::Instant::now() + HANG_GUARD;
+        assert!(guard.journal_reserve_again(None, 1, until).is_err());
+        assert!(!kept());
+        drop(held);
+        assert!(guard.verify_integrity().is_err());
+        let error = guard.journal_reserve(None, 1).unwrap_err();
+        assert!(is_fatal_admission(&error) && !held_elsewhere(&error));
+
+        // A changed record is no holder, in the first try either.
+        lease.state.store(0, Ordering::Release);
+        let guard = guarded();
+        std::fs::write(&record, b"changed").unwrap();
+        let error = guard.journal_reserve(None, 1).unwrap_err();
+        assert!(is_fatal_admission(&error) && !held_elsewhere(&error));
+        assert!(guard.fatal.lock().unwrap().is_some());
+        assert_ne!(lease.state.load(Ordering::Acquire), 0);
     }
 
     /// A stream frame's custody admission runs none of the origin tick's

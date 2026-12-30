@@ -216,14 +216,21 @@ it reads the journal once more, for a preset, fan or battery change alike
 (`Storage::reserve_rows`): that read finishes the roll, and the request goes on.
 So a file that is held for a moment, or one failed write, costs the user
 nothing. If another program holds the journal, the request first waits 25 ms.
-The second try needs a new authorization, so none follows a suspend or a Stop.
-It finishes only a roll that this process began, of exactly the rows that the
-request saw. A lack of room that is known, or lost custody, is not tried again.
+The second try needs a new authorization, so there is none during a suspend or
+after a Stop. If the PC has already resumed, the second try runs, and the request
+then ends before its first setter, because its own authorization is gone. The
+second try finishes only a roll that this process began, of exactly the rows
+that the request saw, and it takes a journal as the new one only if its last
+sealed segment holds exactly those rows. A lack of room that is known, or lost
+custody, is not tried again. An owner record that another program has open when
+the reservation begins is not lost custody yet; one that is still held at the
+second try is.
 
 The rename of the new journal waits for whoever holds one of its files, half a
 second for a request and one second at most at a Stop
 (`held_file::rename_over`). After that the old journal keeps its bytes, and the
-roll is unfinished as after any other failure.
+roll is unfinished as after any other failure. Once the new journal has its
+name, the roll is done, and it is read back whatever the time.
 
 The second try authenticates the whole history again, about 14 ms of CPU time
 for each sealed segment. It has at most half a second, and never more than is

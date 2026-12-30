@@ -1,12 +1,14 @@
 //! A reservation that fails for a moment (`Storage::reserve_rows`): the
 //! request of every family goes on when the second try works, and when a
-//! suspend or a Stop came in between, the second try's own admission refuses
-//! it with the result of a lasting failure. The store's side is in
+//! suspend is in progress or a Stop came in between, the second try's own
+//! admission refuses it with the result of a lasting failure. The store's
+//! side is in
 //! `thermal_history_store_tests`.
 use super::*;
 
 const POWER: u32 = 13;
 const SUSPEND: u32 = 4;
+const RESUME: u32 = 18;
 
 /// What happens between the two tries.
 type Between = fn(&MemoryFiles, &Custody);
@@ -108,5 +110,38 @@ async fn a_suspend_or_a_stop_between_the_tries_ends_the_request_as_before() {
             rig.origin.stop();
             assert_eq!(rig.drain().await.is_err(), name == "fan", "{name} {what}");
         }
+    }
+}
+
+/// After a suspend that is over again the second try has an admission of its
+/// own, so the store stays usable. The request's own one is gone: it sends no
+/// setter and its row says so.
+#[tokio::test]
+async fn a_suspend_and_resume_between_the_tries_ends_the_request_before_its_setter() {
+    for (name, request) in requests() {
+        let rig = rig(name, |_, custody| {
+            drop(custody.lifecycle.notice(POWER, SUSPEND, None));
+            drop(custody.lifecycle.notice(POWER, RESUME, None));
+        })
+        .await;
+        let payload = serde_json::to_vec(&request).unwrap();
+        let (_, reply) = rig.exchange(payload, USER, SID).await;
+        if let Ok(reply) = reply {
+            let result: Value = serde_json::from_slice(&reply).unwrap();
+            assert_ne!(result["result"]["status"], 1, "{name} {result}");
+        }
+        assert_eq!(rig.files.reserved_again.load(Ordering::Acquire), 1);
+        assert_eq!(rig.port.state.lock().unwrap().writes, 0, "{name}");
+        let journal = rig.files.read(CUSTODY_JOURNAL).unwrap().unwrap();
+        let rows = String::from_utf8(journal).unwrap();
+        let steps = rows.lines().map(|row| {
+            let row: Value = serde_json::from_str(row).unwrap();
+            row["progress"].as_u64().unwrap()
+        });
+        assert_eq!(steps.collect::<Vec<_>>(), [0, 6], "{name}");
+        #[cfg(feature = "service-fan-mutation-v2")]
+        assert!(!rig.storage.pending(), "{name}");
+        rig.origin.stop();
+        let _ = rig.drain().await;
     }
 }

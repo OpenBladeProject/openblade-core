@@ -32,7 +32,7 @@ use crate::thermal_history::{
     self as history, ACTIVE, Backend, Entry, PENDING, Roll, SEGMENT, STAGING, Sealed, View,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
@@ -48,8 +48,9 @@ pub(super) struct History<'a> {
     store: &'a Store,
     /// The sealed files this operation read or wrote, still open.
     held: RefCell<Vec<(String, File)>>,
-    /// When this operation has to end: it opens and writes no file later.
-    until: Option<Instant>,
+    /// When this operation has to end: it opens and writes no file later. A
+    /// roll that renamed its new journal is done, so it clears this.
+    until: Cell<Option<Instant>>,
     /// The only rows that an unfinished roll may seal here, when the caller
     /// knows them.
     rows: Option<&'a [u8]>,
@@ -95,13 +96,27 @@ impl<'a> History<'a> {
         Self {
             store,
             held: RefCell::default(),
-            until: None,
+            until: Cell::new(None),
             rows: None,
         }
     }
     fn in_time(&self) -> io::Result<()> {
         self.until
+            .get()
             .map_or(Ok(()), |until| crate::held_file::left(until).map(drop))
+    }
+    /// Whether the sealed segment `sequence`, which this operation opened,
+    /// holds exactly `rows`.
+    fn sealed_rows(&self, sequence: u64, rows: &[u8]) -> io::Result<bool> {
+        let (held, name) = (self.held.borrow(), history::name("segment", sequence));
+        let Some((_, file)) = held.iter().find(|(held, _)| *held == name) else {
+            return Ok(false);
+        };
+        let mut file = file;
+        let mut bytes = Vec::with_capacity(rows.len());
+        file.rewind()?;
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes == rows)
     }
     fn boundary(&self, name: &str, stage: &str) -> io::Result<()> {
         self.store
@@ -292,8 +307,10 @@ impl Backend for History<'_> {
         if self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected {
             return Err(deny());
         }
-        let until = self.until.unwrap_or_else(|| Instant::now() + HELD_RENAME);
+        let until = self.until.get();
+        let until = until.unwrap_or_else(|| Instant::now() + HELD_RENAME);
         crate::held_file::rename_over(&self.store.root, &f, ACTIVE, until)?;
+        self.until.set(None);
         self.boundary("active", "renamed")?;
         f.sync_all()?;
         drop(f);
@@ -363,7 +380,7 @@ impl Store {
         let mut held = None;
         while self.may_finish_roll() {
             let b = History {
-                until: Some(until),
+                until: Cell::new(Some(until)),
                 ..History::new(self)
             };
             match self.journal_view(&b) {
@@ -519,12 +536,13 @@ impl Store {
     /// `journal_reserve` once more, after it failed for `expected` and
     /// `needed`, before the request has written a row. It reads the journal
     /// again. If the roll of these rows is what failed, that read finishes it,
-    /// and the new journal has the room. It finishes no other roll and accepts
-    /// no other rows.
+    /// and the new journal has the room. It finishes no other roll, and accepts
+    /// a new journal only after a last segment of exactly these rows.
     ///
     /// The failure dropped the head, so the whole history is authenticated
     /// again. It does not begin when the last time that took is longer than
-    /// what is left until `until`, and it opens and writes no file later.
+    /// what is left until `until`, and it opens and writes no file later, except that a
+    /// roll whose journal is renamed is still read back.
     pub(in crate::installed) fn journal_reserve_again(
         &self,
         expected: Option<&[u8]>,
@@ -534,7 +552,7 @@ impl Store {
         let ends = until.checked_sub(self.authenticated.get());
         crate::held_file::left(ends.ok_or_else(deny)?)?;
         let b = History {
-            until: Some(until),
+            until: Cell::new(Some(until)),
             rows: Some(expected.unwrap_or_default()),
             ..History::new(self)
         };
@@ -542,7 +560,10 @@ impl Store {
             return self.reserve_in(b, expected, needed);
         }
         let (view, kept) = self.journal_view(&b)?;
-        if !view.tail.is_empty() {
+        // An older journal can have no rows either, and the request's rows
+        // are nowhere then.
+        let sealed = b.sealed_rows(kept.sealed.sequence(), expected.unwrap_or_default())?;
+        if !view.tail.is_empty() || !sealed {
             return Err(deny());
         }
         self.keep(kept, b);
