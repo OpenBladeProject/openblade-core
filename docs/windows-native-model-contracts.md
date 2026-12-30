@@ -152,6 +152,8 @@ The mutation workers never look for a collection.
   A "Check current state" does not wait for the pause (`Queries::at_once`), and a
   change's own job would not either. It counts when it fails, and no failure ends
   a pause early.
+  A read that the pause skips sent nothing, so the status does not count it as a
+  failed reading (`ReviewedQuery::waited`).
   A completed rejection is an answer, as it is for its ID. Each of the last
   four candidate sets that failed has its own pause, so a collection that comes
   and goes cannot reset it.

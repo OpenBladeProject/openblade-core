@@ -114,13 +114,16 @@ impl Cadence {
         }
     }
 
-    /// An adapter round ended without a class. Beside a reason that stands,
-    /// managed blocks writes for it until the device is observed again
-    /// (`PublishCompletedUnresolvedPowerClassification`); a reason that comes
-    /// after the round does not. Returns whether that is news.
+    /// An adapter round ended without a class. Beside a reason that `stood`
+    /// before its last job and still stands, managed blocks writes for it until
+    /// the device is observed again
+    /// (`PublishCompletedUnresolvedPowerClassification`). A reason that comes
+    /// after the round does not, and neither does the one this round's own job
+    /// gives: managed's samples are no observation, so one missed reply there
+    /// blocks nothing. Returns whether that is news.
     #[cfg(feature = "service-power-observation-v1")]
-    pub(super) fn found_no_class(&self) -> bool {
-        let doubted = self.transient().is_some();
+    pub(super) fn found_no_class(&self, stood: bool) -> bool {
+        let doubted = stood && self.transient().is_some();
         self.classless.replace(doubted) != doubted
     }
 

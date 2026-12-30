@@ -224,9 +224,20 @@ async fn classifications_publish_and_apply_as_managed_recorded() {
     assert_eq!(replayed, 11);
 }
 
-/// A round that finds no class blocks nothing while the laptop answers. One
-/// whose reading of the laptop failed too leaves both in doubt, which blocks
-/// writes until a reading succeeds, with the charger still unnamed.
+/// One round whose own reading of the laptop fails, which ends it without a
+/// class.
+async fn lost_round(rig: &Rig) {
+    rig.port.state.lock().unwrap().zone_replies = [[0xff; 2]; 8].into();
+    observer(rig).age_for_tests(INTERVAL, true);
+    tick(rig).await;
+    rig.port.state.lock().unwrap().zone_replies.clear();
+}
+
+/// A round that finds no class blocks nothing while the laptop answers, and
+/// neither does one missed reply in its own reading. While that reading is in
+/// doubt already, both are, which blocks writes until a reading succeeds, with
+/// the charger still unnamed. The pause of the thermal reads takes no round, so
+/// it changes neither.
 #[tokio::test]
 async fn a_round_without_a_class_beside_a_failed_reading_blocks_writes() {
     let rig = observed().await;
@@ -234,14 +245,19 @@ async fn a_round_without_a_class_beside_a_failed_reading_blocks_writes() {
     adapter(&rig, None);
     round(&rig).await;
     assert_eq!(status(&rig)["writesBlocked"], false);
-    rig.port.state.lock().unwrap().zone_replies = [[0xff; 2]; 8].into();
-    observer(&rig).age_for_tests(INTERVAL, true);
-    tick(&rig).await;
-    rig.port.state.lock().unwrap().zone_replies.clear();
-    for status in [status(&rig), refreshed(&rig).await] {
-        assert_eq!(status["observationReason"], 2, "{status}");
-        assert_eq!(status["writesBlocked"], true, "{status}");
+    for blocked in [false, true] {
+        lost_round(&rig).await;
+        for status in [status(&rig), refreshed(&rig).await] {
+            assert_eq!(status["observationReason"], 2, "{status}");
+            assert_eq!(status["writesBlocked"], blocked, "{status}");
+        }
     }
+    rig.reader.pause_thermal_reads_for_tests();
+    let taken = samples(&rig);
+    round(&rig).await;
+    assert_eq!(samples(&rig), taken);
+    assert_eq!(status(&rig)["observationReason"], 2);
+    assert_eq!(status(&rig)["writesBlocked"], true);
     assert_eq!(replied(&rig).await["writesBlocked"], false);
     assert_eq!(status(&rig)["observationReason"], 3);
     rig.stop().await;
@@ -271,6 +287,11 @@ async fn a_step_windows_contradicts_blocks_writes_until_the_charger_is_named() {
         assert_eq!(writes(&rig), before);
         assert_eq!(refreshed(&rig).await["writesBlocked"], true, "fans {fans}");
         adapter(&rig, Some(FULL));
+        // No round is taken while the thermal reads pause, so the doubt stays.
+        rig.reader.pause_thermal_reads_for_tests();
+        round(&rig).await;
+        assert_eq!(status(&rig)["writesBlocked"], true, "fans {fans}");
+        rig.reader.end_thermal_pause_for_tests();
         round(&rig).await;
         assert_eq!(status(&rig)["writesBlocked"], false, "fans {fans}");
         rig.stop().await;

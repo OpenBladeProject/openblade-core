@@ -1614,13 +1614,13 @@ The flag is true when any of these holds:
 | Managed owner | Native condition |
 |---|---|
 | Device not verified (`DeviceVerified`) | `deviceVerified` false |
-| Third failed reading in a row of a present device (`PublishVerifiedDeviceObservationFailure`, 18662) | the same count (`Cadence::reads_failed`), until a reading succeeds. The first two only give a transient reason |
+| Third failed reading in a row of a present device (`PublishVerifiedDeviceObservationFailure`, 18662) | the same count (`Cadence::reads_failed`), until a reading succeeds. The first two only give a transient reason, and a read that the pause after unanswered reads skips is no reading |
 | Pending write confirmations (`pendingWriteConfirmations`), `HasWriteUncertaintyOwner` | a mutation record is Fenced or its permit is unsettled (`ReadSource::settled`), or a saved thermal or battery row is unsettled (`Storage::pending`, read through `ReadSource::write_fence`). A row that its own running job keeps open is not in doubt yet |
 | `hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending` | managed's journal is not absent or Relinquished, or cannot be read (`HyperBoostStatus::journal_blocked`, `restore_pending`); an unreadable journal keeps the last answer, or blocks with none |
 | `laptopControlExecutor.RequiresReconciliation` | a pending one-shot record (`ReadSource::one_shot_control_pause`) |
 | Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`ReadSource::fan_stop_fenced`) |
 | Unconfirmed power, unless unclassified external with fresh presence (18577, 12982) | `activePowerSource` 3, or a retained class, without Windows AC online (`with_external_power_presence`) |
-| Unclassified charger beside a transient reason (`PublishCompletedUnresolvedPowerClassification`, 13030) | an adapter round found no class while a missed probe or a failed reading was being repeated, until the laptop is observed again (`Cadence::classless`) |
+| Unclassified charger beside a transient reason (`PublishCompletedUnresolvedPowerClassification`, 13030) | an adapter round found no class while a missed probe or an earlier failed reading was being repeated, until the laptop is observed again (`Cadence::classless`). The failure of the round's own reading is a new reason, and does not count there |
 | Owned HyperBoost on external power (18577-18584, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3 or a retained class, with or without presence |
 | Conflicting adapter classes (`IsUnclassifiedExternalContext` false) | the last round's samples differed ([Periodic adapter classification](#periodic-adapter-classification)), or a step's reading gave a battery class that Windows contradicts (`retain_contradicted_power`) |
 | None: managed keeps no owner history | `controlsOffReason` names a cause that lasts for the process, a recovery-only one and a laptop without a native writer included ([restart continuity](windows-native-package-epochs.md#restart-continuity)) |
@@ -1642,6 +1642,16 @@ Differences from managed:
 - A saved row stays pending until the handback, where managed clears its
   unconfirmed write at an independent readback, so the flag stays true longer
   than managed's after an unresolved submission.
+- The third failed reading comes later, since native [pauses](windows-rust-development-service.md#phase-10n-ownership-binding)
+  its reads for 15 s after the second. With a client that polls every 2 s,
+  managed blocks at second 4 of a silent laptop and native at second 18. A
+  change requested in between still takes its own readings, which fail.
+- The block also ends later. Managed's next poll reads the laptop that answers
+  again. Native's waits for the end of the pause, which after a long silence is
+  up to 5 minutes, or for an explicit check of the current state. One or two
+  missed replies never block, in either.
+- No adapter round is taken during that pause, so a doubt about the charger
+  that blocks writes stays until the first round after it.
 - An unconfirmed lighting write does not block
   ([Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)).
 

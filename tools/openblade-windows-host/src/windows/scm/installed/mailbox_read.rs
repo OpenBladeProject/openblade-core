@@ -2582,8 +2582,13 @@ impl ReadSource {
     /// The adapter round that just ended found no class
     /// (`Cadence::found_no_class`).
     #[cfg(feature = "service-power-observation-v1")]
-    pub(super) fn found_no_class(&self) -> bool {
-        self.verification.found_no_class()
+    pub(super) fn found_no_class(&self, stood: bool) -> bool {
+        self.verification.found_no_class(stood)
+    }
+    /// Whether the status names a transient reason.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn in_doubt(&self) -> bool {
+        self.verification.transient().is_some()
     }
     /// Publishes the retained status again after what it projects changed.
     #[cfg(feature = "service-power-observation-v1")]
@@ -2852,6 +2857,7 @@ impl ReadSource {
                 .authorize()
                 .filter(|admission| !paused && source.driver_mode.due(*admission, job));
             let reviewed = crate::discovery::performance::ReviewedQuery::new(windows_on_battery);
+            let waited = reviewed.clone();
             let result = if paused {
                 Ok(None)
             } else {
@@ -3009,7 +3015,9 @@ impl ReadSource {
                 if source.lease.authorize() != admitted || admitted.is_none() {
                     return Ok(None);
                 }
-                if !paused {
+                // A read either pause skipped sent nothing, so it is neither a
+                // failure nor an answer.
+                if !paused && !waited.waited() {
                     source.verification.failed();
                 }
                 source.decorate(&publisher, None)?;

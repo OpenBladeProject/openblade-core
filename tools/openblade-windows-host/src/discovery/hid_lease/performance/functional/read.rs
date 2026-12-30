@@ -33,6 +33,8 @@ pub(crate) struct ReviewedQuery {
     /// selector means another preset there.
     pub(crate) on_battery: fn() -> bool,
     reading: Arc<Mutex<Option<ModelObservation>>>,
+    /// The kept collection's pause skipped the read.
+    waited: Arc<AtomicBool>,
 }
 
 impl ReviewedQuery {
@@ -40,7 +42,28 @@ impl ReviewedQuery {
         Self {
             on_battery,
             reading: Arc::default(),
+            waited: Arc::default(),
         }
+    }
+
+    /// What the job's read ended with. Only a reading and a pause matter to the
+    /// caller.
+    pub(in super::super) fn end(&self, read: Result<ModelObservation, Refusal>) {
+        match read {
+            Ok(observation) => self.publish(observation),
+            Err(Refusal::Paused) => self.wait(),
+            Err(_) => {}
+        }
+    }
+
+    pub(crate) fn wait(&self) {
+        self.waited.store(true, Ordering::Release);
+    }
+
+    /// Whether the job sent nothing because the pause after an earlier attempt
+    /// still ran.
+    pub(crate) fn waited(&self) -> bool {
+        self.waited.load(Ordering::Acquire)
     }
 
     pub(crate) fn publish(&self, observation: ModelObservation) {
@@ -247,16 +270,16 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
     }
 }
 
-/// A worker whose job reads `observation`'s laptop, for the tests of what the
+/// A worker whose job ends as `read` tells the query, for the tests of what the
 /// Service publishes.
 #[cfg(test)]
 pub(crate) fn reviewed_worker(
-    observation: impl Fn() -> Option<ModelObservation> + Send + Sync + 'static,
+    read: impl Fn(&ReviewedQuery) + Send + Sync + 'static,
 ) -> super::super::Worker<super::super::ReadAdmission> {
     super::super::Worker::new(
         move |job: Job| {
-            if let (Some(query), Some(observation)) = (&job.queries.reviewed, observation()) {
-                query.publish(observation);
+            if let Some(query) = &job.queries.reviewed {
+                read(query);
             }
             Ok(None)
         },

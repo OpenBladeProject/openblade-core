@@ -79,6 +79,8 @@ impl Runtime {
         };
         // The sample may take most of the gap a sleep is told by.
         self.running();
+        // The job is a whole read of its own, so its failure is a new reason.
+        let stood = reader.in_doubt();
         let (deadline, read) = reader.power_class_read(publisher, generation);
         if let Ok(Err(error)) = timeout_at(deadline, read).await
             && is_fatal_admission(&error)
@@ -109,7 +111,7 @@ impl Runtime {
                 });
             }
             Verdict::Unclassified => {
-                doubted = reader.found_no_class();
+                doubted = reader.found_no_class(stood);
                 storage.retain_power(generation, PowerClass::Retained)?;
             }
             Verdict::Conflicting => storage.retain_power(generation, PowerClass::Conflicting)?,

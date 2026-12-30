@@ -2378,8 +2378,10 @@ Differences from managed:
 - Managed counts a read failure at its next observation, which the tray or the
   periodic loop asks for. A verified native device whose read failed owes the
   next one when the pause after a failed read ends, until one succeeds or the
-  third fails. With an unanswering device that is about 45 to 55 s, where
-  managed's third failed poll takes a few seconds.
+  third fails. With an unanswering device that is about 45 to 55 s, or 18 s
+  while a client polls every 2 s, where managed's third failed poll takes a few
+  seconds. Writes stay open until then
+  ([Writes blocked](windows-native-thermal-mutation.md#writes-blocked)).
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
 - `serviceVersion` is managed's for a Stable package (`X.Y.Z+<rev>`) and a Nightly

@@ -437,9 +437,9 @@ async fn failed_probes_and_reads_publish_managed_s_reasons() {
     assert_eq!(replayed, 8);
 }
 
-/// An adapter round that finds no class blocks only beside a reason that
-/// stands, until the device is observed again. A reason that comes later adds
-/// nothing, and neither does a new one after the first ended.
+/// An adapter round that finds no class blocks only beside a reason that stood
+/// before its own job, until the device is observed again. A reason that comes
+/// later adds nothing, and neither does a new one after the first ended.
 #[cfg(all(
     feature = "service-thermal-mutation-v1",
     feature = "service-power-observation-v1"
@@ -449,13 +449,16 @@ async fn a_round_without_a_class_blocks_only_beside_a_standing_reason() {
     let rig = Rig::new();
     let blocked = |statuses: [Value; 2]| statuses[0]["writesBlocked"].clone();
     read(&rig).await;
-    rig.source.found_no_class();
+    rig.source.found_no_class(rig.source.in_doubt());
     assert_eq!(blocked(probed(&rig, false)), false);
-    rig.source.found_no_class();
+    // The round's own job missed: nothing stood before it.
+    rig.source.found_no_class(false);
+    assert_eq!(blocked(rig.published()), false);
+    rig.source.found_no_class(rig.source.in_doubt());
     assert_eq!(blocked(probed(&rig, false)), true);
     assert_eq!(blocked(probed(&rig, true)), false);
     assert_eq!(blocked(probed(&rig, false)), false);
-    rig.source.found_no_class();
+    rig.source.found_no_class(rig.source.in_doubt());
     read(&rig).await;
     unanswered_read(&rig).await;
     assert_eq!(rig.published()[0]["observationReason"], 2);
