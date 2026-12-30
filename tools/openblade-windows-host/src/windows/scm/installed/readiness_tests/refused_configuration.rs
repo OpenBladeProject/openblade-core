@@ -154,7 +154,7 @@ async fn no_request_writes_beside_a_refused_configuration() {
     fresh_observe(&rig).await;
     let before = bytes(&files);
     for (n, mut request) in requests.into_iter().enumerate() {
-        request["version"] = json!(94);
+        request["version"] = json!(95);
         request["requestId"] = json!(id(n + 1));
         let name = request["operation"].as_str().unwrap().to_owned();
         assert_refused(&name, &rig.request(request).await);

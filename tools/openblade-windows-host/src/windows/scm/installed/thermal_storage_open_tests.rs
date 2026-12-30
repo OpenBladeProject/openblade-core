@@ -114,6 +114,8 @@ fn a_refused_store_opens_with_its_journal() {
         let storage = open(files);
         assert!(storage.refused(), "{name}");
         assert_eq!(storage.pending(), name != "read", "{name}");
+        // No record of a change was lost.
+        assert!(!storage.journal_held(), "{name}");
         #[cfg(all(
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"

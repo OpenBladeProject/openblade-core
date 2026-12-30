@@ -15,7 +15,6 @@ const BATTERY: u8 = 0;
 /// An adapter level the reviewed table does not classify.
 const UNCLASSIFIED: u8 = 0x10;
 const FIXED: u8 = 1;
-const CURVE: u8 = 2;
 const MAXIMUM: u8 = 3;
 const HYPERBOOST_ROW: i64 = 100;
 const CLASS_CHANGED: &str = "The power source changed before the saved fan setting could be applied; no fan setter was submitted.";
@@ -357,31 +356,29 @@ async fn the_returned_fans_are_owned_until_they_are_handed_back() {
     rig.stop_in_hyperboost().await;
 }
 
-/// Saved fans without a reviewed recipe: manual fans under Custom, and a
-/// curve on battery. The exit is written and confirmed, no fan row or setter
-/// follows, and the reply names the reason.
+/// Saved fans without a reviewed recipe: manual fans under Custom. The exit is
+/// written and confirmed, no fan row or setter follows, and the reply names
+/// the reason. A curve saved for battery is no such case: the store refuses
+/// those profiles (`validate`), as managed does.
 #[tokio::test]
 async fn saved_fans_without_a_recipe_leave_the_exit_confirmed() {
-    let custom = files_with(5, FIXED);
-    for (files, actual, preset) in [(custom, FULL, 5), (files_with(3, CURVE), BATTERY, 3)] {
-        let rig = in_hyperboost(files, actual);
-        let reply = hyperboost(&rig, 1, false).await;
-        assert_eq!(reply["result"], not_restored(NO_RECIPE), "{preset}");
-        let (exit, fans) = split(&rig);
-        assert_eq!(exit.last(), Some(&5), "{preset}");
-        assert!(fans.is_empty(), "{preset}: {fans:?}");
-        assert!(
-            setters(&rig)
-                .iter()
-                .all(|(_, sent)| sent.get(3) == Some(&0))
-        );
-        let status = rig.get().await;
-        assert!(hyperboost_off(&status), "{preset}: {status}");
-        assert_eq!(performance(&status), preset);
-        assert_eq!(status["status"]["confirmedState"]["fans"], 0);
-        assert!(!pending(&rig), "{preset}");
-        rig.stop().await;
-    }
+    let rig = in_hyperboost(files_with(5, FIXED), FULL);
+    let reply = hyperboost(&rig, 1, false).await;
+    assert_eq!(reply["result"], not_restored(NO_RECIPE));
+    let (exit, fans) = split(&rig);
+    assert_eq!(exit.last(), Some(&5));
+    assert!(fans.is_empty(), "{fans:?}");
+    assert!(
+        setters(&rig)
+            .iter()
+            .all(|(_, sent)| sent.get(3) == Some(&0))
+    );
+    let status = rig.get().await;
+    assert!(hyperboost_off(&status), "{status}");
+    assert_eq!(performance(&status), 5);
+    assert_eq!(status["status"]["confirmedState"]["fans"], 0);
+    assert!(!pending(&rig));
+    rig.stop().await;
 }
 
 /// Requests that restore no saved intent touch no fans either: HyperBoost

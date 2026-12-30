@@ -295,6 +295,13 @@ async fn a_refused_configuration_advises_no_request_it_refuses() {
     );
     assert!(!shown.contains(UNAPPLIED), "{shown}");
     assert_eq!(status["status"]["fanOverride"]["value"], 1, "{status}");
+    // Neither do clients see it while a refresh is late.
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    assert_eq!(late["status"]["activePowerSource"], 1, "{late}");
+    assert_eq!(late["status"]["fanOverride"]["value"], 1, "{late}");
+    assert!(!message(&late).contains(UNAPPLIED), "{late}");
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
     rig.stop().await;
 }
 

@@ -597,12 +597,12 @@ impl CustodialMemory {
     }
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
-/// The progress of the journal's last row.
+/// The progress of the journal's last row, or none for one that is no row.
 fn last_progress(journal: &[u8]) -> Option<u64> {
     let line = journal
         .split(|byte| *byte == b'\n')
         .rfind(|line| !line.is_empty())?;
-    serde_json::from_slice::<Value>(line).unwrap()["progress"].as_u64()
+    serde_json::from_slice::<Value>(line).ok()?["progress"].as_u64()
 }
 fn custody_admits(admitted: bool) -> io::Result<()> {
     admitted
