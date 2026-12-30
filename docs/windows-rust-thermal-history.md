@@ -222,9 +222,9 @@ then ends before its first setter, because its own authorization is gone. The
 second try finishes only a roll that this process began, of exactly the rows
 that the request saw, and it takes a journal as the new one only if its last
 sealed segment holds exactly those rows. A lack of room that is known, or lost
-custody, is not tried again. An owner record that another program has open when
-the reservation begins is not lost custody yet; one that is still held at the
-second try is.
+custody, is not tried again. A program that opens the owner record that every try
+proves first does not end the custody, because the Service keeps that record open
+itself ([Package epochs](windows-native-package-epochs.md)).
 
 The rename of the new journal waits for whoever holds one of its files, half a
 second for a request and one second at most at a Stop

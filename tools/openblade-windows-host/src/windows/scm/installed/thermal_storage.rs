@@ -1955,11 +1955,9 @@ impl Storage {
         use super::ownership::durable::held_elsewhere;
         use super::thermal_mutation::is_fatal_admission;
         use crate::thermal_history::known_capacity_refusal;
-        // An owner record that another program has open is not a lost custody.
-        let lost = |error: &io::Error| is_fatal_admission(error) && !held_elsewhere(error);
         let journal = s.journal.as_deref();
         let reserved = self.files.reserve(journal, needed).or_else(|error| {
-            if known_capacity_refusal(&error) || lost(&error) {
+            if known_capacity_refusal(&error) || is_fatal_admission(&error) {
                 return Err(error);
             }
             let left = until.saturating_duration_since(Instant::now());
@@ -1970,7 +1968,7 @@ impl Storage {
             self.files
                 .reserve_again(journal, needed, until)
                 .map_err(|again| {
-                    let known = known_capacity_refusal(&again) || lost(&again);
+                    let known = known_capacity_refusal(&again) || is_fatal_admission(&again);
                     if known { again } else { error }
                 })
         });

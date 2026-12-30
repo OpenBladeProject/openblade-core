@@ -675,9 +675,8 @@ fn a_stop_finishes_the_roll_that_a_request_could_not() {
             );
             assert_eq!(own.last.as_ref().unwrap().phase, Phase::Active);
         } else {
-            // Or it has the owner record open, which every read proves first.
-            let record = super::super::history::record_name(2);
-            *holder.lock().unwrap() = Some(File::open(root.path(&record)).unwrap());
+            // Or it has the journal open as the process stops.
+            *holder.lock().unwrap() = Some(File::open(root.path(ACTIVE)).unwrap());
         }
         // It lets go while the Stop still has time.
         let letting_go = std::thread::spawn(move || {
@@ -847,13 +846,10 @@ fn a_request_waits_for_another_program_once() {
 
 /// What the second try cannot settle ends the request with the failure it had
 /// first. A refusal for capacity is known in either try, and only it leaves
-/// the store usable. Neither it nor lost custody is tried again; an owner record
-/// that another program has open is not lost.
+/// the store usable. Neither it nor lost custody is tried again.
 #[test]
 fn a_reservation_that_fails_twice_ends_as_its_first_try() {
-    use crate::installed::readiness::thermal_mutation::{
-        fatal_admission, fatal_admission_over, is_fatal_admission,
-    };
+    use crate::installed::readiness::thermal_mutation::{fatal_admission, is_fatal_admission};
     use openblade_domain::thermal_mutation::Progress;
     let capacity = crate::thermal_history::capacity_refusal;
     let known = crate::thermal_history::known_capacity_refusal;
@@ -906,21 +902,6 @@ fn a_reservation_that_fails_twice_ends_as_its_first_try() {
     );
     assert!(is_fatal_admission(&error) && tries == 2);
     assert!(prepare(&storage, 2).is_err());
-
-    let held = || io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION);
-    let held = || fatal_admission_over("held", held());
-    let (_root, storage, error, tries) = open(io::ErrorKind::StorageFull.into(), Some(held()));
-    assert_eq!((error.kind(), tries), (io::ErrorKind::StorageFull, 2));
-    assert!(prepare(&storage, 2).is_err());
-
-    let root = OwnerRoot::new("history-reserve-owner-held");
-    let files_ = tried(Arc::new(Mutex::new(root.active('7'))));
-    *files_.first.lock().unwrap() = Some(held());
-    let times = files_.times.clone();
-    let storage = Storage::open(Box::new(files_), USER).unwrap();
-    prepare(&storage, 1).unwrap();
-    let tries = times.lock().unwrap().clone();
-    assert!(tries[1] - tries[0] >= crate::sealed_files::HELD_RETRY);
 }
 
 /// The second try begins only when the last authentication of the history
