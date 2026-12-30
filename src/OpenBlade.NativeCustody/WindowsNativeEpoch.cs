@@ -110,6 +110,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             // After the owner admission above has named any record it cannot read.
             NativeOwnerCustody.RequireOpenableForIncoming(files);
             using var legacyAdmission = prefix is null ? null : WindowsManagedMailboxRun.AcquireLegacyExclusion(prefix, storage);
+            NativePackageOrder.RequireNotOlder(files, package.Authenticator, package);
             using var handoff = package.Service.RequiresMailboxHandoff
                 ? (managedTransfer ?? throw new IOException("A real managed transport handoff is required for native observation.")).AcquireForBegin(package, request) : null;
             if (prefix is not null)

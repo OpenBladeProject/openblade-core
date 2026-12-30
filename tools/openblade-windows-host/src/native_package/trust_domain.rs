@@ -9,7 +9,9 @@ use std::io;
 
 /// Release signing keys: the key and a spare, each as base64 of its P-256
 /// SPKI. The list is empty, so every Release package is refused. It may only
-/// grow: records signed by a removed key can never be read again.
+/// grow: records signed by a removed key can never be read again. The managed
+/// list also marks the keys that are for records only. This one does not,
+/// because these readers open only what Setup already admitted.
 pub(super) const RELEASE_KEYS: &[&str] = &[];
 /// The installation every release shares. No LocalDev enrollment, package or
 /// record may carry it.

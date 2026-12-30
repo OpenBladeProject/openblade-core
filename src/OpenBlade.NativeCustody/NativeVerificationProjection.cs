@@ -22,13 +22,27 @@ internal static class NativeVerificationProjection
         return (installation, f[3], f[4]);
     }
 
+    // Either domain, for managed history: the domain and the installation that a
+    // kept projection names. This checks the shape only. The domain that opens
+    // the history then authenticates the package behind it.
+    internal static (NativeTrustDomain Domain, Guid Installation) ReadKept(byte[] bytes)
+    {
+        string[] f = NativeCanonical.ParseLines(bytes, Header, 7);
+        if (f[0] != nameof(NativeTrustDomain.Release)) { return (NativeTrustDomain.LocalDev, Parse(bytes).Installation); }
+        if (NativeCanonical.Digest(NativeCanonical.Base64(f[4], Header)) != f[3] || !bytes.AsSpan().SequenceEqual(NativeReleaseTrust.Projection(f[3], f[4])))
+        { throw new InvalidDataException("Native public verification projection differs."); }
+        return (NativeTrustDomain.Release, Guid.Parse(NativeReleaseTrust.Installation));
+    }
+
+    internal static bool IsRelease(byte[] kept) => ReadKept(kept).Domain == NativeTrustDomain.Release;
+
     // Release. The projection must be exactly the one of a trusted key, so it
     // never brings a key of its own.
-    internal static (string Id, string Spki) ParseRelease(byte[] bytes, NativeReleaseTrust trust)
+    internal static NativeReleaseKey ParseRelease(byte[] bytes, NativeReleaseTrust trust)
     {
         foreach (var key in trust.Keys)
         {
-            if (bytes.AsSpan().SequenceEqual(NativeReleaseTrust.Projection(key))) { return key; }
+            if (bytes.AsSpan().SequenceEqual(NativeReleaseTrust.Projection(key.Id, key.Spki))) { return key; }
         }
         RequireNotOf(NativeTrustDomain.LocalDev, NativeTrustDomain.Release, NativeCanonical.ParseLines(bytes, Header, 7)[0]);
         throw new InvalidDataException("Native release verification projection names no built-in release key.");

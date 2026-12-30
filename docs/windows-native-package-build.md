@@ -168,6 +168,11 @@ Remove-Item Env:OPENBLADE_REGENERATE_NATIVE_BUILT_PACKAGE
 
 The test signs a new recording with a new key that it does not keep.
 
+`NativeReleasePackageTests` does the same for a stable release, a nightly release and an
+earlier release signed by the spare key, in `native-package-release-v1.json`. Set
+`OPENBLADE_REGENERATE_NATIVE_RELEASE_PACKAGES` to the path of that file to record it
+again. No build trusts the keys in it.
+
 ## Add a role
 
 The script takes the roles from the role build, which reads

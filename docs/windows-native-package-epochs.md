@@ -55,7 +55,8 @@ recipe and their existing admission, rather than inheriting another backend.
 
 C# and Rust know a second domain for signed releases, Release. Its list of
 built-in public keys is empty in both languages, so every Release package is
-refused, and no Service, Setup or tool asks for the domain yet.
+refused. `ReleaseNativePackageTrust` is the C# code that will open them once a key is
+listed. No Service, Setup or tool uses it yet.
 
 | | LocalDev | Release |
 |---|---|---|
@@ -83,7 +84,11 @@ message that names both. Rust reads either domain, so it does the same when the
 manifest is of another domain than its record.
 
 The key list can hold a spare next to the signing key. Keys may only be added:
-the records of a removed key could never be read again. A malformed or repeated key
+the records of a removed key could never be read again. A key that must sign nothing
+more, for example because it leaked, is marked for records only in the C# list. It
+still opens the kept history and the installed package, and no package that is new to
+the computer. The Rust list has no mark, because Rust opens only packages that Setup
+already admitted. The mark changes no stored record. A malformed or repeated key
 makes the whole list untrusted and leaves LocalDev alone. Tests use throwaway keys
 that product builds cannot reach: the C# test factory is compiled only with
 OPENBLADE_NATIVE_PACKAGE_TESTS, and the Rust production reader passes only its
@@ -91,6 +96,54 @@ constant list. `native-release-trust-v1.json` holds the inputs, verdicts and rea
 that both languages replay. `NativeReleaseTrustVectorGenerator` in
 OpenBlade.Deployment.Tests makes the whole file with new throwaway keys, whose private
 halves are never stored; its comment says how to run it.
+
+Which keys count depends on where C# finds the package:
+
+| Package | Release keys that count |
+|---|---|
+| New to the computer, native or managed | Every key that is not for records only |
+| The cached managed version that the Service enrolls when it starts | The same |
+| The managed version that already ran, which a native one follows | Every key |
+| Kept with a `verification.bin` or a run history | The one key that the record names |
+
+Without such a record the key is the one whose signature the package carries, looked up
+in the list. The `verification.bin` of that key is then kept with the package. LocalDev
+takes the one enrolled key in every case.
+
+The installer registers the version words: X.Y.Z for a stable release and X.Y.Z.N for a
+nightly one. A package whose installer registers another version than its manifest signs
+is refused.
+
+Managed history is read by its shape in either domain, and one history never holds
+both. The trust domain that opens it then authenticates the packages behind it, so a
+LocalDev build still refuses the history of a release. For LocalDev the record of a
+managed version must also equal that of the native version that followed it. For
+releases the two may name different keys, because each must be in the built-in list: a
+native version can follow a managed one that the spare signed.
+
+### The order of packages
+
+The `sequence` in the manifest is the only order. For a release it is the time of
+signing in UTC seconds, one order for Stable and Nightly. The step that signs a release
+must refuse a value that is not above the newest published one, and one well above the
+current time, because a computer that ran it refuses every later release. A LocalDev
+build takes the larger of the last value plus one and the current time in .NET ticks.
+Version words are not compared.
+
+A native package never starts below the highest `sequence` that ran in the store,
+because the journals there can be newer than it can read. An equal `sequence` is a
+repair and must have the same signed manifest. Setup checks this before it changes
+anything, and the preparation of the epoch checks it again before it reserves one.
+Setup of a managed version is not part of this order.
+
+What ran comes from the store itself. An epoch may have run when it has a submission,
+a Committed record or an entry in `attempts` besides its lock, or when it was selected
+and has no `attempts` folder. For each one Setup follows the digests from the selection
+and `origin.bin` to `package.bin` and `release.json` and checks the signature in its
+own trust domain. An epoch that was prepared and never started does not count.
+
+When any of this is missing, changed, unreadable or of the other domain, Setup refuses
+every native package, also a newer one, and changes nothing.
 
 ## Records and publication
 
