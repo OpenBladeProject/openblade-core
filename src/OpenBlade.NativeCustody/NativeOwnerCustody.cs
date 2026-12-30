@@ -56,26 +56,33 @@ internal static class NativeOwnerCustody
     }
     // Whether an incoming native build can open the owner directory that it inherits.
     // Setup asks before it stops anything, while the installed Service may still write
-    // there, so this looks at names alone. RequireInheritable asks the rest.
+    // there, so this looks at names alone. RequireInheritable asks the rest. A build
+    // without a mailbox role never opens the directory, whatever is in it: it is what
+    // repairs a crashed native version.
     internal static void RequireOpenableForIncoming(WindowsNativeEpochFiles files, NativeArtifact incoming)
     {
+        if (!incoming.RequiresMailboxHandoff) { return; }
         WindowsNativeDriverModeHistory.Record.RequireOpenableBy(files, incoming);
         WindowsNativeOneShotHistory.Record.RequireOpenableBy(files, incoming);
-        // An observation Service opens an empty owner history only (durable_owner.rs
-        // acquire_empty_read_history). One without a mailbox role never opens it, and
-        // is what repairs a crashed native version.
+        // An observation Service opens an empty owner history only, and to it every
+        // other name is an owner record (owner_history.rs load_history, durable_owner.rs
+        // acquire_empty_read_history).
         string owner = Path.Combine(files.Root, "owner");
-        if (incoming.ReadOnlyMailbox && Directory.Exists(owner) && Directory.EnumerateFileSystemEntries(owner).Any(path => WindowsNativeThermalHistory.IsNamespace(Path.GetFileName(path))))
-        { throw NotOpenable("performance and fan record"); }
+        if (incoming.ReadOnlyMailbox && Directory.Exists(owner) && Directory.EnumerateFileSystemEntries(owner)
+            .Any(path => Path.GetFileName(path) is not ("writer.lock" or RecordStageName or NativeSealedOwnerRuns.StageName)))
+        { throw NotOpenable("control record"); }
     }
     // Whether an incoming native build may take over what the lease holds: it reads
     // every record, and none is in doubt. A change nobody confirmed is in doubt until
     // managed took it over, and then managed answers for it (SetupSwitchFromManaged).
     // The caller has changed nothing yet, so a refusal keeps the installed version.
+    // A build without a mailbox role settles nothing and loses nothing: what is in
+    // doubt stays in the handback of the version that left it, for managed to answer.
     internal static void RequireInheritable(WindowsNativeEpochFiles files, OwnerLease owner, NativeArtifact incoming)
     {
+        if (!incoming.RequiresMailboxHandoff) { return; }
         RequireOpenableForIncoming(files, incoming);
-        if (incoming.ThermalMutation && !owner.Thermal.ReadBy(incoming)) { throw NotOpenable("HyperBoost record"); }
+        if (!owner.Thermal.ReadBy(incoming)) { throw NotOpenable("HyperBoost record"); }
         var managed = new NativeHandbackTakeovers(files, owner.References, throughLast: true);
         bool driverMode, oneShot;
         try

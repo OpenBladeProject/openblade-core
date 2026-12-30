@@ -26,6 +26,8 @@ internal sealed record NativeOneShotEntry(int Control, bool? Enabled, int? Mode,
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeOneShotHistory
 {
+    // one_shot_mutation.rs VERSION. The format's name ends in it.
+    internal const int Version = 2;
     internal static readonly NativeOwnerStagedRecord Record = new("laptop-control-pending.json", "one-time laptop-control", 8192,
         "service-one-shot-laptop-controls-v1", "laptop-control-record-v2");
     private const int StartupAnimation = 0, FunctionKeyPrimary = 1, GamingMode = 2, MicrophoneMuteIndicator = 3;
@@ -87,7 +89,7 @@ internal sealed class WindowsNativeOneShotHistory
         using var document = JsonDocument.Parse(bytes);
         var e = document.RootElement;
         WindowsNativeHandback.Members(e, "Version", "Machine", "Identity", "Entries");
-        if (e.GetProperty("Version").GetInt32() != 2) { throw Invalid(); }
+        if (e.GetProperty("Version").GetInt32() != Version) { throw Invalid(); }
         string Bounded(string name) => e.GetProperty(name).GetString() is { Length: <= 256 } text && !string.IsNullOrWhiteSpace(text) ? text : throw Invalid();
         _ = Bounded("Machine");
         string identity = Bounded("Identity");

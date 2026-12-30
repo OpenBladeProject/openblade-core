@@ -66,7 +66,7 @@ public sealed class NativeStandingRehearsalTests : IDisposable
         _ = computer.Windows.LeaveStanding(end);
         var (windows, files, store) = (computer.Windows.State, computer.InstalledFiles(), Store(computer));
 
-        var refused = await Assert.ThrowsAsync<NativeRecoveryException>(() => computer.InstallNativeAsync(build));
+        var refused = await Assert.ThrowsAsync<NativeRecoveryException>(() => InstallMailboxBuildAsync(computer, build));
 
         Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refused.Reason);
         Assert.Contains("which this native version cannot open. It was not installed", refused.Message, StringComparison.Ordinal);
@@ -77,6 +77,32 @@ public sealed class NativeStandingRehearsalTests : IDisposable
         Assert.Equal(0, await computer.UninstallAsync());
         computer.RequireOwner(LaptopOwner.None, running: false);
     }
+
+    // A build without a mailbox role never opens the records. It repairs over them,
+    // and managed still gets what the first version left, once.
+    [Theory]
+    [InlineData("clean")]
+    [InlineData("crash")]
+    public async Task ABuildWithoutAMailboxRoleRepairsOverStandingState(string end)
+    {
+        using var computer = await ComputerAsync();
+        string first = computer.Selected!.Epoch;
+        var left = computer.Windows.LeaveStanding(end);
+
+        Assert.Equal(0, await computer.InstallNativeAsync('c'));
+
+        computer.RequireOwner(LaptopOwner.Native);
+        Assert.NotEqual(first, computer.Selected!.Epoch);
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport));
+        computer.RequireOwner(LaptopOwner.Managed);
+        computer.Windows.Stop();
+        using var managed = computer.StartManaged();
+        Assert.Equal([first], managed.NativeHandbacks.Commitments.Select(pair => pair.Key));
+        Assert.Equal(left, WindowsNativeHandback.Parse(File.ReadAllBytes(Path.Combine(computer.Epochs.Root, first, "handback.json"))).Handback.Standing);
+    }
+
+    private static Task<int> InstallMailboxBuildAsync(RehearsedComputer computer, char build) =>
+        build == 'b' ? computer.InstallNativeAfterHandoffAsync() : computer.InstallLaterNativeAsync(package => package);
 
     // Native, managed, native, managed: the later version waits until managed took
     // over what the first left open, and the managed version keeps running then.
@@ -140,11 +166,11 @@ public sealed class NativeStandingRehearsalTests : IDisposable
         var refused = await Assert.ThrowsAnyAsync<Exception>(() => command switch
         {
             "managed" => computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport),
-            "upgrade" => computer.InstallNativeAsync('c'),
+            "upgrade" => InstallMailboxBuildAsync(computer, 'c'),
             _ => computer.UninstallAsync(),
         });
 
-        // A new native build is refused over any such record, readable or not.
+        // A build that would open the record is refused over any, readable or not.
         Assert.Contains(command == "upgrade" ? "which this native version cannot open. It was not installed and nothing was changed. Keep using the installed version."
             : "The native service's one-time laptop-control record", refused.ToString(), StringComparison.Ordinal);
         Assert.Equal(service, computer.Windows.ServicePath);

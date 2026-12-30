@@ -317,19 +317,94 @@ public sealed partial class NativeHandbackTests
         Assert.NotNull(open);
     }
 
-    // An observation build opens an empty owner history only. A build without a
-    // mailbox role never opens it, so it may follow, and repairs a crashed version.
+    private const string Observes = "private-service-custody-v1,service-mailbox-observation-v1", NoMailbox = "private-service-custody-v1";
+
+    // An observation build opens an empty owner history only (owner_history.rs). A run
+    // that changed nothing leaves owner records and no journal.
     [Theory]
-    [InlineData("private-service-custody-v1,service-mailbox-observation-v1", true)]
-    [InlineData("private-service-custody-v1", false)]
-    public async Task ABuildThatOnlyObservesIsRefusedOverAThermalJournal(string capabilities, bool refused)
+    [InlineData("a journal", true)]
+    [InlineData("owner records alone", true)]
+    [InlineData("a sealed run", true)]
+    [InlineData("stages alone", false)]
+    [InlineData("nothing", false)]
+    public async Task ABuildThatOnlyObservesNeedsAnEmptyHistory(string left, bool refused)
     {
         using var ended = await Generation(CleanStop);
         await Retire(ended);
         _ = Managed(ended);
-        var incoming = new Staged(ended.Packages.Native, ended.Packages.Native.Service with { Capabilities = capabilities });
-        if (refused) { await AssertNextGenerationIsRefused(ended, "performance and fan record", incoming); return; }
-        Assert.Null(Record.Exception(() => NativeOwnerCustody.RequireOpenableForIncoming(ended.Epochs, incoming.Service)));
+        var service = ended.Packages.Native.Service with { Capabilities = Observes };
+        if (left == "a journal") { await AssertNextGenerationIsRefused(ended, "control record", new Staged(ended.Packages.Native, service)); return; }
+        foreach (string path in Directory.GetFileSystemEntries(ended.Owner))
+        {
+            string name = Path.GetFileName(path);
+            if (name == "writer.lock" || left == "owner records alone" && name.StartsWith("owner-", StringComparison.Ordinal)) { continue; }
+            if (File.Exists(path)) { File.Delete(path); } else { Directory.Delete(path, recursive: true); }
+        }
+        if (left == "stages alone") { foreach (string stage in new[] { NativeOwnerCustody.RecordStageName, NativeSealedOwnerRuns.StageName }) { File.WriteAllBytes(Path.Combine(ended.Owner, stage), [1]); } }
+        if (left == "a sealed run") { File.WriteAllBytes(Path.Combine(ended.Owner, NativeSealedOwnerRuns.Name(1)), [1]); }
+        var refusal = Record.Exception(() => NativeOwnerCustody.RequireOpenableForIncoming(ended.Epochs, service));
+        Assert.Equal(refused ? "An earlier native version of OpenBlade left a control record" : null, refusal?.Message.Split(", which", StringSplitOptions.None)[0]);
+    }
+
+    // A build without a mailbox role never opens the owner directory. It repairs a
+    // version that ended in the middle of a change, and managed still gets the change
+    // once, from the version that left it.
+    [Theory]
+    [InlineData("one-shot")]
+    [InlineData("Driver mode owned")]
+    [InlineData("Driver mode clear")]
+    [InlineData("Driver mode acquire intent")]
+    [InlineData("both")]
+    public async Task ABuildWithoutAMailboxRoleRepairsOverEachRecord(string family)
+    {
+        using var ended = await Generation(CrashInAWrite);
+        if (family == "Driver mode clear") { ended.Epochs.Publish(Path.Combine(ended.Owner, WindowsNativeDriverModeHistory.Record.Name), DriverMode("Clear", "Clear", NonceOf(LastRun(ended)))); }
+        else { _ = Place(ended, family); }
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var repair = await WindowsNativeEpochTests.Package(source, nonce: 'c', schema: 2);
+        Assert.False(repair.Service.RequiresMailboxHandoff);
+        WindowsNativeEpochFiles files = ended.Epochs.RetainFixtureView();
+        using (var selection = (await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, default, incoming: repair, storage: ended.Storage))!)
+        { selection.RetireRecoverableSelection(handback: new WindowsNativeHandbackWriter(null)); }
+        var standing = Managed(ended);
+        Assert.Equal(family == "Driver mode clear", standing.IsEmpty);
+        // The same over the closed version, which is where a second try starts.
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, ended.Epochs.RetainFixtureView(), default, incoming: repair, storage: ended.Storage)) { Assert.NotNull(selection); }
+        using (var next = WindowsNativeEpochTransaction.Begin(ended.Epochs.RetainFixtureView(), repair, Guid.ParseExact(new string('c', 32), "N"), storage: ended.Storage))
+        {
+            next.MarkStartupSubmitted();
+            NativeRecoveryTests.AddAttempt(ended.Epochs, next.Record, 30, 102, false);
+            next.CommitAfterBoundReadiness(new string('e', 64));
+        }
+        await Retire(ended);
+        Assert.Equal(standing, Managed(ended, [.. NativeHandbackResolution.StandingKeys.Where(key => key != NativeHandbackResolution.OwnedHyperBoostKey)]));
+        Assert.True(Managed(ended).IsEmpty);
+    }
+
+    // Each of the two markers reads its own HyperBoost rows and not the other's. A build
+    // without a mailbox role reads none and is not asked.
+    [Theory]
+    [InlineData(true, "service-thermal-hyperboost-exit-v1", "service-hyperboost-v1")]
+    [InlineData(false, "service-hyperboost-v1", "service-thermal-hyperboost-exit-v1")]
+    public async Task HyperBoostRowsNeedTheBuildThatWritesThem(bool exit, string marker, string other)
+    {
+        using var ended = await Generation(CleanStop);
+        await Retire(ended);
+        _ = Managed(ended);
+        var service = ended.Packages.Native.Service;
+        string nonce = NonceOf(LastRun(ended));
+        int[] chain = exit ? [0, 80, 81, 82, 83, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5];
+        using (var before = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs)) { NativeOwnerCustody.RequireInheritable(ended.Epochs, before, service); }
+        File.AppendAllText(Path.Combine(ended.Owner, "thermal-mutation.journal"), Encoding.UTF8.GetString([.. chain.SelectMany(progress => PerformanceRow(nonce, exit ? 3 : 100, progress, "aaaaaaaa-bbbb-cccc-eeee-000000000009"))]));
+        using var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs);
+        void Ask(NativeArtifact incoming) => NativeOwnerCustody.RequireInheritable(ended.Epochs, owner, incoming);
+        foreach (string markers in new[] { "", "," + other })
+        {
+            Assert.Contains("left a HyperBoost record, which this native version cannot open",
+                Assert.Throws<NativeRecoveryException>(() => Ask(service with { Capabilities = service.Capabilities + markers })).Message, StringComparison.Ordinal);
+        }
+        Ask(service with { Capabilities = service.Capabilities + "," + marker });
+        Ask(service with { Capabilities = NoMailbox });
     }
 
     // The installed Service may still be writing when Setup opens the store, so names
@@ -392,6 +467,10 @@ public sealed partial class NativeHandbackTests
     {
         var record = new[] { WindowsNativeDriverModeHistory.Record, WindowsNativeOneShotHistory.Record }.Single(record => record.Feature == feature);
         Assert.Equal(format, record.Format);
+        // A changed format takes a new version, and the name ends in it. The Rust writers
+        // have the same check beside their own version.
+        string version = feature == OneShotBuild ? "v" + WindowsNativeOneShotHistory.Version.ToString(CultureInfo.InvariantCulture) : NativeDriverModeRecord.Header.Split('.')[^1];
+        Assert.Equal(version, format.Split('-')[^1]);
         string[] cargo = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "openblade-windows-host.Cargo.toml"));
         Assert.Contains($"\"{format}\"", Assert.Single(cargo, line => line.StartsWith(feature + " = [", StringComparison.Ordinal)), StringComparison.Ordinal);
         Assert.Contains(format + " = []", cargo);

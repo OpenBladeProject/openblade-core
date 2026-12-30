@@ -1396,6 +1396,15 @@ mod tests {
         }
     }
 
+    /// Setup knows by the name alone which build reads the record
+    /// (NativeOwnerStagedRecord.cs), so a new version needs a new name.
+    #[test]
+    fn the_format_feature_names_the_record_version() {
+        let cargo = include_str!("../../../../Cargo.toml");
+        let name = format!("laptop-control-record-v{VERSION} = []");
+        assert!(cargo.lines().any(|line| line == name));
+    }
+
     /// Setup's reader takes every entry with a reading from this file and hands
     /// it to managed. Its known answers start from the bytes written
     /// here, so the two cannot drift apart.

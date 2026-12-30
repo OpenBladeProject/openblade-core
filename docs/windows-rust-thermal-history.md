@@ -651,8 +651,11 @@ value, more than 8192 bytes, or an entry whose owner never became Active.
 
 The document is managed's with an Owner for each entry, the Active nonce of the
 run that made the request. An entry that is kept, answered or restored keeps its
-owner. The document has version 2 for that reason. Version 1 is refused: only
-development builds ever wrote it.
+owner. The document has version 2 for that reason. Version 1 is refused, also by
+an uninstall and by the managed version. Only development builds wrote it, so it
+exists only on computers that ran such a build. The planned Setup step that sets
+unreadable native records aside (approved on 2026-12-30, not built yet) is the
+way out there.
 
 Each refusal is FirmwareOwnerUnresolved, names the case and leaves every owner,
 attempt and generation byte as it was.
@@ -664,18 +667,26 @@ Service:
 - A record, or its stage, needs the capability marker of the feature that writes it
   and the name of its format, keyboard-driver-mode-record-v1 or
   laptop-control-record-v2. The feature brings that name into the build's
-  features (Cargo.toml). A changed format gets a new name. A Service without the
-  feature refuses the record names in its owner history.
-- A thermal journal is refused for an observation Service, which opens an empty
-  owner history only. A Service with service-thermal-mutation-v1 reads it, and
-  needs service-hyperboost-v1 or service-thermal-hyperboost-exit-v1 for the
-  HyperBoost rows that each of them writes. A Service without a mailbox role
-  never opens the journal, so it may follow and repair a crashed version.
+  features (Cargo.toml). A changed format gets a new name; tests tie each name to
+  the version in the record. A Service without the feature refuses the record
+  names in its owner history.
+- An observation Service opens an empty owner history only, so any owner record or
+  thermal journal refuses it.
+- A Service with service-thermal-mutation-v1 reads the journal, and needs
+  service-hyperboost-v1 or service-thermal-hyperboost-exit-v1 for the HyperBoost
+  rows that each of them writes.
 - In doubt are an unknown record, AcquireIntent and ReleaseIntent, and a one-shot
   entry that the Service still has to read back. The last three are settled once
   managed took the item over: managed then answers for it, and Setup asks managed
   before it leaves that version. The microphone light has no reading and is never in
   doubt.
+
+A Service without a mailbox role never opens the owner directory, so none of this
+is asked for it, and it may follow and repair a crashed version. A record in doubt
+does not refuse it either: refusing would block the repair after exactly the crash
+that leaves one, and nothing is lost, because the item stays in the handback of the
+version that left it until managed answers. A record that Setup itself cannot read
+still refuses, because Setup then cannot close the crashed version.
 
 Setup asks before it changes anything. As long as the native Service may run,
 only the names of the files are compared, so no record is held open while the
