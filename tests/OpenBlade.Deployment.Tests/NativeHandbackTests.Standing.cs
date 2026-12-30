@@ -488,7 +488,7 @@ public sealed partial class NativeHandbackTests
         foreach (var standing in new NativeHandbackStanding[]
         {
             new(oneShot with { FunctionKeyPrimary = 2 }, null, null),
-            new(oneShot with { StartupAnimation = null, FunctionKeyPrimary = null }, null, null),
+            new(oneShot with { StartupAnimation = null, FunctionKeyPrimary = null, GamingMode = null }, null, null),
             new(oneShot with { Identity = "RZ09,0581" }, null, null),
             new(oneShot with { Identity = "" }, null, null),
             new(null, NativeDriverModeState.Clear, null),
