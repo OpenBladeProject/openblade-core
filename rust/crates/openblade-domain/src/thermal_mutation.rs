@@ -434,6 +434,7 @@ pub fn valid_progress(destination: i32, progress: u8) -> bool {
 /// - HyperBoost: an entry whose every setter was acknowledged is Confirmed
 ///   and owns it. A reading alone never makes an owner. For any other
 ///   destination, KnownNotSubmitted: an earlier owner still owns it.
+#[cfg(feature = "thermal-history")]
 pub fn reconciles(destination: i32, reading: &crate::fan_history::Reconciled) -> Option<u8> {
     let of = reading.of;
     let [[selector, manual], other] = reading.observed;
