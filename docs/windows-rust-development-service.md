@@ -459,11 +459,11 @@ replace returned `Ok`, so memory never runs ahead of the file.
   reopens it: after an error the file may hold the old record or the new one.
   A record that cannot be read or is refused (corrupt, another version, a
   leftover stage) closes it at load and is kept byte for byte; startup does
-  not fail. A stage that an interrupted replace left is removed before the load,
-  after a clean end, because its setter was never sent. A closed owner runs no acquire, maintain or release write, and
-  the status projects confirmed reads only. A settle whose custody admission
-  is refused before anything is written leaves the record, and its doubt, as
-  they are without closing it.
+  not fail. After a clean end, the stage of an interrupted replace is removed
+  before the load, because its setter was never sent. A closed owner runs no
+  acquire, maintain or release write, and the status projects confirmed reads
+  only. A settle whose custody admission is refused before anything is written
+  leaves the record, and its doubt, as they are without closing it.
 - An intent is resolved read-only, never replayed. An intent a later process
   loads is resolved by that process's first due step with one `00/84` read
   and no `00/04` (`resolve_indeterminate`), and that job also activates the
