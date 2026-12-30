@@ -1804,13 +1804,14 @@ impl Storage {
         }
         Ok(())
     }
-    /// Whether this store failed to read or replace the saved configuration or
-    /// saw it change. Nothing releases this store, and every write waits (`pending`).
-    /// Another store reads the files afresh: the next start's, and the one a
-    /// request opens after another user's took this one's place.
+    /// Whether this store was refused the saved configuration at open, failed to
+    /// read or replace it or saw it change. Nothing releases this store, and
+    /// every request's write waits. Another store reads the files afresh: the
+    /// next start's, and the one a request opens after another user's took this
+    /// one's place.
     pub(super) fn configuration_held(&self) -> bool {
         self.state.lock().is_ok_and(|s| {
-            s.configuration_failed || s.configuration_changed || s.configuration_unread
+            s.refused || s.configuration_failed || s.configuration_changed || s.configuration_unread
         })
     }
     /// Whether this store gave its journal up, because a record of a change was

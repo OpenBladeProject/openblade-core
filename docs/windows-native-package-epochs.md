@@ -223,7 +223,7 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled`, or a journal row this process left unsettled (`Storage::row_left_open`) |
 | 5 | `FansNotReturned` | `Unclean::FanOwned` |
 | 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
-| 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
+| 7 | `SavedSettingsUnreadable` | The saved settings were refused when they were opened ([a refused configuration](windows-native-thermal-mutation.md#a-refused-configuration)), could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 | 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
 | 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`): the 38 models of [Reading the other models](windows-native-model-contracts.md#reading-the-other-models) |
@@ -244,9 +244,11 @@ writes without one:
 
 - A read that failed or is too old, low power, a locked or remote session and
   another controller. Each ends by itself or with the next read.
-- Saved settings that could not be opened. The same refusal comes from a
-  session change or a file that is open for a moment, and the next request
-  opens them again.
+- Saved settings that could not be opened, for example because a file is open
+  for a moment or the session changes. The next request opens them again. A file
+  that opens but holds settings OpenBlade can't use has value 7 instead.
+- Saved settings that another program damaged after OpenBlade opened them.
+  Repairing the file is enough, without a restart.
 - A Stop that is running. It ends the custody too, but not because the
   installation changed.
 - Fan Stop that needs recovery (`Startup::fenced`). It lasts until the process

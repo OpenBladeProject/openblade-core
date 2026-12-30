@@ -161,8 +161,8 @@ pub(in crate::installed) struct Lasting {
     /// (`Storage::row_left_open`): what the next start calls
     /// `Unclean::ThermalUnsettled`.
     pub(in crate::installed) row_open: bool,
-    /// The saved settings were not stored, or changed outside this process
-    /// (`Storage::configuration_held`).
+    /// The saved settings were refused at open, were not stored, or changed
+    /// outside this process (`Storage::configuration_held`).
     pub(in crate::installed) settings_held: bool,
     /// A record of a change was not stored (`Storage::journal_held`) or not
     /// settled (`ReadSource::unsettled`, which no other store replaces),
