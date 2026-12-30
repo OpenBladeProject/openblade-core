@@ -136,19 +136,17 @@ fn a_later_start_removes_the_stage_of_a_replace_that_never_happened() {
             std::fs::hard_link(root.path(STAGE), &link).unwrap();
         }
         let mut later = root.store().unwrap();
-        let clean =
-            continuity::clean_end(&crate::native_package::Undrained::of(&[]), &mut later).unwrap();
+        let clean = continuity::clean_end(&crate::native_package::Undrained::of(&[]), &mut later);
+        let unclean = Err(continuity::Unclean::UnretiredOwner);
+        assert!(continuity::fold_earlier(&unclean, &later, &[]).is_empty());
         assert!(later.laptop_pending_read().is_err(), "{tag}");
-        assert_eq!(
-            later.laptop_remove_leftover_stage(&clean).is_err(),
-            keeps,
-            "{tag}"
-        );
+        let failures = continuity::fold_earlier(&clean, &later, &[]);
+        assert_eq!(failures.len(), usize::from(keeps), "{tag}");
         assert_eq!(on_disk(&root, STAGE).is_some(), keeps, "{tag}");
         assert_eq!(on_disk(&root, RECORD).as_deref(), record, "{tag}");
         if !keeps {
             assert_eq!(later.laptop_pending_read().unwrap().as_deref(), record);
-            later.laptop_remove_leftover_stage(&clean).unwrap();
+            assert!(continuity::fold_earlier(&clean, &later, &[]).is_empty());
         }
     }
     let _ = std::fs::remove_file(link);

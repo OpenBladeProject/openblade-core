@@ -283,14 +283,12 @@ fn a_later_start_removes_the_stage_of_a_replace_that_never_happened() {
             std::fs::write(root.path(STAGE), b"partial").unwrap();
         }
         let mut later = root.store().unwrap();
-        let clean =
-            continuity::clean_end(&crate::native_package::Undrained::of(&[]), &mut later).unwrap();
+        let clean = continuity::clean_end(&crate::native_package::Undrained::of(&[]), &mut later);
+        let unclean = Err(continuity::Unclean::UnretiredOwner);
+        assert!(continuity::fold_earlier(&unclean, &later, &[]).is_empty());
         assert!(later.driver_mode_record_read().is_err(), "{tag}");
-        assert_eq!(
-            later.driver_mode_remove_leftover_stage(&clean).is_err(),
-            keeps,
-            "{tag}"
-        );
+        let failures = continuity::fold_earlier(&clean, &later, &[]);
+        assert_eq!(failures.len(), usize::from(keeps), "{tag}");
         assert_eq!(root.path(STAGE).exists(), keeps, "{tag}");
         assert_eq!(on_disk(&root, RECORD), record, "{tag}");
         if !keeps {

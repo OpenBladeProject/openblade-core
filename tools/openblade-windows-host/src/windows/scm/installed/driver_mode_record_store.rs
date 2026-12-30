@@ -90,7 +90,7 @@ impl Store {
     /// Removes a stage that an earlier process left beside a record this
     /// Service reads, or beside none (`Store::remove_leftover`). It runs
     /// after a clean end, before anything reads the record.
-    pub(in crate::installed) fn driver_mode_remove_leftover_stage(
+    pub(super) fn driver_mode_remove_leftover_stage(
         &self,
         _: &continuity::CleanEnd,
     ) -> io::Result<()> {

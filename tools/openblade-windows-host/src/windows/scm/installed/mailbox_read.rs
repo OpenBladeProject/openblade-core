@@ -1093,15 +1093,6 @@ impl ReadLease {
                         paths::verify_security(file, Policy::Record)
                     })
                 }),
-                #[cfg(feature = "service-keyboard-driver-mode-v1")]
-                (
-                    "Removing an unfinished keyboard Driver-mode record",
-                    &|clean| owner.driver_mode_remove_leftover_stage(clean),
-                ),
-                #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-                ("Removing an unfinished laptop-control record", &|clean| {
-                    owner.laptop_remove_leftover_stage(clean)
-                }),
             ],
         );
         // An observing composition has one read run per generation: its
