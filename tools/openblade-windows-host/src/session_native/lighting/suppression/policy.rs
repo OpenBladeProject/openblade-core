@@ -89,14 +89,3 @@ pub(super) fn next_evaluation(
         remaining
     })
 }
-
-/// Managed `WindowsSessionDisplayStateSource.ClassifyDisplayOn` over a
-/// `GUID_SESSION_DISPLAY_STATUS` value: off, on or dimmed; anything else is
-/// not a display state.
-pub(super) fn classify_display(value: u32) -> Option<bool> {
-    match value {
-        0 => Some(false),
-        1 | 2 => Some(true),
-        _ => None,
-    }
-}

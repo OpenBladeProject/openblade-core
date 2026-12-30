@@ -372,6 +372,70 @@ fn recovery_wait_matches_managed() {
 }
 
 #[test]
+fn display_wait_matches_managed() {
+    let mut count = 0;
+    for row in rows("display") {
+        let mut wait = Scripted {
+            stop_after: number(row[1]),
+            ready_after: number(row[2]),
+            sleeps: 0,
+            slept: 0,
+            checks: 0,
+        };
+        let mut paused = 0;
+        let launch = policy::wait_for_display(&mut wait, || paused += 1);
+        assert_eq!(
+            (u8::from(launch), wait.slept, wait.checks, paused),
+            (
+                number(row[3]),
+                number(row[4]),
+                number(row[5]),
+                number(row[6])
+            ),
+            "{row:?}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 11);
+}
+
+#[test]
+fn killed_worker_exit_matches_managed() {
+    let mut count = 0;
+    for row in rows("killed") {
+        let (exit_after, stop_after): (i32, i32) = (number(row[1]), number(row[2]));
+        let waits = std::cell::RefCell::new(Vec::<u32>::new());
+        let ran = |count: i32| count >= 0 && waits.borrow().len() >= count as usize;
+        let proven = policy::confirm_killed_exit(
+            |milliseconds| {
+                waits.borrow_mut().push(milliseconds);
+                ran(exit_after)
+            },
+            || ran(stop_after),
+            flag(row[3]),
+        );
+        let waits = waits.borrow();
+        assert_eq!(
+            (
+                u8::from(proven),
+                waits.len(),
+                waits[0],
+                waits.iter().sum::<u32>()
+            ),
+            (
+                number(row[4]),
+                number(row[5]),
+                number(row[6]),
+                number(row[7])
+            ),
+            "{row:?}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 48);
+}
+
+#[test]
 fn stop_outcome_matches_managed() {
     let mut count = 0;
     for row in rows("stop") {

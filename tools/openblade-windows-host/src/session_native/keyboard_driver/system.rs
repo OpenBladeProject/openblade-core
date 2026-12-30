@@ -53,6 +53,7 @@ use super::{
 use crate::session_native::{
     input_release::{self, Desktop, windows::WindowsDesktop},
     live_process,
+    session_display::{self, SessionDisplay},
     snap_tap::system::active_console,
     time::{self, Ticks},
 };
@@ -61,8 +62,29 @@ fn endpoint() -> Result<Endpoint, AdmissionFailure> {
     Admission::new(WindowsSupplier).endpoint()
 }
 
+/// This process's session display state, once it registered for it.
+#[derive(Default)]
+struct Display(Option<SessionDisplay>);
+
+impl Display {
+    fn watch(&mut self) -> Result<(), Unavailable> {
+        let registered = session_display::System::load().and_then(SessionDisplay::register);
+        self.0 = Some(registered.map_err(|code| Unavailable {
+            native_error: Some(code),
+        })?);
+        Ok(())
+    }
+
+    fn on(&self) -> Option<bool> {
+        self.0.as_ref().and_then(SessionDisplay::on)
+    }
+}
+
 /// The supervisor's machine.
-pub(crate) struct SupervisorMachine;
+#[derive(Default)]
+pub(crate) struct SupervisorMachine {
+    display: Display,
+}
 
 impl run::Machine for SupervisorMachine {
     type Guardian = Transport<NativeIo>;
@@ -78,6 +100,14 @@ impl run::Machine for SupervisorMachine {
         purpose: Purpose,
     ) -> Result<Self::Guardian, Unavailable> {
         device::guardian(WindowsSupplier, endpoint, purpose, NativeIo::open)
+    }
+
+    fn watch_display(&mut self) -> Result<(), Unavailable> {
+        self.display.watch()
+    }
+
+    fn display_on(&self) -> Option<bool> {
+        self.display.on()
     }
 
     fn enter_gate(&mut self) -> Result<MutationGate, ()> {
@@ -164,6 +194,7 @@ use no_row::NoRow;
 
 /// The worker's machine.
 pub(crate) struct WorkerMachine {
+    display: Display,
     /// The supervisor whose Agent the function row's relay connects to.
     #[cfg(feature = "agent-function-row-v1")]
     supervisor: super::process::Process,
@@ -175,6 +206,7 @@ impl WorkerMachine {
         #[cfg(not(feature = "agent-function-row-v1"))]
         let _ = supervisor;
         Ok(Self {
+            display: Display::default(),
             #[cfg(feature = "agent-function-row-v1")]
             supervisor: super::process::Process::open(supervisor)?,
         })
@@ -207,6 +239,14 @@ impl worker::Machine for WorkerMachine {
 
     fn open(&mut self, endpoint: &Endpoint, bracket: Bracket) -> Result<NativeIo, Unavailable> {
         device::open(WindowsSupplier, endpoint, bracket, NativeIo::open)
+    }
+
+    fn watch_display(&mut self) -> Result<(), Unavailable> {
+        self.display.watch()
+    }
+
+    fn display_on(&self) -> Option<bool> {
+        self.display.on()
     }
 
     fn keyboard_speed(&mut self) -> Option<u32> {

@@ -60,7 +60,8 @@ or none, and whether to turn lighting off with the display) and evaluates it.
 | Policy members, `shouldSuppress`, `NextEvaluationDelay` | `suppression/policy.rs` (pure) |
 | Status watch and the active supply's policy | `suppression/status.rs` over `service_status/lighting_idle.rs` |
 | The loop's sent edges and policy-change channel | `suppression/feed.rs` |
-| `WindowsUserIdleTimeSource`, `WindowsSessionDisplayStateSource` | `suppression/windows.rs` |
+| `WindowsUserIdleTimeSource` | `suppression/windows.rs` |
+| `WindowsSessionDisplayStateSource` | `session_native/session_display.rs`, shared with the Razer-driver supervisor and worker |
 | `ServiceClient.SetLightingSuppressionAsync` | `suppression/wire.rs` over `ReportChannel::exchange_on` |
 | Per-class stream connection | `service_client/stream.rs` (`StreamChannel`) |
 | Request failures and notices | `Event::LightingSuppression` in the Agent diagnostics |
@@ -117,8 +118,7 @@ installed-service authority and kept between requests:
 
 ## Deviations
 
-- The display notification source did not exist in the native Agent. A small
-  powrprof adapter (`suppression/windows.rs`) registers for
+- A small powrprof adapter (`session_native/session_display.rs`) registers for
   `GUID_SESSION_DISPLAY_STATUS` through the loader shared with the session
   power relay and follows its lifetime rules: a callback context allocated per
   registration and never freed, an empty slot after a successful
@@ -159,8 +159,6 @@ installed-service authority and kept between requests:
   relay; the two registrations stay separate for now.
 - A `cfg` alias in `build.rs` for the Agent features that compile the shared
   transport.
-- `classify_display` moves beside the display adapter if another role reads
-  the display state.
 
 ## Not validated
 
