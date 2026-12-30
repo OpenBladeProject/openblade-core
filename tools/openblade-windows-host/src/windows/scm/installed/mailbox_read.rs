@@ -89,6 +89,7 @@ mod read_run;
 #[cfg(any(
     feature = "service-fan-curve-v1",
     feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-restore-v1",
     all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
 ))]
 #[path = "step_spacing.rs"]

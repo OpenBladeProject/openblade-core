@@ -8,7 +8,8 @@
 //! - the ManualCurve loop's step and the exit after the cooling pad left. They
 //!   guard a device that may answer again at any moment, so their waits
 //!   ([`LOOP`]) stay far below `thermal_pause`'s;
-//! - the keyboard Driver-mode owner's 15 s step (`driver_mode_owner::WAITS`).
+//! - the keyboard Driver-mode owner's step and the lighting restore pass, both
+//!   every 15 s ([`PERIODIC`]).
 //!
 //! What ends a wait at once:
 //!
@@ -38,6 +39,21 @@ pub(in super::super) const LOOP: &[Duration] = &[
     Duration::from_secs(4),
     Duration::from_secs(8),
     Duration::from_secs(15),
+];
+
+/// The wait of a step that runs every 15 s anyway: `thermal_pause`'s, each a
+/// multiple of that step's period.
+#[cfg(any(
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-restore-v1"
+))]
+pub(in super::super) const PERIODIC: &[Duration] = &[
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(240),
+    Duration::from_secs(300),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -255,14 +271,13 @@ mod tests {
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     #[test]
     fn a_silent_driver_mode_owner_leaves_ids_for_hours() {
-        use crate::installed::readiness::thermal_mutation::DRIVER_MODE_WAITS;
         let life = |curve: bool, polls: bool| {
             let (steps, keyboard) = (Spacing::default(), Spacing::default());
             let pause = ThermalPause::default();
             let owner = |now| {
                 let before = answers(&pause, 1);
                 pause.count_unanswered_job_for_tests();
-                keyboard.failed(DRIVER_MODE_WAITS, before, answers(&pause, 1), now);
+                keyboard.failed(PERIODIC, before, answers(&pause, 1), now);
             };
             let start = Instant::now();
             owner(start);

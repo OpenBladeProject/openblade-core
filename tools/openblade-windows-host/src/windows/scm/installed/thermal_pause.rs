@@ -77,6 +77,7 @@ impl ThermalPause {
     #[cfg(any(
         feature = "service-fan-curve-v1",
         feature = "service-keyboard-driver-mode-v1",
+        feature = "service-lighting-restore-v1",
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn unanswered(&self) -> bool {
@@ -86,6 +87,7 @@ impl ThermalPause {
     #[cfg(any(
         feature = "service-fan-curve-v1",
         feature = "service-keyboard-driver-mode-v1",
+        feature = "service-lighting-restore-v1",
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn unanswered_jobs(&self) -> u64 {
@@ -97,6 +99,7 @@ impl ThermalPause {
     #[cfg(any(
         feature = "service-fan-curve-v1",
         feature = "service-keyboard-driver-mode-v1",
+        feature = "service-lighting-restore-v1",
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn count_unanswered_job_for_tests(&self) {

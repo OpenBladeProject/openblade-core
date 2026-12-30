@@ -690,6 +690,70 @@ async fn a_restore_refused_before_submission_stays_owed() {
     rig.stop().await;
 }
 
+/// While the device does not answer the adapter query, the passes ask for it
+/// after 15, 30, 60 and then 120 s and keep the candidate, whether the class
+/// or the restore's own preread goes unanswered first. A session notice lets
+/// the next pass ask at once. The first answered one restores, and an answered
+/// pass, one that keeps an owned renderer too, starts the waits over.
+#[tokio::test]
+async fn a_restore_the_device_does_not_answer_waits_longer_each_time() {
+    const SESSION_CHANGE: u32 = 14;
+    const WTS_SESSION_UNLOCK: u32 = 8;
+    for answered in [0, 1] {
+        let rig = rig(false).await;
+        let queries = || {
+            let state = rig.port.state.lock().unwrap();
+            let sent = state.sent.iter();
+            sent.filter(|(class, command, ..)| (*class, *command) == (7, 0x8c))
+                .count()
+        };
+        let silent = |after: usize| {
+            let from = queries() + after + 1;
+            rig.port.state.lock().unwrap().silent = vec![(7, 0x8c, from)];
+        };
+        let arm = || {
+            rig.runtime
+                .arm_restore_for_tests(SID, USER.session, green());
+        };
+        let mut at = Instant::now();
+        let mut pass = async || {
+            let before = queries();
+            for _ in 0..PERIOD {
+                origin(&rig, at).await;
+            }
+            at += Duration::from_secs(15);
+            queries() - before
+        };
+        arm();
+        silent(answered);
+        for expected in [1 + answered, 1, 0, 1, 0, 0, 0, 1] {
+            assert_eq!(pass().await, expected);
+        }
+        assert!(rig.runtime.restore_pending_for_tests());
+        rig.custody
+            .lifecycle
+            .ingress(SESSION_CHANGE, WTS_SESSION_UNLOCK);
+        assert_eq!(pass().await, 1);
+        assert!(frames(&rig).is_empty());
+        for _ in 0..2 {
+            rig.port.state.lock().unwrap().silent = vec![];
+            assert!(pass().await > 0);
+            assert!(!rig.runtime.restore_pending_for_tests());
+            assert!(!frames(&rig).is_empty());
+            arm();
+            silent(0);
+            for expected in [1, 1, 0] {
+                assert_eq!(pass().await, expected);
+            }
+            pass().await;
+            rig.custody
+                .lifecycle
+                .ingress(SESSION_CHANGE, WTS_SESSION_UNLOCK);
+        }
+        rig.stop().await;
+    }
+}
+
 /// A restore whose frame may have been submitted is consumed before the
 /// write, publishes Faulted with managed's failure message and latches the
 /// doubt: it is never replayed.

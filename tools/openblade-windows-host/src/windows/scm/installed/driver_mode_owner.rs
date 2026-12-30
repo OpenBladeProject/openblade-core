@@ -38,8 +38,8 @@
 //!   A step refused before any exchange records nothing and spends no
 //!   recovery. Success or a lost device resets the latch.
 //! - Each request the device does not answer spends a transaction ID, so after
-//!   a step it did not answer the next ones wait ([`WAITS`],
-//!   `step_spacing`): they read, write and record nothing, as the status is
+//!   a step it did not answer the next ones wait (`step_spacing`,
+//!   [`PERIODIC`]): they read, write and record nothing, as the status is
 //!   unknown already. A mode confirmed by any read, an answered thermal read
 //!   after an unanswered one, and a new read admission each end the wait, and
 //!   the next step runs at its usual time. A release does not wait. Managed's
@@ -75,7 +75,10 @@
 //!   the step reads and writes nothing until Windows reports the system
 //!   active again, so the 15 s cadence reacquires then. With the special-key
 //!   capability a step `REQUERY_LEAD` earlier only refreshes the held read.
-use super::super::mailbox_read::{ReadSource, step_spacing::Spacing};
+use super::super::mailbox_read::{
+    ReadSource,
+    step_spacing::{PERIODIC, Spacing},
+};
 use super::*;
 use crate::discovery::performance::{DeviceModeJob, DeviceModeRead, DeviceModeStep};
 use ledger::{Ledger, Standing, Writer};
@@ -90,17 +93,6 @@ mod ledger;
 /// job's own 00/84 cadence.
 pub(in super::super) use super::super::mailbox_read::DRIVER_MODE_INTERVAL as INTERVAL;
 use super::super::mailbox_read::DRIVER_MODE_REQUERY_LEAD as REQUERY_LEAD;
-/// How long the next steps wait after a step the device did not answer, after
-/// two in a row and so on: `thermal_pause`'s waits, each a multiple of
-/// `INTERVAL`.
-pub(in super::super) const WAITS: &[Duration] = &[
-    INTERVAL,
-    INTERVAL.saturating_mul(2),
-    INTERVAL.saturating_mul(4),
-    INTERVAL.saturating_mul(8),
-    INTERVAL.saturating_mul(16),
-    INTERVAL.saturating_mul(20),
-];
 /// One acquire job from its start: three exchanges with their settles and
 /// checkpoints.
 const JOB_BUDGET: Duration = Duration::from_secs(2);
@@ -580,7 +572,7 @@ impl Runtime {
         // Dated from the step, so the wait ends at a later step's due time.
         keyboard
             .spacing
-            .failed(WAITS, before, reader.answers(), now);
+            .failed(PERIODIC, before, reader.answers(), now);
         if reader.driver_mode_confirmed().is_some() {
             keyboard.spacing.answered();
         }
