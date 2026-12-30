@@ -28,7 +28,7 @@ internal sealed class WindowsNativePackageRoleProof
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var release = OpenBladeSignedReleaseVerifier.Verify(manifest.Span, signature.Span, fixturePolicy);
+        var release = OpenBladeLocalDevRelease.Verify(manifest.Span, signature.Span, fixturePolicy);
         return WindowsNativeRoleInventory.WithVerifiedSnapshotAsync(installerPath, release, selected,
             (snapshot, token) => ReadRoles(snapshot, selected, profile, release.Manifest.Version, token),
             cancellationToken);

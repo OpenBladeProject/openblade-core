@@ -100,7 +100,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
 
             using var wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             byte[] wrongSignature = wrongKey.SignHash(
-                OpenBladeSignedReleaseVerifier.ComputeSigningDigest(signed.ManifestBytes),
+                OpenBladeLocalDevRelease.ComputeSigningDigest(signed.ManifestBytes),
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             var failure = await Assert.ThrowsAsync<OpenBladeReleaseVerificationException>(() =>
                 WindowsNativePackageRoleProof.ReadFixtureAsync(path, signed.ManifestBytes, wrongSignature,
@@ -290,7 +290,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         }
 
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bundle);
-        var verified = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+        var verified = OpenBladeLocalDevRelease.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
         var selected = new WindowsNativePayloadIdentity(signed.InstallerSha256,
             new(new string('a', 40), new(65535, 1, 2, 3)));
         DirectoryInfo directory = Directory.CreateTempSubdirectory("openblade-burn-fixture-");
@@ -660,7 +660,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         string packagePath = Path.Combine(files.Root, "managed-package.exe");
         File.WriteAllBytes(packagePath, bundle);
         var enrollment = NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy);
-        using var package = await WindowsManagedMailboxPackage.OpenLocalDevAsync(files.OpenFile(packagePath), files.RetainFixtureView(),
+        using var package = await LocalDevNativePackages.OpenManagedAsync(files.OpenFile(packagePath), files.RetainFixtureView(),
             signed.ManifestBytes, signed.SignatureBytes, enrollment, default);
         using var installation = WindowsNativeEpochFiles.CreatePrivateFixture();
         File.WriteAllBytes(Path.Combine(installation.Root, "OpenBlade.Service.exe"), "service"u8.ToArray());
@@ -700,7 +700,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         bundle[^1] ^= 1;
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(files.Root, "forged-package.exe"); File.WriteAllBytes(path, bundle);
-        await Assert.ThrowsAsync<OpenBladeReleaseVerificationException>(() => WindowsManagedMailboxPackage.OpenLocalDevAsync(files.OpenFile(path),
+        await Assert.ThrowsAsync<OpenBladeReleaseVerificationException>(() => LocalDevNativePackages.OpenManagedAsync(files.OpenFile(path),
             files.RetainFixtureView(), signed.ManifestBytes, signed.SignatureBytes,
             NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy), default));
     }
@@ -734,7 +734,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, LocalDevSource, LocalDevVersion);
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         string source = Path.Combine(files.Root, "actual-managed-compile.exe"); File.WriteAllBytes(source, bytes);
-        using var package = await WindowsManagedMailboxPackage.OpenLocalDevAsync(files.OpenFile(source), files.RetainFixtureView(),
+        using var package = await LocalDevNativePackages.OpenManagedAsync(files.OpenFile(source), files.RetainFixtureView(),
             signed.ManifestBytes, signed.SignatureBytes,
             NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy), default);
         using var install = WindowsNativeEpochFiles.CreatePrivateFixture();

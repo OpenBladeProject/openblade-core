@@ -108,9 +108,9 @@ public sealed class FixedLocalDevInboxSourceTests : IDisposable
             InstallerSize = installer.Length,
             InstallerSha256 = Convert.ToHexString(SHA256.HashData(installer)).ToLowerInvariant(),
         };
-        byte[] manifestBytes = OpenBladeReleaseManifestCodec.SerializeCanonical(manifest);
+        byte[] manifestBytes = OpenBladeLocalDevRelease.SerializeCanonical(manifest);
         byte[] signature = key.SignHash(
-            OpenBladeSignedReleaseVerifier.ComputeSigningDigest(manifestBytes),
+            OpenBladeLocalDevRelease.ComputeSigningDigest(manifestBytes),
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         File.WriteAllBytes(
             Path.Combine(paths.InboxDirectory, FixedLocalDevInboxSource.ManifestFileName),

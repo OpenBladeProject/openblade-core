@@ -697,9 +697,9 @@ public sealed class ApplyFixedInboxBrokerRequestHandlerTests : IDisposable
                 CpuVoltageServiceVersion = manifest.Version + "+voltage-validation." + manifest.SourceRevision[..8]
             };
         }
-        byte[] manifestBytes = OpenBladeReleaseManifestCodec.SerializeCanonical(manifest);
+        byte[] manifestBytes = OpenBladeLocalDevRelease.SerializeCanonical(manifest);
         byte[] signatureBytes = key.SignHash(
-            OpenBladeSignedReleaseVerifier.ComputeSigningDigest(manifestBytes),
+            OpenBladeLocalDevRelease.ComputeSigningDigest(manifestBytes),
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         if (corruptDetachedSignature)
         {

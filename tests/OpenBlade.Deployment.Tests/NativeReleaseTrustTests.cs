@@ -145,7 +145,7 @@ public sealed class NativeReleaseTrustTests
         var item = Vectors.Case("release, right key");
         var manifest = ReadRelease(item).Manifest;
         Assert.Equal(item.Manifest, Encoding.UTF8.GetString(OpenBladeReleaseManifestCodec.SerializeCanonical(manifest, NativeTrustDomain.Release)));
-        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeReleaseManifestCodec.SerializeCanonical(manifest));
+        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeLocalDevRelease.SerializeCanonical(manifest));
     }
 
     private static NativeReleaseTrust Trust(PackageCase item) =>
@@ -161,7 +161,7 @@ public sealed class NativeReleaseTrustTests
     private static OpenBladeVerifiedRelease ReadLocalDev(PackageCase item)
     {
         using var enrollment = NativeLocalDevEnrollment.FromProtectedProjection(Encoding.UTF8.GetBytes(item.Projection));
-        var release = OpenBladeSignedReleaseVerifier.Verify(Encoding.UTF8.GetBytes(item.Manifest), item.Signature, enrollment.Policy);
+        var release = OpenBladeLocalDevRelease.Verify(Encoding.UTF8.GetBytes(item.Manifest), item.Signature, enrollment.Policy);
         return release.Manifest.InstallationId == enrollment.InstallationId ? release : throw new InstallationException();
     }
 

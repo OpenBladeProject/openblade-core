@@ -614,7 +614,7 @@ public sealed class ApplyFixedInboxBrokerRequestHandler(
             downloaded = await (cpu
                 ? inboxSource.StageCpuVoltageAsync(staging, trust, cancellationToken)
                 : inboxSource.StageAsync(staging, trust, cancellationToken)).ConfigureAwait(false);
-            OpenBladeVerifiedRelease independentlyVerified = OpenBladeSignedReleaseVerifier.Verify(
+            OpenBladeVerifiedRelease independentlyVerified = OpenBladeLocalDevRelease.Verify(
                 downloaded.ManifestBytes,
                 downloaded.SignatureBytes,
                 trust);

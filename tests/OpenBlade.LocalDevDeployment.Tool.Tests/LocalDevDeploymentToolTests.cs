@@ -119,7 +119,7 @@ public sealed class LocalDevDeploymentToolTests : IDisposable
         byte[] signature = await File.ReadAllBytesAsync(Path.Combine(
             inbox,
             LocalDevDeploymentToolApplication.SignatureFileName));
-        OpenBladeVerifiedRelease verified = OpenBladeSignedReleaseVerifier.Verify(
+        OpenBladeVerifiedRelease verified = OpenBladeLocalDevRelease.Verify(
             manifest,
             signature,
             new OpenBladeReleaseTrustPolicy(
@@ -131,7 +131,7 @@ public sealed class LocalDevDeploymentToolTests : IDisposable
                 ]));
         Assert.Equal(installationId, verified.Manifest.InstallationId);
         Assert.Equal(42, verified.Manifest.Sequence);
-        Assert.Equal(OpenBladeReleaseManifestCodec.LocalDevChannel, verified.Manifest.Channel);
+        Assert.Equal(OpenBladeLocalDevRelease.Channel, verified.Manifest.Channel);
         Assert.Equal(new string('a', 40), verified.Manifest.SourceRevision);
     }
 

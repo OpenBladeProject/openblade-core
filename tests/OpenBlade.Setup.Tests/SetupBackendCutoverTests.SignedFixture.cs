@@ -106,7 +106,7 @@ public sealed partial class SetupBackendCutoverTests
         byte[] container = buffer.ToArray();
         using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         OpenBladeReleaseTrustKey signer = ExportTrustKey(key);
-        byte[] manifest = ManifestCodec.SerializeCanonical(new OpenBladeReleaseManifest
+        byte[] manifest = OpenBladeLocalDevRelease.SerializeCanonical(new OpenBladeReleaseManifest
         {
             SchemaVersion = ManifestCodec.CurrentSchemaVersion,
             SignatureAlgorithm = ManifestCodec.SignatureAlgorithm,
@@ -114,7 +114,7 @@ public sealed partial class SetupBackendCutoverTests
             SigningKeyId = signer.KeyId,
             InstallationId = new Guid("11111111-1111-1111-1111-111111111111"),
             Sequence = 1,
-            Channel = ManifestCodec.LocalDevChannel,
+            Channel = OpenBladeLocalDevRelease.Channel,
             Product = ManifestCodec.Product,
             Version = "65535.1.2.3",
             SourceRevision = LiveFixtureRevision,
@@ -133,7 +133,7 @@ public sealed partial class SetupBackendCutoverTests
         }
 
         byte[] signature = key.SignHash(
-            OpenBladeSignedReleaseVerifier.ComputeSigningDigest(manifest),
+            OpenBladeLocalDevRelease.ComputeSigningDigest(manifest),
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         switch (fault)
         {
@@ -167,7 +167,7 @@ public sealed partial class SetupBackendCutoverTests
         SignedRustFixture fixture, string destination, string serviceHash = LiveServiceHash,
         string agentHash = LiveAgentHash)
     {
-        OpenBladeVerifiedRelease release = OpenBladeSignedReleaseVerifier.Verify(
+        OpenBladeVerifiedRelease release = OpenBladeLocalDevRelease.Verify(
             fixture.Manifest, fixture.Signature, fixture.Policy);
         // Decode the same private stream only after the production verifier
         // accepts every byte. Setup receives only files from the verified ZIP.

@@ -85,13 +85,13 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(nativeBytes, sourceRevision, sequence: WindowsNativeEpochTests.NextSequence());
         var nativeFiles = WindowsNativeEpochFiles.CreatePrivateFixture();
         File.WriteAllBytes(Path.Combine(nativeFiles.Root, "package.exe"), nativeBytes);
-        var native = await WindowsNativePackage.OpenLocalDevAsync(nativeFiles.OpenFile(Path.Combine(nativeFiles.Root, "package.exe")), nativeFiles,
+        var native = await LocalDevNativePackages.OpenNativeAsync(nativeFiles.OpenFile(Path.Combine(nativeFiles.Root, "package.exe")), nativeFiles,
             signed.ManifestBytes, signed.SignatureBytes, NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy), default);
         byte[] managedBytes = WindowsNativeInventoryBurnExtractorTests.ManagedMailboxBundle(nonce.ToString());
         using var managedSigned = signed.SignSiblingInstaller(managedBytes);
         var managedFiles = WindowsNativeEpochFiles.CreatePrivateFixture();
         File.WriteAllBytes(Path.Combine(managedFiles.Root, "package.exe"), managedBytes);
-        var managed = await WindowsManagedMailboxPackage.OpenLocalDevAsync(managedFiles.OpenFile(Path.Combine(managedFiles.Root, "package.exe")), managedFiles,
+        var managed = await LocalDevNativePackages.OpenManagedAsync(managedFiles.OpenFile(Path.Combine(managedFiles.Root, "package.exe")), managedFiles,
             managedSigned.ManifestBytes, managedSigned.SignatureBytes, NativeLocalDevEnrollment.FromProtectedProjection(native.VerificationProjection), default);
         return new(native, managed);
     }
@@ -145,7 +145,7 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
             using var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView());
             using var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"));
             ManagedMailboxRecovery.Resolve(files, native, _ =>
-            { using var signed = WindowsManagedMailboxPackage.OpenCachedHistorical(files, packages.Managed.PackageDigest, packages.Native.VerificationProjection); });
+            { using var signed = LocalDevNativePackages.OpenCachedManagedHistorical(files, packages.Managed.PackageDigest, packages.Native.VerificationProjection); });
         }
         using var transfer = SignedTransfer(files, packages, Run(), '6');
         var first = ManagedMailboxRecovery.Selected(files)!;
@@ -175,7 +175,7 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
         // authenticate the first prefix, without forgetting either original.
         using (var startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()), _ => null,
             _ => null, native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(files.RetainFixtureView(), native, _ =>
-            { using var signed = WindowsManagedMailboxPackage.OpenCachedHistorical(files, packages.Managed.PackageDigest, packages.Native.VerificationProjection); }))) { }
+            { using var signed = LocalDevNativePackages.OpenCachedManagedHistorical(files, packages.Managed.PackageDigest, packages.Native.VerificationProjection); }))) { }
         using var third = SignedTransfer(files, packages, Run('b') with { Process = "19:102" }, 'c');
         using var tx = WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('c', 32), "N"), managedTransfer: third, storage: Storage(files));
         Assert.Equal(NativeEpochPhase.Provisional, tx.Record.Phase); Assert.Equal(1, tx.Record.Ordinal);

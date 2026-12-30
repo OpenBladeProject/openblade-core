@@ -23,7 +23,7 @@ public static class BrokerTrustPolicyValidator
 
         try
         {
-            _ = OpenBladeSignedReleaseVerifier.Verify(
+            _ = OpenBladeLocalDevRelease.Verify(
                 "{}"u8,
                 new byte[OpenBladeSignedReleaseVerifier.P1363SignatureBytes],
                 configuration.TrustPolicy);

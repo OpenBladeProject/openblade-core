@@ -84,7 +84,7 @@ public sealed class FixedLocalDevInboxSource(BrokerPaths paths) : IFixedLocalDev
             signatureBytes,
             cancellationToken).ConfigureAwait(false);
 
-        OpenBladeVerifiedRelease verified = OpenBladeSignedReleaseVerifier.Verify(
+        OpenBladeVerifiedRelease verified = OpenBladeLocalDevRelease.Verify(
             manifestBytes,
             signatureBytes,
             trustPolicy);

@@ -245,8 +245,8 @@ public sealed class NativeReleasePackageTests : IDisposable
             var known = new ReleaseNativePackageTrust(NativeReleaseTrust.ForTests(localDev.Policy.TrustedKeys.Single().SubjectPublicKeyInfoBase64));
             await Refused("ManifestInvalid", stable, localDev.ManifestBytes, localDev.SignatureBytes, known);
             var enrollment = NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), new(true, [new(signing.Id, signing.Spki)]));
-            await RefusedAsync("ManifestInvalid", stable, (package, lease) => WindowsNativePackage.OpenLocalDevAsync(package, lease, good, signature, enrollment, default));
-            await RefusedAsync("ManifestInvalid", stable, (package, lease) => WindowsManagedMailboxPackage.OpenLocalDevAsync(package, lease, good, signature, enrollment, default));
+            await RefusedAsync("ManifestInvalid", stable, (package, lease) => LocalDevNativePackages.OpenNativeAsync(package, lease, good, signature, enrollment, default));
+            await RefusedAsync("ManifestInvalid", stable, (package, lease) => LocalDevNativePackages.OpenManagedAsync(package, lease, good, signature, enrollment, default));
         }
 
         // Digest: another byte, or another length.
