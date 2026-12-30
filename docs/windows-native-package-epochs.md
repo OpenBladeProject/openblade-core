@@ -168,7 +168,8 @@ waited for in the same way (`Handoff::open`).
 From then on the process keeps the record that ends the owner history open
 (`owner_custody.rs`). It proves that record before every authorization, and a
 proof that fails denies the process for as long as it lives. Other programs
-can read the file meanwhile. None can write, rename or delete it.
+can read the file meanwhile. None can write, rename or delete it, and a program
+that locks its bytes does not stop the proof (`Unlocked`).
 
 The Tray does not read these texts, which stay for logs. It reads
 `ServiceStatusSnapshot.ControlsOffReason` (protocol 95) and shows its own

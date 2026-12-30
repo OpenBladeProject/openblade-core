@@ -61,6 +61,65 @@ fn the_record_that_ends_the_history_stays_in_hand() {
     store.verify_journal_custody().unwrap();
 }
 
+/// A reader of the last record that locks all of its bytes.
+fn locked(root: &OwnerRoot) -> File {
+    let reader = File::open(root.path(&record_name(2))).unwrap();
+    reader.try_lock().unwrap();
+    reader
+}
+
+/// Whoever may read the record may also lock its bytes. That is no change of
+/// it, whether the process has the record in hand or takes it only now, and
+/// it hides none.
+#[test]
+fn a_lock_on_the_last_record_is_read_past() {
+    let root = OwnerRoot::new("custody-locked");
+    let store = root.active('4');
+    let reader = locked(&root);
+    let record = root.path(&record_name(2));
+    assert!(std::fs::read(&record).is_err());
+    store.verify_journal_custody().unwrap();
+    store.last_file.published();
+    store.hold_last().unwrap();
+    store.verify_journal_custody().unwrap();
+    drop(reader);
+    store.last_file.release();
+    let mut bytes = std::fs::read(&record).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&record, bytes).unwrap();
+    let _reader = locked(&root);
+    assert!(store.verify_journal_custody().is_err());
+}
+
+/// The handle in hand proves the record's bytes only. That the record is still
+/// the only file of its name, and protected, is proved each time, whatever
+/// somebody has locked.
+#[test]
+fn the_record_in_hand_is_still_proved_to_be_the_record() {
+    for change in ["protection", "link", "name"] {
+        let root = OwnerRoot::new(&format!("custody-proof-{change}"));
+        let mut store = root.active('4');
+        let _reader = locked(&root);
+        store.verify_journal_custody().unwrap();
+        let other = root.path("other");
+        match change {
+            "protection" => {
+                store.verifier = Some(Arc::new(|file| {
+                    let path = String::from_utf16(&paths::final_path(file)?).unwrap();
+                    let refused = path.ends_with(&record_name(2));
+                    if refused { Err(deny()) } else { Ok(()) }
+                }));
+            }
+            "link" => std::fs::hard_link(root.path(&record_name(2)), other).unwrap(),
+            _ => {
+                std::fs::write(&other, store.last.as_ref().unwrap().bytes()).unwrap();
+                store.last_file.read(Some(File::open(other).unwrap()));
+            }
+        }
+        assert!(store.verify_journal_custody().is_err(), "{change}");
+    }
+}
+
 /// Between the publication of a record and the first proof of it another
 /// program can take the file. That is no change of the custody, however long
 /// it lasts. What it did to the record is one.

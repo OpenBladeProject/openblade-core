@@ -102,9 +102,7 @@ fn rename(
 ) -> io::Result<()> {
     let bounds = Bounds::until(until)?;
     let before = final_path(file)?;
-    let mut published = final_path(directory)?;
-    published.push(u16::from(b'\\'));
-    published.extend(target.encode_utf16());
+    let published = paths::final_path_in(directory, target)?;
     let name = target.to_owned();
     let ended = within(&bounds, file, move |file| {
         paths::rename_same_directory(file, &name, replace)

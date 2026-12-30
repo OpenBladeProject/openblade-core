@@ -82,7 +82,7 @@ impl Store {
             for derived in segment.derive()? {
                 files.through = derived.record.sequence;
                 if let Some(name) = names.next_if_eq(&record_name(files.through)) {
-                    if bounded(&mut self.open_record(&name)?)? != derived.bytes {
+                    if bounded(&self.open_record(&name)?)? != derived.bytes {
                         return Err(deny());
                     }
                     files.covered.push((files.through, derived.digest.clone()));
@@ -97,8 +97,8 @@ impl Store {
         }
         let mut last_file = None;
         for name in names {
-            let mut file = self.open_record(&name)?;
-            let bytes = bounded(&mut file)?;
+            let file = self.open_record(&name)?;
+            let bytes = bounded(&file)?;
             let record = Record::parse(&bytes)?;
             // A sealed file ends in a whole run, so a run starts after it.
             if name != record_name(record.sequence)

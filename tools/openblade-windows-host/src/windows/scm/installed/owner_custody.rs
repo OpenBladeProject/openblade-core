@@ -3,8 +3,9 @@
 //!
 //! Every admission takes it, and a proof that fails denies the process for as
 //! long as it lives. So that record stays open from the moment its bytes were
-//! read. Nobody can then refuse this process its own evidence, and Windows
-//! refuses everybody else a handle that could write, rename or delete it.
+//! read. Nobody can then refuse this process its own evidence, neither with a
+//! handle nor with a byte-range lock (`paths::Unlocked`), and Windows refuses
+//! everybody else a handle that could write, rename or delete it.
 //!
 //! A record that this process publishes is open without sharing until it is
 //! in place, and its handle here can only follow. Another program can take
@@ -63,16 +64,18 @@ impl Store {
         let Some(last) = &self.last else {
             return Ok(());
         };
+        let name = history::record_name(last.sequence);
         let mut held = self.last_file.file.borrow_mut();
         let file = match &mut *held {
             Some(file) => {
                 self.check_record(file)?;
-                file.rewind()?;
                 file
             }
-            none => none.insert(self.open_record(&history::record_name(last.sequence))?),
+            none => none.insert(self.open_record(&name)?),
         };
-        if bounded(file)? != last.bytes() {
+        if paths::final_path(file)? != paths::final_path_in(&self.root, &name)?
+            || bounded(file)? != last.bytes()
+        {
             return Err(deny());
         }
         Ok(())

@@ -726,13 +726,15 @@ fn open(root: &File, name: &str, create: bool) -> io::Result<File> {
     paths::verify_security(&file, Policy::Record)?;
     Ok(file)
 }
-fn bounded(file: &mut File) -> io::Result<Vec<u8>> {
+/// The bytes of an owner record that is held without write sharing, whatever
+/// somebody has locked.
+fn bounded(file: &File) -> io::Result<Vec<u8>> {
     let n = file.metadata()?.len();
     if n == 0 || n > 4096 {
         return Err(deny());
     }
     let mut value = vec![0; n as usize];
-    file.read_exact(&mut value)?;
+    paths::Unlocked::new(file).read_exact(&mut value)?;
     Ok(value)
 }
 pub(in crate::installed) struct NativeAuthority {
