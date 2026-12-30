@@ -3414,10 +3414,12 @@ async fn steps_the_device_does_not_answer_wait_up_to_five_minutes() {
 #[tokio::test]
 async fn an_answer_or_a_new_admission_ends_the_wait_of_a_driver_mode_step() {
     // A client's read confirms the mode, so the step finds it, and the next
-    // one reads at its usual time.
+    // one reads at its usual time, not at the end of a grown wait.
     let (rig, _) = owner_rig(DRIVER).await;
     tick(&rig).await;
     waiting(&rig).await;
+    assert_eq!(queries_later(&rig).await, 0);
+    assert_eq!(queries_later(&rig).await, 1);
     mute(&rig, false);
     record(&rig, DeviceMode::Driver);
     rig.runtime.driver_mode_age_for_tests(INTERVAL);

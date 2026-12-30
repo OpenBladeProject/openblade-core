@@ -742,10 +742,11 @@ async fn a_restore_the_device_does_not_answer_waits_longer_each_time() {
             assert!(!frames(&rig).is_empty());
             arm();
             silent(0);
-            for expected in [1, 1, 0] {
+            // From the first wait again, also when the pass before this kept
+            // the renderer.
+            for expected in [1, 1, 0, 1] {
                 assert_eq!(pass().await, expected);
             }
-            pass().await;
             rig.custody
                 .lifecycle
                 .ingress(SESSION_CHANGE, WTS_SESSION_UNLOCK);
