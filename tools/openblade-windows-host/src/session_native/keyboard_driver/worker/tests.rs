@@ -765,6 +765,7 @@ impl Machine for SimMachine {
         sim.now
             .set(sim.now.get() + u64::from(milliseconds) * TICKS_PER_MS);
         sim.sleeps.set(sim.sleeps.get() + 1);
+        assert!(sim.sleeps.get() < 10_000, "the worker never left its wait");
         if let Some((sleeps, change)) = sim.at_sleep.get()
             && sleeps == sim.sleeps.get()
         {
