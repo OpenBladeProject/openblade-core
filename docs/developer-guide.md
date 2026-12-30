@@ -37,7 +37,8 @@ flowchart LR
 | `OpenBlade.Platform` | Windows NVIDIA GPU activity counters, GPU-app cleanup, and processor efficiency policy |
 | `OpenBlade.Tray.Core` / `OpenBlade.Tray` | Presentation policy and the WinUI 3 tray interface |
 | `OpenBlade.NativeCustody` | Native epoch, managed-mailbox, recovery, handback, and history custody. Callers supply package trust, and builds without a trust domain refuse retained history |
-| `OpenBlade.Deployment` | Manifest parsing, signature verification, and the native package trust domain for enrolled local-development deployments |
+| `OpenBlade.NativePackages` | Readers of a native package: its installer container, role inventory, payload names and signed manifest, and the Release trust domain. Every release installs it, and only local-development builds use it so far |
+| `OpenBlade.Deployment` | The native package trust domain for enrolled local-development deployments. A release never carries it |
 | `OpenBlade.Setup` | Transactional install, repair, shutdown, and uninstall |
 | `OpenBlade.Capture` / `OpenBlade.FirmwareSmoke` | Developer-only protocol and firmware validation |
 | `OpenBlade.DeploymentBroker` / `OpenBlade.DeploymentClient` | Local-development installation of locally built payloads, after explicit enrollment |

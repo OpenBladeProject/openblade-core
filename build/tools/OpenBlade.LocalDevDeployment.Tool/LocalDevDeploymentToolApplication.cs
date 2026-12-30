@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.LocalDevDeploymentTool;
 
@@ -172,7 +173,7 @@ internal sealed partial class LocalDevDeploymentToolApplication
             SigningKeyId = signingKeyId,
             InstallationId = receipt.InstallationId,
             Sequence = sequence,
-            Channel = OpenBladeReleaseManifestCodec.LocalDevChannel,
+            Channel = OpenBladeLocalDevRelease.Channel,
             Product = OpenBladeReleaseManifestCodec.Product,
             Version = command.Version,
             SourceRevision = command.SourceRevision,
@@ -188,9 +189,9 @@ internal sealed partial class LocalDevDeploymentToolApplication
             CpuVoltageManifestSha256 = closureHash,
             CpuVoltageServiceVersion = closure is null ? null : command.Version + "+voltage-validation." + command.SourceRevision[..8],
         };
-        byte[] manifestBytes = OpenBladeReleaseManifestCodec.SerializeCanonical(manifest);
+        byte[] manifestBytes = OpenBladeLocalDevRelease.SerializeCanonical(manifest);
         byte[] signatureBytes = signer.SignHash(
-            OpenBladeSignedReleaseVerifier.ComputeSigningDigest(manifestBytes));
+            OpenBladeLocalDevRelease.ComputeSigningDigest(manifestBytes));
         OpenBladeReleaseTrustPolicy trust = new(
             Enabled: true,
             TrustedKeys:
@@ -199,7 +200,7 @@ internal sealed partial class LocalDevDeploymentToolApplication
                     signingKeyId,
                     Convert.ToBase64String(subjectPublicKeyInfo)),
             ]);
-        OpenBladeVerifiedRelease verified = OpenBladeSignedReleaseVerifier.Verify(
+        OpenBladeVerifiedRelease verified = OpenBladeLocalDevRelease.Verify(
             manifestBytes,
             signatureBytes,
             trust);

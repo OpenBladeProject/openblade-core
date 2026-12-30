@@ -624,7 +624,7 @@ public sealed class WindowsCandidatePackageReceiptTests
         var enrolled = BrokerEnrollmentCodec.ParseCanonical(enrollment);
         var trust = new OpenBladeReleaseTrustPolicy(true,
             [new(enrolled.DevelopmentSigningKeyId, enrolled.DevelopmentSigningSubjectPublicKeyInfoBase64)]);
-        var release = OpenBladeSignedReleaseVerifier.Verify(manifest,
+        var release = OpenBladeLocalDevRelease.Verify(manifest,
             File.ReadAllBytes(Path.Combine(fixture.StageDirectory(request), FixedLocalDevInboxSource.SignatureFileName)), trust);
         using var package = fixture.Storage.OpenFile(Path.Combine(fixture.StageDirectory(request), FixedLocalDevInboxSource.InstallerFileName));
         var proof = await WindowsNativePackageRoleProof.ReadHeldCandidateAsync(package, release,
@@ -881,7 +881,7 @@ public sealed class WindowsCandidatePackageReceiptTests
                 bytes = package.ToArray();
                 bytes[^1] ^= 0x01;
             }
-            byte[] manifest = OpenBladeReleaseManifestCodec.SerializeCanonical(new()
+            byte[] manifest = OpenBladeLocalDevRelease.SerializeCanonical(new()
             {
                 SchemaVersion = OpenBladeReleaseManifestCodec.CurrentSchemaVersion,
                 SignatureAlgorithm = OpenBladeReleaseManifestCodec.SignatureAlgorithm,
@@ -889,7 +889,7 @@ public sealed class WindowsCandidatePackageReceiptTests
                 SigningKeyId = keyId,
                 InstallationId = Installation,
                 Sequence = sequence,
-                Channel = OpenBladeReleaseManifestCodec.LocalDevChannel,
+                Channel = OpenBladeLocalDevRelease.Channel,
                 Product = OpenBladeReleaseManifestCodec.Product,
                 Version = Version,
                 SourceRevision = Revision,
@@ -902,7 +902,7 @@ public sealed class WindowsCandidatePackageReceiptTests
                 InstallerSize = bytes.Length,
                 InstallerSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)),
             });
-            byte[] signature = signingKey.SignHash(OpenBladeSignedReleaseVerifier.ComputeSigningDigest(manifest),
+            byte[] signature = signingKey.SignHash(OpenBladeLocalDevRelease.ComputeSigningDigest(manifest),
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             Directory.CreateDirectory(Paths.InboxDirectory);
             File.WriteAllBytes(Path.Combine(Paths.InboxDirectory, FixedLocalDevInboxSource.InstallerFileName), bytes);

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Runtime.Versioning;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // The Release trust domain for native custody. A package's key comes from the
 // built-in list and never from the computer: the signed manifest of a package

@@ -150,7 +150,7 @@ try {
     foreach ($name in @('OpenBlade.CpuTemperature.exe', 'OpenBlade.CpuTemperature.dll',
             'OpenBlade.CpuTemperature.deps.json', 'OpenBlade.CpuTemperature.runtimeconfig.json',
             'LibreHardwareMonitorLib.dll', 'PawnIO_setup.exe', 'PawnIO-NOTICE.txt',
-            'OpenBlade.Platform.dll', 'OpenBlade.FanStop.Core.dll', 'OpenBlade.FanStop.Guardian.exe',
+            'OpenBlade.Platform.dll', 'OpenBlade.NativePackages.dll', 'OpenBlade.FanStop.Core.dll', 'OpenBlade.FanStop.Guardian.exe',
             'OpenBlade.FanStop.Guardian.dll', 'OpenBlade.FanStop.Guardian.deps.json',
             'OpenBlade.FanStop.Guardian.runtimeconfig.json')) {
         New-Item -ItemType File -Path (Join-Path $production.FullName $name) | Out-Null

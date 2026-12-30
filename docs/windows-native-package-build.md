@@ -72,7 +72,7 @@ not inside it.
    mailbox handoff and another build of an assembly has different bytes.
 3. A Setup that can install a native epoch, and the installer window.
 4. The [native role images](windows-native-role-build.md), each built twice.
-5. The [role inventory](../build/development-deployment/WindowsNativeRoleInventory.md),
+5. The [role inventory](../src/OpenBlade.NativePackages/WindowsNativeRoleInventory.md),
    written from the final images. A signature changes the hash of an image, so
    this comes after signing.
 6. The installer.
@@ -150,6 +150,76 @@ inbox then holds the package only if the tool failed after it put the package th
 check the inbox before you try again.
 
 `-ManifestSigner Stable` stops with "No Stable signing policy is configured."
+
+## The signed manifest behind an installer
+
+A release will carry its signed manifest in the installer file, so that one download
+is enough. The three parts follow the installer (the "bundle") that WiX built:
+
+| Part | Size |
+| --- | --- |
+| The bundle | As WiX records it in the bundle |
+| The manifest, `release.json` | 1 to 4096 bytes |
+| Its signature, `release.sig` | 64 bytes |
+| Footer: length of the bundle | 8 bytes, little-endian |
+| Footer: length of the manifest | 4 bytes, little-endian |
+| Footer: format, now 1 | 4 bytes, little-endian |
+| Footer: `OPENBLADE-REL`, CR, LF, `1A` | 16 bytes |
+
+The manifest describes the bundle without these parts. `Publish-NativePackage.ps1`
+and `Publish.ps1` do not add them, and no installer reads them yet.
+
+### Read it
+
+`InstallerTrailer.Read` in `src/OpenBlade.NativePackages` has three answers:
+
+| Answer | Meaning |
+| --- | --- |
+| `null` | A whole installer and nothing behind it, or only the Authenticode signature of the file |
+| A trailer | The bundle, the manifest and the signature. Nothing is trusted yet |
+| `InvalidDataException` | Anything else: a cut, changed, second or foreign trailer, or a file that is no whole installer |
+
+The last answer never means "no trailer". The reader can tell the two apart because
+WiX records where the bundle ends. Whoever removes the whole trailer leaves an
+installer without one, so `null` is not proof that the release had none.
+
+The caller has two duties:
+
+- Copy the file into protected staging first, and open only that copy, so that nobody
+  can change it. The user can change the folder of the file that was started.
+- Give the three parts to `OpenBladeSignedReleaseVerifier`, as a package opening does.
+  A trailer of another installer with the same length is refused there.
+
+The bundle is a view of the open copy. It is not read into memory and there is no
+second copy of about 100 MB. The verifier and the extractor read the view as they read a file.
+
+### Write it
+
+The inventory tool writes the trailer and reads it back. It refuses a manifest of another
+installer, an installer with anything behind it, and an existing output file. It holds
+no key and does not check the signature.
+
+```powershell
+OpenBlade.NativeInventory.Tool.exe trailer <installer> <manifest> <signature> <output>
+```
+
+### Order of the signatures
+
+An Authenticode signature of the whole file comes last and then also covers the
+trailer. In the other order, the trailer breaks that signature.
+
+1. Detach the engine with `wix burn detach`, sign it, and put it back with `wix burn reattach`.
+2. Make and sign the manifest of that bundle.
+3. Add the trailer.
+4. Sign the whole file. Then make its `.sha256`.
+
+Step 4 adds up to seven zeros and the certificate table, and sets the checksum and
+the certificate directory in the header. WiX leaves both fields at zero, so the
+reader shows them as zero. If they were not zero, the hash in the manifest does not
+match. The certificate table must follow the trailer directly and end the file.
+
+The extractor accepts the bundle of step 1, in which only the engine is signed: its certificate
+table is complete, the two header fields are zero, and nothing is behind the last cabinet.
 
 ## The package between the two readers
 

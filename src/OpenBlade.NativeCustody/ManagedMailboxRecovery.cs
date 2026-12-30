@@ -280,10 +280,7 @@ internal static partial class ManagedMailboxRecovery
         if (records.Projection is { } historicalProjection)
         {
             // Native custody is an independent anchor, never replaced by managed history.
-            // Releases have a better one, the built-in key list, which checks both
-            // projections. The key and its spare may each have signed one of the two.
-            if (projection is not null && !projection.AsSpan().SequenceEqual(historicalProjection)
-                && !(NativeVerificationProjection.IsRelease(projection) && NativeVerificationProjection.IsRelease(historicalProjection)))
+            if (projection is not null && !NativeVerificationProjection.BelongTogether(projection, historicalProjection))
             { throw new IOException("Historical managed projection differs from native original projection."); }
             projection = historicalProjection;
         }

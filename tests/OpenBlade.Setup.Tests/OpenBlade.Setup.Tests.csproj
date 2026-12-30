@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="OpenBlade.NativePackages" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\OpenBlade.WriterFence.Scratch\OpenBlade.WriterFence.Scratch.csproj" />

@@ -185,6 +185,10 @@ try {
                     Write-Fixture (Join-Path $output 'OpenBlade.Contracts.dll') "contracts localDev=$localDev"
                     foreach ($extension in @('exe', 'dll', 'deps.json', 'runtimeconfig.json')) { Write-Fixture (Join-Path $output "$name.$extension") "$name $extension" }
                     switch ($name) {
+                        { $_ -in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian') } {
+                            # The package readers are in every build of the Service.
+                            Write-Fixture (Join-Path $output 'OpenBlade.NativePackages.dll') "readers localDev=$localDev"
+                        }
                         { $_ -in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian') -and $localDev } {
                             foreach ($file in @('OpenBlade.Deployment.dll', "$broker.dll", "$broker.exe", "$broker.deps.json", "$broker.runtimeconfig.json")) { Write-Fixture (Join-Path $output $file) $file }
                         }
@@ -285,7 +289,7 @@ try {
         & $assertClean
         Assert-True ($removed.Count -eq 1 -and $removed[0] -clike "$artifacts\np-???????? in $artifacts") 'Only the work folder may be removed, by the function that checks its path.'
         Assert-Same @($checkedVersions | Sort-Object) @(@(@('CpuTemperature', 'FanStop.Guardian', 'Service', 'SessionAgent', 'Tray') | ForEach-Object { "payload\OpenBlade.$_.dll"; "payload\OpenBlade.$_.exe" }
-            @('Contracts', 'Deployment', 'DeploymentBroker') | ForEach-Object { "payload\OpenBlade.$_.dll" }
+            @('Contracts', 'Deployment', 'DeploymentBroker', 'NativePackages') | ForEach-Object { "payload\OpenBlade.$_.dll" }
             'OpenBlade.Setup.exe', 'payload\openblade_ffi.dll', 'payload\zh-CN\OpenBlade.Tray.Core.resources.dll') | Sort-Object) 'The version of every OpenBlade program file must be checked.'
         Assert-Same (& $packageFiles 'unsigned') $expectedFiles 'The package files changed.'
         Assert-Same @(Get-ChildItem -LiteralPath $parent | ForEach-Object { $_.Name }) @('unsigned') 'Only the package may appear beside other packages.'
@@ -386,7 +390,7 @@ try {
         $case = @{ Roles = @('service', 'agent') }
         & $build 'signed' @{ ImageSignerThumbprint = $thumbprint; SignTool = $signTool; ManifestSigner = 'LocalDev'; TpmKeyName = 'fixture-key' }
         $programs = @('CpuTemperature', 'FanStop.Guardian', 'Service', 'SessionAgent', 'Tray') | ForEach-Object { "OpenBlade.$_.dll"; "OpenBlade.$_.exe" }
-        $signedFiles = @('LibreHardwareMonitorLib.dll', 'OpenBlade.Contracts.dll', 'OpenBlade.Deployment.dll', "$broker.dll", 'zh-CN\OpenBlade.Tray.Core.resources.dll') + $programs
+        $signedFiles = @('LibreHardwareMonitorLib.dll', 'OpenBlade.Contracts.dll', 'OpenBlade.Deployment.dll', 'OpenBlade.NativePackages.dll', "$broker.dll", 'zh-CN\OpenBlade.Tray.Core.resources.dll') + $programs
         Assert-Same @($steps | Where-Object { $_ -like 'sign bundle*' } | Sort-Object) @(@('sign bundle\OpenBlade.Setup.exe') + @($signedFiles | ForEach-Object { "sign bundle\payload\$_" }) | Sort-Object) `
             'The signer must reach every OpenBlade program file and no other.'
         Assert-Same @($steps | Where-Object { $_ -notlike 'sign bundle*' }) (@("prerequisite VC_redist ''", "prerequisite .NET ''", "build openblade_ffi.dll $version",
@@ -587,11 +591,11 @@ try {
     }
     $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @('build/tools/OpenBlade.NativeInventory.Tool/BundleLimits.cs')
     Assert-True ($plan.TestProjects -ccontains 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj') 'The inventory tool must select its tests.'
-    # OpenBlade.Deployment compiles the package reader from another folder.
+    # OpenBlade.Deployment compiles the role proof from another folder.
     $rules = (Get-Content -LiteralPath (Join-Path $repository 'build/CiImpactManifest.json') -Raw | ConvertFrom-Json).testInputRules
     $rule = @($rules | Where-Object { $_.patterns -ccontains 'src/OpenBlade.Deployment/*' })
     $sources = [regex]::Matches([IO.File]::ReadAllText((Join-Path $repository 'src/OpenBlade.Deployment/OpenBlade.Deployment.csproj')), 'Include="(\.\./)+(?<path>build/development-deployment/[^"]+)"')
-    Assert-True ($rule.Count -eq 1 -and $sources.Count -gt 0) 'The package reader or the rule for its tests was not found.'
+    Assert-True ($rule.Count -eq 1 -and $sources.Count -gt 0) 'The role proof or the rule for its tests was not found.'
     foreach ($source in $sources) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($source.Groups['path'].Value)
         $missing = @($rule.testProjects | Where-Object { $_ -cnotin $plan.TestProjects })

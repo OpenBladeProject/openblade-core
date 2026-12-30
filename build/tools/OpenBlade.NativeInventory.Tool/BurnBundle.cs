@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
 using System.Xml.Linq;
-using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.NativeInventoryTool;
 

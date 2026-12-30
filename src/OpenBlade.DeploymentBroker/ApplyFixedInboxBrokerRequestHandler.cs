@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using OpenBlade.Deployment;
 using OpenBlade.NativeCustody;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -614,7 +615,7 @@ public sealed class ApplyFixedInboxBrokerRequestHandler(
             downloaded = await (cpu
                 ? inboxSource.StageCpuVoltageAsync(staging, trust, cancellationToken)
                 : inboxSource.StageAsync(staging, trust, cancellationToken)).ConfigureAwait(false);
-            OpenBladeVerifiedRelease independentlyVerified = OpenBladeSignedReleaseVerifier.Verify(
+            OpenBladeVerifiedRelease independentlyVerified = OpenBladeLocalDevRelease.Verify(
                 downloaded.ManifestBytes,
                 downloaded.SignatureBytes,
                 trust);

@@ -270,7 +270,7 @@ public sealed class ProvisionerContractTests
     {
         byte[] key = [1, 2, 3, 4];
         return new(1, Guid.Parse("11111111-1111-1111-1111-111111111111"), "S-1-5-21-1-2-3-1001",
-            "openblade-local-dev-v1", "1.2.3", OpenBlade.Deployment.OpenBladeSignedReleaseVerifier.ComputeSigningKeyId(key),
+            "openblade-local-dev-v1", "1.2.3", OpenBlade.NativePackages.OpenBladeSignedReleaseVerifier.ComputeSigningKeyId(key),
             Convert.ToBase64String(key), DateTimeOffset.UnixEpoch);
     }
 

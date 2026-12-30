@@ -378,9 +378,9 @@ try {
         })
     Assert-True ($lists.Count -eq 2 -and ($lists[0] -join "`n") -ceq ($lists[1] -join "`n")) 'Pushes and pull requests must watch the same paths.'
     $watched = $lists[0]
-    # The managed package writer and its custody also start the Rust reader's tests.
+    # The managed package reader and writer and their custody also start the Rust reader's tests.
     foreach ($path in @('build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/NativeRoleFeatures.json', 'src/OpenBlade.NativeCustody/**',
-            'build/development-deployment/*.cs')) {
+            'src/OpenBlade.NativePackages/**')) {
         Assert-True ($watched -ccontains $path) "rust.yml must watch $path."
     }
     $sources = @(& git -C $repository ls-files -- 'rust/*.rs' 'tools/openblade-windows-host/*.rs' 'tools/openblade-discovery/*.rs')

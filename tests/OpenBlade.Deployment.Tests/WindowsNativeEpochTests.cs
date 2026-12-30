@@ -104,7 +104,7 @@ public sealed class WindowsNativeEpochTests : IDisposable
     {
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40),
             sequence: sequence ?? NextSequence());
-        var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+        var release = OpenBladeLocalDevRelease.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
         return await OpenSigned(files, bytes, signed.ManifestBytes, signed.SignatureBytes,
             NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy));
     }
@@ -117,7 +117,7 @@ public sealed class WindowsNativeEpochTests : IDisposable
         var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(source.Root, "package.exe");
         File.WriteAllBytes(path, bytes);
-        return WindowsNativePackage.OpenLocalDevAsync(source.OpenFile(path), source, manifest, signature, enrollment, CancellationToken.None);
+        return LocalDevNativePackages.OpenNativeAsync(source.OpenFile(path), source, manifest, signature, enrollment, CancellationToken.None);
     }
 
     [Fact]
@@ -2122,9 +2122,9 @@ public sealed class WindowsNativeEpochTests : IDisposable
         byte[] Bytes(string name) => Convert.FromBase64String(vector.RootElement.GetProperty(name).GetString()!);
         byte[] spki = Bytes("spki");
         var policy = new OpenBladeReleaseTrustPolicy(true, [new(NativeCanonical.Digest(spki), Convert.ToBase64String(spki))]);
-        var release = OpenBladeSignedReleaseVerifier.Verify(Bytes("manifest"), Bytes("signature"), policy);
+        var release = OpenBladeLocalDevRelease.Verify(Bytes("manifest"), Bytes("signature"), policy);
         Assert.Equal("LocalDev", release.Manifest.Channel);
-        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeSignedReleaseVerifier.Verify(Bytes("manifest"), Bytes("wrongDomain"), policy));
+        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeLocalDevRelease.Verify(Bytes("manifest"), Bytes("wrongDomain"), policy));
         Assert.Equal(Bytes("serviceRecord"), NativeArtifact.Inspect([.. Bytes("serviceImage")], "service", release.Manifest.SourceRevision).Encode());
         Assert.Equal(Bytes("agentRecord"), NativeArtifact.Inspect([.. Bytes("agentImage")], "agent", release.Manifest.SourceRevision).Encode());
     }

@@ -397,7 +397,7 @@ public sealed class DeploymentPolicyTests : IDisposable
         SigningKeyId = new string('a', 64),
         InstallationId = new Guid("11111111-1111-1111-1111-111111111111"),
         Sequence = 1,
-        Channel = OpenBladeReleaseManifestCodec.LocalDevChannel,
+        Channel = OpenBladeLocalDevRelease.Channel,
         Product = OpenBladeReleaseManifestCodec.Product,
         Version = version,
         SourceRevision = new string('b', 40),

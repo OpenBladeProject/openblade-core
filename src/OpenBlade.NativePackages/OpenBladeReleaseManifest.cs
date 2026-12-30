@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 public sealed record OpenBladeReleaseManifest
 {
@@ -38,7 +38,6 @@ public static partial class OpenBladeReleaseManifestCodec
     public const long MaximumInstallerBytes = 1024L * 1024L * 1024L;
     public const string SignatureAlgorithm = "ECDSA-P256-SHA256-P1363";
     public const string SigningKeyCurve = "P-256";
-    public const string LocalDevChannel = nameof(NativeTrustDomain.LocalDev);
     public const string Product = "OpenBlade";
     public const string Architecture = "x64";
     public const int MinimumWindowsBuild = 26100;
@@ -68,9 +67,6 @@ public static partial class OpenBladeReleaseManifestCodec
         "installerSize",
         "installerSha256",
     ];
-
-    public static byte[] SerializeCanonical(OpenBladeReleaseManifest manifest) =>
-        SerializeCanonical(manifest, NativeTrustDomain.LocalDev);
 
     internal static byte[] SerializeCanonical(OpenBladeReleaseManifest manifest, NativeTrustDomain domain)
     {
