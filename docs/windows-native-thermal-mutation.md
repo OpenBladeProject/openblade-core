@@ -2927,13 +2927,19 @@ opens the store with `refused` set, and the store admits no request.
 - A Fan Stop request is refused, and an Automatic request still hands an owned
   Stop back.
 - HyperBoost that OpenBlade turned on still ends when managed ends it: at Stop,
-  at a suspend and when the laptop goes to battery, also after a restart over
-  the refused files. Native reads the thermal journal for this, because only the
+  at a suspend and when the laptop goes to battery, also after a clean restart
+  over the refused files. Native reads the thermal journal for this, because only the
   journal says whether OpenBlade owns HyperBoost. At a display-off or a cooling
   pad change it ends only where the same process turned it on, as with files
-  that read. The laptop goes to Balanced with Automatic fans, managed's
-  `HyperBoostRestoreIntent.BalancedAutomatic`, and no refused setting is used.
-  A HyperBoost request itself, on or off, is refused.
+  that read. The laptop goes to Balanced with Automatic fans, and no refused
+  setting is used. That is managed's fallback,
+  `HyperBoostRestoreIntent.BalancedAutomatic`. Managed uses it only when its own
+  journal holds no settings from before HyperBoost; otherwise it restores those.
+  The native journal records no such settings. A HyperBoost request itself, on or
+  off, is refused.
+- When a reading shows that the laptop already left that HyperBoost, nothing is
+  sent and only the journal is settled
+  ([a HyperBoost the laptop already left](#a-hyperboost-the-laptop-already-left)).
 - A restarted Service that finds such a HyperBoost, or keyboard Driver mode an
   earlier process claimed, takes its write lease when it first activates the
   user, before any request or write (`Runtime::take_owed_lease`). The exits at a

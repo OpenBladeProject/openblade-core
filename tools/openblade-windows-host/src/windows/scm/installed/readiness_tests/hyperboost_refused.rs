@@ -2,9 +2,12 @@
 //! request writes then, and the Service's own exits at the battery boundary,
 //! a suspend and the Stop still end the session the journal names, in the
 //! process that entered it and in one that started over the refused store.
-//! Managed does the same (`QuarantinedConfiguration_AllowsOnlyOwnedHyperBoostLifecycleRestore`,
+//! Managed ends it at the same points (`QuarantinedConfiguration_AllowsOnlyOwnedHyperBoostLifecycleRestore`,
 //! `ReconcileUnexpectedExitAsync`). The destination is always Balanced with
-//! Automatic fans: no refused setting is read for it.
+//! Automatic fans, managed's fallback (`HyperBoostRestoreIntent.BalancedAutomatic`):
+//! no refused setting is read for it. Managed restores the settings its own
+//! journal kept from before HyperBoost when it has them; the native journal
+//! keeps none.
 use super::*;
 use crate::installed::readiness::tests::mutation::refused_stores::{
     Damage, STORES, unknown_member,
