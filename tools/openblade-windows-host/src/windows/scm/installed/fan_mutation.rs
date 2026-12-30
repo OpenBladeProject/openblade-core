@@ -149,6 +149,8 @@ pub(super) struct FanPermit {
     // Refused before the first setter: the remaining request time cannot cover
     // the recipe at the measured device pace (`Refusal::Deadline`).
     deadline: AtomicBool,
+    // The request's deadline (`Storage::reserve_rows`).
+    until: Instant,
     // Refused before any row or setter by the shared thermal fence
     // (`Refusal::ThermalPending`): a GPU clock submission is outstanding or
     // uncertain.
@@ -240,7 +242,7 @@ impl FanPermit {
             reconciled,
         };
         self.storage
-            .record_fan(entry, cleanup)
+            .record_fan(entry, cleanup, self.until)
             .inspect_err(|e| remember_failure(&self.fatal, e))
     }
     /// Queues the record's pins for the next Reader to unpin. Called only
@@ -2024,6 +2026,7 @@ impl Runtime {
             rejected: Mutex::new(None),
             custom_unsupported: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
+            until: deadline,
             thermal_pending: AtomicBool::new(false),
             unsent: OnceLock::new(),
             gpu_fence: self.gpu_fence(),
