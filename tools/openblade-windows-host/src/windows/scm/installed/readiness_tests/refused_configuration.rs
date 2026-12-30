@@ -135,7 +135,7 @@ async fn no_request_writes_beside_a_refused_configuration() {
         requests.push(json!({"operation":"updateProfiles","profiles":saved_profiles().document("profiles.json")["profiles"]}));
         requests.push(json!({"operation":"setThermalControlPolicy","policy":1}));
     }
-    #[cfg(feature = "service-profile-triggers-v1")]
+    #[cfg(feature = "service-thermal-convergence-v1")]
     requests.push(json!({"operation":"reapplyChangedSettings"}));
     #[cfg(feature = "service-firmware-override-v1")]
     requests.push(json!({"operation":"setFirmwareCompatibilityOverride","enabled":true}));
