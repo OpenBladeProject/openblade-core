@@ -1,15 +1,21 @@
 //! Managed `WindowsRazerDriverApiDiscovery` and `WindowsDriverApiTrust`
 //! parity for the pure parts and for `package::capture` over a scripted
 //! machine. No Windows call is reached but the lexical path normalization of
-//! `paths::full_path`, which opens nothing.
+//! `paths::full_path`, which opens nothing, and the reads of a test's own
+//! files.
 
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    io,
+    fs::{File, OpenOptions},
+    io::{self, Read},
+    os::windows::fs::OpenOptionsExt,
+    path::Path,
     sync::Mutex,
     time::Instant,
 };
+
+use windows_sys::Win32::{Foundation::ERROR_LOCK_VIOLATION, Storage::FileSystem::FILE_SHARE_READ};
 
 use super::package::{self, Machine, Opened, Package, Registry, TRUST_LIFETIME, TrustCache};
 use super::paths::{
@@ -17,10 +23,11 @@ use super::paths::{
     resolve_image, resolve_service_image,
 };
 use super::{
-    MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, inf,
-    matches_publisher, matches_publisher_identity, reject, require_signature_from,
-    validate_publishers, verify_member_algorithms,
+    Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, content_hash,
+    content_identity, inf, locked_identity, matches_publisher, matches_publisher_identity, reject,
+    require_signature_from, validate_publishers, verify_member_algorithms,
 };
+use crate::windows_protected_path::oplock_tests::Fixture;
 
 const WINDOWS: &str = r"C:\Windows";
 const SERVICE: &str = "RzCommon";
@@ -1198,7 +1205,6 @@ fn a_signature_without_its_verified_signer_ends_the_check() {
 /// and its SHA256.
 #[test]
 fn the_content_identity_is_managed_byte_layout_over_file_names_and_hashes() {
-    use super::{Content, content_identity};
     use sha2::{Digest, Sha256};
     let catalog = Content {
         path: r"C:\Windows\System32\DriverStore\FileRepository\x\rzcommon.cat",
@@ -1393,4 +1399,93 @@ fn registry_text_reads_an_odd_final_byte_as_a_unit() {
     let mut padded = units("VSSrv\0");
     padded.push(0);
     assert_eq!(package::registry_text(&padded), "VSSrv");
+}
+
+fn package_file(path: &Path) -> Result<Opened, Reject> {
+    Opened::read(
+        OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap(),
+    )
+}
+
+/// `path` locked as any user may lock a driver file, which refuses an
+/// ordinary read of it.
+fn locked_file(path: &Path) -> File {
+    let holder = File::open(path).unwrap();
+    holder.try_lock().unwrap();
+    assert_eq!(
+        File::open(path)
+            .unwrap()
+            .read(&mut [0; 1])
+            .unwrap_err()
+            .raw_os_error(),
+        Some(ERROR_LOCK_VIOLATION as i32)
+    );
+    holder
+}
+
+/// The verification's own hash of the same files.
+#[test]
+fn a_locked_file_has_its_content_hash() {
+    use sha2::{Digest, Sha256};
+    let fixture = Fixture::new();
+    let path = fixture.file("driver.sys");
+    let opened = package_file(&path).unwrap();
+    let file = opened.hold.as_ref().unwrap();
+    let hash = content_hash(file, 6).unwrap();
+    assert_eq!(hash, <[u8; 32]>::from(Sha256::digest(b"record")));
+    let named = path.to_str().unwrap();
+    let identity = content_identity(&[Content {
+        path: named,
+        length: 6,
+        hash,
+    }]);
+    let holder = locked_file(&path);
+    assert_eq!(content_hash(file, 6).unwrap(), hash);
+    // The verification hands every locked file's own handle to this.
+    assert_eq!(locked_identity([(named, file, 6)]).unwrap(), identity);
+    // A length the file no longer has is refused either way.
+    for (length, kind) in [(5, io::ErrorKind::Other), (7, io::ErrorKind::UnexpectedEof)] {
+        assert_eq!(content_hash(file, length).unwrap_err().kind(), kind);
+        assert_eq!(
+            locked_identity([(named, file, length)]).unwrap_err().kind(),
+            kind
+        );
+    }
+    drop(holder);
+}
+
+#[test]
+fn a_locked_package_file_is_read_like_any_other() {
+    let fixture = Fixture::new();
+    let path = fixture.file("driver.inf");
+    let _holder = locked_file(&path);
+    let opened = package_file(&path).unwrap();
+    assert_eq!(opened.data, b"record");
+    // The file stays open and denies writers.
+    assert!(OpenOptions::new().write(true).open(&path).is_err());
+    drop(opened);
+    assert!(OpenOptions::new().write(true).open(&path).is_ok());
+}
+
+#[test]
+fn a_package_file_is_read_up_to_the_bound_and_no_further() {
+    let bound = package::MAXIMUM_PACKAGE_FILE;
+    let fixture = Fixture::new();
+    let path = fixture.file("driver.sys");
+    let resize = |length| {
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(length).unwrap();
+    };
+    resize(bound);
+    let read = package_file(&path).map(|opened| opened.data.len() as u64);
+    assert_eq!(read, Ok(bound));
+    resize(bound + 1);
+    assert_eq!(
+        package_file(&path).err().map(|refused| refused.reason),
+        Some("PackageFileTooLarge")
+    );
 }

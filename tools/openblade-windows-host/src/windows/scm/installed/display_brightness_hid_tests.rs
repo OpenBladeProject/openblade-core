@@ -46,6 +46,11 @@ fn unverified() -> io::Result<Option<fn() -> bool>> {
     Ok(None)
 }
 
+/// This process may write, which only a release nobody owes asks.
+fn may_write() -> bool {
+    true
+}
+
 fn usages(script: &Shared) -> Vec<Usage> {
     script.lock().unwrap().usages.clone()
 }
@@ -371,7 +376,7 @@ async fn held_usage_is_submitted_once_then_released() {
         (Usage::Released, applied(SUBMITTED)),
     ] {
         assert_eq!(
-            set_usage(&held, lane, usage, later(), verified)
+            set_usage(&held, lane, usage, later(), may_write, verified)
                 .await
                 .unwrap(),
             expected
@@ -399,9 +404,16 @@ async fn a_restarted_service_neutralizes_before_its_first_press() {
     // pending.
     let held = RefCell::new(Held::default());
     assert!(held.borrow().neutralization_pending);
-    set_usage(&held, Some(&lane), Usage::Increment, later(), verified)
-        .await
-        .unwrap();
+    set_usage(
+        &held,
+        Some(&lane),
+        Usage::Increment,
+        later(),
+        may_write,
+        verified,
+    )
+    .await
+    .unwrap();
     assert_eq!(usages(&script), [Usage::Released, Usage::Increment]);
 }
 
@@ -410,13 +422,76 @@ async fn an_unverified_device_blocks_before_the_transport() {
     let (lane, script) = fake::lane();
     let held = RefCell::default();
     assert_eq!(
-        set_usage(&held, Some(&lane), Usage::Increment, later(), unverified)
-            .await
-            .unwrap(),
+        set_usage(
+            &held,
+            Some(&lane),
+            Usage::Increment,
+            later(),
+            may_write,
+            unverified
+        )
+        .await
+        .unwrap(),
         Outcome::blocked(DEVICE_REQUIRED)
     );
     assert!(usages(&script).is_empty());
     assert_eq!(*held.borrow(), Held::default());
+}
+
+/// A release that no press of this process owes, such as the key-up of a
+/// press an earlier Service process sent, goes whatever a press would be
+/// refused for, as managed's does, but not while this process may not write.
+/// The release this process's own press owes asks nothing.
+#[tokio::test]
+async fn a_release_asks_only_whether_the_process_may_write() {
+    fn unasked() -> io::Result<Option<fn() -> bool>> {
+        panic!("a release takes no press admission")
+    }
+    let (lane, script) = fake::lane();
+    let lane = Some(&*lane);
+    let restarted = Held::default();
+    let released = Held {
+        neutralization_pending: false,
+        ..restarted
+    };
+    for prior in [restarted, released] {
+        let held = RefCell::new(prior);
+        let may_not = || false;
+        assert_eq!(
+            set_usage(&held, lane, Usage::Released, later(), may_not, unasked)
+                .await
+                .unwrap(),
+            Outcome::blocked(DEVICE_REQUIRED)
+        );
+        assert!(usages(&script).is_empty());
+        assert_eq!(*held.borrow(), prior);
+        assert_eq!(
+            set_usage(&held, lane, Usage::Released, later(), may_write, unasked)
+                .await
+                .unwrap(),
+            applied(SUBMITTED)
+        );
+        assert_eq!(*held.borrow(), Held::RELEASED);
+        assert_eq!(
+            std::mem::take(&mut script.lock().unwrap().usages),
+            [Usage::Released]
+        );
+    }
+    let held = RefCell::default();
+    set_usage(&held, lane, Usage::Increment, later(), may_write, verified)
+        .await
+        .unwrap();
+    let not_asked = || panic!("an owed release asks nothing");
+    assert_eq!(
+        set_usage(&held, lane, Usage::Released, later(), not_asked, unasked)
+            .await
+            .unwrap(),
+        applied(SUBMITTED)
+    );
+    assert_eq!(
+        usages(&script),
+        [Usage::Released, Usage::Increment, Usage::Released]
+    );
 }
 
 #[tokio::test]
@@ -425,9 +500,16 @@ async fn admission_refused_again_before_the_press_submits_nothing_more() {
     let held = RefCell::default();
     let refused = || -> io::Result<Option<fn() -> bool>> { Ok(Some(|| false)) };
     assert_eq!(
-        set_usage(&held, Some(&lane), Usage::Increment, later(), refused)
-            .await
-            .unwrap(),
+        set_usage(
+            &held,
+            Some(&lane),
+            Usage::Increment,
+            later(),
+            may_write,
+            refused
+        )
+        .await
+        .unwrap(),
         Outcome::blocked(DEVICE_REQUIRED)
     );
     // Only the neutralizing release reached the transport.
@@ -440,9 +522,16 @@ async fn fatal_admission_fails_closed_without_submitting() {
     let (lane, script) = fake::lane();
     let held = RefCell::default();
     let fatal = || -> io::Result<Option<fn() -> bool>> { Err(io::Error::other("fatal")) };
-    let error = set_usage(&held, Some(&lane), Usage::Increment, later(), fatal)
-        .await
-        .unwrap_err();
+    let error = set_usage(
+        &held,
+        Some(&lane),
+        Usage::Increment,
+        later(),
+        may_write,
+        fatal,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.to_string(), "fatal");
     assert!(usages(&script).is_empty());
 }
@@ -451,7 +540,7 @@ async fn fatal_admission_fails_closed_without_submitting() {
 async fn an_absent_lane_refuses_as_the_unavailable_path() {
     let held = RefCell::default();
     assert_eq!(
-        set_usage(&held, None, Usage::Increment, later(), verified)
+        set_usage(&held, None, Usage::Increment, later(), may_write, verified)
             .await
             .unwrap(),
         Outcome::blocked(PATH_UNAVAILABLE)
@@ -468,14 +557,14 @@ async fn a_press_that_outlives_its_budget_is_held_and_never_replayed() {
     let (lane, script) = fake::lane();
     let held = RefCell::default();
     let lane = Some(&*lane);
-    set_usage(&held, lane, Usage::Released, later(), verified)
+    set_usage(&held, lane, Usage::Released, later(), may_write, verified)
         .await
         .unwrap();
     let release_hold = fake::hold(&script);
     // The lane is idle, so the press starts at once; the budget is generous.
     let deadline = Instant::now() + ANSWER_MARGIN + Duration::from_secs(1);
     assert_eq!(
-        set_usage(&held, lane, Usage::Increment, deadline, verified)
+        set_usage(&held, lane, Usage::Increment, deadline, may_write, verified)
             .await
             .unwrap(),
         failed(
@@ -496,12 +585,12 @@ async fn a_press_that_outlives_its_budget_is_held_and_never_replayed() {
     release_hold();
     // The same press is already held; the next one owes a release first.
     assert_eq!(
-        set_usage(&held, lane, Usage::Increment, later(), verified)
+        set_usage(&held, lane, Usage::Increment, later(), may_write, verified)
             .await
             .unwrap(),
         applied(REMAINS_ASSERTED)
     );
-    set_usage(&held, lane, Usage::Decrement, later(), verified)
+    set_usage(&held, lane, Usage::Decrement, later(), may_write, verified)
         .await
         .unwrap();
     assert_eq!(
@@ -520,12 +609,12 @@ async fn a_dropped_request_after_the_press_started_still_owes_its_release() {
     let (lane, script) = fake::lane();
     let held = RefCell::default();
     let lane = Some(&*lane);
-    set_usage(&held, lane, Usage::Released, later(), verified)
+    set_usage(&held, lane, Usage::Released, later(), may_write, verified)
         .await
         .unwrap();
     let release_hold = fake::hold(&script);
     tokio::select! {
-        _ = set_usage(&held, lane, Usage::Decrement, later(), verified) => {
+        _ = set_usage(&held, lane, Usage::Decrement, later(), may_write, verified) => {
             panic!("the press is held on the lane");
         }
         () = taken(&script, 2) => {}
@@ -547,9 +636,16 @@ async fn a_request_dropped_before_its_press_started_submits_nothing() {
     let (lane, script) = fake::lane();
     let held = RefCell::default();
     let lane_ref = Some(&*lane);
-    set_usage(&held, lane_ref, Usage::Released, later(), verified)
-        .await
-        .unwrap();
+    set_usage(
+        &held,
+        lane_ref,
+        Usage::Released,
+        later(),
+        may_write,
+        verified,
+    )
+    .await
+    .unwrap();
     // Hold the lane on another call, so the press stays queued.
     let release_hold = fake::hold(&script);
     let busy = tokio::spawn({
@@ -558,7 +654,7 @@ async fn a_request_dropped_before_its_press_started_submits_nothing() {
     });
     taken(&script, 2).await;
     tokio::select! {
-        _ = set_usage(&held, lane_ref, Usage::Increment, later(), verified) => {
+        _ = set_usage(&held, lane_ref, Usage::Increment, later(), may_write, verified) => {
             panic!("the press waits behind the busy lane");
         }
         () = tokio::time::sleep(Duration::from_millis(50)) => {}
@@ -580,9 +676,16 @@ async fn a_request_dropped_before_its_press_started_submits_nothing() {
     );
     // The same press is therefore sent, not answered as already held.
     assert_eq!(
-        set_usage(&held, lane_ref, Usage::Increment, later(), verified)
-            .await
-            .unwrap(),
+        set_usage(
+            &held,
+            lane_ref,
+            Usage::Increment,
+            later(),
+            may_write,
+            verified
+        )
+        .await
+        .unwrap(),
         applied(SUBMITTED)
     );
     assert_eq!(
@@ -650,7 +753,7 @@ async fn managed_sequences_replay() {
             let admit = || -> io::Result<Option<fn() -> bool>> {
                 Ok(admitted.then_some((|| true) as fn() -> bool))
             };
-            let outcome = set_usage(&held, Some(&lane), usage, later(), admit)
+            let outcome = set_usage(&held, Some(&lane), usage, later(), may_write, admit)
                 .await
                 .unwrap();
             let expected = Outcome {
@@ -669,14 +772,21 @@ async fn an_owed_release_queued_behind_a_running_press_runs_after_it() {
     let (lane, script) = fake::lane();
     let held = RefCell::default();
     let lane_ref = Some(&*lane);
-    set_usage(&held, lane_ref, Usage::Released, later(), verified)
-        .await
-        .unwrap();
+    set_usage(
+        &held,
+        lane_ref,
+        Usage::Released,
+        later(),
+        may_write,
+        verified,
+    )
+    .await
+    .unwrap();
     // The press starts and its request is dropped while it runs, as Stop
     // drops every connection first.
     let unblock = fake::hold(&script);
     tokio::select! {
-        _ = set_usage(&held, lane_ref, Usage::Increment, later(), verified) => {
+        _ = set_usage(&held, lane_ref, Usage::Increment, later(), may_write, verified) => {
             panic!("the press is held on the lane");
         }
         () = taken(&script, 2) => {}
@@ -773,9 +883,16 @@ async fn an_owed_release_with_no_share_stays_owed_until_it_answers() {
         };
         assert_eq!(*held.borrow(), expected, "{applies}");
         assert_eq!(
-            set_usage(&held, lane_ref, Usage::Increment, later(), verified)
-                .await
-                .unwrap(),
+            set_usage(
+                &held,
+                lane_ref,
+                Usage::Increment,
+                later(),
+                may_write,
+                verified
+            )
+            .await
+            .unwrap(),
             applied(SUBMITTED),
             "{applies}"
         );
@@ -785,6 +902,136 @@ async fn an_owed_release_with_no_share_stays_owed_until_it_answers() {
         }
         sent.push(Usage::Increment);
         assert_eq!(usages(&script), sent, "{applies}");
+    }
+}
+
+/// A key-up while a boundary's release is still on the lane is owed, though
+/// the usage no longer counts as asserted, so it goes at once. Once that
+/// release was applied nothing is owed, even before anyone settled it, and
+/// the key-up asks whether the process may write.
+#[tokio::test]
+async fn a_key_up_is_judged_by_what_the_boundary_s_release_left_owed() {
+    for answered in [false, true] {
+        let (lane, script) = fake::lane();
+        let lane_ref = Some(&*lane);
+        let held = RefCell::new(Held {
+            asserted: Usage::Increment,
+            release_required: true,
+            ..Held::RELEASED
+        });
+        let unblock = fake::hold(&script);
+        release_owed(&held, lane_ref, Instant::now(), |held| {
+            held.release_required
+        })
+        .await;
+        let queued = *held.borrow();
+        assert!(queued.asserted == Usage::Released && queued.release_required);
+        if answered {
+            unblock();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while lane.owed_end(queued.owed.unwrap()).is_none() {
+                assert!(std::time::Instant::now() < deadline, "the release answers");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(*held.borrow(), queued);
+        }
+        let may_not = || false;
+        let up = set_usage(
+            &held,
+            lane_ref,
+            Usage::Released,
+            later(),
+            may_not,
+            unverified,
+        );
+        let (up, ()) = tokio::join!(up, async { unblock() });
+        let (outcome, sent) = if answered {
+            (Outcome::blocked(DEVICE_REQUIRED), 1)
+        } else {
+            (applied(SUBMITTED), 2)
+        };
+        assert_eq!(up.unwrap(), outcome, "{answered}");
+        assert_eq!(usages(&script), vec![Usage::Released; sent], "{answered}");
+        assert_eq!(*held.borrow(), Held::RELEASED, "{answered}");
+    }
+}
+
+/// A boundary's release queued for a press that then never started is still
+/// on the lane when the next press goes. Its answer does not settle that
+/// press: the press's own release is still owed. If the next press never
+/// starts either, the queued release is owed as before.
+#[tokio::test]
+async fn an_owed_release_queued_before_a_press_never_settles_it() {
+    for starts in [true, false] {
+        let (lane, script) = fake::lane();
+        let lane_ref = Some(&*lane);
+        let held = RefCell::new(Held::RELEASED);
+        let unblock = fake::hold(&script);
+        tokio::select! {
+            _ = release(&held, lane_ref, later()) => panic!("it is held on the lane"),
+            () = taken(&script, 1) => {}
+        }
+        tokio::select! {
+            _ = set_usage(&held, lane_ref, Usage::Increment, later(), may_write, verified) => {
+                panic!("the press waits behind the busy lane");
+            }
+            () = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let until = Instant::now() + Duration::from_millis(20);
+                release_owed(&held, lane_ref, until, |held| held.release_required).await;
+            } => {}
+        }
+        // The first call ends and the lane drops the withdrawn press, so the
+        // next press has a place behind the owed release.
+        let first = unblock;
+        let unblock = fake::hold(&script);
+        first();
+        taken(&script, 2).await;
+        let queued = *held.borrow();
+        assert!(!queued.release_required && queued.owed.is_some());
+        let deadline = if starts {
+            later()
+        } else {
+            Instant::now() + ANSWER_MARGIN + Duration::from_millis(20)
+        };
+        let press = set_usage(
+            &held,
+            lane_ref,
+            Usage::Decrement,
+            deadline,
+            may_write,
+            verified,
+        );
+        if !starts {
+            assert_eq!(press.await.unwrap(), Outcome::blocked(PATH_UNAVAILABLE));
+            assert_eq!(*held.borrow(), queued);
+            unblock();
+            settled(&held, lane_ref).await;
+            assert_eq!(*held.borrow(), Held::RELEASED);
+            continue;
+        }
+        let (pressed, ()) = tokio::join!(press, async { unblock() });
+        assert_eq!(pressed.unwrap(), applied(SUBMITTED));
+        // Owed by that press, so it goes whatever this process may write now.
+        let may_not = || false;
+        let up = set_usage(
+            &held,
+            lane_ref,
+            Usage::Released,
+            later(),
+            may_not,
+            unverified,
+        );
+        assert_eq!(up.await.unwrap(), applied(SUBMITTED));
+        assert_eq!(
+            usages(&script),
+            [
+                Usage::Released,
+                Usage::Released,
+                Usage::Decrement,
+                Usage::Released
+            ]
+        );
     }
 }
 
@@ -811,12 +1058,19 @@ async fn an_owed_release_is_queued_when_withdrawn_requests_fill_the_queue() {
     let (lane, script) = fake::lane();
     let held = RefCell::default();
     let lane_ref = Some(&*lane);
-    set_usage(&held, lane_ref, Usage::Released, later(), verified)
-        .await
-        .unwrap();
+    set_usage(
+        &held,
+        lane_ref,
+        Usage::Released,
+        later(),
+        may_write,
+        verified,
+    )
+    .await
+    .unwrap();
     let unblock = fake::hold(&script);
     tokio::select! {
-        _ = set_usage(&held, lane_ref, Usage::Increment, later(), verified) => {
+        _ = set_usage(&held, lane_ref, Usage::Increment, later(), may_write, verified) => {
             panic!("the press is held on the lane");
         }
         () = taken(&script, 2) => {}
@@ -870,9 +1124,16 @@ async fn a_release_never_waits_behind_an_availability_probe() {
         owed: None,
     });
     assert_eq!(
-        set_usage(&held, Some(&lane), Usage::Released, later(), verified)
-            .await
-            .unwrap(),
+        set_usage(
+            &held,
+            Some(&lane),
+            Usage::Released,
+            later(),
+            may_write,
+            verified
+        )
+        .await
+        .unwrap(),
         applied(SUBMITTED)
     );
     assert_eq!(usages(&script), [Usage::Released]);

@@ -1,6 +1,7 @@
 //! The supervisor's pure decisions (managed `SnapTapDriverSupervisor`'s
 //! statics), which the managed vectors pin: the heartbeat budgets, the
-//! rule-6 rearm budget and backoff, the clean pauses, the stop outcome, the
+//! rule-6 rearm budget and backoff, the wait for the session display, the
+//! proof of a killed worker's exit, the clean pauses, the stop outcome, the
 //! journal discard and retry rules, and the failures it publishes.
 use std::collections::VecDeque;
 
@@ -23,9 +24,10 @@ pub(crate) const SUPERVISOR: &str = "SnapTapSupervisor";
 pub(crate) const STARTUP_HEARTBEAT_MS: i64 = 10_000;
 /// Managed `InputHeartbeatBudgetMilliseconds`.
 pub(crate) const INPUT_HEARTBEAT_MS: i64 = 1_500;
-/// Managed `AdmissionHeartbeatBudgetMilliseconds`: a per-mutation admission
-/// measured 1.7 s under boot load, so its window gets the startup bound.
-pub(crate) const ADMISSION_HEARTBEAT_MS: i64 = 10_000;
+/// Managed `ExtendedHeartbeatBudgetMilliseconds`: a per-mutation admission
+/// measured 1.7 s under boot load, and an ownership record can block during
+/// standby, so the worker's progress window gets the startup bound.
+pub(crate) const EXTENDED_HEARTBEAT_MS: i64 = 10_000;
 /// Managed `RetryReleaseBudgetMilliseconds`: how long an explicit retry
 /// waits for the keys and button used to change the setting.
 pub(crate) const RETRY_RELEASE_MS: i64 = 5_000;
@@ -47,14 +49,18 @@ pub(crate) const POLL_MS: u32 = 50;
 /// A requested stop's wait, then the wait after a kill.
 pub(crate) const STOP_WAIT_MS: u32 = 6_000;
 pub(crate) const KILL_WAIT_MS: u32 = 1_500;
+/// How much longer a killed worker that stalled may take to exit.
+pub(crate) const STALLED_EXIT_MS: u32 = 6_000;
+/// The poll of the display wait and of a stalled worker's late exit.
+pub(crate) const SLOW_POLL_MS: u32 = 250;
 
 /// Managed `HeartbeatExpired`.
-pub(crate) fn heartbeat_expired(elapsed_ms: i64, started: bool, admitting: bool) -> bool {
+pub(crate) fn heartbeat_expired(elapsed_ms: i64, started: bool, progress_window: bool) -> bool {
     elapsed_ms
         > if !started {
             STARTUP_HEARTBEAT_MS
-        } else if admitting {
-            ADMISSION_HEARTBEAT_MS
+        } else if progress_window {
+            EXTENDED_HEARTBEAT_MS
         } else {
             INPUT_HEARTBEAT_MS
         }
@@ -116,10 +122,10 @@ impl Refusal {
     }
 }
 
-/// What a rearm waits on.
+/// What a launch or a rearm waits on.
 pub(crate) trait Wait {
     fn should_stop(&mut self) -> bool;
-    /// An active console session and no key or button down.
+    /// What it waits for holds.
     fn ready(&mut self) -> bool;
     fn sleep(&mut self, milliseconds: u32);
 }
@@ -159,6 +165,42 @@ pub(crate) fn await_recovery(
         wait.sleep(POLL_MS);
     }
     Some(Refusal::Stopped)
+}
+
+/// Managed `WaitForDisplay`, before every launch attempt: an automatic
+/// resume can arrive in Modern Standby with the screen still off. The wait is
+/// outside the worker watchdog and the recovery budget; `paused` runs once if
+/// the display is not on. False on a stop.
+pub(crate) fn wait_for_display(wait: &mut impl Wait, paused: impl FnOnce()) -> bool {
+    if !wait.ready() {
+        paused();
+        while !wait.should_stop() && !wait.ready() {
+            wait.sleep(SLOW_POLL_MS);
+        }
+    }
+    !wait.should_stop()
+}
+
+/// Managed `ConfirmKilledWorkerExit`: a killed worker that stalled can still
+/// be finishing a write-through ownership record, and a later proof of its
+/// exit still leads to verified cleanup. A requested stop never spends the
+/// extra time.
+pub(crate) fn confirm_killed_exit(
+    mut wait_for_exit: impl FnMut(u32) -> bool,
+    mut should_stop: impl FnMut() -> bool,
+    stalled: bool,
+) -> bool {
+    if wait_for_exit(KILL_WAIT_MS) {
+        return true;
+    }
+    let mut waited = 0;
+    while stalled && waited < STALLED_EXIT_MS && !should_stop() {
+        if wait_for_exit(SLOW_POLL_MS) {
+            return true;
+        }
+        waited += SLOW_POLL_MS;
+    }
+    false
 }
 
 /// Managed `StopOutcome`.

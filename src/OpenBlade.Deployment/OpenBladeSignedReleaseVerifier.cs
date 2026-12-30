@@ -82,29 +82,38 @@ public static class OpenBladeSignedReleaseVerifier
         OpenBladeReleaseTrustPolicy trustPolicy) =>
         Verify(manifestBytes, signatureBytes, trustPolicy, NativeTrustDomain.LocalDev);
 
-    // Release only. A product build has only NativeReleaseTrust.BuiltIn to pass,
-    // whose key list is empty, so it refuses before it reads the manifest.
+    // Release only, and new to this computer, so a key for records only does not
+    // count. A product build has only NativeReleaseTrust.BuiltIn to pass, whose
+    // key list is empty, so it refuses before it reads the manifest.
     internal static OpenBladeVerifiedRelease VerifyRelease(
+        ReadOnlySpan<byte> manifestBytes,
+        ReadOnlySpan<byte> signatureBytes,
+        NativeReleaseTrust trust) =>
+        VerifyRelease(manifestBytes, signatureBytes, trust.IncomingKeys);
+
+    // A release that this computer already runs, with no record beside it that
+    // names its key. A key for records only counts too.
+    internal static OpenBladeVerifiedRelease VerifyEnrolledRelease(
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,
         NativeReleaseTrust trust) =>
         VerifyRelease(manifestBytes, signatureBytes, trust.Keys);
 
-    // A release whose records were retained. Only the key its record names counts.
+    // A release whose records were retained. Only the key its record names counts,
+    // also when that key is for records only.
     internal static OpenBladeVerifiedRelease VerifyRetainedRelease(
         byte[] projection,
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,
         NativeReleaseTrust trust)
     {
-        var key = NativeVerificationProjection.ParseRelease(projection, trust);
-        return VerifyRelease(manifestBytes, signatureBytes, [key]);
+        return VerifyRelease(manifestBytes, signatureBytes, [NativeVerificationProjection.ParseRelease(projection, trust)]);
     }
 
     private static OpenBladeVerifiedRelease VerifyRelease(
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,
-        ImmutableArray<(string Id, string Spki)> keys) =>
+        ImmutableArray<NativeReleaseKey> keys) =>
         Verify(
             manifestBytes,
             signatureBytes,

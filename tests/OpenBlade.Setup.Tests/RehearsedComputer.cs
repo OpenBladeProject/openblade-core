@@ -141,6 +141,14 @@ internal sealed class RehearsedComputer : IDisposable
         return await InstallNativeAfterHandoffAsync(packages);
     }
 
+    // A later native version, taking over from the managed one that followed the
+    // first. build gives its Service the identity that the caller wants.
+    internal async Task<int> InstallLaterNativeAsync(Func<IAuthenticatedNativePackage, IAuthenticatedNativePackage> build)
+    {
+        using var packages = await ManagedMailboxCorrectionTests.Packages(nonce: 'c', mutation: true);
+        return await InstallNativeAfterHandoffAsync(packages, null, platform => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None), 'c', build);
+    }
+
     internal Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published = null) =>
         InstallNativeAfterHandoffAsync(packages, published, platform => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
 
@@ -188,21 +196,28 @@ internal sealed class RehearsedComputer : IDisposable
         return RunAsync([command, "--bundle-managed", "--bundle-owner-id", bundle], SetupBuild.Ordinary, null);
     }
 
-    private async Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published, Func<ISetupPlatform, Task<int>> run)
+    private async Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published, Func<ISetupPlatform, Task<int>> run,
+        char handoffRequest = HandoffRequest, Func<IAuthenticatedNativePackage, IAuthenticatedNativePackage>? build = null)
     {
         WritePayload("native handoff");
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
-        var package = await SetupNativePackageTransactionTests.OpenPackage(packages.Native, source);
-        Guid request = Guid.ParseExact(new string(HandoffRequest, 32), "N");
-        var mailbox = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        IAuthenticatedNativePackage package = await SetupNativePackageTransactionTests.OpenPackage(packages.Native, source);
+        if (build is not null) { package = build(package); }
+        Guid request = Guid.ParseExact(new string(handoffRequest, 32), "N");
+        var mailbox = new ManagedMailboxRun(new string(handoffRequest == HandoffRequest ? '1' : handoffRequest, 32), handoffRequest == HandoffRequest ? "17:100" : "30:102", new string('2', 64), new string('3', 64), new string('4', 32));
         var store = epochs.RetainFixtureView();
         store.PublishedForTests = published;
-        return await RunAsync(run, SetupBuild.WithNativeSupport, package, payload =>
+        try
         {
-            var native = new SetupNativePackageTransaction(payload, store, package, request, readiness: Windows.Readiness, mailboxStorage: HandoffStorage);
-            native.BindManagedHandoff(ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, mailbox, HandoffRequest));
-            return native;
-        });
+            return await RunAsync(run, SetupBuild.WithNativeSupport, package, payload =>
+            {
+                var native = new SetupNativePackageTransaction(payload, store, package, request, readiness: Windows.Readiness, mailboxStorage: HandoffStorage);
+                native.BindManagedHandoff(ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, mailbox, handoffRequest));
+                return native;
+            });
+        }
+        // A refusal before the payload is staged leaves nobody else to close it.
+        catch { store.Dispose(); throw; }
     }
 
     // A later run of the same package. It has no confirmed handoff, so the
@@ -570,6 +585,15 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     }
 
     internal void Restart() { Stop(); Start(); }
+
+    // The native Service leaves one-shot controls unconfirmed and the keyboard in
+    // Driver mode. It is over after every end but "running".
+    internal NativeHandbackStanding LeaveStanding(string end)
+    {
+        var left = NativeHandbackTests.LeaveStanding(epochs, process!.Id, process.Created, end);
+        if (end != "running") { process = null; }
+        return left;
+    }
 
     // The native Service dies after it sent a performance change and before it
     // recorded the result.

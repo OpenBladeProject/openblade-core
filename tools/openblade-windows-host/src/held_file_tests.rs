@@ -29,6 +29,27 @@ fn assert_held(error: &io::Error) {
     assert!(outlasted(error) && changed_nothing(error));
 }
 
+/// A step waits only for a holder, and only until its end.
+#[test]
+fn a_held_step_is_taken_again_until_its_end() {
+    let held = || io::Error::from_raw_os_error(ERROR_OPLOCK_BREAK_IN_PROGRESS as i32);
+    let mut tries = 0;
+    let taken = while_held(later(), is_held, || {
+        tries += 1;
+        if tries < 3 { Err(held()) } else { Ok(tries) }
+    });
+    assert_eq!(taken.unwrap(), 3);
+    for (until, failure, expected) in [
+        (Instant::now(), held(), true),
+        (later(), io::ErrorKind::PermissionDenied.into(), false),
+    ] {
+        let mut failure = Some(failure);
+        let error =
+            while_held(until, is_held, || Err::<(), _>(failure.take().unwrap())).unwrap_err();
+        assert_eq!(is_held(&error), expected);
+    }
+}
+
 #[test]
 fn a_rename_ends_at_its_bound_and_leaves_the_file_where_it_was() {
     let fixture = Fixture::new();

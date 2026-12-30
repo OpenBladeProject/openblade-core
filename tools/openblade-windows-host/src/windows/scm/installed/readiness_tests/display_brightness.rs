@@ -5,6 +5,7 @@
 //! persists nothing for this input. The state machine's managed vectors are
 //! replayed in `display_brightness_hid_tests.rs`.
 use super::*;
+use crate::installed::readiness::ownership::durable::continuity::Unclean;
 use crate::installed::readiness::thermal_mutation::brightness_hid::{
     AVAILABILITY_AVAILABLE, DEVICE_REQUIRED, REMAINS_ASSERTED, SUBMITTED, fake,
 };
@@ -175,23 +176,78 @@ async fn a_refused_fresh_admission_blocks_before_the_lane() {
     rig.custody
         .current_session
         .store(session, Ordering::Release);
-    // A release needs no device admission, as managed's does not.
-    rig.custody.controller.store(true, Ordering::Release);
+    // Admitted again, the press follows its neutralization.
     assert_eq!(
-        rig.request(usage(3, 0)).await["result"],
-        result(1, SUBMITTED)
-    );
-    assert_eq!(usages(&rig), [0]);
-    rig.custody.controller.store(false, Ordering::Release);
-    // Admitted again, the press follows the neutralization already sent.
-    assert_eq!(
-        rig.request(usage(4, 0x6F)).await["result"],
+        rig.request(usage(3, 0x6F)).await["result"],
         result(1, SUBMITTED)
     );
     assert_eq!(usages(&rig), [0, 0x6F]);
+    // The release that press owes goes whatever has changed since.
+    rig.custody.controller.store(true, Ordering::Release);
+    assert_eq!(
+        rig.request(usage(4, 0)).await["result"],
+        result(1, SUBMITTED)
+    );
+    assert_eq!(usages(&rig), [0, 0x6F, 0]);
+    rig.custody.controller.store(false, Ordering::Release);
     untouched(&rig, &files);
     rig.stop().await;
     assert_eq!(usages(&rig), [0, 0x6F, 0]);
+}
+
+/// The key-up of a press that an earlier Service process sent: no press of
+/// this one owes it. As in managed it goes beside a controller, for another
+/// console session and without a power context, which refuse a press. It
+/// sends nothing while the mailbox custody admits nothing, as in a
+/// provisional epoch.
+#[tokio::test]
+async fn a_release_nobody_owes_goes_whatever_refuses_a_press() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.get().await;
+    let files = rig.files.bytes.lock().unwrap().clone();
+    let custody = &rig.custody;
+    let session = custody.current_session.load(Ordering::Acquire);
+    custody.live.store(false, Ordering::Release);
+    for (n, request) in [(20, 0), (21, 0x70)] {
+        assert_eq!(
+            rig.request(usage(n, request)).await["result"],
+            result(2, DEVICE_REQUIRED),
+            "custody {request}"
+        );
+    }
+    assert!(usages(&rig).is_empty(), "custody");
+    custody.live.store(true, Ordering::Release);
+    let refusals: [(&str, &dyn Fn(bool)); 3] = [
+        ("capture", &|refuse| {
+            custody.fresh_refuse.store(refuse, Ordering::Release);
+        }),
+        ("controller", &|refuse| {
+            custody.controller.store(refuse, Ordering::Release);
+        }),
+        ("session", &|refuse| {
+            custody
+                .current_session
+                .store(session + usize::from(refuse), Ordering::Release);
+        }),
+    ];
+    for (n, (name, refuse)) in refusals.into_iter().enumerate() {
+        refuse(true);
+        assert_eq!(
+            rig.request(usage(n as u8, 0x70)).await["result"],
+            result(2, DEVICE_REQUIRED),
+            "{name}"
+        );
+        assert_eq!(usages(&rig).len(), n, "{name}");
+        assert_eq!(
+            rig.request(usage(10 + n as u8, 0)).await["result"],
+            result(1, SUBMITTED),
+            "{name}"
+        );
+        refuse(false);
+    }
+    assert_eq!(usages(&rig), [0, 0, 0]);
+    untouched(&rig, &files);
+    rig.stop().await;
 }
 
 #[tokio::test]
@@ -211,6 +267,18 @@ async fn a_fatal_capture_fails_closed_and_is_retained() {
     assert!(!served && reply.is_empty());
     assert!(usages(&rig).is_empty());
     untouched(&rig, &files);
+}
+
+/// A release nobody owes checks the custody, so it finds a lost journal
+/// custody as a press does: the Service fails and nothing is sent.
+#[tokio::test]
+async fn a_release_nobody_owes_fails_closed_on_lost_custody() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.get().await;
+    rig.custody.integrity_lost.store(true, Ordering::Release);
+    let (served, reply) = exchange_as(&rig, &usage(1, 0), USER).await;
+    assert!(!served && reply.is_empty());
+    assert!(usages(&rig).is_empty());
 }
 
 #[tokio::test]
@@ -450,9 +518,9 @@ async fn a_caller_without_access_is_refused_as_a_client_fault() {
 }
 
 /// A pending one-shot record refuses a press with managed's device reply,
-/// as its `WritesBlocked` does (ServiceControlRuntime.cs 3451-3459): nothing
-/// reaches the lane. A release still goes, as managed releases before that
-/// check, and once the record is read the press goes.
+/// as its `WritesBlocked` does (ServiceControlRuntime.cs 3451-3459), and
+/// lets a release go, which managed sends before that check. Once the record
+/// is read the press goes.
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[tokio::test]
 async fn a_pending_one_shot_record_refuses_a_press_until_read() {
@@ -463,7 +531,6 @@ async fn a_pending_one_shot_record_refuses_a_press_until_read() {
         rig.request(usage(1, 0x70)).await["result"],
         result(2, DEVICE_REQUIRED)
     );
-    assert!(usages(&rig).is_empty());
     assert_eq!(
         rig.request(usage(2, 0)).await["result"],
         result(1, SUBMITTED)
@@ -476,6 +543,55 @@ async fn a_pending_one_shot_record_refuses_a_press_until_read() {
     );
     assert_eq!(usages(&rig), [0, 0x70]);
     rig.stop().await;
+}
+
+/// A recovery-only process refuses a press as managed does while writes are
+/// blocked (ServiceControlRuntime.cs 3451-3459), before the neutralization
+/// it still owes. A release goes: the one its own press owes, and the one an
+/// earlier process left.
+#[tokio::test]
+async fn a_recovery_only_process_refuses_a_press_and_sends_a_release() {
+    for own_press in [false, true] {
+        let rig = Rig::new(MemoryFiles::default());
+        rig.get().await;
+        let files = rig.files.bytes.lock().unwrap().clone();
+        if own_press {
+            assert_eq!(
+                rig.request(usage(1, 0x6F)).await["result"],
+                result(1, SUBMITTED)
+            );
+        }
+        *rig.custody.unclean.lock().unwrap() = Some(Unclean::UnretiredOwner);
+        assert_eq!(
+            rig.request(usage(2, 0x70)).await["result"],
+            result(2, DEVICE_REQUIRED)
+        );
+        // The other direction's press released the held one, as in managed.
+        let before: &[u16] = if own_press { &[0, 0x6F, 0] } else { &[] };
+        assert_eq!(usages(&rig), before);
+        assert_eq!(
+            rig.request(usage(3, 0)).await["result"],
+            result(1, SUBMITTED)
+        );
+        assert_eq!(usages(&rig), [before, &[0]].concat());
+        untouched(&rig, &files);
+    }
+}
+
+/// The press asks again just before its IOCTL, after the neutralization.
+#[tokio::test]
+async fn a_press_found_recovery_only_after_its_admission_sends_nothing() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.get().await;
+    let custody = rig.custody.clone();
+    rig.brightness.lock().unwrap().on_usage = Some(Arc::new(move |_| {
+        *custody.unclean.lock().unwrap() = Some(Unclean::UnretiredOwner);
+    }));
+    assert_eq!(
+        rig.request(usage(1, 0x70)).await["result"],
+        result(2, DEVICE_REQUIRED)
+    );
+    assert_eq!(usages(&rig), [0]);
 }
 
 /// The guardian fence (`fan_stop_startup`) refuses every usage, a release

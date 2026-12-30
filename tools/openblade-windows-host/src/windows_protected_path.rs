@@ -586,6 +586,14 @@ pub(crate) fn final_path(file: &File) -> io::Result<Vec<u16>> {
     }
 }
 
+/// The final path of the entry `name` of `directory`.
+pub(crate) fn final_path_in(directory: &File, name: &str) -> io::Result<Vec<u16>> {
+    let mut path = final_path(directory)?;
+    path.push(u16::from(b'\\'));
+    path.extend(name.encode_utf16());
+    Ok(path)
+}
+
 pub(crate) fn open_directory(parent: &File, name: &OsStr) -> io::Result<File> {
     // Allow same-directory replacement after admission. Withholding delete
     // sharing pins this directory without interfering with child renames.

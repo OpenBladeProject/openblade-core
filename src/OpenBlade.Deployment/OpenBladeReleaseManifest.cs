@@ -425,6 +425,11 @@ public static partial class OpenBladeReleaseManifestCodec
         return words[0] < 65534 ? new Version(words[0], words[1], words[2], words[3]) : null;
     }
 
+    // The four version words of the build that a verified manifest names.
+    internal static Version ReadBuildVersion(OpenBladeReleaseManifest manifest) =>
+        manifest.Channel != nameof(NativeTrustDomain.Release) ? Version.Parse(manifest.Version)
+        : ReadReleaseVersion(manifest.Version) ?? throw InvalidManifest("A release's version must be X.Y.Z or X.Y.Z-nightly.N.");
+
     public static bool IsCanonicalLocalDevVersion(string? value)
     {
         if (value is null

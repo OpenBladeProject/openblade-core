@@ -170,6 +170,22 @@ impl Runtime {
             .unwrap();
     }
 
+    /// The verdict of a class round that names `class` a change at the current
+    /// Windows power.
+    #[cfg(all(
+        test,
+        feature = "service-lighting-restore-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(in crate::installed::readiness) fn class_news_for_tests(&self, class: i32) {
+        let at = self.power_generation.get().and_then(|read| read()).unwrap();
+        self.power_applied.set(Some((Some(class), at)));
+        self.power_news.set(PowerNews {
+            changed: true,
+            recovered: false,
+        });
+    }
+
     /// Another controller dropped the owed cause: the class there is now is
     /// not applied over what the user chose in it, as managed's blocked
     /// transition consumes the class it classified.

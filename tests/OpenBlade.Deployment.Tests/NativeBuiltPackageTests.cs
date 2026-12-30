@@ -43,7 +43,7 @@ public sealed class NativeBuiltPackageTests : IDisposable
     [Fact]
     public async Task ABuiltPackageIsTakenIntoCustodyAsTheRustReaderReadsIt()
     {
-        byte[] installer = BuildVerifiedInstaller();
+        byte[] installer = BuildVerifiedInstaller(root, ProductVersion);
         string? regenerate = Environment.GetEnvironmentVariable(RegenerateVariable);
         Dictionary<string, byte[]>? recorded = string.IsNullOrEmpty(regenerate) ? ReadRecorded() : null;
         var (manifest, signature, projection) = recorded is null
@@ -55,12 +55,7 @@ public sealed class NativeBuiltPackageTests : IDisposable
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await WindowsNativeEpochTests.OpenSigned(files, installer, manifest, signature,
             NativeLocalDevEnrollment.FromProtectedProjection(projection));
-        string directory;
-        using (var epoch = WindowsNativeEpochTransaction.Begin(files, package, Guid.Parse(Request)))
-        {
-            epoch.CommitAfterBoundReadiness(new string('e', 64));
-            directory = epoch.GenerationDirectory;
-        }
+        var published = Publish(files, package);
 
         // What Setup reads back under the retained key is this epoch.
         using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(
@@ -69,16 +64,33 @@ public sealed class NativeBuiltPackageTests : IDisposable
             Assert.Equal(NativeEpochPhase.Committed, selection!.Record.Phase);
         }
 
-        var published = Repeatable.Concat(Records).ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(directory, name)));
-        Assert.Equal(published["Committed.bin"], files.ReadCurrent());
-        Assert.Equal(["OpenBlade.Service.exe", "OpenBlade.SessionAgent.exe"],
-            Directory.EnumerateFileSystemEntries(Path.Combine(directory, "app")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         if (recorded is null)
         {
             Record(Path.Combine(regenerate!, VectorsFile), published);
             return;
         }
 
+        RequireRecorded(recorded, published);
+    }
+
+    // Commits the package in the store and returns the files of its epoch.
+    internal static Dictionary<string, byte[]> Publish(WindowsNativeEpochFiles files, WindowsNativePackage package)
+    {
+        string directory;
+        using (var epoch = WindowsNativeEpochTransaction.Begin(files, package, Guid.Parse(Request)))
+        {
+            epoch.CommitAfterBoundReadiness(new string('e', 64));
+            directory = epoch.GenerationDirectory;
+        }
+        var published = Repeatable.Concat(Records).ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(directory, name)));
+        Assert.Equal(published["Committed.bin"], files.ReadCurrent());
+        Assert.Equal(["OpenBlade.Service.exe", "OpenBlade.SessionAgent.exe"],
+            Directory.EnumerateFileSystemEntries(Path.Combine(directory, "app")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        return published;
+    }
+
+    internal static void RequireRecorded(IReadOnlyDictionary<string, byte[]> recorded, IReadOnlyDictionary<string, byte[]> published)
+    {
         foreach (string name in Repeatable) { Assert.Equal(recorded[name], published[name]); }
         foreach (string name in Records)
         {
@@ -90,7 +102,8 @@ public sealed class NativeBuiltPackageTests : IDisposable
     }
 
     // The build's two commands around a bundle that holds what the tool wrote.
-    private byte[] BuildVerifiedInstaller()
+    // `version` is the one the build registers in the installer.
+    internal static byte[] BuildVerifiedInstaller(string root, string version, char nonce = 'b')
     {
         string images = Path.Combine(root, "images"), bundle = Path.Combine(root, "bundle");
         var paths = WindowsNativePayloadPaths.Separate;
@@ -102,26 +115,27 @@ public sealed class NativeBuiltPackageTests : IDisposable
             ["OpenBlade.Service.runtimeconfig.json"] = "{ }"u8.ToArray(),
         };
         Put(Path.Combine(images, WindowsNativeRoleInventory.FileName(WindowsNativeRole.Service)),
-            WindowsNativeEpochTests.Image("service", schema: 2));
+            WindowsNativeEpochTests.Image("service", nonce, schema: 2));
         Put(Path.Combine(images, WindowsNativeRoleInventory.FileName(WindowsNativeRole.SessionAgent)),
-            WindowsNativeEpochTests.Image("agent", marker: 2, schema: 2));
+            WindowsNativeEpochTests.Image("agent", nonce, marker: 2, schema: 2));
         Put(Path.Combine(bundle, "OpenBlade.Setup.exe"), "abc"u8.ToArray());
         foreach (var (name, bytes) in managed) { Put(Path.Combine(bundle, "payload", name), bytes); }
-        Tool("write", images, bundle);
+        Tool("write", images, bundle, version);
 
         byte[] Staged(string path) => File.ReadAllBytes(Path.Combine(bundle, path));
         byte[] installer = WindowsNativeInventoryBurnExtractorTests.SeparateBundle(Staged(paths.Inventory),
-            Staged(paths.Role(WindowsNativeRole.Service)), Staged(paths.Role(WindowsNativeRole.SessionAgent)), managed);
+            Staged(paths.Role(WindowsNativeRole.Service)), Staged(paths.Role(WindowsNativeRole.SessionAgent)), managed,
+            WindowsNativeInventoryBurnExtractorTests.Registered(version));
         string file = Path.Combine(root, "OpenBlade-Setup.exe");
         Put(file, installer);
-        Tool("verify", file, bundle);
+        Tool("verify", file, bundle, version);
         return installer;
     }
 
-    private static void Tool(string command, string input, string bundle)
+    private static void Tool(string command, string input, string bundle, string version)
     {
         using var error = new StringWriter();
-        Assert.True(NativeInventoryToolApplication.Run([command, input, bundle, Source, ProductVersion], TextWriter.Null, error) == 0,
+        Assert.True(NativeInventoryToolApplication.Run([command, input, bundle, Source, version], TextWriter.Null, error) == 0,
             error.ToString());
     }
 

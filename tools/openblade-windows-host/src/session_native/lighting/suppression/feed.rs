@@ -9,9 +9,13 @@
 //! restarted never keeps a suppression the Agent no longer remembers.
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use openblade_platform_windows::agent_diagnostics::{
+    Event, LightingSuppressionNotice as Notice, record,
+};
 use tokio::sync::watch;
 
 use super::policy::{Policy, Reason};
+use crate::session_native::session_display::Sink;
 
 /// The last accepted request of each reason.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -153,5 +157,18 @@ impl Feed {
         if state.epoch == epoch {
             state.sent.set(reason, suppressed);
         }
+    }
+}
+
+/// The session display registration reports here.
+impl Sink for Feed {
+    fn display(&self, on: bool) {
+        Feed::display(self, on);
+    }
+
+    fn unregistration_failed(&self, code: u32) {
+        record(Event::LightingSuppression(
+            Notice::DisplayUnregistrationFailed(code),
+        ));
     }
 }
