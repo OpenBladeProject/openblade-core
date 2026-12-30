@@ -105,14 +105,14 @@ public sealed partial class NativeHandbackTests
         string withRecord;
         using (var owner = NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs))
         {
-            Assert.Equal(NativeDriverModeFinding.Clear, owner.DriverMode.Finding);
+            Assert.Equal(NativeDriverModeFinding.Clear, WindowsNativeDriverModeHistory.Read(crash.Epochs, owner.References).Finding);
             withRecord = owner.Commitment;
         }
         Assert.Equal(withRecord, fields[6]);
         File.Delete(record);
         using (var owner = NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs))
         {
-            Assert.Equal(NativeDriverModeFinding.Absent, owner.DriverMode.Finding);
+            Assert.Equal(NativeDriverModeFinding.Absent, WindowsNativeDriverModeHistory.Read(crash.Epochs, owner.References).Finding);
             Assert.Equal(NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerDriverMode.v1", owner.Commitment, NativeCanonical.Digest(bytes))), withRecord);
         }
     }

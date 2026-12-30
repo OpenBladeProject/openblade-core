@@ -37,7 +37,7 @@ internal static class NativeOwnerCustody
             // The last owner hands back what stands, whichever run left it standing.
             var handback = thermal.Handback ?? (references.Count == 0 ? null : new(references[^1].Epoch, null, null, null, null, null));
             if (handback is not null) { handback = handback with { Standing = new(oneShot.Unmet, driverMode.Standing, thermal.OwnedHyperBoost) }; }
-            return new OwnerLease(directory, writer, oneShot.Commit(driverMode.Commit(commitment)), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, handback, driverMode, pending);
+            return new OwnerLease(directory, writer, oneShot.Commit(driverMode.Commit(commitment)), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, handback, pending);
         }
         catch (NativeRecoveryException) { writer?.Dispose(); directory?.Dispose(); throw; }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
@@ -51,14 +51,12 @@ internal static class NativeOwnerCustody
         WindowsNativeOneShotHistory.Record.RequireAbsentForIncoming(files);
     }
     internal sealed record OwnerReference(string Installation, string Epoch, string Service, string Process, string Nonce, string Active);
-    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, ImmutableHashSet<string> epochs, WindowsNativeThermalHistory thermal, WindowsNativeHandback? handback, WindowsNativeDriverModeHistory driverMode, NativeProcessExit? pendingExit = null) : IDisposable
+    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, ImmutableHashSet<string> epochs, WindowsNativeThermalHistory thermal, WindowsNativeHandback? handback, NativeProcessExit? pendingExit = null) : IDisposable
     {
         internal string Commitment { get; } = commitment;
         internal WindowsNativeThermalHistory Thermal { get; } = thermal;
         // What the last owner leaves for managed, or null when it leaves nothing.
         internal WindowsNativeHandback? Handback { get; } = handback is { IsEmpty: false } ? handback : null;
-        // An admitted lease never holds a record that could not be read.
-        internal WindowsNativeDriverModeHistory DriverMode { get; } = driverMode;
         // The runs that became Active. Epochs also names the runs that never did.
         internal ImmutableArray<OwnerReference> References { get; } = references;
         internal ImmutableHashSet<string> Epochs { get; } = epochs;
