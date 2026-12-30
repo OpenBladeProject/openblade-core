@@ -581,26 +581,14 @@ impl Files for MemoryFiles {
 /// while the low-power gate is set; a cleanup append needs the owned-stop
 /// authorization; a Prepared retirement needs only intact custody, no pending
 /// stage and exactly the Prepared row settled as 6 under the lease's own
-/// owner. Production binds that owner when the lease opens, so a later
-/// change of `Custody::generation`, which models a fresh-proof owner change,
-/// does not change it. Other files pass through.
+/// owner. Every append is refused for good unless the rows it adds name the
+/// owner this process activated (`Custody::bind`), as the owner store refuses
+/// a row of an owner that is not Active (`Store::validate_journal_owners`).
+/// The rows already there are not checked again. Other files pass through.
 #[derive(Clone)]
 struct CustodialMemory {
     files: MemoryFiles,
     custody: Arc<Custody>,
-    owner: String,
-}
-impl CustodialMemory {
-    fn new(files: MemoryFiles, custody: Arc<Custody>) -> Self {
-        use sha2::Digest;
-        let generation = [custody.generation.load(Ordering::Acquire); 32];
-        let owner = format!("{:x}", sha2::Sha256::digest(generation));
-        Self {
-            files,
-            custody,
-            owner,
-        }
-    }
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
 /// The progress of the journal's last row, or none for one that is no row.
@@ -629,6 +617,7 @@ impl Files for CustodialMemory {
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         if name == CUSTODY_JOURNAL {
             custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+            self.custody.bind(expected, bytes)?;
         }
         self.files.replace(name, expected, bytes)
     }
@@ -652,6 +641,7 @@ impl Files for CustodialMemory {
             name == CUSTODY_JOURNAL
                 && ReadCustody::authorize_cleanup(&*self.custody, scope).is_some(),
         )?;
+        self.custody.bind(expected, bytes)?;
         self.files.replace(name, expected, bytes)
     }
     fn replace_retired(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
@@ -660,13 +650,14 @@ impl Files for CustodialMemory {
         crate::thermal_history::validate_prepared_retirement(
             expected.ok_or(io::ErrorKind::PermissionDenied)?,
             bytes,
-            &self.owner,
+            &self.custody.active_owner(),
         )?;
         custody_admits(
             self.files
                 .read("thermal-mutation.journal.pending")?
                 .is_none(),
         )?;
+        self.custody.bind(expected, bytes)?;
         self.files.replace(name, expected, bytes)
     }
     #[cfg(feature = "service-profiles-v1")]
@@ -745,6 +736,9 @@ struct Custody {
     activation_refusal: AtomicU8,
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
+    // The owner the activation published: its generation then. A later change
+    // of `generation`, which models a fresh-proof owner change, leaves it.
+    active: StdMutex<Option<String>>,
     retired: AtomicBool,
     // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
     origin_revoked: AtomicBool,
@@ -821,6 +815,7 @@ impl Custody {
             activation_refusal: AtomicU8::new(0),
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
+            active: StdMutex::default(),
             retired: AtomicBool::new(false),
             origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
@@ -834,6 +829,28 @@ impl Custody {
         Fresh::power_generation(self);
         let in_flight = self.lifecycle.in_flight();
         Ok(in_flight.ok_or(io::ErrorKind::PermissionDenied)?)
+    }
+    /// The owner this process activated, empty before.
+    fn active_owner(&self) -> String {
+        self.active.lock().unwrap().clone().unwrap_or_default()
+    }
+    /// Refuses rows of `bytes` after `expected` that name another owner than
+    /// the activated one, as fatal evidence.
+    fn bind(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        let owner = self.active_owner();
+        let added = &bytes[expected.map_or(0, <[u8]>::len)..];
+        let bound = added
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .all(|line| serde_json::from_slice::<Value>(line).unwrap()["owner"] == owner);
+        if bound {
+            return Ok(());
+        }
+        Err(
+            crate::installed::readiness::thermal_mutation::fatal_admission(
+                "Thermal settlement original owner binding is invalid.",
+            ),
+        )
     }
     /// Whether this lease may write the Driver-mode record: it activated
     /// mutation and is not recovery-only, as the owner Store requires.
@@ -1068,6 +1085,10 @@ impl ReadCustody for Custody {
             _ => {}
         }
         assert_eq!(self.activations.fetch_add(1, Ordering::AcqRel), 0);
+        use sha2::Digest;
+        let generation = [self.generation.load(Ordering::Acquire); 32];
+        let owner = format!("{:x}", sha2::Sha256::digest(generation));
+        *self.active.lock().unwrap() = Some(owner);
         Ok(())
     }
     fn unclean_end(&self) -> Option<Unclean> {
@@ -1779,7 +1800,10 @@ impl Rig {
         let write = port.clone();
         let pool = port.clone();
         // Storage reaches the journal through custody, as `CustodialFiles` does.
-        let custodial = CustodialMemory::new(files.clone(), custody.clone());
+        let custodial = CustodialMemory {
+            files: files.clone(),
+            custody: custody.clone(),
+        };
         // A refused configuration opens too, as production's store does.
         let storage =
             Storage::open_with(Box::new(custodial.clone()), SID, str::eq_ignore_ascii_case)

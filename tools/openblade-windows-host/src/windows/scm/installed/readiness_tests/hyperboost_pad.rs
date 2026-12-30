@@ -343,7 +343,6 @@ async fn an_entry_of_an_earlier_process_is_left_on() {
     let files = entered.files.clone();
     entered.stop_in_hyperboost().await;
     let rig = restarted_at(files, SELECTOR_HYPERBOOST).await;
-    rig.custody.generation.store(8, Ordering::Release);
     let pad = compose_pad(&rig);
     pad_leaves(&rig, &pad).await;
     let (rows, before) = (journal(&rig).len(), writes(&rig));

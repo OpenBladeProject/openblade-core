@@ -20,7 +20,7 @@ fn suppress_with_the_display(files: &MemoryFiles) {
 }
 /// Wires the display reading and takes its first read, which is the baseline
 /// and signals nothing.
-async fn watched(rig: &Rig) {
+pub(super) async fn watched(rig: &Rig) {
     let custody = rig.custody.clone();
     rig.runtime
         .read_console_display(move || custody.lifecycle.console_display());
@@ -41,7 +41,7 @@ async fn lit(rig: &Rig) {
     assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0);
 }
 /// The origin tick's lighting step, which reads the display first.
-async fn lighting_tick(rig: &Rig) {
+pub(super) async fn lighting_tick(rig: &Rig) {
     let at = Instant::now();
     rig.held(
         HeldClock::Keep,
@@ -504,9 +504,7 @@ async fn firmware_already_out_settles_read_only_at_a_display_off() {
 /// always writes, as a process that follows a clean end may; after any other
 /// end it is recovery-only and writes nothing (`ReadLease`).
 async fn next_generation(files: MemoryFiles, selector: u8) -> Rig {
-    let rig = restarted_at(files, selector).await;
-    rig.custody.generation.store(8, Ordering::Release);
-    rig
+    restarted_at(files, selector).await
 }
 
 /// An entry of an earlier generation is not this one's to exit at a
@@ -545,7 +543,7 @@ async fn a_display_off_exits_its_own_entry_beside_a_refused_store() {
             json!({}),
         );
         let rig = if own {
-            restarted_at(files, SELECTOR_HYPERBOOST).await
+            restarted_as(files, SELECTOR_HYPERBOOST, 7).await
         } else {
             next_generation(files, SELECTOR_HYPERBOOST).await
         };

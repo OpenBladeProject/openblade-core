@@ -37,7 +37,6 @@ async fn next_process(damage: Damage, selector: u8) -> Rig {
     entered.stop_in_hyperboost().await;
     damage(&files);
     let rig = restarted_at(files, selector).await;
-    rig.custody.generation.store(8, Ordering::Release);
     tick(&rig).await;
     rig
 }

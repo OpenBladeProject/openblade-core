@@ -715,7 +715,21 @@ const NO_EXIT_CLASS: [(&str, Arrange); 2] = [
 /// A Service restarted over `files`, wired as `owned_with_cleanup` wires its
 /// rig, with firmware at `selector` and Automatic fans.
 async fn restarted_at(files: MemoryFiles, selector: u8) -> Rig {
+    restarted_as(files, selector, 8).await
+}
+/// `restarted_at` as the process `generation`, whose rows carry that owner: a
+/// `Rig` starts as 7, so 8 is another process than the one that entered. The
+/// lease binds the owner when it activates, so it is set before anything runs.
+async fn restarted_as(files: MemoryFiles, selector: u8, generation: u8) -> Rig {
+    started(files, selector, |rig| {
+        rig.custody.generation.store(generation, Ordering::Release);
+    })
+    .await
+}
+/// `restarted_at` as the process `arrange` made of it before anything ran.
+async fn started(files: MemoryFiles, selector: u8, arrange: impl FnOnce(&Rig)) -> Rig {
     let rig = Rig::restarted(files);
+    arrange(&rig);
     *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
     {
         let mut state = rig.port.state.lock().unwrap();
