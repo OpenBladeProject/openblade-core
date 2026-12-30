@@ -37,6 +37,8 @@ const ALLOWED: &[&str] = &[
     // for an unnamed source from a writes-blocked status; the flag only
     // withholds them.
     "service_status/profile_power.rs",
+    // Another model's status is always published writes-blocked.
+    "service_status/reviewed.rs",
     "service_status/thx_audio.rs",
     "session_native/lighting/input/status.rs",
     "session_native/lighting/microphone/status.rs",

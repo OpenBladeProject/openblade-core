@@ -94,3 +94,41 @@ fn a_faulty_envelope_never_decodes() {
         Err(ProtocolValidationFailure::EnvelopeLength)
     );
 }
+
+/// The row judges a level, so every byte decodes; the wrong component or a
+/// profile the model must repeat does not.
+#[test]
+fn the_level_getter_accepts_only_its_own_component_and_profile() {
+    use CustomPerformanceComponent::{Cpu, Gpu};
+    for (component, byte) in [(Cpu, 1), (Gpu, 2)] {
+        for profile in [0, 1] {
+            for echo in [false, true] {
+                let query = StoredLevelQuery::new(7, profile, echo, component);
+                let mut expected = reply(7, 0x0D, 0x87, &[profile, byte, 0]);
+                expected[0] = 0;
+                assert_eq!(query.request().encode(), expected);
+                let decode = |payload: [u8; 3]| query.decode(&reply(7, 0x0D, 0x87, &payload));
+                for value in 0..=255 {
+                    assert_eq!(decode([profile, byte, value]), Ok(value));
+                    assert_eq!(decode([profile, value, 1]).is_ok(), value == byte);
+                    assert_eq!(decode([value, byte, 1]).is_ok(), !echo || value == profile);
+                }
+                for faulty in [
+                    reply(8, 0x0D, 0x87, &[profile, byte, 1]),
+                    reply(7, 0x0D, 0x82, &[profile, byte, 1]),
+                    reply(7, 0x0D, 0x87, &[profile, byte, 1, 0]),
+                ] {
+                    let fault = query.decode(&faulty).unwrap_err();
+                    assert_ne!(fault, ProtocolValidationFailure::PayloadValidator);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reply_reports_its_mode_and_fan_bytes_in_order() {
+    let query = ThermalSelectorQuery::new(7, 0, false, ThermalChannel::First);
+    let read = query.decode(&reply(7, 0x0D, 0x82, &[0, 1, 6, 1])).unwrap();
+    assert_eq!(read.state(), [6, 1]);
+}

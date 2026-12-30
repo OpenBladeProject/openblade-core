@@ -1408,6 +1408,32 @@ async fn a_stalled_metadata_observation_is_no_presence_probe() {
     assert_eq!(probe(&mut source, &outcome, 1).await, false);
 }
 
+/// Several HID collections are ordinary on a model whose control collection
+/// only its answers tell apart, so the presence probe finds that laptop. On a
+/// model with a reviewed usage pair they stay a miss.
+#[test]
+fn several_collections_are_a_presence_only_where_the_read_tells_them_apart() {
+    use openblade_domain::model::{ALL, ControlCollection};
+    let mut probed = 0;
+    for row in &ALL {
+        let present = |hid| {
+            let device = DeviceMetadata::MatchedHost {
+                model: row.model.into(),
+                hid,
+                bios: None,
+            };
+            evidence(device, Power::Battery).present()
+        };
+        let functional = row.control == ControlCollection::FunctionalProbe;
+        probed += usize::from(functional);
+        assert!(present(HidMetadata::Candidate), "{}", row.model);
+        assert_eq!(present(HidMetadata::Ambiguous), functional, "{}", row.model);
+        assert!(!present(HidMetadata::NoCandidate), "{}", row.model);
+        assert!(!present(HidMetadata::Unavailable), "{}", row.model);
+    }
+    assert_eq!(probed, 38);
+}
+
 /// An origin whose lifecycle epoch a test moves; 0 is low power, which has
 /// none.
 struct EpochOrigin(std::sync::atomic::AtomicU64);

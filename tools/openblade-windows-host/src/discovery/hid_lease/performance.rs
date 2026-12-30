@@ -92,11 +92,13 @@ mod mcu_version;
 pub(crate) use mcu_version::{McuQuerySends, McuVersionRead};
 #[cfg(test)]
 mod mcu_version_tests;
-#[cfg(any(
-    feature = "service-keyboard-driver-mode-read-v1",
-    feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
+#[cfg(any(test, feature = "firmware-performance-compile-check"))]
+#[allow(unused_imports)] // Shared with the standalone discovery binary.
+pub(crate) use functional::ReviewedQuery;
+#[cfg(test)]
+#[allow(unused_imports)] // Only the Service's publication tests use it.
+pub(crate) use functional::reviewed_worker;
+#[cfg(any(test, feature = "firmware-performance-compile-check"))]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use worker::Queries;
 #[cfg(test)]

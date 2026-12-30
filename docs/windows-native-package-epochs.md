@@ -181,17 +181,18 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 | 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
-| 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`). Nothing sets it yet |
+| 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`): the 38 models of [Reading the other models](windows-native-model-contracts.md#reading-the-other-models) |
 
 `Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
 causes hold, it names 8 before 6, then what the last process left, then a row
 this process left unsettled, then 7 before 9, and 10 last.
 
 Value 10 is the one reason where nothing went wrong. The Tray keeps Check
-current state for it, because the check still reads the laptop. The code that
-reads the other laptops sets `no_writer` in `ReadSource::derive_writes_blocked`
-when the last reading is of a model without a served write area. It must report
-`writesBlocked` as well, because the Tray shows no reason without that.
+current state for it, because the check still reads the laptop.
+`ReadSource::derive_writes_blocked` sets `no_writer` when the last reading is of
+a model without a served write area (`served::serves_any`). Such a status reports
+`writesBlocked` as well (`Snapshot::with_reviewed_model`), because the Tray shows
+no reason without that.
 
 Only a cause that stays until the process ends gives a reason. These block
 writes without one:

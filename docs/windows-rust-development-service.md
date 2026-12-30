@@ -161,8 +161,9 @@ mode, with Automatic and with manual fans, and publishes `null` levels; it
 never carries earlier levels into that result. RPM, targets,
 GPU offsets and live sensors remain unobserved. The same feature compiles the
 [functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
-of the source-reviewed models, which only the installed read source calls
-(`service-mailbox-observation-v1`).
+of the source-reviewed models and
+[their ordinary read](windows-native-model-contracts.md#reading-the-other-models),
+which only the installed read source calls (`service-mailbox-observation-v1`).
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed

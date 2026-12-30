@@ -108,7 +108,8 @@ pub(crate) fn native_worker(
 }
 
 /// The installed Service's reader. On a laptop without a reviewed usage pair
-/// its job only finds the control collection (`functional::locate`).
+/// its job finds the control collection and reads it instead, when the caller
+/// asked for that (`Queries::reviewed`).
 pub(crate) fn native_read_worker(
     authorize: impl Fn() -> Option<ReadAdmission> + Send + Sync + 'static,
 ) -> Worker<ReadAdmission> {
@@ -137,10 +138,18 @@ fn run<A: ObservationProof>(
     let Ok((port, selection)) = NativePort::open(&mut authorize, admission, limit) else {
         // Nothing was opened. A laptop whose usage pair is reviewed is refused
         // again here, before a HID scan.
-        if let Some(kept) = kept {
-            let locate =
-                super::functional::locate(&WindowsMetadata, kept, &mut authorize, admission, &job);
-            runtime.block_on(locate)?;
+        if let (Some(kept), Some(query)) = (kept, &job.queries.reviewed) {
+            let read = super::functional::read(
+                &WindowsMetadata,
+                kept,
+                query.on_battery,
+                &mut authorize,
+                admission,
+                &job,
+            );
+            if let Ok(observation) = runtime.block_on(read)? {
+                query.publish(observation);
+            }
         }
         return Ok(None);
     };
@@ -503,10 +512,10 @@ fn only_the_installed_reader_looks_for_a_collection() {
     let refused = run
         .find("let Ok((port, selection)) = NativePort::open(")
         .unwrap();
-    let locate = run.find("functional::locate(").unwrap();
+    let read = run.find("functional::read(").unwrap();
     let opened = run.find("Reader::new(port, admission)").unwrap();
-    assert!(refused < locate && locate < opened);
-    assert_eq!(code.matches("functional::locate(").count(), 1);
+    assert!(refused < read && read < opened);
+    assert_eq!(code.matches("functional::read(").count(), 1);
     // An unconfirmed retirement must fail the job, which keeps `OCCUPIED`.
-    assert!(run.contains("\n            runtime.block_on(locate)?;"));
+    assert!(run.contains("if let Ok(observation) = runtime.block_on(read)? {"));
 }
