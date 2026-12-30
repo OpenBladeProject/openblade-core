@@ -522,8 +522,9 @@ independent evidence.
 
 Standing state writes nothing to the laptop:
 
-- HyperBoost is reported once: "The previous native service left HyperBoost on.
-  OpenBlade did not change it; turn it off if you don't need it." As for any
+- HyperBoost is reported once: "The previous native service may have left
+  HyperBoost on. OpenBlade did not change it; turn it off if you don't need it."
+  After a crash while it was turning off, it may be off already. As for any
   HyperBoost that managed did not start, performance and fan changes from
   profiles wait until it is off.
 - Driver mode is reported once. Managed's keyboard owner reads the mode before

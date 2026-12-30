@@ -69,7 +69,7 @@ public sealed partial class ServiceControlRuntimeTests
 
         // The profile's thermal part waits while HyperBoost is on; its lighting does not.
         Assert.Equal((0, 0, 0), (context.Device.PerformanceSetCalls, context.Device.HyperBoostSetCalls, context.Device.FanSetCalls));
-        Assert.True(HistoryHas(context, "The previous native service left HyperBoost on. OpenBlade did not change it; turn it off if you don't need it."));
+        Assert.True(HistoryHas(context, "The previous native service may have left HyperBoost on. OpenBlade did not change it; turn it off if you don't need it."));
         Assert.Equal("reported", Outcome(files, "ownedHyperBoost"));
         Assert.Null(StoreFor(files, Bound(record)).Load().Inheritance);
     }

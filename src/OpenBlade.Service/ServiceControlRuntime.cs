@@ -1272,7 +1272,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             _ = Resolve(NativeHandbackStore.OwnedHyperBoostKey, "reported");
             history.RecordSummary(ControlOperationStatus.Stored,
-                "The previous native service left HyperBoost on. OpenBlade did not change it; turn it off if you don't need it.");
+                "The previous native service may have left HyperBoost on. OpenBlade did not change it; turn it off if you don't need it.");
         }
         if (standing.DriverMode is not null)
         {
