@@ -281,13 +281,14 @@ fn a_run_that_stops_reads_as_paused() {
 
 /// The hook thread installs the hook after the run started, so the row reads
 /// `Armed` only once it did, as managed evaluates after its hook installed. An
-/// install that fails and is retried never does.
+/// install that fails and is retried never does. A run whose recovery only waits
+/// for a held key passes every new press, so it reads as paused meanwhile.
 #[test]
-fn a_run_is_armed_only_with_its_hook_installed() {
+fn a_run_is_armed_only_while_its_hook_serves() {
     let mut now = Instant::now();
     let rig = Rig::new();
-    let installed = |installed: bool| rig.hooks.0.lock().unwrap().uninstalled = !installed;
-    installed(false);
+    let serving = |serving: bool| rig.hooks.0.lock().unwrap().not_serving = !serving;
+    serving(false);
     rig.status("RZ09-0581", now);
     let written = Written::default();
     let mut supervisor = rig
@@ -307,9 +308,13 @@ fn a_run_is_armed_only_with_its_hook_installed() {
     supervisor.step(now, false).unwrap();
     assert_eq!(rig.starts(), 3);
     assert_eq!(written.take(), [State::Paused]);
-    installed(true);
+    serving(true);
     supervisor.step(now, false).unwrap();
     assert_eq!(written.take(), [State::Armed]);
+    serving(false);
+    supervisor.step(now, false).unwrap();
+    assert_eq!(rig.starts(), 3);
+    assert_eq!(written.take(), [State::Paused]);
 }
 
 /// The driver's owner released the row, but the hook run that serves the layer

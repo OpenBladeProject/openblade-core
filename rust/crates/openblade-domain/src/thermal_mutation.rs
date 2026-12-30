@@ -401,7 +401,7 @@ impl Destination {
     }
 }
 pub fn settled(progress: u8) -> bool {
-    matches!(progress, 5 | 6 | 30 | 50 | 51 | 62 | 63 | 72 | 73)
+    matches!(progress, 5 | 6 | 30 | 50 | 51 | 62 | 63 | 72 | 73 | 90)
 }
 /// Whether a row of wire destination `destination` may follow `prior` with
 /// `next` in the same request: the next step of one of its chains, or the

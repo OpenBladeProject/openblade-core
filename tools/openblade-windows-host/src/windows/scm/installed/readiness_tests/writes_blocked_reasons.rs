@@ -42,11 +42,20 @@ fn unread(metadata: Snapshot) -> Snapshot {
     next.active.clone()
 }
 
+/// The first observation of a Service with every control. Each is a new one,
+/// so its revision does not depend on how long the other statuses take: a read
+/// expires in between (`RETENTION_WINDOW`).
+async fn healthy() -> Snapshot {
+    let rig = Rig::new(MemoryFiles::default());
+    let status = answered(&rig).await;
+    rig.stop().await;
+    status
+}
+
 /// One status per reason, in the contract's order after one that has none.
 async fn statuses() -> Vec<(&'static str, Snapshot)> {
     let mut all = Vec::new();
-    let healthy = Rig::new(MemoryFiles::default());
-    all.push(("controls available", answered(&healthy).await));
+    all.push(("controls available", healthy().await));
     for (name, unclean) in [
         (
             "an earlier session was interrupted",
@@ -65,10 +74,7 @@ async fn statuses() -> Vec<(&'static str, Snapshot)> {
         all.push((name, answered(&rig).await));
         rig.stop().await;
     }
-    all.push((
-        "the laptop could not be read",
-        unread(answered(&healthy).await),
-    ));
+    all.push(("the laptop could not be read", unread(healthy().await)));
     let rig = Rig::new(MemoryFiles::default());
     rig.files.fail.store(true, Ordering::Release);
     assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
@@ -92,12 +98,11 @@ async fn statuses() -> Vec<(&'static str, Snapshot)> {
     };
     all.push((
         "the laptop has no writer",
-        answered(&healthy)
+        healthy()
             .await
             .with_controls_off(no_writer.reason())
             .with_derived_writes_blocked(true),
     ));
-    healthy.stop().await;
     all
 }
 

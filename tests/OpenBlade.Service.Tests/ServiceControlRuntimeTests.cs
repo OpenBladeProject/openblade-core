@@ -26262,6 +26262,102 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             journal.Journal?.State);
     }
 
+    // The next two tests are the steps Setup's refusal of a switch to the
+    // native Service names (SetupSwitchFromManaged): each one ends with no record.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PadlessHyperBoost_UnconfirmedEntryClearsAfterARestartOfTheLaptop(bool activeAfterRestart)
+    {
+        var journal = new RecordingHyperBoostOwnershipJournalStore
+        {
+            Journal = new HyperBoostOwnershipJournal(
+                HyperBoostOwnershipJournalState.EnablePending,
+                PerformancePreset.Balanced,
+                RequiresCoolingPad: false,
+                DateTimeOffset.UtcNow),
+        };
+        // The Service that wrote the record ended without a cleanup. The next
+        // one may not turn HyperBoost off.
+        TestContext crashed = await StartAsync(active: true, recoveringUnexpectedExit: true);
+        await crashed.Runtime.ReconcileUnexpectedExitAsync(CancellationToken.None);
+        Assert.Equal(
+            ControlOperationStatus.Blocked,
+            (await crashed.Runtime.SetHyperBoostAsync(false, CancellationToken.None)).Status);
+        // A restart stops it, and it clears its run marker.
+        ServiceStopCleanupResult stop = await crashed.Runtime.PrepareForServiceStopAsync(CancellationToken.None);
+        Assert.True(stop.LaptopStatus is ControlOperationStatus.Applied or ControlOperationStatus.Stored);
+        Assert.Equal(HyperBoostOwnershipJournalState.EnablePending, journal.Journal?.State);
+
+        TestContext restarted = await StartAsync(activeAfterRestart, recoveringUnexpectedExit: false);
+        if (activeAfterRestart)
+        {
+            Assert.Equal(
+                ControlOperationStatus.Applied,
+                (await restarted.Runtime.SetHyperBoostAsync(false, CancellationToken.None)).Status);
+            await restarted.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        Assert.False(restarted.Device.ConfirmedState.HyperBoostActive);
+        Assert.Null(journal.Journal);
+
+        async Task<TestContext> StartAsync(bool active, bool recoveringUnexpectedExit)
+        {
+            TestContext context = CreateContext(
+                providerAvailable: true,
+                initialize: false,
+                hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(
+                    CoolingPadConnectionState.Absent),
+                hyperBoostOwnershipJournalStore: journal);
+            ConfigurePadlessHyperBoost(context, active);
+            context.Runtime.Initialize(
+                await context.Store.LoadAsync(CancellationToken.None),
+                PowerSource.PluggedIn,
+                PersistentOverrideState.Empty,
+                recoveringUnexpectedExit);
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+            return context;
+        }
+    }
+
+    [Fact]
+    public async Task PadlessHyperBoost_RefusedExitClearsOnceTheOtherSoftwareIsClosed()
+    {
+        var journal = new RecordingHyperBoostOwnershipJournalStore
+        {
+            Journal = new HyperBoostOwnershipJournal(
+                HyperBoostOwnershipJournalState.OwnedConfirmed,
+                PerformancePreset.Balanced,
+                RequiresCoolingPad: false,
+                DateTimeOffset.UtcNow),
+        };
+        TestContext context = CreateContext(
+            providerAvailable: true,
+            initialize: false,
+            conflicts: ["RazerAppEngine"],
+            hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(
+                CoolingPadConnectionState.Absent),
+            hyperBoostOwnershipJournalStore: journal);
+        ConfigurePadlessHyperBoost(context, active: true);
+        context.Runtime.Initialize(
+            await context.Store.LoadAsync(CancellationToken.None),
+            PowerSource.PluggedIn,
+            PersistentOverrideState.Empty,
+            recoveringUnexpectedExit: true);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        await context.Runtime.ReconcileUnexpectedExitAsync(CancellationToken.None);
+        Assert.Equal(0, context.Device.HyperBoostSetCalls);
+        Assert.Equal(HyperBoostOwnershipJournalState.OwnedConfirmed, journal.Journal?.State);
+
+        context.Monitor.Current = new ControllerPresenceObservation([], null);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.Equal(
+            ControlOperationStatus.Applied,
+            (await context.Runtime.SetHyperBoostAsync(false, CancellationToken.None)).Status);
+
+        Assert.False(context.Device.ConfirmedState.HyperBoostActive);
+        Assert.Null(journal.Journal);
+    }
+
     [Fact]
     public async Task PadlessHyperBoost_PendingEntryReplacementRacePublishesNewerRestorePendingJournal()
     {

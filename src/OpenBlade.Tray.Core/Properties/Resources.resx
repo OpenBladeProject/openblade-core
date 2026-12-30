@@ -948,6 +948,9 @@
   <data name="Power source unavailable" xml:space="preserve">
     <value>Power source unavailable</value>
   </data>
+  <data name="AC profile · Wattage unknown" xml:space="preserve">
+    <value>AC profile · Wattage unknown</value>
+  </data>
   <data name="External power (unclassified)" xml:space="preserve">
     <value>External power (unclassified)</value>
   </data>

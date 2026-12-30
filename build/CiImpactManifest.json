@@ -130,6 +130,11 @@
       "reason": "The Tray links shared Setup startup sources directly."
     },
     {
+      "patterns": ["src/OpenBlade.Service/HyperBoostOwnershipJournal.cs", "src/OpenBlade.Service/LaptopControlPending.cs", "src/OpenBlade.Service/SingleUserSettings.cs"],
+      "seedProjects": ["src/OpenBlade.Setup/OpenBlade.Setup.csproj"],
+      "reason": "Setup links the Service's readers of its unfinished work."
+    },
+    {
       "patterns": [
         "src/OpenBlade.Tray/WindowsDisplayBrightnessOsd.cs",
         "src/OpenBlade.Tray/WindowsRegistryReader.cs"

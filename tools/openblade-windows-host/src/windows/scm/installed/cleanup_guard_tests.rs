@@ -1,5 +1,5 @@
 //! The Service's cleanup admission (`Cleanup`, `CleanupGuard`) needs no
-//! signed-in console user, so only its four reviewed permits may hold one
+//! signed-in console user, so only its five reviewed permits may hold one
 //! (`thermal_mutation.rs`). This textual allowlist fails when non-test
 //! source names the admission outside the files that define, capture or hold
 //! it, so a new holder is reviewed with its fixed authority. It does not see
@@ -11,12 +11,14 @@ use std::{
 
 /// The only non-test files that may name the admission: the trait and its
 /// factory (`thermal_mutation.rs`), the guard the Service captures
-/// (`thermal_native.rs`), and the four permits that hold it: the keyboard's
-/// Normal release, the owned fan handback, the owned HyperBoost exit and the
-/// standby lighting Off.
+/// (`thermal_native.rs`), and the five permits that hold it: the keyboard's
+/// Normal release, the owned fan handback, owned Stop's read-only look at an
+/// interrupted fan change, the owned HyperBoost exit and the standby lighting
+/// Off.
 const HOLDERS: &[&str] = &[
     "driver_mode_owner.rs",
     "fan_mutation.rs",
+    "fan_settlement.rs",
     "hyperboost_cleanup.rs",
     "lighting_mutation.rs",
     "thermal_mutation.rs",
