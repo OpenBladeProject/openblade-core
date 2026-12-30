@@ -98,6 +98,7 @@ fn the_display_state_is_read_from_the_session_display_setting() {
     assert_eq!(read(&Setting::display(1)), Some(true));
     assert_eq!(read(&Setting::display(2)), Some(true));
     assert_eq!(read(&Setting::display(3)), None);
+    assert_eq!(read(&Setting::display(u32::MAX)), None);
     // Another setting is not this one, and neither is a short payload.
     let other = GUID::from_u128(0x6FE69556_704A_47A0_8F24_C28D936FDA47);
     assert_eq!(read(&Setting::new(other, 4, &0u32.to_le_bytes())), None);
@@ -109,34 +110,51 @@ fn the_display_state_is_read_from_the_session_display_setting() {
     assert_eq!(unsafe { read_display(ptr::null()) }, None);
 }
 
-#[test]
-fn the_time_since_input_survives_the_tick_counter_wrapping() {
-    assert_eq!(elapsed(10_000, 4_000), Duration::from_millis(6_000));
-    assert_eq!(elapsed(5, u32::MAX - 4), Duration::from_millis(10));
-    assert_eq!(elapsed(7, 7), Duration::ZERO);
+/// Records what a registration delivers.
+#[derive(Default)]
+struct Seen {
+    states: Mutex<Vec<bool>>,
+    failed: Mutex<Option<u32>>,
+}
+
+impl Seen {
+    fn states(&self) -> Vec<bool> {
+        self.states.lock().unwrap().clone()
+    }
+}
+
+impl Sink for Seen {
+    fn display(&self, on: bool) {
+        self.states.lock().unwrap().push(on);
+    }
+
+    fn unregistration_failed(&self, code: u32) {
+        *self.failed.lock().unwrap() = Some(code);
+    }
 }
 
 #[test]
 fn a_callback_delivers_the_display_state_while_registered_and_not_after() {
-    let feed = Arc::new(Feed::default());
+    let sink = Arc::new(Seen::default());
     let fake = Fake::new(Ok(()), 0);
-    let registration = Registration::with(fake.clone(), Arc::clone(&feed)).unwrap();
+    let registration = Registration::register(fake.clone(), sink.clone()).unwrap();
     assert_eq!(
         fake.call(POWER_SETTING_CHANGE, Setting::display(0))
             .join()
             .unwrap(),
         0
     );
-    assert_eq!(display_state(&feed), Some(false));
+    assert_eq!(sink.states(), [false]);
     // Another kind of notification is not a setting change.
     fake.call(0x7, Setting::display(1)).join().unwrap();
-    assert_eq!(display_state(&feed), Some(false));
+    assert_eq!(sink.states(), [false]);
     fake.call(POWER_SETTING_CHANGE, Setting::display(1))
         .join()
         .unwrap();
-    assert_eq!(display_state(&feed), Some(true));
+    assert_eq!(sink.states(), [false, true]);
     drop(registration);
-    assert_eq!(Arc::strong_count(&feed), 1, "the slot gave the feed back");
+    assert_eq!(Arc::strong_count(&sink), 1, "the slot gave the sink back");
+    assert_eq!(*sink.failed.lock().unwrap(), None);
     // A late callback reaches the kept slot, finds it empty, and changes
     // nothing.
     assert_eq!(
@@ -145,30 +163,49 @@ fn a_callback_delivers_the_display_state_while_registered_and_not_after() {
             .unwrap(),
         0
     );
-    assert_eq!(display_state(&feed), Some(true));
+    assert_eq!(sink.states(), [false, true]);
 }
 
 #[test]
-fn a_refused_registration_releases_the_feed_and_a_failed_unregistration_keeps_it() {
-    let feed = Arc::new(Feed::default());
+fn a_refused_registration_releases_the_sink_and_a_failed_unregistration_keeps_it() {
+    let sink = Arc::new(Seen::default());
     assert_eq!(
-        Registration::with(Fake::new(Err(5), 0), Arc::clone(&feed)).err(),
+        Registration::register(Fake::new(Err(5), 0), sink.clone()).err(),
         Some(5)
     );
-    assert_eq!(Arc::strong_count(&feed), 1);
+    assert_eq!(Arc::strong_count(&sink), 1);
     // Windows may still call back after a failed unregistration, and the
-    // callback still reaches the feed.
+    // callback still reaches the sink.
     let fake = Fake::new(Ok(()), 5);
-    drop(Registration::with(fake.clone(), Arc::clone(&feed)).unwrap());
-    assert_eq!(Arc::strong_count(&feed), 2);
+    drop(Registration::register(fake.clone(), sink.clone()).unwrap());
+    assert_eq!(*sink.failed.lock().unwrap(), Some(5));
+    assert_eq!(Arc::strong_count(&sink), 2);
     fake.call(POWER_SETTING_CHANGE, Setting::display(0))
         .join()
         .unwrap();
-    assert_eq!(display_state(&feed), Some(false));
+    assert_eq!(sink.states(), [false]);
 }
 
-/// The display state the feed holds, once a status makes it observable.
-fn display_state(feed: &Feed) -> Option<bool> {
-    feed.connected(Default::default());
-    feed.observe().and_then(|observed| observed.display_on)
+#[test]
+fn the_session_display_is_unknown_until_its_first_notification() {
+    assert_eq!(
+        SessionDisplay::register(Fake::new(Err(5), 0)).err(),
+        Some(5)
+    );
+    let fake = Fake::new(Ok(()), 0);
+    let display = SessionDisplay::register(fake.clone()).unwrap();
+    assert_eq!(display.on(), None);
+    for (value, expected) in [
+        // Not a display state: still unknown.
+        (3, None),
+        (2, Some(true)),
+        (0, Some(false)),
+        (3, Some(false)),
+        (1, Some(true)),
+    ] {
+        fake.call(POWER_SETTING_CHANGE, Setting::display(value))
+            .join()
+            .unwrap();
+        assert_eq!(display.on(), expected, "{value}");
+    }
 }

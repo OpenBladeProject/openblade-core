@@ -40,6 +40,7 @@ use crate::{
         origin_error,
         scm_peer::WindowsInstalledServiceAuthority,
         service_client::{self, REPORT_REPLY_BUDGET, ReportChannel, StatusUpdate},
+        session_display::{self, Registration},
         transport_thread, verify_origin,
     },
 };
@@ -118,7 +119,7 @@ async fn transport(
             ),
             watch_display(
                 &feed,
-                windows::Registration::register,
+                |feed| Registration::register(session_display::System::load()?, feed),
                 &mut display_stop,
                 |notice| record(Event::LightingSuppression(notice)),
             ),
