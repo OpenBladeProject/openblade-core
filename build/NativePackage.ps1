@@ -4,12 +4,9 @@ $ErrorActionPreference = 'Stop'
 # Builds one LocalDev installer that holds the complete managed app and, beside it
 # in payload\native, the release images of the native roles. The last function runs
 # the steps in order; docs/windows-native-package-build.md explains them.
-. (Join-Path $PSScriptRoot 'BuildIdentity.ps1')
-. (Join-Path $PSScriptRoot 'PublishPayloadValidation.ps1')
 . (Join-Path $PSScriptRoot 'InstallerPrerequisites.ps1')
-. (Join-Path $PSScriptRoot 'ManagedBuild.ps1')
 . (Join-Path $PSScriptRoot 'development-deployment/LocalDevBuildVersion.ps1')
-. (Join-Path $PSScriptRoot 'NativeRoles.ps1')
+. (Join-Path $PSScriptRoot 'NativeBundle.ps1')
 
 # The mailbox handoff in the managed Service loads these two assemblies. No other
 # development-deployment file belongs in the package.
@@ -21,19 +18,6 @@ $script:OpenBladeBrokerStartFiles = @('OpenBlade.DeploymentBroker.exe', 'OpenBla
 $script:OpenBladeDeploymentFilePatterns = @('OpenBlade.Deployment.*', 'OpenBlade.DeploymentBroker.*', 'OpenBlade.DeploymentClient.*',
     'OpenBlade.DevelopmentDeployment.*', 'OpenBlade.LocalDevDeployment.*', 'OpenBlade-Local-Dev-Deployment.*',
     'OpenBlade.NativeInventory.Tool.*')
-# MSBuild takes a property from the environment when the command line does not give
-# it. Every build gets these, so that no variable adds test or validation code.
-$script:OpenBladeSwitchesOff = $script:OpenBladeManagedSwitchesOff + @(
-    '--property:OpenBladePadlessHyperBoostLifecycleValidation=false',
-    '--property:OpenBladeCpuVoltageValidation=false',
-    '--property:OpenBladeThermalExternalDriftValidation=false')
-# Git ignores these paths and no build of the package reads them, so a checkout may
-# hold them. bin and obj count only at the root or beside a project, because Cargo
-# builds every source file in a crate's src\bin.
-$script:OpenBladeIgnoredOutputs = @(
-    'artifacts', 'graft', 'raw', 'work', '\.claude', '\.superpowers', '\.trail', '\.worktrees', '\.(capture|query)-control-[^/]+',
-    'src/OpenBlade\.Tray/bin-(developer-harness|localization-preview)', 'tests/[^/]+/TestResults',
-    '(rust|tools/openblade-discovery|tools/openblade-windows-host)/target', 'tools/([^/]+/)+__pycache__')
 
 function Resolve-OpenBladePackageOutput {
     param(
@@ -48,29 +32,6 @@ function Resolve-OpenBladePackageOutput {
     # The finished package moves into place in one step, which works only within a volume.
     if ([IO.Path]::GetPathRoot($path) -ne [IO.Path]::GetPathRoot($Repository)) { throw 'The output folder must be on the volume of the checkout.' }
     return $path
-}
-
-function Assert-OpenBladeNoIgnoredInput {
-    param([Parameter(Mandatory)][string]$Repository)
-
-    # MSBuild and Cargo read files by name, also those that Git hides from a status check.
-    $ignored = @(& git -C $Repository -c core.quotePath=false ls-files --others --ignored --exclude-standard)
-    if ($LASTEXITCODE -ne 0) { throw 'The ignored files could not be read.' }
-    $projects = @(& git -C $Repository ls-files -- '*.csproj' '*.wixproj')
-    if ($LASTEXITCODE -ne 0) { throw 'The project files could not be read.' }
-    $builds = @($projects | ForEach-Object { [regex]::Escape($_.Substring(0, $_.LastIndexOf('/') + 1)) }) + ''
-    $inputs = @($ignored -cnotmatch "\A(($($builds -join '|'))(bin|obj)|$($script:OpenBladeIgnoredOutputs -join '|'))/")
-    if ($inputs.Count -ne 0) {
-        throw "Git ignores files that a build could read. Remove them or use a fresh clone: $(@($inputs | Select-Object -First 5) -join ', ')"
-    }
-}
-
-function Get-OpenBladePackageRevision {
-    param([Parameter(Mandatory)][string]$Repository)
-
-    $revision = Get-OpenBladeCleanRevision -Repository $Repository
-    Assert-OpenBladeNoIgnoredInput -Repository $Repository
-    return $revision
 }
 
 function Enter-OpenBladePackageCheckout {
@@ -135,75 +96,6 @@ function Resolve-OpenBladeImageSigner {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "SignTool is missing: $path" }
     }
     return [pscustomobject]@{ Thumbprint = $Thumbprint; SignTool = $path; TimestampUrl = $TimestampUrl }
-}
-
-function Invoke-OpenBladeImageSigner {
-    param(
-        [Parameter(Mandatory)][psobject]$Signer,
-        [Parameter(Mandatory)][string[]]$Path
-    )
-
-    foreach ($file in $Path) {
-        & $Signer.SignTool sign /sha1 $Signer.Thumbprint /fd SHA256 /tr $Signer.TimestampUrl /td SHA256 $file | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "Signing failed with exit code $LASTEXITCODE for $file" }
-        Assert-OpenBladeImageSignature -Signer $Signer -Path $file
-    }
-}
-
-function Assert-OpenBladeImageSignature {
-    param(
-        [Parameter(Mandatory)][psobject]$Signer,
-        [Parameter(Mandatory)][string]$Path
-    )
-
-    $signature = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $Signer.Thumbprint) {
-        throw "The requested certificate did not validly sign $Path"
-    }
-}
-
-function Assert-OpenBladeInstallerSignature {
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [psobject]$Signer
-    )
-
-    # The provenance names the requested signer, so the installer must agree in both cases.
-    if ($null -ne $Signer) { Assert-OpenBladeImageSignature -Signer $Signer -Path $Path }
-    elseif ((Get-AuthenticodeSignature -LiteralPath $Path).Status -ne 'NotSigned') { throw 'The installer is signed, but no image signer was given.' }
-}
-
-function Get-OpenBladeFileHashes {
-    param([Parameter(Mandatory)][string]$Directory)
-
-    # Relative path to SHA-256 for every file, hidden ones included.
-    $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
-    $hashes = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($item in Get-ChildItem -LiteralPath $root -Recurse -Force) {
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "A build output holds a link: $($item.FullName)" }
-        if (-not $item.PSIsContainer) { $hashes.Add($item.FullName.Substring($root.Length), (Get-OpenBladeLowerSha256 -Path $item.FullName)) }
-    }
-    return $hashes
-}
-
-function Get-OpenBladeBuildArguments {
-    param(
-        [switch]$LocalDev,
-        [switch]$NativeSetup,
-        [psobject]$Signer
-    )
-
-    # Begins every dotnet command. Only the installer build signs, and only with a given signer.
-    return @(
-        '--configuration', 'Release', '--property:NuGetAudit=false') + $script:OpenBladeSwitchesOff + @(
-        if ($LocalDev) { '--property:OpenBladeLocalDevDeployment=true' } else { '--property:OpenBladeLocalDevDeployment=false' }
-        if ($NativeSetup) { '--property:OpenBladeNativeStatusIntegration=true' } else { '--property:OpenBladeNativeStatusIntegration=false' }
-        if ($null -ne $Signer) {
-            '--property:SignOutput=true', "--property:OpenBladeSigningThumbprint=$($Signer.Thumbprint)",
-            "--property:OpenBladeSignTool=$($Signer.SignTool)", "--property:OpenBladeTimestampUrl=$($Signer.TimestampUrl)"
-        }
-        else { '--property:SignOutput=false', '--property:OpenBladeSigningThumbprint=', '--property:OpenBladeSignTool=', '--property:OpenBladeTimestampUrl=' }
-    )
 }
 
 function Invoke-OpenBladePackagePublish {
@@ -345,118 +237,6 @@ function Assert-OpenBladeManagedBundle {
     Assert-ProductionBundleFootprint -Bundle $Bundle
 }
 
-function Get-OpenBladeProgramFiles {
-    param([Parameter(Mandatory)][string]$Bundle)
-
-    Get-ChildItem -LiteralPath $Bundle -Recurse -File |
-        Where-Object { $_.Extension -in @('.exe', '.dll') -and $_.Name.StartsWith('OpenBlade.', [StringComparison]::Ordinal) } |
-        ForEach-Object { $_.FullName }
-}
-
-function Get-OpenBladeProductVersion {
-    param([Parameter(Mandatory)][string]$Path)
-
-    [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).ProductVersion
-}
-
-function Assert-OpenBladeProgramVersions {
-    param(
-        [Parameter(Mandatory)][string]$Bundle,
-        [Parameter(Mandatory)][psobject]$BuildIdentity,
-        [Parameter(Mandatory)][string]$Revision
-    )
-
-    # Installed programs that disagree on their version count as different builds. The
-    # native library takes its text from the build identity, which has no revision in Stable.
-    $programVersion = Get-OpenBladeManagedProductVersion -BuildIdentity $BuildIdentity -Revision $Revision
-    $library = Join-Path $Bundle 'payload\openblade_ffi.dll'
-    foreach ($path in @(Get-OpenBladeProgramFiles -Bundle $Bundle) + $library) {
-        $expected = if ($path -ceq $library) { $BuildIdentity.InformationalVersion } else { $programVersion }
-        $version = Get-OpenBladeProductVersion -Path $path
-        if ($version -cne $expected) { throw "$($path.Substring($Bundle.Length + 1)) has version '$version' instead of '$expected'." }
-    }
-}
-
-function Get-OpenBladePackageRoles {
-    param(
-        [Parameter(Mandatory)][string]$Repository,
-        [Parameter(Mandatory)][string]$RolePackage,
-        [Parameter(Mandatory)][string]$Images,
-        [Parameter(Mandatory)][string]$Revision,
-        [Parameter(Mandatory)][string]$Work,
-        [psobject]$Signer
-    )
-
-    # Returns the recorded roles with the hash that their images have in the package.
-    $provenance = Get-Content -LiteralPath (Join-Path $RolePackage 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json
-    if ($provenance.sourceRevision -cne $Revision) { throw 'The native roles come from another revision.' }
-    [void][IO.Directory]::CreateDirectory($Images)
-    foreach ($role in @($provenance.roles)) {
-        $image = Join-Path $Images "$($role.binary).exe"
-        Copy-Item -LiteralPath (Join-Path $RolePackage "$($role.binary).exe") -Destination $image
-        if ((Get-OpenBladeLowerSha256 -Path $image) -cne $role.unsignedSha256) { throw "The $($role.role) image differs from its provenance." }
-        if ($null -ne $Signer) { Invoke-OpenBladeImageSigner -Signer $Signer -Path $image }
-    }
-    if ($null -ne $Signer) {
-        # A signature changes the image, so the package reader has to admit it again.
-        Invoke-OpenBladeNativeRoleReader -Repository $Repository -Images $Images -Revision $Revision -PackageSource (Join-Path $Work 'no-packages')
-    }
-    foreach ($role in @($provenance.roles)) {
-        $image = Join-Path $Images "$($role.binary).exe"
-        if ($null -ne $Signer) {
-            [void](Assert-OpenBladeNativeRoleImage -Role $role -Images $Images -Revision $Revision -Nonce $provenance.buildNonce `
-                    -ProductVersion $provenance.productVersion -Compiler $provenance.compiler[0] -PrivatePath @($Repository, $env:USERPROFILE))
-            Remove-Item -LiteralPath (Join-Path $Images "$($role.binary).record")
-        }
-        [ordered]@{
-            role = $role.role; binary = $role.binary; size = (Get-Item -LiteralPath $image).Length
-            unsignedSha256 = $role.unsignedSha256; sha256 = Get-OpenBladeLowerSha256 -Path $image
-        }
-    }
-}
-
-function Invoke-OpenBladeNativeInventoryTool {
-    param(
-        [Parameter(Mandatory)][string]$Tool,
-        [Parameter(Mandatory)][string[]]$Arguments
-    )
-
-    $result = & dotnet $Tool @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "The native inventory tool refused the package while running '$($Arguments[0])'." }
-    # Windows PowerShell emits a JSON list as one object; returning a variable gives its items.
-    $parsed = ($result -join "`n") | ConvertFrom-Json
-    return $parsed
-}
-
-function Assert-OpenBladePackagedRoles {
-    param(
-        [Parameter(Mandatory)][object[]]$Roles,
-        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Actual
-    )
-
-    $expected = @($Roles | ForEach-Object { "payload\native\$($_.binary).exe $($_.size) $($_.sha256)" } | Sort-Object)
-    $found = @($Actual | ForEach-Object { "$($_.path) $($_.size) $($_.sha256)" } | Sort-Object)
-    if (($found -join '|') -cne ($expected -join '|')) {
-        throw "The package does not hold exactly the built role images: expected $($expected -join ', '); found $($found -join ', ')"
-    }
-}
-
-function Assert-OpenBladeBundleUnchanged {
-    param(
-        [Parameter(Mandatory)][string]$Bundle,
-        [Parameter(Mandatory)][Collections.Generic.IDictionary[string, string]]$Expected
-    )
-
-    $actual = Get-OpenBladeFileHashes -Directory $Bundle
-    foreach ($file in $actual.Keys) {
-        if (-not $Expected.ContainsKey($file)) { throw "The package holds a file that no step supplied: $file" }
-        if ($actual[$file] -cne $Expected[$file]) { throw "A packaged file changed after its last step: $file" }
-    }
-    foreach ($file in $Expected.Keys) {
-        if (-not $actual.ContainsKey($file)) { throw "The package lost a file: $file" }
-    }
-}
-
 function New-OpenBladePackageInstaller {
     param(
         [Parameter(Mandatory)][string]$Repository,
@@ -495,32 +275,6 @@ function Invoke-OpenBladeLocalDevManifestSigner {
     if ($LASTEXITCODE -ne 0) { throw "Signing and staging the LocalDev manifest failed with exit code $LASTEXITCODE" }
 }
 
-function Write-OpenBladePackageProvenance {
-    param(
-        [Parameter(Mandatory)][string]$Directory,
-        [Parameter(Mandatory)][psobject]$BuildIdentity,
-        [Parameter(Mandatory)][string]$Revision,
-        [Parameter(Mandatory)][object[]]$Roles,
-        [Parameter(Mandatory)][psobject]$Verified,
-        [Parameter(Mandatory)][string]$ManifestSigner,
-        [psobject]$Signer
-    )
-
-    $provenance = [ordered]@{
-        schemaVersion = 1; channel = $BuildIdentity.Channel; version = $BuildIdentity.Version; sourceRevision = $Revision
-        imageSigner = if ($null -ne $Signer) { $Signer.Thumbprint.ToLowerInvariant() } else { $null }
-        manifestSigner = $ManifestSigner
-        roles = $Roles
-        comparedFiles = $Verified.files
-        readerLimits = @($Verified.limits)
-        files = @(Get-ChildItem -LiteralPath $Directory -File | Sort-Object Name | ForEach-Object {
-                [ordered]@{ name = $_.Name; size = $_.Length; sha256 = Get-OpenBladeLowerSha256 -Path $_.FullName }
-            })
-    }
-    [IO.File]::WriteAllText((Join-Path $Directory 'OpenBlade.NativePackage.provenance.json'),
-        ($provenance | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
-}
-
 function Publish-OpenBladePackageOutput {
     param(
         [Parameter(Mandatory)][string]$Repository,
@@ -546,17 +300,6 @@ function Publish-OpenBladePackageOutput {
         catch { Write-Warning "The package was not staged and its folder could not be removed. Delete it yourself: $Output ($($_.Exception.Message))" }
         throw $failure
     }
-}
-
-function Remove-OpenBladePackageWork {
-    param(
-        [Parameter(Mandatory)][string]$Work,
-        [Parameter(Mandatory)][string]$Artifacts
-    )
-
-    # The package is complete or its error is already known, so a leftover folder changes neither.
-    try { Remove-ValidatedPublishPath -Path $Work -PermittedRoot $Artifacts }
-    catch { Write-Warning "The work folder could not be removed. Delete it yourself: $Work ($($_.Exception.Message))" }
 }
 
 function New-OpenBladeNativePackage {
@@ -627,40 +370,15 @@ function New-OpenBladeNativePackage {
         }
         Assert-OpenBladeNativePayload -Payload $payload -Repository $Repository -BuildIdentity $identity `
             -ExpectedUnsignedSha256 $libraryUnsigned -RequireSignature:($null -ne $signer)
-        # From here on, only the native folder may be added to the bundle.
-        $files = Get-OpenBladeFileHashes -Directory $bundle
 
-        $rolePackage = Join-Path $work 'roles'
-        New-OpenBladeNativeRolePackage -Repository $Repository -Output $rolePackage -BuildChannel $identity.Channel -BuildRevision $identity.BuildRevision
-        $images = Join-Path $work 'images'
-        $roles = @(Get-OpenBladePackageRoles -Repository $Repository -RolePackage $rolePackage -Images $images -Revision $revision `
-                -Work $work -Signer $signer)
-
-        # A signature changes the hash of an image, so the inventory is written from the final images.
-        # It states the numeric version of the installer; a Nightly has its number as the fourth part.
-        $toolDirectory = Join-Path $work 'tool'
-        $toolArguments = Get-OpenBladeBuildArguments
-        & dotnet build (Join-Path $Repository 'build\tools\OpenBlade.NativeInventory.Tool\OpenBlade.NativeInventory.Tool.csproj') `
-            @toolArguments --output $toolDirectory | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw 'The native inventory tool could not be built.' }
-        $tool = Join-Path $toolDirectory 'OpenBlade.NativeInventory.Tool.dll'
-        foreach ($file in @(Invoke-OpenBladeNativeInventoryTool -Tool $tool -Arguments @('write', $images, $bundle, $revision, $identity.BundleVersion))) {
-            $files.Add($file.path, $file.sha256)
-        }
-
+        $native = Add-OpenBladeNativeRoles -Repository $Repository -Work $work -Bundle $bundle -BuildIdentity $identity -Revision $revision -Signer $signer
         $installer = New-OpenBladePackageInstaller -Repository $Repository -Bundle $bundle -Prerequisites $prerequisites `
             -InstallerUi $installerUi -Version $identity.BundleVersion -Output (Join-Path $work 'installer') -Signer $signer
-        Assert-OpenBladeBundleUnchanged -Bundle $bundle -Expected $files
-        $verified = Invoke-OpenBladeNativeInventoryTool -Tool $tool -Arguments @('verify', $installer, $bundle, $revision, $identity.BundleVersion)
-        Assert-OpenBladePackagedRoles -Roles $roles -Actual @($verified.roles)
+        $verified = Assert-OpenBladeNativeBundle -Native $native -Installer $installer
 
         Copy-Item -LiteralPath $installer -Destination $staged
-        $checked = Join-Path $staged 'OpenBlade-Setup.exe'
-        if ((Get-OpenBladeLowerSha256 -Path $checked) -cne $verified.sha256) { throw 'The installer changed after its check.' }
-        Assert-OpenBladeInstallerSignature -Path $checked -Signer $signer
-        Get-ChildItem -LiteralPath $rolePackage -File | Where-Object { $_.Extension -ne '.exe' } | Copy-Item -Destination $staged
-        Write-OpenBladePackageProvenance -Directory $staged -BuildIdentity $identity -Revision $revision -Roles $roles -Verified $verified `
-            -ManifestSigner $ManifestSigner -Signer $signer
+        Save-OpenBladeNativeRecord -Native $native -Verified $verified -Installer (Join-Path $staged 'OpenBlade-Setup.exe') -Directory $staged `
+            -ManifestSigner $ManifestSigner
         if ((Get-OpenBladePackageRevision -Repository $Repository) -cne $revision) { throw 'The source changed during the build.' }
         Publish-OpenBladePackageOutput -Repository $Repository -Staged $staged -Output $outputPath -BuildIdentity $identity `
             -ManifestSigner $ManifestSigner -TpmKeyName $TpmKeyName
@@ -671,7 +389,5 @@ function New-OpenBladeNativePackage {
     }
 
     Write-Host ("Native package {0}: {1} ({2:n0} s)" -f $identity.Version, $outputPath, $watch.Elapsed.TotalSeconds)
-    foreach ($limit in @($verified.limits)) {
-        Write-Host ('  {0}: {1:n0} of at most {2:n0}' -f $limit.name, $limit.actual, $limit.maximum)
-    }
+    Write-OpenBladeReaderLimits -Verified $verified
 }

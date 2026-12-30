@@ -230,15 +230,15 @@
     },
     {
       "test": "tests/Build.Tests/NativeRoles.Tests.ps1",
-      "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "build/BuildIdentity.ps1", "build/Publish.ps1", "build/NativePackage.ps1", "build/ManagedBuild.ps1", "rust/*"]
+      "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "build/BuildIdentity.ps1", "build/Publish.ps1", "build/NativePackage.ps1", "build/NativeBundle.ps1", "build/ManagedBuild.ps1", "rust/*"]
     },
     {
       "test": "tests/Build.Tests/NativePackage.Tests.ps1",
-      "patterns": ["build/NativePackage.ps1", "build/Publish-NativePackage.ps1", "build/Publish.ps1", "build/ManagedBuild.ps1", "build/NativeRoles.ps1", "build/NativePayload.ps1", "build/PublishPayloadValidation.ps1", "build/PawnIoPrerequisite.ps1", "build/BuildIdentity.ps1"]
+      "patterns": ["build/NativePackage.ps1", "build/NativeBundle.ps1", "build/Publish-NativePackage.ps1", "build/Publish.ps1", "build/ManagedBuild.ps1", "build/NativeRoles.ps1", "build/NativePayload.ps1", "build/PublishPayloadValidation.ps1", "build/PawnIoPrerequisite.ps1", "build/BuildIdentity.ps1"]
     },
     {
       "test": "tests/Build.Tests/ManagedBuild.Tests.ps1",
-      "patterns": ["build/ManagedBuild.ps1", "build/Publish.ps1", "build/BuildIdentity.ps1", "build/InstallerPrerequisites.ps1", "build/PawnIoPrerequisite.ps1", "build/PublishPayloadValidation.ps1", "build/WindowsAppRuntimeNotificationResource.ps1", "Directory.Build.props"]
+      "patterns": ["build/ManagedBuild.ps1", "build/Publish.ps1", "build/NativeBundle.ps1", "build/NativeRoles.ps1", "build/BuildIdentity.ps1", "build/InstallerPrerequisites.ps1", "build/PawnIoPrerequisite.ps1", "build/PublishPayloadValidation.ps1", "build/WindowsAppRuntimeNotificationResource.ps1", "Directory.Build.props"]
     },
     {
       "test": "tests/Build.Tests/AffectedCiRunner.Tests.ps1",
