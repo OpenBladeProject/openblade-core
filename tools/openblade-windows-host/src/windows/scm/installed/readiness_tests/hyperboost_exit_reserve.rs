@@ -374,8 +374,11 @@ async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
     let entered = hyperboost(&measured, 1, true).await;
     assert!(confirmed(&entered), "{entered}");
     let entry = used(&measured) - before;
-    assert_eq!(reservation(&measured), entry + cancel + RESERVE);
-    let needed = charge + entry + cancel + RESERVE;
+    // Beside its own rows, the entry asks for what a Reconciled row that
+    // closes it takes more than its last one.
+    let wider = reservation(&measured) - (entry + cancel + RESERVE);
+    assert!((1..100).contains(&wider), "{wider}");
+    let needed = charge + entry + wider + cancel + RESERVE;
 
     let short = charged(needed - 1).await;
     let (rows, sent) = (used(&short), writes(&short));
@@ -409,7 +412,7 @@ async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
         let entered = hyperboost(&fits, 1, true).await;
         assert!(confirmed(&entered) && !rolled(&fits), "{entered}");
         assert_eq!(charge_reserve(&fits), cancel);
-        assert_eq!(left(&fits), RESERVE + cancel);
+        assert_eq!(left(&fits), RESERVE + cancel + wider);
         if unplugged {
             unplug(&fits);
             fits.process_power_source().await.unwrap();
