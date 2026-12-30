@@ -887,9 +887,9 @@ impl Runtime {
         // An observation since the entry showed firmware out of HyperBoost,
         // so nothing here is OpenBlade's: whatever firmware shows now stays
         // external and is neither exited nor adopted. Only the journal is
-        // settled, at this first admitted write since.
+        // settled.
         if self.left_hyperboost() {
-            self.settle_ownership(mailbox, caller, sid, &id)?;
+            self.settle_ownership(mailbox)?;
             return Ok(None);
         }
         let (step, exited) = Step::lifecycle(probes);
@@ -942,7 +942,7 @@ impl Runtime {
             // and its own steps name whatever refuses them.
             (1, Some(reading)) => {
                 stepped.unchanged = true;
-                self.settle_exited(mailbox, caller, sid, &id, reading)?;
+                self.settle_exited(mailbox, reading)?;
                 true
             }
             (status, _) => status == 1,
@@ -965,16 +965,13 @@ impl Runtime {
     fn settle_exited(
         &self,
         mailbox: &MailboxSource,
-        caller: Caller,
-        sid: &str,
-        id: &str,
         reading: ObservedPerformance,
     ) -> io::Result<bool> {
         self.drift
             .lock()
             .map_err(|_| io::ErrorKind::Other)?
             .own_reading(reading);
-        self.settle_ownership(mailbox, caller, sid, id)
+        self.settle_ownership(mailbox)
     }
 
     /// Whether a reading since the last confirmed entry showed firmware out
@@ -994,45 +991,34 @@ impl Runtime {
         storage.owns_hyperboost() && !self.left_hyperboost()
     }
 
-    /// Records in the journal that an ownership the history still shows has
-    /// ended with no firmware write: the HyperBoost row of `id` Prepared and
-    /// KnownNotSubmitted (`Storage::settle_hyperboost`) under a fresh
-    /// capture's write authorization. Says whether it was recorded. A
-    /// refused capture, an unsettled row or an outstanding owned fan change
-    /// leaves the journal as it was, for the next admitted exit to settle,
-    /// while the tracker keeps the ownership ended for this process; a
-    /// failed append fences the store as every append does.
-    fn settle_ownership(
-        &self,
-        mailbox: &MailboxSource,
-        caller: Caller,
-        sid: &str,
-        id: &str,
-    ) -> io::Result<bool> {
+    /// Settles an ownership the journal still shows after a reading found
+    /// firmware out of HyperBoost, in the latest capture's store, a refused
+    /// one's included (`Storage::settle_hyperboost`). Managed retires its
+    /// journal at that observation (`ServiceControlRuntime.cs` 18394-18405);
+    /// native does it at the first pass after it. Says whether it was recorded.
+    ///
+    /// The rows name this process as their owner, and the owner custody refuses
+    /// the row of an owner it never activated as fatal evidence
+    /// (`Store::validate_journal_owners`), so without the activated lease the
+    /// journal keeps the entry. The tracker keeps the ownership ended for this
+    /// process then, and no later one takes it over
+    /// (`continuity::hyperboost_disowned`). A failed append fences the store as
+    /// every append does.
+    pub(super) fn settle_ownership(&self, mailbox: &MailboxSource) -> io::Result<bool> {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(false);
         };
-        // A refused configuration ends no ownership of its own, so its store
-        // settles one as well.
-        let (storage, fresh) = match self.capture_status(sid, caller.session, reader.custody()) {
-            Ok(captured) => captured,
-            Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(_) => return Ok(false),
+        let captured = self.captured.borrow().clone();
+        let Some(storage) = captured.filter(|_| reader.mutation_activated()) else {
+            return Ok(false);
         };
-        if !storage.owns_hyperboost() || storage.pending() || storage.outstanding_fan() {
+        if !self.left_hyperboost() {
             return Ok(false);
         }
-        fresh.verify_health()?;
-        let proof = fresh.authorize();
-        fresh.verify_health()?;
-        let (Some(proof), Some(pid)) = (proof, caller.pid) else {
-            return Ok(false);
-        };
-        let owner = format!("{:x}", Sha256::digest(proof.generation));
-        match storage.settle_hyperboost(id, &owner, pid, caller.session, None) {
-            Ok(()) => Ok(true),
-            Err(error) if is_fatal_admission(&error) => Err(error),
-            Err(_) => Ok(false),
+        let id = triggers::step_id(&triggers::lifecycle::lifecycle_request(), EXIT_STEP);
+        match storage.settle_hyperboost(&id) {
+            Err(error) if !is_fatal_admission(&error) => Ok(false),
+            result => result,
         }
     }
 }
@@ -1119,17 +1105,14 @@ impl Runtime {
         // An explicit exit that found HyperBoost already off ends native
         // ownership, as managed's clears `ownsHyperBoost` and retires its
         // journal there (6965-6994): a HyperBoost entered outside OpenBlade
-        // afterwards is not left by a lifecycle exit. The journal records it
-        // when this request's capture admits the write.
+        // afterwards is not left by a lifecycle exit. The journal records it.
         #[cfg(feature = "service-profile-triggers-v1")]
         if exited.lock().map_err(|_| io::ErrorKind::Other)?.is_some() {
             self.drift
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?
                 .leave_hyperboost();
-            let (mailbox, sid, request) = settle;
-            let id = triggers::step_id(&request, EXIT_STEP);
-            self.settle_ownership(&mailbox, caller, &sid, &id)?;
+            self.settle_ownership(&settle.0)?;
             return Ok(stepped.reply());
         }
         // Copied out, so the slot is not locked through the fan step.

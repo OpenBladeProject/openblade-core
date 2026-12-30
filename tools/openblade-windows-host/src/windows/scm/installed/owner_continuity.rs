@@ -233,6 +233,43 @@ pub(in crate::installed) fn clean_end(
     Ok(CleanEnd(()))
 }
 
+/// Whether the journal names a HyperBoost entry the process holding `owner`
+/// must not take over: any, unless the process right before it in this
+/// generation `epoch`, whose launch is `latest`
+/// (`InstalledPackage::latest_launch`), held the write lease and retired it.
+///
+/// A process that finds firmware out of HyperBoost settles the entry, at the
+/// latest at its Stop, but only under its activated lease
+/// (`Runtime::settle_ownership`). So an entry that a retired lease left behind
+/// was still on whenever that process read. One that never got the lease leaves
+/// the entry whatever it read, and nothing durable says what that was: a
+/// HyperBoost seen after it may have been entered outside OpenBlade. The next
+/// process then leaves HyperBoost alone and settles the entry. Another
+/// generation's entry is left alone too, since that generation's launches are
+/// not read. A journal that cannot be read passes nothing on.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+pub(in crate::installed) fn hyperboost_disowned(
+    latest: Option<&str>,
+    epoch: &str,
+    owner: &Store,
+) -> bool {
+    let entry = owner.journal_read_release(false).and_then(|tail| {
+        crate::thermal_history::hyperboost_owner(tail.as_deref().unwrap_or_default())
+    });
+    match entry {
+        Ok(None) => false,
+        Ok(Some(_)) => !owner.last.as_ref().is_some_and(|last| {
+            last.phase == Phase::Retired
+                && last.epoch == epoch
+                && Some(last.process.as_str()) == latest
+        }),
+        Err(_) => true,
+    }
+}
+
 /// A fold of earlier records, and what a failure of it is called.
 pub(in crate::installed) type Fold<'a> = (&'a str, &'a dyn Fn(&CleanEnd) -> io::Result<()>);
 

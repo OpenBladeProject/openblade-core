@@ -820,6 +820,96 @@ fn every_reason_says_what_is_off_and_what_to_do() {
     }
 }
 
+/// An entry of HyperBoost stays OpenBlade's for the next process only when the
+/// one right before it held the write lease and retired it: that one would
+/// have settled the entry if it had read HyperBoost off. After any other start
+/// nothing says what was read, and the entry is not taken over.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[test]
+fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
+    let entered = |pid| {
+        let row = String::from_utf8(request(&nonce(EPOCH, pid), 1, CONFIRMED)).unwrap();
+        row.replace("\"destination\":1", "\"destination\":100")
+    };
+    /// The process whose run stays open.
+    const OPEN: u64 = 4;
+    for (name, later, epoch, named, disowned) in [
+        (
+            "the entering process right before",
+            &[][..],
+            EPOCH,
+            true,
+            false,
+        ),
+        (
+            "one that held the lease between",
+            &[(2, true)],
+            EPOCH,
+            true,
+            false,
+        ),
+        (
+            "one without the lease between",
+            &[(2, false)],
+            EPOCH,
+            true,
+            true,
+        ),
+        (
+            "the last of two without the lease",
+            &[(2, true), (3, false)],
+            EPOCH,
+            true,
+            true,
+        ),
+        ("one that never retired", &[(OPEN, true)], EPOCH, true, true),
+        ("another generation", &[], '5', true, true),
+        ("a clock that went back", &[], EPOCH, false, true),
+    ] {
+        let root = OwnerRoot::new("hyperboost-passes");
+        let entry = entered(1);
+        let run = |pid, journal: Option<&str>| {
+            let mut store = root.store().unwrap();
+            store.activate_injected(reservation(EPOCH, pid)).unwrap();
+            if let Some(journal) = journal {
+                store.journal_replace(None, journal.as_bytes()).unwrap();
+            }
+            if pid != OPEN {
+                store.retire_unhurried().unwrap();
+            }
+        };
+        run(1, Some(&entry));
+        let mut latest = 1;
+        for (pid, leased) in later {
+            if *leased {
+                run(*pid, None);
+            }
+            latest = *pid;
+        }
+        let latest = named.then(|| reservation(EPOCH, latest).process);
+        let mut store = root.store().unwrap();
+        let clean = clean_end(&Undrained::of(&[]), &mut store).is_ok();
+        assert_eq!(clean, !later.contains(&(OPEN, true)), "{name}");
+        let epoch = epoch.to_string().repeat(32);
+        let found = || hyperboost_disowned(latest.as_deref(), &epoch, &store);
+        assert_eq!(found(), disowned, "{name}");
+        // An unread journal passes nothing on, whoever was there before.
+        std::fs::write(root.path("thermal-mutation.journal"), b"not a journal").unwrap();
+        assert!(found(), "{name}");
+    }
+    // Nothing entered, nothing to take over.
+    let root = OwnerRoot::new("hyperboost-none");
+    let store = root.store().unwrap();
+    assert!(!hyperboost_disowned(
+        None,
+        &EPOCH.to_string().repeat(32),
+        &store
+    ));
+}
+
 /// Every unclean end has its reason, and with nothing lasting there is none.
 /// What went wrong in this process comes before what the last one left, and
 /// that before a row this one left open. The saved settings come next, then a

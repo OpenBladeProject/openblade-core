@@ -319,12 +319,16 @@ processes of every later native generation stay recovery-only too.
 
 A process may take its write lease only to hand back what an earlier one left
 on: HyperBoost the journal says OpenBlade owns, or the keyboard's Driver mode
-(`Runtime::take_owed_lease`). That opens an ordinary owner run, and the same
-rule judges its end:
+(`Runtime::take_owed_lease`). It also takes it to settle a HyperBoost the laptop
+already left
+([a HyperBoost the laptop already left](windows-native-thermal-mutation.md#a-hyperboost-the-laptop-already-left)),
+and at Stop to read the keyboard's mode when the Driver-mode record can't be
+read. That opens an ordinary owner run, and the same rule judges its end:
 
 - A Stop that leaves no command in doubt retires the run, whether the handback
   was made or refused, and the next process may write. What was not handed back
   stays in the journal or the record, and the next process owes it again.
+  HyperBoost is owed on only from a process that held the lease.
 - A crash, a Stop cut short or a handback left unsettled leaves the run open
   ([how a process ends](#how-a-process-ends)). Later processes are
   recovery-only: they read and answer, and hand nothing back.

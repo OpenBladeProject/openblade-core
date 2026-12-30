@@ -256,6 +256,16 @@ fn require_launch_budget(
     if history.sealed.contains(&process) {
         return Err(deny());
     }
+    // An earlier process that started no earlier than this one means the
+    // clock went back, so creation times name no last launch.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    let history = sealed_launches::History {
+        latest: history.latest.filter(|latest| latest.1 < process.1),
+        ..history
+    };
     Ok(history)
 }
 
@@ -1989,6 +1999,12 @@ struct ServiceAttempt {
     launch: String,
     /// The earlier launches of this generation without a drain record.
     undrained: Undrained,
+    /// The last of the earlier launches of this generation.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    latest: Option<sealed_launches::Process>,
     generation: sealed_launches::Generation,
     /// The earlier launches that may be sealed.
     foldable: sealed_launches::Foldable,
@@ -2133,6 +2149,11 @@ impl InstalledPackage {
             attempts,
             launch: digest(&bytes),
             undrained: history.undrained,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            latest: history.latest,
             generation,
             foldable: history.foldable,
         });
@@ -2149,6 +2170,19 @@ impl InstalledPackage {
             .as_ref()
             .map(|attempt| attempt.undrained.clone())
             .ok_or_else(deny)
+    }
+    /// The process of this generation's last launch before this one, as an
+    /// owner record names it, by creation time. `None` when there is none or
+    /// it is no older than this process, so that the clock went back.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn latest_launch(&self) -> io::Result<Option<String>> {
+        let attempt = self.service_attempt.as_ref().ok_or_else(deny)?;
+        Ok(attempt
+            .latest
+            .map(|(pid, created)| format!("{pid}:{created}")))
     }
     /// Seals the drained launches of earlier processes, under the custody this
     /// process still holds. `Origin::seal_drained_launches` takes the proof of a

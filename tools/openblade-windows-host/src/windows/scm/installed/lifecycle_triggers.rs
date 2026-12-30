@@ -462,8 +462,12 @@ impl Runtime {
                     // A new change at every class, as a changed report owes.
                     self.owe((pair.sid.clone(), pair.session), Debt::owed(Classes::ALL));
                 }
-                self.attempt(mailbox, pair, status, (cause.mode, cause.resume))
-                    .await?
+                let attempt = self
+                    .attempt(mailbox, pair, status, (cause.mode, cause.resume))
+                    .await?;
+                #[cfg(feature = "service-hyperboost-v1")]
+                self.settle_ownership(mailbox)?;
+                attempt
             }
         };
         let (pending, snapshot) = match attempt {
@@ -593,17 +597,20 @@ impl Runtime {
     /// native owns, or keyboard Driver mode its record says OpenBlade claimed.
     /// Only a cleanup makes those, at the battery boundary, a suspend or the
     /// Stop, and it needs a lease taken while the ordinary admission held
-    /// (`ReadSource::mutate_cleanup_in`). The process's own first write takes
-    /// it too, but none comes beside a refused saved configuration. Nothing
-    /// else takes the lease early: it opens an owner run, and a process that
-    /// ends without retiring one leaves every later process recovery-only
+    /// (`ReadSource::mutate_cleanup_in`). HyperBoost that firmware already
+    /// left is owed as well: its settlement is a row of the lease's owner
+    /// (`settle_ownership`). The process's own first write takes the lease
+    /// too, but none comes beside a refused saved configuration. Nothing else
+    /// takes it early: it opens an owner run, and a process that ends without
+    /// retiring one leaves every later process recovery-only
     /// (`continuity::clean_end`). Owned manual fans are never inherited, since
     /// a journal that holds one is no clean end, and an earlier process's Fan
     /// Stop is its guardian's to end.
     ///
-    /// A refusal, a Fan Stop fence, an unsettled journal or a record that
-    /// cannot be read leaves the lease untaken. The Stop then names what was
-    /// not handed back.
+    /// A Driver-mode record that cannot be read owes the Stop's own reading of
+    /// the mode, which runs under the same lease. A refusal, a Fan Stop fence or
+    /// an unsettled journal leaves the lease untaken. The Stop then names what
+    /// was not handed back.
     #[cfg(any(
         feature = "service-hyperboost-v1",
         feature = "service-keyboard-driver-mode-v1"
@@ -620,7 +627,7 @@ impl Runtime {
         let mut owed = false;
         #[cfg(feature = "service-hyperboost-v1")]
         {
-            owed |= self.owns_hyperboost(storage);
+            owed |= storage.owns_hyperboost();
         }
         #[cfg(feature = "service-keyboard-driver-mode-v1")]
         {

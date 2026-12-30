@@ -114,8 +114,7 @@ pub(in super::super::super) enum CleanupExit {
     /// Nothing to exit: no HyperBoost probes, no store captured in this
     /// process, its journal does not leave HyperBoost owned, or a reading
     /// since the entry showed firmware out of HyperBoost and the journal
-    /// could not record that here. Nothing was read from firmware or
-    /// submitted.
+    /// could not record that here. Nothing was submitted.
     NotOwned,
     /// HyperBoost is off by the exit's own readback of Balanced with
     /// Automatic fans.
@@ -442,18 +441,18 @@ impl Runtime {
         }
         // A reading since the entry showed firmware out of HyperBoost
         // (`Tracker::left_hyperboost`), so nothing is owned whatever
-        // firmware shows now: nothing is read or exited, and the outcome is
-        // the unowned one. Only the journal still names the entry; it is
-        // settled when this admission allows the rows. As managed does
-        // (ServiceControlRuntime.cs 13257-13290), this is decided before the
-        // refusals below, which stop only an exit.
-        let contradicted = self.left_hyperboost();
+        // firmware shows now: nothing is read or exited, and only the journal
+        // is settled. As managed does (ServiceControlRuntime.cs 13257-13290),
+        // this is decided before the refusals below, which stop only an exit.
+        if self.left_hyperboost() {
+            return self.settle_exited_cleanup(mailbox, deadline);
+        }
         // Managed exits through `SetHyperBoostCoreAsync(enabled: false)`,
         // which returns Blocked while the guardian startup requires recovery
         // (6909), before it reads or writes: at Stop (13294) and at a
         // low-power boundary alike. Nothing is read or sent, and the journal
         // keeps the ownership for the next start.
-        if !contradicted && reader.fan_stop_fenced() {
+        if reader.fan_stop_fenced() {
             return Ok(CleanupExit::Refused);
         }
         // After the guardian it returns Blocked while a one-shot
@@ -461,29 +460,25 @@ impl Runtime {
         // `laptopControlExecutor.RequiresReconciliation`), at every boundary:
         // no other write follows one that may have been submitted until a
         // read settles it.
-        if !contradicted && reader.laptop_control_pause().is_some() {
+        if reader.laptop_control_pause().is_some() {
             return Ok(CleanupExit::Refused);
         }
-        let exit = self
-            .exit_recorded_hyperboost(reader, scope, deadline, (storage, probes), contradicted)
-            .await?;
-        Ok(if contradicted && exit != CleanupExit::Settled {
-            CleanupExit::NotOwned
-        } else {
-            exit
-        })
+        self.exit_recorded_hyperboost(mailbox, scope, deadline, (storage, probes))
+            .await
     }
 
-    /// `exit_owned_hyperboost_held` once the history shows an owned entry.
-    /// `contradicted` only settles the journal.
+    /// `exit_owned_hyperboost_held` once the history shows an owned entry no
+    /// reading contradicted.
     async fn exit_recorded_hyperboost(
         &self,
-        reader: &super::super::super::mailbox_read::ReadSource,
+        mailbox: &MailboxSource,
         scope: CleanupScope,
         deadline: Instant,
         (storage, probes): (Arc<Storage>, Probes),
-        contradicted: bool,
     ) -> io::Result<CleanupExit> {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(CleanupExit::NotOwned);
+        };
         if storage.pending() {
             return Ok(CleanupExit::Unresolved);
         }
@@ -515,9 +510,6 @@ impl Runtime {
             in_flight: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         });
-        if contradicted {
-            return self.settle_exited_cleanup(&permit, deadline);
-        }
         if !admits_entry(scope, &entered.owner, &permit.owner) {
             return Ok(CleanupExit::NotOwned);
         }
@@ -561,7 +553,7 @@ impl Runtime {
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?
                 .leave_hyperboost();
-            return self.settle_exited_cleanup(&permit, deadline);
+            return self.settle_exited_cleanup(mailbox, deadline);
         }
         Ok(
             if triggers::submission_possible(&storage, &permit.request) {
@@ -592,13 +584,11 @@ impl Runtime {
     }
 
     /// The read-only settlement of a cleanup exit whose fresh reading, or an
-    /// earlier one, found firmware out of HyperBoost: the journal records
-    /// the exit's HyperBoost row Prepared and KnownNotSubmitted, under the
-    /// same cleanup admission, authorized again, and only before the
-    /// deadline. Without either the journal keeps the entry for a later
-    /// exit to settle. Nothing is owned in either case, since the reading
-    /// ended the ownership for this process, so an unrecorded end is
-    /// `NotOwned` and never a HyperBoost the Stop left on.
+    /// earlier one, found firmware out of HyperBoost
+    /// (`Runtime::settle_ownership`), before the deadline. Nothing is owned
+    /// whether or not the journal records it, since the reading ended the
+    /// ownership for this process, so an unrecorded end is `NotOwned` and never
+    /// a HyperBoost the Stop left on.
     ///
     /// Unlike the battery boundary's settlement (`Runtime::settle_exited`),
     /// the reading does not become OpenBlade's own. No transition follows it
@@ -608,28 +598,15 @@ impl Runtime {
     /// left stays an external change for the next reconciliation to compare.
     fn settle_exited_cleanup(
         &self,
-        permit: &ExitPermit,
+        mailbox: &MailboxSource,
         deadline: Instant,
     ) -> io::Result<CleanupExit> {
-        let storage = &permit.storage;
-        if Instant::now() >= deadline || storage.pending() || storage.outstanding_fan() {
-            return Ok(CleanupExit::NotOwned);
-        }
-        permit.cleanup.verify_health()?;
-        if permit.authorize().is_none() {
-            return Ok(CleanupExit::NotOwned);
-        }
-        match storage.settle_hyperboost(
-            &permit.request,
-            &permit.owner,
-            permit.caller_pid,
-            permit.session,
-            Some(permit.cleanup.scope()),
-        ) {
-            Ok(()) => Ok(CleanupExit::Settled),
-            Err(error) if is_fatal_admission(&error) => Err(error),
-            Err(_) => Ok(CleanupExit::NotOwned),
-        }
+        let recorded = Instant::now() < deadline && self.settle_ownership(mailbox)?;
+        Ok(if recorded {
+            CleanupExit::Settled
+        } else {
+            CleanupExit::NotOwned
+        })
     }
 
     /// Stop's wait for an exit a display-off, a suspend or a pad that left

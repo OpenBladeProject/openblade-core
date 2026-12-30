@@ -207,6 +207,22 @@ pub(super) trait Files: Send + Sync {
     fn replace_retired(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.replace(name, expected, bytes)
     }
+    /// Appends the settlement of owned HyperBoost to the journal while it
+    /// still holds exactly `expected`
+    /// (`ReadCustody::journal_settle_hyperboost`), and returns what it holds
+    /// then.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        _expected: &[u8],
+        _request: &str,
+        _limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        Err(denied())
+    }
     /// Deletes `name` only while it still holds exactly `expected`. A store
     /// that cannot prove the removal refuses it.
     #[cfg(feature = "service-profiles-v1")]
@@ -828,10 +844,9 @@ impl State {
     }
     /// Whether a row of `destination` may be journaled beside a refused
     /// configuration: only one of the exit of HyperBoost the journal says
-    /// native owns, which restores Balanced and resolves no saved setting, or
-    /// of its settlement (`Storage::settle_hyperboost`). Managed admits the
-    /// same one write (`ownedLifecycleRestore`, ServiceControlRuntime.cs
-    /// 6967-6985).
+    /// native owns, which restores Balanced and resolves no saved setting.
+    /// Managed admits the same one write (`ownedLifecycleRestore`,
+    /// ServiceControlRuntime.cs 6967-6985).
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
@@ -842,9 +857,7 @@ impl State {
         requested: &Option<Override>,
         progress: Progress,
     ) -> bool {
-        let settles = matches!(progress, Progress::Prepared | Progress::KnownNotSubmitted);
-        let exits = destination == Destination::Preset(Preset::Balanced)
-            || destination == Destination::HyperBoost && settles;
+        let exits = destination == Destination::Preset(Preset::Balanced);
         // A later row follows its own Prepared row (`Storage::append`).
         let owned = progress != Progress::Prepared
             || crate::thermal_history::hyperboost_owned(
@@ -1150,46 +1163,63 @@ impl Storage {
             request: owner.request,
         })
     }
-    /// Settles native HyperBoost ownership with no firmware write, after an
-    /// exit's fresh reading found firmware already out of HyperBoost: a
-    /// HyperBoost row of `request` Prepared and then KnownNotSubmitted, which
-    /// `hyperboost_owned` reads as the end of ownership. Both appends keep
-    /// `record`'s admission: the Prepared row the ordinary per-write
-    /// authorization and reservation, or under `cleanup` that scope's
-    /// (`record_cleanup`), and its retirement the settled-tail checks.
+    /// Settles native HyperBoost ownership with no firmware write, after a
+    /// reading found firmware out of HyperBoost
+    /// (`thermal_history::settle_hyperboost`). Says whether it was recorded.
+    ///
+    /// Managed retires its ownership journal at such an observation whatever
+    /// else holds (`RetireInactiveHyperBoostJournalIfPresentAsync`). So the
+    /// rows, which send nothing and claim nothing was sent, need no write
+    /// admission: a competing controller, the low-power gate or a running Stop
+    /// does not refuse them. They need this process's activated lease
+    /// (`ReadCustody::journal_settle_hyperboost`), a settled journal without an
+    /// owned fan change, and room in the active segment, which they never
+    /// roll. The room a live temporary charge reserved stays its own.
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
     ))]
-    pub(super) fn settle_hyperboost(
-        &self,
-        request: &str,
-        owner: &str,
-        caller_pid: u32,
-        session: u32,
-        cleanup: Option<CleanupScope>,
-    ) -> io::Result<()> {
-        use sha2::{Digest, Sha256};
-        let intent = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&None::<Override>)?)
-        );
-        for progress in [Progress::Prepared, Progress::KnownNotSubmitted] {
-            self.append(
-                Row {
-                    request,
-                    owner,
-                    destination: Destination::HyperBoost,
-                    intent: &intent,
-                    requested: &None,
-                    caller_pid,
-                    session,
-                },
-                progress,
-                cleanup,
-            )?;
+    pub(super) fn settle_hyperboost(&self, request: &str) -> io::Result<bool> {
+        let mut s = self.state.lock().map_err(|_| denied())?;
+        let journal = s.journal.as_deref().unwrap_or_default();
+        if s.quarantined
+            || !crate::thermal_history::hyperboost_owned(journal)?
+            || s.last.as_ref().is_some_and(|e| !settled(e.progress))
+            || fan_owner_outstanding(Some(journal))
+        {
+            return Ok(false);
         }
-        Ok(())
+        let limit = crate::thermal_history::SEGMENT.saturating_sub(s.temporary_capacity);
+        let result = self
+            .files
+            .settle_hyperboost(journal, request, limit)
+            .and_then(|bytes| {
+                let last = crate::thermal_history::rows(&bytes, |_, _| Ok(()))?.1;
+                Ok((bytes, last))
+            });
+        match result {
+            Ok((bytes, last)) => {
+                s.journal = Some(bytes);
+                s.last = last;
+                Ok(true)
+            }
+            Err(error) if crate::thermal_history::known_capacity_refusal(&error) => Ok(false),
+            Err(error) => {
+                // As a failed Prepared append: the rows may be durable.
+                s.quarantined = true;
+                s.preparation_failed = true;
+                Err(error)
+            }
+        }
+    }
+    /// Reserves `bytes` as a live temporary charge does.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn reserve_for_tests(&self, bytes: usize) {
+        self.state.lock().unwrap().temporary_capacity = bytes;
     }
     pub(super) fn pending(&self) -> bool {
         self.state.lock().map_or(true, |s| {

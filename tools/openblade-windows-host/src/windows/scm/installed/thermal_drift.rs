@@ -449,16 +449,20 @@ impl Tracker {
     /// (`ServiceControlRuntime.cs` 18394-18405), so the history's ownership
     /// (`Storage::owns_hyperboost`) counts only while this is false: a
     /// HyperBoost that appears after such a reading was entered outside
-    /// OpenBlade. Every reading this process takes passes `observe`, and a
-    /// new process starts unset, so the first reading after a start decides:
-    /// HyperBoost keeps the journal's ownership, anything else ends it.
+    /// OpenBlade. Every reading this process takes passes `observe`. A new
+    /// process starts unset, so the first reading after a start decides:
+    /// HyperBoost keeps the journal's ownership, anything else ends it. One
+    /// that follows a process without the write lease starts with this true
+    /// (`continuity::hyperboost_disowned`): what that process read may never
+    /// have reached the journal.
     #[cfg(feature = "service-hyperboost-v1")]
     pub(super) fn left_hyperboost(&self) -> bool {
         self.left_hyperboost
     }
 
-    /// A fresh reading no `observe` carried showed firmware out of
-    /// HyperBoost: an explicit exit that found it already off.
+    /// Firmware left HyperBoost by evidence no `observe` carried: an explicit
+    /// exit's reading that found it already off, or a start that must not
+    /// take the journal's entry over (`ReadCustody::hyperboost_disowned`).
     #[cfg(feature = "service-hyperboost-v1")]
     pub(super) fn leave_hyperboost(&mut self) {
         self.left_hyperboost = true;

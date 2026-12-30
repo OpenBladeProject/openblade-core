@@ -2956,6 +2956,38 @@ opens the store with `refused` set, and the store admits no request.
 - A file that cannot be read is an I/O error, not a refused configuration, and
   the next request opens the store again.
 
+#### A HyperBoost the laptop already left
+
+The journal says whose HyperBoost it is, and a reading says whether it is still
+on. Managed retires its ownership journal at the first reading that shows
+HyperBoost off. Native records the same end with two journal rows, Prepared and
+KnownNotSubmitted, in one write (`Storage::settle_hyperboost`). They send
+nothing, so a competing controller, low power or a running Stop does not refuse
+them. This happens with valid and with refused files alike:
+
+- at the end of the next activation, resume, power change or lease expiry of the
+  signed-in user;
+- at the battery boundary, a display-off, a suspend and Stop;
+- at a request to turn HyperBoost off that finds it off.
+
+The rows name the process that writes them, and the owner store ends the Service
+over a row of a process that never activated its write lease. So a process
+settles an earlier process's entry only under that lease. It takes the lease as
+it does for a handback, also when the laptop has already left HyperBoost. Where
+it can't, because it is recovery-only, Fan Stop holds the reader, or activation
+is refused, the settlement is skipped without an error and the Service goes on.
+Stop then succeeds, because nothing was left on.
+
+A skipped settlement leaves an entry in the journal for a HyperBoost that is no
+longer on, and somebody else may turn HyperBoost on before the next start. The
+next process therefore takes an entry over only when the process right before it
+held the write lease and retired it: such a process would have settled the entry
+if it had read HyperBoost off. After any other start it leaves HyperBoost alone
+and settles the entry (`continuity::hyperboost_disowned`). That start is found
+in the launch records of the generation. The cost is that a HyperBoost OpenBlade
+turned on stays on after a Service that could not take the lease; that Service's
+Stop fails and names it.
+
 Differences from managed: native also refuses lighting, battery and one-shot
 requests, where managed's quarantine blocks thermal and lighting ones only, and
 it reports `writesBlocked`, because every native write needs the saved

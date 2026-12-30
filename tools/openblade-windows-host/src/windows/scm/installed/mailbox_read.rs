@@ -1,4 +1,9 @@
 //! Concrete read-only transfer. No firmware owner history or mutation authority.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+use super::ownership::durable::continuity::hyperboost_disowned;
 #[cfg(feature = "service-thermal-mutation-v1")]
 use super::ownership::durable::continuity::{CleanEnd, Lasting, Unclean, fold_earlier};
 use super::{Observation, Snapshot, subscription::Publication};
@@ -134,6 +139,12 @@ struct ReadLease {
     // this one stays recovery-only and never opens an owner run.
     #[cfg(feature = "service-thermal-mutation-v1")]
     clean_end: Result<CleanEnd, Unclean>,
+    /// What `ReadCustody::hyperboost_disowned` says, decided with `clean_end`.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    hyperboost_disowned: bool,
     // What could not be folded as this process began, for the diagnostics.
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[cfg_attr(not(feature = "service-diagnostics-export-v1"), allow(dead_code))]
@@ -376,6 +387,25 @@ pub(super) trait ReadCustody: Send + Sync {
     fn journal_retire_prepared(&self, _expected: Option<&[u8]>, _bytes: &[u8]) -> io::Result<()> {
         Err(deny())
     }
+    /// Appends the settlement of owned HyperBoost
+    /// (`thermal_history::settle_hyperboost`) to the journal, which holds
+    /// exactly `expected`, under this process's own Active owner, and returns
+    /// what the journal holds then. As the retirement of a Prepared row, it
+    /// needs intact custody and no pending stage, and no live admission. It is
+    /// refused, with nothing written, in a process that activated no lease and
+    /// past `limit` bytes.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn journal_settle_hyperboost(
+        &self,
+        _expected: &[u8],
+        _request: &str,
+        _limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        Err(deny())
+    }
     fn revoke(&self);
     fn retire(&self) -> io::Result<()>;
     fn confirm_drained(&self) -> io::Result<()>;
@@ -395,6 +425,16 @@ pub(super) trait ReadCustody: Send + Sync {
     /// that forgot it would refuse every write and report open controls.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn unclean_end(&self) -> Option<Unclean>;
+    /// Whether the journal names a HyperBoost entry this process must not
+    /// take over (`continuity::hyperboost_disowned`): its tracker then starts
+    /// as if a reading had shown firmware out of that entry.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn hyperboost_disowned(&self) -> bool {
+        false
+    }
     /// Whether this custody lost, while it was held, the installed package it
     /// was admitted by (`INSTALLATION_LOST`). It admits nothing again in this
     /// process. A Stop, a revoked reader and a passing refusal are not a loss.
@@ -536,6 +576,20 @@ impl ReadCustody for GuardedReadCustody {
         self.verify_integrity()?;
         self.original.journal_retire_prepared(expected, bytes)
     }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn journal_settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        self.verify_integrity()?;
+        self.original
+            .journal_settle_hyperboost(expected, request, limit)
+    }
     fn revoke(&self) {
         self.original.revoke();
     }
@@ -552,6 +606,13 @@ impl ReadCustody for GuardedReadCustody {
     }
     fn unclean_end(&self) -> Option<Unclean> {
         self.original.unclean_end()
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn hyperboost_disowned(&self) -> bool {
+        self.original.hyperboost_disowned()
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn installation_lost(&self) -> bool {
@@ -1091,6 +1152,12 @@ impl ReadLease {
             |name| record(&root, name, &mut held),
             |name, bytes| create_attempt_record(&root, name, bytes, record_end()),
         )?;
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        let hyperboost_disowned = clean_end.is_ok()
+            && hyperboost_disowned(origin.latest_launch()?.as_deref(), &origin.epoch, &owner);
         #[cfg(feature = "service-thermal-mutation-v1")]
         let fold_failures = fold_earlier(
             &clean_end,
@@ -1138,6 +1205,11 @@ impl ReadLease {
             retirement_name: retired,
             #[cfg(feature = "service-thermal-mutation-v1")]
             clean_end,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            hyperboost_disowned,
             #[cfg(feature = "service-thermal-mutation-v1")]
             fold_failures,
             state: AtomicU8::new(0),
@@ -1212,6 +1284,21 @@ impl ReadCustody for ReadLease {
             return Err(deny());
         }
         owner.journal_replace(expected, bytes)
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn journal_settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        self.verify_integrity()?;
+        let held = self.resources.lock().map_err(|_| deny())?;
+        let owner = &held.as_ref().ok_or_else(deny)?._owner;
+        owner.journal_settle_hyperboost(expected, request, limit)
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
@@ -1318,6 +1405,13 @@ impl ReadCustody for ReadLease {
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn unclean_end(&self) -> Option<Unclean> {
         self.clean_end.as_ref().err().copied()
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn hyperboost_disowned(&self) -> bool {
+        self.hyperboost_disowned
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn installation_lost(&self) -> bool {
@@ -2056,6 +2150,16 @@ impl ReadSource {
             fatal: Arc::clone(&fatal),
         });
         let worker = factory(lease.clone());
+        #[cfg(feature = "service-profile-triggers-v1")]
+        #[cfg_attr(not(feature = "service-hyperboost-v1"), allow(unused_mut))]
+        let mut drift = super::thermal_drift::Tracker::default();
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if lease.hyperboost_disowned() {
+            drift.leave_hyperboost();
+        }
         Self {
             #[cfg(feature = "service-thermal-mutation-v1")]
             fatal,
@@ -2125,7 +2229,7 @@ impl ReadSource {
             verification: Rc::default(),
             reviewed: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
-            drift: Arc::default(),
+            drift: Arc::new(Mutex::new(drift)),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu_clock_lane: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
@@ -4437,6 +4541,11 @@ mod tests {
             },
             retirement_name: "read-retired-test.bin".into(),
             clean_end: Err(Unclean::ThermalHistory),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            hyperboost_disowned: false,
             fold_failures: vec![],
             #[cfg(feature = "service-diagnostics-export-v1")]
             segments: Default::default(),

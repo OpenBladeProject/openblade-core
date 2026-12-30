@@ -462,6 +462,41 @@ impl Store {
         self.keep(kept, files);
         Ok(())
     }
+    /// `ReadCustody::journal_settle_hyperboost`, as this process's own Active
+    /// owner.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(in crate::installed) fn journal_settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        let owner = &self.active_here()?.nonce;
+        if self.journal_read(true)?.is_some() {
+            return Err(deny());
+        }
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, owner, limit)?;
+        self.journal_replace(Some(expected), &settled)?;
+        Ok(settled)
+    }
+    /// The owner record of the generation that may write: the last one,
+    /// Active, made by this process.
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
+    fn active_here(&self) -> io::Result<&Record> {
+        self.last
+            .as_ref()
+            .filter(|last| self.activated_here && last.phase == Phase::Active)
+            .ok_or_else(deny)
+    }
     /// Publishes `physical` as `names.target` through its same-directory
     /// stage: created new (a stage left behind refuses), its identity and
     /// protection checked, written, flushed and read back, then renamed over

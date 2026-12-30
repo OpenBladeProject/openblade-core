@@ -266,9 +266,8 @@ async fn stop_leaves_an_external_hyperboost_without_a_read_or_a_write() {
 /// A reading since the entry that showed firmware out of HyperBoost ends the
 /// ownership for the Stop exit too (`Tracker::left_hyperboost`). A
 /// HyperBoost that appeared afterwards was entered outside OpenBlade: the
-/// Stop reads and exits nothing and succeeds. Under its cleanup admission it
-/// settles the journal, which still named the entry; without one it writes
-/// nothing at all.
+/// Stop reads and exits nothing, settles the journal, which still named the
+/// entry, and succeeds, with a cleanup admission or without one.
 #[tokio::test]
 async fn stop_leaves_a_hyperboost_entered_after_an_observed_exit() {
     for composed in [true, false] {
@@ -285,10 +284,8 @@ async fn stop_leaves_a_hyperboost_entered_after_an_observed_exit() {
         // Beside the keyboard owner the Stop still queries the keyboard.
         assert_eq!(thermal_sent(&rig, from), 0, "{composed}");
         assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{composed}");
-        let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
-        assert_eq!(rows_after(&rig, rows), settled, "{composed}");
-        assert_eq!(owns(&rig), !composed, "{composed}");
-        assert!(!pending(&rig), "{composed}");
+        assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{composed}");
+        assert!(!owns(&rig) && !pending(&rig), "{composed}");
     }
 }
 
@@ -465,8 +462,8 @@ async fn seen_out(rig: &Rig) {
 /// (6909) or an unconfirmed one-shot write (6932) can block the exit. A
 /// reading that ended the ownership therefore leaves the Stop nothing to
 /// report, whether firmware stayed out or a HyperBoost was entered outside
-/// OpenBlade since. Nothing is read or sent. The journal is settled under
-/// the cleanup admission and left as it was without one. The same refusals
+/// OpenBlade since. Nothing is read or sent, and the journal is settled with
+/// or without a cleanup admission, as managed retires its own. The same refusals
 /// still hold an owned HyperBoost
 /// (`a_fenced_startup_exits_nothing_at_stop`,
 /// `a_pending_one_shot_record_exits_nothing_at_stop`).
@@ -494,10 +491,8 @@ async fn an_ended_ownership_precedes_the_exits_refusals_at_stop() {
             stop(&rig).await.unwrap();
             assert_eq!(thermal_sent(&rig, from), 0, "{case}");
             assert_eq!(selectors(&rig), [selector; 2], "{case}");
-            let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
-            assert_eq!(rows_after(&rig, rows), settled, "{case}");
-            assert_eq!(owns(&rig), !composed, "{case}");
-            assert!(!pending(&rig), "{case}");
+            assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{case}");
+            assert!(!owns(&rig) && !pending(&rig), "{case}");
         }
     }
 }
@@ -1639,6 +1634,8 @@ mod display_off;
 #[cfg(feature = "service-fan-mutation-v2")]
 #[path = "hyperboost_refused.rs"]
 mod refused;
+#[path = "hyperboost_settlement.rs"]
+mod settlement;
 
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "hyperboost_pad.rs"]

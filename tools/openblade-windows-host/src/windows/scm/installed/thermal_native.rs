@@ -1262,6 +1262,19 @@ impl Files for CustodialFiles {
         }
         self.custody.journal_retire_prepared(expected, bytes)
     }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        self.custody
+            .journal_settle_hyperboost(expected, request, limit)
+    }
     fn replace_cleanup(
         &self,
         name: &str,

@@ -346,27 +346,25 @@ async fn a_refused_store_exits_only_the_owned_session_at_its_boundary() {
 }
 
 /// Firmware already out of HyperBoost at the next process's first reading:
-/// nothing is sent, and the journal settles the entry at the boundary.
+/// its first tick takes the lease and settles the entry, nothing is sent, and
+/// no boundary finds anything left to do.
 #[tokio::test]
 async fn a_refused_store_settles_an_entry_firmware_already_left() {
     for at_stop in [true, false] {
-        // The model's custody retires a Prepared row only for the generation
-        // it was made with, so this process keeps the first one's.
         let entered = owned().await;
         let files = entered.files.clone();
         entered.stop_in_hyperboost().await;
         unknown_member()(&files);
+        let rows = journal(&entered).len();
         let rig = restarted_at(files, SELECTOR_BALANCED).await;
-        tick(&rig).await;
-        let (rows, before) = (journal(&rig).len(), writes(&rig));
+        assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)]);
         if !at_stop {
             unplug(&rig);
             tick(&rig).await;
-            assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)]);
         }
         stop(&rig).await.unwrap();
         assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{at_stop}");
-        assert_eq!(writes(&rig), before, "{at_stop}");
+        assert_eq!(writes(&rig), 0, "{at_stop}");
         assert!(!store(&rig.files).owns_hyperboost(), "{at_stop}");
     }
 }
@@ -384,7 +382,7 @@ async fn a_refused_store_journals_only_the_exit() {
     let owner = refused.hyperboost_owner().unwrap();
     files.profiles(2);
     let rows = files.read(JOURNAL).unwrap();
-    let record = |storage: &Storage, destination, progress| {
+    let requesting = |storage: &Storage, destination, requested, progress| {
         let request = "aaaaaaaa-bbbb-cccc-dddd-000000000099";
         let intent = "0".repeat(64);
         let (pid, session) = (owner.caller_pid, owner.session);
@@ -394,32 +392,40 @@ async fn a_refused_store_journals_only_the_exit() {
             owner,
             destination,
             &intent,
-            &None,
+            &requested,
             pid,
             session,
             progress,
         )
     };
+    let record =
+        |storage: &Storage, destination, progress| requesting(storage, destination, None, progress);
     for preset in [Preset::Performance, Preset::Silent, Preset::BatterySaver] {
         let destination = Destination::Preset(preset);
         assert!(record(&refused, destination, Progress::Prepared).is_err());
     }
+    // Nor an entry, nor a request for the exit's own Balanced, which the
+    // repaired store takes.
+    assert!(record(&refused, Destination::HyperBoost, Progress::Prepared).is_err());
+    let balanced = Destination::Preset(Preset::Balanced);
+    let chosen = Some(crate::installed::readiness::thermal_storage::Override {
+        value: 1,
+        lifetime: 1,
+        custom_performance: None,
+        gpu_clock_tuning: None,
+    });
+    assert!(requesting(&refused, balanced, chosen.clone(), Progress::Prepared).is_err());
+    let repaired = MemoryFiles::default();
+    *repaired.bytes.lock().unwrap() = files.bytes.lock().unwrap().clone();
+    requesting(&store(&repaired), balanced, chosen, Progress::Prepared).unwrap();
     assert!(refused.save(None, 0).is_err());
     assert!(refused.save_fan(None, None, 0).is_err());
     assert_eq!(files.read(JOURNAL).unwrap(), rows);
 
     // The settlement passes, and once nothing is owned not even Balanced does.
-    refused
-        .settle_hyperboost(
-            "aaaaaaaa-bbbb-cccc-dddd-000000000098",
-            &owner.owner,
-            owner.caller_pid,
-            owner.session,
-            None,
-        )
-        .unwrap();
+    let settlement = "aaaaaaaa-bbbb-cccc-dddd-000000000098";
+    assert!(refused.settle_hyperboost(settlement).unwrap());
     assert!(!refused.owns_hyperboost());
-    let balanced = Destination::Preset(Preset::Balanced);
     assert!(record(&refused, balanced, Progress::Prepared).is_err());
     // The same row in the repaired store a restart reads.
     record(&store(&files), balanced, Progress::Prepared).unwrap();

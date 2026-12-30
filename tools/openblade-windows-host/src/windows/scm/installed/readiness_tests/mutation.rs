@@ -193,6 +193,13 @@ struct MemoryFiles {
     prepared_attempts: Arc<AtomicUsize>,
     submission_intent_attempts: Arc<AtomicUsize>,
     prepared_bytes: Arc<StdMutex<Option<Vec<u8>>>>,
+    // What the next start over these files finds
+    // (`ReadCustody::hyperboost_disowned`), which its reader asks as it is made.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    disowned: Arc<AtomicBool>,
     fatal_terminal: Arc<AtomicBool>,
     fatal_first_intent: Arc<AtomicBool>,
     first_intent_attempts: Arc<AtomicUsize>,
@@ -303,6 +310,24 @@ impl Files for MemoryFiles {
             return Ok(Some(b"mismatched journal".to_vec()));
         }
         self.read(name)
+    }
+    /// Under the owner of the last row: a store opened over these files alone
+    /// has no custody.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        let last = crate::thermal_history::rows(expected, |_, _| Ok(()))?.1;
+        let owner = last.unwrap().owner;
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, &owner, limit)?;
+        self.replace(CUSTODY_JOURNAL, Some(expected), &settled)?;
+        Ok(settled)
     }
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         self.last_reservation.store(needed, Ordering::Release);
@@ -591,6 +616,19 @@ struct CustodialMemory {
     custody: Arc<Custody>,
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
+/// The owner run of the process `generation` in an owner store on files.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+fn run_of(generation: &[u8]) -> crate::native_owner_record::Record {
+    use sha2::Digest;
+    crate::native_owner_record::Record {
+        process: format!("{}:1", generation[0]),
+        nonce: format!("{:x}", sha2::Sha256::digest(generation)),
+        ..crate::installed::readiness::ownership::durable::fixture::reservation('2')
+    }
+}
 /// The progress of the journal's last row, or none for one that is no row.
 fn last_progress(journal: &[u8]) -> Option<u64> {
     let line = journal
@@ -659,6 +697,44 @@ impl Files for CustodialMemory {
         )?;
         self.custody.bind(expected, bytes)?;
         self.files.replace(name, expected, bytes)
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        ReadCustody::verify_integrity(&*self.custody)?;
+        let owner = self.custody.active_owner();
+        custody_admits(
+            !owner.is_empty()
+                && self
+                    .files
+                    .read("thermal-mutation.journal.pending")?
+                    .is_none(),
+        )?;
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, &owner, limit)?;
+        // The files' owner store makes the settlement itself.
+        let stored = match &*self.custody.store.lock().unwrap() {
+            Some(store) => {
+                assert_eq!(
+                    store.journal_settle_hyperboost(expected, request, limit)?,
+                    settled
+                );
+                true
+            }
+            None => false,
+        };
+        if !stored {
+            self.custody.bind(Some(expected), &settled)?;
+        }
+        self.files
+            .replace(CUSTODY_JOURNAL, Some(expected), &settled)?;
+        Ok(settled)
     }
     #[cfg(feature = "service-profiles-v1")]
     fn remove(&self, name: &str, expected: &[u8]) -> io::Result<()> {
@@ -739,6 +815,13 @@ struct Custody {
     // The owner the activation published: its generation then. A later change
     // of `generation`, which models a fresh-proof owner change, leaves it.
     active: StdMutex<Option<String>>,
+    // The owner store on files that takes this process's run and, before the
+    // model does, every journal append.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    store: StdMutex<Option<crate::installed::readiness::ownership::durable::Store>>,
     retired: AtomicBool,
     // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
     origin_revoked: AtomicBool,
@@ -816,6 +899,11 @@ impl Custody {
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             active: StdMutex::default(),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            store: StdMutex::default(),
             retired: AtomicBool::new(false),
             origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
@@ -835,7 +923,8 @@ impl Custody {
         self.active.lock().unwrap().clone().unwrap_or_default()
     }
     /// Refuses rows of `bytes` after `expected` that name another owner than
-    /// the activated one, as fatal evidence.
+    /// the activated one, as fatal evidence. The files' owner store, where the
+    /// test composed one, takes them first.
     fn bind(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         let owner = self.active_owner();
         let added = &bytes[expected.map_or(0, <[u8]>::len)..];
@@ -844,6 +933,13 @@ impl Custody {
             .filter(|line| !line.is_empty())
             .all(|line| serde_json::from_slice::<Value>(line).unwrap()["owner"] == owner);
         if bound {
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            if let Some(store) = &*self.store.lock().unwrap() {
+                store.journal_replace(expected, bytes)?;
+            }
             return Ok(());
         }
         Err(
@@ -1082,14 +1178,39 @@ impl ReadCustody for Custody {
                     ),
                 );
             }
+            4 => {
+                return Err(
+                    crate::installed::readiness::mailbox_read::ActivationFailure::KnownUnpublished(
+                        crate::installed::readiness::thermal_mutation::fatal_admission(
+                            "injected fatal activation",
+                        ),
+                    ),
+                );
+            }
             _ => {}
         }
         assert_eq!(self.activations.fetch_add(1, Ordering::AcqRel), 0);
         use sha2::Digest;
         let generation = [self.generation.load(Ordering::Acquire); 32];
         let owner = format!("{:x}", sha2::Sha256::digest(generation));
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if let Some(store) = &mut *self.store.lock().unwrap() {
+            store.activate_injected(run_of(&generation)).unwrap();
+        }
         *self.active.lock().unwrap() = Some(owner);
         Ok(())
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn hyperboost_disowned(&self) -> bool {
+        let files = self.journal.lock().unwrap();
+        let files = files.as_ref().unwrap();
+        files.disowned.load(Ordering::Acquire)
     }
     fn unclean_end(&self) -> Option<Unclean> {
         let refused = self.activation_refusal.load(Ordering::Acquire) == 3;
