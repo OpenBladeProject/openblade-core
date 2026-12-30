@@ -91,6 +91,14 @@ public static class OpenBladeSignedReleaseVerifier
         NativeReleaseTrust trust) =>
         VerifyRelease(manifestBytes, signatureBytes, trust.IncomingKeys);
 
+    // A release that this computer already runs, with no record beside it that
+    // names its key. A key for records only counts too.
+    internal static OpenBladeVerifiedRelease VerifyEnrolledRelease(
+        ReadOnlySpan<byte> manifestBytes,
+        ReadOnlySpan<byte> signatureBytes,
+        NativeReleaseTrust trust) =>
+        VerifyRelease(manifestBytes, signatureBytes, trust.Keys);
+
     // A release whose records were retained. Only the key its record names counts,
     // also when that key is for records only.
     internal static OpenBladeVerifiedRelease VerifyRetainedRelease(

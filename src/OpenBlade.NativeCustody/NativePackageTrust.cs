@@ -7,8 +7,8 @@ namespace OpenBlade.NativeCustody;
 
 // Native custody authenticates packages only through an injected trust domain.
 // This assembly names both domains and holds the Release domain's built-in key
-// list, which is empty. The LocalDev domain lives in OpenBlade.Deployment, and a
-// release build still uses the refusing authenticator.
+// list, which is empty. The authenticators of both live in OpenBlade.Deployment,
+// and a release build still uses the refusing one.
 
 // A native package whose signed release a trust domain authenticated.
 [SupportedOSPlatform("windows")]
@@ -82,8 +82,12 @@ internal interface INativePackageAuthenticator
         byte[] projection, CancellationToken token);
     // The signed manifest of a kept native package, authenticated without the package.
     NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection);
-    // A cached managed upgrade under the domain's current enrollment.
+    // The cached managed upgrade that this computer enrolls now, under the
+    // domain's current enrollment.
     IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest);
+    // A cached managed upgrade that a run on this computer already enrolled. The
+    // caller compares it with that run's record.
+    IAuthenticatedManagedPackage OpenEnrolledManaged(WindowsNativeEpochFiles files, string digest);
     // A cached managed upgrade under the projection retained with its history.
     IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection);
     // True for this domain's own signature or manifest verification failures,
@@ -113,6 +117,8 @@ internal sealed class RefusingNativePackageAuthenticator : INativePackageAuthent
     public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection) =>
         throw new NativePackageTrustRefusedException(Message);
     public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
+        throw new NativePackageTrustRefusedException(Message);
+    public IAuthenticatedManagedPackage OpenEnrolledManaged(WindowsNativeEpochFiles files, string digest) =>
         throw new NativePackageTrustRefusedException(Message);
     public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
         throw new NativePackageTrustRefusedException(Message);

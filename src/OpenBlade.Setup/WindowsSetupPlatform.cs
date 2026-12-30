@@ -465,7 +465,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             if (binding.RunDigest != NativeCanonical.Digest(runBytes) || binding.Installation != incoming.Installation)
             { throw new IOException("Managed predecessor installation/run differs from the authenticated incoming package."); }
             // The incoming package's trust domain authenticates its managed predecessor.
-            authenticated = incoming.Trust.OpenCachedManaged(files, binding.Package);
+            authenticated = incoming.Trust.OpenEnrolledManaged(files, binding.Package);
             if (authenticated.Installation != binding.Installation || authenticated.EnrollmentDigest != binding.Enrollment)
             { throw new IOException("Managed predecessor trust enrollment changed."); }
             var identity = authenticated.AuthenticateInstalled(paths.InstallDirectory);

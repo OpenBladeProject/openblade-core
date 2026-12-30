@@ -34,6 +34,8 @@ internal static class NativeVerificationProjection
         return (NativeTrustDomain.Release, Guid.Parse(NativeReleaseTrust.Installation));
     }
 
+    internal static bool IsRelease(byte[] kept) => ReadKept(kept).Domain == NativeTrustDomain.Release;
+
     // Release. The projection must be exactly the one of a trusted key, so it
     // never brings a key of its own.
     internal static NativeReleaseKey ParseRelease(byte[] bytes, NativeReleaseTrust trust)

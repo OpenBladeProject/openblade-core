@@ -220,8 +220,7 @@ public sealed class NativePackageOrderTests : IDisposable
         Assert.Contains("another installation", Assert.Throws<InvalidDataException>(() => NativePackageOrder.RequireNotOlder(files, Trust, foreign)).Message, StringComparison.Ordinal);
     }
 
-    // The same order for releases, which this build cannot open as packages yet:
-    // a store whose generation a Release key signed, read with that key.
+    // The same order for releases: a store whose generation a Release key signed, read with that key.
     [Theory]
     [InlineData("release, nightly", false)]
     [InlineData("release, right key", false)]
@@ -230,7 +229,7 @@ public sealed class NativePackageOrderTests : IDisposable
     {
         var vectors = NativeReleaseTrustVectors.Read();
         var item = vectors.Case(name);
-        var trust = new ReleaseHistory(NativeReleaseTrust.ForTests((vectors.Keys["signing"], recordsOnly)));
+        var trust = new ReleaseNativePackageTrust(NativeReleaseTrust.ForTests((vectors.Keys["signing"], recordsOnly)));
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         byte[] manifest = Encoding.UTF8.GetBytes(item.Manifest), projection = Encoding.UTF8.GetBytes(item.Projection);
         string epoch = new('9', 32), installation = Guid.Parse(NativeReleaseTrust.Installation).ToString("N");
@@ -259,22 +258,7 @@ public sealed class NativePackageOrderTests : IDisposable
         Assert.Equal(NativeRecoveryReason.PackageHistoryUnreadable, mixed.Reason);
         Assert.Contains("belongs to the Release trust domain, and LocalDev was expected", mixed.InnerException!.Message, StringComparison.Ordinal);
         Assert.Throws<NativePackageTrustRefusedException>(() => Require(RefusingNativePackageAuthenticator.Instance, ran + 1, manifest));
-        var none = Assert.Throws<NativeRecoveryException>(() => Require(new ReleaseHistory(NativeReleaseTrust.BuiltIn), ran + 1, manifest));
+        var none = Assert.Throws<NativeRecoveryException>(() => Require(new ReleaseNativePackageTrust(NativeReleaseTrust.BuiltIn), ran + 1, manifest));
         Assert.Equal(NativeRecoveryReason.PackageHistoryUnreadable, none.Reason);
-    }
-
-    // Reads kept releases with test keys. It opens no package.
-    private sealed class ReleaseHistory(NativeReleaseTrust trust) : INativePackageAuthenticator
-    {
-        public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection)
-        {
-            var release = OpenBladeSignedReleaseVerifier.VerifyRetainedRelease(projection, manifest, signature, trust).Manifest;
-            return new(release.InstallationId.ToString("N"), release.Sequence, manifest);
-        }
-        public Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature, byte[] projection, CancellationToken token) =>
-            throw new NotSupportedException();
-        public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) => throw new NotSupportedException();
-        public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) => throw new NotSupportedException();
-        public bool IsAuthenticationFailure(Exception error) => error is OpenBladeReleaseVerificationException;
     }
 }

@@ -280,13 +280,16 @@ internal static partial class ManagedMailboxRecovery
         if (records.Projection is { } historicalProjection)
         {
             // Native custody is an independent anchor, never replaced by managed history.
-            if (projection is not null && !projection.AsSpan().SequenceEqual(historicalProjection))
+            // Releases have a better one, the built-in key list, which checks both
+            // projections. The key and its spare may each have signed one of the two.
+            if (projection is not null && !projection.AsSpan().SequenceEqual(historicalProjection)
+                && !(NativeVerificationProjection.IsRelease(projection) && NativeVerificationProjection.IsRelease(historicalProjection)))
             { throw new IOException("Historical managed projection differs from native original projection."); }
-            projection ??= historicalProjection;
+            projection = historicalProjection;
         }
         // Legacy data can upgrade only from positively recovered exact original
         // projection bytes, never from a merely compatible current enrollment.
-        using var package = projection is null ? trust.OpenCachedManaged(files, binding.Package)
+        using var package = projection is null ? trust.OpenEnrolledManaged(files, binding.Package)
             : trust.OpenCachedManagedHistorical(files, binding.Package, projection);
         if (package.Installation != binding.Installation || package.EnrollmentDigest != binding.Enrollment)
         { throw new IOException("Managed original enrolled package differs."); }

@@ -22,7 +22,7 @@ internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
         NativeLocalDevEnrollment enrollment;
         try { enrollment = NativeLocalDevEnrollment.FromProtectedProjection(projection); }
         catch { package.Dispose(); throw; }
-        return await WindowsNativePackage.OpenLocalDevAsync(package, NoLease.Instance, manifest, signature, enrollment, this, token)
+        return await WindowsNativePackage.OpenLocalDevAsync(package, new HeldPackageResources(), manifest, signature, enrollment, this, token)
             .ConfigureAwait(false);
     }
 
@@ -36,14 +36,11 @@ internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
     public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
         WindowsManagedMailboxPackage.OpenCached(files, digest, acquireEnrollment);
 
+    // One enrollment serves both: it names the only key this computer trusts.
+    public IAuthenticatedManagedPackage OpenEnrolledManaged(WindowsNativeEpochFiles files, string digest) => OpenCachedManaged(files, digest);
+
     public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
         WindowsManagedMailboxPackage.OpenCachedHistorical(files, digest, projection);
 
     public bool IsAuthenticationFailure(Exception error) => error is OpenBladeReleaseVerificationException;
-
-    private sealed class NoLease : IDisposable
-    {
-        internal static NoLease Instance { get; } = new();
-        public void Dispose() { }
-    }
 }

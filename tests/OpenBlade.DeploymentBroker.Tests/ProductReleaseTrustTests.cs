@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using OpenBlade.Deployment;
 using OpenBlade.NativeCustody;
 using OpenBlade.Testing;
@@ -18,7 +19,7 @@ public sealed class ProductReleaseTrustTests
     {
         Assert.Null(typeof(NativeReleaseTrust).GetMethod("ForTests", All));
         Assert.All(typeof(NativeReleaseTrust).GetConstructors(All), constructor => Assert.True(constructor.IsPrivate || constructor.IsStatic));
-        // Nothing else in either assembly makes or stores one.
+        // Nothing else in either assembly makes one, and only the Release authenticator keeps the one it is given.
         var sources = new[] { typeof(NativeReleaseTrust).Assembly, typeof(OpenBladeSignedReleaseVerifier).Assembly }
             .SelectMany(assembly => assembly.GetTypes()).SelectMany(type => type.GetMembers(All))
             .Where(member => member switch
@@ -27,7 +28,7 @@ public sealed class ProductReleaseTrustTests
                 FieldInfo field => field.FieldType == typeof(NativeReleaseTrust),
                 _ => false,
             }).Select(member => member.DeclaringType!.Name + "." + member.Name);
-        Assert.Equal(["NativeReleaseTrust.get_BuiltIn"], sources);
+        Assert.Equal(["NativeReleaseTrust.get_BuiltIn", "ReleaseNativePackageTrust.trust"], sources.Order(StringComparer.Ordinal));
         Assert.Equal(Vectors.BuiltInKeys, NativeReleaseTrust.BuiltIn.Keys.Select(key => key.Spki));
         Assert.Equal(Vectors.BuiltInRecordsOnlyKeys, NativeReleaseTrust.BuiltIn.Keys.Where(key => key.RecordsOnly).Select(key => key.Spki));
         Assert.Empty(NativeReleaseTrust.BuiltIn.Keys);
@@ -35,11 +36,11 @@ public sealed class ProductReleaseTrustTests
         Assert.Equal(NativeReleaseTrust.Installation, Vectors.Installation);
     }
 
-    // The two authenticators a product build has. Neither opens a release's records.
+    // The authenticators a product build has. None opens a release's records.
     [Fact]
     public void NoProductAuthenticatorOpensAKeptRelease()
     {
-        Assert.Equal(["LocalDevNativePackageTrust", "RefusingNativePackageAuthenticator"],
+        Assert.Equal(["LocalDevNativePackageTrust", "RefusingNativePackageAuthenticator", "ReleaseNativePackageTrust"],
             new[] { typeof(NativeReleaseTrust).Assembly, typeof(OpenBladeSignedReleaseVerifier).Assembly }.SelectMany(assembly => assembly.GetTypes())
                 .Where(type => type.IsClass && type.IsAssignableTo(typeof(INativePackageAuthenticator))).Select(type => type.Name).Order(StringComparer.Ordinal));
         Assert.All(Vectors.Cases, item =>
@@ -50,7 +51,42 @@ public sealed class ProductReleaseTrustTests
             var error = Record.Exception(() => { _ = LocalDevNativePackageTrust.Default.AuthenticateKeptRelease(manifest, item.Signature, projection); });
             if (item.Accepts == "LocalDev") { Assert.Null(error); }
             else { Assert.True(error is InvalidDataException or OpenBladeReleaseVerificationException, item.Name); }
+            Assert.Throws<InvalidDataException>(() => Release.AuthenticateKeptRelease(manifest, item.Signature, projection));
         });
+    }
+
+    // The most that a product build can make of the Release domain.
+    private static readonly ReleaseNativePackageTrust Release = new(NativeReleaseTrust.BuiltIn);
+
+    // Whole packages that the test build opens, each good but for its key.
+    [Fact]
+    public async Task NoProductAuthenticatorOpensAReleasePackage()
+    {
+        using var data = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "native-package-release-v1.json")));
+        string path = Path.Combine(Path.GetTempPath(), "openblade-product-release-" + Guid.NewGuid().ToString("N"));
+        var packages = data.RootElement.GetProperty("packages").EnumerateObject().ToArray();
+        Assert.Equal(["predecessor", "stable", "nightly"], packages.Select(package => package.Name));
+        try
+        {
+            foreach (var package in packages)
+            {
+                byte[] Part(string name) => package.Value.GetProperty(name).GetBytesFromBase64();
+                byte[] manifest = Part("release.json"), signature = Part("release.sig"), projection = Part("verification.bin");
+                File.WriteAllBytes(path, Part("package.exe"));
+                async Task Refused<T>(Func<FileStream, Task> open) where T : Exception
+                {
+                    using var held = File.OpenRead(path);
+                    await Assert.ThrowsAsync<T>(() => open(held));
+                }
+                await Refused<OpenBladeReleaseVerificationException>(held => Release.OpenIncomingNativeAsync(held, held, manifest, signature, default));
+                await Refused<OpenBladeReleaseVerificationException>(held => Release.OpenIncomingManagedAsync(held, held, manifest, signature, default));
+                await Refused<InvalidDataException>(held => Release.OpenRetainedNativeAsync(held, manifest, signature, projection, default));
+                await Refused<InvalidDataException>(held => LocalDevNativePackageTrust.Default.OpenRetainedNativeAsync(held, manifest, signature, projection, default));
+                await Refused<NativePackageTrustRefusedException>(held =>
+                    RefusingNativePackageAuthenticator.Instance.OpenRetainedNativeAsync(held, manifest, signature, projection, default));
+            }
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

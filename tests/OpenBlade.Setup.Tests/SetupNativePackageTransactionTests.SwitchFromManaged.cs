@@ -238,7 +238,8 @@ public sealed partial class SetupNativePackageTransactionTests
     {
         public Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature, byte[] projection, CancellationToken token) =>
             throw new NotSupportedException();
-        public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) => new Predecessor(managed, run);
+        public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) => throw new NotSupportedException();
+        public IAuthenticatedManagedPackage OpenEnrolledManaged(WindowsNativeEpochFiles files, string digest) => new Predecessor(managed, run);
         public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) => throw new NotSupportedException();
         public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection) => throw new NotSupportedException();
         public bool IsAuthenticationFailure(Exception error) => false;
