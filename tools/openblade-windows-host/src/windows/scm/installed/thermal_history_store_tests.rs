@@ -735,11 +735,14 @@ impl Files for Tried {
         // The Stop that waits for this has 2 s for its whole drain.
         assert!(until <= Instant::now() + std::time::Duration::from_millis(500));
         let second = self.second.lock().unwrap().take();
-        // A debug build on a loaded host is slower than a request may be. A
-        // time that is over stays over.
-        let slow = if until > Instant::now() { 60 } else { 0 };
-        let until = until + std::time::Duration::from_secs(slow);
-        second.map_or_else(|| self.files.reserve_again(expected, needed, until), Err)
+        // A debug build on a loaded host is slower than a request may be, and
+        // can stall here too. A request that had no time left still has none.
+        let failed = self.times.lock().unwrap()[0];
+        let whole = until >= failed + std::time::Duration::from_millis(500);
+        let until = until + std::time::Duration::from_secs(if whole { 60 } else { 0 });
+        second
+            .map_or_else(|| self.files.reserve_again(expected, needed, until), Err)
+            .inspect_err(|error| eprintln!("second try: {error:?}"))
     }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.files.replace(name, expected, bytes)
