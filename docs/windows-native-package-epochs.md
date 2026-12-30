@@ -382,8 +382,10 @@ afresh, so a Stop or a suspend ends the wait. One try waits a second for a
 holder of an oplock, and has three seconds for both records. A step that certainly published
 nothing is taken again, and one that is done is not (`Store::activate_bound`).
 If the holder outlasts that, the change is refused, nothing was sent to the
-laptop, and the next change goes on from the same step. A run that a process
-leaves Reserved was never opened. Only a record in doubt ends this for the
+laptop, and the next change goes on from the same step. The same holds, without
+the wait, for a step that failed for another reason and certainly published
+nothing, such as a full disk. A run that a process leaves Reserved was never
+opened. Only a record in doubt ends this for the
 process (`ActivationFailure::Uncertain`, value 9 above): no later try
 publishes anything.
 

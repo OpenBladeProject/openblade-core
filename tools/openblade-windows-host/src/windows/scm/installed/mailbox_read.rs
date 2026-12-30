@@ -4075,8 +4075,9 @@ impl ReadSource {
     }
     /// Admits `permit` as a writer. The first one opens this process's owner
     /// run, whose records somebody may hold for a moment. The wait for them
-    /// blocks nobody, and each try needs the admission afresh, so a Stop or a
-    /// suspend ends it.
+    /// leaves the runtime thread free but keeps the operation lane, so every
+    /// other operation of this source waits as well. Each try needs the
+    /// admission afresh, so a Stop or a suspend, which take no lane, end it.
     async fn activate(
         &self,
         permit: &dyn crate::discovery::performance::mutation::Permit,
