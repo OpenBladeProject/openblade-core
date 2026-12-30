@@ -466,9 +466,10 @@ async fn a_charge_read_ended_needs_no_automatic_cancel() {
     let reads = rig.port.state.lock().unwrap().temporary_reads;
     rig.port.state.lock().unwrap().actual = 0;
     unplugged(&rig).await;
-    let s = rig.port.state.lock().unwrap();
-    assert_eq!((s.temporary_reads, s.writes), (reads, 1));
-    drop(s);
+    {
+        let s = rig.port.state.lock().unwrap();
+        assert_eq!((s.temporary_reads, s.writes), (reads, 1));
+    }
     rig.stop().await;
 }
 
