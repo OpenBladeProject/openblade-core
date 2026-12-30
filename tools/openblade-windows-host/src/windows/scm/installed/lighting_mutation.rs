@@ -1849,7 +1849,7 @@ impl Runtime {
             // A held suppression stops the restore, so a display report whose
             // write is still owed goes first, as managed's does (14462).
             self.apply_owed_display(mailbox).await?;
-            self.restore_lighting(mailbox).await?;
+            self.restore_lighting(mailbox, now).await?;
         }
         Ok(())
     }

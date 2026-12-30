@@ -84,7 +84,8 @@ every 15 s as managed's is: a keyboard that goes back to Normal is rewritten at
 15 s, not 10 s. Validity is unchanged, so an admission change, a Normal or
 failed read and a real lapse still withdraw at once. The lead exceeds the 2 s
 status refresh, the 500 ms origin tick that runs the step and a read job's own
-time. Other compositions have no lead.
+time. Other compositions have no lead, and after an unconfirmed read there is
+no early one: nothing is published that it could keep.
 
 The pair is withdrawn from the next publication when the admission changes (low
 power, a session change, a new device proof, a revoked reader or the shutdown
@@ -160,7 +161,10 @@ Native keeps it the same way:
   every 15 s (ServiceControlRuntime.cs 13040). So a failed startup read is
   retried within 15 s, a device the probe finds again is read at once after
   a verified stretch without reads, and failing reads repeat no more often
-  than every 15 s. A verified device owes none in steady state. It has a 5 s
+  than every 15 s, or at the end of the longer pause after reads the device
+  did not answer (`thermal_pause`, up to 5 minutes, or 15 s for the first
+  after a session, power or suspend notice). A verified device owes none in
+  steady state. It has a 5 s
   deadline, asks for no live reading or Fan
   Stop class, and goes through the same custody admission as every read job:
   none in low power, without read custody or while the Fan Stop guardian
