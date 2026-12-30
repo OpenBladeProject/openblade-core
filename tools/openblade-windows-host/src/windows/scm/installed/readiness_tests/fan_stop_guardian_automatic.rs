@@ -823,7 +823,12 @@ async fn an_entry_reading_that_does_not_complete_refuses_the_entry() {
             if !matches!(fault, "refusing" | "power") {
                 return;
             }
+            let hung = std::time::Instant::now() + HANG_GUARD;
             while m.mailbox_exchanges() == sent {
+                assert!(
+                    std::time::Instant::now() < hung,
+                    "{fault}: the entry reading never reached the mailbox"
+                );
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             if fault == "refusing" {

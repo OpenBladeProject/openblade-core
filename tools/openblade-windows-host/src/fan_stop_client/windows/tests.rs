@@ -609,10 +609,10 @@ struct Test {
 }
 
 fn client_with(script: Script, startup: StartupDisposition, memory: Memory) -> Test {
-    // The scripted pin never reads the held file; any that can be locked does.
+    // The scripted pin never reads the held file, so any file does.
     let any = File::open(std::env::current_exe().unwrap()).unwrap();
     client_of(
-        GuardianImage::new(IMAGE.into(), [0; 32], any).unwrap(),
+        GuardianImage::new(IMAGE.into(), [0; 32], any),
         script,
         startup,
         memory,
@@ -1032,10 +1032,10 @@ fn the_held_image_is_launched_and_stays_held_until_the_last_run_ends() {
     eventually("the released image", || !epoch.locked());
 }
 
-/// A reader's exclusive lock, taken once the start's check has passed, would
-/// fail the owner's check and strand the reservation.
+/// A reader's exclusive lock, taken once the start's check has passed, does
+/// not fail the owner's check, which would strand the reservation.
 #[test]
-fn a_reader_cannot_lock_the_image_during_the_launch_and_strand_the_run() {
+fn a_reader_that_locks_the_image_during_the_launch_does_not_strand_the_run() {
     let epoch = Epoch::new();
     let gate = Arc::new(Gate::default());
     let test = client_of(
@@ -1056,7 +1056,7 @@ fn a_reader_cannot_lock_the_image_during_the_launch_and_strand_the_run() {
         let started = scope.spawn(|| test.start());
         let release = Release(&gate);
         gate.wait_entered();
-        assert!(reader.try_lock().is_err());
+        reader.try_lock().unwrap();
         drop(release);
         assert_eq!(started.join().unwrap(), Submission::Submitted);
     });

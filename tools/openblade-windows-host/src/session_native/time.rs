@@ -1,11 +1,21 @@
 //! UTC instants as .NET `DateTime` ticks (100 ns since 0001-01-01), with the
 //! text forms the managed status files and ownership journals use, and the
-//! Windows clock and boot identity (`system`).
+//! Windows clock (`system`) and boot identity (`boot`).
 use std::fmt::Write as _;
 
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+mod boot;
 mod system;
 
-pub(super) use system::{boot_identity, now};
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+pub(super) use boot::boot_identity;
+pub(super) use system::now;
 
 /// A UTC instant in .NET ticks.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]

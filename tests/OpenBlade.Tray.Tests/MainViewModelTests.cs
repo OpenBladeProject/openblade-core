@@ -97,7 +97,7 @@ public sealed partial class MainViewModelTests
         };
         await PublishStatusAndWaitAsync(client, dispatcher, viewModel, ready);
         Assert.Equal(PowerSource.ExternalUnknown, viewModel.ActivePowerSource);
-        Assert.Equal("External power (unclassified)", viewModel.ActivePowerSourceLabel);
+        Assert.Equal(presence ? "AC profile · Wattage unknown" : "External power (unclassified)", viewModel.ActivePowerSourceLabel);
         Assert.Equal(thermalAvailable, viewModel.SetPerformanceCommand.CanExecute(PerformancePreset.Silent));
         Assert.Equal(thermalAvailable, viewModel.SetFanModeCommand.CanExecute(FanMode.Fixed));
         Assert.Equal(presence, viewModel.SetLightingCommand.CanExecute(ready.Profiles.PluggedIn.Lighting));
@@ -107,7 +107,7 @@ public sealed partial class MainViewModelTests
         Assert.False(viewModel.SetPerformanceCommand.CanExecute(PerformancePreset.BatterySaver));
         Assert.DoesNotContain(viewModel.AvailableActivePerformanceOptions,
             option => option.Value is PerformancePreset.BatteryBalanced or PerformancePreset.BatterySaver);
-        Assert.False(viewModel.CanEditWindowsPowerMode);
+        Assert.Equal(presence, viewModel.CanEditWindowsPowerMode);
         Assert.False(viewModel.CanReapplyChangedSettings);
         Assert.False(viewModel.SaveLaptopProfileDraftCommand.CanExecute(null));
         Assert.Equal(thermalAvailable, viewModel.AvailableActivePerformanceOptions.Count > 0);
@@ -159,7 +159,7 @@ public sealed partial class MainViewModelTests
         Assert.False(viewModel.SetPerformanceCommand.CanExecute(PerformancePreset.BatterySaver));
         Assert.DoesNotContain(viewModel.AvailableActivePerformanceOptions,
             option => option.Value is PerformancePreset.BatteryBalanced or PerformancePreset.BatterySaver);
-        Assert.False(viewModel.CanEditWindowsPowerMode);
+        Assert.Equal(presence && !blocked, viewModel.CanEditWindowsPowerMode);
         Assert.False(viewModel.CanReapplyChangedSettings);
         Assert.False(viewModel.SaveLaptopProfileDraftCommand.CanExecute(null));
 
@@ -1457,6 +1457,42 @@ public sealed partial class MainViewModelTests
 
         Assert.Empty(client.MutationOperations);
         Assert.False(viewModel.HasActiveProfileDraft);
+    }
+
+    [Theory]
+    [InlineData(PowerSource.ExternalUnknown, DeviceObservationReason.None)]
+    [InlineData(PowerSource.UsbC, DeviceObservationReason.RetainedPowerSource)]
+    public async Task ExternalPresenceAloneEnablesAcDisplaySaveWithoutChangingHardwareSource(
+        PowerSource presented, DeviceObservationReason reason)
+    {
+        var client = new FakeServiceClient();
+        var dispatcher = new RecordingDispatcher();
+        await using var viewModel = new MainViewModel(client, dispatcher);
+        await viewModel.StartAsync();
+        var status = CreateStatus(true, false) with
+        {
+            ActivePowerSource = presented,
+            ObservationReason = reason,
+            ExternalPowerPresent = false,
+        };
+        await PublishStatusAndWaitAsync(client, dispatcher, viewModel, status);
+        Assert.Equal(PowerSource.ExternalUnknown, viewModel.ProfilePowerSource);
+        client.Publish(status with { Revision = status.Revision + 1, ExternalPowerPresent = true });
+        await WaitUntilAsync(() => viewModel.CanControlHardware && viewModel.IsPluggedInProfileActive);
+        Assert.Equal("Save to AC profile", viewModel.SaveToActiveProfileLabel);
+        Assert.Equal("AC profile · Wattage unknown", viewModel.TrayDashboardPowerSourceLabel);
+        Assert.Equal("Ready", viewModel.ProfileStateLabel);
+        Assert.Equal(PowerSource.ExternalUnknown, viewModel.ControlPowerSource);
+        Assert.False(viewModel.CanToggleHyperBoost);
+        var display = new DisplayProfileSettings("fixed-60", false, "srgb");
+        viewModel.RecordDisplayProfileChange(viewModel.ProfilePowerSource, display);
+        var save = Assert.IsType<AsyncRelayCommand>(viewModel.SaveDisplayProfileDraftCommand);
+        Assert.True(save.CanExecute(null));
+        await save.ExecuteAsync(null);
+        Assert.Equal(display, client.LastProfiles?.PluggedIn.Display);
+        Assert.Equal(status.Profiles.UsbC.Display, client.LastProfiles?.UsbC.Display);
+        Assert.Equal(status.Profiles.Battery.Display, client.LastProfiles?.Battery.Display);
+        Assert.Empty(client.MutationOperations);
     }
 
     [Fact]
@@ -7951,6 +7987,7 @@ public sealed partial class MainViewModelTests
     [InlineData(PowerSource.Battery, true)]
     [InlineData(PowerSource.UsbC, false)]
     [InlineData(PowerSource.UsbC, true)]
+    [InlineData(PowerSource.ExternalUnknown, false)]
     public async Task UnappliedLightingEditor_IsReloadedForConfirmedPowerSourceTransition(
         PowerSource destination,
         bool passesThroughUnknown)
@@ -7967,6 +8004,10 @@ public sealed partial class MainViewModelTests
                     Enum.GetValues<LightingEffect>()),
                 ChargeLimits = ChargeLimits(),
             });
+        if (destination == PowerSource.ExternalUnknown)
+        {
+            initial = initial with { ActivePowerSource = PowerSource.Battery };
+        }
         LightingSettings destinationLighting = destination == PowerSource.Battery
             ? LightingSettingsFactory.SpectrumCycling(35)
             : LightingSettingsFactory.BreathingSingle(new RgbColor(12, 34, 56), 45);
@@ -7974,6 +8015,7 @@ public sealed partial class MainViewModelTests
         {
             Revision = passesThroughUnknown ? initial.Revision + 2 : initial.Revision + 1,
             ActivePowerSource = destination,
+            ExternalPowerPresent = destination == PowerSource.ExternalUnknown,
             ConfirmedState = initial.ConfirmedState! with { Lighting = destinationLighting },
             DesiredState = initial.DesiredState with
             {

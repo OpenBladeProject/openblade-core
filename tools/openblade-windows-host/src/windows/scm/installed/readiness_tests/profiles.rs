@@ -22,7 +22,7 @@ fn saved(files: &MemoryFiles) -> Value {
 
 fn update_request(n: u8, profiles: &Value) -> Value {
     json!({
-        "operation": "updateProfiles", "version": 94,
+        "operation": "updateProfiles", "version": 95,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "profiles": profiles,
     })
@@ -30,7 +30,7 @@ fn update_request(n: u8, profiles: &Value) -> Value {
 
 fn result(status: u8, message: &str, n: u8) -> Value {
     json!({
-        "frame": "response", "version": 94,
+        "frame": "response", "version": 95,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "success": true, "error": null, "status": null,
         "result": {"status": status, "message": message},
@@ -421,13 +421,13 @@ async fn an_oversized_saved_set_ends_only_its_connections_until_a_smaller_save()
     let (_, running) = prepare(PID, stopped, failed, Ok(ports)).await.unwrap();
 
     let client = async {
-        let get = json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"});
-        let subscribe = json!({"operation":"subscribeStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"});
+        let get = json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"});
+        let subscribe = json!({"operation":"subscribeStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"});
         // The status carries the stored set once a thermal request has
         // retained it. That request's own reply has no status and arrives.
-        let observe = json!({"operation":"observeState","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        let observe = json!({"operation":"observeState","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
         assert_ne!(connection(&ingress, SID, &observe).await, b"");
-        let set = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000005","value":value(1, 1)});
+        let set = json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000005","value":value(1, 1)});
         let applied = connection(&ingress, SID, &set).await;
         let applied: Value = serde_json::from_slice(&applied[4..]).unwrap();
         assert_eq!(applied["result"]["status"], 1, "{applied}");
@@ -813,7 +813,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
         let payload = profile_set::json::write(
             &Json::Object(vec![
                 ("operation".into(), Json::string("updateProfiles")),
-                ("version".into(), Json::int(94)),
+                ("version".into(), Json::int(95)),
                 (
                     "requestId".into(),
                     Json::string("aaaaaaaa-bbbb-cccc-dddd-000000000001"),

@@ -378,6 +378,47 @@ public sealed class DiagnosticArchiveSaverTests
         }
     }
 
+    // The record the native agent's own test writes (log_health.rs).
+    [Fact]
+    public async Task SaveAsync_IncludesTheNativeAgentsLogHealth()
+    {
+        string directory = CreateTemporaryDirectory();
+        string health = Path.Combine(directory, "logs", "health");
+        Directory.CreateDirectory(health);
+        string path = Path.Combine(directory, "diagnostics.zip");
+        File.Copy(
+            Path.Combine(CanonicalLocalizedXaml.RepositoryRoot(), "tools", "openblade-windows-host",
+                "tests", "fixtures", "session-agent-log-health.json"),
+            Path.Combine(health, "OpenBlade.SessionAgent.health.json"));
+        await File.WriteAllTextAsync(Path.Combine(health, "OpenBlade.Tray.health.json"),
+            JsonSerializer.Serialize(new DiagnosticLogWriterHealth("OpenBlade.Tray", 0, 0, null)));
+        try
+        {
+            await new DiagnosticArchiveSaver(new StubDestination(path), Path.Combine(directory, "logs"))
+                .SaveAsync(CreateValidArchive(), CancellationToken.None);
+            using ZipArchive archive = ZipFile.OpenRead(path);
+            using JsonDocument records = await JsonDocument.ParseAsync(archive.GetEntry("log-writer-health.json")!.Open());
+            JsonElement agent = Assert.Single(records.RootElement.EnumerateArray(),
+                record => record.GetProperty("component").GetString() == "OpenBlade.SessionAgent");
+            Assert.Equal(3, agent.GetProperty("failedWrites").GetInt64());
+            Assert.Equal(1, agent.GetProperty("healthPersistenceFailures").GetInt64());
+            Assert.Equal(4321, agent.GetProperty("processId").GetInt32());
+            Assert.Equal("0.93.3", agent.GetProperty("version").GetString());
+            Assert.Equal(new DateTimeOffset(2026, 12, 23, 10, 5, 0, 500, TimeSpan.Zero),
+                agent.GetProperty("lastFailureAt").GetDateTimeOffset());
+            Assert.Equal(112, agent.GetProperty("lastFailure").GetProperty("nativeErrorCode").GetInt32());
+            using JsonDocument manifest = await JsonDocument.ParseAsync(archive.GetEntry("diagnostic-export.json")!.Open());
+            JsonElement section = Assert.Single(manifest.RootElement.EnumerateArray(),
+                value => value.GetProperty("name").GetString() == "LogWriterHealth");
+            Assert.Equal("Included", section.GetProperty("status").GetString());
+            Assert.Equal(2, section.GetProperty("includedItems").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("{bad")]
     [InlineData("[]")]

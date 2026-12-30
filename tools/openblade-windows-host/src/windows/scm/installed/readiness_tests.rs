@@ -538,7 +538,7 @@ async fn readiness_serves_managed_setup_then_closes_partial_exchange_on_stop() {
         let contract: Value = serde_json::from_str(CONTRACT).unwrap();
         let input = &contract["requests"][0]["input"];
         assert_eq!(input["operation"], "getStatus");
-        assert_eq!(input["version"], 94);
+        assert_eq!(input["version"], 95);
 
         let console = Rc::new(Cell::new(u32::MAX));
         let reads = Rc::new(Cell::new(0));
@@ -606,7 +606,7 @@ async fn readiness_serves_managed_setup_then_closes_partial_exchange_on_stop() {
             assert_eq!(
                 serde_json::from_slice::<Value>(&response.unwrap()).unwrap(),
                 json!({
-                    "frame": "response", "version": 94, "requestId": input["requestId"],
+                    "frame": "response", "version": 95, "requestId": input["requestId"],
                     "success": true, "error": null, "status": expected_status,
                     "result": null, "archive": null, "errorCode": null,
                 })
@@ -645,19 +645,19 @@ fn closed_get_status_contract_rejects_mutation_duplicates_and_uncorrelated_respo
     let request = StatusRequest::decode_get(&serde_json::to_vec(input).unwrap()).unwrap();
     assert!(request.matches(&StatusRequest::get(id.to_owned()).unwrap()));
     for rejected in [
-        json!({"operation": "shutdownOpenBlade", "version": 94, "requestId": id}).to_string(),
-        json!({"operation": "subscribeStatus", "version": 94, "requestId": id}).to_string(),
+        json!({"operation": "shutdownOpenBlade", "version": 95, "requestId": id}).to_string(),
+        json!({"operation": "subscribeStatus", "version": 95, "requestId": id}).to_string(),
         json!({"operation": "getStatus", "version": 51, "requestId": id}).to_string(),
-        json!({"operation": "getStatus", "version": 94, "requestId": "not-a-guid"}).to_string(),
-        json!({"operation": "getStatus", "version": 94, "requestId": id, "value": null})
+        json!({"operation": "getStatus", "version": 95, "requestId": "not-a-guid"}).to_string(),
+        json!({"operation": "getStatus", "version": 95, "requestId": id, "value": null})
             .to_string(),
-        format!(r#"{{"operation":"getStatus","version":94,"version":94,"requestId":"{id}"}}"#),
+        format!(r#"{{"operation":"getStatus","version":95,"version":95,"requestId":"{id}"}}"#),
     ] {
         assert!(StatusRequest::decode_get(rejected.as_bytes()).is_err());
     }
 
     let response = json!({
-        "frame": "response", "version": 94, "requestId": id, "success": true,
+        "frame": "response", "version": 95, "requestId": id, "success": true,
         "status": managed_status(), "error": null, "result": null, "archive": null,
     });
     let check =
@@ -963,9 +963,28 @@ struct LifecycleSource {
     source: Rc<RefCell<Option<SharedSource>>>,
     reconciled: Rc<Cell<usize>>,
     unlocked: Rc<Cell<usize>>,
+    // The looks at an interrupted fan change, each before that tick's
+    // reconciliation and with the source lock released.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    settled: Rc<Cell<usize>>,
 }
 #[cfg(feature = "service-profile-triggers-v1")]
 impl StatusSource for LifecycleSource {
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<Reconciling> {
+        let power = self.inner.power_checks.get();
+        let source = self.source.borrow().clone();
+        let (settled, reconciled) = (self.settled.clone(), self.reconciled.clone());
+        Some(Box::pin(async move {
+            assert_eq!(
+                (power, settled.get()),
+                (reconciled.get() + 1, reconciled.get())
+            );
+            assert!(source.is_none_or(|source| source.try_lock().is_ok()));
+            settled.set(settled.get() + 1);
+            Ok(())
+        }))
+    }
     fn snapshot(&mut self, caller: Caller, at: Instant) -> Pending<'_, Snapshot> {
         self.inner.snapshot(caller, at)
     }
@@ -983,6 +1002,8 @@ impl StatusSource for LifecycleSource {
         let source = self.source.borrow().clone();
         let reconciled = self.reconciled.clone();
         let unlocked = self.unlocked.clone();
+        #[cfg(feature = "service-fan-mutation-v2")]
+        assert_eq!(self.settled.get(), reconciled.get() + 1);
         Some(Box::pin(async move {
             // Created after this tick's power check.
             assert_eq!(power, reconciled.get() + 1);
@@ -1018,6 +1039,8 @@ async fn a_serving_loop_tick_runs_the_lifecycle_reconciliation() {
         source: source.clone(),
         reconciled: reconciled.clone(),
         unlocked: unlocked.clone(),
+        #[cfg(feature = "service-fan-mutation-v2")]
+        settled: Rc::default(),
     });
     *source.borrow_mut() = Some(ports.source.clone());
     let (shutdown, receiver) = oneshot::channel();
@@ -1076,6 +1099,12 @@ impl StatusSource for DriverModeSource {
     fn drain(&mut self) -> Pending<'_, ()> {
         self.inner.drain()
     }
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<Reconciling> {
+        // This tick's keyboard step already ran.
+        assert_eq!(self.maintained.get(), self.inner.reconciled.get() + 1);
+        self.inner.settle_fans()
+    }
     fn reconcile_lifecycle(&mut self) -> Option<Reconciling> {
         // This tick's keyboard step already ran.
         assert_eq!(self.maintained.get(), self.inner.reconciled.get() + 1);
@@ -1131,6 +1160,8 @@ async fn a_serving_loop_tick_runs_the_driver_mode_step_after_the_power_check() {
             source: source.clone(),
             reconciled: reconciled.clone(),
             unlocked: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            settled: Rc::default(),
         },
         maintained: maintained.clone(),
         unlocked: unlocked.clone(),

@@ -42,6 +42,10 @@ Native paths:
   driver-journal reader the function row and SnapTap share (managed
   `DriverOwnershipJournalReader`), and `input_owner.rs`, the transfer flags
   each key owner publishes for the other.
+- `tools/openblade-windows-host/src/session_native/input_release.rs`: whether
+  every input is up on the user's desktop, for the driver backend and the
+  function row; `live_process.rs`: whether the process a driver record names
+  still runs.
 - `rust/crates/openblade-platform-windows/src/snap_tap/profile.rs` and
   `driver/` (feature `snap-tap-driver`): the exact-model driver profiles, the
   RzCommon hook codec (`protocol`), its closed request set over an injected
@@ -117,7 +121,10 @@ Native paths:
   from the same boot refuses with `WindowsOwnershipRecoveryRequired`; a valid
   marker from an earlier boot is discarded under the managed `CanDiscard`
   rules; anything unreadable refuses with `WindowsOwnershipObservationFailed`.
-  An unclean retirement keeps the marker.
+  An unclean retirement keeps the marker and adds the native member `Latched`,
+  which managed ignores. The latched marker is written to a file beside it and
+  swapped in whole, so a latch never leaves one that cannot be read. An empty or
+  partial marker refuses after a Windows restart too, as in managed.
 - **Status.** `%LOCALAPPDATA%\OpenBlade\snap-tap-status-{session}.json` is
   written byte for byte as managed `SnapTapStatusStore` writes it, through a
   temporary file and an atomic replace, from a writer thread that keeps one
@@ -241,7 +248,9 @@ The Agent's driver coordinator and the helper and worker modes differ in:
   change, can see this, and its next read heals it. Asking the gate before
   the claim, as managed does, would avoid it but break the handshake above.
 - The function row's keys transfer only once no Windows-hook run may own
-  them: a registered run counts until it retired cleanly with no key held.
+  them: a registered run counts until it retired cleanly with no key held, or
+  was settled after uncertain output
+  ([Function row](windows-native-agent-function-row.md#after-a-run-that-failed)).
   Managed also transfers from an active, idle source, whose one hook then
   stops intercepting per key; the native run keeps its row policy for its
   lifetime and retires when the preference leaves the hook.
@@ -400,7 +409,7 @@ Ported:
    backend and pair mutexes before any journal read, the real machines with
    an unsubscribed guardian per purpose whose device file re-admits the
    endpoint before every write, released input read as
-   `worker::all_released` with the input desktop before and after the key
+   `input_release::all_released` with the input desktop before and after the key
    scan, the worker's link, status writer and Raw Input delivery monitor,
    and the helper and worker modes, which run before the Agent's origin is
    acquired. The worker is passed the features the Agent requested before
@@ -682,11 +691,11 @@ Remaining:
 
    Remaining, in order, before the product switch:
 
-   - Settling the row after an unclean hook run stays a known limit: a run
-     that owned the row and retired uncleanly counts in `RowHooks` for the
-     Agent's lifetime, as in managed's tracker, so a later driver
-     selection of the row waits until the Agent restarts. No reviewed
-     evidence shows that run's outstanding release was resolved.
+   - A hook run that may still have its hook installed, or that ended with a
+     swallowed key held, counts in `RowHooks` for the Agent's lifetime, as in
+     managed's tracker, so a later driver selection of the row waits until
+     the Agent restarts. A run that only left uncertain output counts until
+     every key is released.
    - Both package readers still refuse `agent-snap-tap-driver-v1`. The
      function row is admitted there with the rest of it.
    - Live Windows validation. These parts run only in a build with both

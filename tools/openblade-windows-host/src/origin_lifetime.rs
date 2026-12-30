@@ -1,6 +1,6 @@
 //! Sticky loaded-origin outcome shared by ingress and publication checks.
 use openblade_domain::{
-    low_power_gate::{LowPowerGate, Signal, Transition, View, WriteScope},
+    low_power_gate::{Accepted, LowPowerGate, Signal, Transition, View, WriteScope},
     power_setting::{ConsoleDisplay, PowerSetting, power_event_signal},
 };
 use std::{
@@ -151,6 +151,8 @@ fn pack_view(view: Option<View>) -> u64 {
         _ => UNKNOWN_VIEW,
     }
 }
+#[cfg(any(test, feature = "service-thermal-mutation-v1"))]
+pub(crate) mod in_flight;
 mod suspend_hold;
 use suspend_hold::SuspendHold;
 pub(crate) use suspend_hold::{HoldArm, PendingHold};
@@ -162,6 +164,9 @@ pub(crate) use suspend_hold::{HoldArm, PendingHold};
 const CLEANUP_GENERATION: u64 = 1 << 63;
 struct LifecycleState {
     epoch: u64,
+    // How many notices and power samples interrupted a recipe in flight
+    // (`Fence`, `observe_power_kind`), which `InFlight` compares.
+    interruptions: u64,
     gate: LowPowerGate,
     // The last sampled Windows ACLineStatus kind (1 battery, 2 AC)
     // and how many times a sample has changed it.
@@ -177,6 +182,7 @@ impl Default for LifecycleState {
     fn default() -> Self {
         Self {
             epoch: 1,
+            interruptions: 0,
             gate: LowPowerGate::new(qpc::frequency()),
             power_kind: None,
             power_generation: 0,
@@ -202,7 +208,7 @@ impl Lifecycle {
     /// any, at the callback's QPC time. A console display read updates the
     /// display state and signals `DisplayOn` only for off to on or dimmed
     /// (managed `ClassifyConsoleDisplayTransition`). A power-setting read
-    /// never fences (see `fences`). The display state and the gate share this
+    /// never fences (`Fence::of`). The display state and the gate share this
     /// lock, so a display read classifies against the read the gate saw
     /// before it. A PBT_APMSUSPEND that starts a new suspend generation
     /// returns that generation's hold while a preparer has armed it
@@ -214,7 +220,7 @@ impl Lifecycle {
         event: u32,
         setting: Option<PowerSetting>,
     ) -> Option<PendingHold> {
-        self.apply(code, qpc::now(), fences(code, event), |display| {
+        self.apply(code, qpc::now(), Fence::of(code, event), |display| {
             signal_for(code, event, display, setting)
         })
     }
@@ -222,7 +228,14 @@ impl Lifecycle {
     /// advance the epoch, then apply the signal, if any, at `timestamp`.
     #[cfg(test)]
     pub(crate) fn record(&self, code: u32, signal: Option<Signal>, timestamp: i64) {
-        let _ = self.apply(code, timestamp, true, |_| signal);
+        let _ = self.apply(code, timestamp, Fence::Interrupts, |_| signal);
+    }
+    /// `ingress` at a timestamp of the test's own.
+    #[cfg(test)]
+    pub(crate) fn ingress_at(&self, code: u32, event: u32, timestamp: i64) {
+        let _ = self.apply(code, timestamp, Fence::of(code, event), |display| {
+            signal_for(code, event, display, None)
+        });
     }
     /// Arms the hold of each new suspend generation's SCM callback for the
     /// preparer on this thread: until it records an outcome for that
@@ -277,7 +290,7 @@ impl Lifecycle {
         &self,
         code: u32,
         timestamp: i64,
-        fences: bool,
+        fence: Fence,
         signal: impl FnOnce(&mut ConsoleDisplay) -> Option<Signal>,
     ) -> Option<PendingHold> {
         use windows_sys::Win32::System::Services::{
@@ -293,9 +306,10 @@ impl Lifecycle {
         if state.epoch == 0 {
             return None;
         } // Exhaustion is sticky; never revive epoch one.
-        if fences {
+        if fence != Fence::Skips {
             state.epoch = state.epoch.checked_add(1).unwrap_or(0);
         }
+        let boundary = state.gate.transition();
         // A stale signal changes nothing but may have fenced. A new suspend
         // generation wakes the low-power cleanup after this lock is
         // released, as managed raises TransitionChanged to its coordinator
@@ -303,6 +317,9 @@ impl Lifecycle {
         // the notice's stamp, the same QPC stamp the preparation ages.
         let accepted =
             signal(&mut state.display).and_then(|signal| state.gate.apply(signal, timestamp));
+        if fence.interrupts(boundary, accepted) {
+            state.interruptions = state.interruptions.wrapping_add(1);
+        }
         // Published under the lock, so views are stored in notice order.
         self.view.store(
             pack_view((state.epoch != 0).then(|| state.gate.view())),
@@ -347,7 +364,8 @@ impl Lifecycle {
     }
     /// What an owned cleanup of this scope pins now, or `None` while the
     /// gate refuses it. Owned Stop pins the ordinary epoch (`epoch_for`), so
-    /// any later notice fences it. A low-power cleanup pins its suspend
+    /// any later notice fences it until its recipe is in flight (`InFlight`),
+    /// which a keyboard release never is. A low-power cleanup pins its suspend
     /// generation only, as managed's `IsActiveForGeneration` does: a session
     /// notice during the suspend moves the epoch and leaves the cleanup
     /// admitted, and the generation's end (a resume, DisplayOn or another
@@ -453,15 +471,16 @@ impl Lifecycle {
         if let Some(kind) = kind {
             if state.power_kind.is_some_and(|prior| prior != kind) {
                 state.power_generation = state.power_generation.saturating_add(1);
+                state.interruptions = state.interruptions.wrapping_add(1);
             }
             state.power_kind = Some(kind);
         }
         Some(state.power_generation)
     }
 }
-/// Whether an SCM control advances the epoch. A power-setting read
-/// (PBT_POWERSETTINGCHANGE: console display or AC/DC) does not; the gate
-/// signal still applies.
+/// What an SCM control does to work captured before it. A power-setting read
+/// (PBT_POWERSETTINGCHANGE: console display or AC/DC) advances no epoch; the
+/// gate signal still applies.
 ///
 /// Managed fences nothing on a display read: its display triggers only toggle
 /// lighting suppression and HyperBoost display-off preparation. It does fence
@@ -472,10 +491,63 @@ impl Lifecycle {
 /// fence for that source change is PBT_APMPOWERSTATUSCHANGE, which still
 /// advances the epoch, so fencing the setting read as well would be a
 /// duplicate that abandons work captured between the two notices.
-fn fences(code: u32, event: u32) -> bool {
-    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
-    !(code == SERVICE_CONTROL_POWEREVENT
-        && event == openblade_domain::power_setting::PBT_POWERSETTINGCHANGE)
+///
+/// Windows also raises PBT_APMPOWERSTATUSCHANGE for a battery level or a
+/// charging state, and a session notice does not say that the captured user
+/// or session changed. Neither interrupts a recipe in flight (`InFlight`):
+/// the power kind each power notice samples and the session checks of every
+/// admission do. Nor does PBT_APMRESUMESUSPEND, which Windows sends when the
+/// user returns, however long after the PBT_APMRESUMEAUTOMATIC of the same
+/// resume and never without it. Every other power event interrupts it, one
+/// this process does not know included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fence {
+    /// Advances no epoch.
+    Skips,
+    /// Advances the epoch, which refuses whatever is not in flight.
+    Unstarted,
+    /// As `Unstarted`, for the later notice of a resume already delivered.
+    /// It can still open a gate boundary, so a PBT_APMRESUMEAUTOMATIC within
+    /// two seconds behind it, with no suspend between, would pass as part of
+    /// the same resume; Windows documents no such order.
+    UserReturned,
+    /// Advances the epoch and interrupts a recipe in flight too, unless the
+    /// gate places the notice inside the boundary it last recorded.
+    Interrupts,
+}
+impl Fence {
+    fn of(code: u32, event: u32) -> Self {
+        use openblade_domain::power_setting::{
+            PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMESUSPEND, PBT_POWERSETTINGCHANGE,
+        };
+        use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
+        match (code, event) {
+            (SERVICE_CONTROL_POWEREVENT, PBT_POWERSETTINGCHANGE) => Self::Skips,
+            (SERVICE_CONTROL_POWEREVENT, PBT_APMPOWERSTATUSCHANGE) => Self::Unstarted,
+            (SERVICE_CONTROL_POWEREVENT, PBT_APMRESUMESUSPEND) => Self::UserReturned,
+            (SERVICE_CONTROL_POWEREVENT, _) => Self::Interrupts,
+            _ => Self::Unstarted,
+        }
+    }
+    /// Whether a notice that found the gate at `boundary`, and whose signal
+    /// the gate `accepted`, interrupts a recipe in flight. Setting or clearing
+    /// the gate always does. A stale signal and an unknown power event have no
+    /// boundary to compare, and do. At generation zero the gate has counted
+    /// no suspend and no resume, so it can place neither: a display-on may
+    /// have opened the boundary just before the first resume.
+    fn interrupts(self, boundary: Transition, accepted: Option<Accepted>) -> bool {
+        let flipped =
+            accepted.is_some_and(|now| now.transition.suspending() != boundary.suspending());
+        let counted = boundary.generation != 0;
+        flipped
+            || match self {
+                Self::Skips | Self::Unstarted => false,
+                Self::UserReturned => !counted,
+                Self::Interrupts => {
+                    !counted || accepted.is_none_or(|now| now.transition != boundary)
+                }
+            }
+    }
 }
 /// The gate signal of an SCM control (`openblade_domain::power_setting`,
 /// pinned against managed): PBT_APMSUSPEND suspends, PBT_APMRESUMESUSPEND or
@@ -1001,7 +1073,11 @@ mod lifecycle_tests {
             (SERVICE_CONTROL_SESSIONCHANGE, SETTING, true),
             (SERVICE_CONTROL_STOP, SETTING, true),
         ] {
-            assert_eq!(fences(code, event), fenced, "{code}/{event}");
+            assert_eq!(
+                Fence::of(code, event) != Fence::Skips,
+                fenced,
+                "{code}/{event}"
+            );
         }
     }
     #[test]
@@ -1193,7 +1269,7 @@ mod lifecycle_tests {
         }
         assert!(
             lifecycle
-                .apply(POWER, stamp, true, |_| Some(Signal::Suspend))
+                .apply(POWER, stamp, Fence::Interrupts, |_| Some(Signal::Suspend))
                 .is_none()
         );
         assert_eq!(generation(&lifecycle), 1);

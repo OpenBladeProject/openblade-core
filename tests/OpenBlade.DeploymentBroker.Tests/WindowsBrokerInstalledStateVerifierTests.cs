@@ -14,7 +14,8 @@ public sealed class WindowsBrokerInstalledStateVerifierTests : IDisposable
     {
         WindowsBrokerInstalledStateVerifier verifier = new(
             new FixedHealthProbe(BrokerServiceObservation.Indeterminate),
-            Path.Combine(root, "OpenBlade"));
+            Path.Combine(root, "OpenBlade"),
+            () => null);
 
         BrokerInstalledState state = await verifier.ReadBeforeInstallAsync(
             CancellationToken.None);
@@ -30,7 +31,8 @@ public sealed class WindowsBrokerInstalledStateVerifierTests : IDisposable
         Directory.CreateDirectory(installDirectory);
         WindowsBrokerInstalledStateVerifier verifier = new(
             new FixedHealthProbe(BrokerServiceObservation.Indeterminate),
-            installDirectory);
+            installDirectory,
+            () => null);
 
         await Assert.ThrowsAsync<FileNotFoundException>(() =>
             verifier.ReadBeforeInstallAsync(CancellationToken.None));
@@ -128,7 +130,8 @@ public sealed class WindowsBrokerInstalledStateVerifierTests : IDisposable
     {
         WindowsBrokerInstalledStateVerifier verifier = new(
             new FixedHealthProbe(BrokerServiceObservation.Absent),
-            Path.Combine(root, "OpenBlade"));
+            Path.Combine(root, "OpenBlade"),
+            () => null);
 
         BrokerPostInstallVerification verification = await verifier.VerifyCurrentStateAsync(
             BrokerInstalledState.NotInstalled,
@@ -151,6 +154,7 @@ public sealed class WindowsBrokerInstalledStateVerifierTests : IDisposable
         WindowsBrokerInstalledStateVerifier verifier = new(
             new FixedHealthProbe(observation),
             Path.Combine(root, "OpenBlade"),
+            () => null,
             healthObservationTimeout: TimeSpan.Zero,
             healthObservationInterval: TimeSpan.Zero);
 

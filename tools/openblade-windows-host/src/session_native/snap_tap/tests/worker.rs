@@ -344,6 +344,49 @@ fn a_same_boot_marker_refuses_and_is_kept() {
     assert!(outcome.marker);
 }
 
+/// An unclean end inside a living Agent, a panic included, keeps the marker and
+/// latches it. While it runs the marker is not latched, so an abrupt end reads
+/// apart from it.
+#[test]
+fn an_unclean_end_latches_the_marker() {
+    let uncertain = Retirement {
+        policy_status: Policy::Failed,
+        policy_failure: Some(PolicyFailure {
+            reason: Reason::OutputFailed,
+            output_uncertain: true,
+        }),
+        ..clean()
+    };
+    for panics in [false, true] {
+        let directory = scratch(&format!("worker-latch-{panics}"));
+        let marker = directory.join(FILE);
+        let mut script = Script::new(marker.clone(), move |_, marker| {
+            let held = Marker::bind(&std::fs::read(marker).unwrap()).unwrap();
+            assert!(!held.unwrap().latched);
+            if panics {
+                std::panic::resume_unwind(Box::new("scripted"));
+            }
+            Ok(Some(uncertain))
+        });
+        let (stop, _supervisor) = stop();
+        let (mut publisher, _) = publisher(false);
+        let mut fake = Fake::default();
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            worker::run(
+                &mut fake,
+                &mut script,
+                &MarkerFile::new(&directory),
+                &stop,
+                &mut publisher,
+            )
+        }));
+        assert_eq!(ended.ok(), (!panics).then_some(FAILED));
+        let kept = Marker::bind(&std::fs::read(&marker).unwrap()).unwrap();
+        assert!(kept.unwrap().latched);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}
+
 #[test]
 fn a_missing_boot_identity_refuses_without_a_marker() {
     let mut fake = Fake {

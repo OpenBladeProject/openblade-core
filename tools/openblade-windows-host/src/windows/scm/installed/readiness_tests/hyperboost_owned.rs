@@ -18,14 +18,16 @@ const ENTRY_BASE: &str = "HyperBoost requires confirmed Balanced performance wit
 const PAD_ABSENCE: &str = "Pad-less HyperBoost requires a fresh observation confirming that no target cooling-pad device is present. Ambiguous or failed enumeration is blocked.";
 #[cfg(not(feature = "service-cooling-pad-v1"))]
 const PAD_PRESENT: &str = "HyperBoost with the cooling pad connected is not available in this build. Disconnect the cooling pad to use pad-less HyperBoost.";
-const JOURNAL_PENDING: &str = "HyperBoost recovery from the previous OpenBlade service is pending. Start that service once so it can finish, then try again.";
+const JOURNAL_PENDING: &str = "HyperBoost is unavailable because the previous version of OpenBlade did not finish restoring its saved setting. Uninstall OpenBlade but keep saved profiles, install the previous version, connect the charger, open OpenBlade and choose Retry saved setting, then install this version again. If Retry saved setting doesn't work, restart the computer, turn HyperBoost off, and try again.";
+const JOURNAL_NOT_OFF: &str = "HyperBoost is unavailable because the previous version of OpenBlade could not confirm that HyperBoost was off. Uninstall OpenBlade but keep saved profiles and install the previous version. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then install this version again. If HyperBoost can't be turned off there, restart the computer and try again.";
+const JOURNAL_UNREADABLE: &str = "HyperBoost is unavailable because OpenBlade could not read its saved data (hyperboost-ownership.json). Restart the computer. If this happens again, select Export diagnostics in About, then Report a problem and attach the file.";
 #[cfg(feature = "service-fan-mutation-v2")]
 const FAN_HANDBACK_EXIT: &str = "HyperBoost was not turned off because OpenBlade still owns an earlier fan change. The fans are already on firmware Automatic. Restart OpenBlade to hand them back, then turn HyperBoost off.";
 
 impl Rig {
     async fn hyperboost(&self, n: u8, enabled: bool) -> Value {
         let response = self
-            .request(json!({"operation":"setHyperBoost","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
+            .request(json!({"operation":"setHyperBoost","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
             .await;
         assert!(response["status"].is_null(), "{response}");
         assert!(!response["result"].is_null(), "{response}");
@@ -223,23 +225,34 @@ async fn the_pad_is_observed_again_before_each_enable_setter() {
 /// is read again before each setter.
 #[tokio::test]
 async fn a_pending_or_unreadable_managed_journal_refuses_entry_and_exit() {
-    let pending = journal_in(1);
+    // Relinquished, but in a form managed never writes.
+    let not_admitted = String::from_utf8(relinquished())
+        .unwrap()
+        .replace("\"baseMode\": 1,", "\"baseMode\": 6,");
+    assert_ne!(not_admitted.as_bytes(), relinquished());
     for (journal, refused) in [
-        (Some(Some(pending)), true),
-        (None, true),
-        (Some(Some(b"{".to_vec())), true),
-        (Some(Some(relinquished())), false),
-        (Some(None), false),
+        (Some(Some(journal_in(0))), Some(JOURNAL_NOT_OFF)),
+        (Some(Some(journal_in(1))), Some(JOURNAL_NOT_OFF)),
+        (Some(Some(journal_in(2))), Some(JOURNAL_PENDING)),
+        (Some(Some(journal_in(7))), Some(JOURNAL_UNREADABLE)),
+        (
+            Some(Some(not_admitted.into_bytes())),
+            Some(JOURNAL_UNREADABLE),
+        ),
+        (None, Some(JOURNAL_UNREADABLE)),
+        (Some(Some(b"{".to_vec())), Some(JOURNAL_UNREADABLE)),
+        (Some(Some(relinquished())), None),
+        (Some(None), None),
     ] {
         for (from, enabled) in [(0, true), (7, false)] {
             let rig = rig_at(from, 0, FULL, saved_files());
             *rig.hyperboost.journal.lock().unwrap() = journal.clone();
             let result = rig.hyperboost(1, enabled).await;
             let case = format!("{journal:?} {enabled}: {result}");
-            if refused {
+            if let Some(message) = refused {
                 assert_eq!(
                     result["result"],
-                    json!({"status":2,"message":JOURNAL_PENDING}),
+                    json!({"status":2,"message":message}),
                     "{case}"
                 );
                 assert!(setters(&rig).is_empty(), "{case}");
@@ -612,8 +625,10 @@ const OWNED_VECTORS: &str = include_str!("../../../../../tests/data/hyperboost-o
 /// confirmed state, source, pad and saved profiles, and matches its status
 /// and reply except for these deviations, each asserted literally:
 ///
-/// - An exit names the restored performance only: native restores no fan
-///   intent (the fan writer owns it), so " and fan intent" is dropped.
+/// - An exit in a build without the lifecycle triggers restores no fan intent
+///   and names the performance only, so " and fan intent" is dropped there.
+///   With them the reply is managed's (`hyperboost_lifecycle::exit_fans`
+///   covers the saved manual fans).
 /// - Entry from a confirmed Custom whose saved intent is not Custom: managed
 ///   cannot build a well-formed ownership journal for a Custom base with a
 ///   non-Custom restore intent and fails (3) before any write; native keeps
@@ -682,10 +697,14 @@ async fn managed_owned_hyperboost_vectors_replay_through_the_dispatcher() {
             result["result"]["status"].as_u64().unwrap(),
             result["result"]["message"].as_str().unwrap().to_owned(),
         );
-        let exit = managed.1.replace(
-            " performance and fan intent is restored.",
-            " performance is restored.",
-        );
+        let exit = if cfg!(feature = "service-profile-triggers-v1") {
+            managed.1.to_owned()
+        } else {
+            managed.1.replace(
+                " performance and fan intent is restored.",
+                " performance is restored.",
+            )
+        };
         let expected = match (managed, pad) {
             ((3, MANAGED_CUSTOM_ENTRY), Pad::Absent) if state == "CustomAutomatic" => {
                 (1, ENTERED.to_owned())

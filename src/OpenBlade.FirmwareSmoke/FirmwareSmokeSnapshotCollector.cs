@@ -1,5 +1,9 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Security;
 using OpenBlade.Contracts;
+using OpenBlade.NativeCustody;
+using OpenBlade.Tray;
 
 namespace OpenBlade.FirmwareSmoke;
 
@@ -177,20 +181,44 @@ public sealed class FirmwareSmokeSnapshotCollector(IFirmwareSmokeClient client)
             CpuTemperatureCelsius: not null,
         };
 
-    private static FirmwareSmokeRuntime CaptureRuntime()
+    private static FirmwareSmokeRuntime CaptureRuntime() => new(
+        CountProcesses("OpenBlade.Service"),
+        CountProcesses("OpenBlade.SessionAgent"),
+        CountProcesses("OpenBlade.Tray"),
+        ReadInstalledComponents(
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "OpenBlade"),
+            static () => WindowsNativeSelectedAgent.OpenProduct(
+                static () => ActiveSessionAgent.ReadServiceCommand(WindowsRegistryReader.ReadLocalMachineString))));
+
+    /// <summary>
+    /// The Service, Session Agent and Tray of the installed backend. While a native
+    /// installation is selected, its verified images replace the managed Service and
+    /// Session Agent, which are installed beside the Tray but do not run. When the
+    /// selection cannot be verified, their version and size are unavailable.
+    /// </summary>
+    internal static IReadOnlyList<InstalledComponent> ReadInstalledComponents(
+        string installDirectory,
+        Func<WindowsNativeSelectedAgent?> openNative)
     {
-        string installDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "OpenBlade");
         string[] componentNames =
         [
             "OpenBlade.Service.exe",
             "OpenBlade.SessionAgent.exe",
             "OpenBlade.Tray.exe",
         ];
+        IReadOnlyList<InstalledComponent>? native = ReadNativeComponents(openNative);
         var components = new List<InstalledComponent>();
         foreach (string name in componentNames)
         {
+            if (native is not null && name != "OpenBlade.Tray.exe")
+            {
+                components.Add(native.FirstOrDefault(component => component.Name == name)
+                    ?? new InstalledComponent(name, null, null));
+                continue;
+            }
+
             string path = Path.Combine(installDirectory, name);
             if (!File.Exists(path))
             {
@@ -205,11 +233,39 @@ public sealed class FirmwareSmokeSnapshotCollector(IFirmwareSmokeClient client)
                 file.Length));
         }
 
-        return new FirmwareSmokeRuntime(
-            CountProcesses("OpenBlade.Service"),
-            CountProcesses("OpenBlade.SessionAgent"),
-            CountProcesses("OpenBlade.Tray"),
-            components);
+        return components;
+    }
+
+    // Null while the managed backend is active, and empty when a native
+    // installation could not be verified or is changing.
+    private static IReadOnlyList<InstalledComponent>? ReadNativeComponents(
+        Func<WindowsNativeSelectedAgent?> openNative)
+    {
+        try
+        {
+            using WindowsNativeSelectedAgent? native = openNative();
+            if (native is null)
+            {
+                return null;
+            }
+
+            InstalledComponent[] components =
+            [
+                .. native.VerifyImages().Select(image =>
+                    new InstalledComponent(image.File, native.Version, image.Size)),
+            ];
+            native.RequireCurrent();
+            return components;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException
+            or UnauthorizedAccessException or SecurityException or Win32Exception)
+        {
+            DiagnosticTrace.TraceException(
+                nameof(FirmwareSmokeSnapshotCollector),
+                nameof(ReadNativeComponents),
+                exception);
+            return [];
+        }
     }
 
     private static int CountProcesses(string name)

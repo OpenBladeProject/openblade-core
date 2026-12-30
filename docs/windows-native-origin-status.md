@@ -64,7 +64,13 @@ autostart, LocalSystem, exactly quoted selected Service path and one original
 limited-query+synchronize process object. It checks package/SCM/process identity,
 the connected pipe PID/session before and after exchanges/events, and a duplicate
 of that same pipe object during bounded idle checks. It never queries a System
-token, elevates, implements firmware Authority or grants fresh observation.
+token, elevates or implements firmware Authority. A Service process that ended
+between the SCM's answer and its open (Windows error 87) makes the Service
+unavailable, and one that ends while it is being identified retires the
+generation. Both are tried again. Every other failed open or identification, a
+wrong registration and another process are refusals. Only the performance
+shortcut asks this Service for a fresh observation, through `observeState`, which
+that Service answers with a readback of its own or refuses.
 
 Firmware owner history lives in a private owner directory outside replaceable
 epochs. Canonical append-only Reserved/Active/Retiring/Retired records bind the
@@ -176,11 +182,13 @@ admission avoids depending on such an open (#1022):
   data, hold them sharing nothing or lock a byte range. That does not stop an
   oplock: a principal that can list a lock's folder can open the lock for
   `FILE_READ_ATTRIBUTES` alone, whatever the lock's own DACL, and take an
-  oplock through that handle. The native root and each epoch's `attempts`
-  folder are Users-listable, so `writer.lock` and `custody.lock` can be held
-  that way; `owner\` and the handoff folders are private (see the table below
-  and #1041). Earlier
-  builds created the native root's `writer.lock` with the root's inherited
+  oplock through that handle. The native root is Users-listable, so
+  `writer.lock` can be held that way. `owner\`, the handoff folders and each
+  epoch's `attempts` folder are private (see the table below and #1041). Setup
+  makes `attempts` with the private recipe in the same call that creates it. An
+  epoch that an earlier build prepared keeps its Users-listable `attempts` and
+  loads as before; nothing changes it, and the exposure ends with that epoch.
+  Earlier builds created the native root's `writer.lock` with the root's inherited
   DACL, which grants Users read. Setup replaces exactly that inherited
   descriptor with the private one before it takes the lock. It opens the lock
   without data access, so no share mode refuses it, and with
@@ -232,9 +240,56 @@ Admission treats 742 like 32 and 33: trusted contention is retried within
 the six-second bound and then fails without a fence; an untrusted held entry
 fences on the first attempt, naming the path. The Rust native Service and
 Session Agent fail their admission at once on any of them; SCM restarts the
-Service. A byte-range lock fails the read with 33, never the open. Each of
-these is covered on private fixtures with real oplocks, both acknowledged
-promptly and never acknowledged.
+Service. Each of these is covered on private fixtures with real oplocks, both
+acknowledged promptly and never acknowledged.
+
+### Reading past a user's lock
+
+A user who can read a file can also lock a byte range of it exclusively. No
+share mode refuses that, and every `ReadFile` of another handle that touches the
+range then fails with `ERROR_LOCK_VIOLATION` (33), never the open. A lock can
+also wait for another one and be granted when that one goes, so a user could
+have one ready for the next start.
+
+NTFS applies these locks to `ReadFile` and `WriteFile`, not to a mapped view. So
+when a read of a held file fails with 33, custody reads the same handle through
+a read-only view instead (`windows_protected_path::Unlocked` in Rust,
+`NativeEpochStream` in C#). It gets the file's own bytes at once: nothing waits,
+nothing is tried again, and no other error is passed over. Every check of the
+bytes, the identity, the owner and the DACL stays as it was. The handle denies
+writers, so the bytes cannot change between two reads. A lock on a record, a
+package file or an image therefore delays neither a start nor a running process.
+
+### What a user's hold on a record does to a running process
+
+The native Service and Agent verify their package again and again, and a failed
+verification denies native control until the process restarts. So they keep what
+they read open from the start: nobody can then open one of these files sharing
+nothing, and there is no later open that an oplock could hold up.
+
+- `current.bin` and the newest `selection-*` record stay open. Each verification
+  asks which file the name leads to, with an open for attributes only that no
+  holder can refuse or delay, and reads the held file again. On a committed
+  epoch, another file under the name, a newer record or a missing one is
+  refused, even with equal bytes. On a provisional epoch the Service opens the
+  file that has the name now, and refuses it unless its bytes are the ones it
+  started with or Setup's commit of the same epoch.
+- `managed-handoff.bin` and `Committed.bin` stay open from the first time each
+  was opened and its owner and DACL were accepted. A Service that started on
+  the provisional epoch opens `Committed.bin` when it first sees Setup's commit.
+- Setup's commit of a provisional epoch publishes new records while the Service
+  runs. Those have to be opened, and somebody, Setup included, can hold one at
+  that moment. The Service then stays on the provisional epoch it verified last.
+  A provisional epoch admits no hardware write. The Service also waits when it
+  sees the commit before Setup has published all of it. All of these waits
+  together end four seconds after the first one began (`PROMOTION_BUDGET`). A
+  verification after that denies the process if a record is still held or the
+  commit is still incomplete. A committed epoch has no next record, so it does
+  not wait.
+- Setup ends right after its commit, and a provisional epoch whose Setup is gone
+  is denied. While a record is held, the Service cannot see whether Setup has
+  committed, so only then does it not ask whether Setup still runs. The next
+  verification that can read the records follows the commit or denies.
 
 ### Store presence
 
@@ -298,7 +353,10 @@ for data, so all three holds; "oplock" means it can open the entry only for
 its attributes, which its list access to the entry's folder grants whatever
 the entry's own DACL, so it can take an oplock and never acknowledge the break
 (742) but cannot hold the entry sharing nothing or lock a byte range; "no"
-means neither, because the entry's folder is private too.
+means neither, because the entry's folder is private too. A byte-range lock refuses no
+open. The handle that has it refuses an open that shares nothing, as any handle
+that reads data does (see
+[Reading past a user's lock](#reading-past-a-users-lock)).
 
 | Entry | Opened by | Access, share | Users |
 | --- | --- | --- | --- |
@@ -314,8 +372,8 @@ means neither, because the entry's folder is private too.
 | `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
 | `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
 | `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
-| `<epoch>\attempts`, its launch/drain records and sealed launches | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames and deletes them, waiting one second at most for a holder and three seconds in all at a start | yes |
-| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | oplock (private DACL, listable folder) |
+| `<epoch>\attempts` and its launch, drain, exit and sealed-launch records | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames its records and deletes sealed ones, waiting one second at most for a holder, and three seconds in all for a record or for each fold at a start | no (private); yes in an epoch of an earlier build |
+| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | no (private); oplock in an epoch of an earlier build |
 | `writer.lock` | MS, SE | R, none | oplock (private DACL, listable folder); yes while legacy, until Setup migrates it |
 | `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |
 | `%ProgramData%\OpenBlade\ManagedHandoff` records and locks | MS, SE | R | no (private) |
@@ -323,10 +381,13 @@ means neither, because the entry's folder is private too.
 
 MS = managed Service (LocalSystem, startup admission, retried for about six
 seconds); SE = Setup (elevated; a held lock fails the operation); NS = native
-Rust Service (LocalSystem, `read_package` at origin acquisition and in each
-`require_current`); NA = native Session Agent (the signed-in user,
-`read_installed_package` at origin acquisition, per Service generation and in
-each `require_current`). The per-user battery report store under
+Rust Service (LocalSystem, `read_package` at origin acquisition); NA = native
+Session Agent (the signed-in user, `read_installed_package` at origin
+acquisition and per Service generation). Both keep the records they read open.
+Each later `require_current` reads the held selection records again and opens
+no record that it holds, only the ones of a commit that Setup publishes (see
+[above](#what-a-users-hold-on-a-record-does-to-a-running-process)). The
+per-user battery report store under
 `%LOCALAPPDATA%` is outside custody; only its own user can hold it. While
 Setup's Begin runs, it holds `verification.bin`, `release.json`,
 `release.sig`, `roles.bin`, `package.exe` and the `app` images from their
@@ -337,35 +398,36 @@ creation, so a user can read them then but cannot hold them sharing nothing
 
 Every "yes" row above is still Users-readable, because the native Session
 Agent verifies its package by reading them as the signed-in user. A standard
-user holding one of them, by any of the three holds, makes the managed Service
-retry and then fail within its bound, and makes the native Service or Agent
-fail its admission at once; SCM then restarts the Service. No admission open
-waits without a bound any more, and reading past a blocked record would admit
-custody on evidence nobody checked, so a blocked read stays fatal.
+user who holds one of them sharing nothing, or with an oplock, makes the managed
+Service retry and then fail within its bound, and makes the native Service or
+Agent fail its admission at once; SCM then restarts the Service. A process on a
+committed epoch is no longer exposed. A Service that waits for Setup's commit is
+exposed only while the commit is published, and only to a hold that outlasts
+its four seconds (see
+[above](#what-a-users-hold-on-a-record-does-to-a-running-process)). No admission
+open waits without a bound any more, and starting without a record that cannot
+be opened would admit custody on evidence nobody checked, so that stays fatal.
 
-The two "oplock" rows, the root's `writer.lock` and each epoch's
-`attempts\custody.lock`, have the same bounded effect through an oplock alone:
-`AcquireWriter` and `AcquireServiceCustody` report 742 after their 250 ms
-wait, the managed Service retries for about six seconds and then fails, and
-Setup fails the operation (#1041). They stay where they are for now, because
-moving them closes nothing while the same user can hold the root or
-`root.bin` with the same effect:
+The root's `writer.lock` has the same bounded effect through an oplock alone:
+`AcquireWriter` reports 742 after its 250 ms wait, the managed Service retries
+for about six seconds and then fails, and Setup fails the operation (#1041). It
+stays where it is for now, because moving it closes nothing while the same user
+can hold the root or `root.bin` with the same effect. It cannot leave the root,
+which must stay listable because the Agent enumerates the selection frontier
+there. It is also the lock that every managed build, including one Setup rolls
+back to, takes for Setup/Service mutual exclusion and expects in the root's
+exact entry checks, so a new location would have to be taken together with the
+old one, which keeps the exposure. It is to be revisited with the
+private-records layout at the cutover (#1014).
 
-- `writer.lock` cannot leave the root, which must stay listable because the
-  Agent enumerates the selection frontier there. It is also the lock that
-  every managed build, including one Setup rolls back to, takes for
-  Setup/Service mutual exclusion and expects in the root's exact entry
-  checks, so a new location would have to be taken together with the old
-  one, which keeps the exposure.
-- `custody.lock` could be made unholdable in place: only the two Services
-  and Setup open `<epoch>\attempts`, never the Agent, and the review on
-  #1041 found that every build admits
-  a private DACL on that folder and its records, so a protected private
-  `attempts` with a Setup migration of existing epochs (like
-  `ProtectLegacyWriterLock`) would do it.
-
-Both are to be revisited with the private-records layout at the cutover
-(#1014).
+The entries of `<epoch>\attempts` had a worse effect. The native Service opens
+or renames them at every start and Stop, so one oplock could hold up both. Its
+renames and deletes now wait one second at most for a holder (`held_file`), and
+a held stage sends a record through the second one. Only the two Services and
+Setup open that folder, never the Agent, so Setup also makes it private. A user
+can still open the folder itself for its attributes, but an oplock on it holds
+up nothing in it (`NobodyElseCanHoldAnEntryOfThePrivateAttemptsFolder`). An
+epoch of an earlier build keeps its listable folder until it is replaced.
 
 This bounded failure is an accepted known limit for now. Removing it needs
 the records and the public root to become unreadable by Users, and that is
@@ -472,14 +534,12 @@ Closing it would need `Publish` to return a handle on the published file.
 A user can still make Begin fail before its frontier write:
 
 - by holding the epoch or `app` folder when Begin creates it;
-- by holding the `attempts` folder between its creation and the pin that
-  publishes `attempts\custody.lock`;
 - by holding one of the kept records between its publication and Begin's
   open of it. The gap is short, but a holder that keeps retrying wins it
   nearly every time;
 - by holding any publication (`package.bin`, `startup-owner.bin`,
-  `startup-policy.bin`, `attempts\custody.lock`, `origin.bin`,
-  `Provisional.bin`) as bounded contention.
+  `startup-policy.bin`, `origin.bin`, `Provisional.bin`) as bounded
+  contention.
 
 Only the first of these, and a held `package.bin` publication, leave a
 preparation that stopped before `package.bin`.

@@ -590,7 +590,7 @@ fn the_feed_keeps_sent_edges_per_connection() {
 
 // The status members the loop reads.
 
-const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v94.frames");
+const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v95.frames");
 
 /// The fixture status, on `source` with `policies` saved for the three
 /// profiles and `reason` as its observation reason.
@@ -659,6 +659,47 @@ fn the_policy_is_the_active_sources_and_a_retained_source_has_none() {
         decoded(status_value(1, None, policies())),
         Some(policy(false, Some(10)))
     );
+}
+
+// Managed `PowerSourcePolicy.ProfileSource`: only current Windows presence on
+// a verified, writable, controlled device selects the plugged-in preferences.
+#[test]
+fn an_unnamed_source_follows_the_plugged_in_preferences_only_on_confirmed_power() {
+    let source = |active: i32, reason: Option<i64>, change: &dyn Fn(&mut Value)| {
+        let mut status = status_value(active, reason, [Value::Null, Value::Null, Value::Null]);
+        status["externalPowerPresent"] = json!(true);
+        status["deviceVerified"] = json!(true);
+        status["writesBlocked"] = json!(false);
+        status["controlAccess"] = json!(0);
+        change(&mut status);
+        snapshot(status).profile_power_source()
+    };
+    let same = |_: &mut Value| {};
+    // A classified source is its own, whatever else the status says.
+    for active in 0..3 {
+        for reason in [None, Some(0), Some(1), Some(2)] {
+            let blocked = |status: &mut Value| status["writesBlocked"] = json!(true);
+            assert_eq!(source(active, reason, &same), active);
+            assert_eq!(source(active, reason, &blocked), active);
+        }
+        assert_eq!(source(active, Some(3), &same), 0, "retained {active}");
+    }
+    for reason in [None, Some(0), Some(3)] {
+        assert_eq!(source(3, reason, &same), 0, "reason {reason:?}");
+    }
+    for reason in [1, 2] {
+        assert_eq!(source(3, Some(reason), &same), 3, "reason {reason}");
+    }
+    for (member, value) in [
+        ("externalPowerPresent", json!(false)),
+        ("deviceVerified", json!(false)),
+        ("writesBlocked", json!(true)),
+        ("controlAccess", json!(1)),
+    ] {
+        let change = |status: &mut Value| status[member] = value.clone();
+        assert_eq!(source(3, Some(0), &change), 3, "{member}");
+        assert_eq!(source(1, Some(3), &change), 3, "{member}, retained");
+    }
 }
 
 #[test]
@@ -745,7 +786,7 @@ fn the_request_is_what_managed_writes() {
     };
     assert_eq!(
         String::from_utf8(request.encode().unwrap()).unwrap(),
-        r#"{"operation":"setLightingSuppression","version":94,"requestId":"11111111-1111-1111-1111-111111111111","reason":1,"suppressed":true}"#
+        r#"{"operation":"setLightingSuppression","version":95,"requestId":"11111111-1111-1111-1111-111111111111","reason":1,"suppressed":true}"#
     );
     let empty = wire::Request {
         request_id: [0; 16],
@@ -769,7 +810,7 @@ fn a_reply_is_a_status_or_a_refusal() {
     const ID: &str = "11111111-1111-1111-1111-111111111111";
     let reply = |success: bool, result: Value, error: Value, code: Value| {
         serde_json::to_vec(&json!({
-            "frame": "response", "version": 94, "requestId": ID, "success": success,
+            "frame": "response", "version": 95, "requestId": ID, "success": success,
             "error": error, "status": null, "result": result, "archive": null,
             "errorCode": code,
         }))

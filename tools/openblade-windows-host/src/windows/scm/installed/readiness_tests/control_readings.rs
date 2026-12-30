@@ -43,7 +43,7 @@ async fn observed(rig: &Rig, after: Duration) -> Value {
             Box::pin(async {
                 tokio::time::advance(after).await;
                 assert_eq!(rig.get().await["success"], true);
-                rig.request(json!({"operation":"observeState","version":94,"requestId":OBSERVE,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
+                rig.request(json!({"operation":"observeState","version":PROTOCOL_VERSION,"requestId":OBSERVE,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
             }),
         )
         .await;
@@ -280,7 +280,7 @@ async fn a_reading_does_not_settle_a_pending_laptop_control() {
     started(&rig).await;
     rig.port.state.lock().unwrap().one_shot_fault = Some(OneShotFault::Ignore);
     let request = json!({
-        "operation": "applyOneShotLaptopControl", "version": 94,
+        "operation": "applyOneShotLaptopControl", "version": PROTOCOL_VERSION,
         "requestId": "aaaaaaaa-bbbb-cccc-3333-000000000001",
         "value": {"control": 2, "enabled": true, "functionKeyMode": null},
     });
@@ -511,7 +511,7 @@ async fn reapply_names_the_battery(rig: &Rig) {
     use crate::installed::readiness::thermal_mutation::BATTERY_UNAPPLIED;
     let sent = rig.port.state.lock().unwrap().sent.len();
     let reply = rig
-        .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":"ffffffff-bbbb-cccc-3333-000000000001"}))
+        .request(json!({"operation":"reapplyChangedSettings","version":PROTOCOL_VERSION,"requestId":"ffffffff-bbbb-cccc-3333-000000000001"}))
         .await;
     let message = reply["result"]["message"].as_str().unwrap();
     assert_eq!(reply["result"]["status"], 2, "{reply}");
@@ -544,7 +544,7 @@ mod recorded_frames {
     const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_CONTROL_READING_FRAMES";
 
     /// Records what the Tray receives from a Service that has served no
-    /// request that changes a setting, as v94 status events for its admission
+    /// request that changes a setting, as status events for its admission
     /// test (`NativeControlReadingFramesEnableTheBatteryAndLaptopControls`):
     /// the subscription after start and the first observation's reply.
     #[tokio::test]

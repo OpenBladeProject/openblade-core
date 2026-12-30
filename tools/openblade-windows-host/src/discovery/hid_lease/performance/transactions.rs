@@ -183,6 +183,13 @@ impl Transactions {
         pool.reserve_pair(last)
     }
 
+    /// Two free IDs of 1..=`last`, the model's own range, for a session on the
+    /// collection a functional discovery already chose. Probes leave it half of
+    /// the range, so it is not refused when theirs is spent.
+    pub(super) fn reserve_session_pair(&self, last: u8) -> Option<[u8; 2]> {
+        self.pool()?.reserve_pair(last.min(LAST))
+    }
+
     /// Called before a request bearing `id` is submitted. `false` when the
     /// pool cannot record it, so nothing may be submitted.
     pub(super) fn sent(&self, id: u8) -> bool {

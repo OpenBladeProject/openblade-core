@@ -46,10 +46,10 @@ use super::{
     status::{Status, ordinary_custom},
     wire::Override,
 };
-use crate::session_native::function_key::FunctionKey;
+use crate::session_native::{function_key::FunctionKey, service_client};
 
 /// Managed `RefreshConfirmedPerformanceAfterFailureAsync`'s bound.
-pub(super) const REFRESH: Duration = Duration::from_secs(5);
+pub(super) const REFRESH: Duration = service_client::OBSERVE_BUDGET;
 /// How many previews may wait for their request. A press adds one and a send
 /// one more, and each is answered at once, so only a Service that stopped
 /// answering fills it.

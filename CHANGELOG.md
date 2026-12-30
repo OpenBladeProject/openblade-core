@@ -5,6 +5,13 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- On all supported Blades, you can save display and other settings to the AC profile when Windows detects external power but the charger wattage is unknown. OpenBlade shows a notice and uses your AC display settings when you plug in. ([#1118](https://github.com/OpenBladeProject/openblade-core/pull/1118))
+- Media keys and SnapTap could stop working after Modern Standby when using the Razer driver. OpenBlade now waits for the screen to turn back on before restarting input handling. ([#1117](https://github.com/OpenBladeProject/openblade-core/pull/1117))
+
+## [0.93.2-nightly.126] - 2026-12-23
+
 ### Added
 
 - OpenBlade now supports 15 more laptops: Blade 18 (2026), Blade 15 (2023), Blade 15 Base (2018 and Mid 2021), Blade 15 Advanced (2018 in black and Mercury White, Early 2019 and Early 2021), Blade 15 Studio Edition (Late 2019), Blade Pro 17 (Early 2020 and Early 2021), and Blade Stealth 13 (Early 2019, Late 2019, Early 2020 and Late 2020). They get performance modes, fixed fan speeds and curves, and keyboard lighting; see [controls by model](docs/experimental-blade-support.md#december-2026-models). These laptops still need testing by owners. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
@@ -15,6 +22,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Fixed
 
+- Special keys, display automation and interactive lighting now come back by themselves when the background app that runs them stops in the first 20 minutes after OpenBlade starts. Before, they stayed off until you restarted OpenBlade or signed in again. ([#1055](https://github.com/OpenBladeProject/openblade-core/pull/1055))
 - Custom mode no longer fails to turn on when Synapse left behind CPU and GPU levels that OpenBlade does not offer on your laptop, such as Boost on Blade 15 Advanced (Early 2020, RZ09-0330), or left CPU overclocking on. OpenBlade replaces those levels with the ones you choose. On Blade 16 (2025, RZ09-0528) and Blade 16 (2026, RZ09-0581), OpenBlade also no longer loses performance and fan control when Synapse left Custom on at such levels. Choose CPU and GPU levels there before setting manual fan speeds. ([#1103](https://github.com/OpenBladeProject/openblade-core/pull/1103), [#1106](https://github.com/OpenBladeProject/openblade-core/pull/1106))
 - When Synapse leaves Custom mode at CPU and GPU levels that OpenBlade does not offer on your laptop, the app now shows "Unknown level" instead of the levels you last chose. Choose a level or reapply your settings to get yours back. With **Restore them** on, OpenBlade restores your levels by itself once Synapse is closed. It also no longer says nothing changed after a level change stops halfway. ([#1110](https://github.com/OpenBladeProject/openblade-core/pull/1110))
 - OpenBlade no longer keeps saying the cooling pad needs recovery after it has already restored the pad, which could happen when it stopped while still applying a change. ([#1104](https://github.com/OpenBladeProject/openblade-core/pull/1104))
@@ -1445,7 +1453,8 @@ Stable release of 0.87.0-nightly.124. It includes every change in the nightly se
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.88.1-nightly.125...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.93.2-nightly.126...HEAD
+[0.93.2-nightly.126]: https://github.com/OpenBladeProject/openblade-core/compare/v0.88.1-nightly.125...v0.93.2-nightly.126
 [0.88.1-nightly.125]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0...v0.88.1-nightly.125
 [0.87.0]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0-nightly.124...v0.87.0
 [0.87.0-nightly.124]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...v0.87.0-nightly.124

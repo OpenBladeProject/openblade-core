@@ -138,11 +138,11 @@ mod native_package;
 #[allow(dead_code)]
 mod service_install_identity;
 
-#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
-#[allow(dead_code)] // The Service alone reads and deletes read runs with these.
+#[cfg(windows)]
+#[allow(dead_code)] // The Service alone changes held records and folds them.
 mod held_file;
 #[cfg(windows)]
 mod native_owner_record;
-#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
-#[allow(dead_code)]
+#[cfg(windows)]
+#[allow(dead_code)] // Only the mutation Service folds records.
 mod sealed_files;

@@ -2,7 +2,7 @@
 //! reads, the admitted device files, the mutation gate, and the worker's own
 //! Raw Input delivery sink with the integrity reads it filters targets by.
 //! Each delegates its decisions to the tested layers (`device`,
-//! `worker::desktop_released`, the platform `delivery::Monitor`); no test
+//! `input_release::desktop_released`, the platform `delivery::Monitor`); no test
 //! builds them.
 #![allow(unsafe_code)]
 
@@ -12,14 +12,11 @@ use std::{
 };
 
 use openblade_domain::function_row::Device;
-use openblade_platform_windows::{
-    key_input::desktop_receives_input,
-    snap_tap::driver::{
-        delivery::{Feed, Integrity, Message, Monitor, Sink},
-        native::{MutationGate, NativeIo},
-        protocol::Purpose,
-        transport::Transport,
-    },
+use openblade_platform_windows::snap_tap::driver::{
+    delivery::{Feed, Integrity, Message, Monitor, Sink},
+    native::{MutationGate, NativeIo},
+    protocol::Purpose,
+    transport::Transport,
 };
 use windows_sys::Win32::{
     Foundation::{HANDLE, HWND, LPARAM},
@@ -35,15 +32,11 @@ use windows_sys::Win32::{
     },
     UI::{
         Input::{
-            GetRawInputData, HRAWINPUT,
-            KeyboardAndMouse::{
-                GetAsyncKeyState, GetKeyboardLayout, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW,
-            },
-            RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK, RIDEV_REMOVE,
-            RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+            GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
+            RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
         },
         WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
             GetWindowThreadProcessId, HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW, RegisterClassExW,
             SPI_GETKEYBOARDSPEED, SystemParametersInfoW, UnregisterClassW, WM_INPUT, WNDCLASSEXW,
         },
@@ -52,57 +45,17 @@ use windows_sys::Win32::{
 
 use super::{
     admission::{Admission, Endpoint, Failure as AdmissionFailure},
-    device, process,
+    device,
     supervisor::run,
     supplier::WindowsSupplier,
-    worker::{self, Bracket, Desktop, Unavailable},
+    worker::{self, Bracket, Unavailable},
 };
 use crate::session_native::{
+    input_release::{self, Desktop, windows::WindowsDesktop},
+    live_process,
     snap_tap::system::active_console,
     time::{self, Ticks},
 };
-
-/// The desktop reads managed `SnapTapDriverLoop` makes.
-pub(crate) struct WindowsDesktop;
-
-impl Desktop for WindowsDesktop {
-    fn foreground(&self) -> usize {
-        // SAFETY: no arguments; the window is only passed back to USER32.
-        unsafe { GetForegroundWindow() as usize }
-    }
-
-    fn window_layout(&self, window: usize) -> usize {
-        if window == 0 {
-            return 0;
-        }
-        // SAFETY: a window handle, possibly gone, which yields thread zero.
-        let thread = unsafe { GetWindowThreadProcessId(window as HWND, null_mut()) };
-        if thread == 0 {
-            return 0;
-        }
-        // SAFETY: any thread id.
-        unsafe { GetKeyboardLayout(thread) as usize }
-    }
-
-    fn thread_layout(&self) -> usize {
-        // SAFETY: zero is this thread.
-        unsafe { GetKeyboardLayout(0) as usize }
-    }
-
-    fn map_scan(&self, scan: u32, layout: usize) -> u32 {
-        // SAFETY: an invalid layout maps to zero.
-        unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout as _) }
-    }
-
-    fn key_state(&self, key: i32) -> i16 {
-        // SAFETY: any virtual-key code; read only.
-        unsafe { GetAsyncKeyState(key) }
-    }
-
-    fn receives_input(&self) -> bool {
-        desktop_receives_input()
-    }
-}
 
 fn endpoint() -> Result<Endpoint, AdmissionFailure> {
     Admission::new(WindowsSupplier).endpoint()
@@ -136,11 +89,11 @@ impl run::Machine for SupervisorMachine {
     }
 
     fn is_live_since(&mut self, process_id: i32, not_after: Ticks) -> bool {
-        process::is_live_since(process_id, not_after)
+        live_process::is_live_since(process_id, not_after)
     }
 
     fn all_released(&mut self) -> bool {
-        worker::desktop_released(&WindowsDesktop)
+        input_release::desktop_released(&WindowsDesktop)
     }
 
     fn active_console(&mut self) -> bool {
@@ -213,7 +166,7 @@ use no_row::NoRow;
 pub(crate) struct WorkerMachine {
     /// The supervisor whose Agent the function row's relay connects to.
     #[cfg(feature = "agent-function-row-v1")]
-    supervisor: process::Process,
+    supervisor: super::process::Process,
 }
 
 impl WorkerMachine {
@@ -223,7 +176,7 @@ impl WorkerMachine {
         let _ = supervisor;
         Ok(Self {
             #[cfg(feature = "agent-function-row-v1")]
-            supervisor: process::Process::open(supervisor)?,
+            supervisor: super::process::Process::open(supervisor)?,
         })
     }
 }

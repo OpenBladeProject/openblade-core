@@ -4,6 +4,36 @@ use std::cell::RefCell;
 
 use super::{exit::Owned, token::ProcessTokenEvidence, *};
 
+/// A folder of this test's own, removed with it.
+#[cfg(openblade_agent_endpoint)]
+pub(super) struct Scratch(std::path::PathBuf);
+
+#[cfg(openblade_agent_endpoint)]
+impl Scratch {
+    pub(super) fn new(name: &str) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "openblade-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Relaxed)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(openblade_agent_endpoint)]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn token() -> ProcessTokenEvidence {
     ProcessTokenEvidence {
         sid: "S-1-5-21-1-2-3-1001".into(),

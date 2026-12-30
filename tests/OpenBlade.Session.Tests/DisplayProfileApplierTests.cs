@@ -36,8 +36,9 @@ public sealed class DisplayProfileApplierTests
             ActiveApplicationProfileId = applicationId,
         };
         coordinator.Observe(unknown);
+        await coordinator.WhenIdleAsync();
         Assert.True(coordinator.BeginManualOperation(new(null, true, null)));
-        SessionDisplayExecutionResult manual = await applier.SetHdrAsync(PowerSource.ExternalUnknown, true);
+        SessionDisplayExecutionResult manual = await applier.SetHdrAsync(PowerSource.PluggedIn, true);
         Assert.True(manual.Succeeded);
         coordinator.CompleteManualOperation(manual.Status, manual.State);
         Assert.True(checkpoint!.ManualHold);
@@ -49,12 +50,12 @@ public sealed class DisplayProfileApplierTests
             using var recoveredApplier = new DisplayProfileApplier(controller, recoveredContext);
             await using var restarted = new DisplayAutomationCoordinator(recoveredContext, recoveredApplier,
                 recoveryState: checkpoint);
-            Assert.Equal(DisplayAutomationObservation.BaselineEstablished, restarted.Observe(classified));
+            Assert.Equal(DisplayAutomationObservation.SameSource, restarted.Observe(classified));
             await restarted.WhenIdleAsync();
         }
         else
         {
-            Assert.Equal(DisplayAutomationObservation.BaselineEstablished, coordinator.Observe(classified));
+            Assert.Equal(DisplayAutomationObservation.SameSource, coordinator.Observe(classified));
             await coordinator.WhenIdleAsync();
         }
         Assert.True((await controller.QueryAsync()).HdrEnabled);
@@ -93,7 +94,7 @@ public sealed class DisplayProfileApplierTests
     }
 
     [Fact]
-    public async Task UnclassifiedExternalManualSetterRequiresPositiveContextAndKeepsProfilesDeferred()
+    public async Task UnclassifiedExternalManualSetterRequiresPositiveContextAndRejectsStaleUnknownRequests()
     {
         var context = new DisplayPowerContextState();
         var controller = new FakeDisplayController(SessionDisplayIpcCodecTests.Snapshot("fixed-60", false, "native"));
@@ -105,12 +106,12 @@ public sealed class DisplayProfileApplierTests
             (await applier.SetHdrAsync(PowerSource.ExternalUnknown, true)).Status);
         Assert.DoesNotContain(controller.Calls, call => call.StartsWith("hdr:", StringComparison.Ordinal));
         coordinator.Observe(status with { ExternalPowerPresent = true });
-        Assert.False(context.Capture().IsConfirmed);
+        Assert.True(context.Capture().IsConfirmed);
         Assert.True(coordinator.BeginManualOperation(new(null, true, null)));
-        SessionDisplayExecutionResult applied = await applier.SetHdrAsync(PowerSource.ExternalUnknown, true);
+        SessionDisplayExecutionResult applied = await applier.SetHdrAsync(PowerSource.PluggedIn, true);
         coordinator.CompleteManualOperation(applied.Status, applied.State);
         Assert.True(applied.Succeeded);
-        Assert.Equal(PowerSource.ExternalUnknown, context.Capture().PowerSource);
+        Assert.Equal(PowerSource.PluggedIn, context.Capture().PowerSource);
         Assert.Equal(SessionDisplayOperationStatus.Blocked,
             (await applier.ApplyProfileAsync(PowerSource.ExternalUnknown, new(null, false, null))).Status);
         coordinator.MarkUnavailable();
@@ -128,7 +129,7 @@ public sealed class DisplayProfileApplierTests
         coordinator.Observe(UnclassifiedStatus() with { ExternalPowerPresent = true });
         controller.AfterRefresh = () => coordinator.MarkUnavailable();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            applier.SetRefreshRateAsync(PowerSource.ExternalUnknown, "fixed-240"));
+            applier.SetRefreshRateAsync(PowerSource.PluggedIn, "fixed-240"));
         Assert.Single(controller.Calls, call => call.StartsWith("refresh:", StringComparison.Ordinal));
     }
 

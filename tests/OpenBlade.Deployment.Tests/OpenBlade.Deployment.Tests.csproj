@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../OpenBlade.Testing/CommittedNativeStore.cs" Link="CommittedNativeStore.cs" />
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
     <Compile Include="../OpenBlade.Testing/NativeFixtureRoots.cs" Link="NativeFixtureRoots.cs" />
@@ -20,8 +21,10 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../tools/openblade-windows-host/tests/data/thermal-history-v1.json" Link="thermal-history-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/thermal-reconcile-v1.json" Link="thermal-reconcile-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-owner-chain-v1.json" Link="native-owner-chain-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-owner-runs-v1.json" Link="native-owner-runs-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/native-unclean-ends-v1.json" Link="native-unclean-ends-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
     <None Include="../../tools/openblade-windows-host/tests/data/temporary-charge-history-v1.json" Link="temporary-charge-history-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/battery-history-v1.json" Link="battery-history-v1.json" CopyToOutputDirectory="PreserveNewest" />

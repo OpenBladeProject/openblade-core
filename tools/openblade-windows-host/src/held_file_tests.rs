@@ -26,7 +26,7 @@ fn assert_held(error: &io::Error) {
         Some(ERROR_OPLOCK_BREAK_IN_PROGRESS as i32),
         "{error:?}"
     );
-    assert!(outlasted(error));
+    assert!(outlasted(error) && changed_nothing(error));
 }
 
 #[test]
@@ -45,6 +45,47 @@ fn a_rename_ends_at_its_bound_and_leaves_the_file_where_it_was() {
     drop(holder);
     rename_new(&fixture.parent(), &file, "sealed.bin", later()).unwrap();
     assert!(!stage.exists() && fixture.0.join("sealed.bin").exists());
+}
+
+/// The holder may have the file itself or the one it replaces.
+#[test]
+fn a_replacing_rename_ends_at_its_bound_and_replaces_nothing_by_then() {
+    for held in ["stage.pending", "record.bin"] {
+        let fixture = Fixture::new();
+        let stage = fixture.0.join("stage.pending");
+        let record = fixture.0.join("record.bin");
+        std::fs::write(&stage, b"next").unwrap();
+        std::fs::write(&record, b"earlier").unwrap();
+        let file = held_open(&fixture, "stage.pending");
+        let directory = fixture.parent();
+        let holder = Oplock::attributes(&fixture.0.join(held));
+        let started = Instant::now();
+        let error = rename_over(&directory, &file, "record.bin", later()).unwrap_err();
+        assert_held(&error);
+        assert!(started.elapsed() < BOUNDS.holder + BOUNDS.cancel, "{held}");
+        assert!(holder.break_requested(), "{held}");
+        assert!(stage.exists(), "{held}");
+        assert_eq!(std::fs::read(&record).unwrap(), b"earlier", "{held}");
+        drop(holder);
+        rename_over(&directory, &file, "record.bin", later()).unwrap();
+        drop(file);
+        assert!(!stage.exists(), "{held}");
+        assert_eq!(std::fs::read(&record).unwrap(), b"next", "{held}");
+    }
+}
+
+/// The end the caller names holds for it, and so does the check of the place.
+#[test]
+fn a_replacing_rename_starts_in_time_and_in_its_directory() {
+    let fixture = Fixture::new();
+    fixture.file("stage.pending");
+    let file = held_open(&fixture, "stage.pending");
+    let error = rename_over(&fixture.parent(), &file, "record.bin", Instant::now()).unwrap_err();
+    assert!(outlasted(&error) && changed_nothing(&error));
+    assert!(!fixture.0.join("record.bin").exists());
+    let elsewhere = Fixture::new();
+    let error = rename_over(&elsewhere.parent(), &file, "record.bin", later()).unwrap_err();
+    assert!(!changed_nothing(&error), "{error:?}");
 }
 
 #[test]
@@ -76,8 +117,23 @@ fn nothing_waits_or_starts_past_the_end_the_caller_names() {
         rename_new(&fixture.parent(), &stage, "sealed.bin", started),
         delete(stage, started),
     ] {
-        assert!(outlasted(&ended.unwrap_err()));
+        let error = ended.unwrap_err();
+        assert!(outlasted(&error) && changed_nothing(&error));
         assert!(record.exists());
+    }
+}
+
+/// A cancelled rename is judged by where the file is. It may have its new
+/// name all the same, and then nothing is tried again.
+#[test]
+fn a_cancelled_rename_is_held_only_while_the_file_is_where_it_was() {
+    let [before, published, elsewhere] = [&[1u16][..], &[2], &[3]];
+    for cancelled in [true, false] {
+        renamed(cancelled, before, published, published).unwrap();
+        let error = renamed(cancelled, before, elsewhere, published).unwrap_err();
+        assert!(!changed_nothing(&error), "{error:?}");
+        let error = renamed(cancelled, before, before, published).unwrap_err();
+        assert_eq!(changed_nothing(&error), cancelled, "{error:?}");
     }
 }
 
@@ -114,7 +170,7 @@ fn a_rename_never_replaces_and_stays_in_its_directory() {
     std::fs::write(fixture.0.join("sealed.bin"), b"earlier").unwrap();
     let file = held_open(&fixture, "stage.pending");
     let error = rename_new(&fixture.parent(), &file, "sealed.bin", later()).unwrap_err();
-    assert!(!outlasted(&error), "{error:?}");
+    assert!(!outlasted(&error) && !changed_nothing(&error), "{error:?}");
     assert!(stage.exists());
     assert_eq!(
         std::fs::read(fixture.0.join("sealed.bin")).unwrap(),
@@ -164,7 +220,7 @@ fn a_call_that_does_not_end_is_left_with_an_unknown_outcome() {
     })
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    assert!(outlasted(&error));
+    assert!(outlasted(&error) && !changed_nothing(&error));
     // The caller's handle closes at once, and the file is still held.
     drop(file);
     assert!(std::fs::File::open(&stage).is_err());

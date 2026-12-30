@@ -8,6 +8,9 @@ use openblade_domain::{
     fan_recipe::{FanIntent, automatic_handback},
 };
 use serde_json::{Value, json};
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_settlement.rs"]
+pub(super) mod settlement;
 // One admitted fan request and the status it was read against.
 pub(in super::super) struct FanRequest {
     pub(in super::super) caller: Caller,
@@ -167,6 +170,15 @@ pub(super) struct FanPermit {
     settled: Arc<SettledPins>,
     accepted: AtomicBool,
     owned: AtomicBool,
+    // This owner's request was cut before its last setter (`settlement`): it
+    // owns the manual fans, but its speeds are not known to run.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    partial: AtomicBool,
+    // A competing controller ran while this request's row was open
+    // (`settlement`): manual fans may be that controller's from then on, so
+    // the row closes only on Automatic fans.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    contested: AtomicBool,
     release: AtomicBool,
     prepared: AtomicBool,
     joined: AtomicBool,
@@ -197,6 +209,15 @@ impl FanPermit {
     /// Appends `progress` for this owner's exact record. A cleanup row is
     /// journaled under that cleanup scope's custody admission.
     fn write_in(&self, progress: u8, cleanup: Option<CleanupScope>) -> io::Result<()> {
+        self.write_row(progress, None, cleanup)
+    }
+    /// `write_in` with what a Reconciled row read (`settlement`).
+    fn write_row(
+        &self,
+        progress: u8,
+        reconciled: Option<openblade_domain::fan_history::Reconciled>,
+        cleanup: Option<CleanupScope>,
+    ) -> io::Result<()> {
         let record = self
             .record
             .lock()
@@ -216,6 +237,7 @@ impl FanPermit {
             intent: record.hash()?,
             progress,
             fan: Some(record),
+            reconciled,
         };
         self.storage
             .record_fan(entry, cleanup)
@@ -592,11 +614,12 @@ impl FanPermit {
         )
     }
     /// The curve this permit holds as the fan owner: its v4 record names the
-    /// curve with its targets, it has not been handed back, and its store
-    /// still owes the handback.
+    /// curve with its targets, all of them sent, it has not been handed back,
+    /// and its store still owes the handback.
     #[cfg(feature = "service-fan-curve-v1")]
     fn held_curve(&self) -> io::Result<Option<CurveOwner>> {
         if !self.owned.load(Ordering::Acquire)
+            || self.partial.load(Ordering::Acquire)
             || self.release.load(Ordering::Acquire)
             || !self.storage.outstanding_fan()
         {
@@ -1055,6 +1078,9 @@ impl Permit for FanPermit {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.write(progress)?;
+        if setter_intent(progress) {
+            self.fresh.enter_flight();
+        }
         // A journaled setter intent (10, 12, ...; 30 and 50 are the
         // confirmations) precedes its setter. A request dropped at its bound
         // or deadline, or failed after it, has no readback of its own, so the
@@ -1122,9 +1148,15 @@ impl Permit for FanPermit {
         Ok(Settlement::Complete)
     }
 }
+/// Whether a fan journal row names a setter about to be sent: 10, 12, ...
+/// for a request and 40 and 42 for an owned handback. 30 and 50 confirm.
+const fn setter_intent(progress: u8) -> bool {
+    matches!(progress, 10..30 | 40..=43) && progress.is_multiple_of(2)
+}
 /// Settle-only owned Stop. Every SERVICE_CONTROL_POWEREVENT and SESSIONCHANGE
-/// advances the lifecycle epoch the owner's proof pins, so after an unplug, a
-/// limited-adapter change, a lock or a resume the owner cannot authorize Stop.
+/// advances the lifecycle epoch the owner's proof pins, and the custody's
+/// admission of a new job names the current one, so after an unplug, a
+/// limited-adapter change, a lock or a resume the owner cannot start Stop's.
 /// This permit carries a fresh Stop-scoped capture of the same owner
 /// (`Fresh::capture_settle`) and can append only the owner's exact 51 row,
 /// after the Reader's fresh, agreeing Automatic readback. It refuses every
@@ -1398,6 +1430,9 @@ impl Permit for FanHandbackPermit {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.owner.write_in(progress, Some(self.cleanup.scope()))?;
+        if setter_intent(progress) {
+            self.cleanup.enter_flight();
+        }
         if matches!(progress, 50 | 51) {
             self.owner.supersede_prior()?;
             self.owner.owned.store(false, Ordering::Release);
@@ -1521,6 +1556,14 @@ impl Runtime {
         let owner = self.fan_owner.borrow().clone()?;
         owner.held_curve().ok().flatten()
     }
+    /// The request of the live fan owner, whose speeds may not all have been
+    /// sent (`FanPermit::partial`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn fan_owner_request(&self) -> Option<String> {
+        let owner = self.fan_owner.borrow();
+        let owner = owner.as_ref().filter(|p| p.owned.load(Ordering::Acquire))?;
+        Some(owner.request.clone())
+    }
     /// The curve the loop may step: the live owner's, exactly owned now
     /// (`exactly_owned_curve` with the drift tracker as it stands). A
     /// poisoned lock reads as none, which the loop does not admit.
@@ -1534,8 +1577,9 @@ impl Runtime {
 impl Runtime {
     /// Managed `IsExactFanIntentOwned` for the saved fan `desired` settings
     /// of `sid` at class `power`: this user's fan owner has not handed its
-    /// manual fans back, it wrote exactly those settings at that class, and
-    /// a reading confirmed them as OpenBlade's own with no fan change since.
+    /// manual fans back, it wrote exactly those settings at that class, all
+    /// of them, and a reading confirmed them as OpenBlade's own with no fan
+    /// change since.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(in super::super) fn owns_exact_fans(
         &self,
@@ -1551,6 +1595,7 @@ impl Runtime {
         owner.is_some_and(|permit| {
             permit.sid == sid
                 && permit.session == session
+                && !permit.partial.load(Ordering::Acquire)
                 && permit.storage.outstanding_fan()
                 && permit
                     .owned_class
@@ -1993,6 +2038,10 @@ impl Runtime {
             settled: self.settled_pins.clone(),
             accepted: AtomicBool::new(false),
             owned: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            partial: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            contested: AtomicBool::new(false),
             release: AtomicBool::new(false),
             prepared: AtomicBool::new(false),
             joined: AtomicBool::new(false),
@@ -2515,6 +2564,10 @@ impl Runtime {
         };
         // Always join original active work before checking positive ownership.
         reader.drain_active().await?;
+        // A change interrupted between its setters is looked at once more:
+        // only a reading that proves the fans' state closes its row.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.settle_fans_at_stop(reader, deadline).await?;
         let latest = self
             .fan_pending
             .borrow()
@@ -2539,6 +2592,15 @@ impl Runtime {
             ));
         }
         let result = self.run_owned_stop(reader, &permit, deadline).await;
+        // A handback cut between its setters may still have returned the
+        // fans: a look that reads both Automatic confirms it.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if permit.storage.pending() && !result.as_ref().is_err_and(is_fatal_admission) {
+            self.settle_fans_at_stop(reader, deadline).await?;
+            if !permit.storage.pending() && permit.storage.fans_ended() {
+                return Ok(());
+            }
+        }
         if !matches!(permit.storage.progress(), Some(50 | 51)) || result?.is_none() {
             return Err(io::Error::other(
                 "Automatic fan handback was not independently confirmed; evidence is retained.",
@@ -2556,14 +2618,15 @@ impl Runtime {
         pending.or_else(|| self.fan_owner.borrow().clone().filter(owned))
     }
     /// The owner's one Stop cleanup under the first admission that still
-    /// holds. The owner's own capture authorizes Stop only inside its
-    /// lifecycle epoch and console session. After a power or session event,
-    /// or with nobody signed in, it cannot: the Service's own cleanup
+    /// holds. The owner's own capture starts Stop's job only inside its
+    /// lifecycle epoch and console session (`ReadSource::mutate_cleanup`
+    /// compares its proof with the custody's). After a power or session
+    /// event, or with nobody signed in, it cannot: the Service's own cleanup
     /// admission then runs the same handback recipe. Without it, only the
     /// settle-only permit may run: it reads, and appends 51 on Automatic.
     ///
     /// The owner's capture reads the fence its request built, which no
-    /// power change has passed while that capture still authorizes; the
+    /// power change has passed while that capture still starts a job; the
     /// Service's cleanup and the settle-only permit read one built here.
     ///
     /// A job the lane refused before registering sent nothing, so the next

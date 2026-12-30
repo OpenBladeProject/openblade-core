@@ -155,9 +155,23 @@ async fn a_stop_waits_for_an_exit_in_flight() {
 /// keyboard release's own wait for the lane (`ENTRY_BUDGET`, 0.15 s).
 const HELD: Duration = Duration::from_millis(250);
 
+/// Moves the frozen clock by `time` in the Service's own poll steps, letting
+/// the tasks of this runtime run between them.
+async fn pass(time: Duration) {
+    const STEP: Duration = Duration::from_millis(5);
+    let end = tokio::time::Instant::now() + time;
+    while tokio::time::Instant::now() < end {
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(STEP).await;
+    }
+}
+
 /// The exit's `nth` setter is held in flight while the serving loop drops the
 /// tick that awaits it, as `serve_connections` does at Stop, and is released
-/// `after` the drain has started. The drain's result.
+/// once the Service's clock has moved `after` from the drain's start, a clock
+/// that a loaded host does not move. The drain's result.
 async fn stopped_while_held(rig: &Rig, nth: usize, after: Duration) -> io::Result<()> {
     let release = Arc::new(AtomicBool::new(false));
     let holding = {
@@ -172,11 +186,15 @@ async fn stopped_while_held(rig: &Rig, nth: usize, after: Duration) -> io::Resul
         () = holding.notified() => {}
     }
     rig.origin.stop();
-    let (drained, ()) = tokio::join!(rig.drain(), async {
-        tokio::time::sleep(after).await;
-        release.store(true, Ordering::Release);
-    });
-    drained
+    frozen(&rig.port, async {
+        let drain = async { rig.source.lock().await.drain().await };
+        let (drained, ()) = tokio::join!(drain, async {
+            pass(after).await;
+            release.store(true, Ordering::Release);
+        });
+        drained
+    })
+    .await
 }
 
 /// SCM STOP drops the tick that awaits the exit, which cancels its job. An

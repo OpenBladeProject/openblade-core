@@ -1288,6 +1288,8 @@ jobs:
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'unconfirmed_writes'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'saved_automation'),
               ($lightingRestore + 'unconfirmed_writes'),
+              # The status source, whose late refresh keeps only the shown host.
+              ($lightingRestore + 'status_source'),
               ($hyperboost + 'service_status::capability'),
               ($hyperboostTriggers + 'service_status::capability'),
               ($gpuTuning + 'service_status::capability'),
@@ -1498,6 +1500,9 @@ jobs:
               ($fanCurve + 'unclassified_external'),
               ($fanCurveWide + 'curve_loop'),
               ($fanCurveWide + 'convergence_loop'),
+              # A power or session notice inside each thermal recipe.
+              ($fanCurve + 'thermal_notices'),
+              ($fanCurveWide + 'thermal_notices'),
               ($fanCurveWide + 'live_readings::tests'),
               ($fanCurveWide + 'profiles::'),
               # The pad's transport, state files, control, requests and
@@ -1539,10 +1544,24 @@ jobs:
               ($complete + 'capability_tests'),
               ($complete + 'writes_blocked'),
               ($complete + 'unserved'),
+              # What clients are shown while a refresh is late, and that no decision
+              # reads it.
+              ($complete + 'client_view'),
+              ($complete + 'late_refresh'),
               # Every fan request, drift and settle test, those under Silent included.
               ($fanCurve + 'mutation::fan_'),
               ($fanCurve + 'a_fan_request'),
               ($fanCurve + 'thermal_drift'),
+              # Settling an interrupted fan change without the lifecycle's epoch.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'),
+              # The one read that settles an unclear press.
+              ($agentPerformanceShortcut + 'service_client::tests::observation'),
+              ($agentPerformanceShortcut + 'session_native::scm_peer'),
+              # The Agent's own log record and crash files.
+              ($agentPerformanceShortcut + 'session_native::log_health'),
+              ($agentPerformanceShortcut + 'session_native::crash_report'),
+              # A late user return ends either exit at a clear gate.
+              ($coolingPadExits + 'cleanup_admission'),
               # The Service's own battery and laptop-control readings: their
               # cadence in each group alone, then the read job, the published
               # values and the recorded Tray input.
