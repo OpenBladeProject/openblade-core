@@ -1144,6 +1144,46 @@ run moves as well.
 An install that stopped while it created the store itself leaves only
 `root.bin` and `writer.lock`, or less. The next run finishes the creation.
 
+#### Records set aside
+
+Damaged records can stop every version. The plan is that Setup moves them to a
+kept folder, after a restart and with the user's consent. That Setup step does
+not exist yet. This section describes what it leaves and what the managed
+Service then does.
+
+The store folder stays and holds exactly two files (`NativeSetAsideNote`):
+
+- `set-aside.bin`: `OpenBlade.NativeSetAside.v1`, a random ID, the UTC time and
+  the reason. Setup writes it before it moves anything.
+- `set-aside-done.bin`: `OpenBlade.NativeSetAsideDone.v1`, the same ID and the
+  digest of the first file. Setup writes it after the last move.
+
+One file alone, a damaged one or anything beside them keeps the managed Service
+stopped, and the message asks for another run of Setup. Older versions do not
+know the names and refuse the store.
+
+With both files the managed Service starts, but it does not know how native left
+the laptop. It holds everything (`SetAsideHold`): it reads and shows the real
+state, sends no change at any start, sign-in, power change, suspend, resume or
+shutdown, and turns the controls off with the reason. The hold uses the gates of
+an unread laptop-control request and of an unread confirmation. Behind them the
+runtime has only a read-only provider (`SetAsideHeldDeviceProvider`), so a path
+that asks no gate cannot write either. The cooling pad is a separate device and
+asks the hold itself.
+
+Two user actions pass, each after a fresh read and the usual checks:
+
+- **Set fans to Automatic** sends that one command. It is not saved as a setting,
+  and the hold stays.
+- **Apply my settings** ends the hold for good and applies the saved settings. The
+  app does not offer it yet.
+
+The end is one file, `%ProgramData%\OpenBlade\set-aside-released`, with the ID
+of the note. The Service writes it before the first change. If it cannot, it sends
+nothing. If OpenBlade stops after writing it, the next start is what it is after
+any interrupted change, and nothing is sent again. A missing or damaged file, or
+another ID, means that the hold stands.
+
 #### Folders in Program Files
 
 Setup replaces the installation through `OpenBlade.installing.<id>` (the new

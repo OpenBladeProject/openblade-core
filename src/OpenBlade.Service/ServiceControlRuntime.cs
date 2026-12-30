@@ -597,7 +597,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     private TaskCompletionSource? leasedActivationsDrained;
     private readonly IPowerStateProvider powerStateProvider;
     private readonly IStatusSubscriptionHub subscriptionHub;
-    private readonly IVerifiedBladeDeviceProvider deviceProvider;
+    private volatile IVerifiedBladeDeviceProvider deviceProvider;
     private readonly IControllerPresenceMonitor controllerPresenceMonitor;
     private readonly DiagnosticHistory history;
     private readonly LowPowerGate lowPowerGate;
@@ -994,8 +994,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         IFanStopBackend? fanStopBackend = null,
         CpuTuningController? cpuTuningController = null,
         ICoolingPadDeviceProvider? coolingPadDeviceProvider = null,
-        string? coolingPadStateDirectory = null)
+        string? coolingPadStateDirectory = null,
+        string? setAsideReleasePath = null)
     {
+        this.setAsideReleasePath = setAsideReleasePath;
         this.nativeHandbackStore = nativeHandbackStore ?? throw new ArgumentNullException(nameof(nativeHandbackStore));
         fanStopController = new(fanStopBackend ?? UnavailableFanStopBackend.Instance);
         userStores = new UserConfigurationStores(
@@ -1106,6 +1108,12 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 throw new InvalidOperationException("The service runtime is already initialized.");
             }
 
+            if (AdoptSetAsideHold())
+            {
+                // The run before this one was held too or knew nothing of what
+                // native left, so there is no managed state to recover.
+                recoveringUnexpectedExit = recoveringManagedRun = false;
+            }
             var initializedAutomation = new ProfileAutomationState(
                 profiles,
                 configuration.Preferences,
@@ -2965,6 +2973,11 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         Func<bool>? stillControlsSession,
         CancellationToken token)
     {
+        if (SetAsideStands && value is not null
+            && (settings ?? FanControlSettings.FromLegacy(value.Value)).Mode == FanMode.Automatic)
+        {
+            return SetHeldFansToAutomaticAsync(stillControlsSession, token);
+        }
         if (GetStatus().ConfirmedState is { HyperBoostActive: not false }
             && value is not null
             && (settings ?? FanControlSettings.FromLegacy(value.Value)).Mode
@@ -3376,6 +3389,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             {
                 return new(ControlOperationStatus.Blocked,
                     "Keyboard brightness input is deferred during a low-power transition.");
+            }
+            if (SetAsideStands)
+            {
+                return new(ControlOperationStatus.Blocked, SetAsideHold.Message);
             }
             PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token)
                 .ConfigureAwait(false);
@@ -19402,8 +19419,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
     private ControlOperationResult PendingWriteBlockedResult(DeviceSubsystem subsystem)
     {
-        string message =
-            $"{subsystem} was not written because OpenBlade must confirm the current laptop state first.";
+        string message = SetAsideStands
+            ? SetAsideHold.Message
+            : $"{subsystem} was not written because OpenBlade must confirm the current laptop state first.";
         history.RecordSummary(ControlOperationStatus.Blocked, message);
         PublishIfChanged(GetStatus() with { Message = message });
         return new ControlOperationResult(ControlOperationStatus.Blocked, message);

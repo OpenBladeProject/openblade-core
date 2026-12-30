@@ -1,0 +1,42 @@
+using System.Globalization;
+using System.Runtime.Versioning;
+
+namespace OpenBlade.NativeCustody;
+
+// Setup set damaged native records aside: the store holds these two notes and
+// nothing else. Native ran, and what it left on the laptop is not known. The
+// second note is published last, so the first one alone is an unfinished move.
+[SupportedOSPlatform("windows")]
+internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
+{
+    internal const string FileName = "set-aside.bin", DoneFileName = "set-aside-done.bin";
+    private const string Header = "OpenBlade.NativeSetAside.v1", DoneHeader = "OpenBlade.NativeSetAsideDone.v1";
+    private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+    private const string Unfinished = "Setup has not finished setting the damaged native records aside. Run Setup again.";
+
+    internal byte[] Encode() => NativeCanonical.Lines(Header, Id, Time, Reason);
+    internal byte[] EncodeDone() => NativeCanonical.Lines(DoneHeader, Id, NativeCanonical.Digest(Encode()));
+
+    // Null when neither note exists: the store is judged as it always was. A
+    // note that is alone, damaged or beside any other entry refuses.
+    internal static NativeSetAsideNote? Read(WindowsNativeEpochFiles files)
+    {
+        byte[]? begun = ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, FileName));
+        byte[]? done = ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, DoneFileName));
+        if (begun is null && done is null) { return null; }
+        if (begun is null || done is null || Directory.EnumerateFileSystemEntries(files.Root).Take(3).Count() != 2)
+        { throw new IOException(Unfinished); }
+        NativeSetAsideNote note;
+        try
+        {
+            string[] fields = NativeCanonical.ParseLines(begun, Header, 4);
+            note = new(fields[0], fields[1], fields[2]);
+        }
+        catch (InvalidDataException error) { throw new IOException(Unfinished, error); }
+        if (!NativeCanonical.IsHex(note.Id, 32) || note.Reason.Length == 0
+            || !DateTime.TryParseExact(note.Time, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+            || !done.AsSpan().SequenceEqual(note.EncodeDone()))
+        { throw new IOException(Unfinished); }
+        return note;
+    }
+}

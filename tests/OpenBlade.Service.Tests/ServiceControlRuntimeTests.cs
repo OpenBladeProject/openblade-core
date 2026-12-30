@@ -31954,6 +31954,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             fanStopBackend: fanStopBackend,
             coolingPadDeviceProvider: coolingPadDeviceProvider,
             coolingPadStateDirectory: coolingPadStateDirectory,
+            setAsideReleasePath: Path.Combine(directory, SetAsideHold.FileName),
             nativeHandbackStore: nativeHandbackStore ?? NativeHandbackStore.Unbound);
         if (initialize)
         {

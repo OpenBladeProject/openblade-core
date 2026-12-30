@@ -9,13 +9,17 @@ internal sealed class PendingWriteConfirmationTracker
     private readonly object gate = new();
     private readonly Dictionary<DeviceSubsystem, PendingWriteConfirmation> entries = [];
 
+    // A set-aside hold blocks every subsystem. It adds no entry, because no
+    // particular write is waiting for a confirmation.
+    internal SetAsideHold? Hold { get; set; }
+
     public bool HasPending
     {
         get
         {
             lock (gate)
             {
-                return entries.Count > 0;
+                return Hold?.Stands == true || entries.Count > 0;
             }
         }
     }
@@ -49,7 +53,8 @@ internal sealed class PendingWriteConfirmationTracker
     {
         lock (gate)
         {
-            return entries.ContainsKey(subsystem)
+            return Hold?.Stands == true
+                || entries.ContainsKey(subsystem)
                 || DeviceSubsystemOrder.IsThermal(subsystem)
                     && (entries.ContainsKey(DeviceSubsystem.Performance)
                         || entries.ContainsKey(DeviceSubsystem.Fans));

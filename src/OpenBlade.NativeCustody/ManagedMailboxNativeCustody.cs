@@ -14,7 +14,10 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     internal IReadOnlyDictionary<string, string> Handbacks { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
     // The binding the Service adopts records with. Its view reopens the namespace
     // custody authenticated; custody itself ends with startup admission.
-    internal NativeHandbackBinding HandbackBinding => files is null || Handbacks.Count == 0 ? NativeHandbackBinding.None : new(Handbacks, files.ReopenLater());
+    internal NativeHandbackBinding HandbackBinding => setAside is not null ? NativeHandbackBinding.None with { SetAside = setAside }
+        : files is null || Handbacks.Count == 0 ? NativeHandbackBinding.None : new(Handbacks, files.ReopenLater());
+    // The records were set aside: there is no history to hold, only this note.
+    private readonly NativeSetAsideNote? setAside;
     private FileStream? writer;
     private readonly List<IDisposable> held = [];
     private readonly Dictionary<string, Generation> generations = new(StringComparer.Ordinal);
@@ -25,9 +28,10 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     // Authenticates every retained native package and managed upgrade this
     // custody admits. Recovery, history and installed-selection checks use it.
     internal INativePackageAuthenticator PackageTrust { get; }
-    private ManagedMailboxNativeCustody(INativePackageAuthenticator trust)
+    private ManagedMailboxNativeCustody(INativePackageAuthenticator trust, NativeSetAsideNote? setAside = null)
     {
         PackageTrust = trust;
+        this.setAside = setAside;
         ownerCommitment = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerAbsent.v2", "verified-native-namespace-absent"));
         namespaceProof = NativeCanonical.Lines("OpenBlade.ManagedNativeNamespace.v2", "native-namespace-absent", ownerCommitment);
     }
@@ -49,12 +53,21 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
             // Startup fails, and SCM tries again until the entry is gone.
             NativeStorePresence.DeletePending => throw new IOException("The native store is being deleted: " + productRoot,
                 new System.ComponentModel.Win32Exception(NativeCustodyAdmission.DeletePending)),
-            NativeStorePresence.Present or NativeStorePresence.Unreadable => new(WindowsNativeEpochFiles.OpenProduct(productRoot), trust),
+            NativeStorePresence.Present or NativeStorePresence.Unreadable => AcquireStore(trust, WindowsNativeEpochFiles.OpenProduct(productRoot)),
             _ => throw new UnreachableException(),
         };
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
-    internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => new(files, trust);
+    internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => AcquireStore(trust, files);
 #endif
+    private static ManagedMailboxNativeCustody AcquireStore(INativePackageAuthenticator trust, WindowsNativeEpochFiles files)
+    {
+        NativeSetAsideNote? note;
+        try { note = NativeSetAsideNote.Read(files); }
+        catch { files.Dispose(); throw; }
+        if (note is null) { return new(files, trust); }
+        files.Dispose();
+        return new(trust, note);
+    }
     // Caller already retains the SAME native writer; this view never releases it.
     internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => new(files, trust, acquireWriter: false);
     private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, bool acquireWriter = true)
