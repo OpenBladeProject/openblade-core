@@ -411,8 +411,11 @@ fn an_unsent_refresh_keeps_the_hold_and_its_release_is_delivered() {
                 }
                 stroke(key(0x43, true), false);
                 let _ = next();
-                // One at a time: a repeat is coalesced into a running one.
                 for _ in 0..2 {
+                    // A repeat is coalesced into the action still running.
+                    while control.0.running.load(SeqCst) != 0 {
+                        std::thread::yield_now();
+                    }
                     stroke(key(0x43, true), true);
                     let _ = next();
                 }
