@@ -75,7 +75,8 @@ enum Decision {
 
 /// Managed's skip rules in its order: the drift exclusion, which never counts
 /// a temporary full charge as drift, then the plan. `own` is the policy
-/// OpenBlade last confirmed; `Mode::Overwrite` applies over any drift.
+/// OpenBlade last confirmed (`Tracker::own_battery_policy`);
+/// `Mode::Overwrite` applies over any drift.
 fn decide(
     classes: Classes,
     mode: Mode,
@@ -122,7 +123,8 @@ fn decide(
 
 impl BatteryPermit {
     /// The change this step's reading calls for, or `None` when it writes
-    /// nothing. A reading that shows the saved intent makes it OpenBlade's own.
+    /// nothing. A reading that shows the saved intent makes it OpenBlade's own,
+    /// and a policy it keeps is reported as changed outside OpenBlade.
     pub(super) fn follow(
         &self,
         follow: &Follow,
@@ -132,18 +134,23 @@ impl BatteryPermit {
         desired: Desired,
     ) -> io::Result<Option<Request>> {
         let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
+        let mut drift = self.drift.lock().map_err(|_| io::ErrorKind::Other)?;
         let decision = decide(
             follow.classes,
             observation.started.mode(&self.sid, follow.mode),
-            observation.own,
+            drift.own_battery_policy(),
             (source, raw, temporary),
             desired,
         );
-        if decision == Decision::Same {
-            observation.own = Some(raw);
-            observation.started.mark(&self.sid);
+        match decision {
+            Decision::Same => {
+                drift.own_battery(Some(raw), temporary);
+                observation.started.mark(&self.sid);
+            }
+            Decision::External => drift.keep_battery(raw),
+            _ => {}
         }
-        drop(observation);
+        drop((drift, observation));
         let change = match &decision {
             Decision::Write(change) => Some(change.clone()),
             _ => None,
@@ -325,13 +332,10 @@ impl Runtime {
             observation.started.mark(sid);
         }
     }
-    /// Forgets the policy OpenBlade last confirmed and for whom, as a Service
-    /// restart does.
+    /// Forgets whose battery startup ended, as a Service restart does.
     #[cfg(test)]
-    pub(in super::super) fn forget_own_battery(&self) {
-        let mut observation = self.battery_observation.lock().unwrap();
-        observation.own = None;
-        observation.started.clear();
+    pub(in super::super) fn restart_battery(&self) {
+        self.battery_observation.lock().unwrap().started.clear();
     }
 }
 

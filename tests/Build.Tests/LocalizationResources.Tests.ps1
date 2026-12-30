@@ -25,10 +25,11 @@ foreach ($project in @(
     }
 }
 
-$publishSource = [IO.File]::ReadAllText((Join-Path $repository 'build\Publish.ps1'))
-if ([regex]::Matches(
-        $publishSource,
-        '--property:OpenBladeIncludePseudoLocalization=false').Count -ne 2) {
+$publishSource = @('Publish.ps1', 'ManagedBuild.ps1' | ForEach-Object {
+        [IO.File]::ReadAllText((Join-Path $repository "build\$_")) }) -join "`n"
+# Every program and the installer window take the switch from one list.
+if ([regex]::Matches($publishSource, '--property:OpenBladeIncludePseudoLocalization=false').Count -ne 1 -or
+    [regex]::Matches($publishSource, '\+ \$script:OpenBladeManagedSwitchesOff').Count -ne 2) {
     throw 'Production publish must suppress pseudo localization for product and installer UI payloads.'
 }
 if ($publishSource.IndexOf(

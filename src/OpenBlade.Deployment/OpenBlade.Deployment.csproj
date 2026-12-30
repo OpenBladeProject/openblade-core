@@ -24,6 +24,7 @@
     <Compile Include="../../build/development-deployment/BurnFixtureCabinet.cs" Link="BurnFixtureCabinet.cs" />
     <Compile Include="../../build/development-deployment/WindowsNativePackageRoleProof.cs" Link="WindowsNativePackageRoleProof.cs" />
     <InternalsVisibleTo Include="OpenBlade.DeploymentBroker" />
+    <InternalsVisibleTo Include="OpenBlade.DeploymentBroker.Tests" />
     <InternalsVisibleTo Include="OpenBlade.NativeInventory.Tool" />
     <InternalsVisibleTo Include="OpenBlade.Setup" />
     <InternalsVisibleTo Include="OpenBlade.Service" />

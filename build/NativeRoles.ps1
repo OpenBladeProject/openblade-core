@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 # Builds the release images of the native roles listed in NativeRoleFeatures.json,
 # with their provenance, notices and corresponding source. The last function runs
 # the steps in order; docs/windows-native-role-build.md explains them.
+. (Join-Path $PSScriptRoot 'BuildIdentity.ps1')
 . (Join-Path $PSScriptRoot 'NativePayload.ps1')
 
 $script:OpenBladeNativeRolePackage = 'tools/openblade-windows-host'
@@ -286,6 +287,27 @@ function New-OpenBladeCrateArchive {
     finally { $stream.Dispose() }
 }
 
+function Get-OpenBladeNativeRoleVersion {
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][ValidateSet('Stable', 'Nightly', 'LocalDev')][string]$BuildChannel,
+        [Parameter(Mandatory)][int]$BuildRevision,
+        [Parameter(Mandatory)][string]$Revision
+    )
+
+    # The version that the images state in the Service status, logs, crash
+    # reports and exports. Only a Nightly adds its channel. A Stable package's
+    # managed programs show the same text, because the SDK appends the revision
+    # there. A local development package does not state its own 65535 version.
+    [xml]$properties = Get-Content -LiteralPath (Join-Path $Repository 'Directory.Build.props') -Raw
+    $base = $properties.SelectSingleNode('//OpenBladeVersion').InnerText
+    if ($BuildChannel -eq 'Nightly') {
+        return (Resolve-OpenBladeBuildIdentity -BaseVersion $base -Channel Nightly -BuildRevision $BuildRevision -SourceRevision $Revision).InformationalVersion
+    }
+    if ($BuildRevision -ne 0) { throw 'Only a Nightly build has a build revision.' }
+    return "$base+$($Revision.Substring(0, 8))"
+}
+
 function Get-OpenBladeNativeRoleFlags {
     param([Parameter(Mandatory)][string]$Repository)
 
@@ -304,6 +326,7 @@ function Build-OpenBladeNativeRoleImages {
         [Parameter(Mandatory)][object[]]$Roles,
         [Parameter(Mandatory)][string]$Revision,
         [Parameter(Mandatory)][string]$Nonce,
+        [Parameter(Mandatory)][string]$ProductVersion,
         [Parameter(Mandatory)][string[]]$Flags,
         [Parameter(Mandatory)][string]$CrateDirectory,
         [Parameter(Mandatory)][string]$CrateConfiguration,
@@ -332,6 +355,8 @@ function Build-OpenBladeNativeRoleImages {
         $env:CARGO_ENCODED_RUSTFLAGS = ($Flags -join [char]31).Replace('<crates>', $CrateDirectory).Replace('<target>', $TargetDirectory)
         $env:OPENBLADE_NATIVE_BUILD_NONCE = $Nonce
         $env:OPENBLADE_NATIVE_SOURCE = $Revision
+        # build.rs refuses a version that is not one of this revision.
+        $env:OPENBLADE_NATIVE_VERSION = $ProductVersion
         foreach ($role in $Roles) {
             $env:CARGO_TARGET_DIR = Join-Path $TargetDirectory $role.role
             $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -376,12 +401,28 @@ function Invoke-OpenBladeNativeRoleReader {
     finally { Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment }
 }
 
+function Get-OpenBladeNativeImageVersion {
+    # One character for each byte of the image.
+    param([Parameter(Mandatory)][string]$Image)
+
+    # build.rs keeps the version in the section .obver. The entry of a section holds its
+    # name, its size at 8 and its place in the file at 20.
+    $entry = $Image.IndexOf(".obver`0`0", 0, [Math]::Min($Image.Length, 4096), [StringComparison]::Ordinal)
+    if ($entry -lt 0 -or $entry + 24 -gt $Image.Length) { return '' }
+    $number = { param([int]$Offset) [BitConverter]::ToUInt32([Text.Encoding]::GetEncoding(28591).GetBytes($Image.Substring($entry + $Offset, 4)), 0) }
+    $size = & $number 8
+    $start = & $number 20
+    if ($size -gt 64 -or $start + $size -gt $Image.Length) { return '' }
+    return $Image.Substring($start, $size)
+}
+
 function Assert-OpenBladeNativeRoleImage {
     param(
         [Parameter(Mandatory)][psobject]$Role,
         [Parameter(Mandatory)][string]$Images,
         [Parameter(Mandatory)][string]$Revision,
         [Parameter(Mandatory)][string]$Nonce,
+        [Parameter(Mandatory)][string]$ProductVersion,
         [Parameter(Mandatory)][string]$Compiler,
         [Parameter(Mandatory)][string[]]$PrivatePath
     )
@@ -404,6 +445,9 @@ function Assert-OpenBladeNativeRoleImage {
     # Latin-1 turns each byte into one character, so text search finds bytes.
     $latin1 = [Text.Encoding]::GetEncoding(28591)
     $bytes = $latin1.GetString([IO.File]::ReadAllBytes($image))
+    # The optimized image is the one that can lose the text, so it is checked here.
+    $version = Get-OpenBladeNativeImageVersion -Image $bytes
+    if ($version -cne $ProductVersion) { throw "The $($Role.role) image keeps the version '$version', not '$ProductVersion'." }
     foreach ($path in $PrivatePath) {
         foreach ($form in @($path.Replace('/', '\'), $path.Replace('\', '/'))) {
             foreach ($encoding in @([Text.Encoding]::UTF8, [Text.Encoding]::Unicode)) {
@@ -429,13 +473,13 @@ function Assert-OpenBladeNativeRolesReproduce {
         [Parameter(Mandatory)][string]$Destination
     )
 
-    # The revision, nonce, features and flags come from the record that ships, so
+    # The revision, nonce, version, features and flags come from the record that ships, so
     # a wrong one there gives other images. Target and profile are fixed.
     $provenance = Get-Content -LiteralPath $ProvenancePath -Raw | ConvertFrom-Json
     if ((Get-OpenBladeCleanRevision -Repository $Repository) -cne $provenance.sourceRevision) { throw 'The recorded revision is not checked out.' }
     if ($Repository -cne $provenance.sourceDirectory) { throw 'The recorded checkout path differs.' }
     [void](Build-OpenBladeNativeRoleImages -Repository $Repository -Roles @($provenance.roles) `
-        -Revision $provenance.sourceRevision -Nonce $provenance.buildNonce -Flags @($provenance.flags) `
+        -Revision $provenance.sourceRevision -Nonce $provenance.buildNonce -ProductVersion $provenance.productVersion -Flags @($provenance.flags) `
         -CrateDirectory $CrateDirectory -CrateConfiguration $CrateConfiguration -TargetDirectory $TargetDirectory -Destination $Destination)
     foreach ($role in @($provenance.roles)) {
         $rebuilt = Get-OpenBladeLowerSha256 -Path (Join-Path $Destination "$($role.binary).exe")
@@ -448,7 +492,9 @@ function Assert-OpenBladeNativeRolesReproduce {
 function New-OpenBladeNativeRolePackage {
     param(
         [Parameter(Mandatory)][string]$Repository,
-        [Parameter(Mandatory)][string]$Output
+        [Parameter(Mandatory)][string]$Output,
+        [Parameter(Mandatory)][ValidateSet('Stable', 'Nightly', 'LocalDev')][string]$BuildChannel,
+        [int]$BuildRevision = 0
     )
 
     if (-not [IO.Path]::IsPathRooted($Output)) { throw 'The output directory must be an absolute path.' }
@@ -458,6 +504,7 @@ function New-OpenBladeNativeRolePackage {
 
     $roles = Read-OpenBladeNativeRoleList -Path (Join-Path $Repository 'build/NativeRoleFeatures.json')
     $revision = Get-OpenBladeCleanRevision -Repository $Repository
+    $productVersion = Get-OpenBladeNativeRoleVersion -Repository $Repository -BuildChannel $BuildChannel -BuildRevision $BuildRevision -Revision $revision
     $pin = [regex]::Match((Get-Content -LiteralPath (Join-Path $Repository 'rust/rust-toolchain.toml') -Raw), '(?m)^channel = "([0-9.]+)"\r?$').Groups[1].Value
     if (-not $pin) { throw 'Missing exact Rust toolchain pin.' }
     Assert-OpenBladeCargoConfigurationAbsent -Directory (Join-Path $Repository 'rust')
@@ -490,15 +537,15 @@ function New-OpenBladeNativeRolePackage {
         }
         $nonce = New-OpenBladeNativeBuildNonce
         $flags = @(Get-OpenBladeNativeRoleFlags -Repository $Repository)
-        $toolchain = Build-OpenBladeNativeRoleImages @source -Roles $roles -Revision $revision -Nonce $nonce -Flags $flags `
-            -TargetDirectory (Join-Path $work 'first') -Destination $images
+        $toolchain = Build-OpenBladeNativeRoleImages @source -Roles $roles -Revision $revision -Nonce $nonce `
+            -ProductVersion $productVersion -Flags $flags -TargetDirectory (Join-Path $work 'first') -Destination $images
         Invoke-OpenBladeNativeRoleReader -Repository $Repository -Images $images -Revision $revision `
             -PackageSource (Join-Path $work 'no-packages')
         $sysroot = & rustc "+$pin" --print sysroot
         if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the pinned Rust toolchain.' }
         $roleRecords = @(foreach ($role in $roles) {
                 Assert-OpenBladeNativeRoleImage -Role $role -Images $images -Revision $revision -Nonce $nonce `
-                    -Compiler $toolchain.Compiler[0] -PrivatePath @($Repository, $work, $sysroot, $env:USERPROFILE)
+                    -ProductVersion $productVersion -Compiler $toolchain.Compiler[0] -PrivatePath @($Repository, $work, $sysroot, $env:USERPROFILE)
                 Copy-Item -LiteralPath (Join-Path $images "$($role.binary).exe") -Destination $staged
             })
 
@@ -519,7 +566,7 @@ function New-OpenBladeNativeRolePackage {
 
         $provenancePath = Join-Path $staged 'OpenBlade.NativeRoles.provenance.json'
         $provenance = [ordered]@{
-            schemaVersion = 1; sourceRevision = $revision; sourceDirectory = $Repository; buildNonce = $nonce
+            schemaVersion = 1; productVersion = $productVersion; sourceRevision = $revision; sourceDirectory = $Repository; buildNonce = $nonce
             target = $script:OpenBladeNativeRoleTarget; profile = 'release'; panic = 'unwind'; staticCrt = $true
             compiler = $toolchain.Compiler; linkerVersion = $toolchain.LinkerVersion; linkerSha256 = $toolchain.LinkerSha256
             msvcVersion = $toolchain.MsvcVersion; windowsSdkVersion = $toolchain.WindowsSdkVersion

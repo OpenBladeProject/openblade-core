@@ -368,7 +368,8 @@ async fn a_copied_verified_status_is_withdrawn_with_the_verification() {
 }
 
 /// A read job that starts and brings back no reading while reads stay
-/// admitted: the keyboard answers nothing.
+/// admitted: the keyboard answers nothing. The pause it starts is over before
+/// the next read (`thermal_pause` has its own tests).
 async fn unanswered_read(rig: &Rig) {
     rig.io.silent.store(true, Ordering::Release);
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -378,6 +379,7 @@ async fn unanswered_read(rig: &Rig) {
         .await;
     assert!(matches!(result, Ok(None)));
     rig.io.silent.store(false, Ordering::Release);
+    rig.source.end_thermal_pause_for_tests();
 }
 
 /// Managed's recorded reasons across failed probes and failed reads: one and
@@ -487,7 +489,7 @@ async fn a_failed_read_of_a_verified_device_is_owed_again_until_the_third() {
 }
 
 /// An adapter sample is owed only for a verified device, and not while the
-/// Fan Stop guardian owns the hardware.
+/// Fan Stop guardian owns the hardware or thermal reads pause.
 #[cfg(feature = "service-power-observation-v1")]
 #[tokio::test]
 async fn an_adapter_sample_needs_a_verified_device_and_undelegated_hardware() {
@@ -515,6 +517,10 @@ async fn an_adapter_sample_needs_a_verified_device_and_undelegated_hardware() {
     startup.set(StartupDisposition::Unresolved);
     assert_eq!(due(), None);
     startup.set(StartupDisposition::Clear);
+    assert_eq!(due(), Some(1));
+    rig.source.pause_thermal_reads_for_tests();
+    assert_eq!(due(), None);
+    rig.source.end_thermal_pause_for_tests();
     assert_eq!(due(), Some(1));
     for _ in 0..MISSES {
         probed(&rig, false);

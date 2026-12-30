@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repository 'build/BuildIdentity.ps1')
+. (Join-Path $repository 'build/ManagedBuild.ps1')
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -10,7 +11,8 @@ $statements = $ast.EndBlock.Statements
 $profileBranches = @($statements | Where-Object { $_.Extent.Text.StartsWith('if ($CpuVoltageValidation)') })
 if ($profileBranches.Count -ne 2) { throw 'Expected profile admission and shared publish-argument branches.' }
 $initialArguments = $statements | Where-Object { $_.Extent.Text.StartsWith('$publishArguments = @(') }
-$versionArguments = $statements | Where-Object { $_.Extent.Text.StartsWith("if (`$buildIdentity.Channel -ne 'Stable')") }
+$versionArguments = $ast.Find({ $args[0].Extent.Text.StartsWith('$publishArguments += Get-OpenBladeManagedProgramArguments ') }, $true)
+$nativeOutput = 'native'
 $gate = [scriptblock]::Create($profileBranches[0].Extent.Text)
 $arguments = [scriptblock]::Create($initialArguments.Extent.Text + "`n" +
     $profileBranches[1].Extent.Text + "`n" + $versionArguments.Extent.Text)

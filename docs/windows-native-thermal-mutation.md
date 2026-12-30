@@ -1142,8 +1142,11 @@ Native differs from managed here in these ways:
     since an exit in flight finishes. The job's cancellation ends it, so it
     takes no time from a Stop.
   - A refused exit, or one its window has no time for, sent nothing and is
-    tried again after 2 s. Managed makes one attempt for each session, but only
-    once its own observation admits it. After any other end, a possible
+    tried again after 2 s. While a request of the exit gets no reply, the waits
+    grow to 15 s, as for
+    [the fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back).
+    Managed makes one attempt for each session, but only once its own
+    observation admits it. After any other end, a possible
     submission included, there is no other attempt.
   - One refusal can last: while another user's store is the latest capture, it
     cannot write the entering session's rows. The exit is then asked again every
@@ -3410,9 +3413,9 @@ decides from those readings, not from the retained status:
 - A policy that already matches the saved limit and protection is recorded as
   OpenBlade's own and leaves no journal row.
 - A policy that is neither the saved one nor the last one OpenBlade confirmed
-  was changed outside OpenBlade. It is kept, with managed's "Automatic battery
-  profile application is paused because the setting changed outside
-  OpenBlade." A user's activation applies over it, and so does that user's
+  was changed outside OpenBlade. It is kept and published in
+  `externalChanges`, with managed's "Automatic battery profile application is
+  paused because the setting changed outside OpenBlade." A user's activation applies over it, and so does that user's
   battery startup. After a Service restart nothing is OpenBlade's own until a
   reading matches or a setter is confirmed.
 - A user's battery startup lasts until OpenBlade has matched or confirmed that
@@ -3455,8 +3458,6 @@ Differences from managed:
   above. Managed cancels the charge.
 - A competing controller refuses the battery step, as it refuses every native
   write. Managed writes the battery policy beside one.
-- A battery policy changed outside OpenBlade is kept, but is not reported in
-  `externalChanges`.
 - A battery policy that firmware still shows as OpenBlade last confirmed it is
   followed at every trigger, a save and the first trigger after a save that
   was only stored included. Managed reads its own previous value there as a
@@ -3729,6 +3730,13 @@ and stops on ambiguity.
 
 Native differs from managed in these ways:
 
+- Battery. Between reconciliations the battery policy and the temporary full
+  charge are compared with their last readings only, so a value that already
+  differed when the Service started is not reported. The battery step compares
+  the policy with the saved one: it applies the saved policy, or keeps a policy
+  set outside OpenBlade and reports it. It compares no temporary full charge,
+  and leaves one that OpenBlade did not start on, unreported if it was on at
+  the start. Managed reports that one and cancels it.
 - Convergence. Managed's convergence loop reconverges confirmed drift under
   MaintainDesiredState (above). Without `service-thermal-convergence-v1`
   native has none, so a subsystem stays excluded until a reconciliation
@@ -4163,15 +4171,18 @@ aborts, or whose step is dropped past `RECONCILE_MARGIN`, still leaves the
 rearmed status published; a client disconnect drops nothing. After a
 rearm the next evaluation of the same drift reserves a fresh claim.
 The drift reapply is one reconciliation scoped to the drifted
-subsystems native tracks, performance and fans, ordered as managed's
-transition order and overwriting the drift. Each step keeps its own capture,
+subsystems native tracks, performance, fans and the battery policy, ordered as
+managed's transition order and overwriting the drift. Each step keeps its own capture,
 write admission, readback and stop-on-ambiguity path, and spends no claim.
 Manual fans on both sides of a performance reapply block both, with
-managed's per-subsystem reasons. The reply names what was reapplied and
+managed's per-subsystem reasons; a changed battery policy is still reapplied. The reply names what was reapplied and
 what is still changed, with each remaining subsystem's reason.
 
 Native differs from managed in these ways:
 
+- A temporary full charge that OpenBlade did not start is left on. The reply
+  then names Battery as still changed with the battery step's reason, and the
+  saved policy is not written. Managed cancels the charge.
 - A caller outside the control session is closed without a reply, as for
   every mutation, where managed replies Blocked.
 - The request capture precedes the pending and ledger checks, so a

@@ -161,8 +161,9 @@ mode, with Automatic and with manual fans, and publishes `null` levels; it
 never carries earlier levels into that result. RPM, targets,
 GPU offsets and live sensors remain unobserved. The same feature compiles the
 [functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
-of the source-reviewed models, which only the installed read source calls
-(`service-mailbox-observation-v1`).
+of the source-reviewed models and
+[their ordinary read](windows-native-model-contracts.md#reading-the-other-models),
+which only the installed read source calls (`service-mailbox-observation-v1`).
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed
@@ -277,8 +278,9 @@ jobs, with or without the query, keep at most one answered ID per command out
 of the pool and never exhaust it at any interval (`transaction_tests`). A read
 whose exchange keeps failing quarantines one ID each time: about 253 failed
 reads exhaust the pool (about 173 after a start whose journal seeds the full
-80 IDs, see below), 8.5 minutes at the 2 s subscription poll or 21 minutes
-at 5 s. Before reclamation the pool ran out after
+80 IDs, see below). That would be 8.5 minutes at the 2 s subscription poll, so
+unanswered reads [pause](#phase-10n-ownership-binding) and the
+pool lasts over 20 hours. Before reclamation the pool ran out after
 about 15 minutes 45 seconds of one job every 15 seconds. The packaging refusal
 is unchanged.
 
@@ -293,6 +295,58 @@ pin the codec and the published value against managed. Their recorder is
 `RazerReport.ValidateResponse` calls the same Rust codec, so the envelope-failure
 rows compare Rust with itself; only the payload decode and the status rows are
 independent managed evidence.
+
+#### Battery and laptop-control readings
+
+A Service built with `service-battery-policy-v1` also reads the charge policy
+(`07/92`) and the temporary full charge (`07/8F`) with its own observations,
+and one built with `service-one-shot-laptop-controls-v1` reads the startup
+animation (`0F/98`), the function-key mode (`02/86`) and Gaming Mode
+(`00/88`), as managed `ReadFullDeviceObservationAsync` does. The first read
+after start, which the Service makes for itself, publishes them, so the tray's
+battery and laptop controls and the Agent's function row work before any
+request. They are the getters the write recipes read back with, on exact
+RZ09-0581; the read sends no setter.
+
+They follow every other query of the read job, in managed's order, share one
+second, and never take the job's last 500 ms. A getter whose
+exchange no longer fits is not sent and stays due. A reply that carries no
+value, such as a FAILED status or a policy this model does not have, leaves its
+own member unknown. The battery is known only while both of its getters are, as
+in managed: this model's temporary charge changes how its policy reads. An exchange that does not complete seals the Reader, so
+the getters after it wait for the next job; the thermal reading stands.
+
+Each getter is read under every new read admission and then at most every ten
+seconds while a client observes, managed's `FullObservationInterval`. With no
+client, native does not read an answered getter again. Managed does while it
+maintains desired state or a transition is pending: its periodic loop then reads
+the full state every 15 seconds. So with no client connected, native notices a
+battery change from outside, or the end of a full charge, only at the next
+client's observation. A getter whose
+exchange did not complete waits 10, 20, 40, 80 and 160 seconds, and after six in
+a row it is not sent again until the next session, power or suspend notice or a
+new device proof: each one keeps its transaction ID out of the pool. Managed
+retries every ten seconds without an end. Five answered getters take three
+reserved pairs per job and return them, so repeated reads burn no ID.
+
+The laptop-control values belong to the verified device: a device that is no
+longer verified has none until the next read job reads them, also when a write's
+own reading verifies it first. The battery is published inside `confirmedState`
+and retired with it. The newest value of each battery getter is the published
+one, whether a request or an observation read it, for at most 15 seconds: the
+interval and the confirmed state's own retention. A reading settles no unresolved write. A pending battery
+row or laptop-control record keeps its pause until its own reconciliation.
+
+A policy or temporary charge that differs from its last reading is an external
+change (`externalChanges` 2) unless OpenBlade confirmed or submitted it, and a
+temporary full charge that ends ends OpenBlade's request for it without one.
+See [lifecycle reconciliation](windows-native-thermal-mutation.md#lifecycle-reconciliation)
+for how changes are held.
+
+The rows in `tests/data/control-reading-native-frames.json` are the statuses a
+freshly started Service publishes; the tray test
+`NativeControlReadingFramesEnableTheBatteryAndLaptopControls` decodes them
+and checks that each control is enabled.
 
 #### Keyboard Driver mode ownership
 
@@ -380,7 +434,16 @@ within the interval, every 15 s brings one `00/84` exchange, with a reader
 stop and restart and their fresh admissions, when the keyboard is already in
 Driver mode. With no ObserveState in the last 5 s the device is unverified and
 a due step starts no job. A step failure continues the
-loop, and only fatal admission evidence stops the Service. A tick that finds a
+loop, and only fatal admission evidence stops the Service. After a step whose
+read or write got no reply, the next ones read and write nothing for 15 s, then
+30 s, doubling up to 5 minutes, since each unanswered request spends a
+transaction ID until the Service restarts (`step_spacing`). The status is
+already unknown by then. The wait ends when any read confirms the mode, when a
+thermal read is answered after one that was not, and at a session, power or
+suspend notice; the next step then runs at its usual time, and if it gets no
+reply either, the one after it 15 s later. The release to
+Normal at a suspend and at Stop does not wait. Managed's step runs every 15 s
+all the same, because its IDs start again with each session. A tick that finds a
 request holding the mutation gate tries again at the next tick. A
 recovery-only read lease never activates a write, so the step does not run
 there at all.
@@ -1361,8 +1424,9 @@ Known differences from managed:
   withdraws the verification, as managed's `ObservationFailureThreshold`
   does; a stalled enumeration is no probe. The Service owes itself one
   read-only observation under each new read admission, and while the device
-  is unverified and the probe finds it, at most one every 15 s; none in
-  steady state. Native also withdraws it in low power. See
+  is unverified and the probe finds it, at most one every 15 s, and less often
+  while unanswered reads pause; none in steady state. Native also withdraws
+  it in low power. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
 - One observation or write job uses the device at a time (the read lane,
   `ReadSource::enter_observation`). An ObserveState that finds another job on
@@ -2064,9 +2128,65 @@ the only protection. Managed restarts its finite IDs at 1 for every reopened
 session after a poisoned one; native does not, because the mailbox outlives
 the handle and the process.
 
-A read whose exchange keeps failing still spends one ID per job. A thermal,
-battery or temporary-charge request then refuses with its transaction-capacity
-reason, even when the baseline read is the first reservation to fail; read jobs
+A read whose exchange keeps failing still spends one ID per job, so ordinary
+thermal reads pause from the second in a row that was sent and not answered:
+15 s, doubling with each further one up to 5 minutes (`thermal_pause`). One
+missed reply alone pauses nothing, and the next poll reads again. A confirmed
+read ends the pause. One pause covers the tray's polls and the Service's own
+reads. So a laptop that answers again is noticed up to 5 minutes late. After a
+session, power or suspend notice it is 15 s: the first unanswered read after
+one waits only that long, and the next goes on where the pause was, which costs
+at most one more ID for each notice. On a device that answers nothing, the 254
+IDs last over 20 hours for these reads alone. Managed has no such pause, since
+it starts its IDs again with each session.
+
+A laptop without a reviewed usage pair has the pause of its
+[kept collection](windows-native-model-contracts.md#transaction-ids-on-the-1f-models)
+instead, and never both. It starts after the first failure, and a notice does not
+shorten it. With 31 IDs, a collection that never answers is read for 1 hour and
+48 minutes with Custom levels and maximum fans, 1 hour and 53 minutes with Custom
+levels alone, and 1 hour and 58 minutes without Custom.
+
+Two loops write by themselves and would otherwise try again every second or
+two: the [fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back) and
+[HyperBoost's exit after the cooling pad left](windows-native-thermal-mutation.md#exit-after-the-pad-left).
+While a request of theirs gets no reply, they wait 1, 2, 4, 8 and then 15 s
+between tries, the exit at least its usual 2 s (`step_spacing`). A notice starts
+that wait over in the same way. With an active
+curve the 254 IDs then last 62 minutes instead of a few.
+
+The keyboard Driver-mode owner reads `00/84` twice in 15 s with the special
+keys composed, so alone it would use the 254 IDs in about half an hour. After a
+step the device did not answer, its next one waits 15, 30, 60, 120, 240 and
+then 300 s. The IDs then last over 20 hours beside nothing else, 10 hours
+beside a client that polls, and 57 minutes beside that client and an active
+curve. See [the owner's step](#keyboard-driver-mode-ownership).
+
+One case has no wait of its own: automatic Fan Stop tries to enter once the
+laptop has been cool for its set time, 30 s by default and 1 s at the least,
+and only while the last adapter reading is under 15 s old, so a device that
+stops answering costs it one try, or up to 15 at the 1 s setting.
+
+The look at an [interrupted fan change](windows-rust-native-fans.md#interrupted-fan-changes) keeps
+its fixed 15 s while the change is open, because every other write waits for it.
+On a device that answers nothing it uses up the 254 IDs in about an hour.
+
+- These read at once, and count when they are not answered: an ObserveState
+  that asks for no live reading (the tray's "Check current state", and the
+  Session Agent's one read after an unclear shortcut); the first read under a
+  new read admission; and a change, with its own preread and readback. The
+  tray's polls always ask for a live reading, which is how the Service tells
+  them apart.
+- A read that sent nothing, got a complete reply that confirms nothing, was
+  canceled before its deadline or lost its admission neither starts nor
+  lengthens the pause. A canceled read may still have spent an ID.
+- A poll during the pause sends nothing and is answered as one whose read
+  failed: with battery power, temperatures and a fan pair still inside its
+  retention, over the last status. It is never shown as a fresh read and is
+  not counted as a read failure.
+
+Once the IDs are used up, a thermal, battery or temporary-charge request
+refuses with its transaction-capacity reason, even when the baseline read is the first reservation to fail; read jobs
 publish no reading. Pinned records no longer exhaust the pool. A fan record's
 pins return once a durable row closes it: its own Automatic proof (50 or 51),
 its known-unsubmitted Prepared row (6), or a newer owner's 30 or 50 row. A
@@ -2212,7 +2332,7 @@ projections are in `service_status/observation.rs`.
 
 | Member | Managed | Consumer | Native |
 |---|---|---|---|
-| `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build adds `+` and the first eight digits of its source revision; another build has no revision to state. The build fails when the element is missing or repeated |
+| `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build states the version that the package scripts name, with a Nightly's channel; another build has neither a channel nor a revision to state. The build fails when the element is missing or repeated, or when a bound build names no version of this product and revision |
 | `firmwareCompatibility` | `Tested` (1) for a BIOS version in `ValidatedBiosVersions`, else `ModelScoped` (4) | Diagnostics; only `UntestedBlocked` and `UntestedAllowed` change the Tray | The same list for RZ09-0581, from the BIOS version the host check read. Any other host is `Unknown` (0). It admits nothing |
 | `unconfirmedWrites` | The subsystems with a write that may have been submitted and that no read confirmed | The Tray's "State not confirmed" and, without a `controlsOffReason`, "Check current state"; the Agent's profile roles hold | See below |
 | `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`). 3 needs `service-power-observation-v1` |
@@ -2258,15 +2378,16 @@ Differences from managed:
   power-setting notice, such as the display turning off, does not end it). See
   [a late status refresh](#a-late-status-refresh).
 - Managed counts a read failure at its next observation, which the tray or the
-  periodic loop asks for. A verified native device whose read failed owes one
-  read every 15 s until it succeeds or the third fails.
+  periodic loop asks for. A verified native device whose read failed owes the
+  next one when the pause after a failed read ends, until one succeeds or the
+  third fails. With an unanswering device that is about 45 to 55 s, where
+  managed's third failed poll takes a few seconds.
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
-- `serviceVersion` names no package channel. Managed shows `X.Y.Z` for a Stable
-  package, `X.Y.Z-nightly.N+<rev>` for a Nightly and `65535.x.y.z+<rev>` for a
-  local development deployment. Native shows `X.Y.Z` in each, with `+<rev>` when
-  the build is bound to a source revision: the package scripts name the channel
-  after the build.
+- `serviceVersion` is managed's for a Stable package (`X.Y.Z+<rev>`) and a Nightly
+  (`X.Y.Z-nightly.N+<rev>`). For a local development deployment managed shows
+  `65535.x.y.z+<rev>` and native `X.Y.Z+<rev>`. See
+  [the version the images state](windows-native-role-build.md#the-version-the-images-state).
 
 ### A late status refresh
 

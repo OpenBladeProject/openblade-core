@@ -44,7 +44,10 @@
 //!   managed applies a lifecycle candidate then (14552-14558).
 use super::*;
 use crate::discovery::performance::LightingReading;
-use crate::installed::readiness::mailbox_read::ReadSource;
+use crate::installed::readiness::mailbox_read::{
+    ReadSource,
+    step_spacing::{PERIODIC, Spacing},
+};
 use crate::installed::readiness::thermal_mutation::{
     Capture, controller_named, is_competing_controller,
 };
@@ -106,6 +109,8 @@ pub(super) struct Ownership {
     yielded: Cell<bool>,
     /// A message for the next origin step to publish.
     notice: Cell<Option<&'static str>>,
+    /// The wait after a restore pass the device did not answer.
+    spacing: Spacing,
     /// Origin ticks since the last restore pass.
     ticks: Cell<u32>,
     /// The low-power generation the last tick read (`Runtime::lighting_boundary`);
@@ -557,7 +562,9 @@ impl Runtime {
     /// 3. any suppression returns without a write;
     /// 4. a yield relinquishes or pauses (`yield_lighting`), and a write in
     ///    doubt is only read, so the next tick may go on;
-    /// 5. an unclassified power class keeps the candidate;
+    /// 5. an unclassified power class keeps the candidate, and so does a pass
+    ///    that waits because the device did not answer the last ones
+    ///    (`step_spacing`), which asks for no class;
     /// 6. an Off candidate writes only if the keyboard does not read Off;
     /// 7. an owned renderer is kept unless this is a correction or a change's
     ///    new lighting (managed
@@ -570,7 +577,11 @@ impl Runtime {
     /// submitted publishes `Faulted` and is not retried, and an uncertain one
     /// latched the doubt, which the next request resolves read-only. Only
     /// fatal admission evidence is an error.
-    pub(super) async fn restore_lighting(&self, mailbox: &MailboxSource) -> io::Result<()> {
+    pub(super) async fn restore_lighting(
+        &self,
+        mailbox: &MailboxSource,
+        now: Instant,
+    ) -> io::Result<()> {
         verify_retained_failure(&self.fatal)?;
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(());
@@ -639,6 +650,11 @@ impl Runtime {
                     return Ok(());
                 }
             };
+        let spacing = &lighting.ownership.spacing;
+        let before = reader.answers();
+        if spacing.waits(before, now) {
+            return Ok(());
+        }
         let deadline = Instant::now() + RESTORE_BUDGET;
         if lighting.latched() {
             let read = self
@@ -657,11 +673,15 @@ impl Runtime {
             .await?
         {
             Ok(power) => power,
-            Err(_) => return Ok(()),
+            Err(_) => {
+                spacing.failed(PERIODIC, before, reader.answers(), now);
+                return Ok(());
+            }
         };
         // Consumed before the write; another pair's candidate stays.
         let carried = pending.and_then(|_| lighting.pending.borrow_mut().take());
         if !correction && !change && lighting.renderer().is_some() {
+            spacing.answered();
             return Ok(());
         }
         let off = requested
@@ -680,9 +700,11 @@ impl Runtime {
             .await?;
         let outcome = permit.map(|permit| permit.job.outcome());
         if lit.outcome.status == APPLIED {
+            spacing.answered();
             lighting.ownership.notify(policy::RESTORE_APPLIED);
         } else if outcome.as_ref().is_none_or(unsent) {
             // Refused before submission: still owed.
+            spacing.failed(PERIODIC, before, reader.answers(), now);
             if let Some(carried) = carried {
                 *lighting.pending.borrow_mut() = Some(carried);
             }

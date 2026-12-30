@@ -820,7 +820,7 @@ impl Runtime {
     #[cfg(test)]
     pub(in super::super::super) fn restart_drift(&self) {
         *self.drift.lock().unwrap() = Default::default();
-        self.forget_own_battery();
+        self.restart_battery();
         #[cfg(feature = "service-lighting-restore-v1")]
         self.restart_lighting();
         self.startup.borrow_mut().clear();

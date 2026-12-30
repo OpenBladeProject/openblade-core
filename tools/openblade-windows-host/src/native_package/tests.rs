@@ -298,7 +298,13 @@ fn public_projection_matches_csharp_canonical_bytes_and_authenticates_original_s
         );
     }
     assert!(
-        authenticate_projection(&b, &bytes(&v, "manifest"), &bytes(&v, "wrongDomain")).is_err()
+        authenticate_projection(
+            &b,
+            RELEASE_KEYS,
+            &bytes(&v, "manifest"),
+            &bytes(&v, "wrongDomain")
+        )
+        .is_err()
     );
 }
 #[test]

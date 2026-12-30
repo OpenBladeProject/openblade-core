@@ -1,5 +1,6 @@
 mod kept;
 mod managed_replay;
+mod reading;
 
 use super::{functional::*, *};
 use crate::discovery::{
@@ -42,6 +43,8 @@ enum Answer {
     Refused,
     /// The reply of the last getter that another collection left unanswered.
     Stale,
+    /// `Laptop::script`'s reply to this request.
+    Scripted,
 }
 
 struct Collection {
@@ -95,6 +98,9 @@ struct Laptop {
     /// Every ID sent, in order, with its collection.
     ids: RefCell<Vec<(usize, u8)>>,
     unanswered: RefCell<Option<Frame>>,
+    /// Requests and their replies in the managed trace's notation, such as
+    /// `0D/87 010100` and `010101`, `lost` or `!05`.
+    script: RefCell<Vec<(String, String)>>,
     log: RefCell<Vec<String>>,
     /// Runs after each line is logged.
     hook: RefCell<Option<Hook>>,
@@ -143,6 +149,7 @@ impl Laptop {
             transactions: Transactions::new(),
             ids: RefCell::default(),
             unanswered: RefCell::default(),
+            script: RefCell::default(),
             log: RefCell::default(),
             hook: RefCell::default(),
             cancelled: AtomicBool::new(false),
@@ -424,6 +431,13 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02X}")).collect()
 }
 
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+        .collect()
+}
+
 impl CollectionPort {
     fn trace(&self, request: &Frame, result: &str) {
         let (class, command) = (request[7], request[8]);
@@ -467,15 +481,15 @@ impl Port for CollectionPort {
             }
         };
         let [profile, channel] = [request[9], request[10]];
-        let good = |payload: [u8; 4]| reply(&request, 2, &payload);
+        let good = |payload: &[u8]| reply(&request, 2, payload);
         let frame = match answer {
-            Answer::Selectors(mode, fan) => good([profile, channel, mode, fan]),
-            Answer::Profile(other) => good([other, channel, 0, 0]),
-            Answer::Channel(named) => good([profile, named, 0, 0]),
+            Answer::Selectors(mode, fan) => good(&[profile, channel, mode, fan]),
+            Answer::Profile(other) => good(&[other, channel, 0, 0]),
+            Answer::Channel(named) => good(&[profile, named, 0, 0]),
             Answer::Status(status) => reply(&request, status, &[profile, channel, 0, 0]),
             Answer::Length(length) => reply(&request, 2, &[profile, channel, 0, 0, 0][..length]),
             Answer::Framed(prefix, length) => {
-                let mut frame = good([profile, channel, 0, 0]);
+                let mut frame = good(&[profile, channel, 0, 0]);
                 frame[0] = prefix;
                 self.trace(&request, "framed");
                 self.pending = Some(Some((length, frame)));
@@ -484,13 +498,33 @@ impl Port for CollectionPort {
             Answer::Silence => {
                 self.laptop
                     .unanswered
-                    .replace(Some(good([profile, channel, 0, 0])));
+                    .replace(Some(good(&[profile, channel, 0, 0])));
                 self.pending = Some(None);
                 self.trace(&request, "lost");
                 return Ok(());
             }
             Answer::Refused => unreachable!(),
             Answer::Stale => self.laptop.unanswered.borrow().unwrap(),
+            Answer::Scripted => {
+                let arguments = &request[9..9 + usize::from(request[6])];
+                let asked = format!("{:02X}/{:02X} {}", request[7], request[8], hex(arguments));
+                let script = self.laptop.script.borrow();
+                let Some((_, answer)) = script.iter().find(|(request, _)| *request == asked) else {
+                    panic!("an unscripted getter: {asked}");
+                };
+                match answer.as_str() {
+                    "lost" => {
+                        self.pending = Some(None);
+                        self.trace(&request, "lost");
+                        return Ok(());
+                    }
+                    refused if refused.starts_with('!') => {
+                        let status = u8::from_str_radix(&refused[1..], 16).unwrap();
+                        reply(&request, status, arguments)
+                    }
+                    payload => good(&unhex(payload)),
+                }
+            }
         };
         self.pending = Some(Some((90 + usize::from(channel & 1), frame)));
         if frame[1] == 2 {
@@ -1462,6 +1496,9 @@ async fn a_candidate_carries_no_other_report() {
         (0x0D, 0x01),
         (0x07, 0x82),
         (0x0D, 0x83),
+        (0x0D, 0x81),
+        (0x0D, 0x07),
+        (0x07, 0x92),
         (0x07, 0x0F),
     ] {
         let refused = found.submit_for_tests(
@@ -1486,19 +1523,40 @@ async fn a_candidate_carries_no_other_report() {
     assert_eq!(laptop.ids.borrow().len(), sent + 1);
     found.retire().await.unwrap();
 
-    // Neither file builds a report or names a setter.
+    // The getters of the ordinary read need the collection's own coherent
+    // answer, and go to it alone.
+    for getter in [(0x0D, 0x87), (0x07, 0x8F)] {
+        for answered in [false, true] {
+            let mut found = laptop.discover().await.unwrap();
+            if !answered {
+                found.forget_answer_for_tests();
+            }
+            let sent = found.submit_for_tests(
+                Transfer::SendGetter(frame(getter.0, getter.1)),
+                laptop.limit(EXCHANGE),
+            );
+            assert_eq!(sent.is_ok(), answered);
+            found.retire().await.unwrap();
+        }
+    }
+
+    // No file builds a report or names a setter.
     for source in [
         include_str!("functional.rs"),
+        include_str!("functional/read.rs"),
         include_str!("windows/functional.rs"),
     ] {
         for name in [
             "RazerReport",
             "encode_report",
-            "Preset",
-            "Set::",
+            "SendMutation",
+            "setter(",
             "mutation::",
         ] {
-            assert!(!source.contains(name), "{name}");
+            let code = source
+                .lines()
+                .filter(|line| !line.contains("Transfer::SendMutation(_) =>"));
+            assert!(!code.into_iter().any(|line| line.contains(name)), "{name}");
         }
     }
 }

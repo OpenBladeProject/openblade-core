@@ -82,6 +82,10 @@ fn policy_rows(rig: &Rig) -> Vec<(String, u64)> {
 fn progress(rig: &Rig) -> Vec<u64> {
     policy_rows(rig).into_iter().map(|(_, p)| p).collect()
 }
+/// The changes outside OpenBlade the status reports.
+async fn external(rig: &Rig) -> Value {
+    rig.get().await["status"]["externalChanges"].clone()
+}
 fn paused(reply: &Value) -> bool {
     let message = reply["result"]["message"].as_str().unwrap();
     message.ends_with(PAUSED_BATTERY)
@@ -400,6 +404,7 @@ async fn a_policy_changed_outside_openblade_is_kept_until_an_explicit_request() 
     let message = reply["result"]["message"].as_str().unwrap();
     assert!(message.ends_with(PAUSED_BATTERY), "{reply}");
     assert_eq!((policy(&rig), setters(&rig)), (AT_60, (0, 0)));
+    assert_eq!(external(&rig).await, json!([2]));
     // Nothing of the preserved policy is journaled.
     assert_eq!(progress(&rig), [0; 0]);
     let explicit = rig
@@ -410,6 +415,7 @@ async fn a_policy_changed_outside_openblade_is_kept_until_an_explicit_request() 
         ))
         .await;
     assert_eq!(explicit["result"]["status"], 1, "{explicit}");
+    assert_eq!(external(&rig).await, json!([]));
     unplug(&rig);
     tick(&rig).await;
     assert_eq!((policy(&rig), setters(&rig)), (OFF, (2, 0)));

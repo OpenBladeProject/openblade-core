@@ -403,7 +403,8 @@ async fn a_performance_reapply_runs_no_fan_step() {
 /// Managed's manual-fan bridge on either power source: manual fans read
 /// back and saved manual fans leave a performance reapply unconfirmable, so
 /// neither subsystem runs, each with managed's reason, and nothing is
-/// written. Fans OpenBlade set manual on battery are its own, so only the
+/// written. A changed battery policy is not part of the bridge and is still
+/// reapplied. Fans OpenBlade set manual on battery are its own, so only the
 /// preset reads as changed there; a Fixed intent under Custom, which no
 /// recipe applied, leaves both.
 #[tokio::test]
@@ -451,6 +452,24 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
             json!({"status":2,"message":format!("OpenBlade could not reapply the changed settings. Still changed: {names}. {reasons}")})
         );
         assert_eq!(writes(&rig), written);
+        let saved = rig.port.state.lock().unwrap().battery_raw;
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            state.battery_raw = 0x80 | 60;
+            state.temporary_raw = 0;
+        }
+        MailboxSource::Reader(rig.reader.clone())
+            .drift()
+            .lock()
+            .unwrap()
+            .keep_battery(0x80 | 60);
+        let result = reapply(&rig, 2).await;
+        assert_eq!(
+            result,
+            json!({"status":2,"message":format!("OpenBlade reapplied Battery. Still changed: {names}. {reasons}")})
+        );
+        assert_eq!(rig.port.state.lock().unwrap().battery_raw, saved);
+        assert_eq!(writes(&rig), written + 1);
         if battery {
             // The owner's selector is gone, so Stop keeps its evidence.
             assert!(rig.drain().await.is_err());

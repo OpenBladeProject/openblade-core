@@ -458,10 +458,13 @@ struct Reconciled {
     // Blocked.
     #[cfg(feature = "service-thermal-convergence-v1")]
     refused_last: bool,
-    // Each step that ran or was deferred, with its reply, in step order
-    // (`reapply`).
+    // Each thermal step that ran or was deferred, with its reply, in step
+    // order (`reapply`).
     #[cfg(feature = "service-thermal-convergence-v1")]
     outcomes: Vec<(Step, Outcome)>,
+    // The battery step's reply, or the low-power deferral that stopped it.
+    #[cfg(feature = "service-thermal-convergence-v1")]
+    battery: Option<Outcome>,
     message: String,
     snapshot: Option<Snapshot>,
 }
@@ -504,6 +507,8 @@ impl Reconciled {
             refused_last: !exit.possible,
             #[cfg(feature = "service-thermal-convergence-v1")]
             outcomes: Vec::new(),
+            #[cfg(feature = "service-thermal-convergence-v1")]
+            battery: None,
             message: stepped.outcome.message,
             snapshot: stepped.snapshot,
         }
@@ -1018,8 +1023,8 @@ impl Runtime {
         };
         let transition =
             thermal_drift::Transition::new(self.drift.clone(), mode, resume, Instant::now());
-        // A convergence attempt runs only the subsystems it declared, so it
-        // never runs the battery boundary's HyperBoost exit or the battery step.
+        // A scoped attempt runs only the subsystems it declared, so it never
+        // runs the battery boundary's HyperBoost exit.
         #[cfg(feature = "service-thermal-convergence-v1")]
         let scoped = scope.is_some();
         #[cfg(not(feature = "service-thermal-convergence-v1"))]
@@ -1265,7 +1270,8 @@ impl Runtime {
         // thermal subsystems, whatever their own drift excluded. A fenced
         // store, an unfinished step or low power stops it with the rest.
         let thermal = steps.len();
-        let battery = !scoped && !unfinished && !deferred && !storage.pending();
+        let declared = transition.declares_battery();
+        let battery = declared && !unfinished && !deferred && !storage.pending();
         if battery {
             let followed = self
                 .battery_step(
@@ -1287,9 +1293,10 @@ impl Runtime {
             steps.extend(followed.step);
         }
         // Managed's transition applies the lighting last. It depends on
-        // nothing the battery step wrote, but a fenced store stops it too.
+        // nothing the battery step wrote, but a fenced store stops it too. A
+        // scoped attempt never declares it.
         #[cfg(feature = "service-lighting-restore-v1")]
-        let lighting = battery && !unfinished && !deferred && !storage.pending();
+        let lighting = battery && !scoped && !unfinished && !deferred && !storage.pending();
         #[cfg(feature = "service-lighting-restore-v1")]
         let drawn = Drawn::default();
         #[cfg(feature = "service-lighting-restore-v1")]
@@ -1334,7 +1341,11 @@ impl Runtime {
         #[cfg(test)]
         self.step_replies
             .replace(steps.iter().map(|(s, _)| s.outcome.clone()).collect());
-        let ran = !unfinished && !deferred && thermal == order.len() && (lighting || scoped);
+        let ran = !unfinished
+            && !deferred
+            && thermal == order.len()
+            && battery == declared
+            && (lighting || scoped);
         // The convergence outcomes below pair order with its own steps.
         #[cfg(any(
             feature = "service-thermal-convergence-v1",
@@ -1394,6 +1405,11 @@ impl Runtime {
             .copied()
             .zip(steps.iter().skip(offset).map(|(s, _)| s.outcome.clone()))
             .collect();
+        #[cfg(feature = "service-thermal-convergence-v1")]
+        let battery = after
+            .first()
+            .filter(|_| declared)
+            .map(|(s, _)| s.outcome.clone());
         // Managed `PublishFullTransitionOutcomeAsync` records each
         // subsystem's result (`RecordSubsystemResults`).
         #[cfg(feature = "service-diagnostics-export-v1")]
@@ -1428,6 +1444,8 @@ impl Runtime {
             refused_last,
             #[cfg(feature = "service-thermal-convergence-v1")]
             outcomes,
+            #[cfg(feature = "service-thermal-convergence-v1")]
+            battery,
             message,
             snapshot: {
                 // A battery or lighting step that decided from a reading

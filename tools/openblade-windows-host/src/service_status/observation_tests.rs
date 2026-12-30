@@ -142,15 +142,16 @@ fn ac_presence_needs_windows_ac_and_the_active_client() {
 }
 
 /// The one version the build embeds: `Directory.Build.props`', with the
-/// revision a bound build names.
+/// channel and revision a bound build names.
 #[test]
 fn the_service_version_is_the_product_version() {
     let props = include_str!("../../../../Directory.Build.props");
     let version = product_version::defined(props).unwrap();
     let revision = option_env!("OPENBLADE_NATIVE_SOURCE").unwrap_or_default();
+    let named = option_env!("OPENBLADE_NATIVE_VERSION").unwrap_or_default();
     assert_eq!(
         wire(&status(0))["serviceVersion"],
-        product_version::informational(version, revision)
+        product_version::stated(version, named, revision).unwrap()
     );
     assert_ne!(version, env!("CARGO_PKG_VERSION"));
 
@@ -170,11 +171,88 @@ fn the_service_version_is_the_product_version() {
     ] {
         assert_eq!(product_version::defined(&refused), None, "{refused}");
     }
+}
+
+/// This image holds the whole version in a section of its own, however the
+/// code that sends it is compiled. build.rs gives every role the same one.
+/// Only an optimized image loses a static without `#[used]`, so the generated
+/// source is checked for it; the role build checks the finished images.
+#[test]
+fn the_image_holds_its_version_in_one_piece() {
+    let source = include_str!(concat!(env!("OUT_DIR"), "/service_identity.rs"));
+    for section in [".obid", ".obver"] {
+        let kept = format!("#[used]\n#[unsafe(link_section = \"{section}\")]\nstatic ");
+        assert_eq!(source.matches(&kept).count(), 1, "{section}");
+    }
+    let image = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    let header = image[..4096]
+        .windows(8)
+        .position(|name| name == b".obver\0\0")
+        .unwrap();
+    let word =
+        |at: usize| u32::from_le_bytes(image[header + at..][..4].try_into().unwrap()) as usize;
+    let (size, start) = (word(8), word(20));
     assert_eq!(
-        product_version::informational("1.2.3", "0123456789abcdef"),
-        "1.2.3+01234567"
+        &image[start..][..size],
+        env!("OPENBLADE_PRODUCT_VERSION").as_bytes()
     );
-    assert_eq!(product_version::informational("1.2.3", ""), "1.2.3");
+}
+
+/// Each package channel's version is embedded as it is named, and a bound
+/// build that names none, or another build's, fails.
+#[test]
+fn a_bound_build_states_the_version_of_its_channel() {
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    let stated = |named: &str| product_version::stated("1.2.3", named, revision);
+    for named in [
+        "1.2.3+01234567",
+        "1.2.3-nightly.1+01234567",
+        "1.2.3-nightly.65535+01234567",
+    ] {
+        assert_eq!(stated(named).as_deref(), Ok(named));
+    }
+    for refused in [
+        "",
+        "1.2.3",
+        " 1.2.3+01234567",
+        "1.2.3+01234567 ",
+        "1.2.30+01234567",
+        "1.2.4+01234567",
+        "1.2+01234567",
+        "1.2.3+",
+        "1.2.3+0123456",
+        "1.2.3+012345678",
+        "1.2.3+0123456789abcdef0123456789abcdef01234567",
+        "1.2.3+89abcdef",
+        "1.2.3+01234567+01234567",
+        "1.2.3-nightly.4",
+        "1.2.3-nightly.4+89abcdef",
+        "1.2.3-nightly.+01234567",
+        "1.2.3-nightly.0+01234567",
+        "1.2.3-nightly.04+01234567",
+        "1.2.3-nightly.+4+01234567",
+        "1.2.3-nightly.65536+01234567",
+        "1.2.3-nightly.4.5+01234567",
+        "1.2.3-Nightly.4+01234567",
+        "1.2.3-stable.4+01234567",
+        "1.2.4-nightly.4+01234567",
+        "65535.1.2.3+01234567",
+    ] {
+        assert!(stated(refused).is_err(), "{refused}");
+    }
+
+    assert_eq!(
+        product_version::stated("1.2.3", "", "").as_deref(),
+        Ok("1.2.3")
+    );
+    assert!(product_version::stated("1.2.3", "1.2.3", "").is_err());
+
+    // The longest version a package can have still passes the status check.
+    let longest = "65535.65535.65535-nightly.65535+01234567";
+    let mut status = status(0);
+    status.service_version =
+        product_version::stated("65535.65535.65535", longest, revision).unwrap();
+    status.verify(0).unwrap();
 }
 
 #[path = "../product_version.rs"]

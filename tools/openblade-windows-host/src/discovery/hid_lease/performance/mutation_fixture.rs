@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 pub(crate) type PowerEdit = Arc<dyn Fn(&mut [u8; FRAME_LENGTH]) + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct State {
+    /// Read jobs answer the battery and laptop-control getters they are
+    /// asked for (`ControlQueries`); a job otherwise sends none.
+    pub(crate) control_readings: bool,
     pub(crate) battery_getter_hook: Option<Arc<dyn Fn(u8, usize) + Send + Sync>>,
     pub(crate) battery_raw: u8,
     pub(crate) temporary_raw: u8,
@@ -92,6 +95,9 @@ pub(crate) struct State {
     pub(crate) change_power_past_write: Option<(usize, u8)>,
     // Edits every raw 07/8C reply frame (byte 0 is the HID report ID).
     pub(crate) power_edit: Option<PowerEdit>,
+    // Getters (class, command) whose replies time out, from that one of the
+    // kind (1-based) on.
+    pub(crate) silent: Vec<(u8, u8, usize)>,
     // That power read's reply completes with a receive timeout.
     pub(crate) power_timeout: Option<usize>,
     pub(crate) held_read: Option<Arc<AtomicBool>>,
@@ -272,6 +278,9 @@ pub(crate) struct State {
     /// The next one-shot query's reply times out.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     pub(crate) one_shot_query_timeout: bool,
+    /// Every one-shot query's reply carries this status instead of success.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(crate) one_shot_query_status: Option<u8>,
     /// Holds the next one-shot frame, a setter or a query, after it was
     /// sent, on real time until released, as `held_write` holds a thermal
     /// setter.
@@ -600,8 +609,11 @@ impl Fixture {
                             limit.deadline = Instant::now() + left;
                         }
                         let observed = if let Some(permit) = &permit {
-                            reader.apply_preset(permit.as_ref(), limit).await
+                            reader
+                                .mutation_job(permit.as_ref(), &job.queries, limit)
+                                .await
                         } else {
+                            reader.thermal_reads = job.queries.thermal_reads.clone();
                             reader.observe(&mut || authorize(), limit).await
                         };
                         let observed =
@@ -622,6 +634,25 @@ impl Fixture {
                                     .await,
                                 ..reading
                             }),
+                            (observed, _) => observed,
+                        };
+                        // The battery and laptop-control getters come last, as
+                        // `Reader::job` sends them, for a test that opts in.
+                        #[cfg(any(
+                            feature = "service-battery-policy-v1",
+                            feature = "service-one-shot-laptop-controls-v1"
+                        ))]
+                        let observed = match (observed, &job.queries.controls) {
+                            (Some(reading), Some(queries))
+                                if fixture.state.lock().unwrap().control_readings =>
+                            {
+                                Some(Reading {
+                                    controls: reader
+                                        .read_controls(&mut || authorize(), limit, queries)
+                                        .await,
+                                    ..reading
+                                })
+                            }
                             (observed, _) => observed,
                         };
                         reader.retire(None).await?;
@@ -1084,6 +1115,7 @@ impl Port for MemoryPort {
                             if std::mem::take(&mut s.one_shot_query_timeout) {
                                 self.reply_timeout = true;
                             }
+                            one_shot_status = s.one_shot_query_status;
                             match (class, payload) {
                                 (0x0f, [0]) => vec![s.one_shot[0]],
                                 (2, [1, 0]) => vec![1, s.one_shot[1]],
@@ -1132,6 +1164,14 @@ impl Port for MemoryPort {
                 }
                 if class == 7 && command == 0x8f && s.temporary_bad_read {
                     reply[0] = 1;
+                }
+                let of_kind = |sent: &&(u8, u8, Vec<u8>, u8)| (sent.0, sent.1) == (class, command);
+                let count = s.sent.iter().filter(of_kind).count();
+                if s.silent
+                    .iter()
+                    .any(|(at, of, from)| (*at, *of) == (class, command) && count >= *from)
+                {
+                    self.reply_timeout = true;
                 }
                 self.reply = Some(reply);
                 self.pending = Some((0, frame));
@@ -1223,6 +1263,13 @@ impl Port for MemoryPort {
         self.matrix.as_mut()?.take()
     }
 }
+// Every getter the job sends is answered only with both groups composed.
+#[cfg(all(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[path = "control_readings_tests.rs"]
+mod control_readings_tests;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_entry_tests.rs"]
 mod fan_stop_entry_tests;
