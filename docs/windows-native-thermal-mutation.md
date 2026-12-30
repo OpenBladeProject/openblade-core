@@ -1644,8 +1644,8 @@ Differences from managed:
   than managed's after an unresolved submission.
 - The third failed reading comes later, since native [pauses](windows-rust-development-service.md#phase-10n-ownership-binding)
   its reads for 15 s after the second. With a client that polls every 2 s,
-  managed blocks at second 4 of a silent laptop and native at second 18. A
-  change requested in between still takes its own readings, which fail.
+  managed blocks at second 4 of a silent laptop and native at about second 18.
+  A change requested in between still takes its own readings, which fail.
 - The block also ends later. Managed's next poll reads the laptop that answers
   again. Native's waits for the end of the pause, which after a long silence is
   up to 5 minutes, or for an explicit check of the current state. One or two
