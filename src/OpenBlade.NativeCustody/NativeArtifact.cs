@@ -100,9 +100,7 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // low-power release and D1 fan handback are a later slice. Refuse its feature and its capability
         // marker by name, before the read and trigger features built with it, until a packaging stage
         // admits it (docs/windows-rust-development-service.md). Setup's install gate over the
-        // Driver-mode record checks presence only because of this refusal
-        // (NativeOwnerCustody.RequireOpenableForIncoming); admitting the feature needs that
-        // gate to read the record (NativeHandbackTests.TheIncomingGateIsPresenceOnlyOnlyWhilePackagingRefusesTheOwner).
+        // Driver-mode record is ready for that stage (NativeOwnerCustody.RequireInheritable).
         if (features.Contains("service-keyboard-driver-mode-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-keyboard-driver-mode-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Keyboard Driver-mode ownership is not admitted for packaging."); }
         // GPU clock tuning writes NVIDIA driver state through NVML, the display driver package's implementation
@@ -227,9 +225,9 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         { throw new InvalidDataException("The special-key binding capability is not admitted for packaging."); }
         // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04 setters, which no admitted
         // composition sends, and their attended RZ09-0581 validation is outstanding. A handback carries their
-        // pending entries (NativeHandbackStanding), but no incoming native build can open the owner directory over
-        // their record (NativeOwnerCustody.RequireOpenableForIncoming). Admitting them needs that gate to read the
-        // record first, then a separate packaging decision. Refuse the feature and its capability marker by name
+        // pending entries (NativeHandbackStanding), and Setup installs a later build over their record once it is
+        // settled (NativeOwnerCustody.RequireInheritable). Admitting them is a separate packaging decision. Refuse
+        // the feature and its capability marker by name
         // (docs/windows-rust-development-service.md).
         if (features.Contains("service-one-shot-laptop-controls-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-one-shot-laptop-controls-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("One-shot laptop controls are not admitted for packaging."); }

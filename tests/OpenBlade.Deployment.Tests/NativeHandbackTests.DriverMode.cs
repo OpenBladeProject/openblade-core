@@ -117,7 +117,7 @@ public sealed partial class NativeHandbackTests
         }
     }
 
-    // No admitted native build opens owner custody over the record or its
+    // A build without the feature opens no owner custody over the record or its
     // stage, so an install is refused before anything is stopped, a settled
     // Clear record included. Only uninstall opens the selection without an
     // incoming package; re-running Install passes one, and there is no Repair.
@@ -174,16 +174,13 @@ public sealed partial class NativeHandbackTests
         Assert.Equal(entries, RootEntries(crash));
     }
 
-    // The install gate refuses a record that leaves nothing by its presence alone.
-    // That is sound only while packaging refuses the feature that writes it, so no
-    // incoming build can open owner custody over the record. A packaging stage that
-    // admits the feature fails here until the gate reads the record instead
-    // (NativeOwnerCustody.RequireOpenableForIncoming).
+    // No package can hold a build that reads these records yet, so Setup's gate opens
+    // for none. Admitting the feature is a packaging decision, and no change to the gate.
     [Theory]
     [InlineData("service-keyboard-driver-mode-read-v1,service-keyboard-driver-mode-v1,service-mailbox-observation-v1,", "service-keyboard-driver-mode-read-v1,service-keyboard-driver-mode-v1",
         "Keyboard Driver-mode ownership is not admitted for packaging.")]
     [InlineData("service-mailbox-observation-v1,service-one-shot-laptop-controls-v1,", "service-one-shot-laptop-controls-v1", "One-shot laptop controls are not admitted for packaging.")]
-    public async Task TheIncomingGateIsPresenceOnlyOnlyWhilePackagingRefusesTheOwner(string added, string markers, string refusal)
+    public void PackagingRefusesEachBuildThatWritesTheseRecords(string added, string markers, string refusal)
     {
         // The features and capabilities build.rs gives a Service with the feature
         // beside the admitted composition.
@@ -194,16 +191,6 @@ public sealed partial class NativeHandbackTests
         string source = new('a', 40);
         // Without the owner the same image is admitted, so a refusal below is the owner's.
         Assert.Equal("service-temporary-charge-v1", NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", schema: 2, features: admittedFeatures, capabilities: admitted)], "service", source).StartupPolicy);
-        var packaging = Record.Exception(() => NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", schema: 2, features: features, capabilities: capabilities)], "service", source));
-        if (packaging is not null) { Assert.Equal(refusal, Assert.IsType<InvalidDataException>(packaging).Message); }
-
-        using var crash = await Crashed(5);
-        if (markers.Contains("driver-mode", StringComparison.Ordinal)) { PlaceDriverMode(crash, "clear"); } else { PlaceOneShot(crash.Epochs, "no entries"); }
-        var gate = await Record.ExceptionAsync(async () =>
-        {
-            using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default, incoming: crash.Packages.Native);
-        });
-        bool presenceOnly = gate is NativeRecoveryException { Reason: NativeRecoveryReason.FirmwareOwnerUnresolved };
-        Assert.False(packaging is null && presenceOnly, "Packaging admits " + markers + " while the install gate still refuses a settled record by its presence.");
+        Assert.Equal(refusal, Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", schema: 2, features: features, capabilities: capabilities)], "service", source)).Message);
     }
 }

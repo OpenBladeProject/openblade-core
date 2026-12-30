@@ -15,7 +15,7 @@
 //! | `RecordLightingSuppressionBlockedByPowerClassification` (20562) | `refuse_unsent`, for the Service's own display report |
 //! | `ApplyLightingSuppressionDeferredByPowerClassificationAsync` (20588) | `apply_owed_display`, before the restore pass |
 //! | `lightingSuppressions.Clear()` at an activation (1710) | `lighting_activated`, on the lifecycle tick |
-//! | `AdoptDisplayOffSuppressionForPowerSource` (20449) | `adopt_display_off`, when `setLightingOverride` next resolves its lighting under a classified power |
+//! | `AdoptDisplayOffSuppressionForPowerSource` (20449) | `adopt_display_off`, in the lighting step of a power change (`lighting_step`) and when `setLightingOverride` resolves its lighting |
 //! | `RemoveDisabledLightingSuppressions` (20485) | `after_profile_save`, which removes them and restores |
 //!
 //! Differences from managed, each in `docs/windows-native-lighting.md`:
@@ -24,9 +24,8 @@
 //!   that managed would apply beside one (the override policy on) is
 //!   recorded as managed records it for a yielding policy: Stored,
 //!   "without changing externally controlled lighting".
-//! - Managed's power-change transition (5260-5268) runs no lighting step
-//!   natively, and the display-off adoption runs at the next lighting
-//!   evaluation instead of at the power change.
+//! - Without the restore slice a power change runs no lighting step, and the
+//!   display-off adoption runs at the next lighting evaluation.
 //! - The independent-lighting reply (5278-5289) is unreachable: the exact
 //!   model has no independent lighting contract.
 //! - The Service's own display transitions publish with the next status
@@ -92,7 +91,7 @@ impl Runtime {
 
     /// Managed `AdoptDisplayOffSuppressionForPowerSource`. The profile is read
     /// only while a display-off report is waiting to be adopted.
-    fn adopt_at(&self, storage: &Storage, power: Option<i32>) -> io::Result<()> {
+    pub(super) fn adopt_at(&self, storage: &Storage, power: Option<i32>) -> io::Result<()> {
         let mut state = self.lighting.suppressions.get();
         if !state.display_reported_off() || state.contains(SuppressionReason::DisplayOff) {
             return Ok(());
@@ -141,8 +140,9 @@ impl Runtime {
     ///
     /// Native differs from managed here. Managed restores unless the save
     /// changed the active application's intent (`activeApplicationIntentChanged`),
-    /// because its transition then restores lighting itself. Native's
-    /// reconciliation has no lighting step, so the restore always runs,
+    /// because its transition then restores lighting itself. Native removes
+    /// the reasons after its reconciliation, whose lighting step still found
+    /// them held and kept the keyboard Off, so the restore always runs,
     /// except where it must not be attempted: a reconciliation that left a
     /// write in doubt (`Storage::pending`, as `thermal_mutation::write_pause`),
     /// a save whose deadline has passed (the restore would wait on a dropped

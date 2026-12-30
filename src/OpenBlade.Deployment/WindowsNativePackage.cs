@@ -3,6 +3,25 @@ using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment;
 
+// A signed manifest that its trust domain verified, and the projection that the
+// package's records keep. The domain and the build follow from the manifest.
+internal sealed record NativeVerifiedRelease(OpenBladeVerifiedRelease Verified, byte[] Projection)
+{
+    internal OpenBladeReleaseManifest Manifest => Verified.Manifest;
+    internal WindowsNativeBuildIdentity Build => new(Manifest.SourceRevision, OpenBladeReleaseManifestCodec.ReadBuildVersion(Manifest));
+    // What build/BuildIdentity.ps1 registers in the installer: X.Y.Z.N for a
+    // nightly release, and the manifest's own text for every other build.
+    internal string BundleVersion => Build.ProductVersion is { Revision: > 0 } nightly ? nightly.ToString(4) : Manifest.Version;
+}
+
+// What an open package keeps from changing. The last one is released first.
+internal sealed class HeldPackageResources(params IDisposable[] first) : IDisposable
+{
+    private readonly List<IDisposable> held = [.. first];
+    internal void Add(IDisposable value) => held.Add(value);
+    public void Dispose() { for (int i = held.Count - 1; i >= 0; i--) { held[i].Dispose(); } held.Clear(); }
+}
+
 // Only the protected enrollment adapter may choose a LocalDev key. This type is
 // internal; no public API accepts a caller public key as installed trust.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -92,8 +111,8 @@ internal sealed class NativeLocalDevEnrollment : IDisposable
 internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
 {
     private readonly FileStream snapshot;
-    private readonly IDisposable enrollmentLease;
-    private readonly NativeLocalDevEnrollment enrollment;
+    private readonly IDisposable leases;
+    private readonly byte[] projection;
     private readonly byte[] manifest;
     public byte[] Manifest => (byte[])manifest.Clone();
     private readonly byte[] signature;
@@ -102,12 +121,13 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
     public byte[] Record => (byte[])record.Clone();
     private readonly byte[] inventory;
     public byte[] Inventory => (byte[])inventory.Clone();
-    public byte[] VerificationProjection => (byte[])enrollment.Projection.Clone();
+    public byte[] VerificationProjection => (byte[])projection.Clone();
     internal OpenBladeVerifiedRelease Release { get; }
     // The trust domain that opened and authenticated this package.
     public INativePackageAuthenticator Authenticator { get; }
     public string Installation => Release.Manifest.InstallationId.ToString("N");
     public string SourceRevision => Release.Manifest.SourceRevision;
+    public long Sequence => Release.Manifest.Sequence;
     public ImmutableArray<byte> ServiceImage { get; }
     public ImmutableArray<byte> AgentImage { get; }
     public ImmutableArray<byte> GuardianImage { get; } = [];
@@ -115,20 +135,19 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
     public NativeArtifact Agent { get; }
     public NativeArtifact? Guardian { get; }
 
-    private WindowsNativePackage(FileStream snapshot, IDisposable enrollmentLease, byte[] manifest, byte[] signature,
-        OpenBladeVerifiedRelease release, WindowsNativeInventoryBurnExtractor.RoleExtraction extracted, NativeLocalDevEnrollment enrollment,
-        LocalDevNativePackageTrust trust)
+    private WindowsNativePackage(FileStream snapshot, IDisposable leases, byte[] manifest, byte[] signature,
+        NativeVerifiedRelease release, WindowsNativeInventoryBurnExtractor.RoleExtraction extracted, INativePackageAuthenticator trust)
     {
         Authenticator = trust;
         this.snapshot = snapshot;
-        this.enrollmentLease = enrollmentLease;
-        this.enrollment = enrollment;
+        this.leases = leases;
+        projection = (byte[])release.Projection.Clone();
         this.manifest = (byte[])manifest.Clone();
         this.signature = (byte[])signature.Clone();
-        Release = release;
+        Release = release.Verified;
         ServiceImage = extracted.Service.Image;
         AgentImage = extracted.SessionAgent.Image;
-        var build = new WindowsNativeBuildIdentity(release.Manifest.SourceRevision, Version.Parse(release.Manifest.Version));
+        var build = release.Build;
         var recipe = NativePackageRecipe.For(extracted.Guardian is not null);
         var roleInventory = WindowsNativeRoleInventory.DecodeForBuild(build, extracted.Resource.AsSpan(),
             (WindowsNativeInventoryVersion)recipe.InventoryVersion);
@@ -146,11 +165,11 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
             NativePackageRecipe.RequireOneBuild(Service.Id, Agent.Id, Guardian.Id);
         }
         inventory = extracted.Resource.ToArray();
-        record = NativeCanonical.Lines(recipe.PackageHeader, [.. (string[])["LocalDev", release.Manifest.InstallationId.ToString("N"),
+        record = NativeCanonical.Lines(recipe.PackageHeader, [.. (string[])[release.Manifest.Channel, release.Manifest.InstallationId.ToString("N"),
             release.Manifest.InstallerSha256, release.Manifest.InstallerSize.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            NativeCanonical.Digest(manifest), NativeCanonical.Digest(signature), release.SigningKeyId,
+            NativeCanonical.Digest(manifest), NativeCanonical.Digest(signature), release.Verified.SigningKeyId,
             NativeCanonical.Digest(extracted.Resource.AsSpan()), Convert.ToBase64String(Service.Encode()), Convert.ToBase64String(Agent.Encode()),
-            recipe.Name, NativeCanonical.Digest(enrollment.Projection)],
+            recipe.Name, NativeCanonical.Digest(projection)],
             .. Guardian is null ? (string[])[] : [Convert.ToBase64String(Guardian.Encode())]]);
     }
 
@@ -159,24 +178,38 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
         byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, CancellationToken cancellationToken) =>
         OpenLocalDevAsync(heldPackage, enrollmentLease, manifest, signature, enrollment, LocalDevNativePackageTrust.Default, cancellationToken);
 
-    internal static async Task<WindowsNativePackage> OpenLocalDevAsync(FileStream heldPackage, IDisposable enrollmentLease,
+    // The signed manifest alone, for the enrolled installation.
+    internal static NativeVerifiedRelease VerifyLocalDev(byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment)
+    {
+        var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, enrollment.Policy);
+        if (release.Manifest.InstallationId != enrollment.InstallationId
+            || release.Manifest.SchemaVersion != OpenBladeReleaseManifestCodec.CurrentSchemaVersion)
+        { throw new InvalidDataException("Native package is not bound to the enrolled standard LocalDev installation."); }
+        return new(release, enrollment.Projection);
+    }
+
+    internal static Task<WindowsNativePackage> OpenLocalDevAsync(FileStream heldPackage, IDisposable enrollmentLease,
         byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, LocalDevNativePackageTrust trust,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        OpenAsync(heldPackage, new HeldPackageResources(enrollment, enrollmentLease), manifest, signature,
+            () => VerifyLocalDev(manifest, signature, enrollment), trust, cancellationToken);
+
+    // Takes ownership of the package and the leases. `verify` is the trust
+    // domain's own check of the signed manifest, before any other byte is read.
+    internal static async Task<WindowsNativePackage> OpenAsync(FileStream heldPackage, IDisposable leases, byte[] manifest, byte[] signature,
+        Func<NativeVerifiedRelease> verify, INativePackageAuthenticator trust, CancellationToken cancellationToken)
     {
         try
         {
-            var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, enrollment.Policy);
-            if (release.Manifest.InstallationId != enrollment.InstallationId
-                || release.Manifest.SchemaVersion != OpenBladeReleaseManifestCodec.CurrentSchemaVersion)
-            { throw new InvalidDataException("Native package is not bound to the enrolled standard LocalDev installation."); }
+            var release = verify();
             heldPackage.Position = 0;
-            await OpenBladeSignedReleaseVerifier.VerifyInstallerAsync(heldPackage, release, cancellationToken).ConfigureAwait(false);
+            await OpenBladeSignedReleaseVerifier.VerifyInstallerAsync(heldPackage, release.Verified, cancellationToken).ConfigureAwait(false);
             heldPackage.Position = 0;
             var extracted = WindowsNativeInventoryBurnExtractor.ExtractRoles(heldPackage,
-                WindowsNativeBurnProfile.AuthoredOpenBlade, release.Manifest.Version, cancellationToken);
-            return new(heldPackage, enrollmentLease, (byte[])manifest.Clone(), (byte[])signature.Clone(), release, extracted, enrollment, trust);
+                WindowsNativeBurnProfile.AuthoredOpenBlade, release.BundleVersion, cancellationToken);
+            return new(heldPackage, leases, manifest, signature, release, extracted, trust);
         }
-        catch { heldPackage.Dispose(); enrollmentLease.Dispose(); enrollment.Dispose(); throw; }
+        catch { heldPackage.Dispose(); leases.Dispose(); throw; }
     }
 
     public void CopyPackageTo(Stream destination)
@@ -185,5 +218,5 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
         snapshot.CopyTo(destination);
     }
 
-    public void Dispose() { snapshot.Dispose(); enrollmentLease.Dispose(); enrollment.Dispose(); }
+    public void Dispose() { snapshot.Dispose(); leases.Dispose(); }
 }

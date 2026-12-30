@@ -516,6 +516,8 @@ fn the_host_lighting_input_builds_no_command() {
 #[test]
 fn the_lighting_restore_builds_no_command() {
     const FILE: &str = "tools/openblade-windows-host/src/windows/scm/installed/lighting_restore.rs";
+    // The lighting step of a reconciliation is held to the same.
+    const STEP: &str = "tools/openblade-windows-host/src/windows/scm/installed/lighting_step.rs";
     const DEVICE: [&str; 15] = [
         "RazerReport",
         "LightingSet",
@@ -553,6 +555,12 @@ fn the_lighting_restore_builds_no_command() {
             "the scan is truncated before {needed}"
         );
     }
+    let step = fs::read_to_string(root().join(STEP)).unwrap();
+    for ident in DEVICE {
+        assert!(!names(&step, ident), "{STEP} names {ident}");
+    }
+    assert!(!step.contains(".mutate(") && !step.contains("0x0B") && !step.contains("0x0b"));
+    assert!(step.contains(".apply_target(") && step.contains("fn may_clear"));
     assert_eq!(JOB_USERS.len(), 2);
     assert_eq!(SETTER_USERS.len(), 3);
     assert_eq!(MATRIX_SETTER_USERS.len(), 3);

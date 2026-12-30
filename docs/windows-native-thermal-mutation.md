@@ -1182,8 +1182,11 @@ Native differs from managed here in these ways:
     since an exit in flight finishes. The job's cancellation ends it, so it
     takes no time from a Stop.
   - A refused exit, or one its window has no time for, sent nothing and is
-    tried again after 2 s. Managed makes one attempt for each session, but only
-    once its own observation admits it. After any other end, a possible
+    tried again after 2 s. While a request of the exit gets no reply, the waits
+    grow to 15 s, as for
+    [the fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back).
+    Managed makes one attempt for each session, but only once its own
+    observation admits it. After any other end, a possible
     submission included, there is no other attempt.
   - One refusal can last: while another user's store is the latest capture, it
     cannot write the entering session's rows. The exit is then asked again every
@@ -2686,12 +2689,11 @@ those tests.
 
 Differences from managed:
 
-- Managed restores lighting it had suppressed after a save; native does not.
-  With `service-profile-triggers-v1`, an edit that changes the active
-  application profile's thermal intent applies the saved performance and fan
-  intent, as described in
-  [Request-driven reconciliation](#request-driven-reconciliation); battery
-  and lighting are not applied.
+- With `service-profile-triggers-v1`, an edit that changes the active
+  application profile's intent applies the saved performance, fan and battery
+  settings, and its lighting with `service-lighting-restore-v1`, as described
+  in [Request-driven reconciliation](#request-driven-reconciliation). Without
+  that feature an edit applies nothing.
 - Member names are matched exactly. Managed's IPC reader ignores letter case;
   the Tray writes camelCase.
 - Duplicate application executable paths and THX rule names are found by
@@ -3168,9 +3170,10 @@ battery protection (`Runtime::reconcile_locked` in `request_triggers.rs`):
   fresh Windows power admits (`SaveIntent::applied_changed`, over managed
   `activeApplicationIntentChanged`). The reply is "Profiles were stored."
   followed by the hardware result. A member an explicit override decides is
-  masked, so an edit under that override is no change. A save that changes
-  only lighting or laptop behaviour has nothing native applies and replies
-  Stored "Profiles stored without automatic hardware application."
+  masked, so an edit under that override is no change. With
+  `service-lighting-restore-v1` the lighting counts too. A save that changes
+  only laptop behaviour has nothing native applies and replies Stored
+  "Profiles stored without automatic hardware application."
   The save owes its changed classes together with any debt from before it. A
   step whose reading finds a class the save did not change writes nothing and
   leaves the earlier debt as it was; otherwise the earlier debt is settled only
@@ -3431,7 +3434,9 @@ class the trigger applies at returns them to Automatic (`fans_first`, managed
 `DeviceSubsystemOrder.ForTransition`). That fan step reads firmware's manual
 fans and carries the saved preset in the same pair, as an explicit return to
 Automatic does; the performance step that follows finds it confirmed.
-Otherwise performance goes first. The battery step follows both. Every step
+Otherwise performance goes first. The battery step follows both, and the
+lighting step comes last (`service-lighting-restore-v1`,
+[Lighting that follows power and apps](windows-native-lighting.md#lighting-that-follows-power-and-apps)). Every step
 runs unless the store becomes fenced. The reply status is managed's `ToOperationResult(intentStored)`
 (`operation_status`): Applied when every step ran and each one that needed a
 change was confirmed, else Stored for a save, else Failed when a step's
@@ -3456,7 +3461,7 @@ decides from those readings, not from the retained status:
   so does that user's battery startup. After a Service restart nothing is
   OpenBlade's own until a reading matches or a setter is confirmed.
 - A user's battery startup lasts until OpenBlade has matched or confirmed that
-  user's policy once (`BatteryObservation::started`), or until a competing
+  user's policy once (`Started`), or until a competing
   controller drops the reconciliation the user was owed. It is kept apart from
   the startup of performance and fans (`Startup`), whose steps can go on
   without a comparison after the battery policy was confirmed, and whose end
@@ -3490,8 +3495,7 @@ the rule, a report with no application and a caller outside the session.
 
 Differences from managed:
 
-- Lighting is not applied, and the lighting restore after a save is not
-  composed.
+- Lighting is applied only with `service-lighting-restore-v1`.
 - A temporary full charge that OpenBlade did not start is left on. The
   first trigger after it ended decides from its own reading, under the rules
   above. Managed cancels the charge.

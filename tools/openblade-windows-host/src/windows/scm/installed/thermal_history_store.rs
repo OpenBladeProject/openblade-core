@@ -325,8 +325,10 @@ impl Backend for History<'_> {
     }
 }
 /// Whether a read of the history failed only because another program has open
-/// what it reads: the journal, the directory of the sealed files, or the owner
-/// record that each read proves first (`verify_journal_custody`).
+/// what it reads: the journal or the directory of the sealed files. The proof of
+/// the last owner record that comes first (`verify_journal_custody`) reads the
+/// handle that this process keeps, so a holder of that record is one of these
+/// only after a start that could not read the history back (`Store::reload`).
 pub(in crate::installed) fn held_elsewhere(error: &io::Error) -> bool {
     use crate::installed::readiness::{thermal_mutation, thermal_storage};
     thermal_storage::is_release_read_unavailable(error)

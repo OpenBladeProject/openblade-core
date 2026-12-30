@@ -88,7 +88,7 @@ internal sealed class WindowsNativeThermalHistory
         }
         if (head != previous) { throw Denied(); }
         ulong tailRows = result.Rows(tail, byNonce, requireSettled: exited is null);
-        if (result.hyperBoost is { } entered) { result.OwnedHyperBoost = Item(entered); }
+        if (result.hyperBoost is { } entered) { (result.OwnedHyperBoost, result.OwnedHyperBoostOwner) = (Item(entered), entered.Owner); }
         if (exited is not null) { result.Handback = result.Classify(exited, staged is null ? null : NativeCanonical.Digest(staged)); }
         if (hasDirectory)
         {
@@ -144,6 +144,12 @@ internal sealed class WindowsNativeThermalHistory
     // The confirmed entry that leaves HyperBoost owned, as thermal_history.rs
     // hyperboost_owner reads it: from the rows after the last sealed segment only.
     internal NativeHandbackItem? OwnedHyperBoost { get; private set; }
+    // The run that wrote that entry.
+    internal string? OwnedHyperBoostOwner { get; private set; }
+    // Whether a build reads every row here. The native reader refuses the HyperBoost
+    // rows without the features that write them (thermal_history.rs destination).
+    internal bool ReadBy(NativeArtifact build) => (hyperBoostGenerations.Count == 0 || build.HyperBoostMutation)
+        && (hyperBoostExitGenerations.Count == 0 || build.HyperBoostExitMutation);
     private Row? liveTemporary;
     internal WindowsNativeHandback? Handback { get; private set; }
     private WindowsNativeHandback Classify(NativeOwnerCustody.OwnerReference exited, string? staged)

@@ -14,6 +14,8 @@ use tokio::time::{Instant, sleep, timeout_at};
 
 #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
 use super::DeviceModeRead;
+#[cfg(feature = "service-mailbox-observation-v1")]
+use super::ThermalReads;
 use super::functional::ReviewedQuery;
 use super::{
     Admission, Limit, MAX_OBSERVATION, ObservationProof, ObservedPerformance, POLL, blocked,
@@ -84,6 +86,13 @@ pub(crate) struct Queries {
     /// The ordinary read of a laptop without a reviewed usage pair, in place
     /// of the thermal observation. Only the installed mailbox reader asks.
     pub(crate) reviewed: Option<ReviewedQuery>,
+    /// The caller does not wait for the pause after a failed functional
+    /// discovery (`functional::kept`): an explicit check, or a mutation's
+    /// job. Its failure still counts.
+    pub(crate) at_once: bool,
+    /// Told how the job's thermal reads end (`thermal_reads`).
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    pub(crate) thermal_reads: Option<ThermalReads>,
     #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
     pub(crate) device_mode: bool,
     /// The fan speed pair, counted where it is sent.
@@ -268,6 +277,24 @@ impl<A: ObservationProof> Worker<A> {
         queries: Queries,
     ) -> io::Result<Option<Reading<A>>> {
         self.run_job(deadline, None, MAX_OBSERVATION, queries).await
+    }
+    /// A mutation job, for `budget` or an observation's, that reports its own
+    /// thermal reads.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) async fn mutate(
+        &self,
+        deadline: Instant,
+        budget: Option<std::time::Duration>,
+        thermal_reads: ThermalReads,
+    ) -> io::Result<Option<Reading<A>>> {
+        #[allow(clippy::needless_update)] // The other members are features.
+        let queries = Queries {
+            at_once: true,
+            thermal_reads: Some(thermal_reads),
+            ..Queries::default()
+        };
+        self.run_job(deadline, None, budget.unwrap_or(MAX_OBSERVATION), queries)
+            .await
     }
     async fn run_job(
         &self,

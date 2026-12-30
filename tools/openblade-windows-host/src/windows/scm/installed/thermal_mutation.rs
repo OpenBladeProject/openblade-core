@@ -318,8 +318,7 @@ pub(super) use lighting::{StepRequest, step_lifetime};
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(super) use one_shot::{
-    OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause,
-    readable as one_shot_readable,
+    OneShotRequest, PENDING as ONE_SHOT_PENDING, owners as one_shot_owners, pause as one_shot_pause,
 };
 #[cfg(test)]
 #[path = "cleanup_guard_tests.rs"]
@@ -988,6 +987,46 @@ impl Classes {
         (0..=2).contains(&class) && self.0 & (1 << class) != 0
     }
 }
+/// The users, by SID, whose saved setting of one kind (the battery policy or
+/// the lighting) OpenBlade has applied or found since the Service started.
+/// Until then an automatic step of that kind is still that user's startup.
+/// Performance and fans keep their own (`triggers::Startup`), which ends at
+/// another time.
+#[derive(Default)]
+pub(super) struct Started(std::collections::HashSet<String>);
+impl Started {
+    fn mark(&mut self, sid: &str) {
+        if !self.0.contains(sid) {
+            self.0.insert(sid.to_owned());
+        }
+    }
+    /// The mode a step of the user `sid` decides under: its trigger's own, or
+    /// over drift while that user's startup lasts.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn mode(&self, sid: &str, caused: thermal_drift::Mode) -> thermal_drift::Mode {
+        if self.0.contains(sid) {
+            caused
+        } else {
+            thermal_drift::Mode::Overwrite
+        }
+    }
+    /// Forgets every user, as a Service restart does.
+    #[cfg(all(test, feature = "service-profile-triggers-v1"))]
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+#[cfg(all(test, feature = "service-profile-triggers-v1"))]
+#[test]
+fn each_user_ends_their_own_startup() {
+    use thermal_drift::Mode;
+    let mut started = Started::default();
+    started.mark("one");
+    for caused in [Mode::WithPrior, Mode::Overwrite] {
+        assert_eq!(started.mode("one", caused), caused);
+        assert_eq!(started.mode("two", caused), Mode::Overwrite);
+    }
+}
 /// One step's reply and status projection, and what a reconciliation
 /// (`triggers`) reads of it: whether the step found its class outside
 /// `Classes` and so wrote nothing, whether its refusal may clear by itself
@@ -1363,6 +1402,11 @@ impl Runtime {
         let captured = self.captured.clone();
         #[cfg(feature = "service-lighting-v1")]
         let lighting = self.lighting.clone();
+        #[cfg(all(
+            feature = "service-lighting-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        let power_generation = self.power_generation.clone();
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         let gpu = self.gpu.clone();
         reader.retain_write_fence(Rc::new(move || {
@@ -1380,8 +1424,14 @@ impl Runtime {
             #[allow(unused_mut)]
             let mut in_doubt = 0;
             #[cfg(feature = "service-lighting-v1")]
-            if lighting.latched() {
-                in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+            {
+                #[cfg(feature = "service-profile-triggers-v1")]
+                let generation = power_generation.get().and_then(|read| read());
+                #[cfg(not(feature = "service-profile-triggers-v1"))]
+                let generation = None;
+                if lighting.unconfirmed(generation) {
+                    in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+                }
             }
             // Managed's pending GPU clock confirmation is Performance's.
             #[cfg(feature = "service-gpu-clock-tuning-v1")]

@@ -429,7 +429,7 @@ pub(super) fn mutation_worker(
                     .bind(selection, &mut authorize, admission, limit)
                     .is_ok()
                 {
-                    reader.apply_preset(&*permit, limit).await
+                    reader.mutation_job(&*permit, &job.queries, limit).await
                 } else {
                     None
                 };
@@ -461,6 +461,8 @@ fn a_mutation_port_that_fails_to_open_is_not_applied() {
     ));
     assert!(worker.contains(".build()\n            else {\n                return Ok(None);"));
     assert!(!worker.contains("limit)?;") && !worker.contains(".build()?"));
+    // The job the fixture runs too, which reports its unanswered requests.
+    assert!(worker.contains("reader.mutation_job(&*permit, &job.queries, limit).await"));
 }
 
 /// The firmware lease opens the control collection as managed's control

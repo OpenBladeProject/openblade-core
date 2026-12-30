@@ -41,6 +41,13 @@
 //! 2, 5, 10 and then every 30 s, whenever the curve would be admitted; one that
 //! may have been submitted never is.
 //!
+//! While a step's prereads get no reply, the next steps wait
+//! (`step_spacing`): each unanswered request spends one of the process's
+//! transaction IDs, which a step every second would use up in minutes. The
+//! runs keep sampling meanwhile, so the first step after the device answers
+//! again, at most 15 s later, carries the current target or the fail-safe
+//! maximum. A silent device could not have taken that write either.
+//!
 //! # Deviations
 //!
 //! - Battery runs no curve (`Plan::curve`), and there this loop writes
@@ -55,6 +62,11 @@
 //!   temperature as unavailable, which forces the fail-safe maximum.
 //!   Managed's source always answers, with missing readings where a sensor
 //!   failed.
+//! - Managed tries a target whose preread failed once more after 5 s and then
+//!   drops its fan ownership (`exactFanControlOwnership`), so its curve stays
+//!   stopped until another fan write. Native keeps the owner and tries again
+//!   at the waits above, so the curve and its fail-safe come back by
+//!   themselves.
 //! - Unclassified external power writes nothing: a native reconciliation
 //!   applies saved intent only on a classified class, where managed admits
 //!   the curve with fresh AC presence.
@@ -83,7 +95,10 @@
 //!   for the user's own return.
 use super::super::fan::{CurveOwner, CurveSample, FanStep, curve_targets};
 use super::*;
-use crate::installed::readiness::mailbox_read::ReadSource;
+use crate::installed::readiness::mailbox_read::{
+    ReadSource,
+    step_spacing::{self, Spacing},
+};
 use openblade_domain::fan_curve::{Filter, Temperatures};
 use std::{
     cell::{Cell, RefCell},
@@ -211,6 +226,8 @@ pub(in super::super) struct Loop {
     /// run writes even targets equal to the record's, the fail-safe maximum
     /// included, as managed writes after `ClearLastFanCurveTargets`.
     stale: Cell<bool>,
+    /// The wait after a step whose prereads got no reply.
+    spacing: Spacing,
 }
 
 impl Loop {
@@ -226,6 +243,7 @@ impl Loop {
             refused: RefCell::new(None),
             user: RefCell::default(),
             stale: Cell::new(true),
+            spacing: Spacing::default(),
         }
     }
     /// The reader's workers.
@@ -522,6 +540,9 @@ impl Runtime {
         if !loop_.stale.get() && targets.pair == owner.targets {
             return Err(targets.fail_safe.then(|| fail_safe_message(&raw)));
         }
+        if loop_.spacing.waits(reader.answers(), Instant::now()) {
+            return Err(None);
+        }
         Ok((sample, targets.fail_safe))
     }
 
@@ -706,6 +727,7 @@ impl Runtime {
                 .hand_back_curve(loop_, mailbox, &status, &pair, held)
                 .await;
         };
+        let answers = reader.answers();
         let Written { request, stepped } = self
             .write_curve(loop_, mailbox, status(), &pair, Some(sample))
             .await?;
@@ -717,6 +739,7 @@ impl Runtime {
                 .curve_owner()
                 .is_some_and(|owner| owner.request == request);
         if applied {
+            loop_.spacing.answered();
             loop_.stale.set(false);
             loop_.refused.replace(None);
             return Ok(Curved {
@@ -735,11 +758,20 @@ impl Runtime {
             // Never replayed: the store's fence is reconciled read-only, and
             // only a fresh owner ends the halt.
             loop_.halt(Halt::Uncertain, held.request, request);
+            // A setter goes out only after answered prereads, and no try
+            // follows until then.
+            loop_.spacing.answered();
             return Ok(Curved {
                 snapshot: stepped.and_then(|stepped| stepped.snapshot),
                 message: None,
             });
         }
+        loop_.spacing.failed(
+            step_spacing::LOOP,
+            answers,
+            reader.answers(),
+            Instant::now(),
+        );
         // Fans changed outside OpenBlade are not the curve's any more, and a
         // power source without a curve has its own reconciliation: neither is
         // the curve's refusal.
