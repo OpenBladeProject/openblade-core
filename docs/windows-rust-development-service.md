@@ -1895,12 +1895,13 @@ handoff directly, and its writes touch none of the one-shot controls.
 The feature adds the capability marker `service-one-shot-laptop-controls-v1`
 after keyboard lighting's. Both package readers refuse the feature and the
 marker by name ("One-shot laptop controls are not admitted for packaging.").
-Native keeps its record in its own custody store. A handback carries the
-entries that still block writes, and managed takes them into its own record
+Native keeps its record in its own custody store. Its document is managed's, with
+the run that made each request. A handback carries the
+entries once, and managed takes them into its own record
 ([thermal history](windows-rust-thermal-history.md#native-to-managed-handback)).
-Admission is blocked by the change from one native build to another: no build
-can open the owner directory over the record yet, so Setup refuses that install
-before it changes anything. The feature is source-reviewed and has not been run
+Setup installs a later native build over the record only if that build has the
+feature and the record's format, and nothing in the record is in doubt
+([how](windows-rust-thermal-history.md#keyboard-driver-mode-record-in-setup)). The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
 
 #### Firmware compatibility override

@@ -44,17 +44,10 @@ internal sealed class NativeHandbackStore(Func<NativeHandbackBinding> binding)
     // No handback binding: Load reports none and no claim resolves. Only the
     // runtime convenience constructors use it; the Service passes its own store.
     internal static NativeHandbackStore Unbound => new(() => NativeHandbackBinding.None);
-    internal const string Continuing = "continuing";
-    internal static readonly string[] Keys = ["pending", "ownedFan", "liveTemporaryCharge", "abandonedPrepared"];
-    // continuing: a temporary full charge confirmed while its owner had not
-    // signed in. A later start confirms it again by a fresh read, because it
-    // may have ended in between; only then is it continued or reported.
-    internal static readonly string[] Outcomes = ["matched", "mismatched", "reported", Continuing];
-    // Standing one-shot entries now are managed's own (NativeOneShotImport).
-    internal const string Imported = "imported";
-    internal const string OneShotKey = "oneShot", DriverModeKey = "driverMode", OwnedHyperBoostKey = "ownedHyperBoost";
-    internal static readonly string[] StandingKeys = [OneShotKey, DriverModeKey, OwnedHyperBoostKey];
-    private const string Unresolved = "-";
+    internal const string Continuing = NativeHandbackResolution.Continuing, Imported = NativeHandbackResolution.Imported;
+    internal const string OneShotKey = NativeHandbackResolution.OneShotKey, DriverModeKey = NativeHandbackResolution.DriverModeKey,
+        OwnedHyperBoostKey = NativeHandbackResolution.OwnedHyperBoostKey;
+    private const string Unresolved = NativeHandbackResolution.Unresolved;
     private readonly object gate = new();
 
     internal NativeHandbackAdoption Load()
@@ -74,7 +67,7 @@ internal sealed class NativeHandbackStore(Func<NativeHandbackBinding> binding)
                     (WindowsNativeHandback handback, string commitment) = ReadRecord(files, epoch);
                     if (history != handback.Commitment)
                     { throw new InvalidDataException("A native handback record differs from its native history."); }
-                    Dictionary<string, string> outcomes = ReadResolution(files, handback, commitment);
+                    Dictionary<string, string> outcomes = NativeHandbackResolution.Read(files, handback, commitment);
                     (string Key, NativeHandbackItem Item)[] items = [.. Items(handback)];
                     if (outcomes.Any(pair => pair.Value != Unresolved && !PresentKeys(handback).Contains(pair.Key)))
                     { throw new InvalidDataException("A native handback resolution names an item its record lacks."); }
@@ -108,7 +101,7 @@ internal sealed class NativeHandbackStore(Func<NativeHandbackBinding> binding)
     // never replaced, except that a continuing charge reaches its final outcome.
     internal bool TryResolve(NativeHandbackClaim claim, string outcome)
     {
-        if (!claim.Resolvable || claim.Keys.Count == 0 || !claim.Keys.All(key => Admits(key, outcome))) { return false; }
+        if (!claim.Resolvable || claim.Keys.Count == 0 || !claim.Keys.All(key => NativeHandbackResolution.Admits(key, outcome))) { return false; }
         lock (gate)
         {
             NativeHandbackBinding bound = binding();
@@ -119,14 +112,14 @@ internal sealed class NativeHandbackStore(Func<NativeHandbackBinding> binding)
                 (WindowsNativeHandback handback, string commitment) = ReadRecord(files, claim.Epoch);
                 if (commitment != claim.RecordCommitment) { return false; }
                 if (claim.Keys.Any(key => !PresentKeys(handback).Contains(key))) { return false; }
-                Dictionary<string, string> outcomes = ReadResolution(files, handback, commitment);
+                Dictionary<string, string> outcomes = NativeHandbackResolution.Read(files, handback, commitment);
                 foreach (string key in claim.Keys.Where(key => outcomes[key] == Unresolved
                     || outcomes[key] == Continuing && outcome != Continuing))
                 {
                     outcomes[key] = outcome;
                 }
                 files.Publish(WindowsNativeHandbackStorage.ResolutionPath(files, claim.Epoch),
-                    NativeCanonical.Lines(ResolutionHeader(handback), [claim.Epoch, commitment, .. ResolutionKeys(handback).Select(key => outcomes[key])]),
+                    NativeHandbackResolution.Encode(handback, commitment, outcomes),
                     replace: true, privateCustody: true);
                 return true;
             }
@@ -137,18 +130,6 @@ internal sealed class NativeHandbackStore(Func<NativeHandbackBinding> binding)
             }
         }
     }
-
-    // Beside a schema 1 record the resolution keeps its schema 1 bytes.
-    private static string ResolutionHeader(WindowsNativeHandback handback) =>
-        handback.Standing.IsEmpty ? "OpenBlade.NativeHandbackResolution.v1" : "OpenBlade.NativeHandbackResolution.v2";
-    internal static string[] ResolutionKeys(WindowsNativeHandback handback) =>
-        handback.Standing.IsEmpty ? Keys : [.. Keys, .. StandingKeys];
-    private static bool Admits(string key, string outcome) => key switch
-    {
-        OneShotKey => outcome == Imported,
-        DriverModeKey or OwnedHyperBoostKey => outcome == "reported",
-        _ => Outcomes.Contains(outcome),
-    };
 
     private static IEnumerable<string> PresentKeys(WindowsNativeHandback handback)
     {
@@ -173,24 +154,5 @@ internal sealed class NativeHandbackStore(Func<NativeHandbackBinding> binding)
         (WindowsNativeHandback handback, _, string commitment) = WindowsNativeHandback.Parse(bytes);
         if (handback.Epoch != epoch) { throw new InvalidDataException("Native handback record differs from its generation."); }
         return (handback, commitment);
-    }
-
-    // One outcome per key, or "-" while unresolved. A resolution written for a
-    // different record is a failure.
-    private static Dictionary<string, string> ReadResolution(WindowsNativeEpochFiles files, WindowsNativeHandback handback, string commitment)
-    {
-        string[] keys = ResolutionKeys(handback);
-        var outcomes = keys.ToDictionary(key => key, _ => Unresolved, StringComparer.Ordinal);
-        if (ManagedMailboxRecovery.ReadOptional(files, WindowsNativeHandbackStorage.ResolutionPath(files, handback.Epoch)) is not { } bytes) { return outcomes; }
-        string[] fields = NativeCanonical.ParseLines(bytes, ResolutionHeader(handback), 3 + keys.Length);
-        if (fields[0] != handback.Epoch || fields[1] != commitment)
-        { throw new InvalidDataException("A native handback resolution belongs to a different record."); }
-        for (int index = 0; index < keys.Length; index++)
-        {
-            string value = fields[2 + index];
-            if (value != Unresolved && !Admits(keys[index], value)) { throw new InvalidDataException("A native handback resolution is invalid."); }
-            outcomes[keys[index]] = value;
-        }
-        return outcomes;
     }
 }

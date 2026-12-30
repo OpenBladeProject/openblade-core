@@ -493,6 +493,12 @@ pub(super) trait ReadCustody: Send + Sync {
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         Err(deny())
     }
+    /// The Active owner nonce of the run this process opens at its first
+    /// change (`activate_mutation`), which a request's entry names.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Err(deny())
+    }
     /// Replaces that record with `next` while it holds `expected`
     /// (`Store::laptop_pending_replace`). It is storage only, as managed's
     /// `LaptopControlPendingStore.TrySaveAsync` is: custody integrity, not a
@@ -651,6 +657,11 @@ impl ReadCustody for GuardedReadCustody {
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         self.verify_integrity()?;
         self.original.laptop_pending_read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        self.verify_integrity()?;
+        self.original.laptop_pending_owner()
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
@@ -1131,6 +1142,11 @@ impl Handoff {
     }
 }
 impl ReadLease {
+    /// The nonce of the one owner run that this process may open.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn owner_nonce(&self) -> String {
+        digest(&self.proof.generation)
+    }
     /// What `run` does to the owner's journal, under a full authorization of
     /// its own.
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1298,7 +1314,7 @@ impl ReadCustody for ReadLease {
         crate::thermal_history::validate_prepared_retirement(
             expected.ok_or_else(deny)?,
             bytes,
-            &digest(&self.proof.generation),
+            &self.owner_nonce(),
         )?;
         let held = self.resources.lock().map_err(|_| deny())?;
         let owner = &held.as_ref().ok_or_else(deny)?._owner;
@@ -1484,6 +1500,10 @@ impl ReadCustody for ReadLease {
             ._owner
             .laptop_pending_read()
     }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Ok(self.owner_nonce())
+    }
     // The owner Store refuses a custody this process never activated as
     // well; the recovery-only check names the reason here.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1511,10 +1531,9 @@ impl ReadCustody for ReadLease {
         self.authorize().ok_or_else(|| KnownUnpublished(deny()))?;
         let mut held = self.resources.lock().map_err(|_| Uncertain(deny()))?;
         let resources = held.as_mut().ok_or_else(|| Uncertain(deny()))?;
-        let nonce = digest(&self.proof.generation);
         resources
             ._owner
-            .activate_first(&self.origin, nonce, clean_end)
+            .activate_first(&self.origin, self.owner_nonce(), clean_end)
             .map_err(Into::into)
     }
     fn authorize(&self) -> Option<ReadAdmission> {

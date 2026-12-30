@@ -17,10 +17,12 @@ public sealed partial class NativeHandbackTests
     private const string CrashInAWrite = "a run ends active over an unsettled row";
     private const string CrashAfterARestart = "a later run ends active over an unsettled row";
 
+    // OWNER stands for the run that made the request until Owned names it.
     private static string OneShotEntry(int control, string enabled, string mode, bool blocking) =>
-        $"{{\"Requested\":{{\"Control\":{control},\"Enabled\":{enabled},\"FunctionKeyMode\":{mode}}},\"ReconciliationRequired\":{(blocking ? "true" : "false")}}}";
+        $"{{\"Requested\":{{\"Control\":{control},\"Enabled\":{enabled},\"FunctionKeyMode\":{mode}}},\"ReconciliationRequired\":{(blocking ? "true" : "false")},\"Owner\":\"OWNER\"}}";
     private static string OneShotDocument(params string[] entries) =>
-        $"{{\"Version\":1,\"Machine\":\"HOST\",\"Identity\":\"{OneShotIdentity}\",\"Entries\":[{string.Join(',', entries)}]}}";
+        $"{{\"Version\":2,\"Machine\":\"HOST\",\"Identity\":\"{OneShotIdentity}\",\"Entries\":[{string.Join(',', entries)}]}}";
+    private static byte[] Owned(string document, string owner) => Bytes(document.Replace("OWNER", owner, StringComparison.Ordinal));
     // Two entries that block writes, an answered request and the advisory
     // microphone entry. All but the last are handed back.
     private static readonly string BlockingOneShot = OneShotDocument(OneShotEntry(0, "false", "null", true), OneShotEntry(1, "null", "1", true),
@@ -35,7 +37,7 @@ public sealed partial class NativeHandbackTests
     {
         void DriverModeRecord(string state, string prior) => ended.Epochs.Publish(Path.Combine(ended.Owner, WindowsNativeDriverModeHistory.Record.Name),
             DriverMode(state, prior, NonceOf(LastRun(ended)), sequence: 3));
-        void OneShotRecord() => ended.Epochs.Publish(Path.Combine(ended.Owner, WindowsNativeOneShotHistory.Record.Name), Bytes(BlockingOneShot));
+        void OneShotRecord() => ended.Epochs.Publish(Path.Combine(ended.Owner, WindowsNativeOneShotHistory.Record.Name), Owned(BlockingOneShot, NonceOf(LastRun(ended))));
         var oneShot = new NativeHandbackOneShot(OneShotIdentity, false, 1, true);
         switch (family)
         {
@@ -61,7 +63,7 @@ public sealed partial class NativeHandbackTests
                 NativeCanonical.Digest(File.ReadAllBytes(Path.Combine(attempts, $"launch-{pid}-{created}.bin"))), pid.ToString(CultureInfo.InvariantCulture), created.ToString(CultureInfo.InvariantCulture)));
         }
         epochs.Publish(Path.Combine(epochs.Root, "owner", WindowsNativeDriverModeHistory.Record.Name), DriverMode("Owned", "Owned"));
-        epochs.Publish(Path.Combine(epochs.Root, "owner", WindowsNativeOneShotHistory.Record.Name), Bytes(BlockingOneShot));
+        epochs.Publish(Path.Combine(epochs.Root, "owner", WindowsNativeOneShotHistory.Record.Name), Owned(BlockingOneShot, CrashedOwner));
         return new(new(OneShotIdentity, false, 1, true), NativeDriverModeState.Owned, null);
     }
 
@@ -118,17 +120,18 @@ public sealed partial class NativeHandbackTests
         Assert.Equal(owner, Snapshot(ended.Owner));
     }
 
-    private static async Task AssertNextGenerationIsRefused(Ended ended, string subject)
+    private static async Task AssertNextGenerationIsRefused(Ended ended, string? subject, IAuthenticatedNativePackage? incoming = null, string? refused = null)
     {
+        incoming ??= ended.Packages.Native;
         string[] entries = [.. Directory.EnumerateFileSystemEntries(ended.Epochs.Root).Order(StringComparer.Ordinal)];
-        var open = await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, ended.Epochs.RetainFixtureView(), default, incoming: ended.Packages.Native));
+        var open = await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, ended.Epochs.RetainFixtureView(), default, incoming: incoming, storage: ended.Storage));
         using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(ended.Managed, ended.Packages, ended.Run with { Run = new string('c', 32), Process = "30:102" }, 'c');
-        var begin = Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(ended.Epochs.RetainFixtureView(), ended.Packages.Native,
+        var begin = Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(ended.Epochs.RetainFixtureView(), incoming,
             Guid.ParseExact(new string('c', 32), "N"), managedTransfer: transfer, storage: ended.Storage));
         foreach (var refusal in new[] { open, begin })
         {
             Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refusal.Reason);
-            Assert.Contains($"left a {subject}, which this native version cannot open. It was not installed", refusal.Message, StringComparison.Ordinal);
+            Assert.Contains(refused ?? $"left a {subject}, which this native version cannot open. It was not installed", refusal.Message, StringComparison.Ordinal);
         }
         Assert.Equal(entries, Directory.EnumerateFileSystemEntries(ended.Epochs.Root).Order(StringComparer.Ordinal));
     }
@@ -194,15 +197,20 @@ public sealed partial class NativeHandbackTests
         Assert.Equal(new NativeHandbackStanding(null, NativeDriverModeState.Owned, null), WindowsNativeHandback.Parse(File.ReadAllBytes(path)).Handback.Standing);
     }
 
-    private static void PlaceOneShot(WindowsNativeEpochFiles epochs, string kind)
+    private static void PlaceOneShot(WindowsNativeEpochFiles epochs, string kind, string run)
     {
+        byte[] Bytes(string text) => Owned(text, run);
         string record = Path.Combine(epochs.Root, "owner", WindowsNativeOneShotHistory.Record.Name), stage = Path.Combine(epochs.Root, "owner", WindowsNativeOneShotHistory.Record.StageName);
         string animation = OneShotEntry(0, "true", "null", true), document = OneShotDocument(animation);
         switch (kind)
         {
             case "torn": epochs.Publish(record, Bytes(document[..^9])); break;
-            case "next version": epochs.Publish(record, Bytes(document.Replace("\"Version\":1", "\"Version\":2", StringComparison.Ordinal))); break;
-            case "unknown member": epochs.Publish(record, Bytes(document.Replace("\"Version\":1", "\"Version\":1,\"Extra\":1", StringComparison.Ordinal))); break;
+            case "next version": epochs.Publish(record, Bytes(document.Replace("\"Version\":2", "\"Version\":3", StringComparison.Ordinal))); break;
+            case "first version": epochs.Publish(record, Bytes(document.Replace("\"Version\":2", "\"Version\":1", StringComparison.Ordinal).Replace(",\"Owner\":\"OWNER\"", "", StringComparison.Ordinal))); break;
+            case "no owner": epochs.Publish(record, Bytes(document.Replace(",\"Owner\":\"OWNER\"", "", StringComparison.Ordinal))); break;
+            case "owner of no run": epochs.Publish(record, Owned(OneShotDocument(animation.Replace("OWNER", new string('a', 64), StringComparison.Ordinal), OneShotEntry(3, "true", "null", true)), run)); break;
+            case "owner in capitals": epochs.Publish(record, Owned(document, run.ToUpperInvariant())); break;
+            case "unknown member": epochs.Publish(record, Bytes(document.Replace("\"Version\":2", "\"Version\":2,\"Extra\":1", StringComparison.Ordinal))); break;
             case "repeated member": epochs.Publish(record, Bytes(document.Replace("\"Control\":0", "\"Control\":0,\"Control\":2", StringComparison.Ordinal))); break;
             case "missing member": epochs.Publish(record, Bytes(document.Replace(",\"FunctionKeyMode\":null", "", StringComparison.Ordinal))); break;
             case "unknown control": epochs.Publish(record, Bytes(OneShotDocument(OneShotEntry(4, "true", "null", true)))); break;
@@ -219,8 +227,9 @@ public sealed partial class NativeHandbackTests
             case "directory": Directory.CreateDirectory(record); break;
             case "stage": epochs.Publish(record, Bytes(document)); epochs.Publish(stage, Bytes(document)); break;
             case "stage oversize": epochs.Publish(record, Bytes(document)); epochs.Publish(stage, new byte[8193]); break;
-            case "torn beside a stage": PlaceOneShot(epochs, "torn"); epochs.Publish(stage, Bytes(document)); break;
+            case "torn beside a stage": PlaceOneShot(epochs, "torn", run); epochs.Publish(stage, Bytes(document)); break;
             case "stage directory": Directory.CreateDirectory(stage); break;
+            case "unread": epochs.Publish(record, Bytes(document)); break;
             case "settled": epochs.Publish(record, Bytes(OneShotDocument(OneShotEntry(0, "true", "null", false), OneShotEntry(3, "true", "null", true)))); break;
             case "microphone": epochs.Publish(record, Bytes(OneShotDocument(OneShotEntry(3, "true", "null", true)))); break;
             case "no entries": epochs.Publish(record, Bytes(OneShotDocument())); break;
@@ -230,7 +239,7 @@ public sealed partial class NativeHandbackTests
     public static TheoryData<string, string> UnreadableOneShot()
     {
         var data = new TheoryData<string, string>();
-        foreach (string kind in new[] { "torn", "next version", "unknown member", "repeated member", "missing member", "unknown control", "unknown mode", "mode and value", "mode of another control", "no requested value",
+        foreach (string kind in new[] { "torn", "next version", "first version", "no owner", "owner of no run", "owner in capitals", "unknown member", "repeated member", "missing member", "unknown control", "unknown mode", "mode and value", "mode of another control", "no requested value",
             "one control twice", "blank machine", "blank identity", "identity of two lines", "oversize", "no bytes", "directory", "torn beside a stage", "stage oversize", "stage directory" })
         { data.Add(kind, kind is "torn" or "oversize" or "stage oversize" ? CrashInAWrite : CleanStop); }
         return data;
@@ -243,8 +252,8 @@ public sealed partial class NativeHandbackTests
     public async Task AOneShotRecordThatCannotBeReadRefusesAndIsKept(string kind, string end)
     {
         using var ended = await Generation(end);
-        PlaceOneShot(ended.Epochs, kind);
-        await AssertUnreadable(ended, kind.StartsWith("stage", StringComparison.Ordinal) ? "a stage that the native service did not write" : "unknown, corrupt or has no Active owner");
+        PlaceOneShot(ended.Epochs, kind, NonceOf(LastRun(ended)));
+        await AssertUnreadable(ended, kind.StartsWith("stage", StringComparison.Ordinal) ? "a stage that the native service did not write" : "unknown, corrupt or names no Active owner");
     }
 
     // The native Service sends a setter only once the stage of its claim became the
@@ -288,8 +297,8 @@ public sealed partial class NativeHandbackTests
     public async Task AOneShotRecordWithoutAnActiveOwnerRefuses()
     {
         using var ended = await Generation("a process that never opened a run and drained");
-        PlaceOneShot(ended.Epochs, "settled");
-        await AssertUnreadable(ended, "has no Active owner");
+        PlaceOneShot(ended.Epochs, "settled", new string('a', 64));
+        await AssertUnreadable(ended, "names no Active owner");
     }
 
     private static async Task AssertUnreadable(Ended ended, string doubt)
@@ -322,7 +331,7 @@ public sealed partial class NativeHandbackTests
         using var ended = await Generation(CleanStop);
         string without;
         using (var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs)) { without = owner.Commitment; }
-        PlaceOneShot(ended.Epochs, kind);
+        PlaceOneShot(ended.Epochs, kind, NonceOf(LastRun(ended)));
         using (var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs))
         {
             Assert.Null(owner.Handback);
@@ -340,7 +349,7 @@ public sealed partial class NativeHandbackTests
     public async Task AnAnsweredOneShotRequestAloneIsHandedBack()
     {
         using var ended = await Generation(CleanStop);
-        PlaceOneShot(ended.Epochs, "settled");
+        PlaceOneShot(ended.Epochs, "settled", NonceOf(LastRun(ended)));
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs);
         Assert.Equal(new NativeHandbackStanding(new(OneShotIdentity, true, null, null), null, null), owner.Handback!.Standing);
     }
@@ -444,7 +453,7 @@ public sealed partial class NativeHandbackTests
             var history = WindowsNativeThermalHistory.Read(files, [reference], reference);
             Assert.Equal(history.Handback! with
             {
-                Standing = new(WindowsNativeOneShotHistory.Read(files, hadActiveOwner: true).Unmet,
+                Standing = new(WindowsNativeOneShotHistory.Read(files, [reference]).Unmet(_ => false),
                     WindowsNativeDriverModeHistory.Read(files, [reference]).Standing, history.OwnedHyperBoost),
             }, handback);
         }

@@ -870,6 +870,10 @@ impl ReadCustody for Custody {
         self.laptop.read()
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Ok(self.laptop.owner())
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
         let writable = self.activations.load(Ordering::Acquire) > 0
             && self.activation_refusal.load(Ordering::Acquire) != 3;
