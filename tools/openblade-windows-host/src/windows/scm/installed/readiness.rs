@@ -1,4 +1,4 @@
-//! Installed v94 status. Ports must own their resources and acknowledge retirement.
+//! Installed v95 status. Ports must own their resources and acknowledge retirement.
 
 use std::{future::Future, io, pin::Pin, rc::Rc, sync::Arc, time::Duration};
 
@@ -164,6 +164,23 @@ mod drain_plan {
         allow(dead_code)
     )]
     pub(super) const STANDBY_LIGHTING: Duration = Duration::from_millis(600);
+    /// The cooling pad's wait, from the start of the drain. It runs beside the
+    /// steps above and the owner run's and the read run's records, and is
+    /// awaited after them, so it can take time only from the drain's record.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) const PAD_HANDBACK: Duration = Duration::from_secs(2);
+    /// What a pad that uses up its wait leaves the drain's record.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) const DRAIN_RECORD: Duration = Duration::from_secs(1);
+    /// What the records that end a Stop may add to its drain: the owner run's,
+    /// the read run's and the drain's. The first two come after the laptop's
+    /// steps above, the drain's after the cooling pad's wait too. They share
+    /// whatever those left of the drain, which is most of it unless the
+    /// hardware was slow. A roll of the journal that failed earlier is finished
+    /// in that time too, or not at all (`owner_retirement`). This is all that
+    /// is left after a full drain, enough for the records while nobody holds
+    /// one and the disk keeps up.
+    pub(super) const STOP_RECORDS: Duration = Duration::from_millis(100);
     /// Whether `shares` fit within `bound`.
     pub(super) const fn fits(shares: &[Duration], bound: Duration) -> bool {
         let mut total = 0;
@@ -193,6 +210,14 @@ const _: () = assert!(drain_plan::fits(
     ],
     DRAIN_TIMEOUT.saturating_add(drain_plan::KEYBOARD_RELEASE),
 ));
+const _: () = assert!(drain_plan::fits(
+    &[
+        DRAIN_TIMEOUT,
+        DRAIN_TIMEOUT.saturating_add(drain_plan::KEYBOARD_RELEASE),
+        drain_plan::STOP_RECORDS,
+    ],
+    crate::scm_host::STOP_WINDOW,
+));
 #[cfg(feature = "service-lighting-v1")]
 const _: () = assert!(drain_plan::fits(
     &[thermal_mutation::STREAM_SETTLE_BUDGET],
@@ -208,6 +233,14 @@ const _: () = assert!(drain_plan::fits(
     &[thermal_mutation::KEYBOARD_SHUTDOWN_BUDGET],
     drain_plan::KEYBOARD_RELEASE,
 ));
+#[cfg(feature = "service-cooling-pad-v1")]
+const _: () = assert!(
+    drain_plan::fits(&[cooling_pad::HANDBACK], drain_plan::PAD_HANDBACK)
+        && drain_plan::fits(
+            &[drain_plan::PAD_HANDBACK, drain_plan::DRAIN_RECORD],
+            SOURCE_DRAIN_TIMEOUT.saturating_add(drain_plan::STOP_RECORDS),
+        )
+);
 const MAX_SUBSCRIPTIONS: usize = 8;
 
 #[cfg(feature = "service-cooling-pad-v1")]
@@ -301,16 +334,18 @@ type Observation = Pin<Box<dyn Future<Output = io::Result<Option<Snapshot>>> + '
 type Mutation = Pin<
     Box<dyn Future<Output = io::Result<(thermal_mutation::Outcome, Option<Snapshot>)>> + 'static>,
 >;
-/// One lifecycle reconciliation, keyboard Driver-mode step, lighting
-/// keepalive or device-verification read, or an observation's laptop-control
-/// reconciliation, awaited without the source lock.
+/// One look at an interrupted fan change, lifecycle reconciliation, keyboard
+/// Driver-mode step, lighting keepalive or device-verification read, or an
+/// observation's laptop-control reconciliation, awaited without the source
+/// lock.
 #[cfg(any(
     feature = "service-mailbox-observation-v1",
     feature = "service-profile-triggers-v1",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-v1",
     feature = "service-one-shot-laptop-controls-v1",
-    feature = "service-fan-stop-guardian-client-v1"
+    feature = "service-fan-stop-guardian-client-v1",
+    feature = "service-fan-mutation-v2"
 ))]
 type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
 /// An observation's laptop-control reconciliation, which yields whether it
@@ -325,6 +360,13 @@ trait StatusSource {
     fn admit_user(&mut self, _: Caller, _: &str) {}
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async { Ok(()) })
+    }
+    // The origin tick's look at a fan change that stopped between its setters
+    // (`Runtime::settle_fans`), taken under the source lock and awaited after
+    // it is released.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<Reconciling> {
+        None
     }
     // The origin tick's reconciliation of what a lifecycle transition left
     // owed (`Runtime::reconcile_lifecycle`). It is taken under the source
@@ -919,6 +961,22 @@ impl Ports {
                         maintain.await?;
                     }
                 }
+                // A fan change that a notice cut between its setters refuses
+                // every other write, so it is looked at before the
+                // reconciliation that same notice may owe.
+                #[cfg(feature = "service-fan-mutation-v2")]
+                {
+                    #[cfg(any(
+                        feature = "service-keyboard-driver-mode-v1",
+                        feature = "service-lighting-v1"
+                    ))]
+                    let mut source = self.source.lock().await;
+                    let settle = source.settle_fans();
+                    drop(source);
+                    if let Some(settle) = settle {
+                        settle.await?;
+                    }
+                }
                 // A resume, a gate-clearing DisplayOn, a power-kind change or
                 // an expired lease reconciles what the reporting pair owes.
                 // It is bounded by its own steps and serialized with requests
@@ -928,7 +986,8 @@ impl Ports {
                 {
                     #[cfg(any(
                         feature = "service-keyboard-driver-mode-v1",
-                        feature = "service-lighting-v1"
+                        feature = "service-lighting-v1",
+                        feature = "service-fan-mutation-v2"
                     ))]
                     let mut source = self.source.lock().await;
                     let reconcile = source.reconcile_lifecycle();
@@ -947,6 +1006,7 @@ impl Ports {
                     #[cfg(any(
                         feature = "service-keyboard-driver-mode-v1",
                         feature = "service-lighting-v1",
+                        feature = "service-fan-mutation-v2",
                         feature = "service-profile-triggers-v1"
                     ))]
                     let mut source = self.source.lock().await;
@@ -966,6 +1026,7 @@ impl Ports {
                     #[cfg(any(
                         feature = "service-keyboard-driver-mode-v1",
                         feature = "service-lighting-v1",
+                        feature = "service-fan-mutation-v2",
                         feature = "service-profile-triggers-v1",
                         feature = "service-one-shot-laptop-controls-v1"
                     ))]
@@ -1673,7 +1734,8 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
     }
 }
 
-/// A request that may reconcile saved intent after it has committed
+/// A request that may reconcile saved intent after it has committed, or a
+/// HyperBoost exit, which returns the saved fans after it has confirmed
 /// (`service-profile-triggers-v1`). Its runtime bounds itself instead of the
 /// outer wait: it refuses before committing once the deadline has passed,
 /// after committing each step refuses at its measured pace, and a step still
@@ -1688,6 +1750,9 @@ fn reconciles(request: &StatusRequest) -> bool {
             StatusRequest::ReportApplicationContext { .. }
                 | StatusRequest::UpdateProfiles { .. }
                 | StatusRequest::ReapplyChangedSettings { .. }
+                // An exit returns the saved fans after its own step
+                // (`Runtime::set_hyperboost`); an entry is one step.
+                | StatusRequest::SetHyperBoost { enabled: false, .. }
         )
         // A Fan Stop mode request waits for the guardian owner under the
         // controller's own budgets (`fan_stop::controller`), which outlast

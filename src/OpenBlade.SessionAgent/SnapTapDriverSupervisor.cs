@@ -13,19 +13,19 @@ internal static class SnapTapDriverSupervisor
     internal const string WorkerMode = OpenBlade.ProcessArguments.InputHelperCommandLine.WorkerMode;
     internal static string HeartbeatName(int parent) => $"Local\\OpenBlade.SnapTap.Heartbeat.{parent}";
     internal static string StartGateName(int parent) => $"Local\\OpenBlade.SnapTap.Start.{parent}";
-    internal static string AdmissionName(int parent) => $"Local\\OpenBlade.SnapTap.Admission.{parent}";
+    internal static string ProgressWindowName(int parent) => $"Local\\OpenBlade.SnapTap.Admission.{parent}";
 
     internal const int StartupHeartbeatBudgetMilliseconds = 10000;
     internal const int InputHeartbeatBudgetMilliseconds = 1500;
     // Every driver mutation repeats full exact-device/controller admission on the
     // input thread. That user-mode check measured 1.7 s under boot load, above the
-    // input budget, so its own window gets the startup bound. Driver requests stay
-    // under the input budget: they never run inside an admission window.
-    internal const int AdmissionHeartbeatBudgetMilliseconds = 10000;
+    // input budget. Durable ownership recording after readback can also block
+    // during standby. Both get the startup bound, never the driver requests.
+    internal const int ExtendedHeartbeatBudgetMilliseconds = 10000;
 
-    internal static bool HeartbeatExpired(long elapsedMilliseconds, bool started, bool admitting) =>
+    internal static bool HeartbeatExpired(long elapsedMilliseconds, bool started, bool progressWindow) =>
         elapsedMilliseconds > (!started ? StartupHeartbeatBudgetMilliseconds
-            : admitting ? AdmissionHeartbeatBudgetMilliseconds : InputHeartbeatBudgetMilliseconds);
+            : progressWindow ? ExtendedHeartbeatBudgetMilliseconds : InputHeartbeatBudgetMilliseconds);
 
     // An explicit retry waits this long for the user to release the keys and mouse
     // button used to change the setting before it refuses a same-boot journal.
@@ -180,6 +180,9 @@ internal static class SnapTapDriverSupervisor
                     SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
                         "GuardHooks", stage, "ExistingHooks"), orphanFeature ? 4 : 3);
             }
+            stage = "SessionDisplay";
+            using var display = new WindowsSessionDisplayStateSource.NativeSubscription();
+            stage = "OwnershipJournal";
             Directory.CreateDirectory(Path.GetDirectoryName(journal)!);
             // Evidence left by an earlier process with this reused id must not
             // outlive the journal this process is about to own.
@@ -193,7 +196,7 @@ internal static class SnapTapDriverSupervisor
             }
             stage = "WorkerInfrastructure";
             using var heartbeat = new EventWaitHandle(false, EventResetMode.AutoReset, HeartbeatName(Environment.ProcessId));
-            using var admitting = new EventWaitHandle(false, EventResetMode.ManualReset, AdmissionName(Environment.ProcessId));
+            using var progressWindow = new EventWaitHandle(false, EventResetMode.ManualReset, ProgressWindowName(Environment.ProcessId));
             using var startGate = new EventWaitHandle(false, EventResetMode.ManualReset, StartGateName(Environment.ProcessId));
             startGate.Reset();
             using var job = new SnapTapWorkerJob();
@@ -218,21 +221,30 @@ internal static class SnapTapDriverSupervisor
                 Process? worker = null;
                 bool clean = false;
                 bool rearming = false;
+                bool killIssued = false;
                 try
                 {
                     startGate.Reset();
                     stop.Reset();
                     heartbeat.Reset();
-                    admitting.Reset();
+                    progressWindow.Reset();
                     observedWorkerFailure = null;
                     bool interrupted = false;
                     stage = "WorkerLaunch";
                     File.Delete(RazerKeyboardOwnedHookEvidence.PathFor(Environment.ProcessId));
                     progress?.Reset();
-                    DateTimeOffset workerStartedAt = DateTimeOffset.UtcNow;
                     try
                     {
-                        worker = StartWorker(start, job, shouldStop);
+                        worker = StartWorker(start, job, shouldStop,
+                            () => WaitForDisplay(() => display.DisplayOn == true, shouldStop, Thread.Sleep,
+                                () => PublishStatus(endpoint.Profile, SnapTapRuntimeState.Paused, null)));
+                        if (worker is null)
+                        {
+                            // Stopped before launch. No worker passed the gate and
+                            // every earlier worker's hooks are already reconciled.
+                            clean = true;
+                            return 0;
+                        }
                     }
                     catch (Exception exception) when (exception is System.ComponentModel.Win32Exception
                         or InvalidOperationException && !shouldStop())
@@ -247,23 +259,23 @@ internal static class SnapTapDriverSupervisor
                         }
                         throw;
                     }
+                    DateTimeOffset workerStartedAt = DateTimeOffset.UtcNow;
                     startGate.Set();
                     long lastHeartbeat = Environment.TickCount64;
                     bool started = false;
-                    bool killed = false;
                     while (!worker.HasExited)
                     {
                         // Read the window flag before consuming the heartbeat. The worker
-                        // signals before clearing it, so a just-finished admission is
+                        // signals before clearing it, so a just-finished operation is
                         // always followed by a heartbeat consumed in this same pass.
-                        bool workerAdmitting = admitting.WaitOne(0);
+                        bool extendedWindow = progressWindow.WaitOne(0);
                         if (heartbeat.WaitOne(50))
                         {
                             lastHeartbeat = Environment.TickCount64;
                             started = true;
                         }
                         bool requestedStop = shouldStop();
-                        bool timedOut = HeartbeatExpired(Environment.TickCount64 - lastHeartbeat, started, workerAdmitting);
+                        bool timedOut = HeartbeatExpired(Environment.TickCount64 - lastHeartbeat, started, extendedWindow);
                         if (requestedStop || timedOut)
                         {
                             interrupted = true;
@@ -273,14 +285,14 @@ internal static class SnapTapDriverSupervisor
                             {
                                 observedWorkerFailure = HeartbeatTimeoutFailure(started);
                                 stallContext = string.Create(CultureInfo.InvariantCulture,
-                                    $"Started={started}; Admitting={workerAdmitting}; SinceHeartbeatMs={Environment.TickCount64 - lastHeartbeat}; {progress?.Read().ToString() ?? "WorkerStage=Unavailable"}");
+                                    $"Started={started}; ExtendedWindow={extendedWindow}; SinceHeartbeatMs={Environment.TickCount64 - lastHeartbeat}; {progress?.Read().ToString() ?? "WorkerStage=Unavailable"}");
                             }
                             stop.Set();
                             if (!worker.WaitForExit(6000))
                             {
                                 worker.Kill();
-                                killed = true;
-                                if (!worker.WaitForExit(1500))
+                                killIssued = true;
+                                if (!ConfirmKilledWorkerExit(worker.WaitForExit, shouldStop, timedOut && !requestedStop))
                                 {
                                     TraceStall(stallContext, "DidNotExit", progress);
                                     return PublishTerminal(endpoint.Profile, SnapTapRuntimeState.Failed,
@@ -289,7 +301,7 @@ internal static class SnapTapDriverSupervisor
                                             "WorkerExit", "WorkerDidNotExit", started), 1);
                                 }
                             }
-                            TraceStall(stallContext, killed ? "Killed" : "Exited", progress);
+                            TraceStall(stallContext, killIssued ? "Killed" : "Exited", progress);
                             break;
                         }
                     }
@@ -385,7 +397,8 @@ internal static class SnapTapDriverSupervisor
                         PublishStatus(endpoint.Profile, SnapTapRuntimeState.Starting, null);
                         bool uncertainOutput = observedWorkerFailure!.MayHaveSubmitted || workerReported?.MayHaveSubmitted == true;
                         recovery = AwaitRecovery(recoveryRearms, Environment.TickCount64, shouldStop,
-                            () => WindowsRazerSnapTapDriverDiscovery.HasActiveConsoleSession() && SnapTapDriverLoop.AllReleased(),
+                            () => display.DisplayOn == true && WindowsRazerSnapTapDriverDiscovery.HasActiveConsoleSession()
+                                && SnapTapDriverLoop.AllReleased(),
                             Thread.Sleep, uncertainOutput ? UncertainOutputQuietMilliseconds : 0,
                             () => PublishStatus(endpoint.Profile, SnapTapRuntimeState.WaitingForRelease, null));
                         if (recovery is null)
@@ -444,7 +457,7 @@ internal static class SnapTapDriverSupervisor
                         // the mutator. Do not leave it alive behind a failed supervisor.
                         if (worker is not null)
                         {
-                            if (!worker.HasExited)
+                            if (!killIssued && !worker.HasExited)
                             {
                                 stop.Set();
                                 if (!worker.WaitForExit(6000))
@@ -483,6 +496,38 @@ internal static class SnapTapDriverSupervisor
                 observedWorkerFailure);
             return PublishTerminal(endpoint?.Profile, SnapTapRuntimeState.Failed, failure, 1);
         }
+    }
+
+    // An automatic resume can arrive in Modern Standby with the screen still
+    // off. Wait outside the worker watchdog and recovery budget. Display-off
+    // alone never tears down a working subscription.
+    internal static bool WaitForDisplay(Func<bool> displayOn, Func<bool> shouldStop, Action<int> sleep, Action paused)
+    {
+        if (!displayOn())
+        {
+            paused();
+            while (!shouldStop() && !displayOn())
+            {
+                sleep(250);
+            }
+        }
+        return !shouldStop();
+    }
+
+    // A killed worker can still be finishing a write-through ownership record.
+    // Use the old finally wait here, where proof of exit still leads to verified
+    // cleanup. Never spend this extra time on a requested shutdown.
+    internal static bool ConfirmKilledWorkerExit(Func<int, bool> waitForExit, Func<bool> shouldStop, bool stalled)
+    {
+        if (waitForExit(1500)) { return true; }
+        if (stalled)
+        {
+            for (int waited = 0; waited < 6000 && !shouldStop(); waited += 250)
+            {
+                if (waitForExit(250)) { return true; }
+            }
+        }
+        return false;
     }
 
     // Two worker pauses are clean: an input-desktop loss in the input loop, as at the lock
@@ -640,10 +685,13 @@ internal static class SnapTapDriverSupervisor
     // started but could not be contained is ended before it can act.
     internal const int LaunchAttempts = 3;
 
-    private static Process StartWorker(ProcessStartInfo start, SnapTapWorkerJob job, Func<bool> shouldStop)
+    private static Process? StartWorker(ProcessStartInfo start, SnapTapWorkerJob job, Func<bool> shouldStop,
+        Func<bool> waitForDisplay)
     {
         for (int attempt = 1; ; attempt++)
         {
+            // The session can go dark during the retry backoff too.
+            if (!waitForDisplay()) { return null; }
             Process? child = null;
             try
             {

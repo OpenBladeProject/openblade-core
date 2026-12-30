@@ -56,15 +56,28 @@ use std::{
 use tokio::time::Instant;
 
 #[derive(Debug)]
-struct FatalAdmission(&'static str);
+struct FatalAdmission(&'static str, Option<io::Error>);
 impl std::fmt::Display for FatalAdmission {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
     }
 }
-impl std::error::Error for FatalAdmission {}
+impl std::error::Error for FatalAdmission {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.1.as_ref().map(|cause| cause as _)
+    }
+}
 pub(super) fn fatal_admission(message: &'static str) -> io::Error {
-    io::Error::other(FatalAdmission(message))
+    io::Error::other(FatalAdmission(message, None))
+}
+/// `fatal_admission` over the error it replaces (`fatal_cause`).
+pub(super) fn fatal_admission_over(message: &'static str, cause: io::Error) -> io::Error {
+    io::Error::other(FatalAdmission(message, Some(cause)))
+}
+/// The error that a fatal admission replaced.
+pub(super) fn fatal_cause(error: &io::Error) -> Option<&io::Error> {
+    let fatal = error.get_ref()?.downcast_ref::<FatalAdmission>()?;
+    fatal.1.as_ref()
 }
 
 pub(super) fn is_fatal_admission(error: &io::Error) -> bool {
@@ -80,12 +93,16 @@ pub(super) fn is_fatal_admission(error: &io::Error) -> bool {
 /// does not ask for it treats it as any other refusal. It carries whether a
 /// controller was named (managed `HasCompetingLightingController`) or only
 /// detection was incomplete (managed `ControllerDetectionWarning`), which
-/// only the lighting ownership asks (`controller_named`).
+/// the lighting ownership and a look at an interrupted fan change ask
+/// (`controller_named`).
 #[derive(Debug)]
 struct CompetingController {
     #[cfg_attr(
-        not(feature = "service-lighting-restore-v1"),
-        allow(dead_code, reason = "only the lighting ownership asks")
+        not(any(
+            feature = "service-fan-mutation-v2",
+            feature = "service-lighting-restore-v1"
+        )),
+        allow(dead_code, reason = "only two callers ask")
     )]
     named: bool,
 }
@@ -115,7 +132,10 @@ pub(super) fn controller_detection_warning() -> io::Error {
 }
 /// Whether a competing-controller refusal named a controller, rather than
 /// incomplete detection.
-#[cfg(feature = "service-lighting-restore-v1")]
+#[cfg(any(
+    feature = "service-fan-mutation-v2",
+    feature = "service-lighting-restore-v1"
+))]
 pub(super) fn controller_named(error: &io::Error) -> bool {
     error
         .get_ref()
@@ -207,8 +227,9 @@ pub(super) use battery::BatteryUpdate;
 pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
 #[cfg(all(test, feature = "service-fan-curve-v1"))]
 pub(super) use triggers::curve_loop::{
-    CPU_UNAVAILABLE as FAN_CURVE_CPU_UNAVAILABLE, Sampled as FanCurveSampled,
-    Sampler as FanCurveSampler, THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY,
+    CPU_UNAVAILABLE as FAN_CURVE_CPU_UNAVAILABLE, HALTED as FAN_CURVE_HALTED,
+    Sampled as FanCurveSampled, Sampler as FanCurveSampler,
+    THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY,
 };
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness_mutation.rs"]
@@ -227,6 +248,8 @@ pub(super) use brightness::{
 #[path = "performance_shortcut.rs"]
 mod shortcut;
 pub(super) use fan::FanRequest;
+#[cfg(all(test, feature = "service-fan-mutation-v2"))]
+pub(super) use fan::settlement::LOOK_PACE as FAN_LOOK_PACE;
 #[cfg(feature = "service-fan-stop-v1")]
 pub(super) use fan_stop::FanStopRequest;
 #[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
@@ -459,11 +482,13 @@ impl Settle for SettleGuard {
 /// controller absence, and the exact original mailbox custody and generation.
 ///
 /// It is not a `Fresh` or a `Settle`, so no request, reconciliation, acquire
-/// or settle permit can hold one. Exactly four permits do, and each fixes
+/// or settle permit can hold one. Exactly five permits do, and each fixes
 /// what it may write: with the keyboard owner, its release (`keyboard::DriverModePermit::release`,
 /// Normal after a fresh read of Driver), the owned fan handback
 /// (`fan::FanHandbackPermit`, the owner's own Automatic cleanup stages after a
-/// fresh read of its manual state), with owned HyperBoost and the
+/// fresh read of its manual state), the look at an interrupted fan change at
+/// owned Stop (`fan::settlement`, which reads and sends no setter), with
+/// owned HyperBoost and the
 /// lifecycle triggers, its exit (`hyperboost::cleanup`, managed's Balanced
 /// restore after a fresh read of HyperBoost the journal says native owns; at
 /// a display-off the only job its scope admits) and, with the keyboard owner and lighting restore, the standby lighting
@@ -807,6 +832,10 @@ pub(super) struct Runtime {
     // admits no cleanup.
     #[cfg(feature = "service-fan-mutation-v2")]
     cleanup: Rc<std::cell::OnceCell<CleanupFactory>>,
+    // The origin tick's last look at an interrupted fan change
+    // (`fan::settlement`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fan_look: Rc<std::cell::Cell<Option<fan::settlement::Look>>>,
     // How long ago a gate transition's QPC timestamp was (`Lifecycle::age`).
     // Unset reads a fresh notice.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1304,6 +1333,8 @@ impl Runtime {
             admission_epoch: Rc::default(),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            fan_look: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1393,6 +1424,10 @@ impl Runtime {
                 owns_hyperboost,
                 unconfirmed: store.unconfirmed(),
                 in_doubt,
+                row_unsettled: store.row_unsettled(),
+                row_open: store.row_left_open(),
+                settings_held: store.configuration_held(),
+                journal_held: store.journal_held(),
             })
         }));
     }
@@ -1746,6 +1781,8 @@ impl Runtime {
             admission_epoch: Rc::new(admission_epoch.into()),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::new(cleanup.into()),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            fan_look: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::new(notice_age.into()),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1894,7 +1931,32 @@ impl Runtime {
             let (store, fresh) = match captured {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
-                Err(_) => {
+                #[cfg_attr(
+                    not(any(
+                        feature = "service-profile-triggers-v1",
+                        feature = "service-lighting-v1"
+                    )),
+                    allow(unused_variables)
+                )]
+                Err(error) => {
+                    // A refusal that may be a failed Windows power read clears
+                    // a retained AC presence, as managed's own failed capture
+                    // does. A competing controller is checked after the power.
+                    #[cfg(any(
+                        feature = "service-profile-triggers-v1",
+                        feature = "service-lighting-v1"
+                    ))]
+                    let power_known = is_competing_controller(&error);
+                    #[cfg(not(any(
+                        feature = "service-profile-triggers-v1",
+                        feature = "service-lighting-v1"
+                    )))]
+                    let power_known = false;
+                    let base = if power_known {
+                        base
+                    } else {
+                        base.with_retained_power(|| None, true, Ok)?
+                    };
                     let unavailable = base.private_policy_unavailable(
                         crate::service_status::PrivatePolicyFamily::Thermal,
                     );
@@ -1936,6 +1998,7 @@ impl Runtime {
             let admitted = fresh.authorize().is_some();
             fresh.verify_health()?;
             if !admitted {
+                let base = base.with_retained_power(|| fresh.on_battery(), true, Ok)?;
                 let base = marked(base, refused);
                 // Nothing here reads or writes the device, so a status
                 // outside an admitted capture still shows the saved members.
@@ -2040,7 +2103,8 @@ impl Runtime {
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
     /// managed's Fan Stop automation, a fan curve that waits at `query`
-    /// (`Storage::waiting_curve`), the lighting override there, the
+    /// (`Storage::waiting_curve`) or whose steps ended at an uncertain one
+    /// (`halted_curve`), the lighting override there, the
     /// committed lighting preferences, the firmware compatibility override,
     /// and the active application and laptop behaviour of `layer`. The caller
     /// has compared the override document with `store`'s bytes
@@ -2093,22 +2157,63 @@ impl Runtime {
         // While a submission's outcome is open, the confirmed state is the one
         // before it, and both requests the line advises are refused. So are
         // they beside a refused saved configuration.
+        let advises = !store.pending() && !projected.configuration_refused();
         #[cfg(feature = "service-profile-triggers-v1")]
-        let projected = if store.pending() || projected.configuration_refused() {
+        let projected = {
+            let mut projected = projected;
+            if advises {
+                projected.name_unapplied_battery_settings();
+            }
             projected
-        } else {
-            projected.naming_unapplied_battery_settings()
+        };
+        #[cfg(feature = "service-fan-curve-v1")]
+        let projected = match self.halted_curve() {
+            Some(halted) => projected.with_private_note(halted),
+            None => projected,
         };
         let _ = (fresh, sid, session);
-        projected
-            .waiting_fan_override(store.waiting_curve(query)?)
-            .with_active_application(
-                layer.active_application(),
-                layer
-                    .at(query)?
-                    .map(|profile| profile.laptop_behavior)
-                    .unwrap_or_default(),
-            )
+        let application = |projected: Snapshot, class| {
+            projected
+                .waiting_fan_override(store.waiting_curve(class)?)
+                .with_active_application(
+                    layer.active_application(),
+                    layer
+                        .at(class)?
+                        .map(|profile| profile.laptop_behavior)
+                        .unwrap_or_default(),
+                )
+        };
+        application(projected, query)?.with_retained_power(
+            || fresh.on_battery(),
+            query != UNKNOWN_POWER,
+            // Managed resolves intent at the class its status shows. The
+            // class here is this status's own Windows reading, and the store
+            // is only read: a retained source selects nothing.
+            |battery| {
+                const BATTERY: i32 = 1;
+                let profile = layer.at(BATTERY)?;
+                let desired = store.desired(BATTERY, profile.as_ref())?;
+                let battery = battery
+                    .with_write_fence(!advises, false)
+                    .thermal_intent(
+                        store.current_override(BATTERY)?.as_ref(),
+                        desired.map(|(value, _)| value),
+                        "",
+                        None,
+                    )
+                    .thermal_provenance(desired.map(|(_, source)| source))
+                    .fan_intent(
+                        store.current_fan_override(BATTERY)?.as_ref(),
+                        store.desired_fan(BATTERY, profile.as_ref())?,
+                        BATTERY,
+                        "",
+                    );
+                #[cfg(feature = "service-lighting-v1")]
+                let battery =
+                    battery.lighting_intent(store.verified_lighting_override(BATTERY)?.as_ref());
+                application(battery, BATTERY)
+            },
+        )
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
     #[allow(clippy::too_many_arguments)]

@@ -57,7 +57,7 @@ fn frame(payload: &[u8]) -> Vec<u8> {
 pub(super) fn response(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
     let mut value = serde_json::json!({
         "frame": "response",
-        "version": 94,
+        "version": 95,
         "requestId": REQUEST_ID,
         "success": true,
         "error": null,

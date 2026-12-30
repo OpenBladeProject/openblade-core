@@ -1,4 +1,4 @@
-//! Managed `ResolveTarget` and the watcher's hand-off over the managed v94
+//! Managed `ResolveTarget` and the watcher's hand-off over the managed v95
 //! status fixture: display members decode with the profile-set codec, the
 //! active application profile is the first enabled match, and a status
 //! managed would refuse makes the context unavailable.
@@ -9,9 +9,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v95.frames");
 
-/// The v94 fixture status with `change` applied.
+/// The v95 fixture status with `change` applied.
 fn status(change: impl FnOnce(&mut Value)) -> Snapshot {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
     let mut frame: Value = serde_json::from_slice(&FRAMES[4 + request + 4..]).unwrap();
@@ -188,7 +188,8 @@ fn the_watcher_admits_each_status_it_resolved_before_the_coordinator_observes_it
         .unwrap();
     assert_eq!(rig.file.record()["LastReconciledPowerSource"], 1);
 
-    // Unconfirmed: ExternalUnknown with manual-external evidence cancels.
+    // Unconfirmed: ExternalUnknown with manual-external evidence and blocked
+    // writes cancels.
     let plugged = status(|status| status["activePowerSource"] = json!(0));
     rig.automation
         .observe(&plugged, || rig.power.observed(0, false))
@@ -199,6 +200,7 @@ fn the_watcher_admits_each_status_it_resolved_before_the_coordinator_observes_it
         status["externalPowerPresent"] = json!(true);
         status["deviceVerified"] = json!(true);
         status["controlAccess"] = json!(0);
+        status["writesBlocked"] = json!(true);
     });
     rig.automation
         .observe(&external, || {

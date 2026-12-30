@@ -799,7 +799,7 @@ async fn a_preset_without_time_for_the_return_of_owned_fans_says_so() {
     let out = r.request(fan_request(330, Some(1), 3700)).await;
     assert_eq!(out["result"]["status"], 1, "{out}");
     let before = writes(&r);
-    let request = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000229","value":value(4,1)});
+    let request = json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000229","value":value(4,1)});
     let request =
         crate::service_status::StatusRequest::decode(&serde_json::to_vec(&request).unwrap())
             .unwrap();

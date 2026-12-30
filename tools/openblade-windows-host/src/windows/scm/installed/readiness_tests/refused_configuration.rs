@@ -108,7 +108,7 @@ async fn a_refused_configuration_is_named_in_the_reply_and_the_status() {
         // Another user is told nothing of it.
         let other = rig
             .request_as(
-                json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
+                json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
                 USER,
                 "S-1-5-21-9-9-9-1002",
             )
@@ -212,7 +212,7 @@ async fn a_status_without_a_write_capture_names_the_refusal_to_its_owner() {
     assert!(own.as_str().unwrap().contains(DEFAULTS_SHOWN), "{own}");
     let other = rig
         .request_as(
-            json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
+            json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
             USER,
             "S-1-5-21-9-9-9-1002",
         )

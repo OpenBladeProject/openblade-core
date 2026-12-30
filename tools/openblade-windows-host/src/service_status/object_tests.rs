@@ -1,4 +1,4 @@
-//! Service v94 frames are read only from JSON objects, like the managed
+//! Service v95 frames are read only from JSON objects, like the managed
 //! IpcMessageCodec. Every row of the shared fixture is also run through the
 //! managed codec (IpcMessageCodecTests.ObjectFrames.cs).
 use super::*;
@@ -6,9 +6,9 @@ use openblade_windows_host::json_object;
 use serde_json::json;
 
 const FIXTURE: &str = include_str!("../../tests/fixtures/service-object-frames.json");
-const GET_STATUS: &[u8] = include_bytes!("../../tests/fixtures/get-status-v94.frames");
-const OBSERVE_STATE: &[u8] = include_bytes!("../../tests/fixtures/observe-state-v94.frames");
-const SUBSCRIBE_STATUS: &[u8] = include_bytes!("../../tests/fixtures/subscribe-status-v94.frames");
+const GET_STATUS: &[u8] = include_bytes!("../../tests/fixtures/get-status-v95.frames");
+const OBSERVE_STATE: &[u8] = include_bytes!("../../tests/fixtures/observe-state-v95.frames");
+const SUBSCRIBE_STATUS: &[u8] = include_bytes!("../../tests/fixtures/subscribe-status-v95.frames");
 
 fn rows(group: &str) -> Vec<Value> {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
@@ -152,7 +152,7 @@ fn status_response_arrays_are_refused_at_every_object_position() {
         let result = StatusResponse::decode(&frame, &request, None);
         if row["valid"] == true {
             let snapshot = result.unwrap_or_else(|error| panic!("{case}: {error}"));
-            let plain: StatusResponse = serde_json::from_slice(&frame).unwrap();
+            let plain: StatusResponse<Snapshot> = serde_json::from_slice(&frame).unwrap();
             assert_eq!(
                 serde_json::to_value(snapshot).unwrap(),
                 serde_json::to_value(plain.status.unwrap()).unwrap(),
@@ -331,8 +331,9 @@ fn retained_power_source_is_unconfirmed_for_display_admission() {
 }
 
 /// Managed `DisplayAutomationCoordinator.Observe` manual-external evidence:
-/// an ExternalUnknown or retained source, external power, a verified device
-/// and Active control, all from the same status.
+/// an unnamed source no preference follows (here for blocked writes),
+/// external power, a verified device and Active control, all from the same
+/// status.
 #[cfg(openblade_display_write)]
 #[test]
 fn manual_external_power_needs_every_managed_condition() {
@@ -345,6 +346,7 @@ fn manual_external_power_needs_every_managed_condition() {
         status.insert("externalPowerPresent".into(), json!(true));
         status.insert("deviceVerified".into(), json!(true));
         status.insert("controlAccess".into(), json!(0));
+        status.insert("writesBlocked".into(), json!(true));
         change(status);
         let payload = serde_json::to_vec(&frame).unwrap();
         StatusResponse::decode(&payload, &request, None)
@@ -361,6 +363,11 @@ fn manual_external_power_needs_every_managed_condition() {
         ("no external power", "externalPowerPresent", json!(false)),
         ("unverified device", "deviceVerified", json!(false)),
         ("inactive session", "controlAccess", json!(1)),
+        (
+            "the plugged-in preferences apply",
+            "writesBlocked",
+            json!(false),
+        ),
     ] {
         assert!(
             !decode(&|status| {
@@ -555,7 +562,7 @@ fn laptop_control_sets_are_arrays_when_present() {
             let error = decode(&edited)
                 .err()
                 .unwrap_or_else(|| panic!("{set} as {shape} was accepted"));
-            assert_eq!(error.to_string(), "invalid v94 status snapshot", "{set}");
+            assert_eq!(error.to_string(), "invalid v95 status snapshot", "{set}");
         }
     }
 }

@@ -166,7 +166,7 @@ pub(super) fn release_bytes_error(error: io::Error) -> io::Error {
         error
     }
 }
-fn is_release_read_unavailable(error: &io::Error) -> bool {
+pub(super) fn is_release_read_unavailable(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|e| e.is::<ReleaseReadUnavailable>())
@@ -756,15 +756,18 @@ struct State {
     refused: bool,
     /// The journal beside a refused configuration could not be read, so what
     /// native owns is unknown (`Storage::ownership_unknown`).
-    #[cfg(all(
-        feature = "service-hyperboost-v1",
-        feature = "service-profile-triggers-v1"
-    ))]
     journal_unread: bool,
     configuration_failed: bool,
     configuration_changed: bool,
+    // The saved configuration could not be read after a change was confirmed
+    // and its last row stored (`Storage::hold_unread_settings`).
+    configuration_unread: bool,
     preparation_failed: bool,
     intent_append_failed: bool,
+    // Why the open fan row stays open: what the last read-only look at it
+    // found (`Storage::fan_row_open`), or `SUBMITTED` when this process looks
+    // at it no more (`Storage::fan_row_kept`).
+    fan_reading: Option<&'static str>,
     bytes: Option<Vec<u8>>,
     document: Value,
     journal: Option<Vec<u8>>,
@@ -884,12 +887,13 @@ pub(super) struct Storage {
 pub(super) type PowerObserver = Box<dyn Fn(i32) + Send + Sync>;
 #[cfg(test)]
 type AppendHook = Arc<dyn Fn(&str) + Send + Sync>;
+const SUBMITTED: &str = "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed.";
 fn pending_reason_locked(s: &State) -> &'static str {
     if s.last
         .as_ref()
         .is_some_and(|entry| entry.progress >= 1 && !settled(entry.progress))
     {
-        "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed."
+        s.fan_reading.unwrap_or(SUBMITTED)
     } else if s.intent_append_failed {
         "Thermal submission-intent journal publication could not be confirmed. Pending or published journal evidence is retained. Read-only reconciliation is required and no mutation will be replayed."
     } else if s.preparation_failed {
@@ -900,6 +904,8 @@ fn pending_reason_locked(s: &State) -> &'static str {
         "Saved configuration changed unexpectedly; storage reconciliation is required. No thermal submission is established by this change."
     } else if s.configuration_failed {
         "Saved configuration replacement failed; storage reconciliation is required. No thermal submission is established."
+    } else if s.configuration_unread {
+        "A change was made, but OpenBlade couldn’t read your saved settings afterwards. Laptop controls are off. Restart the laptop."
     } else {
         "An earlier thermal submission requires read-only reconciliation."
     }
@@ -1023,15 +1029,15 @@ impl Storage {
             state: Mutex::new(State {
                 quarantined: journal_unread,
                 refused,
-                #[cfg(all(
-                    feature = "service-hyperboost-v1",
-                    feature = "service-profile-triggers-v1"
-                ))]
                 journal_unread,
                 configuration_failed: false,
                 configuration_changed: false,
+                configuration_unread: false,
                 preparation_failed: false,
                 intent_append_failed: false,
+                // Only the store a fan change was written through looks at
+                // its open row (`fan_settlement`).
+                fan_reading: Some(SUBMITTED),
                 bytes,
                 document,
                 journal,
@@ -1186,11 +1192,33 @@ impl Storage {
             s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress))
         })
     }
+    /// Whether the journal's last row is not settled and nothing in this
+    /// process will settle it, so the controls stay off and the next start
+    /// finds the same doubt (`continuity::rows_in_doubt`). Such a row refuses
+    /// every later request's row (`append`), and only its own running job adds
+    /// to it. An interrupted fan change is left out until a look at the fans
+    /// has left its row open (`fan_settlement`): the first one usually closes
+    /// it, and a look can still close it later.
+    pub(super) fn row_left_open(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.last.as_ref().is_some_and(|e| {
+                let look_due =
+                    e.fan.is_some() && e.progress != 0 && !s.quarantined && s.fan_reading.is_none();
+                !settled(e.progress) && !look_due
+            })
+        })
+    }
+    /// Whether the journal's last row is not settled, whoever may settle it.
+    pub(super) fn row_unsettled(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.last.as_ref().is_some_and(|e| !settled(e.progress)))
+    }
     /// The subsystem whose write may have been submitted and is not settled
     /// (`observation::subsystem`): the last row's, and every journaled one
     /// while an intent row's publication or the row itself is unknown. A
-    /// configuration or preparation failure reached no submission
-    /// (`pending_reason_locked`).
+    /// configuration or preparation failure reached no submission, or came after
+    /// a settled one (`pending_reason_locked`).
     pub(super) fn unconfirmed(&self) -> u8 {
         use crate::service_status::observation::subsystem::JOURNALED;
         self.state.lock().map_or(JOURNALED, |s| {
@@ -1202,6 +1230,7 @@ impl Storage {
                 || s.quarantined
                     && !(s.configuration_failed
                         || s.configuration_changed
+                        || s.configuration_unread
                         || s.preparation_failed
                         || s.last.as_ref().is_some_and(|entry| entry.progress == 0));
             if row != 0 || !unknown { row } else { JOURNALED }
@@ -1683,6 +1712,43 @@ impl Storage {
         Ok(pending_reason_locked(&s))
     }
 
+    /// The request and progress of a fan row left open after a setter's
+    /// intent, which only a look at the fans can close
+    /// (`fan::settlement`). `None` for a quarantined journal.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn open_fan_row(&self) -> Option<(String, u8)> {
+        let s = self.state.lock().ok()?;
+        s.last
+            .as_ref()
+            .filter(|e| !s.quarantined && e.fan.is_some())
+            .filter(|e| e.progress != 0 && !settled(e.progress))
+            .map(|e| (e.request.clone(), e.progress))
+    }
+    /// Whether the last row left the fans in firmware's hands.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fans_ended(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.last.as_ref().is_some_and(Entry::ends_fans))
+    }
+    /// Why a look at the fans left the open row open (`pending_reason`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fan_row_open(&self, reading: &'static str) {
+        if let Ok(mut s) = self.state.lock() {
+            s.fan_reading = Some(reading);
+        }
+    }
+    /// The open fan row gets no further look from this process. A reason an
+    /// earlier look gave stays. True when there was none.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fan_row_kept(&self) -> bool {
+        self.state.lock().is_ok_and(|mut s| {
+            let first = s.fan_reading.is_none();
+            s.fan_reading.get_or_insert(SUBMITTED);
+            first
+        })
+    }
+
     pub(super) fn quarantine_settlement(&self) -> io::Result<()> {
         self.state
             .lock()
@@ -1691,6 +1757,38 @@ impl Storage {
             })?
             .quarantined = true;
         Ok(())
+    }
+    /// Holds every write, as `quarantine_settlement` does, because the saved
+    /// configuration could not be read once a confirmed change had its last
+    /// row: the change is recorded, and only the settings are unknown.
+    pub(super) fn hold_unread_settings(&self) -> io::Result<()> {
+        self.quarantine_settlement()?;
+        if let Ok(mut s) = self.state.lock() {
+            s.configuration_unread = true;
+        }
+        Ok(())
+    }
+    /// Whether this store failed to read or replace the saved configuration or
+    /// saw it change. Nothing releases this store, and every write waits (`pending`).
+    /// Another store reads the files afresh: the next start's, and the one a
+    /// request opens after another user's took this one's place.
+    pub(super) fn configuration_held(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.configuration_failed || s.configuration_changed || s.configuration_unread
+        })
+    }
+    /// Whether this store gave its journal up, because a record of a change was
+    /// not stored or settled. `row_left_open` or `configuration_held` says more
+    /// where it holds as well; alone, this leaves nothing known behind.
+    /// Nothing releases this store either, as `configuration_held` says. Another
+    /// one opens only over a whole journal without a stage, and holds writes
+    /// again when its last row is not settled. A journal that a refused
+    /// configuration's store could not read from the start lost no record of a
+    /// change.
+    pub(super) fn journal_held(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.quarantined && !s.journal_unread)
     }
     pub(super) fn configuration_failed(&self) -> bool {
         self.state.lock().map_or(true, |s| s.configuration_failed)
@@ -1925,9 +2023,7 @@ impl Storage {
             }
             // Full manual operation plus owned Stop release, including two-digit
             // progress values, must fit without rollover while ownership is live.
-            let mut largest = entry.clone();
-            largest.progress = 50;
-            let row = serde_json::to_vec(&largest)?.len() + 1;
+            let row = serde_json::to_vec(&entry.widest_fan_row())?.len() + 1;
             let rows = if record.intent.manual() {
                 8 + 2 * record.setters()
             } else {
@@ -1939,17 +2035,16 @@ impl Storage {
             let mut held = None;
             crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
                 if e.fan.is_some() {
-                    if e.progress == 30 {
+                    if e.owns_fans() {
                         held = Some(e.clone());
-                    } else if matches!(e.progress, 50 | 51) {
+                    } else if e.ends_fans() {
                         held = None;
                     }
                 }
                 Ok(())
             })?;
-            let retained = if let Some(mut old) = held {
-                old.progress = 50;
-                (serde_json::to_vec(&old)?.len() + 1)
+            let retained = if let Some(old) = held {
+                (serde_json::to_vec(&old.widest_fan_row())?.len() + 1)
                     .checked_mul(6)
                     .ok_or_else(denied)?
             } else {
@@ -2004,6 +2099,7 @@ impl Storage {
             s.intent_append_failed = matches!(entry.progress, 10 | 12 | 14 | 16 | 40 | 42);
             return Err(e);
         }
+        s.fan_reading = None;
         s.journal = Some(bytes);
         s.last = Some(entry);
         s.appends.record(started.elapsed());
@@ -2290,6 +2386,7 @@ impl Storage {
             destination: destination.wire(),
             intent: intent.into(),
             progress: progress as u8,
+            reconciled: None,
         };
         if progress == Progress::Prepared {
             // Reserve the exact request's largest legal branch, its whole chain

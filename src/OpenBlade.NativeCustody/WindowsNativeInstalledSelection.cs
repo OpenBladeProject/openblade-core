@@ -212,16 +212,19 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         if (neverStarted) { RequireNeverStarted(); }
         using var originals = AcquireThermalPredecessors();
         // Only a thermal producer journals every firmware write it may have
-        // submitted, so only its exit can hand an unretired owner to managed.
+        // submitted, so only its exit can hand an open owner run to managed.
         // Its keyboard 00/04 writes are journaled by the Driver-mode record,
         // which has no handback item: an intent refuses even this exit.
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation && !neverStarted ? Record.Epoch : null);
         // Thermal and Driver-mode rows name an epoch only through a reference;
         // the lease above refuses a row that has none.
-        if (neverStarted && owner.References.Any(reference => reference.Epoch == Record.Epoch)) { throw StartedOrUnknown(); }
+        if (neverStarted && (owner.Epochs.Contains(Record.Epoch) || owner.References.Any(reference => reference.Epoch == Record.Epoch)))
+        { throw StartedOrUnknown(); }
         originals.RequireDrained(files, owner, Record.Epoch);
-        byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
-            () => WindowsNativeAttemptHistory.RequireDrained(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
+        // The attempt custody above is the proof that every process of this
+        // generation has ended, drained or not.
+        var ended = Recover(NativeRecoveryReason.UnknownAttemptHistory,
+            () => WindowsNativeAttemptHistory.RequireEnded(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
         if (owner.Thermal.Handback is { IsEmpty: false } inherited && inherited.Epoch == Record.Epoch)
         {
             if (handback is null)
@@ -230,14 +233,15 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             Recover(NativeRecoveryReason.RetirementPublicationFailed, () => { handback.Persist(files, inherited); return true; });
         }
         // Every refusal check has passed. The native launcher refuses an epoch
-        // with an exit marker, so the marker is published only here, directly
+        // with an exit marker, so the markers are published only here, directly
         // before retirement. A rerun after a crash reuses each identical record.
         ProvedNeverStarted = neverStarted;
         RetirementMayHaveBegun = true;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () =>
         {
-            PublishProofSnapshot(directory, proof);
-            owner.PublishExit(files);
+            PublishProofSnapshot(directory, ended.Proof);
+            owner.PendingExit?.Publish(files);
+            foreach (var exit in ended.Exits) { exit.Publish(files); }
             PublishRetirement(directory, owner);
             return true;
         });
