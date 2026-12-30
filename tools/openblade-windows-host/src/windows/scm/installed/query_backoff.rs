@@ -63,11 +63,6 @@ impl Backoff {
     }
 
     /// Whether the last query that counted was unconfirmed.
-    #[cfg(any(
-        feature = "service-fan-curve-v1",
-        feature = "service-keyboard-driver-mode-v1",
-        all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
-    ))]
     pub(super) fn failing(self) -> bool {
         self.failures > 0
     }
@@ -81,6 +76,14 @@ impl Backoff {
     /// Whether the next query may be sent at `now`.
     pub(super) fn due(self, now: Instant) -> bool {
         self.until.is_none_or(|until| now >= until)
+    }
+
+    /// The same failures with the first pause from `now`.
+    pub(super) fn restarted(self, now: Instant) -> Self {
+        Self {
+            until: Some(now + FIRST_BACKOFF),
+            ..self
+        }
     }
 
     /// The same failures with the pause over.

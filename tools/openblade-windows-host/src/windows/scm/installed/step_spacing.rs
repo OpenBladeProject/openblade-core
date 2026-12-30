@@ -15,6 +15,8 @@
 //! - an answered thermal read, the Service's or a client's, if the last
 //!   thermal read before the wait got no reply either;
 //! - a session, power or suspend notice, which changes the read admission.
+//!   If the try after it gets no reply either, the first wait follows and not
+//!   the one the tries had grown to, as in `thermal_pause`.
 //!
 //! A try that applies starts the waits over. A user's request and Stop's
 //! handback do not pass through here.
@@ -104,10 +106,16 @@ impl Spacing {
         if before.unanswered_jobs == after.unanswered_jobs {
             return;
         }
-        let tries = self.0.get().map_or(0, |waiting| waiting.tries);
+        let (tries, wait) = match self.0.get() {
+            Some(last) if last.admission != after.admission => (last.tries, 0),
+            last => {
+                let tries = last.map_or(0, |waiting| waiting.tries);
+                (tries.saturating_add(1), tries.min(waits.len() - 1))
+            }
+        };
         self.0.set(Some(Waiting {
-            tries: tries.saturating_add(1),
-            until: now + waits[tries.min(waits.len() - 1)],
+            tries,
+            until: now + waits[wait],
             admission: after.admission,
             thermal: after.thermal_unanswered,
         }));
@@ -147,7 +155,7 @@ mod tests {
     /// answered thermal read, got no reply.
     fn tried(spacing: &Spacing, pause: &ThermalPause, lifecycle: u64, thermal: bool, now: Instant) {
         let before = answers(pause, lifecycle);
-        pause.ended(!thermal, now);
+        pause.ended(!thermal, admission(lifecycle), now);
         pause.count_unanswered_job_for_tests();
         spacing.failed(LOOP, before, answers(pause, lifecycle), now);
     }
@@ -183,7 +191,7 @@ mod tests {
                 tried(&spacing, &pause, 1, thermal, now);
             }
             assert!(spacing.waits(answers(&pause, 1), now));
-            pause.ended(true, now);
+            pause.ended(true, admission(1), now);
             assert_eq!(spacing.waits(answers(&pause, 1), now), !thermal);
             tried(&spacing, &pause, 1, thermal, now);
             let second = now + Duration::from_secs(1);
@@ -191,8 +199,8 @@ mod tests {
         }
     }
 
-    /// A new read admission lets one try through, whose failure waits as long
-    /// as the last one did.
+    /// A new read admission lets one try through, whose failure takes the
+    /// first wait again. The next one goes on where the waits were.
     #[test]
     fn a_new_admission_tries_once_at_once() {
         let (spacing, pause) = (Spacing::default(), ThermalPause::default());
@@ -201,10 +209,12 @@ mod tests {
             tried(&spacing, &pause, 1, true, now);
         }
         assert!(!spacing.waits(answers(&pause, 2), now));
-        tried(&spacing, &pause, 2, true, now);
-        let end = now + Duration::from_secs(15);
-        assert!(spacing.waits(answers(&pause, 2), end - MILLISECOND));
-        assert!(!spacing.waits(answers(&pause, 2), end));
+        for seconds in [1, 15] {
+            tried(&spacing, &pause, 2, true, now);
+            let end = now + Duration::from_secs(seconds);
+            assert!(spacing.waits(answers(&pause, 2), end - MILLISECOND));
+            assert!(!spacing.waits(answers(&pause, 2), end), "{seconds}");
+        }
     }
 
     /// A try refused without an unanswered request waits for nothing.
@@ -225,7 +235,7 @@ mod tests {
         let (mut now, mut spent) = (start, 0);
         while spent < 254 {
             if (now - start).as_secs().is_multiple_of(2) && !pause.holds(now) {
-                pause.ended(false, now);
+                pause.ended(false, admission(1), now);
                 spent += 1;
             }
             if !spacing.waits(answers(&pause, 1), now) {
@@ -260,7 +270,7 @@ mod tests {
             while spent < 254 {
                 let second = (now - start).as_secs();
                 if polls && second.is_multiple_of(2) && !pause.holds(now) {
-                    pause.ended(false, now);
+                    pause.ended(false, admission(1), now);
                     spent += 1;
                 }
                 if curve && !steps.waits(answers(&pause, 1), now) {

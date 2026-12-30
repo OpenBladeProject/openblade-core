@@ -2767,7 +2767,7 @@ impl ReadSource {
                         deadline,
                         crate::discovery::performance::Queries {
                             at_once: explicit,
-                            thermal_reads: Some(source.thermal_pause.reads()),
+                            thermal_reads: Some(source.thermal_pause.reads(source.lease.clone())),
                             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
                             device_mode: asked.is_some(),
                             #[cfg(feature = "service-live-readings-v1")]
@@ -3922,7 +3922,11 @@ impl ReadSource {
             .is_battery()
             .then_some(std::time::Duration::from_secs(6));
         let result = worker
-            .mutate(deadline, budget, self.thermal_pause.reads())
+            .mutate(
+                deadline,
+                budget,
+                self.thermal_pause.reads(self.lease.clone()),
+            )
             .await;
         if let Err(error) = &result {
             permit.failed(error);
@@ -4067,7 +4071,11 @@ impl ReadSource {
         #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
         let budget = super::RECIPE_BUDGET;
         let result = worker
-            .mutate(deadline, Some(budget), self.thermal_pause.reads())
+            .mutate(
+                deadline,
+                Some(budget),
+                self.thermal_pause.reads(self.lease.clone()),
+            )
             .await;
         if let Err(error) = &result {
             permit.failed(error);

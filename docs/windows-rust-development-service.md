@@ -382,7 +382,8 @@ read or write got no reply, the next ones read and write nothing for 15 s, then
 transaction ID until the Service restarts (`step_spacing`). The status is
 already unknown by then. The wait ends when any read confirms the mode, when a
 thermal read is answered after one that was not, and at a session, power or
-suspend notice; the next step then runs at its usual time. The release to
+suspend notice; the next step then runs at its usual time, and if it gets no
+reply either, the one after it 15 s later. The release to
 Normal at a suspend and at Stop does not wait. Managed's step runs every 15 s
 all the same, because its IDs start again with each session. A tick that finds a
 request holding the mutation gate tries again at the next tick. A
@@ -2073,7 +2074,10 @@ A read whose exchange keeps failing still spends one ID per job, so ordinary
 thermal reads pause after one that was sent and not answered: 15 s, doubling
 with each such read in a row up to 5 minutes (`thermal_pause`). A confirmed
 read ends the pause. One pause covers the tray's polls and the Service's own
-reads. On a device that answers nothing, the 254 IDs last over 20 hours for
+reads. So a laptop that answers again is noticed up to 5 minutes late. After a
+session, power or suspend notice it is 15 s: the first unanswered read after
+one waits only that long, and the next goes on where the pause was, which costs
+at most one more ID for each notice. On a device that answers nothing, the 254 IDs last over 20 hours for
 these reads alone, and the 31 that 34 other models have about 2 hours. Managed
 has no such pause, since it starts its IDs again with each session.
 
@@ -2081,7 +2085,8 @@ Two loops write by themselves and would otherwise try again every second or
 two: the [fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back) and
 [HyperBoost's exit after the cooling pad left](windows-native-thermal-mutation.md#exit-after-the-pad-left).
 While a request of theirs gets no reply, they wait 1, 2, 4, 8 and then 15 s
-between tries, the exit at least its usual 2 s (`step_spacing`). With an active
+between tries, the exit at least its usual 2 s (`step_spacing`). A notice starts
+that wait over in the same way. With an active
 curve the 254 IDs then last 62 minutes instead of a few.
 
 The keyboard Driver-mode owner reads `00/84` twice in 15 s with the special

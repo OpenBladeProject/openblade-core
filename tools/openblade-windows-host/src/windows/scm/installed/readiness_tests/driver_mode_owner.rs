@@ -3450,7 +3450,8 @@ async fn an_answer_or_a_new_admission_ends_the_wait_of_a_driver_mode_step() {
     assert_eq!(queries_later(&rig).await, 1);
     rig.stop().await;
 
-    // A session notice lets one step through.
+    // A session notice lets one step through, and the wait after it is the
+    // first again.
     let (rig, _) = owner_rig(DRIVER).await;
     tick(&rig).await;
     waiting(&rig).await;
@@ -3458,6 +3459,7 @@ async fn an_answer_or_a_new_admission_ends_the_wait_of_a_driver_mode_step() {
         .lifecycle
         .ingress(SESSION_CHANGE, WTS_SESSION_UNLOCK);
     observe(&rig).await;
+    assert_eq!(queries_later(&rig).await, 1);
     assert_eq!(queries_later(&rig).await, 1);
     assert_eq!(queries_later(&rig).await, 0);
     mute(&rig, false);

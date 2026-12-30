@@ -26,6 +26,13 @@ fn request(mask: u8) -> crate::service_status::StatusRequest {
     .unwrap()
 }
 
+fn admission(lifecycle: u64) -> Option<ReadAdmission> {
+    Some(ReadAdmission {
+        lifecycle,
+        generation: [7; 32],
+    })
+}
+
 fn sent(rig: &Rig) -> usize {
     rig.io.sent.lock().unwrap().len()
 }
@@ -69,19 +76,41 @@ fn the_pause_doubles_to_its_bound_and_a_confirmed_read_ends_it() {
     let mut now = Instant::now();
     assert!(!pause.holds(now));
     for seconds in [15, 30, 60, 120, 240, 300, 300] {
-        pause.ended(false, now);
+        pause.ended(false, admission(1), now);
         let until = now + Duration::from_secs(seconds);
         assert!(pause.holds(until - MILLISECOND), "{seconds}");
         assert!(!pause.holds(until), "{seconds}");
         now = until;
     }
-    pause.ended(false, now);
+    pause.ended(false, admission(1), now);
     assert!(pause.holds(now));
-    pause.ended(true, now);
+    pause.ended(true, admission(1), now);
     assert!(!pause.holds(now));
-    pause.ended(false, now);
+    pause.ended(false, admission(1), now);
     assert!(pause.holds(now + FIRST - MILLISECOND));
     assert!(!pause.holds(now + FIRST));
+}
+
+/// After a notice the first unanswered read waits 15 s, however long the
+/// pause was, and the next one goes on where it was. Each notice does so.
+#[test]
+fn the_first_unanswered_read_after_a_notice_waits_fifteen_seconds() {
+    let waits = |pause: &ThermalPause, seconds: u64, now: Instant| {
+        let until = now + Duration::from_secs(seconds);
+        assert!(pause.holds(until - MILLISECOND), "{seconds}");
+        assert!(!pause.holds(until), "{seconds}");
+        until
+    };
+    let pause = ThermalPause::default();
+    let mut now = Instant::now();
+    for seconds in [15, 30, 60, 120] {
+        pause.ended(false, admission(1), now);
+        now = waits(&pause, seconds, now);
+    }
+    for (lifecycle, seconds) in [(2, 15), (3, 15), (3, 240), (4, 15), (4, 300), (4, 300)] {
+        pause.ended(false, admission(lifecycle), now);
+        now = waits(&pause, seconds, now);
+    }
 }
 
 /// How long `failures` unanswered reads take while a client polls every 2 s
@@ -98,7 +127,7 @@ fn endured(failures: u32) -> Duration {
                 if spent == failures {
                     return now - start;
                 }
-                pause.ended(false, now);
+                pause.ended(false, admission(1), now);
             }
         }
         now += Duration::from_secs(1);
@@ -122,11 +151,11 @@ fn a_thousand_failures_recover_at_the_next_answer() {
     let pause = ThermalPause::default();
     let now = Instant::now();
     for _ in 0..1000 {
-        pause.ended(false, now);
+        pause.ended(false, admission(1), now);
     }
     assert!(pause.holds(now + LONGEST - MILLISECOND));
     assert!(!pause.holds(now + LONGEST));
-    pause.ended(true, now + LONGEST);
+    pause.ended(true, admission(1), now + LONGEST);
     assert!(!pause.holds(now + LONGEST));
 }
 
@@ -246,12 +275,14 @@ fn only_an_observe_state_without_live_readings_is_an_explicit_check() {
 }
 
 /// The first read under a new read admission is made at once, whatever the
-/// pause, and only that one.
+/// pause, and only that one. Unanswered, it leaves 15 s to wait.
 #[tokio::test]
 async fn a_new_read_admission_reads_once_through_the_pause() {
     let rig = Rig::new();
     rig.reply(DRIVER);
-    unanswered(&rig).await;
+    for _ in 0..4 {
+        unanswered(&rig).await;
+    }
     rig.source.probed(true);
     rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);
     silent(&rig, true);
@@ -260,7 +291,10 @@ async fn a_new_read_admission_reads_once_through_the_pause() {
     assert!(owed.await.unwrap().is_none());
     let after = sent(&rig);
     assert!(after > before);
-    assert!(rig.source.thermal_pause.holds(Instant::now() + FIRST));
+    assert!(rig.source.thermal_pause_holds_for_tests());
+    // The worker runs on its own paused clock, somewhat ahead of this one. The
+    // pause had grown well past that.
+    assert!(!rig.source.thermal_pause.holds(Instant::now() + FIRST * 2));
     rig.source.age_verification_for_tests(RETRY * 4);
     assert!(rig.source.verification_read(&rig.publisher).is_none());
     assert!(rig.observe().await.is_none());

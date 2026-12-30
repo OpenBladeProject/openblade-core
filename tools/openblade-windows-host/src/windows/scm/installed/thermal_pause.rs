@@ -21,37 +21,50 @@
 //! - a mutation's preread and readback, which are part of a write and never
 //!   pass through here.
 //!
+//! The laptop may still be waking at such a notice, so the first unanswered
+//! read under a new admission pauses the reads for 15 s only, whatever the
+//! pause had grown to. The next one in a row goes on where the pause was, so
+//! a notice costs at most one more ID.
+//!
 //! The worker reports each read as it ends (`ThermalReads`), so one whose
 //! caller has left by then is counted too. A read that sent nothing, was
 //! canceled before its deadline or lost its admission changes nothing.
-use super::query_backoff::Backoff;
-use crate::discovery::performance::ThermalReads;
+use super::{ReadCustody, query_backoff::Backoff};
+use crate::discovery::performance::{ReadAdmission, ThermalReads};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64};
 use tokio::time::Instant;
 
+/// The unanswered reads in a row.
+#[derive(Clone, Copy, Default)]
+struct State {
+    backoff: Backoff,
+    /// The read admission the last one ended under.
+    admission: Option<ReadAdmission>,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct ThermalPause {
-    backoff: Arc<Mutex<Backoff>>,
+    state: Arc<Mutex<State>>,
     /// The mutation jobs that ended with a request unanswered (`ThermalReads`).
     unanswered_jobs: Arc<AtomicU64>,
 }
 
 impl ThermalPause {
     // Each update is one assignment, so a poisoned state is still whole.
-    fn state(&self) -> MutexGuard<'_, Backoff> {
-        self.backoff.lock().unwrap_or_else(PoisonError::into_inner)
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether an ordinary thermal read waits at `now`.
     pub(super) fn holds(&self, now: Instant) -> bool {
-        !self.state().due(now)
+        !self.state().backoff.due(now)
     }
 
-    /// What a job reports its thermal reads to.
-    pub(super) fn reads(&self) -> ThermalReads {
+    /// What a job under `lease` reports its thermal reads to.
+    pub(super) fn reads(&self, lease: Arc<dyn ReadCustody>) -> ThermalReads {
         let pause = self.clone();
         ThermalReads::new(self.unanswered_jobs.clone(), move |confirmed| {
-            pause.ended(confirmed, Instant::now());
+            pause.ended(confirmed, lease.authorize(), Instant::now());
         })
     }
 
@@ -62,7 +75,7 @@ impl ThermalPause {
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn unanswered(&self) -> bool {
-        self.state().failing()
+        self.state().backoff.failing()
     }
 
     #[cfg(any(
@@ -86,16 +99,27 @@ impl ThermalPause {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 
-    pub(super) fn ended(&self, confirmed: bool, now: Instant) {
+    /// A thermal read ended at `now` under `admission`: confirmed, or with a
+    /// request unanswered.
+    pub(super) fn ended(&self, confirmed: bool, admission: Option<ReadAdmission>, now: Instant) {
         let mut state = self.state();
-        *state = state.after(confirmed, now);
+        let State {
+            backoff,
+            admission: last,
+        } = *state;
+        let backoff = if !confirmed && backoff.failing() && admission != last {
+            backoff.restarted(now)
+        } else {
+            backoff.after(confirmed, now)
+        };
+        *state = State { backoff, admission };
     }
 
     /// The same failures with the pause over, as its interval passing would.
     #[cfg(test)]
     pub(super) fn end_for_tests(&self) {
         let mut state = self.state();
-        *state = state.ended();
+        state.backoff = state.backoff.ended();
     }
 }
 
@@ -112,7 +136,8 @@ impl super::ReadSource {
         feature = "service-power-observation-v1"
     ))]
     pub(in super::super) fn pause_thermal_reads_for_tests(&self) {
-        self.thermal_pause.ended(false, Instant::now());
+        self.thermal_pause
+            .ended(false, self.lease.authorize(), Instant::now());
     }
     /// `ThermalPause::end_for_tests` on this source.
     pub(in super::super) fn end_thermal_pause_for_tests(&self) {

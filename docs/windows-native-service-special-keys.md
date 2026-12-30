@@ -161,7 +161,8 @@ Native keeps it the same way:
   retried within 15 s, a device the probe finds again is read at once after
   a verified stretch without reads, and failing reads repeat no more often
   than every 15 s, or at the end of the longer pause after reads the device
-  did not answer (`thermal_pause`, up to 5 minutes). A verified device owes none in
+  did not answer (`thermal_pause`, up to 5 minutes, or 15 s for the first
+  after a session, power or suspend notice). A verified device owes none in
   steady state. It has a 5 s
   deadline, asks for no live reading or Fan
   Stop class, and goes through the same custody admission as every read job:
