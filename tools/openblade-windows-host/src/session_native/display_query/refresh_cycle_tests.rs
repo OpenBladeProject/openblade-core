@@ -882,9 +882,10 @@ fn the_managed_executor_s_recorded_cycles_match() {
             },
             state,
         };
-        // A record with a source, as every classified status leaves one:
-        // without it native refuses the row on unclassified external power
-        // (`unclassified_external_power_needs_a_source_on_record`).
+        // A record with a source, as every classified status leaves one. No
+        // recorded row is on unclassified external power: managed follows the
+        // plugged-in preferences once Windows confirms external power.
+        // `unclassified_external_power_needs_a_source_on_record` covers it.
         let rig = Rig::new(Memory::legacy(1));
         let outcome = cycle(
             &rig.recovery,
