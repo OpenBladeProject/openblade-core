@@ -69,6 +69,10 @@ pub(super) struct Pending {
     pub(super) settings: Option<LightingSettings>,
     /// A suspend or a request stored in low power armed it.
     pub(super) lifecycle: bool,
+    /// A change that another controller kept from its reconciliation armed it
+    /// under the override policy: it replaces an owned renderer's lighting,
+    /// and ends with that policy.
+    pub(super) change: bool,
 }
 
 impl Pending {
@@ -96,6 +100,9 @@ pub(super) struct Ownership {
     /// confirmed baseline, so reading that Off back is no external change
     /// (`latches`).
     own_off: Cell<bool>,
+    /// Another controller, or a failed look for one, kept OpenBlade from the
+    /// keyboard since it last lit it (`Runtime::keep_external_off`).
+    yielded: Cell<bool>,
     /// A message for the next origin step to publish.
     notice: Cell<Option<&'static str>>,
     /// Origin ticks since the last restore pass.
@@ -148,6 +155,18 @@ impl Ownership {
     pub(super) fn released(&self) {
         self.explicit.set(false);
         self.pause.set(None);
+    }
+
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn yielded(&self) -> bool {
+        self.yielded.get()
+    }
+    pub(super) fn set_yielded(&self, yielded: bool) {
+        self.yielded.set(yielded);
+    }
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn own_off(&self) -> bool {
+        self.own_off.get()
     }
 
     /// Records whether one lighting job left the keyboard in an Off
@@ -247,7 +266,7 @@ pub(super) fn latches(
 /// `AlwaysOverrideExternalLightingChanges`), the one reading every automatic
 /// lighting writer and every yield decides from. Only fatal admission
 /// evidence is an error; an unreadable store is the inner error.
-fn saved_override(storage: &Storage) -> io::Result<Result<bool, io::Error>> {
+pub(super) fn saved_override(storage: &Storage) -> io::Result<Result<bool, io::Error>> {
     match storage.lighting_preferences() {
         Ok(preferences) => Ok(Ok(
             preferences.is_some_and(|preferences| preferences.always_override)
@@ -327,9 +346,18 @@ impl Runtime {
         self.clear_lighting_drift();
     }
 
+    /// Sets the latch, publishing the change.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn latch_lighting_drift(&self) {
+        if self.set_lighting_drift(true) {
+            self.lighting.republish.set(true);
+        }
+    }
+
     /// Clears the latch (an applied request or recovery, or the policy
     /// enabled), publishing the change.
     pub(super) fn clear_lighting_drift(&self) {
+        self.lighting.ownership.set_yielded(false);
         if self.set_lighting_drift(false) {
             self.lighting.republish.set(true);
         }
@@ -462,6 +490,9 @@ impl Runtime {
     pub(super) fn yield_lighting(&self, decision: Yield) -> bool {
         let lighting = &self.lighting;
         let ownership = &lighting.ownership;
+        if decision.controller || decision.warning {
+            ownership.set_yielded(true);
+        }
         if decision.relinquishes() || (decision.yields() && decision.controller) {
             if let Some(owned) = self.forget_renderer() {
                 ownership.notify(decision.yield_message(owned));
@@ -518,14 +549,16 @@ impl Runtime {
     ///
     /// 1. a pause, the low-power gate or a latched doubt returns; a
     ///    delegated keyboard drops the candidate;
-    /// 2. the candidate: the pending one for the console pair, or, with the
+    /// 2. the candidate: the pending one for the console pair (one a change
+    ///    armed beside a controller ends with the policy), or, with the
     ///    policy on and the latch set, the correction
     ///    `LastKnownLighting ?? desired`;
     /// 3. any suppression returns without a write;
     /// 4. a yield relinquishes or pauses (`yield_lighting`);
     /// 5. an unclassified power class keeps the candidate;
     /// 6. an Off candidate writes only if the keyboard does not read Off;
-    /// 7. an owned renderer is kept unless this is a correction (managed
+    /// 7. an owned renderer is kept unless this is a correction or a change's
+    ///    new lighting (managed
     ///    keeps any owned renderer, 14561-14571);
     /// 8. the candidate is applied, forced with the policy on.
     ///
@@ -570,6 +603,11 @@ impl Runtime {
         let Ok(always_override) = saved_override(&storage)? else {
             return Ok(());
         };
+        let change = pending.as_ref().is_some_and(|pending| pending.change);
+        if change && !always_override {
+            lighting.pending.borrow_mut().take();
+            return Ok(());
+        }
         let correction = always_override && self.lighting_drifted();
         // `None` is the desired lighting `apply_target` resolves at the
         // classified power.
@@ -608,7 +646,7 @@ impl Runtime {
         };
         // Consumed before the write; another pair's candidate stays.
         let carried = pending.and_then(|_| lighting.pending.borrow_mut().take());
-        if !correction && lighting.renderer().is_some() {
+        if !correction && !change && lighting.renderer().is_some() {
             return Ok(());
         }
         let off = requested
@@ -661,6 +699,7 @@ impl Runtime {
             pair: Some((sid.into(), session)),
             settings: Some(settings),
             lifecycle: true,
+            change: false,
         });
     }
     /// Whether a pending restore is owed.

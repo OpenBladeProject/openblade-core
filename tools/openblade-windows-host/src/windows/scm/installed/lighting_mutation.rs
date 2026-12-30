@@ -286,6 +286,14 @@ pub(super) struct Session {
         feature = "service-profile-triggers-v1"
     ))]
     started: RefCell<super::Started>,
+    /// The class and the Windows power generation at which a reconciliation's
+    /// lighting write last ended unconfirmed (`Runtime::lighting_spent_at`).
+    /// The class is unknown when the bound dropped the step.
+    #[cfg(all(
+        feature = "service-lighting-restore-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    spent: Cell<Option<(Option<i32>, u64)>>,
     /// The renderer owned now was drawn by that recovery and has not yet had a
     /// frame confirmed written: a frame of it refused unsent owes none again,
     /// so a persistent refusal is not retried without bound (managed

@@ -882,29 +882,47 @@ still owns, gets no write, and the step reports nothing. Around it:
 
 - The Fan Stop fence, a pending laptop-control record, the low-power gate, and
   a thermal or battery write in doubt stop the step.
-- After a lighting write in doubt the step only reads. The retry that finds
-  the doubt resolved draws the lighting then in effect.
+- After a lighting write in doubt the step only reads. A change whose own
+  lighting write was not confirmed never writes lighting again: its retries,
+  owed for performance, fans or the battery policy, say that the lighting was
+  not sent again (`Debt::Owed::lighting_spent`), no restore sends it either,
+  and an adapter classification that names the same class a change once more
+  is still that change (`Runtime::lighting_spent_at`). A later change reads
+  first and may then draw its own lighting.
 - Lighting changed outside OpenBlade is kept, with managed's "Automatic
   lighting profile application is paused because the setting changed outside
   OpenBlade.", unless the user turned the override policy on. A user's
   activation applies over it, and so does that user's lighting startup, which
   lasts until a reconciliation has applied the lighting once or a competing
-  controller dropped the one it was owed (`Session::started`). It is apart from
+  controller dropped the one it was owed (`Started`). It is apart from
   the startup of performance and fans. A keyboard that then reads as saved gets no
   write, and its renderer's keepalive goes on. Another controller found during the step
   yields the keyboard as for every automatic writer.
+- A keyboard turned Off while another controller ran is such a change too.
+  Native reads no lighting beside a controller, so it remembers that one kept
+  it from the keyboard, and the first step after the controller left reads
+  before it writes: Off where the saved lighting is lit is kept and reported
+  as changed outside OpenBlade, unless OpenBlade wrote that Off
+  (`Runtime::keep_external_off`).
 - A refusal before anything was sent stays owed when its cause may clear by
   itself. Its retry repeats no step that may have been submitted.
 - A lighting refusal holds back no performance, fan or battery retry.
 
-Two differences from managed:
+Three differences from managed:
 
 - A keyboard delegated to Windows Dynamic Lighting counts as needing nothing.
   Managed skips it too, but reports it as paused and the whole change as not
   applied.
-- A competing controller present when the change arrives refuses the whole
-  reconciliation, as before, so the new lighting is not applied beside it even
-  with the override policy on. The periodic restore still serves that policy.
+- A competing controller present when the change arrives refuses performance,
+  fans and the battery policy, as before. With the override policy on, the
+  lighting for a power change, an activation or an ended application is then
+  drawn by the restore pass at the next origin tick
+  (`Runtime::owe_lighting_beside_controller`); with it off, nothing is owed.
+  Native records no new foreground application beside a controller, so an
+  application rule's lighting waits until the first report after it left.
+- An Off set beside a controller is found at the first change after that
+  controller left, where managed reports it while the controller still runs.
+  An Off with another cause in between is kept as well.
 
 ## Host-rendered effects (slice L4c)
 

@@ -15,7 +15,7 @@
 //!
 //! Nothing here is replayed. A write that may have been submitted latches the
 //! lighting doubt, and the next step first resolves that with a read.
-use super::restore::Automatic;
+use super::restore::{Automatic, saved_override};
 use super::*;
 use crate::installed::readiness::{
     mailbox_read::ReadSource,
@@ -23,6 +23,11 @@ use crate::installed::readiness::{
     thermal_mutation::{Classes, Stepped, profiles::Reading},
 };
 use openblade_domain::automation::UNCLASSIFIED_EXTERNAL;
+
+/// The change's own lighting write was not confirmed.
+const NOT_SENT_AGAIN: &str = "The last lighting change could not be confirmed, so it was not sent again. Set the lighting again if the keyboard does not show it.";
+const UNREAD: &str =
+    "The keyboard lighting could not be read, so the saved lighting was not applied.";
 
 /// One automatic lighting step under the held operation gate.
 pub(in super::super::super) struct LightingStep {
@@ -33,6 +38,9 @@ pub(in super::super::super) struct LightingStep {
     /// lighting changed outside OpenBlade until one has applied this user's
     /// lighting (`Started`).
     pub(in super::super::super) mode: Mode,
+    /// An earlier attempt at the same change may have submitted a lighting
+    /// write that was not confirmed: this one only reads.
+    pub(in super::super::super) spent: bool,
     pub(in super::super::super) deadline: Instant,
 }
 
@@ -62,6 +70,7 @@ impl Runtime {
             session,
             classes,
             mode,
+            spent,
             deadline,
         } = step;
         verify_retained_failure(&self.fatal)?;
@@ -69,13 +78,12 @@ impl Runtime {
             return Ok(Stepped::new(Outcome::blocked(CUSTODY), None));
         };
         reader.custody().verify_integrity()?;
-        // In a thermal step's words, so one cause of both is said once.
         let unread = |error: io::Error| {
             if is_fatal_admission(&error) {
                 return Err(error);
             }
             Ok(Stepped::transient(Outcome::blocked(format!(
-                "Saved thermal configuration or fresh admission is unavailable: {error}"
+                "The saved lighting was not applied because OpenBlade could not check the settings or the current session: {error}"
             ))))
         };
         let storage = match self.preferences_storage(&sid, session, reader.custody()) {
@@ -92,6 +100,10 @@ impl Runtime {
         if let Some(pause) = self.write_pause(reader) {
             return Ok(Stepped::new(Outcome::blocked(pause), None));
         }
+        let not_again = || Ok(Stepped::new(Outcome::blocked(NOT_SENT_AGAIN), None));
+        if spent && !self.lighting.latched() {
+            return not_again();
+        }
         let over_drift = self.lighting.started.borrow().mode(&sid, mode) == Mode::Overwrite;
         let (storage, fresh) =
             match self.capture_following(&sid, session, reader.custody(), over_drift)? {
@@ -102,13 +114,16 @@ impl Runtime {
                 }
                 Automatic::Refused(error) => return unread(error),
             };
-        // An earlier write in doubt: this step only reads, and the retry that
-        // finds the doubt resolved may write.
+        // An earlier write in doubt: this step only reads. The retry that finds
+        // the doubt resolved may write, unless the doubt is this change's own.
         if self.lighting.latched() {
             let read = self
                 .resolve_lighting_doubt(reader, storage, fresh, deadline)
                 .await?;
             self.show_lighting(reader, drawn, &read);
+            if spent {
+                return not_again();
+            }
             return Ok(Stepped::transient(read.outcome));
         }
         let (power, ended) = self.classify(reader, &storage, &fresh, deadline).await?;
@@ -131,6 +146,20 @@ impl Runtime {
         };
         if !classes.contains(power) {
             return Ok(Stepped::unchanged());
+        }
+        if !over_drift
+            && self.lighting.ownership.yielded()
+            && let Some(kept) = self
+                .keep_external_off(
+                    reader,
+                    (&storage, &fresh),
+                    (&sid, session, power),
+                    drawn,
+                    deadline,
+                )
+                .await?
+        {
+            return Ok(kept);
         }
         // Managed adopts a waiting display-off report as the source changes
         // (`AdoptDisplayOffSuppressionForPowerSource`).
@@ -197,7 +226,8 @@ impl Runtime {
     /// Ends the lighting startup of `sid` with nothing applied, when a
     /// competing controller drops the reconciliation it was owed
     /// (`Runtime::drop_for_controller`).
-    pub(in super::super::super) fn end_lighting_startup(&self, sid: &str) {
+    pub(in super::super::super) fn lose_lighting_to_controller(&self, sid: &str) {
+        self.lighting.ownership.set_yielded(true);
         self.lighting.started.borrow_mut().mark(sid);
     }
     /// Forgets whose lighting was applied, as a Service restart does.
@@ -205,6 +235,73 @@ impl Runtime {
     pub(in super::super::super) fn restart_lighting(&self) {
         self.lighting.started.borrow_mut().clear();
     }
+    /// Another controller had the keyboard since OpenBlade last lit it, and
+    /// has left. A keyboard that now reads Off where the saved lighting is lit
+    /// was turned Off outside OpenBlade: it is kept and latched, as managed
+    /// latches it while the controller runs
+    /// (`IsLightingReadbackEvidenceOfExternalChange`). `None` lets the step go
+    /// on.
+    async fn keep_external_off(
+        &self,
+        reader: &ReadSource,
+        (storage, fresh): (&Arc<Storage>, &Arc<dyn Fresh>),
+        (sid, session, power): (&str, u32, i32),
+        drawn: &Drawn,
+        deadline: Instant,
+    ) -> io::Result<Option<Stepped>> {
+        // The user lets OpenBlade light the keyboard over what others set.
+        if saved_override(storage)?.unwrap_or(false) {
+            return Ok(None);
+        }
+        let lit = match self.lit_at(storage, sid, session, power) {
+            Ok(lit) => lit,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => return Ok(None),
+        };
+        if !lit {
+            return Ok(None);
+        }
+        let read = self
+            .resolve_lighting_doubt(reader, storage.clone(), fresh.clone(), deadline)
+            .await?;
+        self.show_lighting(reader, drawn, &read);
+        match read.confirmation.brightness {
+            Some(Some(0)) if !self.lighting.ownership.own_off() => {
+                self.latch_lighting_drift();
+                Ok(Some(kept(Exclusion::External.message("Lighting"))))
+            }
+            Some(Some(_)) => Ok(None),
+            _ => Ok(Some(Stepped::transient(Outcome::blocked(UNREAD)))),
+        }
+    }
+    /// Whether the lighting to show now at `power` is lit.
+    fn lit_at(&self, storage: &Storage, sid: &str, session: u32, power: i32) -> io::Result<bool> {
+        if self.lighting.suppressions.get().any() {
+            return Ok(false);
+        }
+        let desired = controls::desired_lighting(storage, &self.foreground(sid, session), power)?;
+        Ok(desired.is_some_and(|desired| desired.effect != LightingEffect::OFF))
+    }
+
+    /// A reconciliation's lighting write ended unconfirmed at `class`: no
+    /// restore sends it again, and neither does the same change named anew.
+    pub(in super::super::super) fn spend_lighting(&self, class: Option<i32>) {
+        self.lighting.pending.borrow_mut().take();
+        let generation = self.power_generation.get().and_then(|read| read());
+        self.lighting.spent.set(generation.map(|at| (class, at)));
+    }
+    /// Whether the lighting write for the power class `applied` names already
+    /// ended unconfirmed there.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(in super::super::super) fn lighting_spent_at(
+        &self,
+        (class, generation): (Option<i32>, u64),
+    ) -> bool {
+        self.lighting.spent.get().is_some_and(|(spent, at)| {
+            at == generation && (spent.is_none() || class.is_none() || spent == class)
+        })
+    }
+
     /// Whether an earlier lighting write is still in doubt.
     pub(in super::super::super) fn lighting_in_doubt(&self) -> bool {
         self.lighting.latched()

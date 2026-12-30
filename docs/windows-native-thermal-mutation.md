@@ -3416,7 +3416,7 @@ decides from those readings, not from the retained status:
   battery startup. After a Service restart nothing is OpenBlade's own until a
   reading matches or a setter is confirmed.
 - A user's battery startup lasts until OpenBlade has matched or confirmed that
-  user's policy once (`BatteryObservation::started`), or until a competing
+  user's policy once (`Started`), or until a competing
   controller drops the reconciliation the user was owed. It is kept apart from
   the startup of performance and fans (`Startup`), whose steps can go on
   without a comparison after the battery policy was confirmed, and whose end

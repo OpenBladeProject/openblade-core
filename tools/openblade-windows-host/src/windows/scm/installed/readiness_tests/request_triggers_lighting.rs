@@ -12,8 +12,10 @@ const RENDERED: &str =
 const PAUSED_LIGHTING: &str = "Automatic lighting profile application is paused because the setting changed outside OpenBlade.";
 const PENDING: &str =
     "Lighting was not written because OpenBlade must confirm the current laptop state first.";
+const NOT_SENT_AGAIN: &str = "The last lighting change could not be confirmed, so it was not sent again. Set the lighting again if the keyboard does not show it.";
 /// `WTS_SESSION_LOGON`.
 const LOGON: u32 = 5;
+const SECOND: &str = "S-1-5-21-111-222-333-1002";
 /// The red part of each saved Static color, which names it below.
 const RED: u8 = 200;
 const GREEN: u8 = 71;
@@ -439,7 +441,6 @@ async fn a_refused_startup_leaves_lighting_owed_unless_a_controller_drops_it() {
 /// their own saved lighting.
 #[tokio::test]
 async fn an_activation_draws_the_saved_lighting_over_drift() {
-    const SECOND: &str = "S-1-5-21-111-222-333-1002";
     let rig = running().await;
     *rig.custody.current_sid.lock().unwrap() = SECOND.to_owned();
     rig.custody.lifecycle.ingress(SESSION_CHANGE, LOGON);
@@ -500,6 +501,314 @@ async fn an_unconfirmed_frame_is_read_before_anything_is_drawn_again() {
     report(&rig, 2, Some(OTHER)).await;
     assert_eq!(drawn(&rig), (RED, 3));
     assert_eq!(owed(&rig), None);
+    rig.stop().await;
+}
+
+/// A change whose thermal step is still owed is retried, and its lighting
+/// write in doubt is not: the retries only read, also once that read ended the
+/// doubt. The next change draws again.
+#[tokio::test]
+async fn a_retry_never_sends_the_changes_own_unconfirmed_lighting_again() {
+    let rig = running().await;
+    let ac = rig.port.state.lock().unwrap().actual;
+    unplug(&rig);
+    tick(&rig).await;
+    {
+        let mut port = rig.port.state.lock().unwrap();
+        port.power_timeout = Some(port.power_reads + 1);
+        port.matrix_fail = Some(3);
+    }
+    // A restore owed from before would send the same lighting.
+    let owed_before = openblade_domain::profile_set::LightingSettings::off();
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, owed_before);
+    replug(&rig, ac);
+    tick(&rig).await;
+    assert_eq!((drawn(&rig), owed(&rig)), ((RED, 3), Some(1)));
+    assert!(!rig.runtime.restore_pending_for_tests());
+    assert!(rig.runtime.lighting_latched_for_tests());
+    let setters = lighting_setters(&rig);
+    // The thermal step stays owed for one more retry after the doubt ended.
+    {
+        let mut port = rig.port.state.lock().unwrap();
+        port.power_timeout = Some(port.power_reads + 1);
+    }
+    let read = report(&rig, 2, Some(GAME)).await;
+    assert!(message(&read).ends_with(NOT_SENT_AGAIN), "{read}");
+    assert!(!rig.runtime.lighting_latched_for_tests());
+    assert_eq!(owed(&rig), Some(2));
+    rig.port.state.lock().unwrap().power_timeout = None;
+    let queries = lighting_override::sent(&rig).len();
+    let last = report(&rig, 3, Some(GAME)).await;
+    assert!(message(&last).ends_with(NOT_SENT_AGAIN), "{last}");
+    assert_eq!(lighting_override::sent(&rig).len(), queries);
+    assert_eq!(owed(&rig), None);
+    for n in 4..6 {
+        report(&rig, n, Some(GAME)).await;
+    }
+    // The adapter classification names the same class a change: it is still
+    // this one. Another class at the same Windows power is a new change.
+    #[cfg(feature = "service-power-observation-v1")]
+    {
+        rig.runtime.class_news_for_tests(0);
+        tick(&rig).await;
+        assert_eq!(
+            rig.runtime.step_replies.borrow().last().unwrap().message,
+            NOT_SENT_AGAIN
+        );
+    }
+    assert_eq!((drawn(&rig), lighting_setters(&rig)), ((RED, 3), setters));
+    #[cfg(feature = "service-power-observation-v1")]
+    {
+        rig.port.state.lock().unwrap().actual = 10;
+        rig.runtime.class_news_for_tests(2);
+        tick(&rig).await;
+        assert_eq!(drawn(&rig), (RED, 4));
+    }
+    let frames = drawn(&rig).1;
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(drawn(&rig), (GREEN, frames + 1));
+    rig.stop().await;
+}
+
+/// A lighting write still running at the bound may have reached the keyboard:
+/// the change reports that, and nothing sends it again.
+#[tokio::test]
+async fn a_lighting_write_dropped_at_the_bound_is_not_owed() {
+    let files = files(Value::Null);
+    let mut profiles = saved_profiles(&files);
+    let mut dimmer = lighting(GREEN);
+    dimmer["brightness"] = json!(40);
+    profiles["battery"]["lighting"] = dimmer;
+    put_profiles(&files, profiles);
+    let rig = running_with(files, GAME).await;
+    let held = lighting_setters(&rig) + 1;
+    let release = Arc::new(AtomicBool::new(false));
+    rig.port.state.lock().unwrap().lighting_held = Some((held, release.clone()));
+    unplug(&rig);
+    // It is held until the reconciliation dropped it.
+    tick(&rig).await;
+    let last = rig.runtime.step_replies.borrow().last().cloned().unwrap();
+    assert_eq!(last.status, 3, "{}", last.message);
+    assert!(rig.runtime.lighting_latched_for_tests());
+    assert_eq!(owed(&rig), None);
+    #[cfg(feature = "service-power-observation-v1")]
+    {
+        let at = Fresh::power_generation(rig.custody.as_ref()).unwrap();
+        assert!(rig.runtime.lighting_spent_at((Some(1), at)));
+        assert!(!rig.runtime.lighting_spent_at((Some(1), at + 1)));
+    }
+    release.store(true, Ordering::Release);
+    rig.port.state.lock().unwrap().lighting_held = None;
+    rig.stop().await;
+}
+
+/// The Service's 500 ms origin step, `ticks` times.
+async fn origin_ticks(rig: &Rig, ticks: usize) {
+    for _ in 0..ticks {
+        origin_tick(rig, std::time::Duration::ZERO).await;
+    }
+}
+/// One origin step `late` after now.
+async fn origin_tick(rig: &Rig, late: std::time::Duration) {
+    let step = async {
+        let now = tokio::time::Instant::now() + late;
+        let maintain = rig.source.lock().await.maintain_lighting(now);
+        match maintain {
+            Some(maintain) => maintain.await,
+            None => Ok(()),
+        }
+    };
+    rig.held(HeldClock::Keep, Box::pin(step)).await.unwrap();
+}
+
+/// A power change beside another controller applies nothing, except the
+/// lighting when the user's override policy lets OpenBlade light the keyboard
+/// over it: that is drawn once, at the next origin step. Without the policy,
+/// or once it is turned off, nothing is drawn, also after the controller left.
+#[tokio::test]
+async fn the_override_policy_draws_a_changes_lighting_beside_another_controller() {
+    for (policy, revoked) in [(true, false), (true, true), (false, false)] {
+        let case = format!("{policy} {revoked}");
+        let files = files(Value::Null);
+        commit_lighting(&files, 0, policy, 0);
+        let rig = running_with(files, GAME).await;
+        let writes = rig.port.state.lock().unwrap().writes;
+        rig.custody.controller.store(true, Ordering::Release);
+        unplug(&rig);
+        tick(&rig).await;
+        assert_eq!(rig.runtime.restore_pending_for_tests(), policy, "{case}");
+        if revoked {
+            commit_lighting(&rig.files, 0, false, 0);
+            rig.custody.controller.store(false, Ordering::Release);
+        }
+        origin_ticks(&rig, 1).await;
+        let expected = if policy && !revoked {
+            (GREEN, 2)
+        } else {
+            (RED, 1)
+        };
+        assert_eq!(drawn(&rig), expected, "{case}");
+        origin_ticks(&rig, 40).await;
+        rig.custody.controller.store(false, Ordering::Release);
+        origin_ticks(&rig, 40).await;
+        report(&rig, 2, Some(GAME)).await;
+        assert_eq!(drawn(&rig).0, expected.0, "{case}");
+        assert!(!rig.runtime.restore_pending_for_tests(), "{case}");
+        assert_eq!(rig.port.state.lock().unwrap().writes, writes, "{case}");
+        rig.stop().await;
+    }
+}
+
+/// A controller that arrives after a change's lighting write ended in doubt
+/// makes nothing send it again, with the override policy on too.
+#[tokio::test]
+async fn a_controller_after_a_doubt_owes_no_lighting() {
+    let files = files(Value::Null);
+    commit_lighting(&files, 0, true, 0);
+    let rig = running_with(files, GAME).await;
+    {
+        let mut port = rig.port.state.lock().unwrap();
+        port.power_timeout = Some(port.power_reads + 1);
+        port.matrix_fail = Some(2);
+    }
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!((drawn(&rig).1, owed(&rig)), (2, Some(1)));
+    rig.port.state.lock().unwrap().power_timeout = None;
+    rig.custody.controller.store(true, Ordering::Release);
+    age(&rig, pace());
+    power_notice(&rig);
+    tick(&rig).await;
+    assert_eq!(owed(&rig), None);
+    assert!(!rig.runtime.restore_pending_for_tests());
+    rig.stop().await;
+}
+
+/// The keyboard turned Off while another controller ran stays Off after that
+/// controller left, as managed keeps it, until the user chooses lighting or
+/// signs in anew. A keyboard still lit follows the next change, and so does
+/// any Off under the override policy.
+#[tokio::test]
+async fn an_off_set_beside_another_controller_is_kept_after_it_left() {
+    for (off, policy) in [(true, false), (true, true), (false, false)] {
+        let case = format!("{off} {policy}");
+        let files = files(Value::Null);
+        commit_lighting(&files, 0, policy, 0);
+        let rig = running_with(files, GAME).await;
+        let ac = rig.port.state.lock().unwrap().actual;
+        rig.custody.controller.store(true, Ordering::Release);
+        unplug(&rig);
+        tick(&rig).await;
+        if off {
+            rig.port.state.lock().unwrap().lighting[0] = 0;
+        }
+        rig.custody.controller.store(false, Ordering::Release);
+        let before = drawn(&rig);
+        replug(&rig, ac);
+        tick(&rig).await;
+        let kept = off && !policy;
+        assert_eq!(rig.runtime.lighting_drifted_for_tests(), kept, "{case}");
+        let last = rig.runtime.step_replies.borrow().last().cloned().unwrap();
+        assert_eq!(last.message == PAUSED_LIGHTING, kept, "{case}");
+        if kept {
+            assert_eq!(drawn(&rig), before, "{case}");
+            assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
+            // The user's own choice takes the keyboard back.
+            choose(&rig, 2, BLUE, 0).await;
+            unplug(&rig);
+            tick(&rig).await;
+            assert_eq!(drawn(&rig).0, GREEN);
+        } else {
+            assert_eq!(drawn(&rig).0, RED, "{case}");
+        }
+        // With no controller since, an Off is nobody's: a closed lid leaves
+        // one too.
+        rig.port.state.lock().unwrap().lighting[0] = 0;
+        report(&rig, 3, Some(OTHER)).await;
+        power_notice(&rig);
+        if kept {
+            replug(&rig, ac);
+        } else {
+            unplug(&rig);
+        }
+        tick(&rig).await;
+        assert_eq!(drawn(&rig).0, if kept { RED } else { GREEN }, "{case}");
+        assert!(!rig.runtime.lighting_drifted_for_tests(), "{case}");
+        rig.stop().await;
+    }
+}
+
+/// A controller that only the renderer's keepalive met counts as well. An
+/// unread keyboard is not written and stays owed, and a source saved as Off
+/// changes nothing.
+#[tokio::test]
+async fn an_off_after_the_keepalive_met_a_controller_is_kept_too() {
+    for case in ["kept", "unread", "saved off"] {
+        let files = files(Value::Null);
+        if case == "saved off" {
+            let mut profiles = saved_profiles(&files);
+            profiles["battery"]["lighting"] = unlit();
+            put_profiles(&files, profiles);
+        }
+        let rig = running_with(files, GAME).await;
+        rig.custody.controller.store(true, Ordering::Release);
+        origin_tick(&rig, std::time::Duration::from_secs(6)).await;
+        rig.custody.controller.store(false, Ordering::Release);
+        rig.port.state.lock().unwrap().lighting[0] = 0;
+        let sent = lighting_override::sent(&rig);
+        let queries = sent.iter().filter(|sent| !sent.1).count();
+        if case == "unread" {
+            rig.port.state.lock().unwrap().lighting_query_timeout = Some(queries + 1);
+        }
+        unplug(&rig);
+        tick(&rig).await;
+        assert_eq!(drawn(&rig), (RED, 1), "{case}");
+        let latched = rig.runtime.lighting_drifted_for_tests();
+        assert_eq!(latched, case == "kept", "{case}");
+        assert_eq!(owed(&rig), (case == "unread").then_some(1), "{case}");
+        rig.stop().await;
+    }
+}
+
+/// The user's lighting startup lights a keyboard another controller left Off,
+/// as it applies over any change from outside.
+#[tokio::test]
+async fn a_startup_lights_a_keyboard_a_controller_left_off() {
+    let rig = rig_at(files(Value::Null), 0);
+    // A lighting request refused beside the controller ends no startup.
+    rig.custody.controller.store(true, Ordering::Release);
+    let settings = text(&lighting(BLUE));
+    let refused = lighting_override::set(&rig, 2, Some(&settings), 1).await;
+    assert_ne!(refused.0, 1, "{refused:?}");
+    rig.custody.controller.store(false, Ordering::Release);
+    rig.port.state.lock().unwrap().lighting[0] = 0;
+    report(&rig, 1, Some(OTHER)).await;
+    assert_eq!(drawn(&rig), (RED, 1));
+    assert!(!rig.runtime.lighting_drifted_for_tests());
+    rig.stop().await;
+}
+
+/// An Off OpenBlade wrote is no change from outside, whoever ran meanwhile.
+#[tokio::test]
+async fn openblades_own_off_is_not_taken_for_a_controllers() {
+    let files = files(Value::Null);
+    let mut profiles = saved_profiles(&files);
+    profiles["battery"]["lighting"] = unlit();
+    put_profiles(&files, profiles);
+    let rig = running_with(files, GAME).await;
+    let ac = rig.port.state.lock().unwrap().actual;
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
+    rig.custody.controller.store(true, Ordering::Release);
+    replug(&rig, ac);
+    tick(&rig).await;
+    rig.custody.controller.store(false, Ordering::Release);
+    report(&rig, 2, Some(OTHER)).await;
+    assert_eq!(drawn(&rig).0, RED);
+    assert!(!rig.runtime.lighting_drifted_for_tests());
     rig.stop().await;
 }
 

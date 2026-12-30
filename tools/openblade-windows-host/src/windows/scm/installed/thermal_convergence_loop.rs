@@ -935,6 +935,7 @@ impl Runtime {
                     status,
                     mode: thermal_drift::Mode::Overwrite,
                     resume: false,
+                    lighting_spent: false,
                     scope: Some(guard.clone()),
                 },
             )

@@ -847,7 +847,10 @@ async fn a_competing_controller_drops_the_cause_and_owes_nothing_after_it_leaves
     rig.custody.controller.store(true, Ordering::Release);
     unplug(&rig);
     tick(&rig).await;
-    assert_eq!((captures(&rig), writes(&rig)), (captured + 1, written));
+    // The lighting half reads whether the user's override policy lets it
+    // light the keyboard beside the controller, from its own capture.
+    let captured = captured + 1 + usize::from(cfg!(feature = "service-lighting-restore-v1"));
+    assert_eq!((captures(&rig), writes(&rig)), (captured, written));
     assert_eq!(owed(&rig), None);
     rig.custody.controller.store(false, Ordering::Release);
     power_notice(&rig);
@@ -855,7 +858,7 @@ async fn a_competing_controller_drops_the_cause_and_owes_nothing_after_it_leaves
     unlock(&rig);
     age(&rig, pace());
     tick(&rig).await;
-    assert_eq!((captures(&rig), writes(&rig)), (captured + 1, written));
+    assert_eq!((captures(&rig), writes(&rig)), (captured, written));
     let renewed = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
     assert_eq!(renewed["result"], json!({"status":0,"message":RENEWED}));
     assert_eq!(writes(&rig), written);
