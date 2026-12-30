@@ -422,7 +422,6 @@ impl Store {
             )
         })
     }
-
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
         use crate::thermal_history::Backend;
