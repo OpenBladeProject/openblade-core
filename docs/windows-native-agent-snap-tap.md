@@ -443,8 +443,8 @@ Ported:
 
 5. The supervisor's Windows parts and the entry points
    (`agent-snap-tap-driver-v1`): the kill-on-close job and a launch that
-   ends a child it could not contain, the heartbeat, admission, start and
-   stop events and the progress record, the parent and same-user check, the
+   ends a child it could not contain, the heartbeat, progress window, start
+   and stop events and the progress record, the parent and same-user check, the
    backend and pair mutexes before any journal read, the real machines with
    an unsubscribed guardian per purpose whose device file re-admits the
    endpoint before every write, released input read as
