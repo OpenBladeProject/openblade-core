@@ -1532,7 +1532,8 @@ Native differs from managed here in these ways:
 - Native checks a pinned fan transition's class at the first setter too.
   Managed skips the pin on its first command, so a class change there gives
   managed one write and an Indeterminate result; native writes nothing, and an
-  owned Stop leaves its 31 row pending for read-only reconciliation.
+  owned Stop leaves its 31 row pending until a reading finds both fans
+  Automatic ([interrupted fan changes](windows-rust-native-fans.md#interrupted-fan-changes)).
 - A fan operation requires the presence a reading was admitted with at every
   later checkpoint of the operation; managed requires it only until that
   command's own SET. A Performance entry admitted on Windows AC whose later
@@ -5483,6 +5484,10 @@ Deviations from managed:
   caller; here a status for another pair, which no projection decided it
   for (another user, or the owner outside the console session, whose Stop
   the entry admission refuses), shows it false.
+- While a status refresh is late, clients keep the offer the last completed
+  observation gave, decided from everything else a Stop needs now
+  ([a late status refresh](windows-rust-development-service.md#a-late-status-refresh)).
+  The request itself is refused until a refresh completes.
 - Managed's idle maintenance fences when an admission reports an unresolved
   transaction. Here only a Stop request and an owned reconciliation do; an
   idle pass withholds `canStop`.

@@ -661,6 +661,47 @@ fn the_policy_is_the_active_sources_and_a_retained_source_has_none() {
     );
 }
 
+// Managed `PowerSourcePolicy.ProfileSource`: only current Windows presence on
+// a verified, writable, controlled device selects the plugged-in preferences.
+#[test]
+fn an_unnamed_source_follows_the_plugged_in_preferences_only_on_confirmed_power() {
+    let source = |active: i32, reason: Option<i64>, change: &dyn Fn(&mut Value)| {
+        let mut status = status_value(active, reason, [Value::Null, Value::Null, Value::Null]);
+        status["externalPowerPresent"] = json!(true);
+        status["deviceVerified"] = json!(true);
+        status["writesBlocked"] = json!(false);
+        status["controlAccess"] = json!(0);
+        change(&mut status);
+        snapshot(status).profile_power_source()
+    };
+    let same = |_: &mut Value| {};
+    // A classified source is its own, whatever else the status says.
+    for active in 0..3 {
+        for reason in [None, Some(0), Some(1), Some(2)] {
+            let blocked = |status: &mut Value| status["writesBlocked"] = json!(true);
+            assert_eq!(source(active, reason, &same), active);
+            assert_eq!(source(active, reason, &blocked), active);
+        }
+        assert_eq!(source(active, Some(3), &same), 0, "retained {active}");
+    }
+    for reason in [None, Some(0), Some(3)] {
+        assert_eq!(source(3, reason, &same), 0, "reason {reason:?}");
+    }
+    for reason in [1, 2] {
+        assert_eq!(source(3, Some(reason), &same), 3, "reason {reason}");
+    }
+    for (member, value) in [
+        ("externalPowerPresent", json!(false)),
+        ("deviceVerified", json!(false)),
+        ("writesBlocked", json!(true)),
+        ("controlAccess", json!(1)),
+    ] {
+        let change = |status: &mut Value| status[member] = value.clone();
+        assert_eq!(source(3, Some(0), &change), 3, "{member}");
+        assert_eq!(source(1, Some(3), &change), 3, "{member}, retained");
+    }
+}
+
 #[test]
 fn a_profile_without_a_saved_policy_is_disabled_and_a_refused_one_is_unreadable() {
     let none = || [Value::Null, Value::Null, Value::Null];

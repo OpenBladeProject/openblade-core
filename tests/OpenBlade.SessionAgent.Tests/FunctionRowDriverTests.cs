@@ -399,13 +399,84 @@ public sealed class FunctionRowDriverTests
         Assert.Empty(session.OwnedHooks);
     }
 
+    public static IEnumerable<object[]> DriverHookSets()
+    {
+        foreach (var profile in RazerSnapTapDriverProfiles.All)
+        {
+            yield return [profile.ProductId, KeyboardDriverFeatures.SnapTap];
+            if (profile.ProductId is "02E0" or "02C6" or "02A0")
+            {
+                yield return [profile.ProductId, KeyboardDriverFeatures.FunctionRow];
+                yield return [profile.ProductId, KeyboardDriverFeatures.FunctionRow | KeyboardDriverFeatures.SnapTap];
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(DriverHookSets))]
+    public void StandbyDuringFirstRecordDefersThenRestoresTheExactHookSet(string productId, KeyboardDriverFeatures features)
+    {
+        var profile = Assert.Single(RazerSnapTapDriverProfiles.All, p => p.ProductId == productId);
+        Assert.Equal(features, SnapTapDriverSupervisor.AdmitFeatures(features, profile));
+        var purpose = RazerKeyboardHookScope.Purpose(features);
+        using var window = new EventWaitHandle(false, EventResetMode.ManualReset);
+        var transport = new FakeTransport { ProgressWindow = window };
+        bool displayOn = true;
+        bool enterStandby = true;
+        List<bool> signals = [];
+        IReadOnlyList<byte[]> evidence = [];
+
+        RazerSnapTapHookSession CreateSession() => SnapTapDriverLoop.CreateHookSession(transport, purpose,
+            () => displayOn, hooks =>
+            {
+                Assert.True(window.WaitOne(0));
+                Assert.False(SnapTapDriverSupervisor.HeartbeatExpired(9031, true, window.WaitOne(0)));
+                Assert.True(SnapTapDriverSupervisor.HeartbeatExpired(10001, true, window.WaitOne(0)));
+                evidence = hooks;
+                if (enterStandby) { displayOn = false; }
+            }, () => signals.Add(window.WaitOne(0)), window, null);
+
+        var interrupted = CreateSession();
+        Assert.False(interrupted.Start());
+        Assert.True(interrupted.SubscriptionDeferred);
+        Assert.False(interrupted.FailureMayHaveSubmitted);
+        Assert.Single(evidence);
+        Assert.Single(transport.Hooks);
+        Assert.Equal(0, transport.Subscriptions);
+        Assert.Equal([false, true], signals);
+        Assert.False(window.WaitOne(0));
+        Assert.True(SnapTapDriverSupervisor.TryReconcileHooks(transport, interrupted.BaselineHooks,
+            _ => { }, out _, purpose, evidence));
+        Assert.Empty(transport.Hooks);
+
+        // An automatic resume while still dark must not submit even the first hook.
+        var dark = CreateSession();
+        Assert.False(dark.Start());
+        Assert.True(dark.SubscriptionDeferred);
+        Assert.Empty(transport.Hooks);
+        enterStandby = false;
+        displayOn = true;
+        var resumed = CreateSession();
+        Assert.True(resumed.Start());
+        Assert.Equal(1, transport.Subscriptions);
+        Assert.Equal(RazerSnapTapDriverProtocol.ScanCodes(purpose).Count, evidence.Count);
+        Assert.False(window.WaitOne(0));
+        Assert.True(SnapTapDriverSupervisor.HeartbeatExpired(1501, true, window.WaitOne(0)));
+        Assert.True(resumed.Stop());
+        Assert.True(SnapTapDriverSupervisor.TryReconcileHooks(transport, resumed.BaselineHooks,
+            _ => { }, out _, purpose, evidence));
+        Assert.Empty(transport.Hooks);
+    }
+
     [Fact]
     public void OwnershipEvidenceWriteFailurePreventsSubscriptionAndFurtherHookWrites()
     {
         var transport = new FakeTransport();
-        var session = new RazerSnapTapHookSession(transport, RazerKeyboardHookPurpose.Combined,
-            _ => throw new IOException("Evidence write failed."));
+        using var window = new EventWaitHandle(false, EventResetMode.ManualReset);
+        var session = SnapTapDriverLoop.CreateHookSession(transport, RazerKeyboardHookPurpose.Combined,
+            () => true, _ => throw new IOException("Evidence write failed."), () => { }, window, null);
         Assert.False(session.Start());
+        Assert.False(window.WaitOne(0));
         Assert.True(session.FailureMayHaveSubmitted);
         Assert.Single(session.OwnedHooks);
         Assert.Single(transport.Hooks);
@@ -484,16 +555,27 @@ public sealed class FunctionRowDriverTests
     {
         internal List<byte[]> Hooks { get; } = [];
         internal int Subscriptions;
+        internal EventWaitHandle? ProgressWindow { get; init; }
         // Models the native guard that refuses after admission, before submission.
         internal int RefuseSetAt { get; init; } = -1;
-        public IReadOnlyList<byte[]> ReadHooks() => Hooks.Select(hook => (byte[])hook.Clone()).ToArray();
+        public IReadOnlyList<byte[]> ReadHooks()
+        {
+            Assert.False(ProgressWindow?.WaitOne(0) == true);
+            return Hooks.Select(hook => (byte[])hook.Clone()).ToArray();
+        }
         public void SetHook(byte[] hook)
         {
+            Assert.False(ProgressWindow?.WaitOne(0) == true);
             if (Hooks.Count == RefuseSetAt) { throw new KeyboardSubmissionDeferredException(); }
             Hooks.Add((byte[])hook.Clone());
         }
         public void ClearHook(byte[] clear) => Hooks.RemoveAll(hook => hook.AsSpan(0, 32).SequenceEqual(clear));
-        public void SetHookEnabled(bool enabled) { Assert.True(enabled); Subscriptions++; }
+        public void SetHookEnabled(bool enabled)
+        {
+            Assert.False(ProgressWindow?.WaitOne(0) == true);
+            Assert.True(enabled);
+            Subscriptions++;
+        }
         public void CloseSubscription() { }
     }
 }

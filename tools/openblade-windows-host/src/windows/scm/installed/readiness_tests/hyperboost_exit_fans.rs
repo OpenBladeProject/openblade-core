@@ -753,7 +753,7 @@ async fn a_fan_step_that_does_not_fit_the_deadline_sends_nothing() {
 fn only_the_exit_has_the_reconciliation_budget() {
     use crate::installed::readiness::{RECIPE_BUDGET, mutation_budget, reconciles};
     let request = |enabled| crate::service_status::StatusRequest::SetHyperBoost {
-        version: 94,
+        version: crate::service_status::PROTOCOL_VERSION,
         request_id: String::new(),
         enabled,
     };

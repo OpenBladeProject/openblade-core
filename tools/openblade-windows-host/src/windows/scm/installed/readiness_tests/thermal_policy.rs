@@ -818,6 +818,38 @@ async fn a_frame_managed_refuses_is_closed_without_a_change() {
     rig.stop().await;
 }
 
+/// Fans that a look found manual after a change stopped between its setters
+/// are owned, but may not run the saved speed: they are not the exact saved
+/// setting, so Maintain desired state counts them as drift.
+#[tokio::test]
+async fn fans_of_an_interrupted_change_are_not_the_exact_saved_setting() {
+    let rig = fan_rig(0, 0);
+    let actual = {
+        let mut s = rig.port.state.lock().unwrap();
+        (s.shared_flag, s.change_power_past_write) = (true, Some((1, 0)));
+        s.actual
+    };
+    let owns = || {
+        let desired = saved_fan(&rig.storage, 0).unwrap();
+        rig.runtime.owns_exact_fans(SID, 7, 0, desired.as_ref())
+    };
+    let result = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(result["result"]["status"], 2, "{result}");
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        (s.change_power_past_write, s.actual) = (None, actual);
+    }
+    let settle = rig.source.lock().await.settle_fans().unwrap();
+    rig.held(HeldClock::Keep, settle).await.unwrap();
+    observed(&rig, 1).await;
+    assert!(rig.storage.outstanding_fan());
+    assert!(!owns());
+    let result = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    assert!(owns());
+    rig.stop().await;
+}
+
 /// Managed `IsExactFanIntentOwned`: this user's fan owner wrote exactly the
 /// saved fan settings at the class, still owes their release, and a reading
 /// confirmed them with no fan change since.

@@ -73,8 +73,10 @@ public sealed class ServiceLightingIdlePolicyLoopTests
         await running;
     }
 
-    [Fact]
-    public async Task RetainedSourceDoesNotApplyAnOldProfileIdlePolicy()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetainedSourceUsesAcIdlePolicyOnlyWithFreshPresence(bool present)
     {
         var client = new WatchClient();
         var delay = new ManualDelay();
@@ -85,11 +87,12 @@ public sealed class ServiceLightingIdlePolicyLoopTests
         client.Publish(Status(new LightingPowerPolicy(false, 5)) with
         {
             ObservationReason = DeviceObservationReason.RetainedPowerSource,
-            ExternalPowerPresent = true,
+            ActivePowerSource = PowerSource.UsbC,
+            ExternalPowerPresent = present,
         });
         await client.Delivered.Task.WaitAsync(cancellation.Token);
         await WaitUntilAsync(() => client.Requests.Count == 1, cancellation.Token);
-        Assert.Equal((LightingSuppressionReason.UserIdle, false), Assert.Single(client.Requests));
+        Assert.Equal((LightingSuppressionReason.UserIdle, present), Assert.Single(client.Requests));
         await cancellation.CancelAsync();
         await running;
     }
