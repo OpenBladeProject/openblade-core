@@ -21,6 +21,7 @@ public sealed partial class NativeHandbackTests
         public INativePackageAuthenticator Authenticator => package.Authenticator;
         public string Installation => package.Installation;
         public string SourceRevision => package.SourceRevision;
+        public long Sequence => package.Sequence;
         public byte[] Manifest => package.Manifest;
         public byte[] Signature => package.Signature;
         public byte[] Record => package.Record;
