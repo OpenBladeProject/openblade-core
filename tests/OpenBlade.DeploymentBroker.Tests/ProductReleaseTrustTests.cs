@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using OpenBlade.Deployment;
@@ -9,8 +10,12 @@ namespace OpenBlade.DeploymentBroker.Tests;
 
 // This project references the product builds of Deployment and NativeCustody,
 // without the test seams, so it shows what a shipped build can trust.
-public sealed class ProductReleaseTrustTests
+[SupportedOSPlatform("windows")]
+public sealed class ProductReleaseTrustTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const BindingFlags All = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
     private static readonly NativeReleaseTrustVectors Vectors = NativeReleaseTrustVectors.Read();
 
@@ -84,9 +89,35 @@ public sealed class ProductReleaseTrustTests
                 await Refused<InvalidDataException>(held => LocalDevNativePackageTrust.Default.OpenRetainedNativeAsync(held, manifest, signature, projection, default));
                 await Refused<NativePackageTrustRefusedException>(held =>
                     RefusingNativePackageAuthenticator.Instance.OpenRetainedNativeAsync(held, manifest, signature, projection, default));
+                RefusesTheCachedPackage(File.ReadAllBytes(path), manifest, signature, projection);
             }
         }
         finally { File.Delete(path); }
+    }
+
+    // The same package as the managed handoff keeps it. Each refusal is that of the
+    // empty key list, and none is a cache that could not be read.
+    private static void RefusesTheCachedPackage(byte[] installer, byte[] manifest, byte[] signature, byte[] projection)
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string digest = NativeCanonical.Digest(installer), directory = Path.Combine(files.Root, "build-" + digest);
+        files.CreateDirectoryOnce(directory);
+        foreach (var (name, bytes) in new[]
+        {
+            ("package.exe", installer), ("release.json", manifest), ("release.sig", signature),
+            ("verified.bin", NativeCanonical.Lines("OpenBlade.ManagedMailboxPackage.v1", Guid.Parse(NativeReleaseTrust.Installation).ToString("N"), digest,
+                NativeCanonical.Digest(manifest), NativeCanonical.Digest(signature), NativeCanonical.Digest(projection))),
+        })
+        {
+            using var content = new MemoryStream(bytes, writable: false);
+            files.WriteEvidence(Path.Combine(directory, name), content);
+        }
+        foreach (var open in new Func<IAuthenticatedManagedPackage>[] { () => Release.OpenCachedManaged(files, digest), () => Release.OpenEnrolledManaged(files, digest) })
+        { Assert.Equal(OpenBladeReleaseVerificationFailure.PolicyDisabled, Assert.Throws<OpenBladeReleaseVerificationException>(() => open().Dispose()).Failure); }
+        Assert.Equal("Native release verification projection names no built-in release key.", Assert.Throws<InvalidDataException>(() =>
+            Release.OpenCachedManagedHistorical(files, digest, projection).Dispose()).Message);
+        Assert.Contains("belongs to the Release trust domain", Assert.Throws<InvalidDataException>(() =>
+            LocalDevNativePackageTrust.Default.OpenCachedManagedHistorical(files, digest, projection).Dispose()).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -98,6 +129,8 @@ public sealed class ProductReleaseTrustTests
             OpenBladeSignedReleaseVerifier.VerifyRetainedRelease(projection, manifest, item.Signature, NativeReleaseTrust.BuiltIn));
         Assert.Equal(OpenBladeReleaseVerificationFailure.PolicyDisabled, Assert.Throws<OpenBladeReleaseVerificationException>(() =>
             OpenBladeSignedReleaseVerifier.VerifyRelease(manifest, item.Signature, NativeReleaseTrust.BuiltIn)).Failure);
+        Assert.Equal(OpenBladeReleaseVerificationFailure.PolicyDisabled, Assert.Throws<OpenBladeReleaseVerificationException>(() =>
+            OpenBladeSignedReleaseVerifier.VerifyEnrolledRelease(manifest, item.Signature, NativeReleaseTrust.BuiltIn)).Failure);
         // The existing entry point is LocalDev only, whatever keys its policy holds.
         var policy = new OpenBladeReleaseTrustPolicy(true,
             [.. Vectors.Keys.Where(key => key.Key is not ("malformed" or "spaced")).Select(key => key.Value).Select(spki => new OpenBladeReleaseTrustKey(NativeCanonical.Digest(Convert.FromBase64String(spki)), spki))]);

@@ -397,8 +397,8 @@ public sealed class NativeReleasePackageTests : IDisposable
         using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(files, packages, run, '6');
         var selected = ManagedMailboxRecovery.Selected(files)!;
         epochs.PublishedForTests = path => { if (Path.GetFileName(path) == "preparation.bin") { throw new IOException("private cut"); } };
-        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"),
-            managedTransfer: transfer, storage: new(() => false, () => throw new NotSupportedException(), files.RetainFixtureView)));
+        Assert.Equal("private cut", Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"),
+            managedTransfer: transfer, storage: new(() => false, () => throw new NotSupportedException(), files.RetainFixtureView))).Message);
         epochs.PublishedForTests = null;
 
         void Resolve(ReleaseNativePackageTrust trust)

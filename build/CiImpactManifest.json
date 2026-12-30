@@ -191,6 +191,7 @@
       "patterns": ["tests/OpenBlade.Testing/CurrentUserDefaultOwner.cs", "tests/OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs"],
       "testProjects": [
         "tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj",
+        "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj",
         "tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj"
       ],
       "reason": "These test projects link the private-fixture default-owner setup directly."

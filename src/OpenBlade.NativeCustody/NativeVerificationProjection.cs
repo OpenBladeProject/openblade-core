@@ -34,7 +34,14 @@ internal static class NativeVerificationProjection
         return (NativeTrustDomain.Release, Guid.Parse(NativeReleaseTrust.Installation));
     }
 
-    internal static bool IsRelease(byte[] kept) => ReadKept(kept).Domain == NativeTrustDomain.Release;
+    // Whether a transfer's kept native projection and its managed one can both be
+    // the original. LocalDev has one enrolled key, so they are the same bytes. The
+    // built-in key list checks both of a release, and the key and its spare may
+    // each have signed one of the two.
+    internal static bool BelongTogether(byte[] native, byte[] managed) =>
+        native.AsSpan().SequenceEqual(managed) || IsRelease(native) && IsRelease(managed);
+
+    private static bool IsRelease(byte[] kept) => ReadKept(kept).Domain == NativeTrustDomain.Release;
 
     // Release. The projection must be exactly the one of a trusted key, so it
     // never brings a key of its own.

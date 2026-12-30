@@ -46,6 +46,21 @@ public sealed class ManagedMailboxHistoryDomainTests
         { Assert.Contains("never mixes the two", Assert.Throws<IOException>(() => Validate(runs)).Message, StringComparison.Ordinal); }
     }
 
+    // The one comparison of a switch that lets two keys stand: both must be releases.
+    // No whole switch can hold a mixed pair, because the installation differs too.
+    [Fact]
+    public void OnlyTwoReleasesMayNameDifferentKeysInOneSwitch()
+    {
+        byte[] otherKey = "another public key"u8.ToArray();
+        byte[] spare = NativeReleaseTrust.Projection(NativeCanonical.Digest(otherKey), Convert.ToBase64String(otherKey));
+        byte[] otherLocalDev = NativeCanonical.Lines(NativeVerificationProjection.Header, "LocalDev",
+            Guid.Parse(Computer).ToString("D"), "private-fixture", NativeCanonical.Digest(otherKey), Convert.ToBase64String(otherKey), new string('8', 64));
+        foreach (var (native, managed) in new[] { (Release, Release), (Release, spare), (spare, Release), (LocalDev, LocalDev) })
+        { Assert.True(NativeVerificationProjection.BelongTogether(native, managed)); }
+        foreach (var (native, managed) in new[] { (Release, LocalDev), (LocalDev, Release), (LocalDev, otherLocalDev), (otherLocalDev, LocalDev) })
+        { Assert.False(NativeVerificationProjection.BelongTogether(native, managed)); }
+    }
+
     [Fact]
     public void AReleaseHistoryIsExactlyTheRecordOfOneKeyAndTheProduct()
     {
