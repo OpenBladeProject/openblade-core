@@ -122,6 +122,48 @@ fn samples(rig: &Rig) -> u64 {
     observer(rig).sends_for_tests()
 }
 
+/// Managed `CoolingPadChoosesAcOnly...` through the Service's own publication:
+/// a charger the adapter query cannot name, over a retained USB-C class, moves
+/// the pad to the plugged-in settings.
+#[cfg(feature = "service-cooling-pad-v1")]
+#[tokio::test]
+async fn an_unnamed_charger_moves_the_pad_to_the_plugged_in_settings() {
+    use openblade_domain::profile_set::PowerSource;
+    let files = MemoryFiles::default();
+    files.profiles_with(1, Some(0));
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+    document["profiles"]["usbC"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 1500});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 0);
+    adapter(&rig, Some(USB_C));
+    wired(&rig).await;
+    refreshed(&rig).await;
+    tick(&rig).await;
+    compose(&rig);
+    // The published source, and the source and speed the pad follows on it.
+    let followed = || {
+        let source = rig.source.try_lock().unwrap();
+        let active = source.publications().unwrap().borrow().active.clone();
+        let (pad, settings) = active.cooling_pad_policy(SID).unwrap().profile.unwrap();
+        (
+            active.thermal_power_source(),
+            pad,
+            settings.unwrap().fixed_rpm,
+        )
+    };
+    round(&rig).await;
+    assert_eq!(followed(), (2, PowerSource::UsbC, 1500));
+    // A read verifies the laptop.
+    replied(&rig).await;
+    adapter(&rig, None);
+    round(&rig).await;
+    assert_eq!(status(&rig)["observationReason"], 3);
+    assert_eq!(followed(), (2, PowerSource::PluggedIn, 900));
+    rig.stop().await;
+}
+
 /// Every classification managed recorded gives the same status, and starts a
 /// reconciliation exactly where managed's did.
 #[tokio::test]

@@ -91,6 +91,7 @@ mod lighting_reactive;
     feature = "agent-lighting-policy-v1",
     feature = "agent-power-mode-automation-v1",
     feature = "agent-thx-audio-v1",
+    feature = "service-cooling-pad-v1",
     all(
         feature = "agent-function-row-v1",
         feature = "agent-snap-tap-driver-v1"
@@ -1866,7 +1867,15 @@ pub(crate) struct Snapshot {
     // The cooling pad profile of the user this status is bound to.
     #[cfg(feature = "service-cooling-pad-v1")]
     #[serde(skip)]
-    cooling_pad_profile: Option<cooling_pad::PadProfile>,
+    cooling_pad_settings: Option<cooling_pad::SavedPadSettings>,
+    // `writes_blocked` without its fresh-read and device-verification terms. A
+    // publication carries no fresh read (`retained_mailbox`), which managed's
+    // flag does not ask for, and is verified after the flag is derived
+    // (`with_device_verification`). The cooling pad's choice of saved settings
+    // reads this and the verification itself.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    #[serde(skip)]
+    writes_held: bool,
     revision: i64,
     device_verified: bool,
     writes_blocked: bool,
@@ -2081,7 +2090,9 @@ impl Snapshot {
             hyperboost_owned: false,
             retained: None,
             #[cfg(feature = "service-cooling-pad-v1")]
-            cooling_pad_profile: None,
+            cooling_pad_settings: None,
+            #[cfg(feature = "service-cooling-pad-v1")]
+            writes_held: true,
             revision,
             device_verified: false,
             writes_blocked: true,
@@ -3229,7 +3240,7 @@ impl Snapshot {
         result.feature_fields.remove("thermalConvergence");
         #[cfg(feature = "service-cooling-pad-v1")]
         {
-            result.cooling_pad_profile = None;
+            result.cooling_pad_settings = None;
         }
         for member in observation::PRIVATE_AUTOMATION {
             result.feature_fields.remove(member);
@@ -3443,9 +3454,7 @@ impl Snapshot {
         // A retained class admits what an unknown one does.
         let external = self.active_power_source == EXTERNAL_UNKNOWN
             || self.power_class != observation::PowerClass::Confirmed;
-        self.writes_blocked = !self.device_verified
-            || self.power_class == observation::PowerClass::Conflicting
-            || !self.has_fresh_mailbox_read()
+        let held = self.power_class == observation::PowerClass::Conflicting
             || unsettled
             || self.write_pending
             || self.diagnostics.recovery_only.is_some()
@@ -3457,7 +3466,24 @@ impl Snapshot {
                 .private_unavailable
                 .iter()
                 .any(|down| *down);
+        #[cfg(feature = "service-cooling-pad-v1")]
+        {
+            self.writes_held = held;
+        }
+        self.writes_blocked = !self.device_verified || held || !self.has_fresh_mailbox_read();
         self
+    }
+    /// A block a later projection adds over the derived ones.
+    #[cfg(any(
+        feature = "service-fan-stop-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    fn add_write_block(&mut self, blocked: bool) {
+        self.writes_blocked |= blocked;
+        #[cfg(feature = "service-cooling-pad-v1")]
+        {
+            self.writes_held |= blocked;
+        }
     }
     /// Why this process is recovery-only, `None` when it is not: it found an
     /// unclean end before it and never writes (`ReadCustody::unclean_end`).
@@ -3559,7 +3585,7 @@ impl Snapshot {
         result.carry_fan_stop_automation(self);
         #[cfg(feature = "service-cooling-pad-v1")]
         {
-            result.cooling_pad_profile = self.cooling_pad_profile.clone();
+            result.cooling_pad_settings = self.cooling_pad_settings.clone();
         }
         // The custom destination travels with the performance member.
         for member in ["fanControl", "customPerformance"] {

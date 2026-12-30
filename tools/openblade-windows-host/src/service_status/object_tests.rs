@@ -311,8 +311,9 @@ fn status_never_reports_an_experimental_device_or_paused_experimental_writes() {
     }
 }
 
-/// A source the Service only retained confirms no display power context, as
-/// the managed display coordinator treats it as ExternalUnknown.
+/// Without confirmed external power, a source the Service only retained
+/// confirms no display power context: managed `ProfileSource` gives
+/// ExternalUnknown.
 #[cfg(openblade_display_write)]
 #[test]
 fn retained_power_source_is_unconfirmed_for_display_admission() {
@@ -329,6 +330,38 @@ fn retained_power_source_is_unconfirmed_for_display_admission() {
         let snapshot = StatusResponse::decode(&payload, &request, None).unwrap();
         assert_eq!(snapshot.display_power_source(), expected, "{reason:?}");
     }
+}
+
+/// Managed `PowerSourcePolicy.ProfileSource` on a writable status: an unnamed
+/// source with confirmed external power gives every follower the Agent has the
+/// plugged-in preferences.
+#[cfg(any(
+    openblade_display_write,
+    feature = "agent-power-mode-automation-v1",
+    feature = "agent-thx-audio-v1"
+))]
+#[test]
+fn a_writable_unnamed_source_with_external_power_follows_the_plugged_in_preferences() {
+    let (request, frame) = server_frame(&rows("serverFrames")[0]);
+    let mut frame: Value = serde_json::from_slice(&frame).unwrap();
+    let status = frame["status"].as_object_mut().unwrap();
+    status.insert("activePowerSource".into(), json!(3));
+    status.insert("externalPowerPresent".into(), json!(true));
+    status.insert("deviceVerified".into(), json!(true));
+    status.insert("controlAccess".into(), json!(0));
+    status.insert("writesBlocked".into(), json!(false));
+    let payload = serde_json::to_vec(&frame).unwrap();
+    let snapshot = StatusResponse::decode(&payload, &request, None).unwrap();
+    // The source display automation resolves its target from.
+    #[cfg(openblade_display_write)]
+    {
+        assert_eq!(snapshot.display_power_source(), 0);
+        assert!(!snapshot.display_manual_external_power());
+    }
+    #[cfg(feature = "agent-power-mode-automation-v1")]
+    assert_eq!(snapshot.power_mode_automation().active_power_source, 0);
+    #[cfg(feature = "agent-thx-audio-v1")]
+    assert_eq!(snapshot.thx_audio_automation().active_power_source, 0);
 }
 
 /// Managed `DisplayAutomationCoordinator.Observe` manual-external evidence:

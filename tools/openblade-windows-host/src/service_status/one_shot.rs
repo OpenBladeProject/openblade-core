@@ -131,7 +131,7 @@ impl super::Snapshot {
     /// `WritesBlocked` while the pending record requires reconciliation
     /// (`paused`; managed `GetStatus`, ServiceControlRuntime.cs 1252-1272).
     pub(crate) fn with_one_shot_pause(mut self, paused: bool) -> Self {
-        self.writes_blocked |= paused;
+        self.add_write_block(paused);
         self
     }
 
