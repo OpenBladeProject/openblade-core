@@ -30,7 +30,7 @@ public sealed class NativePackagesBoundaryTests : IDisposable
     {
         Assert.Equal(
         [
-            "AuthenticatedWindowsNativeInventory", "BurnFixtureCabinet", "HeldPackageResources", "NativeVerifiedRelease",
+            "AuthenticatedWindowsNativeInventory", "BurnFixtureCabinet", "HeldPackageResources", "InstallerTrailer", "NativeVerifiedRelease",
             "OpenBladeReleaseManifest", "OpenBladeReleaseManifestCodec", "OpenBladeReleaseTrustKey", "OpenBladeReleaseTrustPolicy",
             "OpenBladeReleaseVerificationException", "OpenBladeReleaseVerificationFailure", "OpenBladeSignedReleaseVerifier",
             "OpenBladeVerifiedRelease", "ReleaseNativePackageTrust", "WindowsManagedMailboxPackage", "WindowsNativeBuildIdentity",

@@ -16,8 +16,9 @@ internal enum WindowsNativeBurnProfile
     SinglePackageFixture,
 }
 
-// Bounded WiX 7.0.0 unsigned and detach/sign/reattach/sign layouts. The caller owns the authenticated,
-// write-excluding snapshot lease throughout this call. This adapter grants no trust.
+// Bounded WiX 7.0.0 layouts: unsigned, only the engine signed (detach/sign/reattach), and that with the outer
+// signature. The caller owns the authenticated, write-excluding snapshot lease throughout this call. This adapter
+// grants no trust.
 internal static class WindowsNativeInventoryBurnExtractor
 {
     private const string Setup = "OpenBladeSetup";
@@ -37,7 +38,7 @@ internal static class WindowsNativeInventoryBurnExtractor
     private const int MaxExternalPrerequisite = 1024 * MiB;
     private const int MaxUxExpanded = 4 * MiB;
     private const int MaxManifest = MiB;
-    private const int MaxCertificateTable = MiB;
+    internal const int MaxCertificateTable = MiB;
     private const int CertificateAlignment = 8;
     private const int CertificateHeaderSize = 8;
     private const string SeparateLayoutRule = @"A file in payload\native selects the separate native layout, "
@@ -157,6 +158,43 @@ internal static class WindowsNativeInventoryBurnExtractor
 
     private static Layout ReadLayout(Stream snapshot, long length, CancellationToken cancellationToken)
     {
+        BundleParts bundle = ReadParts(snapshot, length);
+        PEHeader pe = bundle.Pe;
+        DirectoryEntry outer = pe.CertificateTableDirectory;
+        bool signedOutside = outer is not { RelativeVirtualAddress: 0, Size: 0 };
+        if (!bundle.SignedEngine && !signedOutside)
+        {
+            if (bundle.End != length)
+            {
+                throw Invalid("The Burn cabinet ranges do not exactly cover the fixture overlay.");
+            }
+
+            return new(bundle.Stub, bundle.UxSize, bundle.AttachedOffset, bundle.AttachedSize, bundle.BundleId, null);
+        }
+
+        // WiX reattach saves the detached engine's checksum and security directory in .wixburn and clears both in the
+        // header. SignTool then sets the header's own again and places the outer security directory at EOF.
+        // Despite the PE API's property name, its security directory uses a file offset.
+        bool covers = signedOutside
+            ? pe.CheckSum != 0 && IsCertificateTableSize(outer.Size)
+                && outer.RelativeVirtualAddress == AlignCertificate(bundle.End)
+                && (long)outer.RelativeVirtualAddress + outer.Size == length
+            : pe.CheckSum == 0 && bundle.End == length;
+        if (!bundle.SignedEngine || !covers)
+        {
+            throw Invalid("The signed Burn certificate ranges do not exactly cover the fixture overlay.");
+        }
+
+        string engineHash = ReadCertificateTable(snapshot, bundle.UxEnd, bundle.EngineOffset, bundle.EngineSize, cancellationToken);
+        string outerHash = signedOutside
+            ? ReadCertificateTable(snapshot, bundle.End, outer.RelativeVirtualAddress, outer.Size, cancellationToken) : "";
+        return new(bundle.Stub, bundle.UxSize, bundle.AttachedOffset, bundle.AttachedSize, bundle.BundleId,
+            new(bundle.EngineChecksum, pe.CheckSum, engineHash, outerHash));
+    }
+
+    // The bundle's own parts, as Burn's section records them. What follows them in the file is for the caller to check.
+    internal static BundleParts ReadParts(Stream snapshot, long length)
+    {
         Span<byte> dos = stackalloc byte[64];
         snapshot.Position = 0;
         snapshot.ReadExactly(dos);
@@ -227,47 +265,28 @@ internal static class WindowsNativeInventoryBurnExtractor
             throw Invalid("The Burn cabinet sizes are outside the fixture bounds.");
         }
 
-        long uxEnd = stubEnd + ux;
+        int uxEnd = (int)(stubEnd + ux);
         uint engineChecksum = U32(metadata, 28);
         uint engineOffset = U32(metadata, 32);
         uint engineSize = U32(metadata, 36);
-        DirectoryEntry outer = pe.CertificateTableDirectory;
-        var bundleId = new Guid(metadata.Slice(8, 16));
-        if (engineChecksum == 0 && engineOffset == 0 && engineSize == 0
-            && outer is { RelativeVirtualAddress: 0, Size: 0 })
+        bool signedEngine = engineChecksum != 0 || engineOffset != 0 || engineSize != 0;
+        // Only these headers have a security directory at the place where the tools write it.
+        if ((signedEngine || pe.CertificateTableDirectory is not { RelativeVirtualAddress: 0, Size: 0 })
+                && (headers.CoffHeader.SizeOfOptionalHeader != 240 || pe.NumberOfRvaAndSizes != 16)
+            || signedEngine && (engineChecksum == 0 || !IsCertificateTableSize(engineSize)
+                || engineOffset != AlignCertificate(uxEnd)))
         {
-            if (uxEnd + attached != length)
-            {
-                throw Invalid("The Burn cabinet ranges do not exactly cover the fixture overlay.");
-            }
-
-            return new((int)stubEnd, (int)ux, (int)uxEnd, (int)attached, bundleId, null);
+            throw Invalid("The signed Burn certificate ranges are inconsistent.");
         }
 
-        // WiX reattach saves the detached engine's checksum and security directory
-        // in .wixburn. SignTool then places the outer security directory at EOF.
-        // Despite the PE API's property name, its security directory uses a file offset.
-        long attachedOffset = AlignCertificate(uxEnd) + engineSize;
-        long attachedEnd = attachedOffset + attached;
-        if (headers.CoffHeader.SizeOfOptionalHeader != 240 || pe.NumberOfRvaAndSizes != 16
-            || engineChecksum == 0 || pe.CheckSum == 0
-            || engineSize is <= CertificateHeaderSize or > MaxCertificateTable
-            || outer.Size is <= CertificateHeaderSize or > MaxCertificateTable
-            || engineOffset != AlignCertificate(uxEnd)
-            || outer.RelativeVirtualAddress != AlignCertificate(attachedEnd)
-            || (long)outer.RelativeVirtualAddress + outer.Size != length)
-        {
-            throw Invalid("The signed Burn certificate ranges do not exactly cover the fixture overlay.");
-        }
-
-        string engineHash = ReadCertificateTable(snapshot, uxEnd, (int)engineOffset, (int)engineSize, cancellationToken);
-        string outerHash = ReadCertificateTable(snapshot, attachedEnd, outer.RelativeVirtualAddress, outer.Size,
-            cancellationToken);
-        return new((int)stubEnd, (int)ux, (int)attachedOffset, (int)attached, bundleId,
-            new(engineChecksum, pe.CheckSum, engineHash, outerHash));
+        return new(pe, headers.PEHeaderStartOffset, (int)stubEnd, (int)ux, (int)attached, new(metadata.Slice(8, 16)),
+            engineChecksum, (int)engineOffset, (int)engineSize);
     }
 
-    private static string ReadCertificateTable(Stream snapshot, long cabinetEnd, int offset, int size,
+    internal static bool IsCertificateTableSize(long size) => size is > CertificateHeaderSize and <= MaxCertificateTable;
+
+    // `end` is where the bytes before the table end. Zeros align the table.
+    internal static string ReadCertificateTable(Stream snapshot, int end, int offset, int size,
         CancellationToken cancellationToken)
     {
         if (size % CertificateAlignment != 0)
@@ -275,8 +294,8 @@ internal static class WindowsNativeInventoryBurnExtractor
             throw Invalid("The Burn certificate table size is not aligned.");
         }
 
-        byte[] bytes = ReadAt(snapshot, (int)cabinetEnd, size + (offset - (int)cabinetEnd), cancellationToken);
-        int padding = offset - (int)cabinetEnd;
+        byte[] bytes = ReadAt(snapshot, end, size + (offset - end), cancellationToken);
+        int padding = offset - end;
         ReadOnlySpan<byte> record = bytes.AsSpan(padding);
         if (bytes.AsSpan(0, padding).ContainsAnyExcept((byte)0)
             || U32(record, 0) != size || U16(record, 4) != 0x0200 || U16(record, 6) != 0x0002)
@@ -307,7 +326,7 @@ internal static class WindowsNativeInventoryBurnExtractor
         return Convert.ToHexString(SHA256.HashData(record));
     }
 
-    private static long AlignCertificate(long offset) =>
+    internal static long AlignCertificate(long offset) =>
         (offset + CertificateAlignment - 1) & -CertificateAlignment;
 
     private static (Payload? Inventory, Payload? Service, Payload? SessionAgent, Payload? Guardian) Select(
@@ -625,7 +644,7 @@ internal static class WindowsNativeInventoryBurnExtractor
             : throw Invalid("A Burn SHA-512 digest is missing or invalid.");
     }
 
-    private static byte[] ReadAt(Stream snapshot, int offset, int count, CancellationToken cancellationToken)
+    internal static byte[] ReadAt(Stream snapshot, int offset, int count, CancellationToken cancellationToken)
     {
         snapshot.Position = offset;
         byte[] bytes = new byte[count];
@@ -667,6 +686,15 @@ internal static class WindowsNativeInventoryBurnExtractor
         BinaryPrimitives.ReadUInt16LittleEndian(bytes[offset..]);
     private static uint U32(ReadOnlySpan<byte> bytes, int offset) =>
         BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]);
+
+    internal readonly record struct BundleParts(PEHeader Pe, int OptionalHeader, int Stub, int UxSize, int AttachedSize,
+        Guid BundleId, uint EngineChecksum, int EngineOffset, int EngineSize)
+    {
+        internal bool SignedEngine => EngineSize != 0;
+        internal int UxEnd => Stub + UxSize;
+        internal int AttachedOffset => SignedEngine ? EngineOffset + EngineSize : UxEnd;
+        internal int End => AttachedOffset + AttachedSize;
+    }
 
     private sealed record Layout(int Stub, int UxSize, int AttachedOffset, int AttachedSize, Guid BundleId,
         SignedLayout? Signing);
