@@ -92,6 +92,27 @@ public sealed class SetupFailureDetailsTests
         }
     }
 
+    // The graphical installer shows this argument. Another message is cut after
+    // 240 characters, which is in the middle of the next step in Russian.
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("ru-RU")]
+    [InlineData("zh-CN")]
+    [InlineData("qps-ploc")]
+    public void NativeRecordRefusals_ReachTheInstallerWhole(string cultureName)
+    {
+        using CultureScope culture = new(cultureName);
+        foreach (string english in (string[])[
+            "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first.",
+            "This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again.",
+            "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log."])
+        {
+            string text = SetupStrings.Get(english);
+            Assert.Equal(cultureName == "en-US", text == english);
+            Assert.Equal(text, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), new SetupNativeRecordsRefusedException(text)).Arguments[2]);
+        }
+    }
+
     [Fact]
     public void ClosedNativeRecords_KeepTheWholeNextStep()
     {

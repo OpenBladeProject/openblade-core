@@ -420,8 +420,51 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
     public async Task IntactLegacyTransferUsesOnlyItsPinnedHistoricalExitContractAndFreshNativeRetirement(bool reviewedSource, bool preparation)
     {
         using var current = Handoff(); using var legacy = Handoff(); using var epochs = Bootstrap();
+        var original = await LegacyHandoffAsync(current, legacy, epochs, reviewedSource ? ManagedMailboxLegacyRecovery.ExitBeforeBindingSource : new string('a', 40), preparation);
+        var before = new[] { "current.bin", "request.bin", "receipt.bin", "mapping.bin" }.ToDictionary(n => n, n => File.ReadAllBytes(Path.Combine(legacy.Root, n)));
+        using var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView());
+        using var exclusion = legacy.AcquireServiceCustody(Path.Combine(legacy.Root, "exclusion.lock"));
+        if (reviewedSource)
+        {
+            ManagedMailboxLegacyRecovery.Resolve(legacy, native);
+            byte[] terminal = File.ReadAllBytes(Path.Combine(legacy.Root, "legacy-terminal-v2.bin"));
+            ManagedMailboxLegacyRecovery.Resolve(legacy, native);
+            Assert.Equal(terminal, File.ReadAllBytes(Path.Combine(legacy.Root, "legacy-terminal-v2.bin")));
+            if (preparation)
+            {
+                exclusion.Dispose(); native.Dispose();
+                using var nextFiles = Handoff(); using var incoming = await Packages('c');
+                using (var startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()),
+                    fresh => WindowsManagedMailboxRun.AcquireLegacyExclusion(fresh, Storage(nextFiles, legacy)),
+                    _ => WindowsManagedMailboxRun.StartForTests(nextFiles.RetainFixtureView(), Run('8') with { Process = "21:104" },
+                        binding: new(NativeCanonical.Digest((Run('8') with { Process = "21:104" }).Encode()), incoming.Managed.Installation, incoming.Managed.PackageDigest, incoming.Managed.EnrollmentDigest),
+                        projection: incoming.Managed.VerificationProjection), _ => throw new Exception("enrolled fixture required")))
+                {
+                    Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default,
+                        incoming: incoming.Native, storage: Storage(nextFiles, legacy)));
+                }
+                using var nextTransfer = SignedTransfer(nextFiles, incoming, Run('9') with { Process = "18:101" }, 'a');
+                using var next = WindowsNativeEpochTransaction.Begin(epochs, incoming.Native, Guid.ParseExact(new string('a', 32), "N"), managedTransfer: nextTransfer,
+                    storage: Storage(nextFiles, legacy));
+                Assert.Equal(NativeEpochPhase.Provisional, next.Record.Phase);
+                Assert.False(File.Exists(Path.Combine(epochs.Root, original.Epoch, "Retired.bin")));
+            }
+        }
+        else
+        {
+            Assert.Throws<IOException>(() => ManagedMailboxLegacyRecovery.Resolve(legacy, native));
+            Assert.False(File.Exists(Path.Combine(legacy.Root, "legacy-terminal-v2.bin")));
+        }
+        foreach (var (name, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(legacy.Root, name))); }
+    }
+
+    // What an older managed version recorded in the legacy root, for a native
+    // version that was then retired, or whose preparation stopped.
+    private static async Task<NativeEpochRecord> LegacyHandoffAsync(WindowsNativeEpochFiles current, WindowsNativeEpochFiles legacy, WindowsNativeEpochFiles epochs,
+        string source, bool preparation = false)
+    {
         using var preserved = WindowsNativeEpochFiles.CreatePrivateFixture();
-        using var packages = await Packages(sourceRevision: reviewedSource ? ManagedMailboxLegacyRecovery.ExitBeforeBindingSource : new string('a', 40));
+        using var packages = await Packages(sourceRevision: source);
         var package = packages.Native;
         var run = Run();
         using var transfer = Transfer(current, package, run, '6');
@@ -462,41 +505,7 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
         legacy.PublishCustody(Path.Combine(legacy.Root, "request.bin"), selected.Request);
         legacy.PublishCustody(Path.Combine(legacy.Root, "receipt.bin"), ManagedMailboxRecovery.Receipt(selected));
         legacy.PublishCustody(Path.Combine(legacy.Root, "mapping.bin"), v1);
-        var before = new[] { "current.bin", "request.bin", "receipt.bin", "mapping.bin" }.ToDictionary(n => n, n => File.ReadAllBytes(Path.Combine(legacy.Root, n)));
-        using var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView());
-        using var exclusion = legacy.AcquireServiceCustody(Path.Combine(legacy.Root, "exclusion.lock"));
-        if (reviewedSource)
-        {
-            ManagedMailboxLegacyRecovery.Resolve(legacy, native);
-            byte[] terminal = File.ReadAllBytes(Path.Combine(legacy.Root, "legacy-terminal-v2.bin"));
-            ManagedMailboxLegacyRecovery.Resolve(legacy, native);
-            Assert.Equal(terminal, File.ReadAllBytes(Path.Combine(legacy.Root, "legacy-terminal-v2.bin")));
-            if (preparation)
-            {
-                exclusion.Dispose(); native.Dispose();
-                using var nextFiles = Handoff(); using var incoming = await Packages('c');
-                using (var startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()),
-                    fresh => WindowsManagedMailboxRun.AcquireLegacyExclusion(fresh, Storage(nextFiles, legacy)),
-                    _ => WindowsManagedMailboxRun.StartForTests(nextFiles.RetainFixtureView(), Run('8') with { Process = "21:104" },
-                        binding: new(NativeCanonical.Digest((Run('8') with { Process = "21:104" }).Encode()), incoming.Managed.Installation, incoming.Managed.PackageDigest, incoming.Managed.EnrollmentDigest),
-                        projection: incoming.Managed.VerificationProjection), _ => throw new Exception("enrolled fixture required")))
-                {
-                    Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default,
-                        incoming: incoming.Native, storage: Storage(nextFiles, legacy)));
-                }
-                using var nextTransfer = SignedTransfer(nextFiles, incoming, Run('9') with { Process = "18:101" }, 'a');
-                using var next = WindowsNativeEpochTransaction.Begin(epochs, incoming.Native, Guid.ParseExact(new string('a', 32), "N"), managedTransfer: nextTransfer,
-                    storage: Storage(nextFiles, legacy));
-                Assert.Equal(NativeEpochPhase.Provisional, next.Record.Phase);
-                Assert.False(File.Exists(Path.Combine(epochs.Root, original.Epoch, "Retired.bin")));
-            }
-        }
-        else
-        {
-            Assert.Throws<IOException>(() => ManagedMailboxLegacyRecovery.Resolve(legacy, native));
-            Assert.False(File.Exists(Path.Combine(legacy.Root, "legacy-terminal-v2.bin")));
-        }
-        foreach (var (name, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(legacy.Root, name))); }
+        return original;
     }
 
     [Theory]

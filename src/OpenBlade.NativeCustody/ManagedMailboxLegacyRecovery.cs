@@ -11,7 +11,7 @@ internal static class ManagedMailboxLegacyRecovery
     internal const string ExitBeforeBindingSource = "ffc20060aa9a8953d7aba44837a0f02dc09c9295";
     private const string ExitBeforeBindingTree = "e7531d11d9cf8bc24ddde28b8d6ff41d98034a06";
     internal static void Resolve(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
-        Action<ManagedMailboxRun, ManagedMailboxBuildBinding, byte[]>? authenticate = null, bool terminalOnly = false)
+        Action<ManagedMailboxRun, ManagedMailboxBuildBinding, byte[]>? authenticate = null, bool terminalOnly = false, bool readOnly = false)
     {
         byte[] runBytes = files.ReadCurrent() ?? throw new IOException("Legacy original managed run is missing.");
         var run = ManagedMailboxRun.Parse(runBytes);
@@ -59,7 +59,8 @@ internal static class ManagedMailboxLegacyRecovery
             NativeCanonical.Digest(receipt), NativeCanonical.Digest(mapping), NativeCanonical.Digest(bindingBytes), NativeCanonical.Digest(attestation), fresh.Disposition, NativeCanonical.Digest(proof));
         void RequireOrPublish(string path, byte[] bytes)
         {
-            if (!terminalOnly) { ManagedMailboxRecovery.ExactOrPublish(files, path, bytes); }
+            if (readOnly) { _ = ManagedMailboxRecovery.IsPublished(files, path, bytes); }
+            else if (!terminalOnly) { ManagedMailboxRecovery.ExactOrPublish(files, path, bytes); }
             else if (!ManagedMailboxRecovery.Read(files, path).AsSpan().SequenceEqual(bytes))
             { throw new IOException("Legacy terminal is incomplete or differs; no pre-stop recovery was admitted."); }
         }

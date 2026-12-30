@@ -477,6 +477,33 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         using var anchor = OpenProtected(ManagedHandoffAnchor);
         return anchor.CreateOrOpenManagedHandoffChild();
     }
+    private static readonly byte[] HandoffCreation = NativeCanonical.Lines("OpenBlade.ManagedMailboxBootstrap.v2", "protected-installer-anchor", "ManagedHandoff");
+    private static readonly byte[] HandoffComplete = NativeCanonical.Lines("OpenBlade.ManagedMailboxBootstrapComplete.v2", NativeCanonical.Digest(HandoffCreation));
+    private static readonly byte[] HandoffMarker = NativeCanonical.Lines("OpenBlade.ManagedMailboxRoot.v2", NativeCanonical.Digest(HandoffCreation));
+
+    // The same store for a reader that creates nothing. CreateOrOpen gives the
+    // Service a store with history only when its creation was completed; any
+    // other one it finishes empty or refuses, so here that is no store.
+    internal static WindowsNativeEpochFiles OpenManagedHandoffForReading()
+    {
+        using var anchor = OpenProtected(ManagedHandoffAnchor);
+        return anchor.OpenManagedHandoffChildForReading();
+    }
+    internal WindowsNativeEpochFiles OpenManagedHandoffChildForReading()
+    {
+        using var anchor = RetainDirectory(Root);
+        string child = Path.Combine(Root, "ManagedHandoff");
+        using (var held = OpenFile(Path.Combine(Root, "managed-handoff-bootstrap-v2.bin"))) { RequireExact(held, HandoffCreation); }
+        using (var held = OpenFile(Path.Combine(Root, "managed-handoff-complete-v2.bin"))) { RequireExact(held, HandoffComplete); }
+        var files = new WindowsNativeEpochFiles(child, owner, staging: null);
+        try
+        {
+            files.retained.Add(files.PinDirectory(child));
+            using (var held = files.OpenFile(Path.Combine(child, "handoff-root.bin"))) { RequireExact(held, HandoffMarker); }
+            return files;
+        }
+        catch { files.Dispose(); throw; }
+    }
     internal WindowsNativeEpochFiles CreateOrOpenManagedHandoffChild()
     {
         using var anchor = RetainDirectory(Root);
@@ -484,8 +511,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string child = Path.Combine(Root, "ManagedHandoff");
         string intent = Path.Combine(Root, "managed-handoff-bootstrap-v2.bin");
         string completed = Path.Combine(Root, "managed-handoff-complete-v2.bin");
-        byte[] creation = NativeCanonical.Lines("OpenBlade.ManagedMailboxBootstrap.v2", "protected-installer-anchor", "ManagedHandoff");
-        byte[] complete = NativeCanonical.Lines("OpenBlade.ManagedMailboxBootstrapComplete.v2", NativeCanonical.Digest(creation));
+        byte[] creation = HandoffCreation;
+        byte[] complete = HandoffComplete;
         if (!Present(intent))
         {
             // A pre-existing leaf without this positive creation intent is never
@@ -523,7 +550,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             files.retained.Add(files.PinDirectory(child));
             using var childWriter = files.AcquireWriter();
             string marker = Path.Combine(child, "handoff-root.bin");
-            byte[] markerBytes = NativeCanonical.Lines("OpenBlade.ManagedMailboxRoot.v2", NativeCanonical.Digest(creation));
+            byte[] markerBytes = HandoffMarker;
             if (!Present(completed))
             {
                 // Only this creation prefix can precede completion. Interrupted
@@ -692,13 +719,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string ownerPath = Path.Combine(Root, "owner");
         if (!Present(ownerPath) || Present(Path.Combine(ownerPath, "writer.lock"))) { return; }
         using var writer = AcquireWriter();
-        using var directory = RetainDirectory(ownerPath);
-        using (var marker = OpenFile(Path.Combine(Root, "root.bin")))
-        { RequireExact(marker, NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent")); }
-        if (!Directory.EnumerateFileSystemEntries(Root).Select(Path.GetFileName).Order(StringComparer.Ordinal)
-                .SequenceEqual(new[] { "owner", "root.bin", "writer.lock" })
-            || Directory.EnumerateFileSystemEntries(ownerPath).Any())
-        { throw new IOException("Interrupted native bootstrap has unknown history; no owner lock was created."); }
+        if (!MissesOnlyOwnerLock()) { return; }
         string path = Path.Combine(ownerPath, "writer.lock");
         using (var created = CreatePublicationFile(path, privateCustody: true)) { created.Flush(true); }
         // Validate the original lock and complete bootstrap under both boundaries.
@@ -710,6 +731,23 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 .SequenceEqual(new[] { "owner", "root.bin", "writer.lock" })
             || Directory.EnumerateFileSystemEntries(ownerPath).Any(p => Path.GetFileName(p) != "writer.lock"))
         { throw new IOException("Native bootstrap changed during initialization; history was preserved."); }
+    }
+
+    // Whether an interrupted bootstrap left this store without its owner lock
+    // and with nothing else in it. Such a store has no history, and the
+    // Service's own open adds the lock. Refuses any other store without it.
+    internal bool MissesOnlyOwnerLock()
+    {
+        string ownerPath = Path.Combine(Root, "owner");
+        if (!Present(ownerPath) || Present(Path.Combine(ownerPath, "writer.lock"))) { return false; }
+        using var directory = RetainDirectory(ownerPath);
+        using (var marker = OpenFile(Path.Combine(Root, "root.bin")))
+        { RequireExact(marker, NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent")); }
+        if (!Directory.EnumerateFileSystemEntries(Root).Select(Path.GetFileName).Where(name => name != "writer.lock").Order(StringComparer.Ordinal)
+                .SequenceEqual(new[] { "owner", "root.bin" })
+            || Directory.EnumerateFileSystemEntries(ownerPath).Any())
+        { throw new IOException("Interrupted native bootstrap has unknown history; no owner lock was created."); }
+        return true;
     }
 
     internal static bool Present(string path)
@@ -787,6 +825,14 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         // Native lifecycle authority is not inferred from this filesystem lock.
         var handle = OpenChecked(path, false, this, exclusive: true);
         return new NativeEpochStream(handle);
+    }
+
+    // For a reader that creates nothing. Without the lock no other process can
+    // hold it, so there is nobody to wait for.
+    internal FileStream? AcquireExistingWriter()
+    {
+        string path = Path.Combine(Root, "writer.lock");
+        return Present(path) ? new NativeEpochStream(OpenChecked(path, false, this, exclusive: true)) : null;
     }
 
     internal FileStream AcquireServiceCustody(string path, bool authenticatedLegacyCleanup = false) =>

@@ -108,18 +108,49 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
         catch { exclusion?.Dispose(); files.Dispose(); throw; }
     }
     internal static IDisposable? AcquireLegacyExclusion(ManagedMailboxNativeCustody native) => AcquireLegacyExclusion(native, null);
-    internal static IDisposable? AcquireLegacyExclusion(ManagedMailboxNativeCustody native, ManagedMailboxStorage? storage)
+    internal static IDisposable? AcquireLegacyExclusion(ManagedMailboxNativeCustody native, ManagedMailboxStorage? storage) =>
+        OpenOptionalLegacyStorage(native, storage) is { } files ? AcquireLegacyExclusion(files, native) : null;
+    private static WindowsNativeEpochFiles? OpenOptionalLegacyStorage(ManagedMailboxNativeCustody native, ManagedMailboxStorage? storage)
     {
         storage = ManagedMailboxStorage.Resolve(native, storage);
-        WindowsNativeEpochFiles files;
-        try
-        {
-            if (!storage.LegacyPresent()) { return null; }
-            files = storage.OpenLegacy();
-        }
+        try { return storage.LegacyPresent() ? storage.OpenLegacy() : null; }
         catch (Exception error) when (IsUnavailableStorage(error))
         { return null; } // An untrusted leaf cannot admit the old native reader.
-        return AcquireLegacyExclusion(files, native);
+    }
+    // Only its presence. A running managed Service holds it.
+    private static bool HasExclusion(WindowsNativeEpochFiles files) => WindowsNativeEpochFiles.Present(Path.Combine(files.Root, "exclusion.lock"));
+    // Whether the legacy root has history to resolve. Refuses history without
+    // the lock that its managed run held.
+    private static bool HasLegacyHistory(WindowsNativeEpochFiles files, out bool hasExclusion)
+    {
+        bool history = new[] { "request.bin", "receipt.bin", "mapping.bin", "legacy-native-proof-v2.bin", "legacy-original-exit-contract-v2.bin", "legacy-terminal-intent-v2.bin", "legacy-terminal-v2.bin" }
+            .Any(name => ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, name)) is not null)
+            || Directory.EnumerateFiles(files.Root, "read-acquired-*.bin").Any() || Directory.EnumerateFiles(files.Root, "read-retired-*.bin").Any();
+        hasExclusion = HasExclusion(files);
+        if (history && !hasExclusion) { throw new IOException("Legacy transfer history is missing its original custody lock; no optional fallback was admitted."); }
+        return history;
+    }
+    // For Setup, before any change: whether AcquireLegacyExclusion and
+    // AcquireUnenrolledExclusion will admit this history once the running
+    // managed Service, which holds both exclusion locks, has stopped. Takes
+    // neither lock and writes nothing.
+    internal static void RequireResolvable(ManagedMailboxNativeCustody native, ManagedMailboxStorage? storage)
+    {
+        using (var legacy = OpenOptionalLegacyStorage(native, storage))
+        {
+            if (legacy is not null && HasLegacyHistory(legacy, out _))
+            {
+                using var writer = legacy.AcquireExistingWriter();
+                ManagedMailboxLegacyRecovery.Resolve(legacy, native, readOnly: true);
+            }
+        }
+        using var files = OpenOptionalStorage(native, storage);
+        if (files is not null)
+        {
+            if (!HasExclusion(files)) { throw new IOException("Mailbox handoff storage is missing its custody lock."); }
+            ManagedMailboxRecovery.Resolve(files, native, readOnly: true);
+        }
+        native.RequireSafe();
     }
     internal static IDisposable? AcquireLegacyExclusion(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
         Action<ManagedMailboxRun, ManagedMailboxBuildBinding, byte[]>? authenticate = null)
@@ -127,14 +158,8 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
         FileStream? exclusion = null;
         try
         {
-            bool history = new[] { "request.bin", "receipt.bin", "mapping.bin", "legacy-native-proof-v2.bin", "legacy-original-exit-contract-v2.bin", "legacy-terminal-intent-v2.bin", "legacy-terminal-v2.bin" }
-                .Any(name => ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, name)) is not null)
-                || Directory.EnumerateFiles(files.Root, "read-acquired-*.bin").Any() || Directory.EnumerateFiles(files.Root, "read-retired-*.bin").Any();
-            if (ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, "exclusion.lock")) is null)
-            {
-                if (history) { throw new IOException("Legacy transfer history is missing its original custody lock; no optional fallback was admitted."); }
-                files.Dispose(); return null;
-            }
+            bool history = HasLegacyHistory(files, out bool hasExclusion);
+            if (!hasExclusion) { files.Dispose(); return null; }
             exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"));
             if (history)
             { ManagedMailboxLegacyRecovery.Resolve(files, native, authenticate); }

@@ -61,4 +61,13 @@
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Изменения не вносились.</value>
   </data>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first." xml:space="preserve">
+    <value>Установщику не удалось проверить записи другой версии OpenBlade: их использует какая-то программа. Изменения не вносились. Запустите этот установщик ещё раз. Если это повторится, сначала перезагрузите компьютер.</value>
+  </data>
+  <data name="This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again." xml:space="preserve">
+    <value>С этим установщиком OpenBlade не запустится на этом компьютере. Более поздняя версия OpenBlade удалена не полностью. Ничего не установлено. Снова запустите установщик той более поздней версии.</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log." xml:space="preserve">
+    <value>Эта версия OpenBlade не запустится на этом компьютере: ей не удаётся прочитать записи, которые оставила другая версия. Изменения не вносились. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме и приложите журнал установки.</value>
+  </data>
 </root>

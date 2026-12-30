@@ -61,4 +61,13 @@ Do you want to continue?</value>
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Nothing was changed.</value>
   </data>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first." xml:space="preserve">
+    <value>Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer first.</value>
+  </data>
+  <data name="This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again." xml:space="preserve">
+    <value>This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again.</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log." xml:space="preserve">
+    <value>This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem and attach the setup log.</value>
+  </data>
 </root>

@@ -41,9 +41,13 @@ internal static partial class ManagedMailboxRecovery
         ?? throw new IOException("Required immutable transfer evidence is missing.");
     internal static void ExactOrPublish(WindowsNativeEpochFiles files, string path, byte[] bytes)
     {
-        byte[]? actual = ReadOptional(files, path);
-        if (actual is null) { files.PublishCustody(path, bytes); }
-        else if (!actual.AsSpan().SequenceEqual(bytes)) { throw new IOException("Immutable transfer publication conflicts; history retained."); }
+        if (!IsPublished(files, path, bytes)) { files.PublishCustody(path, bytes); }
+    }
+    // False when nothing is there yet. Refuses anything that differs.
+    internal static bool IsPublished(WindowsNativeEpochFiles files, string path, byte[] bytes)
+    {
+        if (ReadOptional(files, path) is not { } actual) { return false; }
+        return actual.AsSpan().SequenceEqual(bytes) ? true : throw new IOException("Immutable transfer publication conflicts; history retained.");
     }
     private sealed record Snapshot(ManagedMailboxSelection[] Transfers, byte[]? Current)
     {
@@ -167,10 +171,13 @@ internal static partial class ManagedMailboxRecovery
             mapping is null ? new string('0', 64) : NativeCanonical.Digest(mapping), NativeCanonical.Digest(proof));
     internal static void ValidateTerminal(WindowsNativeEpochFiles files, ManagedMailboxSelection selected) =>
         new RetainedRecords(files, selected).RequireCompleted();
+    // readOnly answers for Setup whether the Service will resolve this history.
+    // It judges every record the same way and publishes nothing.
     internal static void Resolve(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
-        Action<ManagedMailboxSelection>? authenticate = null)
+        Action<ManagedMailboxSelection>? authenticate = null, bool readOnly = false)
     {
-        var selected = Selected(files);
+        using var writer = readOnly ? files.AcquireExistingWriter() : null;
+        var selected = readOnly ? ReadSnapshot(files).Last : Selected(files);
         if (selected is null) { native.RequireSafe(); return; }
         // Fresh custody authenticates every retained predecessor before the
         // latest request. A previous in-memory canceled set is never authority.
@@ -178,7 +185,7 @@ internal static partial class ManagedMailboxRecovery
             .Where(p => Path.GetFileName(p) != "transfer-current.bin").Order(StringComparer.Ordinal))
         {
             var transfer = ManagedMailboxSelection.Parse(Read(files, path));
-            ResolveOne(files, native, transfer, authenticate, terminalOnly: transfer.Ordinal < selected.Ordinal);
+            ResolveOne(files, native, transfer, authenticate, terminalOnly: transfer.Ordinal < selected.Ordinal, readOnly);
         }
         native.RequireSafe();
     }
@@ -202,8 +209,10 @@ internal static partial class ManagedMailboxRecovery
         native.RequireSafe();
     }
     private static void ResolveOne(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
-        ManagedMailboxSelection selected, Action<ManagedMailboxSelection>? authenticate, bool terminalOnly)
+        ManagedMailboxSelection selected, Action<ManagedMailboxSelection>? authenticate, bool terminalOnly, bool readOnly = false)
     {
+        void Publish(string path, byte[] bytes)
+        { if (readOnly) { _ = IsPublished(files, path, bytes); } else { ExactOrPublish(files, path, bytes); } }
         var records = new RetainedRecords(files, selected);
         records.RequireOriginal();
         bool alreadyTerminal = records.Completed is not null;
@@ -236,7 +245,7 @@ internal static partial class ManagedMailboxRecovery
         // Current enrollment is usable only when its exact projection matches
         // the original binding; positive historical bytes survive rotation.
         Action? publishHistory = null;
-        if (authenticate is null) { publishHistory = Authenticate(native.PackageTrust, files, selected, records, epoch is null ? null : native.RequireProjection(epoch)); }
+        if (authenticate is null) { publishHistory = Authenticate(native.PackageTrust, files, selected, records, epoch is null ? null : native.RequireProjection(epoch), Publish); }
         else { authenticate(selected); }
         var resolution = native.Resolve(selected, epoch);
         byte[] proof = records.Proof ?? resolution.Proof;
@@ -245,10 +254,11 @@ internal static partial class ManagedMailboxRecovery
         publishHistory?.Invoke();
         if (!alreadyTerminal && epoch is not null)
         {
-            ExactOrPublish(files, PathFor(files, selected, "epoch-intent"), intent!);
+            Publish(PathFor(files, selected, "epoch-intent"), intent!);
             byte[] mapping = Mapping(selected, epoch);
-            ExactOrPublish(files, PathFor(files, selected, "mapping"), mapping);
-            native.PublishMapping(epoch, mapping);
+            Publish(PathFor(files, selected, "mapping"), mapping);
+            // RequireBinding above already compared the native copy.
+            if (!readOnly) { native.PublishMapping(epoch, mapping); }
         }
         byte[] terminal = Terminal(files, selected, resolution.Disposition, proof);
         if (alreadyTerminal)
@@ -258,11 +268,11 @@ internal static partial class ManagedMailboxRecovery
         }
         else
         {
-            ExactOrPublish(files, PathFor(files, selected, "native-proof"), proof);
-            ExactOrPublish(files, PathFor(files, selected, "terminal-intent"), terminal);
-            ExactOrPublish(files, PathFor(files, selected, "terminal"), terminal);
+            Publish(PathFor(files, selected, "native-proof"), proof);
+            Publish(PathFor(files, selected, "terminal-intent"), terminal);
+            Publish(PathFor(files, selected, "terminal"), terminal);
         }
-        ValidateTerminal(files, selected);
+        if (alreadyTerminal || !readOnly) { ValidateTerminal(files, selected); }
         native.ConfirmResolved(epoch);
     }
     internal static byte[] RunHistory(byte[] run, byte[] binding, byte[] projection) =>
@@ -271,7 +281,8 @@ internal static partial class ManagedMailboxRecovery
     internal static void PreserveRunHistory(WindowsNativeEpochFiles files, byte[] run, byte[] binding, byte[] projection) =>
         ExactOrPublish(files, ManagedMailboxHistory.RunPath(files, ManagedMailboxRun.Parse(run).Run), RunHistory(run, binding, projection));
 
-    private static Action Authenticate(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, ManagedMailboxSelection selected, RetainedRecords records, byte[]? projection)
+    private static Action Authenticate(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, ManagedMailboxSelection selected, RetainedRecords records, byte[]? projection,
+        Action<string, byte[]> publish)
     {
         byte[] bindingBytes = records.BindingBytes;
         var binding = records.Binding;
@@ -296,8 +307,8 @@ internal static partial class ManagedMailboxRecovery
         { throw new IOException("Transfer original build commitment differs."); }
         return () =>
         {
-            ExactOrPublish(files, runPath, originalHistory);
-            ExactOrPublish(files, PathFor(files, selected, "history"), boundHistory);
+            publish(runPath, originalHistory);
+            publish(PathFor(files, selected, "history"), boundHistory);
         };
     }
 }

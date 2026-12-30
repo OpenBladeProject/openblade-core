@@ -45,9 +45,6 @@ public sealed record SetupServiceInstallState(bool Existed, bool WasRunning)
 {
     public SetupServicePredecessorKind Kind { get; init; } = Existed ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent;
     public string? ExecutablePath { get; init; }
-    // Why a managed Service could not start beside the native store, which this
-    // Setup did not open. Null when nothing is known to stop it.
-    public string? ManagedStartRefusal { get; init; }
     // What the managed Service has to finish before a native one may replace it.
     public string? NativeSwitchRefusal { get; init; }
 }
@@ -86,6 +83,10 @@ public interface ISetupPlatform
     Task<ISetupPayloadTransaction> StagePayloadAsync(CancellationToken cancellationToken);
     Task<bool> EnsureCpuTemperaturePrerequisiteAsync(string stagedPayloadDirectory, CancellationToken cancellationToken);
     Task<SetupInstallLifecycleState> CaptureInstallLifecycleStateAsync(CancellationToken cancellationToken);
+    // After the capture and before the first change of an install. Refuses when
+    // the native records on this computer would keep this installer's managed
+    // Service from starting. An uninstall starts none and does not ask.
+    Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     Task PrepareServiceForInstallAsync(CancellationToken cancellationToken);
     Task RestoreServiceInstallStateAsync(
         SetupServiceInstallState priorState,
@@ -150,6 +151,10 @@ public sealed class SetupNativeRecordsClosedException(string? nextStep = null, E
     : InvalidOperationException(nextStep ?? "OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
         + "Run the previous version's installer, then run this installer again.", cause);
 
+// Setup stopped before its first change, because its managed Service would not
+// start beside the native records. Its message is a complete next step.
+internal sealed class SetupNativeRecordsRefusedException(string message) : InvalidOperationException(message);
+
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
     ISetupProgressReporter? progressReporter = null,
@@ -206,7 +211,7 @@ public sealed class SetupCommandRunner(
                         "This installer cannot replace the installed version of OpenBlade, and did not change it. "
                         + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.");
                 }
-                if (priorLifecycle.Service.ManagedStartRefusal is { } refusal) { throw new InvalidOperationException(refusal); }
+                await platform.RequireManagedServiceCanStartAsync(cancellationToken);
                 if (priorLifecycle.Service.NativeSwitchRefusal is { } unfinished) { throw new InvalidOperationException(unfinished); }
                 if (priorLifecycle.Service.Existed && !transaction.HadExistingInstall)
                 {

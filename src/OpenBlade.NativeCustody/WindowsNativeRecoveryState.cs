@@ -57,8 +57,10 @@ internal static class WindowsNativeRecoveryState
         if (selected is not null) { return new(NativeInstallationState.UnresolvedHistory, selected); }
         using (var marker = files.OpenFile(Path.Combine(files.Root, "root.bin")))
         { WindowsNativeEpochFiles.RequireExact(marker, NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent")); }
-        string[] names = Directory.EnumerateFileSystemEntries(files.Root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray()!;
-        if (!names.SequenceEqual(new[] { "owner", "root.bin", "writer.lock" })
+        // The lock says nothing about history. Every caller created it first, but
+        // for Setup's question before a managed install, which creates nothing.
+        string[] names = Directory.EnumerateFileSystemEntries(files.Root).Select(Path.GetFileName).Where(name => name != "writer.lock").Order(StringComparer.Ordinal).ToArray()!;
+        if (!names.SequenceEqual(new[] { "owner", "root.bin" })
             && !(incoming is { Service.RequiresMailboxHandoff: false } && OnlySupersededPreparations(files, names, incoming)))
         { return new(NativeInstallationState.UnresolvedHistory, null); }
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(files);
@@ -73,7 +75,7 @@ internal static class WindowsNativeRecoveryState
     // else, including a reservation without its folder, stays history.
     private static bool OnlySupersededPreparations(WindowsNativeEpochFiles files, string[] names, IAuthenticatedNativePackage package)
     {
-        string[] bootstrap = ["owner", "root.bin", "writer.lock"];
+        string[] bootstrap = ["owner", "root.bin"];
         if (bootstrap.Any(name => !names.Contains(name, StringComparer.Ordinal))) { return false; }
         var extra = names.Where(name => !bootstrap.Contains(name, StringComparer.Ordinal)).ToArray();
         var epochs = extra.Where(name => !name.EndsWith(".reserved", StringComparison.Ordinal)).ToArray();

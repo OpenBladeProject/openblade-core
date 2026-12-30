@@ -57,14 +57,26 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => new(files, trust);
 #endif
     // Caller already retains the SAME native writer; this view never releases it.
-    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => new(files, trust, acquireWriter: false);
-    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, bool acquireWriter = true)
+    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => new(files, trust, static _ => null);
+    // For Setup, which asks before any change what its own Service will find.
+    // It is the Service's reader and takes the same locks for that moment, but
+    // it creates no missing one.
+    internal static ManagedMailboxNativeCustody AcquireForReading(WindowsNativeEpochFiles files, INativePackageAuthenticator trust)
+    {
+        bool empty;
+        try { empty = files.MissesOnlyOwnerLock(); }
+        catch { files.Dispose(); throw; }
+        if (!empty) { return new(files, trust, static store => store.AcquireExistingWriter()); }
+        files.Dispose();
+        return new(trust);
+    }
+    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, Func<WindowsNativeEpochFiles, FileStream?>? acquireWriter = null)
     {
         this.files = files;
         PackageTrust = trust;
         try
         {
-            if (acquireWriter) { writer = files.AcquireWriter(); }
+            writer = acquireWriter is null ? files.AcquireWriter() : acquireWriter(files);
             var inspection = WindowsNativeRecoveryState.Inspect(files);
             bool firstPreparation = inspection.State == NativeInstallationState.UnresolvedHistory
                 && inspection.Selection is null && WindowsNativeEpochTransaction.ReadFrontier(files) is null;
