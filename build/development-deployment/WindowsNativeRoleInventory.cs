@@ -260,11 +260,14 @@ internal sealed class WindowsNativeRoleInventory
     private static byte[] EncodeBuild(WindowsNativeBuildIdentity build)
     {
         Version version = build.ProductVersion;
+        // A Stable X.Y.Z has no fourth part and is listed with 0. LocalDev owns the two
+        // highest major versions and always names all four parts.
+        int fourth = version.Revision < 0 && version.Major < 65534 ? 0 : version.Revision;
         if (!IsLowerHex(build.SourceRevision, 2 * RevisionBytes)
             || (uint)version.Major > ushort.MaxValue || (uint)version.Minor > ushort.MaxValue
-            || (uint)version.Build > ushort.MaxValue || (uint)version.Revision > ushort.MaxValue)
+            || (uint)version.Build > ushort.MaxValue || (uint)fourth > ushort.MaxValue)
         {
-            throw new InvalidDataException("A full Git revision and four-part product version are required.");
+            throw new InvalidDataException("A full Git revision and a product version of three parts, or four for LocalDev, are required.");
         }
 
         byte[] encoded = new byte[BuildBytes];
@@ -272,7 +275,7 @@ internal sealed class WindowsNativeRoleInventory
         BinaryPrimitives.WriteUInt16LittleEndian(encoded.AsSpan(RevisionBytes), (ushort)version.Major);
         BinaryPrimitives.WriteUInt16LittleEndian(encoded.AsSpan(RevisionBytes + 2), (ushort)version.Minor);
         BinaryPrimitives.WriteUInt16LittleEndian(encoded.AsSpan(RevisionBytes + 4), (ushort)version.Build);
-        BinaryPrimitives.WriteUInt16LittleEndian(encoded.AsSpan(RevisionBytes + 6), (ushort)version.Revision);
+        BinaryPrimitives.WriteUInt16LittleEndian(encoded.AsSpan(RevisionBytes + 6), (ushort)fourth);
         return encoded;
     }
 

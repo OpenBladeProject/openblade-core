@@ -23,6 +23,8 @@
   <ItemGroup>
     <Compile Include="..\OpenBlade.Testing\CommittedNativeStore.cs" Link="CommittedNativeStore.cs" />
     <Compile Include="..\OpenBlade.Testing\NativeFixtureRoots.cs" Link="NativeFixtureRoots.cs" />
+    <Compile Include="..\OpenBlade.Testing\NativeReleaseTrustVectors.cs" Link="NativeReleaseTrustVectors.cs" />
+    <None Include="..\..\tools\openblade-windows-host\tests\data\native-release-trust-v1.json" Link="native-release-trust-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

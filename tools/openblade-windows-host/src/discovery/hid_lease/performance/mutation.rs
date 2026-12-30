@@ -51,6 +51,11 @@ pub(crate) trait Permit: Send + Sync {
     fn is_battery(&self) -> bool {
         false
     }
+    /// Whether this battery permit applies saved intent on a trigger instead of
+    /// a request (`battery_step`), and so shares its deadline with other steps.
+    fn follows(&self) -> bool {
+        false
+    }
     fn resolve_battery(
         &self,
         _source: u8,

@@ -119,9 +119,10 @@
 //!   waiting to apply (ServiceControlRuntime.cs 17943-17946); with profile
 //!   triggers, the lifecycle tick applies a power change the pause parked
 //!   once it clears (`Pending::paused`).
-//! - Native observation reads none of the three getters outside its
-//!   reconciliation of a pending record, so their status members are what
-//!   one-shot requests and reconciliations read.
+//!
+//! The three getters are also read by the ordinary observation
+//! (`mailbox_read::control_readings`), which publishes their values and
+//! settles no record.
 //!
 //! A paused write is refused before its intent is stored, in managed's
 //! order: `ApplyScopedIntentAsync` refuses at ServiceControlRuntime.cs 15176

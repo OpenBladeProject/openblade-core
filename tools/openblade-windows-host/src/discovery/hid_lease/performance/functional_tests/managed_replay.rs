@@ -134,19 +134,23 @@ fn coherent(row: &'static ModelContract) -> Laptop {
 }
 
 /// One `for` entry: the products that share an outcome and a trace.
-struct Entry {
-    case: &'static str,
-    products: Vec<u16>,
-    outcome: &'static str,
+pub(super) struct Entry {
+    pub(super) case: &'static str,
+    pub(super) products: Vec<u16>,
+    pub(super) outcome: &'static str,
     /// Names the trace, which only its first entry prints.
-    trace: Option<&'static str>,
-    lines: Vec<&'static str>,
+    pub(super) trace: Option<&'static str>,
+    pub(super) lines: Vec<&'static str>,
 }
 
-fn entries() -> Vec<Entry> {
-    let mut text = TRACES.lines();
+/// The entries of one of the managed trace files.
+pub(super) fn entries(traces: &'static str, area: &str) -> Vec<Entry> {
+    let mut text = traces.lines();
     assert_eq!(text.next(), Some("openblade-model-command-traces 1"));
-    assert_eq!(text.next(), Some("area discovery"));
+    assert_eq!(
+        text.next().and_then(|line| line.strip_prefix("area ")),
+        Some(area)
+    );
     let mut case = "";
     let mut entries = Vec::<Entry>::new();
     for line in text.filter(|line| !line.is_empty()) {
@@ -220,7 +224,8 @@ fn managed_outcome(result: Result<(), Refusal>) -> &'static str {
             | Refusal::Unreadable
             | Refusal::NoAnswer
             | Refusal::SeveralAnswers
-            | Refusal::Changed,
+            | Refusal::Changed
+            | Refusal::Rejected,
         ) => "failed IdentityBlocked",
         Err(Refusal::Exhausted) => "exhausted",
         Err(Refusal::TimedOut) => "timed out",
@@ -230,7 +235,7 @@ fn managed_outcome(result: Result<(), Refusal>) -> &'static str {
 
 #[tokio::test(start_paused = true)]
 async fn native_discovery_replays_the_managed_traces_of_every_probed_model() {
-    let entries = entries();
+    let entries = entries(TRACES, "discovery");
     let named = entries.iter().map(|entry| entry.case);
     assert_eq!(
         named.collect::<BTreeSet<_>>(),

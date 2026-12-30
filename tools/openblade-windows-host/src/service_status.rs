@@ -45,6 +45,13 @@ pub(crate) mod cooling_pad;
 pub(crate) mod fan_stop;
 #[path = "service_status/observation.rs"]
 pub(crate) mod observation;
+#[cfg(feature = "installed-service-candidate")]
+#[cfg_attr(
+    not(feature = "service-mailbox-observation-v1"),
+    allow(dead_code, unused_imports) // Only the mailbox reader publishes one.
+)]
+#[path = "service_status/reviewed.rs"]
+mod reviewed;
 pub(crate) use client_view::ClientStatus;
 #[path = "service_status/thermal_convergence.rs"]
 pub(crate) mod thermal_convergence;
@@ -1844,6 +1851,11 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
     unoffered_custom: bool,
+    // The source-reviewed laptop whose own read the confirmed state is
+    // (`reviewed`). Without it that state is the exact RZ09-0581's.
+    #[cfg(feature = "installed-service-candidate")]
+    #[serde(skip)]
+    reviewed: Option<&'static openblade_domain::model::ModelContract>,
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(dead_code))]
     power_class: observation::PowerClass,
@@ -2075,6 +2087,7 @@ impl Snapshot {
             },
             external_power_present: false,
             unoffered_custom: false,
+            reviewed: None,
             power_class: observation::PowerClass::Confirmed,
             hyperboost_journal_blocked: false,
             write_pending: false,
@@ -2232,15 +2245,21 @@ impl Snapshot {
     /// record beside a confirmed exact state, and its unavailable record
     /// without one. Every publication of one confirmed state, from a read, a
     /// retained read, an unavailable read, a battery reading or a mutation,
-    /// carries one record.
+    /// carries one record. A reviewed laptop's state (`reviewed`, set first)
+    /// carries that laptop's.
     #[cfg(feature = "installed-service-candidate")]
     fn confirm(&mut self, state: Option<FeatureRecord>) {
-        self.capabilities = Some(capability_record::compiled(state.is_some()));
+        self.reviewed = self.reviewed.filter(|_| state.is_some());
+        self.capabilities = Some(match self.reviewed {
+            Some(contract) => reviewed::record(contract),
+            None => capability_record::compiled(state.is_some()),
+        });
         self.confirmed_state = state;
     }
     /// `confirm` of the state `other` confirmed.
     #[cfg(feature = "installed-service-candidate")]
     fn confirm_as(&mut self, other: &Self) {
+        self.reviewed = other.reviewed;
         self.confirm(other.confirmed_state.clone());
         self.unoffered_custom = other.unoffered_custom;
     }
@@ -2270,6 +2289,7 @@ impl Snapshot {
     ) -> Self {
         // The shared Agent status module does not own Service discovery types.
         let (performance, fans, hyper_boost) = observation.projection();
+        self.reviewed = None;
         self.confirm(Some(FeatureRecord::from_iter([
             ("performance".into(), serde_json::json!(performance)),
             ("fans".into(), serde_json::json!(fans)),
@@ -2581,9 +2601,13 @@ impl Snapshot {
     }
     /// The confirmed thermal members managed `ThermalConvergenceClassifier`
     /// reads: performance, fans, Custom levels and HyperBoost. A missing,
-    /// null or mistyped member is unknown.
+    /// null or mistyped member is unknown, and so is a reviewed laptop's state
+    /// (`reviewed_model`).
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(crate) fn confirmed_thermal(&self) -> ConfirmedThermal {
+        if self.reviewed_model().is_some() {
+            return ConfirmedThermal::default();
+        }
         let state = self.confirmed_state.as_ref();
         let int = |member: &str| {
             state
@@ -2653,6 +2677,7 @@ impl Snapshot {
     pub(crate) fn confirmed_manual_fans(&self) -> bool {
         self.confirmed_state
             .as_ref()
+            .filter(|_| self.reviewed_model().is_none())
             .and_then(|state| state.get("fans"))
             .and_then(Value::as_i64)
             .is_some_and(|fans| fans != 0)
@@ -3040,6 +3065,17 @@ pub(crate) use openblade_domain::thermal_history::PerformanceOverride;
 #[cfg(feature = "service-thermal-mutation-v1")]
 pub(crate) use openblade_domain::thermal_history::validate_gpu_tuning;
 
+/// Managed `ConfirmedBatteryState` of a raw 07/92 policy.
+#[cfg(feature = "service-thermal-mutation-v1")]
+fn battery_member(raw: u8, temporary: Option<bool>) -> Value {
+    let limit = (raw != 0x50).then_some(raw & 0x7f);
+    serde_json::json!({
+        "protectionEnabled": limit.is_some(),
+        "chargeLimitPercent": limit,
+        "temporaryFullCharge": temporary,
+    })
+}
+
 #[cfg(feature = "service-thermal-mutation-v1")]
 impl Snapshot {
     pub(crate) fn battery_projection(
@@ -3076,7 +3112,7 @@ impl Snapshot {
                         ("hyperBoostActive".into(), Value::Null),
                     ])
                 });
-                state.insert("battery".into(),serde_json::json!({"protectionEnabled":raw!=0x50,"chargeLimitPercent":if raw==0x50{None}else{Some(raw&0x7f)},"temporaryFullCharge":temporary}));
+                state.insert("battery".into(), battery_member(raw, temporary));
                 self.confirm(Some(state));
             }
         }
@@ -3100,6 +3136,24 @@ impl Snapshot {
             state.insert("battery".into(), Value::Null);
         }
         self
+    }
+    /// The confirmed state's battery as `observation`, the raw policy and the
+    /// temporary charge, or null without one. A status without a confirmed
+    /// state gets none, and neither does a source-reviewed laptop's state
+    /// (`reviewed_model`): the reading is the exact RZ09-0581's.
+    #[cfg(feature = "service-battery-policy-v1")]
+    pub(crate) fn with_battery_reading(mut self, observation: Option<(u8, Option<bool>)>) -> Self {
+        let exact = self.reviewed_model().is_none();
+        if let Some(state) = self.confirmed_state.as_mut().filter(|_| exact) {
+            let battery = observation.map_or(Value::Null, |(raw, on)| battery_member(raw, on));
+            state.insert("battery".into(), battery);
+        }
+        self
+    }
+    /// Whether this status confirms device state.
+    #[cfg(feature = "service-battery-policy-v1")]
+    pub(crate) fn confirms_state(&self) -> bool {
+        self.confirmed_state.is_some()
     }
     pub(crate) fn battery_public_projection(
         self,

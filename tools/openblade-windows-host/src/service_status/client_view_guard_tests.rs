@@ -214,14 +214,19 @@ fn the_published_view_has_no_way_back() {
     );
 }
 
-/// The Service publishes the Driver mode it holds and never asks a status for
-/// it: its own steps read `ReadSource::driver_mode_confirmed`.
+/// The Service publishes the Driver mode and the laptop controls it holds and
+/// never asks a status for them: its own steps read
+/// `ReadSource::driver_mode_confirmed` and send a fresh getter.
 #[test]
-fn no_service_decision_reads_the_published_driver_mode() {
-    let reads = |text: &str| {
-        text.contains("\"keyboardDriverModeActive\"")
-            || text.contains("keyboard_driver_mode_active")
-    };
+fn no_service_decision_reads_the_published_device_settings() {
+    const PUBLISHED: [&str; 5] = [
+        "\"keyboardDriverModeActive\"",
+        "keyboard_driver_mode_active",
+        "\"startupAnimationEnabled\"",
+        "\"functionKeyPrimary\"",
+        "\"gamingModeEnabled\"",
+    ];
+    let reads = |text: &str| PUBLISHED.iter().any(|member| text.contains(member));
     let named: Vec<String> = source_texts()
         .into_iter()
         .filter(|(path, text)| path.starts_with("windows/scm/installed/") && reads(text))

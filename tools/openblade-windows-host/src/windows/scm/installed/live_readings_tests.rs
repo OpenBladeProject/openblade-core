@@ -107,6 +107,11 @@ impl Rig {
         let battery = Rc::new(battery);
         let source =
             compose(custody.clone(), io.clone()).with_live_capture_for_tests(battery.clone());
+        #[cfg(any(
+            feature = "service-battery-policy-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
+        let source = source.without_control_readings_for_tests();
         let publisher = watch::channel(Arc::new(Publication {
             active: status(0),
             inactive: status(1),

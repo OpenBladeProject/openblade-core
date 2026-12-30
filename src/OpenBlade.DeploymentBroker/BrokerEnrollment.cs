@@ -2,6 +2,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -365,6 +366,11 @@ public static partial class BrokerEnrollmentCodec
         if (enrollment.InstallationId == Guid.Empty)
         {
             throw new InvalidDataException("The installation ID must not be empty.");
+        }
+
+        if (enrollment.InstallationId == Guid.Parse(NativeReleaseTrust.Installation))
+        {
+            throw new InvalidDataException("The installation ID belongs to OpenBlade releases, not to a local-development computer.");
         }
 
         _ = ParseAccountSid(enrollment.EnrolledAccountSid);

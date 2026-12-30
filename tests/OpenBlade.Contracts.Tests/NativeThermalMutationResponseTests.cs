@@ -152,35 +152,42 @@ public sealed class NativeThermalMutationResponseTests
         Assert.Contains(ControlOperationStatus.Blocked, seen);
     }
 
+    // A battery whose full charge is unknown is not published at all, so a
+    // published one always states it.
     [NativeThermalEdgeFact]
-    public async Task ActualNativeBatteryResponsesKeepConfirmedPolicyDesiredLimitAndUnknownTemporarySeparate()
+    public async Task ActualNativeBatteryResponsesKeepConfirmedPolicyAndDesiredLimitWithoutAnUnknownTemporary()
     {
         string path = Environment.GetEnvironmentVariable("OPENBLADE_NATIVE_BATTERY_RESPONSES") ?? throw new InvalidOperationException("Explicit actual native battery responses required.");
         Assert.True(Path.IsPathFullyQualified(path)); using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
-        bool off = false, active = false, unknown = false, storedLimit = false; var outcomes = new HashSet<ControlOperationStatus>();
+        bool off = false, active = false, unreadCharge = false, withheld = false, storedLimit = false; var outcomes = new HashSet<ControlOperationStatus>();
         foreach (var element in document.RootElement.EnumerateArray())
         {
             using var frame = FrameJson(element.GetRawText()); var response = Assert.IsType<ServiceResponse>(await IpcMessageCodec.ReadServerFrameAsync(frame, CancellationToken.None));
             Assert.Equal(OpenBladeIpc.ProtocolVersion, response.Version); Assert.True(response.Success);
-            if (response.Result is { } result) { outcomes.Add(result.Status); Assert.Null(response.Status); }
+            if (response.Result is { } result)
+            {
+                outcomes.Add(result.Status); Assert.Null(response.Status);
+                unreadCharge = result.Message.StartsWith("Temporary full charge is active or unknown", StringComparison.Ordinal);
+            }
             if (response.Status is { } status)
             {
+                withheld |= unreadCharge && status.ConfirmedState?.Battery is null;
                 if (status.DesiredState.Battery.ConfiguredPolicy.ChargeLimitPercent == 65) { storedLimit = true; }
-                if (status.ConfirmedState?.Battery is { } battery) { if (battery.ProtectionEnabled) { active = true; Assert.NotNull(battery.ChargeLimitPercent); } else { off = true; Assert.Null(battery.ChargeLimitPercent); } if (battery.TemporaryFullCharge is null) { unknown = true; } }
+                if (status.ConfirmedState?.Battery is { } battery) { if (battery.ProtectionEnabled) { active = true; Assert.NotNull(battery.ChargeLimitPercent); } else { off = true; Assert.Null(battery.ChargeLimitPercent); } Assert.NotNull(battery.TemporaryFullCharge); }
             }
         }
-        Assert.True(off); Assert.True(active); Assert.True(unknown); Assert.True(storedLimit);
+        Assert.True(off); Assert.True(active); Assert.True(withheld); Assert.True(storedLimit);
         Assert.Contains(ControlOperationStatus.Applied, outcomes); Assert.Contains(ControlOperationStatus.Blocked, outcomes);
     }
 
     [NativeThermalEdgeFact]
-    public async Task ActualNativeBatteryPublicationsKeepUnavailableGroupsAndUnknownTemporaryCompatible()
+    public async Task ActualNativeBatteryPublicationsKeepUnavailableGroupsWithoutAnUnknownTemporary()
     {
         string path = Environment.GetEnvironmentVariable("OPENBLADE_NATIVE_BATTERY_PUBLICATIONS")
             ?? throw new InvalidOperationException("Explicit actual native publication frames required.");
         Assert.True(Path.IsPathFullyQualified(path));
         using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
-        bool unavailable = false, unknownTemporary = false, eventSeen = false;
+        bool unavailable = false, eventSeen = false;
         foreach (var element in document.RootElement.EnumerateArray())
         {
             using var frame = FrameJson(element.GetRawText());
@@ -209,11 +216,10 @@ public sealed class NativeThermalMutationResponseTests
             if (status.ConfirmedState?.Battery is { } battery)
             {
                 Assert.False(!battery.ProtectionEnabled && battery.TemporaryFullCharge is true);
-                unknownTemporary |= battery.TemporaryFullCharge is null;
+                Assert.NotNull(battery.TemporaryFullCharge);
             }
         }
         Assert.True(unavailable);
-        Assert.True(unknownTemporary);
         Assert.True(eventSeen);
     }
 

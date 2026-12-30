@@ -71,6 +71,19 @@ fn cancellation_row(entry: &Entry) -> io::Result<Option<Entry>> {
     row.progress = 72;
     Ok(Some(row))
 }
+/// `configured` with the temporary values that hold at `source`: a temporary
+/// protection lasts only at the class it was set at, and a temporary charge
+/// never on Battery (managed `ProfileAutomationState.DesiredBattery`).
+fn battery_over(s: &State, configured: Desired, source: u8) -> Desired {
+    Desired {
+        limit: s.battery_limit.unwrap_or(configured.limit),
+        protection: s
+            .battery_protection
+            .filter(|(_, class)| *class == source)
+            .map_or(configured.protection, |(v, _)| v),
+        temporary: source != 1 && s.battery_temporary.unwrap_or(false),
+    }
+}
 impl Storage {
     #[cfg(all(test, feature = "service-temporary-charge-v1"))]
     pub(in super::super) fn temporary_capacity_for_tests(
@@ -123,16 +136,18 @@ impl Storage {
         s.temporary_retry_capacity = 0;
         Ok(TemporaryRelease::Released)
     }
-    #[cfg(all(test, feature = "service-temporary-charge-v1"))]
+    /// Whether OpenBlade wants a temporary full charge.
+    #[cfg(feature = "service-battery-policy-v1")]
     pub(in super::super) fn temporary_desired(&self) -> bool {
         self.state
             .lock()
             .is_ok_and(|s| s.battery_temporary == Some(true))
     }
-    pub(in super::super) fn clear_battery_temporary(&self) {
-        if let Ok(mut state) = self.state.lock() {
-            state.battery_temporary = None;
-        }
+    /// Ends the temporary full charge intent; whether there was one.
+    pub(in super::super) fn clear_battery_temporary(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|mut state| state.battery_temporary.take() == Some(true))
     }
     /// Clears the intent at an automatic source cancel's claim, and records
     /// it with the cancellation reservation the claim leaves in place, for
@@ -238,6 +253,36 @@ impl Storage {
     pub(in super::super) fn desired_battery(&self, source: u8) -> io::Result<Desired> {
         Ok(self.battery_intent(source)?.0)
     }
+    /// The desired battery state at `source`, read without ending an override
+    /// that belongs to another class (`battery_intent`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn battery_terms(&self, source: u8) -> io::Result<Desired> {
+        let configured = self.configured_battery(source)?;
+        let s = self.state.lock().map_err(|_| denied())?;
+        Ok(battery_over(&s, configured, source))
+    }
+    /// Managed `ProfileAutomationState.UpdateProfiles`: a save that makes the
+    /// saved limit or protection equal to a temporary one ends that override,
+    /// so a later save is not held back by it. Without it an automatic
+    /// application would keep applying the old temporary value.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(in super::super) fn retire_battery_overrides(&self) -> io::Result<()> {
+        let class = self
+            .state
+            .lock()
+            .map_err(|_| denied())?
+            .battery_protection
+            .map_or(0, |(_, class)| class);
+        let saved = self.configured_battery(class)?;
+        let mut s = self.state.lock().map_err(|_| denied())?;
+        if s.battery_limit == Some(saved.limit) {
+            s.battery_limit = None;
+        }
+        if s.battery_protection == Some((saved.protection, class)) {
+            s.battery_protection = None;
+        }
+        Ok(())
+    }
     /// The desired battery state at `source`, and the temporary limit and
     /// protection that differ from the saved profile's (managed
     /// `BatteryPolicyOverride` and `BatteryProtectionOverride`).
@@ -253,13 +298,7 @@ impl Storage {
         if source == 1 {
             s.battery_temporary = None;
         }
-        let desired = Desired {
-            limit: s.battery_limit.unwrap_or(configured.limit),
-            protection: s
-                .battery_protection
-                .map_or(configured.protection, |(v, _)| v),
-            temporary: s.battery_temporary.unwrap_or(false),
-        };
+        let desired = battery_over(&s, configured, source);
         Ok((
             desired,
             (desired.limit != configured.limit).then_some(desired.limit),

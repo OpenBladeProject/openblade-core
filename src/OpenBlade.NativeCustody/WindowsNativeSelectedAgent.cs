@@ -188,9 +188,14 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         ReadOnlySpan<byte> words = roles.Slice(header.Length + RevisionBytes, VersionBytes);
         var version = new Version(BinaryPrimitives.ReadUInt16LittleEndian(words), BinaryPrimitives.ReadUInt16LittleEndian(words[2..]),
             BinaryPrimitives.ReadUInt16LittleEndian(words[4..]), BinaryPrimitives.ReadUInt16LittleEndian(words[6..]));
-        // A local-development version always has its four parts, also when the
-        // last one is zero; every other build leaves a zero revision out.
-        return $"{version.ToString(version.Revision == 0 && version.Major != LocalDevMajor ? 3 : 4)}+{Convert.ToHexStringLower(source)}";
+        // The product version of the managed files of the same build. BuildIdentity.ps1
+        // composes it for a Nightly, whose number is the fourth part here, with a short
+        // revision. A Stable build takes the SDK's text, and like a local-development
+        // version, which keeps its four parts, it has the whole revision.
+        string revision = Convert.ToHexStringLower(source);
+        if (version.Major == LocalDevMajor) { return $"{version}+{revision}"; }
+        string product = version.ToString(3);
+        return version.Revision == 0 ? $"{product}+{revision}" : $"{product}-nightly.{version.Revision}+{revision[..8]}";
     }
 
     public void Dispose()
