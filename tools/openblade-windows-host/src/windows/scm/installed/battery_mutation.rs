@@ -22,7 +22,7 @@ pub(super) struct BatteryObservation {
     /// Users whose saved policy OpenBlade has matched or confirmed since it
     /// started, by SID. Until then the battery step is still that user's
     /// startup and applies over what it finds (`step::Follow`).
-    started: std::collections::HashSet<String>,
+    started: Started,
 }
 impl BatteryObservation {
     fn current<T: Copy>(
@@ -602,7 +602,7 @@ impl Permit for BatteryPermit {
             }
             if policy {
                 let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
-                observation.started.insert(self.sid.clone());
+                observation.started.mark(&self.sid);
             }
             self.confirmed.store(true, Ordering::Release);
         }

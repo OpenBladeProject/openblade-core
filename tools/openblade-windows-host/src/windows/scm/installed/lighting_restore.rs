@@ -72,6 +72,10 @@ pub(super) struct Pending {
     pub(super) settings: Option<LightingSettings>,
     /// A suspend or a request stored in low power armed it.
     pub(super) lifecycle: bool,
+    /// A change that another controller kept from its reconciliation armed it
+    /// under the override policy: it replaces an owned renderer's lighting,
+    /// and ends with that policy.
+    pub(super) change: bool,
 }
 
 impl Pending {
@@ -99,10 +103,17 @@ pub(super) struct Ownership {
     /// confirmed baseline, so reading that Off back is no external change
     /// (`latches`).
     own_off: Cell<bool>,
+    /// Another controller kept OpenBlade from the keyboard since OpenBlade's
+    /// own lighting was last confirmed (`Runtime::keep_external_off`,
+    /// `Session::confirmed`).
+    yielded: Cell<bool>,
     /// A message for the next origin step to publish.
     notice: Cell<Option<&'static str>>,
     /// The wait after a restore pass the device did not answer.
     spacing: Spacing,
+    /// The same for the read a write in doubt waits for. It is apart, so an
+    /// unanswered pass does not put that read off, nor the read a pass.
+    reads: Spacing,
     /// Origin ticks since the last restore pass.
     ticks: Cell<u32>,
     /// The low-power generation the last tick read (`Runtime::lighting_boundary`);
@@ -153,6 +164,18 @@ impl Ownership {
     pub(super) fn released(&self) {
         self.explicit.set(false);
         self.pause.set(None);
+    }
+
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn yielded(&self) -> bool {
+        self.yielded.get()
+    }
+    pub(super) fn set_yielded(&self, yielded: bool) {
+        self.yielded.set(yielded);
+    }
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn own_off(&self) -> bool {
+        self.own_off.get()
     }
 
     /// Records whether one lighting job left the keyboard in an Off
@@ -252,7 +275,7 @@ pub(super) fn latches(
 /// `AlwaysOverrideExternalLightingChanges`), the one reading every automatic
 /// lighting writer and every yield decides from. Only fatal admission
 /// evidence is an error; an unreadable store is the inner error.
-fn saved_override(storage: &Storage) -> io::Result<Result<bool, io::Error>> {
+pub(super) fn saved_override(storage: &Storage) -> io::Result<Result<bool, io::Error>> {
     match storage.lighting_preferences() {
         Ok(preferences) => Ok(Ok(
             preferences.is_some_and(|preferences| preferences.always_override)
@@ -329,7 +352,16 @@ impl Runtime {
             .ownership
             .set_explicit(lit && lighting.renderer().is_some());
         lighting.ownership.pause.set(None);
+        lighting.confirmed();
         self.clear_lighting_drift();
+    }
+
+    /// Sets the latch, publishing the change.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn latch_lighting_drift(&self) {
+        if self.set_lighting_drift(true) {
+            self.lighting.republish.set(true);
+        }
     }
 
     /// Clears the latch (an applied request or recovery, or the policy
@@ -356,6 +388,31 @@ impl Runtime {
         custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
         frame: bool,
     ) -> io::Result<Automatic> {
+        self.capture_as(sid, session, custody, frame, self.lighting_drifted())
+    }
+
+    /// `capture_automatic` for the lighting step of a reconciliation
+    /// (`lighting_step.rs`). `over_drift` applies over lighting that changed
+    /// outside OpenBlade; another controller still yields it.
+    pub(super) fn capture_following(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
+        over_drift: bool,
+    ) -> io::Result<Automatic> {
+        let latched = !over_drift && self.lighting_drifted();
+        self.capture_as(sid, session, custody, false, latched)
+    }
+
+    fn capture_as(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
+        frame: bool,
+        latched: bool,
+    ) -> io::Result<Automatic> {
         let storage = match self.preferences_storage(sid, session, custody.clone()) {
             Ok(storage) => storage,
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -363,7 +420,7 @@ impl Runtime {
         };
         match saved_override(&storage)? {
             Ok(always_override) => {
-                self.capture_under(sid, session, custody, frame, always_override)
+                self.capture_under(sid, session, custody, frame, (always_override, latched))
             }
             Err(error) => Ok(Automatic::Refused(error)),
         }
@@ -378,7 +435,7 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
         frame: bool,
-        always_override: bool,
+        (always_override, latched): (bool, bool),
     ) -> io::Result<Automatic> {
         let capture = match (frame, always_override) {
             (false, beside_controller) => Capture::Lighting { beside_controller },
@@ -387,7 +444,7 @@ impl Runtime {
         };
         let mut decision = Yield {
             always_override,
-            latched: self.lighting_drifted(),
+            latched,
             explicit: self.lighting.ownership.explicit(),
             ..Yield::default()
         };
@@ -409,6 +466,28 @@ impl Runtime {
         }
     }
 
+    /// Managed `RelinquishLightingOwnershipCoreAsync`: ends the renderer
+    /// without a write and forgets the restore candidates and the explicit
+    /// ownership. `None` when there was nothing to forget, otherwise whether a
+    /// renderer was owned.
+    pub(super) fn forget_renderer(&self) -> Option<bool> {
+        let lighting = &self.lighting;
+        let owned = lighting.renderer().is_some();
+        let remembered = owned
+            || lighting.pending.borrow().is_some()
+            || lighting.recovery.borrow().is_some()
+            || lighting.faulted.get();
+        if !remembered {
+            return None;
+        }
+        // `retire` forgets the recovery with the fault.
+        lighting.retire();
+        lighting.pending.borrow_mut().take();
+        lighting.ownership.released();
+        lighting.republish.set(true);
+        Some(owned)
+    }
+
     /// Managed's relinquish or pause for `decision`. A relinquish ends the
     /// renderer without a write and forgets the restore candidate and the
     /// explicit ownership, and publishes managed's yield message when it
@@ -420,19 +499,12 @@ impl Runtime {
     pub(super) fn yield_lighting(&self, decision: Yield) -> bool {
         let lighting = &self.lighting;
         let ownership = &lighting.ownership;
+        if decision.controller {
+            ownership.set_yielded(true);
+        }
         if decision.relinquishes() || (decision.yields() && decision.controller) {
-            let owned = lighting.renderer().is_some();
-            let remembered = owned
-                || lighting.pending.borrow().is_some()
-                || lighting.recovery.borrow().is_some()
-                || lighting.faulted.get();
-            if remembered {
-                // `retire` forgets the recovery with the fault.
-                lighting.retire();
-                lighting.pending.borrow_mut().take();
-                ownership.released();
+            if let Some(owned) = self.forget_renderer() {
                 ownership.notify(decision.yield_message(owned));
-                lighting.republish.set(true);
             }
             return false;
         }
@@ -484,18 +556,25 @@ impl Runtime {
     /// Managed's periodic `RestoreLightingRendererAsync` (14428-14727), on
     /// the origin tick under the gate the tick holds, in managed's order:
     ///
-    /// 1. a pause, the low-power gate or a latched doubt returns; a
-    ///    delegated keyboard drops the candidate;
-    /// 2. the candidate: the pending one for the console pair, or, with the
+    /// 1. a pause or the low-power gate returns; a delegated keyboard drops
+    ///    the candidate;
+    /// 2. the candidate: the pending one for the console pair (one a change
+    ///    armed beside a controller ends with the policy), or, with the
     ///    policy on and the latch set, the correction
     ///    `LastKnownLighting ?? desired`;
     /// 3. any suppression returns without a write;
-    /// 4. a yield relinquishes or pauses (`yield_lighting`);
+    /// 4. a yield relinquishes or pauses (`yield_lighting`). While a write in
+    ///    doubt holds automatic lighting back (`lighting_held_here`) the
+    ///    candidate is kept and nothing is published, as managed returns
+    ///    (14526-14529), so the reply that says what to do stays. The pass
+    ///    then only reads that write once (`Ownership::reads`), and asks for
+    ///    no class;
     /// 5. an unclassified power class keeps the candidate, and so does a pass
     ///    that waits because the device did not answer the last ones
     ///    (`step_spacing`), which asks for no class;
     /// 6. an Off candidate writes only if the keyboard does not read Off;
-    /// 7. an owned renderer is kept unless this is a correction (managed
+    /// 7. an owned renderer is kept unless this is a correction or a change's
+    ///    new lighting (managed
     ///    keeps any owned renderer, 14561-14571);
     /// 8. the candidate is applied, forced with the policy on.
     ///
@@ -514,7 +593,7 @@ impl Runtime {
             return Ok(());
         };
         let lighting = &self.lighting;
-        if self.write_pause(reader).is_some() || self.lighting_low_power() || lighting.latched() {
+        if self.write_pause(reader).is_some() || self.lighting_low_power() {
             return Ok(());
         }
         let Some((sid, session)) = self.console.get().and_then(|read| read()) else {
@@ -544,6 +623,11 @@ impl Runtime {
         let Ok(always_override) = saved_override(&storage)? else {
             return Ok(());
         };
+        let change = pending.as_ref().is_some_and(|pending| pending.change);
+        if change && !always_override {
+            lighting.pending.borrow_mut().take();
+            return Ok(());
+        }
         let correction = always_override && self.lighting_drifted();
         // `None` is the desired lighting `apply_target` resolves at the
         // classified power.
@@ -559,24 +643,50 @@ impl Runtime {
         if lighting.suppressions.get().any() {
             return Ok(());
         }
+        let held = self.lighting_held_here(&storage);
+        let policy = (always_override, self.lighting_drifted());
         let (storage, fresh) =
-            match self.capture_under(&sid, session, reader.custody(), false, always_override)? {
+            match self.capture_under(&sid, session, reader.custody(), false, policy)? {
                 Automatic::Write(storage, fresh) => (storage, fresh),
                 Automatic::Yield(decision) => {
                     self.yield_lighting(decision);
                     return Ok(());
                 }
                 Automatic::Refused(_) => {
-                    lighting.ownership.notify(policy::RESTORE_DEFERRED);
+                    if !held {
+                        lighting.ownership.notify(policy::RESTORE_DEFERRED);
+                    }
                     return Ok(());
                 }
             };
-        let spacing = &lighting.ownership.spacing;
         let before = reader.answers();
+        let deadline = Instant::now() + RESTORE_BUDGET;
+        if lighting.latched() {
+            let reads = &lighting.ownership.reads;
+            if reads.waits(before, now) {
+                return Ok(());
+            }
+            let read = self
+                .resolve_lighting_doubt(reader, storage, fresh, deadline)
+                .await?;
+            let (brightness, logo) = read.reading();
+            reader.record_lighting(brightness, logo);
+            lighting.republish.set(true);
+            if lighting.latched() {
+                reads.failed(PERIODIC, before, reader.answers(), now);
+            } else {
+                reads.answered();
+                lighting.ownership.due_now();
+            }
+            return Ok(());
+        }
+        if held {
+            return Ok(());
+        }
+        let spacing = &lighting.ownership.spacing;
         if spacing.waits(before, now) {
             return Ok(());
         }
-        let deadline = Instant::now() + RESTORE_BUDGET;
         let power = match self
             .classify_power(reader, &storage, &fresh, deadline)
             .await?
@@ -589,7 +699,7 @@ impl Runtime {
         };
         // Consumed before the write; another pair's candidate stays.
         let carried = pending.and_then(|_| lighting.pending.borrow_mut().take());
-        if !correction && lighting.renderer().is_some() {
+        if !correction && !change && lighting.renderer().is_some() {
             spacing.answered();
             return Ok(());
         }
@@ -645,6 +755,7 @@ impl Runtime {
             pair: Some((sid.into(), session)),
             settings: Some(settings),
             lifecycle: true,
+            change: false,
         });
     }
     /// Whether a pending restore is owed.
