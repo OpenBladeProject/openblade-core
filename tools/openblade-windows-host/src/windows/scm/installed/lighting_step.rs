@@ -105,6 +105,8 @@ impl Runtime {
                 }
                 Automatic::Refused(error) => return unread(error),
             };
+        // The class the steps before this one read may end an earlier doubt.
+        self.lighting_held_here(&storage);
         // An earlier write in doubt: this step only reads. Whether the retry
         // may write is `apply_target`'s decision.
         if self.lighting.latched() {
@@ -175,10 +177,7 @@ impl Runtime {
         let Some(permit) = permit else {
             return Ok(match lit.outcome.message.as_str() {
                 UNRESOLVED_APPLY => Stepped::unchanged(),
-                HELD => Stepped {
-                    class: Some(power),
-                    ..Stepped::new(lit.outcome, None)
-                },
+                HELD => Stepped::new(lit.outcome, None),
                 _ => Stepped::transient(lit.outcome),
             });
         };

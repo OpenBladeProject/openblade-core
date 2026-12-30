@@ -1398,6 +1398,11 @@ impl Runtime {
         let captured = self.captured.clone();
         #[cfg(feature = "service-lighting-v1")]
         let lighting = self.lighting.clone();
+        #[cfg(all(
+            feature = "service-lighting-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        let power_generation = self.power_generation.clone();
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         let gpu = self.gpu.clone();
         reader.retain_write_fence(Rc::new(move || {
@@ -1415,8 +1420,14 @@ impl Runtime {
             #[allow(unused_mut)]
             let mut in_doubt = 0;
             #[cfg(feature = "service-lighting-v1")]
-            if lighting.latched() {
-                in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+            {
+                #[cfg(feature = "service-profile-triggers-v1")]
+                let generation = power_generation.get().and_then(|read| read());
+                #[cfg(not(feature = "service-profile-triggers-v1"))]
+                let generation = None;
+                if lighting.unconfirmed(generation) {
+                    in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+                }
             }
             // Managed's pending GPU clock confirmation is Performance's.
             #[cfg(feature = "service-gpu-clock-tuning-v1")]

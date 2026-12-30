@@ -111,6 +111,9 @@ pub(super) struct Ownership {
     notice: Cell<Option<&'static str>>,
     /// The wait after a restore pass the device did not answer.
     spacing: Spacing,
+    /// The same for the read a write in doubt waits for. It is apart, so an
+    /// unanswered pass does not put that read off, nor the read a pass.
+    reads: Spacing,
     /// Origin ticks since the last restore pass.
     ticks: Cell<u32>,
     /// The low-power generation the last tick read (`Runtime::lighting_boundary`);
@@ -560,8 +563,12 @@ impl Runtime {
     ///    policy on and the latch set, the correction
     ///    `LastKnownLighting ?? desired`;
     /// 3. any suppression returns without a write;
-    /// 4. a yield relinquishes or pauses (`yield_lighting`), and a write in
-    ///    doubt is only read, so the next tick may go on;
+    /// 4. a yield relinquishes or pauses (`yield_lighting`). While a write in
+    ///    doubt holds automatic lighting back (`lighting_held_here`) the
+    ///    candidate is kept and nothing is published, as managed returns
+    ///    (14526-14529), so the reply that says what to do stays. The pass
+    ///    then only reads that write once (`Ownership::reads`), and asks for
+    ///    no class;
     /// 5. an unclassified power class keeps the candidate, and so does a pass
     ///    that waits because the device did not answer the last ones
     ///    (`step_spacing`), which asks for no class;
@@ -572,8 +579,7 @@ impl Runtime {
     /// 8. the candidate is applied, forced with the policy on.
     ///
     /// The candidate is consumed before the write. A write refused before
-    /// submission, as one held for an earlier doubt is, owes it again
-    /// (Deferred); one that failed or may have been
+    /// submission owes it again (Deferred); one that failed or may have been
     /// submitted publishes `Faulted` and is not retried, and an uncertain one
     /// latched the doubt, which the next request resolves read-only. Only
     /// fatal admission evidence is an error.
@@ -637,6 +643,7 @@ impl Runtime {
         if lighting.suppressions.get().any() {
             return Ok(());
         }
+        let held = self.lighting_held_here(&storage);
         let policy = (always_override, self.lighting_drifted());
         let (storage, fresh) =
             match self.capture_under(&sid, session, reader.custody(), false, policy)? {
@@ -646,26 +653,38 @@ impl Runtime {
                     return Ok(());
                 }
                 Automatic::Refused(_) => {
-                    lighting.ownership.notify(policy::RESTORE_DEFERRED);
+                    if !held {
+                        lighting.ownership.notify(policy::RESTORE_DEFERRED);
+                    }
                     return Ok(());
                 }
             };
-        let spacing = &lighting.ownership.spacing;
         let before = reader.answers();
-        if spacing.waits(before, now) {
-            return Ok(());
-        }
         let deadline = Instant::now() + RESTORE_BUDGET;
         if lighting.latched() {
+            let reads = &lighting.ownership.reads;
+            if reads.waits(before, now) {
+                return Ok(());
+            }
             let read = self
                 .resolve_lighting_doubt(reader, storage, fresh, deadline)
                 .await?;
             let (brightness, logo) = read.reading();
             reader.record_lighting(brightness, logo);
             lighting.republish.set(true);
-            if !lighting.latched() {
+            if lighting.latched() {
+                reads.failed(PERIODIC, before, reader.answers(), now);
+            } else {
+                reads.answered();
                 lighting.ownership.due_now();
             }
+            return Ok(());
+        }
+        if held {
+            return Ok(());
+        }
+        let spacing = &lighting.ownership.spacing;
+        if spacing.waits(before, now) {
             return Ok(());
         }
         let power = match self

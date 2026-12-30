@@ -1786,7 +1786,7 @@ pub(super) struct WriteFence {
     /// The subsystems (`observation::subsystem`) of a journaled write that may
     /// have been submitted and is not settled: a row, not a write in flight.
     pub(super) unconfirmed: u8,
-    /// The same for a write no journal row records: the latched lighting doubt
+    /// The same for a write no journal row records: the lighting doubt
     /// and an uncertain GPU clock submission.
     pub(super) in_doubt: u8,
     /// The journal's last row is not settled (`Storage::row_unsettled`), as it

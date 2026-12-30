@@ -4,7 +4,10 @@
 //! when a manual lighting choice is cleared. Each case drives the rig's
 //! reports, saves and lifecycle tick over the in-memory store and scripted
 //! mailbox and matrix; no hardware or operating-system supplier is reached.
-use super::super::super::super::{lighting_override, lighting_policy::commit_lighting};
+use super::super::super::super::{
+    lighting_override,
+    lighting_policy::{commit_lighting, published},
+};
 use super::*;
 
 const RENDERED: &str =
@@ -638,6 +641,73 @@ async fn held_through(cases: &[&str]) {
     }
 }
 
+/// The subsystems the status names as unconfirmed.
+async fn named(rig: &Rig) -> Value {
+    rig.get().await["status"]["unconfirmedWrites"].clone()
+}
+
+/// While a doubt holds a restore back, its passes keep the candidate, ask the
+/// device for nothing and publish nothing, with write access or without, so
+/// the reply that says to set the lighting again stays, as managed returns
+/// there (ServiceControlRuntime.cs 14526-14529). The status names Lighting
+/// for as long, and no longer.
+#[tokio::test]
+async fn a_held_restore_is_silent_and_the_status_names_its_doubt() {
+    let (rig, _) = in_doubt(files(Value::Null)).await;
+    assert_eq!(named(&rig).await, json!([3]));
+    read(&rig).await;
+    let reply = report(&rig, 3, Some(GAME)).await;
+    assert!(message(&reply).ends_with(HELD), "{reply}");
+    let settings = openblade_domain::profile_set::LightingSettings::off();
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, settings);
+    let asked = |rig: &Rig| {
+        let lighting = lighting_override::sent(rig).len();
+        (rig.port.state.lock().unwrap().sent.len(), lighting)
+    };
+    let before = asked(&rig);
+    let said = published(&rig).await["message"].clone();
+    for denied in [false, true] {
+        rig.custody.write_denied.store(denied, Ordering::Release);
+        for _ in 0..2 {
+            origin_ticks(&rig, 31).await;
+            assert!(rig.runtime.restore_pending_for_tests(), "{denied}");
+            assert_eq!(rig.runtime.lighting_notice_for_tests(), None, "{denied}");
+            assert_eq!(published(&rig).await["message"], said, "{denied}");
+        }
+        assert_eq!(asked(&rig), before, "{denied}");
+    }
+    rig.custody.write_denied.store(false, Ordering::Release);
+    assert_eq!(named(&rig).await, json!([3]));
+    unplug(&rig);
+    assert_eq!(named(&rig).await, json!([]));
+    tick(&rig).await;
+    assert_eq!(drawn(&rig), (GREEN, 4));
+    rig.stop().await;
+}
+
+/// A restore pass finds a doubt ended at another class from the reading
+/// another step made, and restores there.
+#[cfg(feature = "service-power-observation-v1")]
+#[tokio::test]
+async fn a_held_restore_runs_at_another_class() {
+    let (rig, _) = in_doubt(files(Value::Null)).await;
+    read(&rig).await;
+    let settings = openblade_domain::profile_set::LightingSettings::off();
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, settings);
+    let setters = lighting_setters(&rig);
+    origin_ticks(&rig, 31).await;
+    assert_eq!(lighting_setters(&rig), setters);
+    rig.port.state.lock().unwrap().actual = 10;
+    let generation = Fresh::power_generation(rig.custody.as_ref()).unwrap();
+    rig.storage.observe_power(2, generation).unwrap();
+    origin_ticks(&rig, 31).await;
+    assert!(!rig.runtime.restore_pending_for_tests());
+    assert!(lighting_setters(&rig) > setters);
+    rig.stop().await;
+}
+
 /// A change whose thermal step is still owed is retried, and its lighting
 /// write in doubt is not: the retries only read, also once that read ended.
 #[tokio::test]
@@ -739,11 +809,7 @@ async fn a_change_of_power_source_draws_after_a_write_in_doubt() {
 #[cfg(feature = "service-power-observation-v1")]
 #[tokio::test]
 async fn a_change_of_adapter_draws_after_a_write_in_doubt() {
-    let files = files(Value::Null);
-    let mut profiles = saved_profiles(&files);
-    profiles["usbC"]["lighting"] = lighting(BLUE);
-    put_profiles(&files, profiles);
-    let (rig, ac) = in_doubt(files).await;
+    let (rig, ac) = in_doubt(blue_at_usb_c()).await;
     read(&rig).await;
     // The same class named anew is no other source.
     rig.runtime.class_news_for_tests(0);
@@ -784,6 +850,132 @@ async fn a_change_of_adapter_draws_after_a_write_in_doubt() {
     rig.stop().await;
 }
 
+/// Profiles with BLUE at the USB-C class.
+#[cfg(feature = "service-power-observation-v1")]
+fn blue_at_usb_c() -> MemoryFiles {
+    let files = files(Value::Null);
+    let mut profiles = saved_profiles(&files);
+    profiles["usbC"]["lighting"] = lighting(BLUE);
+    put_profiles(&files, profiles);
+    files
+}
+
+/// Another adapter ends the doubt also when the only step there just read and
+/// the first adapter is back at the next one.
+#[cfg(feature = "service-power-observation-v1")]
+#[tokio::test]
+async fn an_adapter_that_came_and_went_ends_the_doubt() {
+    let (rig, ac) = in_doubt(blue_at_usb_c()).await;
+    rig.port.state.lock().unwrap().actual = 10;
+    rig.runtime.class_news_for_tests(2);
+    tick(&rig).await;
+    assert_eq!(last(&rig).message, PENDING);
+    assert_eq!(drawn(&rig), (RED, 3));
+    rig.port.state.lock().unwrap().actual = ac;
+    rig.runtime.class_news_for_tests(0);
+    settle(&rig).await;
+    assert_eq!(drawn(&rig), (RED, 4));
+    rig.stop().await;
+}
+
+/// `work` until `reached`, and then dropped.
+async fn dropped_once(work: impl Future<Output = ()>, reached: impl Fn() -> bool) {
+    tokio::select! {
+        () = work => panic!("it ended before it was dropped"),
+        () = async {
+            while !reached() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+}
+
+/// A request and an automatic step dropped while their setter is held leave
+/// the lighting in doubt at the class their job read: it holds there, and
+/// another adapter ends it.
+#[cfg(feature = "service-power-observation-v1")]
+#[tokio::test]
+async fn a_write_dropped_at_its_setter_is_in_doubt_at_its_class() {
+    let mut dimmer = lighting(GREEN);
+    dimmer["brightness"] = json!(40);
+    for automatic in [false, true] {
+        let files = blue_at_usb_c();
+        let mut profiles = saved_profiles(&files);
+        let rule = &mut profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["lighting"];
+        *rule = dimmer.clone();
+        put_profiles(&files, profiles);
+        let rig = running_with(files, OTHER).await;
+        let ac = rig.port.state.lock().unwrap().actual;
+        let held = lighting_setters(&rig) + 1;
+        let release = Arc::new(AtomicBool::new(false));
+        rig.port.state.lock().unwrap().lighting_held = Some((held, release.clone()));
+        let settings = text(&dimmer);
+        let work = async {
+            if automatic {
+                report(&rig, 2, Some(GAME)).await;
+            } else {
+                lighting_override::set(&rig, 8, Some(&settings), 0).await;
+            }
+        };
+        dropped_once(work, || lighting_setters(&rig) == held).await;
+        release.store(true, Ordering::Release);
+        rig.reader.drain_active().await.unwrap();
+        rig.port.state.lock().unwrap().lighting_held = None;
+        assert!(rig.runtime.lighting_latched_for_tests(), "{automatic}");
+        let frames = drawn(&rig).1;
+        settle(&rig).await;
+        for n in 3..5 {
+            report(&rig, n, Some(GAME)).await;
+        }
+        assert_eq!(last(&rig).message, HELD, "{automatic}");
+        assert_eq!(lighting_setters(&rig), held, "{automatic}");
+        assert_eq!(named(&rig).await, json!([3]));
+        for (actual, class) in [(10, 2), (ac, 0)] {
+            rig.port.state.lock().unwrap().actual = actual;
+            rig.runtime.class_news_for_tests(class);
+            settle(&rig).await;
+        }
+        assert!(drawn(&rig).1 > frames + 1, "{automatic}");
+        assert_eq!(named(&rig).await, json!([]));
+        rig.stop().await;
+    }
+}
+
+/// A lighting job dropped before the lane registered it sent nothing, so it
+/// leaves no doubt and automatic causes go on. One dropped after that does
+/// (`a_write_dropped_at_its_setter_is_in_doubt_at_its_class`).
+#[tokio::test]
+async fn a_write_dropped_before_its_job_is_registered_leaves_no_doubt() {
+    for case in ["set", "stepped", "keepalive"] {
+        let rig = running().await;
+        let (frames, setters) = (drawn(&rig).1, lighting_setters(&rig));
+        let pause = rig.reader.registration_pause_for_tests();
+        pause.set(1);
+        let settings = text(&lighting(BLUE));
+        let work = async {
+            match case {
+                "set" => {
+                    lighting_override::set(&rig, 8, Some(&settings), 0).await;
+                }
+                "stepped" => {
+                    let step = json!({"operation":"stepKeyboardBrightness","version":PROTOCOL_VERSION,"requestId":"dddddddd-bbbb-cccc-dddd-000000000009","direction":1,"lifetime":0});
+                    rig.request(step).await;
+                }
+                _ => origin_tick(&rig, std::time::Duration::from_secs(6)).await,
+            }
+        };
+        dropped_once(work, || pause.get() == 2).await;
+        pause.set(0);
+        assert!(!rig.runtime.lighting_latched_for_tests(), "{case}");
+        assert_eq!(named(&rig).await, json!([]), "{case}");
+        assert_eq!((drawn(&rig).1, lighting_setters(&rig)), (frames, setters));
+        unplug(&rig);
+        settle(&rig).await;
+        assert_eq!(drawn(&rig), (GREEN, frames + 1), "{case}");
+        rig.stop().await;
+    }
+}
+
 /// The user's own request ends the doubt: the first only reads, as managed
 /// refuses it while the write is pending, the next one writes, and automatic
 /// causes write again after it, as does the next power source. A cleared
@@ -796,6 +988,7 @@ async fn the_users_own_lighting_ends_a_doubt() {
         let settings = text(&lighting(BLUE));
         let refused = lighting_override::set(&rig, 8, Some(&settings), 1).await;
         assert_eq!(refused, (2, PENDING.into()));
+        assert_eq!(named(&rig).await, json!([3]));
         match case {
             "set" => choose(&rig, 9, BLUE, 1).await,
             "cleared" => assert_eq!(lighting_override::set(&rig, 9, None, 1).await.0, 1),
@@ -816,6 +1009,7 @@ async fn the_users_own_lighting_ends_a_doubt() {
         let profiles = matches!(case, "cleared" | "stepped");
         let chosen = if profiles { RED } else { BLUE };
         assert_eq!(drawn(&rig), (chosen, 4), "{case}");
+        assert_eq!(named(&rig).await, json!([]), "{case}");
         if !profiles {
             assert_eq!(lighting_override::set(&rig, 10, None, 1).await.0, 1);
             assert_eq!(drawn(&rig), (RED, 5), "{case}");

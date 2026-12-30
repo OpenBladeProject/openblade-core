@@ -755,6 +755,79 @@ async fn a_restore_the_device_does_not_answer_waits_longer_each_time() {
     }
 }
 
+/// The waits of a silent device and a write in doubt are apart. A long wait
+/// for the adapter does not put off the read the doubt waits for, whose own
+/// unanswered tries wait 15, 30 and 60 s. While the doubt then holds, the
+/// passes neither ask nor use up the wait, and its end does not cut it short.
+#[tokio::test]
+async fn a_doubt_and_a_silent_device_wait_apart() {
+    for past in [false, true] {
+        let rig = rig(false).await;
+        let count = |class: u8, command: u8| {
+            let state = rig.port.state.lock().unwrap();
+            let sent = state.sent.iter();
+            sent.filter(|(c, k, ..)| (*c, *k) == (class, command))
+                .count()
+        };
+        let lit = || rig.port.state.lock().unwrap().lighting_sent.len();
+        let mut at = Instant::now();
+        let mut pass = async || {
+            let before = (count(7, 0x8c), lit());
+            for _ in 0..PERIOD {
+                origin(&rig, at).await;
+            }
+            at += Duration::from_secs(15);
+            (count(7, 0x8c) - before.0, lit() - before.1)
+        };
+        rig.runtime
+            .arm_restore_for_tests(SID, USER.session, green());
+        rig.port.state.lock().unwrap().silent = vec![(7, 0x8c, 1)];
+        // The fourth unanswered pass begins a wait of 120 s.
+        for expected in [1, 1, 0, 1, 0, 0, 0, 1] {
+            assert_eq!(pass().await, (expected, 0));
+        }
+        let custody = rig.custody.clone();
+        rig.runtime
+            .read_power_generation(move || Fresh::power_generation(custody.as_ref()));
+        rig.runtime.latch_lighting_for_tests();
+        for expected in [1, 1, 0] {
+            rig.port.state.lock().unwrap().lighting_query_timeout = Some(lit() + 1);
+            assert_eq!(pass().await, (0, expected));
+            assert!(rig.runtime.lighting_latched_for_tests());
+        }
+        rig.port.state.lock().unwrap().lighting_query_timeout = None;
+        let (asked, read) = pass().await;
+        assert!(asked == 0 && read > 0, "{asked} {read}");
+        assert!(!rig.runtime.lighting_latched_for_tests());
+        assert_eq!(pass().await, (0, 0));
+        if past {
+            // The wait ends while the doubt still holds.
+            for _ in 0..4 {
+                assert_eq!(pass().await, (0, 0));
+            }
+        }
+        // Unplugged and plugged in again: another power source.
+        let ac = rig.port.state.lock().unwrap().actual;
+        for actual in [0, ac] {
+            rig.port.state.lock().unwrap().actual = actual;
+            Fresh::power_generation(rig.custody.as_ref()).unwrap();
+        }
+        // 90 of the 120 s have passed.
+        let waits: &[usize] = if past { &[1] } else { &[0, 0, 1] };
+        for &expected in waits {
+            assert_eq!(pass().await, (expected, 0), "{past}");
+        }
+        assert!(rig.runtime.restore_pending_for_tests());
+        // The next doubt's read starts from the first wait again.
+        rig.runtime.latch_lighting_for_tests();
+        for _ in 0..2 {
+            rig.port.state.lock().unwrap().lighting_query_timeout = Some(lit() + 1);
+            assert_eq!(pass().await, (0, 1), "{past}");
+        }
+        rig.stop().await;
+    }
+}
+
 /// A restore whose frame may have been submitted is consumed before the
 /// write, publishes Faulted with managed's failure message and latches the
 /// doubt: it is never replayed.

@@ -2347,7 +2347,11 @@ projections are in `service_status/observation.rs`.
 - An intent row whose save could not be confirmed, a journal that cannot be
   read and files of a roll that it does not explain name all three.
 - An uncertain GPU clock submission names Performance.
-- A latched lighting doubt names Lighting (3).
+- A lighting write in doubt names Lighting (3) for as long as it holds
+  automatic lighting back, also after a read
+  ([A lighting write in doubt](windows-native-lighting.md#a-lighting-write-in-doubt)).
+  It blocks nothing. The Agent's Windows power mode waits only for Performance
+  and its performance shortcut only for Performance and Fans, as managed's do.
 - A write that is still running, a failed save and a failed preparation name
   nothing: none is a submission in doubt. Writes stay blocked for the last two.
 
@@ -2369,9 +2373,9 @@ Differences from managed:
   from an inactive session but leaves these.
 - A row stays unsettled until a write reconciles it, so the member outlasts
   managed's, which an independent readback clears.
-- Lighting does not set `writesBlocked`, where managed folds it in. Native
-  resolves a lighting doubt only at the next lighting request, and a blocked
-  status would disable the controls that send one.
+- Lighting does not set `writesBlocked`, where managed folds it in. The user's
+  next lighting request is what ends a lighting doubt at the same power source,
+  and a blocked status would disable the controls that send one.
 - Managed keeps its published status while an observation is late, without a
   limit. Native shows clients the last completed observation for at most 30 s
   after it completed, and ends it at a session, suspend or resume notice (a

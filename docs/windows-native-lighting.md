@@ -406,7 +406,8 @@ Off record for a zero brightness and null otherwise (managed
 `confirmedState.logoLighting` is the managed wire value. A member whose setter
 may have been submitted, or whose last read was outside the contract, is null
 until a read confirms it. The doubt also names Lighting in
-`unconfirmedWrites` until it is resolved, and does not set `writesBlocked`
+`unconfirmedWrites` for as long as it holds automatic lighting back
+([below](#a-lighting-write-in-doubt)), and does not set `writesBlocked`
 (see [Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)).
 A keepalive publishes nothing.
 
@@ -931,6 +932,9 @@ lighting in doubt at its power source: the Windows power generation and the
 adapter class. The session keeps that in one place (`Session::doubted`, managed
 `PendingWriteConfirmationTracker`), and `Claim` sets it for every writer: a
 request, an automatic step, a keepalive or stream frame, and the standby Off.
+A request or step dropped while its job runs leaves the doubt too, at the class
+that job read. One dropped before the lane registered the job sent nothing and
+leaves none.
 
 While it stands, no automatic cause writes lighting at that power source: a
 retry, a report, an expired lease, an activation, a profile save, a restore, a
@@ -940,20 +944,40 @@ transition and refuses its scoped writes, restore and standby Off in the same
 way (`GetWriteExclusions`, ServiceControlRuntime.cs 17314-17316 and
 19661-19668; 15293; 14526; 13667). The reply is "The keyboard lighting was not
 changed because an earlier lighting change could not be confirmed. Set the
-lighting again if the keyboard does not show it."
+lighting again if the keyboard does not show it." A restore pass held back says
+nothing, so that reply stays. The status names Lighting in `unconfirmedWrites`
+until the doubt ends.
 
 It ends in one of these ways:
 
 - The power source changes, to another generation or another class. Its
   lighting is a new destination, so it is drawn (managed 18865 and
-  19425-19433).
+  19425-19433). A class that a reconciliation at that adapter read ends it too
+  when that step only read the keyboard and the first adapter is back by the
+  next one. Three cases stay held, and any other way below or an unplug ends
+  them: a class that only a thermal or battery request read, one whose
+  reconciliation stopped before its lighting step, and a write dropped before
+  its job had read a class.
 - The user sets, steps or clears the lighting. Managed refuses that too while
-  the write is pending (15006, 15293); native refuses the first request, which
-  only reads, and writes the next one.
+  the write is pending (15006, 15293). Native only reads at the first request
+  if nothing has read the keyboard since the write, and writes at the next one.
+  That first reply says that OpenBlade must confirm the current laptop state
+  first. It does not say that a second try writes.
 - A lighting job confirms OpenBlade's own lighting.
 - A read finds the keyboard Off after an Off in doubt, as managed settles it
-  (`ReconcilePendingWriteConfirmations`, 19441). No other read ends it: a lit
-  effect has no readback.
+  (`ReconcilePendingWriteConfirmations`, 19441). No other read ends it, since a
+  lit effect has no readback. Here native is stricter: managed also drops a
+  pending lit write once the keyboard reads Off with no other controller
+  running (19561-19575).
+
+One reading of the adapter is enough for the first way, and it counts before
+the write that follows is admitted. A wrong one replays nothing: the write in
+doubt is never sent again. The next one has its own admission, sends the
+lighting saved for the class its own job reads, and leaves a doubt of its own.
+Managed ends its pending entry at one classification too.
+
+A Fan Stop is refused only until the keyboard was read once. Managed refuses it
+for as long as the write is pending.
 
 A profile save or an activation that changes the lighting is stored and not
 drawn while the doubt stands, as in managed. There an activation (1738-1745)
@@ -1239,8 +1263,12 @@ In managed's order (14428-14727):
    Nothing else is restored.
 4. Any held suppression returns without a write and keeps the candidate.
 5. The capture yields (above) or, refused, keeps the candidate
-   (`RESTORE_DEFERRED`). With a write in doubt that nothing has read since,
-   the pass only reads, and the next tick runs it again.
+   (`RESTORE_DEFERRED`). While a [write in doubt](#a-lighting-write-in-doubt)
+   holds automatic lighting back, the pass keeps the candidate, asks for no
+   power class and publishes nothing, as managed returns there
+   (14526-14529). If nothing has read the keyboard since that write, the pass
+   reads it. A device that does not answer that read is asked again after
+   15 s, then 30 s and so on, apart from the waits in step 6.
 6. An unclassified power class keeps the candidate. After a pass whose
    adapter query got no reply, the next ones ask for nothing for 15 s, then
    30 s, doubling up to 5 minutes, since each unanswered request spends a
@@ -1252,8 +1280,8 @@ In managed's order (14428-14727):
    or not, is kept unless this is a correction (14561-14571, 22942).
 8. The candidate is applied, forced with the policy on.
 
-A write refused before anything was submitted, or held back by one in doubt
-([below](#a-lighting-write-in-doubt)), owes the candidate again (Deferred). One that failed or may have been submitted publishes `Faulted`
+A write refused before anything was submitted owes the candidate again
+(Deferred). One that failed or may have been submitted publishes `Faulted`
 with managed's failure text (`RESTORE_FAILED`) and is not retried; an
 uncertain one latched the doubt, which the next request resolves read-only.
 Success publishes `RESTORE_APPLIED`.

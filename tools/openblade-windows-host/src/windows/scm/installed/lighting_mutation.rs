@@ -111,7 +111,10 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     io,
     rc::Rc,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::Instant;
@@ -501,12 +504,31 @@ impl Session {
         self.ownership.set_yielded(false);
     }
 
-    /// Holds the session for one job that may submit (`Claim`), which leaves
-    /// `doubt` when nothing confirms it.
-    fn claim(&self, doubt: Doubt) -> Claim<'_> {
+    /// Whether a lighting write is unconfirmed at the Windows power
+    /// `generation`, for managed's `UnconfirmedWrites`:
+    /// not read since, or still holding automatic lighting back
+    /// (`Runtime::lighting_held`), as managed's pending entry stays until it
+    /// is resolved (ServiceControlRuntime.cs 22778-22787).
+    pub(super) fn unconfirmed(&self, generation: Option<u64>) -> bool {
+        #[cfg(feature = "service-lighting-restore-v1")]
+        if self
+            .doubted
+            .get()
+            .is_some_and(|doubt| !other(doubt.generation, generation))
+        {
+            return true;
+        }
+        let _ = generation;
+        self.latched()
+    }
+
+    /// Holds the session for one `job` that may submit (`Claim`), which
+    /// leaves `doubt` when nothing confirms it.
+    fn claim(&self, doubt: Doubt, job: Option<Arc<dyn Underway>>) -> Claim<'_> {
         Claim {
             session: self,
             doubt,
+            job,
             settled: false,
         }
     }
@@ -615,34 +637,53 @@ impl Session {
 /// One lighting job's hold on the session, from before it can submit until
 /// its outcome is read (`settle`). The job runs on the worker, so a request
 /// or tick dropped meanwhile leaves it running: a claim dropped unsettled
-/// latches the doubt, since nothing will confirm what the job left.
+/// latches the doubt, since nothing will confirm what the job left. Until
+/// the lane registered the job nothing can be submitted, so a claim dropped
+/// before that, as when its share of time ends while the lane is still busy,
+/// leaves the session as it was. A frame of the stream names no job and
+/// latches always.
 #[must_use]
 struct Claim<'a> {
     session: &'a Session,
     doubt: Doubt,
+    job: Option<Arc<dyn Underway>>,
     settled: bool,
 }
 
-impl Claim<'_> {
-    /// The power class the job classified, when the request named none.
-    fn at(mut self, class: Option<i32>) -> Self {
-        self.doubt.class = self.doubt.class.or(classified(class));
-        self
+/// How far a claim's job has come, as its permit knows it.
+trait Underway {
+    /// The lane registered the job, after which it may submit.
+    fn registered(&self) -> bool;
+    /// The power class the job classified.
+    fn class(&self) -> Option<i32> {
+        None
     }
+}
+
+impl Claim<'_> {
     /// The job's outcome was read: one that may have submitted unconfirmed
     /// latches the doubt.
     fn settle(mut self, in_doubt: bool) {
         self.settled = true;
         if in_doubt {
-            self.session.latch(self.doubt);
+            self.latch();
         }
+    }
+    /// Latches the doubt, at the class the job classified when the writer
+    /// named none.
+    fn latch(&self) {
+        let class = self.job.as_ref().and_then(|job| job.class());
+        self.session.latch(Doubt {
+            class: self.doubt.class.or(classified(class)),
+            ..self.doubt
+        });
     }
 }
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        if !self.settled {
-            self.session.latch(self.doubt);
+        if !self.settled && self.job.as_ref().is_none_or(|job| job.registered()) {
+            self.latch();
         }
     }
 }
@@ -732,6 +773,16 @@ struct LightingPermit {
     job: LightingJob,
     admission: Mutex<Option<Admission>>,
     fatal: Arc<Mutex<Option<&'static str>>>,
+    /// The lane registered the job, after which it may submit.
+    registered: AtomicBool,
+}
+impl Underway for LightingPermit {
+    fn registered(&self) -> bool {
+        self.registered.load(Ordering::Acquire)
+    }
+    fn class(&self) -> Option<i32> {
+        self.power()
+    }
 }
 impl LightingPermit {
     /// `job`'s permit under `fresh`. A job that classifies power admits an
@@ -758,6 +809,7 @@ impl LightingPermit {
             job,
             admission: Mutex::new(None),
             fatal: runtime.fatal.clone(),
+            registered: AtomicBool::new(false),
         })
     }
     /// The override a `Save` stores; `None` for a clear or another intent.
@@ -907,6 +959,9 @@ impl LightingPermit {
     }
 }
 impl Permit for LightingPermit {
+    fn mutation_registered(&self) {
+        self.registered.store(true, Ordering::Release);
+    }
     fn lighting(&self) -> Option<&LightingJob> {
         Some(&self.job)
     }
@@ -971,8 +1026,7 @@ struct StandbyPermit {
 ))]
 impl Permit for StandbyPermit {
     fn mutation_registered(&self) {
-        self.registered
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.registered.store(true, Ordering::Release);
     }
     fn lighting(&self) -> Option<&LightingJob> {
         Some(&self.job)
@@ -1006,43 +1060,13 @@ impl Permit for StandbyPermit {
     }
 }
 
-/// The standby Off's claim (`Runtime::run_standby`). Until the lane
-/// registers the job nothing can be submitted, so a caller dropped before
-/// that, as when the Off's share ends while the lane is still busy,
-/// releases the session clean; one dropped after it latches the doubt, as
-/// every unsettled claim does.
 #[cfg(all(
     feature = "service-lighting-restore-v1",
     feature = "service-keyboard-driver-mode-v1"
 ))]
-struct StandbyClaim<'a> {
-    claim: Option<Claim<'a>>,
-    permit: Arc<StandbyPermit>,
-}
-#[cfg(all(
-    feature = "service-lighting-restore-v1",
-    feature = "service-keyboard-driver-mode-v1"
-))]
-impl StandbyClaim<'_> {
-    fn settle(mut self, in_doubt: bool) {
-        if let Some(claim) = self.claim.take() {
-            claim.settle(in_doubt);
-        }
-    }
-}
-#[cfg(all(
-    feature = "service-lighting-restore-v1",
-    feature = "service-keyboard-driver-mode-v1"
-))]
-impl Drop for StandbyClaim<'_> {
-    fn drop(&mut self) {
-        let registered = self
-            .permit
-            .registered
-            .load(std::sync::atomic::Ordering::Acquire);
-        if !registered && let Some(claim) = self.claim.take() {
-            claim.settle(false);
-        }
+impl Underway for StandbyPermit {
+    fn registered(&self) -> bool {
+        self.registered.load(Ordering::Acquire)
     }
 }
 
@@ -1720,15 +1744,19 @@ impl Runtime {
     /// The doubt a lighting write at `class` leaves now when nothing confirms
     /// it.
     fn doubt_at(&self, class: Option<i32>, off: bool) -> Doubt {
-        #[cfg(feature = "service-profile-triggers-v1")]
-        let generation = self.power_generation.get().and_then(|read| read());
-        #[cfg(not(feature = "service-profile-triggers-v1"))]
-        let generation = None;
         Doubt {
-            generation,
+            generation: self.lighting_generation(),
             class: classified(class),
             off,
         }
+    }
+
+    /// The Windows power generation now, in the compositions that read it.
+    fn lighting_generation(&self) -> Option<u64> {
+        #[cfg(feature = "service-profile-triggers-v1")]
+        return self.power_generation.get().and_then(|read| read());
+        #[cfg(not(feature = "service-profile-triggers-v1"))]
+        None
     }
 
     /// Whether a lighting write in doubt holds back every automatic one at
@@ -1742,6 +1770,13 @@ impl Runtime {
     /// (managed 18865, 19425-19433): its lighting is a new destination. So do
     /// the user's own lighting request (`run_lighting`) and a confirmed write
     /// (`Session::confirmed`). An unknown generation or class ends nothing.
+    ///
+    /// The class may come from one adapter reading, and ends the doubt before
+    /// anything is admitted, as managed's one classification ends its pending
+    /// entry. A wrong reading replays nothing: the write that was in doubt is
+    /// never sent again. What comes after it is a new write with its own
+    /// admission, for the lighting saved at the class its job reads itself
+    /// (`Intent::Apply` writes at no other), and it leaves a doubt of its own.
     #[cfg(feature = "service-lighting-restore-v1")]
     fn lighting_held(&self, class: Option<i32>) -> bool {
         let Some(doubt) = self.lighting.doubted.get() else {
@@ -1753,6 +1788,19 @@ impl Runtime {
             self.lighting.doubted.set(None);
         }
         !ended
+    }
+
+    /// `lighting_held` at the class the last reading of the adapter named for
+    /// `storage`, which asks the device for nothing. A restore pass asks so,
+    /// and a reconciliation's lighting step does before it reads or writes:
+    /// the change to another class ends the doubt also when that step only
+    /// reads and the class has returned by the next one.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    fn lighting_held_here(&self, storage: &Storage) -> bool {
+        let class = self
+            .lighting_generation()
+            .and_then(|generation| storage.observed_power(generation).ok()?);
+        self.lighting_held(class)
     }
 
     /// Whether managed's suppressions make the hardware desired lighting
@@ -1864,17 +1912,13 @@ impl Runtime {
         let admitted = fresh.clone();
         #[cfg(feature = "service-lighting-restore-v1")]
         let evidence = fresh.clone();
-        let class = match &intent {
-            #[cfg(feature = "service-lighting-policy-v1")]
-            Intent::Apply(power) => Some(*power),
-            _ => None,
-        };
+        let permit = LightingPermit::new(self, fresh, storage, job, intent);
         // A write job holds the session until its outcome is read, so a
         // request dropped meanwhile latches the doubt.
         let claim = request.as_ref().map(|request| {
-            lighting.claim(self.doubt_at(class, matches!(request, Request::Off(_))))
+            let doubt = self.doubt_at(None, matches!(request, Request::Off(_)));
+            lighting.claim(doubt, Some(permit.clone()))
         });
-        let permit = LightingPermit::new(self, fresh, storage, job, intent);
         let result = reader.mutate(permit.clone(), deadline).await;
         verify_retained_failure(&self.fatal)?;
         if let Err(error) = result
@@ -1899,7 +1943,7 @@ impl Runtime {
             lighting.doubted.set(None);
         }
         if let Some(claim) = claim {
-            claim.at(class).settle(permit.job.outcome().in_doubt());
+            claim.settle(permit.job.outcome().in_doubt());
         }
         if reply(&permit.job).status == APPLIED {
             lighting.confirmed();
@@ -1925,9 +1969,9 @@ impl Runtime {
     /// The standby Off's job (`LightingJob::standby`) under `cleanup`, on the
     /// cleanup lane for `scope` until `deadline`, and how it ended:
     /// `Pending` when it never ran. It holds the session until its outcome
-    /// is read, so one dropped after the lane registered the job latches the
-    /// doubt (`StandbyClaim`), and one that may have submitted unconfirmed
-    /// latches it too. The caller holds the gate
+    /// is read (`Claim`), so one dropped after the lane registered the job
+    /// latches the doubt, and one that may have submitted unconfirmed latches
+    /// it too. The caller holds the gate
     /// (`turn_off_lighting_for_standby`). Only fatal admission evidence is an
     /// error.
     #[cfg(all(
@@ -1947,10 +1991,9 @@ impl Runtime {
             fatal: self.fatal.clone(),
             registered: AtomicBool::new(false),
         });
-        let claim = StandbyClaim {
-            claim: Some(self.lighting.claim(self.doubt_at(None, true))),
-            permit: permit.clone(),
-        };
+        let claim = self
+            .lighting
+            .claim(self.doubt_at(None, true), Some(permit.clone()));
         let result = reader
             .mutate_cleanup_in(permit.clone(), scope, deadline)
             .await;
@@ -2153,7 +2196,6 @@ impl Runtime {
             }
         };
         fresh.verify_health()?;
-        let claim = lighting.claim(self.doubt_at(class, false));
         let permit = LightingPermit::new(
             self,
             fresh,
@@ -2161,6 +2203,7 @@ impl Runtime {
             LightingJob::keepalive(renderer).overlaid(lighting.overlay.clone()),
             Intent::Nothing,
         );
+        let claim = lighting.claim(self.doubt_at(class, false), Some(permit.clone()));
         let result = reader
             .mutate(permit.clone(), Instant::now() + KEEPALIVE_BUDGET)
             .await;
@@ -2262,7 +2305,9 @@ impl Runtime {
 impl Runtime {
     /// Whether the lighting doubt is latched: an unconfirmed lighting write,
     /// which managed counts as a pending write confirmation
-    /// (`fan_stop::service`).
+    /// (`fan_stop::service`). One that was read since holds back lighting
+    /// alone: no report of it is under way, so it is no reason to refuse and
+    /// fence a Fan Stop, where managed's pending entry does both.
     pub(super) fn lighting_doubt_latched(&self) -> bool {
         self.lighting.latched()
     }
