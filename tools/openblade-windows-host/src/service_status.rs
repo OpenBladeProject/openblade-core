@@ -1801,6 +1801,7 @@ struct Diagnostics {
     private_unavailable: [bool; 2],
     /// The user's saved configuration is one managed quarantines
     /// (`Snapshot::with_configuration_refused`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
     configuration_refused: bool,
 }
 
@@ -3210,7 +3211,10 @@ impl Snapshot {
         result.full_charge_override = false;
         result.drop_retained_private();
         result.diagnostics.private = None;
-        result.diagnostics.configuration_refused = false;
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        {
+            result.diagnostics.configuration_refused = false;
+        }
         if let Some(battery) = &mut result.diagnostics.battery {
             battery.request = None;
         }
