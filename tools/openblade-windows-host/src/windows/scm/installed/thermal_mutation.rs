@@ -370,8 +370,7 @@ pub(super) use keyboard::{Boundary, INTERVAL, Release};
 pub(super) use low_power::MAXIMUM_AGE as LOW_POWER_MAXIMUM_AGE;
 #[cfg(all(test, feature = "service-thermal-convergence-v1"))]
 pub(super) use triggers::reapply::{
-    BATTERY_UNAPPLIED, FANS_BRIDGE, IN_FLIGHT, NOT_RETIRED, PENDING, PERFORMANCE_BRIDGE,
-    UNCLASSIFIED,
+    FANS_BRIDGE, IN_FLIGHT, NOT_RETIRED, PENDING, PERFORMANCE_BRIDGE, UNCLASSIFIED,
 };
 #[cfg(all(test, feature = "service-profile-triggers-v1"))]
 pub(super) use triggers::{

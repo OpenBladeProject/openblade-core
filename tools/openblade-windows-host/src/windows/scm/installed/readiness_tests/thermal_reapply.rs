@@ -458,7 +458,11 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
             state.battery_raw = 0x80 | 60;
             state.temporary_raw = 0;
         }
-        rig.runtime.drift().lock().unwrap().keep_battery(0x80 | 60);
+        MailboxSource::Reader(rig.reader.clone())
+            .drift()
+            .lock()
+            .unwrap()
+            .keep_battery(0x80 | 60);
         let result = reapply(&rig, 2).await;
         assert_eq!(
             result,
