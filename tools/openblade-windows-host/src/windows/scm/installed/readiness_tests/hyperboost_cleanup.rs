@@ -1620,14 +1620,32 @@ mod under_a_stalled_observer {
     }
 }
 
+/// The exit a suspend's preparation makes, whatever comes of it.
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+async fn exit_for_suspend(rig: &Rig) {
+    use crate::installed::readiness::mailbox_read::MailboxSource;
+    let scope = CleanupScope::LowPower {
+        generation: rig.custody.lifecycle.low_power().unwrap().generation,
+    };
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    rig.runtime
+        .exit_owned_hyperboost_for(&mailbox, scope, Instant::now() + HANG_GUARD)
+        .await
+        .unwrap();
+}
 /// A suspend's exit that stopped between its setters is looked at after the
 /// resume, for the session that entered, though no user asked for it. Balanced
 /// ends the ownership and owes that session its saved settings, as a confirmed
 /// exit does; HyperBoost still on stays owned. No look sends a setter.
-#[cfg(feature = "service-fan-mutation-v2")]
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
 #[tokio::test]
 async fn a_look_closes_a_suspend_exit_that_stopped() {
-    use crate::installed::readiness::mailbox_read::MailboxSource;
     for landed in [true, false] {
         let rig = owned_with_cleanup().await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
@@ -1641,14 +1659,11 @@ async fn a_look_closes_a_suspend_exit_that_stopped() {
             }
         }
         suspend(&rig);
-        let scope = CleanupScope::LowPower {
-            generation: rig.custody.lifecycle.low_power().unwrap().generation,
-        };
-        let mailbox = MailboxSource::Reader(rig.reader.clone());
-        rig.runtime
-            .exit_owned_hyperboost_for(&mailbox, scope, Instant::now() + HANG_GUARD)
-            .await
-            .unwrap();
+        exit_for_suspend(&rig).await;
+        if !landed {
+            let mut state = rig.port.state.lock().unwrap();
+            (state.fail_write, state.selectors) = (None, [SELECTOR_HYPERBOOST; 2]);
+        }
         assert!(pending(&rig) && owns(&rig), "{landed}");
         let (open, written) = (journal(&rig).len(), writes(&rig));
         assert_eq!(written, before + if landed { 2 } else { 1 });

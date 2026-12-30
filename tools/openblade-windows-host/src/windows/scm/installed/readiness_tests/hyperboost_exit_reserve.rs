@@ -240,6 +240,47 @@ async fn the_reserve_lets_every_boundary_exit_after_a_restart() {
     stop(&rig).await.unwrap();
 }
 
+/// The space an exit asks for holds the row a later look closes it with, also
+/// when it stopped at its last step. One byte less refuses the exit before
+/// its first setter.
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+#[tokio::test]
+async fn an_exit_has_room_for_the_row_that_closes_it() {
+    /// The reservation counts two digits for the closed progress and three for
+    /// each selector, where this exit's row needs one.
+    const SLACK: usize = 5;
+    async fn stopped(left: usize) -> (Rig, usize) {
+        let rig = owned_with(left).await;
+        let (before, sent) = (used(&rig), writes(&rig));
+        rig.port.state.lock().unwrap().final_read_timeout = true;
+        suspend(&rig);
+        exit_for_suspend(&rig).await;
+        rig.port.state.lock().unwrap().final_read_timeout = false;
+        resume(&rig);
+        if writes(&rig) != sent {
+            assert_eq!(journal(&rig).last().unwrap()["progress"], 4);
+            assert!(pending(&rig));
+            fan_settlement::look(&rig).await;
+            assert_eq!(journal(&rig).last().unwrap()["progress"], 90);
+            assert!(!pending(&rig) && !owns(&rig));
+        }
+        let grown = used(&rig) - before;
+        (rig, grown)
+    }
+    let (roomy, needed) = stopped(RESERVE).await;
+    let (exact, grown) = stopped(needed + SLACK).await;
+    assert_eq!((grown, left(&exact)), (needed, SLACK));
+    let (short, grown) = stopped(needed + SLACK - 1).await;
+    assert_eq!(grown, 0);
+    assert!(owns(&short) && !rolled(&short) && !pending(&short));
+    for rig in [roomy, exact] {
+        stop(&rig).await.unwrap();
+    }
+}
+
 /// An explicit exit without its space, as in a journal an earlier version
 /// filled, may roll as any other request does: the reserve is not asked of it.
 #[tokio::test]

@@ -632,8 +632,12 @@ public sealed class NativeThermalHistoryTests : IDisposable
             Thermal(files, Bytes(Journal(c)));
             Exception? failure = Record.Exception(() => WindowsNativeThermalHistory.Read(files, [original], original));
             Assert.True(failure is null, $"{name}: {failure}");
-            var handback = WindowsNativeThermalHistory.Read(files, [original], original).Handback!;
+            var history = WindowsNativeThermalHistory.Read(files, [original], original);
+            var handback = history.Handback!;
             Assert.True(handback.Pending is null && handback.AbandonedPrepared is null, name);
+            // Schema 2 hands back HyperBoost that a look proved OpenBlade's own.
+            bool entered = c.TryGetProperty("hyperBoost", out var hyperBoost) && hyperBoost.GetBoolean();
+            Assert.True(history.OwnedHyperBoost is null != entered && history.OwnedHyperBoost is null or { Family: "hyperBoost", Progress: 5 }, name);
             if (c.GetProperty("owned").GetBoolean())
             {
                 Assert.True(handback.OwnedFan is { Family: "fan", Progress: 30, FanMode: "Fixed" }, name);

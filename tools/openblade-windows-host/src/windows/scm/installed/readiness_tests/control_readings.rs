@@ -385,6 +385,44 @@ async fn a_finished_full_charge_ends_its_intent_and_is_not_external() {
     rig.stop().await;
 }
 
+/// The periodic reading and the look at an interrupted limit change judge it
+/// alike, whichever comes first: the new and the earlier limit are no change
+/// outside OpenBlade and close the row, another one is and keeps it open. The
+/// reading alone settles no row, and neither sends a setter.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn an_interrupted_limit_is_judged_alike_by_the_reading_and_the_look() {
+    for (limit, external) in [(70, json!([])), (65, json!([])), (60, json!([2]))] {
+        for looks_first in [true, false] {
+            let rig = Rig::new(MemoryFiles::default());
+            answering(&rig);
+            rig.port.state.lock().unwrap().temporary_raw = 0;
+            started(&rig).await;
+            rig.port.state.lock().unwrap().battery_bad_ack = true;
+            let change = battery_request(671, "setBatteryPolicy", json!({"chargeLimitPercent":70}));
+            assert_eq!(rig.request(change).await["result"]["status"], 2);
+            {
+                let mut s = rig.port.state.lock().unwrap();
+                (s.battery_bad_ack, s.battery_raw) = (false, 0x80 | limit);
+            }
+            let written = rig.port.state.lock().unwrap().writes;
+            if !looks_first {
+                let status = observed(&rig, INTERVAL).await;
+                assert_eq!(status["externalChanges"], external, "{limit}");
+                assert!(rig.storage.pending(), "{limit}");
+            }
+            fan_settlement::look(&rig).await;
+            assert_eq!(rig.storage.pending(), limit == 60, "{limit}");
+            let status = observed(&rig, INTERVAL).await;
+            assert_eq!(battery(&status)["chargeLimitPercent"], limit);
+            assert_eq!(status["externalChanges"], external, "{limit}");
+            assert_eq!(rig.storage.pending(), limit == 60, "{limit}");
+            assert_eq!(rig.port.state.lock().unwrap().writes, written);
+            rig.stop().await;
+        }
+    }
+}
+
 /// The charge OpenBlade wanted ends while a write of another family is in
 /// doubt: that row keeps the stored intent, but the end is still no change
 /// outside OpenBlade, at this reading and every later one.

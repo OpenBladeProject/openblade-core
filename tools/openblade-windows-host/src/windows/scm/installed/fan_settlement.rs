@@ -35,6 +35,10 @@
 //! names no controller only delays the look. A controller that comes and goes
 //! between two looks is not seen.
 //!
+//! While the laptop answers no thermal reads, a look waits with them
+//! (`thermal_pause`). Its own reads never start or prolong that pause; after
+//! one that got no reply the next look waits longer (`step_spacing`).
+//!
 //! The look runs under one fresh admission, checked before every exchange
 //! and again before the row. A lifecycle notice in between ends it with
 //! nothing written and nothing said; the next look starts over.
@@ -44,6 +48,7 @@
 //! and the custody it ran under, and the state it started from. A later process stays with the pending row (`owner_continuity`),
 //! so it needs no record of a controller this one met: it never makes an owner
 //! of the open row.
+use super::super::super::mailbox_read::step_spacing;
 use super::*;
 use crate::discovery::performance::mutation::Settles;
 use openblade_domain::{
@@ -157,8 +162,7 @@ pub(in super::super) enum Change {
         from: Arc<Mutex<Option<ObservedPerformance>>>,
         destination: Arc<Mutex<Option<Destination>>>,
     },
-    /// The last battery reading the status shows.
-    Battery(Arc<Mutex<super::battery::BatteryObservation>>),
+    Battery(Arc<super::battery::BatteryPermit>),
 }
 
 /// The request whose open row a look may close.
@@ -364,9 +368,8 @@ impl LookPermit {
                     (!known || stage.is_none()).then_some(MODE_DIFFERENT)
                 }
             }
-            Change::Battery(seen) => {
-                seen.lock().map_err(|_| io::ErrorKind::Other)?.policy =
-                    Some((policy, Instant::now()));
+            Change::Battery(limit) => {
+                limit.observe_battery_policy(policy);
                 stage.is_none().then_some(LIMIT_DIFFERENT)
             }
         };
@@ -374,19 +377,13 @@ impl LookPermit {
             target.storage.row_says(reason);
             return Ok(());
         }
-        let limit = closed.battery.as_ref().map(|b| (b.source, b.desired));
         target
             .storage
             .reconcile_row(closed, self.admission.scope())?;
-        // The new limit is the saved one from its confirmation on, as after an
-        // uninterrupted write (`BatteryPermit::record_battery`).
-        if let (Some((source, desired)), Some(62)) = (limit, stage)
-            && let Err(error) = target.storage.commit_battery(source, desired)
-        {
-            target.storage.hold_unread_settings()?;
-            return Err(error);
+        match (&target.change, stage) {
+            (Change::Battery(limit), Some(62)) => limit.landed(),
+            _ => Ok(()),
         }
-        Ok(())
     }
     fn settle_fans(&self, target: &Arc<FanPermit>, reading: Reconciled) -> io::Result<()> {
         let record = self.fan_record().ok_or(io::ErrorKind::PermissionDenied)?;
@@ -529,10 +526,13 @@ impl Runtime {
         )))]
         let epoch = None;
         let now = Instant::now();
+        let before = reader.answers();
         if open
-            && self.row_look.get().is_some_and(|look| {
-                look.epoch == epoch && now.saturating_duration_since(look.at) < PACE
-            })
+            && (reader.thermal_reads_paused()
+                || self.row_spacing.waits(before, now)
+                || self.row_look.get().is_some_and(|look| {
+                    look.epoch == epoch && now.saturating_duration_since(look.at) < PACE
+                }))
         {
             return Ok(false);
         }
@@ -550,6 +550,8 @@ impl Runtime {
         let at = Instant::now();
         let open = self.open_request().is_some();
         self.row_look.set(open.then_some(Look { epoch, at }));
+        self.row_spacing
+            .failed(step_spacing::PERIODIC, before, reader.answers(), at);
         looked
     }
 
@@ -666,9 +668,11 @@ impl Runtime {
             return Err(error);
         }
         if storage.pending() {
-            // The laptop did not answer, or answered twice differently. A
-            // changed admission says nothing about it.
-            if !permit.looked.load(Ordering::Acquire) && permit.authorize().is_some() {
+            if permit.looked.load(Ordering::Acquire) {
+                self.row_spacing.answered();
+            } else if permit.authorize().is_some() {
+                // The laptop did not answer, or answered twice differently. A
+                // changed admission says nothing about it.
                 storage.row_says(target.unread());
             }
             return Ok(said()? != before);
@@ -681,6 +685,7 @@ impl Runtime {
     /// proved, or none, and the lifecycle cause that the open row refused,
     /// which can run now though no epoch moves with it.
     fn settled_row(&self) {
+        self.row_spacing.answered();
         let owner = self.owned_fan_permit();
         *self.fan_owner.borrow_mut() = owner;
         // The Service's own exit that turned out done leaves its session the
@@ -704,6 +709,7 @@ impl Runtime {
     /// Moves the origin tick's last look `by` into the past.
     #[cfg(test)]
     pub(in super::super::super) fn age_row_look(&self, by: std::time::Duration) {
+        self.row_spacing.age_for_tests(by);
         if let Some(look) = self.row_look.get() {
             self.row_look.set(Some(Look {
                 at: look.at.checked_sub(by).expect("an aged look"),

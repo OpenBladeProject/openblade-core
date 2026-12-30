@@ -256,6 +256,8 @@ impl Runtime {
             }),
         );
         self.retain_battery_view(reader, permit.clone());
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.register_battery_row(&permit);
         let awaiting = BatteryAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
         drop(awaiting);

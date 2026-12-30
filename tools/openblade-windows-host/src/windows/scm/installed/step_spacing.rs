@@ -8,8 +8,9 @@
 //! - the ManualCurve loop's step and the exit after the cooling pad left. They
 //!   guard a device that may answer again at any moment, so their waits
 //!   ([`LOOP`]) stay far below `thermal_pause`'s;
-//! - the keyboard Driver-mode owner's step and the lighting restore pass, both
-//!   every 15 s ([`PERIODIC`]).
+//! - the keyboard Driver-mode owner's step, the lighting restore pass and the
+//!   look at an interrupted change (`fan::settlement`), each every 15 s
+//!   ([`PERIODIC`]).
 //!
 //! What ends a wait at once:
 //!
@@ -45,6 +46,7 @@ pub(in super::super) const LOOP: &[Duration] = &[
 /// The wait of a step that runs every 15 s anyway: `thermal_pause`'s, each a
 /// multiple of that step's period.
 #[cfg(any(
+    feature = "service-fan-mutation-v2",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-restore-v1"
 ))]
@@ -95,6 +97,12 @@ impl ReadSource {
     pub(in super::super) fn answers(&self) -> Answers {
         Answers::of(self.lease.authorize(), &self.thermal_pause)
     }
+    /// Whether ordinary thermal reads pause now (`thermal_pause`), which the
+    /// look at an interrupted change waits for.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(in super::super) fn thermal_reads_paused(&self) -> bool {
+        self.thermal_pause.holds(Instant::now())
+    }
 }
 
 impl Spacing {
@@ -144,7 +152,11 @@ impl Spacing {
     }
 
     /// Ends the wait `by` earlier, as if that much time had passed.
-    #[cfg(all(test, feature = "service-keyboard-driver-mode-v1"))]
+    #[cfg(test)]
+    #[cfg(any(
+        feature = "service-fan-mutation-v2",
+        feature = "service-keyboard-driver-mode-v1"
+    ))]
     pub(in super::super) fn age_for_tests(&self, by: Duration) {
         self.0.set(self.0.get().map(|waiting| Waiting {
             until: waiting.until - by,

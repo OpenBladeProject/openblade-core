@@ -560,6 +560,62 @@ async fn an_unconfirmed_policy_setter_fences_and_is_never_replayed() {
     assert!(rig.source.lock().await.drain().await.is_err());
 }
 
+/// A later look settles the policy of an interrupted automatic step without
+/// sending a setter, and the periodic reading says the same of it. The new
+/// policy is OpenBlade's own, so the next power change follows the saved
+/// intent. The old one is applied by the next power change that calls for it,
+/// and by nothing before.
+#[tokio::test]
+async fn a_look_settles_an_interrupted_policy_step() {
+    for landed in [true, false] {
+        let rig = running(80, true, false).await;
+        let ac = rig.port.state.lock().unwrap().actual;
+        let before = policy(&rig);
+        rig.port.state.lock().unwrap().battery_bad_ack = true;
+        unplug(&rig);
+        tick(&rig).await;
+        rig.port.state.lock().unwrap().battery_bad_ack = false;
+        assert!(rig.storage.pending() && policy(&rig) == OFF);
+        if !landed {
+            set_policy(&rig, before);
+        }
+        assert_eq!(external(&rig).await, json!([]));
+        fan_settlement::look(&rig).await;
+        assert!(!rig.storage.pending(), "{landed}");
+        assert_eq!(setters(&rig), (1, 0), "{landed}");
+        assert_eq!(progress(&rig), [0, 60, 90]);
+        assert_eq!(external(&rig).await, json!([]));
+        tick(&rig).await;
+        assert_eq!(setters(&rig), (1, 0), "{landed}");
+        replug(&rig, ac);
+        tick(&rig).await;
+        let sent = if landed { 2 } else { 1 };
+        assert_eq!((policy(&rig), setters(&rig)), (before, (sent, 0)));
+        unplug(&rig);
+        tick(&rig).await;
+        assert_eq!((policy(&rig), setters(&rig)), (OFF, (sent + 1, 0)));
+        rig.stop().await;
+    }
+}
+
+/// A startup policy that a look finds in place ends the battery startup, as
+/// its own readback would have: a policy set outside OpenBlade since is kept.
+#[tokio::test]
+async fn a_look_that_finds_the_startup_policy_ends_the_startup() {
+    let rig = rig_with(70, true, true);
+    rig.port.state.lock().unwrap().battery_bad_ack = true;
+    report(&rig, 1, alternating(1)).await;
+    rig.port.state.lock().unwrap().battery_bad_ack = false;
+    assert_eq!((policy(&rig), progress(&rig)), (AT_70, vec![0, 60]));
+    fan_settlement::look(&rig).await;
+    assert!(!rig.storage.pending());
+    set_policy(&rig, AT_60);
+    let kept = report(&rig, 2, alternating(2)).await;
+    assert!(paused(&kept), "{kept}");
+    assert_eq!((policy(&rig), setters(&rig)), (AT_60, (1, 0)));
+    rig.stop().await;
+}
+
 /// What a test does inside the setter, told whether Windows is on battery.
 type During = fn(&Custody, bool);
 /// The policy an automatic step writes while `during` runs inside its setter,

@@ -1554,8 +1554,8 @@ jobs:
               ($fanCurve + 'mutation::fan_'),
               ($fanCurve + 'a_fan_request'),
               ($fanCurve + 'thermal_drift'),
-              # Settling an interrupted fan change without the lifecycle's epoch.
-              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'),
+              # Settling an interrupted change without the lifecycle's epoch.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', '_settlement'),
               # The one read that settles an unclear press.
               ($agentPerformanceShortcut + 'service_client::tests::observation'),
               ($agentPerformanceShortcut + 'session_native::scm_peer'),

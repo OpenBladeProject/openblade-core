@@ -8,6 +8,7 @@ use super::fan_settlement::{
     writes,
 };
 use super::*;
+use crate::installed::readiness::thermal_mutation::ROW_LOOK_PACE as LOOK_PACE;
 
 const BALANCED: u8 = 0;
 const PERFORMANCE: u8 = 2;
@@ -113,6 +114,53 @@ async fn an_unread_mode_is_told_from_another_one() {
     rig.stop().await;
 }
 
+/// While the laptop leaves ordinary thermal readings unanswered, a look waits
+/// with them: it sends nothing and calls nothing unread. It runs once they do.
+#[tokio::test]
+async fn a_look_waits_while_thermal_readings_pause() {
+    let rig = cut(BALANCED, value(2, 1), 1).await;
+    fans(&rig, [PERFORMANCE; 2], [0; 2]);
+    rig.reader.pause_thermal_reads_for_tests();
+    let (from, said) = (sent(&rig), reason(&rig));
+    look(&rig).await;
+    assert_eq!((sent(&rig), reason(&rig)), (from, said));
+    assert_eq!(controls_off(&rig).await, 0);
+    rig.reader.end_thermal_pause_for_tests();
+    look(&rig).await;
+    assert_eq!(last(&rig)["progress"], 90);
+    rig.stop().await;
+}
+
+/// A look that gets no reply is no unanswered thermal reading: it starts no
+/// pause for them. Its own next try waits 15 s, then twice as long each time,
+/// since every request without a reply costs a transaction ID.
+#[tokio::test]
+async fn an_unanswered_look_waits_longer_and_pauses_no_reading() {
+    let rig = cut(BALANCED, value(2, 1), 1).await;
+    fans(&rig, [PERFORMANCE; 2], [0; 2]);
+    rig.port.state.lock().unwrap().silent = vec![(13, 0x82, 0)];
+    let mut looks = vec![];
+    for _ in 0..8 {
+        let from = sent(&rig);
+        look_again(&rig).await;
+        looks.push(sent(&rig) - from);
+        assert!(!rig.reader.thermal_read_unanswered_for_tests());
+    }
+    assert_eq!(looks, [1, 1, 0, 1, 0, 0, 0, 1]);
+    assert!(rig.storage.pending());
+    assert!(reason(&rig).contains("could not be read reliably"));
+    // One reading that answers starts the waits over.
+    rig.port.state.lock().unwrap().silent = vec![];
+    fans(&rig, [SILENT; 2], [0; 2]);
+    rig.runtime.age_row_look(8 * LOOK_PACE);
+    look(&rig).await;
+    assert!(reason(&rig).ends_with(MODE_HELD), "{}", reason(&rig));
+    fans(&rig, [PERFORMANCE; 2], [0; 2]);
+    look_again(&rig).await;
+    assert!(!rig.storage.pending());
+    rig.stop().await;
+}
+
 /// Custom is the new or the earlier state only with its levels: after a cut
 /// between them, one level may be new and the other old.
 #[tokio::test]
@@ -201,7 +249,7 @@ mod hyperboost {
     const UNOWNED: &str = "HyperBoost is on, but OpenBlade cannot tell that its own change turned it on. OpenBlade sends no performance, fan or battery commands until HyperBoost is off.";
 
     async fn switch(rig: &Rig, n: u32, enabled: bool) -> Value {
-        rig.request(json!({"operation":"setHyperBoost","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"enabled":enabled}))
+        rig.request(json!({"operation":"setHyperBoost","version":crate::service_status::PROTOCOL_VERSION,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
             .await
     }
     /// An entry whose setters were all acknowledged and whose readback failed,
@@ -225,7 +273,9 @@ mod hyperboost {
     #[tokio::test]
     async fn an_acknowledged_entry_read_as_hyperboost_is_owned() {
         let rig = entry(None).await;
-        assert_eq!(chain(&rig, 1), [0, 1, 2, 3, 4]);
+        let progress = |row: &Value| row["progress"].as_u64().unwrap();
+        let rows: Vec<u64> = fan_rows(&rig).iter().map(progress).collect();
+        assert_eq!(rows, [0, 1, 2, 3, 4]);
         look(&rig).await;
         assert_eq!(last(&rig)["reconciled"], reading(4, [[HYPERBOOST, 0]; 2]));
         assert!(rig.storage.owns_hyperboost());

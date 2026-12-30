@@ -98,7 +98,7 @@ mod query_backoff;
 #[path = "read_run.rs"]
 mod read_run;
 #[cfg(any(
-    feature = "service-fan-curve-v1",
+    feature = "service-fan-mutation-v2",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-restore-v1",
     all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")

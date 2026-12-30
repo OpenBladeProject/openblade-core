@@ -4,7 +4,7 @@ use super::super::mailbox_read::control_readings::{BATTERY_WINDOW, BatterySink};
 use super::*;
 use crate::discovery::performance::mutation::RecordPins;
 use crate::thermal_history::Entry;
-use openblade_domain::battery_history::{BatteryRecord, CONTRACT, Request};
+use openblade_domain::battery_history::{BatteryRecord, CONTRACT, Desired, Request};
 
 /// The battery step of an automatic reconciliation (`triggers`).
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -239,6 +239,34 @@ impl Drop for BatteryAwaitGuard {
     }
 }
 impl BatteryPermit {
+    /// A look at this request's open row read its new limit
+    /// (`fan::settlement`), which is confirmed as by its own readback.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn landed(&self) -> io::Result<()> {
+        let record = self.record.lock().map_err(|_| io::ErrorKind::Other)?;
+        let (source, desired) = record
+            .as_ref()
+            .map(|r| (r.source, r.desired))
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        drop(record);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        self.record_drift(62);
+        self.adopt(source, desired, true)
+    }
+    /// What the Service keeps of a change whose confirmed row is stored:
+    /// `desired`, and for a `policy` the end of the user's battery startup.
+    fn adopt(&self, source: u8, desired: Desired, policy: bool) -> io::Result<()> {
+        // It only reads the saved settings.
+        if let Err(error) = self.storage.commit_battery(source, desired) {
+            self.storage.hold_unread_settings()?;
+            return Err(error);
+        }
+        if policy {
+            let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
+            observation.started.insert(self.sid.clone());
+        }
+        Ok(())
+    }
     fn write(&self, progress: u8) -> io::Result<()> {
         let tfc = self.tfc.lock().map_err(|_| io::ErrorKind::Other)?.clone();
         let record = self
@@ -592,17 +620,9 @@ impl Permit for BatteryPermit {
                 (None, Some(r)) => (r.source, r.desired),
                 _ => return Err(io::ErrorKind::PermissionDenied.into()),
             };
-            // It only reads the saved settings: the row above is stored.
-            if let Err(e) = self.storage.commit_battery(source, desired) {
-                self.storage.hold_unread_settings()?;
-                return Err(e);
-            }
+            self.adopt(source, desired, policy)?;
             if matches!(progress, 72 | 73) && desired.temporary {
                 *self.positive_at.lock().map_err(|_| io::ErrorKind::Other)? = Some(Instant::now());
-            }
-            if policy {
-                let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
-                observation.started.insert(self.sid.clone());
             }
             self.confirmed.store(true, Ordering::Release);
         }
@@ -1393,6 +1413,21 @@ impl Runtime {
             follow,
         })
     }
+    /// Keeps a policy change for a look at the row it may leave open.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn register_battery_row(&self, permit: &Arc<BatteryPermit>) {
+        self.register_row(super::fan::settlement::RowRequest {
+            request: permit.request.clone(),
+            sid: permit.sid.clone(),
+            session: permit.session,
+            storage: permit.storage.clone(),
+            custody: permit.custody.clone(),
+            authentication: Some(permit.fresh.authentication()),
+            generation: permit.proof.generation,
+            change: super::fan::settlement::Change::Battery(permit.clone()),
+            contested: AtomicBool::new(false),
+        });
+    }
     pub(in super::super) async fn apply_battery(
         &self,
         mailbox: MailboxSource,
@@ -1489,17 +1524,7 @@ impl Runtime {
         }
         #[cfg(feature = "service-fan-mutation-v2")]
         if !matches!(permit.requested, Request::SetFullChargeOverride { .. }) {
-            self.register_row(super::fan::settlement::RowRequest {
-                request: permit.request.clone(),
-                sid: sid.clone(),
-                session: permit.session,
-                storage: permit.storage.clone(),
-                custody: permit.custody.clone(),
-                authentication: Some(permit.fresh.authentication()),
-                generation: proof.generation,
-                change: super::fan::settlement::Change::Battery(self.battery_observation.clone()),
-                contested: AtomicBool::new(false),
-            });
+            self.register_battery_row(&permit);
         }
         let awaiting = BatteryAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;

@@ -840,6 +840,9 @@ pub(super) struct Runtime {
     // (`fan::settlement`).
     #[cfg(feature = "service-fan-mutation-v2")]
     row_look: Rc<std::cell::Cell<Option<fan::settlement::Look>>>,
+    // The wait after a look that got no reply.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    row_spacing: Rc<super::mailbox_read::step_spacing::Spacing>,
     // How long ago a gate transition's QPC timestamp was (`Lifecycle::age`).
     // Unset reads a fresh notice.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1305,6 +1308,8 @@ impl Runtime {
             #[cfg(feature = "service-fan-mutation-v2")]
             row_look: Rc::default(),
             #[cfg(feature = "service-fan-mutation-v2")]
+            row_spacing: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
             row_request: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::default(),
@@ -1758,6 +1763,8 @@ impl Runtime {
             cleanup: Rc::new(cleanup.into()),
             #[cfg(feature = "service-fan-mutation-v2")]
             row_look: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            row_spacing: Rc::default(),
             #[cfg(feature = "service-fan-mutation-v2")]
             row_request: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
