@@ -1,6 +1,7 @@
 //! The pause after a read-only observation query that was sent and confirmed
 //! nothing, shared by the queries the installed read source schedules on its
-//! job: the paired thermal read itself (`thermal_pause`), the 0D/88 fan speed
+//! job: the paired thermal read itself (`thermal_pause`, from the second
+//! unanswered read in a row), the 0D/88 fan speed
 //! pair (`live_readings`), the 07/8C Fan Stop supply query
 //! (`fan_stop_supply`) and the 07/8C adapter classification
 //! (`power_observation`).

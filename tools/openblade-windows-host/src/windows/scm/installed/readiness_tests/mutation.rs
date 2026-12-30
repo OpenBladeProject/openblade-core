@@ -3023,10 +3023,10 @@ async fn installed_later_submission_readback_and_custody_failures_never_publish_
         assert_eq!(result["result"]["status"], 2, "cut {cut}");
         assert!(result["status"].is_null());
         // The write's readback that got no terminal reply spent an ID, so it
-        // pauses ordinary thermal reads; a failed setter or a lost admission
-        // does not (`thermal_pause`).
+        // counts towards the pause of ordinary thermal reads; a failed setter
+        // or a lost admission does not (`thermal_pause`).
         assert_eq!(
-            rig.reader.thermal_pause_holds_for_tests(),
+            rig.reader.thermal_read_unanswered_for_tests(),
             matches!(cut, 1 | 2),
             "cut {cut}"
         );

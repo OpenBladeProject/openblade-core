@@ -2071,14 +2071,15 @@ session after a poisoned one; native does not, because the mailbox outlives
 the handle and the process.
 
 A read whose exchange keeps failing still spends one ID per job, so ordinary
-thermal reads pause after one that was sent and not answered: 15 s, doubling
-with each such read in a row up to 5 minutes (`thermal_pause`). A confirmed
+thermal reads pause from the second in a row that was sent and not answered:
+15 s, doubling with each further one up to 5 minutes (`thermal_pause`). One
+missed reply alone pauses nothing, and the next poll reads again. A confirmed
 read ends the pause. One pause covers the tray's polls and the Service's own
 reads. So a laptop that answers again is noticed up to 5 minutes late. After a
 session, power or suspend notice it is 15 s: the first unanswered read after
 one waits only that long, and the next goes on where the pause was, which costs
 at most one more ID for each notice. On a device that answers nothing, the 254 IDs last over 20 hours for
-these reads alone, and the 31 that 34 other models have about 2 hours. Managed
+these reads alone, and the 31 that 34 other models have 1 hour and 52 minutes. Managed
 has no such pause, since it starts its IDs again with each session.
 
 Two loops write by themselves and would otherwise try again every second or

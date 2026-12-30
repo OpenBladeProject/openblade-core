@@ -60,20 +60,40 @@ async fn check(rig: &Rig) -> Option<Snapshot> {
     serve(rig, 0).await
 }
 
-/// One read the keyboard does not answer, which starts the pause.
-async fn unanswered(rig: &Rig) {
+/// One read the keyboard does not answer.
+async fn missed(rig: &Rig) {
     silent(rig, true);
     assert!(check(rig).await.is_none());
     silent(rig, false);
+}
+
+/// Two in a row, which start the pause.
+async fn unanswered(rig: &Rig) {
+    missed(rig).await;
+    missed(rig).await;
     assert!(rig.source.thermal_pause_holds_for_tests());
 }
 
-/// 15 s, doubling with each unanswered read in a row up to 5 minutes; a
-/// confirmed read ends it, and the next one starts at 15 s again.
+/// One missed reply pauses nothing: the next poll reads again.
+#[tokio::test]
+async fn one_unanswered_read_starts_no_pause() {
+    let rig = Rig::new();
+    rig.reply(DRIVER);
+    for _ in 0..3 {
+        missed(&rig).await;
+        assert!(!rig.source.thermal_pause_holds_for_tests());
+        assert!(serve(&rig, 2).await.is_some());
+    }
+}
+
+/// None after one unanswered read, then 15 s, doubling with each further one
+/// in a row up to 5 minutes; a confirmed read ends it, and starts over.
 #[test]
 fn the_pause_doubles_to_its_bound_and_a_confirmed_read_ends_it() {
     let pause = ThermalPause::default();
     let mut now = Instant::now();
+    assert!(!pause.holds(now));
+    pause.ended(false, admission(1), now);
     assert!(!pause.holds(now));
     for seconds in [15, 30, 60, 120, 240, 300, 300] {
         pause.ended(false, admission(1), now);
@@ -85,6 +105,8 @@ fn the_pause_doubles_to_its_bound_and_a_confirmed_read_ends_it() {
     pause.ended(false, admission(1), now);
     assert!(pause.holds(now));
     pause.ended(true, admission(1), now);
+    assert!(!pause.holds(now));
+    pause.ended(false, admission(1), now);
     assert!(!pause.holds(now));
     pause.ended(false, admission(1), now);
     assert!(pause.holds(now + FIRST - MILLISECOND));
@@ -103,6 +125,7 @@ fn the_first_unanswered_read_after_a_notice_waits_fifteen_seconds() {
     };
     let pause = ThermalPause::default();
     let mut now = Instant::now();
+    pause.ended(false, admission(1), now);
     for seconds in [15, 30, 60, 120] {
         pause.ended(false, admission(1), now);
         now = waits(&pause, seconds, now);
@@ -135,13 +158,14 @@ fn endured(failures: u32) -> Duration {
 }
 
 /// With nothing answered, the 254 IDs of this reader last over 20 hours and
-/// the 31 of the small models nearly 2, however many ask.
+/// the 31 of the small models 1 hour and 52 minutes, however many ask.
 #[test]
 fn unanswered_reads_leave_ids_for_hours() {
-    // 5 pauses of 465 s together, then one ID per 300 s.
+    // The first costs no wait, then 5 pauses of 465 s together, then one ID
+    // per 300 s.
     let hours = |seconds: u64| Duration::from_secs(seconds);
-    assert_eq!(endured(253), hours(465 + 247 * 300));
-    assert_eq!(endured(28), hours(465 + 22 * 300));
+    assert_eq!(endured(253), hours(465 + 246 * 300));
+    assert_eq!(endured(28), hours(465 + 21 * 300));
 }
 
 /// Any number of failures is one pause of at most 5 minutes, and the first
@@ -204,10 +228,8 @@ async fn a_paused_poll_keeps_the_confirmed_state_and_counts_no_failure() {
         assert_eq!(rig.published(), published);
         assert!(!rig.publisher.borrow().active.has_fresh_mailbox_read());
     }
-    // Two more failures end the reason, as managed's third does.
-    unanswered(&rig).await;
-    assert_eq!(rig.published()[0]["observationReason"], 2);
-    unanswered(&rig).await;
+    // One more failure ends the reason, managed's third.
+    missed(&rig).await;
     assert_eq!(rig.published()[0]["observationReason"], 0);
     assert_eq!(rig.published()[0]["deviceVerified"], true);
 }
@@ -227,7 +249,7 @@ async fn a_paused_poll_leaves_the_driver_mode_due() {
     assert_eq!(read["keyboardDriverModeActive"], true);
 }
 
-/// An explicit check reads through the pause. Unanswered, it doubles the
+/// An explicit check reads through the pause. Unanswered, it lengthens the
 /// pause; answered, it ends it.
 #[tokio::test]
 async fn an_explicit_check_reads_at_once_and_still_counts() {
@@ -235,7 +257,7 @@ async fn an_explicit_check_reads_at_once_and_still_counts() {
     rig.reply(DRIVER);
     unanswered(&rig).await;
     let before = sent(&rig);
-    unanswered(&rig).await;
+    missed(&rig).await;
     assert!(sent(&rig) > before);
     // The second pause is 30 s.
     assert!(rig.source.thermal_pause.holds(Instant::now() + FIRST));
@@ -280,7 +302,7 @@ fn only_an_observe_state_without_live_readings_is_an_explicit_check() {
 async fn a_new_read_admission_reads_once_through_the_pause() {
     let rig = Rig::new();
     rig.reply(DRIVER);
-    for _ in 0..4 {
+    for _ in 0..2 {
         unanswered(&rig).await;
     }
     rig.source.probed(true);

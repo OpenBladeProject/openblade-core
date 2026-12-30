@@ -1,12 +1,14 @@
-//! The pause after a paired thermal read (0D/82, and a Custom level getter)
-//! that was sent and not answered.
+//! The pause after paired thermal reads (0D/82, and a Custom level getter)
+//! that were sent and not answered.
 //!
 //! Such a read spends one transaction ID for the life of the process
 //! (`transactions`), and every read and write draws on the same IDs: 254 on
 //! this product's own reader, 31 on 34 other models. Managed starts its IDs
-//! again with each session and has no such pause. So the next ordinary read
-//! waits 15 s, doubling with each unanswered read in a row up to 5 minutes
-//! (`query_backoff`), and a confirmed read ends the pause. One pause covers a
+//! again with each session and has no such pause. So after a second unanswered
+//! read in a row the next ordinary one waits 15 s, doubling with each further
+//! one up to 5 minutes (`query_backoff`), and a confirmed read ends the pause.
+//! One missed reply alone pauses nothing: the next poll, 2 s later, reads again
+//! before the last confirmed state leaves the status. One pause covers a
 //! client's polls and the Service's own reads: with nothing answered, 254 IDs
 //! last over 20 hours and 31 about 2.
 //!
@@ -37,7 +39,10 @@ use tokio::time::Instant;
 /// The unanswered reads in a row.
 #[derive(Clone, Copy, Default)]
 struct State {
+    /// The pause, from the second one on.
     backoff: Backoff,
+    /// Whether there was one.
+    unanswered: bool,
     /// The read admission the last one ended under.
     admission: Option<ReadAdmission>,
 }
@@ -75,7 +80,7 @@ impl ThermalPause {
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn unanswered(&self) -> bool {
-        self.state().backoff.failing()
+        self.state().unanswered
     }
 
     #[cfg(any(
@@ -103,16 +108,19 @@ impl ThermalPause {
     /// request unanswered.
     pub(super) fn ended(&self, confirmed: bool, admission: Option<ReadAdmission>, now: Instant) {
         let mut state = self.state();
-        let State {
-            backoff,
-            admission: last,
-        } = *state;
-        let backoff = if !confirmed && backoff.failing() && admission != last {
-            backoff.restarted(now)
+        let last = *state;
+        let backoff = if confirmed || !last.unanswered {
+            Backoff::default()
+        } else if last.backoff.failing() && admission != last.admission {
+            last.backoff.restarted(now)
         } else {
-            backoff.after(confirmed, now)
+            last.backoff.after(false, now)
         };
-        *state = State { backoff, admission };
+        *state = State {
+            backoff,
+            unanswered: !confirmed,
+            admission,
+        };
     }
 
     /// The same failures with the pause over, as its interval passing would.
@@ -129,15 +137,22 @@ impl super::ReadSource {
     pub(in super::super) fn thermal_pause_holds_for_tests(&self) -> bool {
         self.thermal_pause.holds(Instant::now())
     }
-    /// Counts one unanswered read now.
+    /// Whether the last thermal read that counted was unanswered.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(in super::super) fn thermal_read_unanswered_for_tests(&self) -> bool {
+        self.thermal_pause.state().unanswered
+    }
+    /// Counts two unanswered reads now, which start the pause.
     #[cfg(any(
         feature = "service-live-readings-v1",
         feature = "service-thermal-mutation-v1",
         feature = "service-power-observation-v1"
     ))]
     pub(in super::super) fn pause_thermal_reads_for_tests(&self) {
-        self.thermal_pause
-            .ended(false, self.lease.authorize(), Instant::now());
+        for _ in 0..2 {
+            self.thermal_pause
+                .ended(false, self.lease.authorize(), Instant::now());
+        }
     }
     /// `ThermalPause::end_for_tests` on this source.
     pub(in super::super) fn end_thermal_pause_for_tests(&self) {
