@@ -507,7 +507,7 @@ impl Runtime {
         }
     }
 
-    /// A fan row that refused a waiting cause has closed (`fan::settlement`):
+    /// A row that refused a waiting cause has closed (`fan::settlement`):
     /// the cause is due at the next tick, since neither the gate nor the
     /// epoch moves with it. No cause is added.
     #[cfg(feature = "service-fan-mutation-v2")]

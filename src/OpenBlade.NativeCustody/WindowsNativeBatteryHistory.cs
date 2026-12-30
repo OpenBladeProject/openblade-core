@@ -34,6 +34,14 @@ internal static class WindowsNativeBatteryHistory
         }
         return stream.ToArray();
     }
+    // battery_history.rs reconciles: a Reconciled row stands for 62 where the policy register
+    // read as the target and for 6 where it read as the baseline. Any other value is refused.
+    internal static byte Reconciles(JsonElement b, JsonElement reading)
+    {
+        var (of, policy, zero) = WindowsNativeFanHistory.Look(reading);
+        if (of is not (60 or 61) || zero != 0) { throw Denied(); }
+        return policy == Number(b.GetProperty("target")) ? (byte)62 : policy == Number(b.GetProperty("baseline")) ? (byte)6 : throw Denied();
+    }
     internal static bool ValidProgress(byte p) => p is 0 or 6 or 60 or 61 or 62 or 63;
     internal static bool Follows(JsonElement b, byte p, byte n) => (p, n) is (0, 6) or (0, 60) or (60, 61) or (61, 62) || p == 0 && n == 63 && Number(b.GetProperty("baseline")) == Number(b.GetProperty("target"));
 }

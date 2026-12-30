@@ -11645,6 +11645,9 @@ mod fan_silent;
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override.rs"]
 mod firmware_override;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "row_settlement.rs"]
+mod row_settlement;
 
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness.rs"]

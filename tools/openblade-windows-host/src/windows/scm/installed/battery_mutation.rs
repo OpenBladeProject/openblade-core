@@ -1259,6 +1259,20 @@ impl Runtime {
             // Register prospectively; the worker may commit after the request is dropped.
             *self.temporary_pending.borrow_mut() = Some(permit.clone());
         }
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if !matches!(permit.requested, Request::SetFullChargeOverride { .. }) {
+            self.register_row(super::fan::settlement::RowRequest {
+                request: permit.request.clone(),
+                sid: sid.clone(),
+                session: permit.session,
+                storage: permit.storage.clone(),
+                custody: permit.custody.clone(),
+                authentication: Some(permit.fresh.authentication()),
+                generation: proof.generation,
+                change: super::fan::settlement::Change::Battery(self.battery_observation.clone()),
+                contested: AtomicBool::new(false),
+            });
+        }
         let awaiting = BatteryAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
         drop(awaiting);

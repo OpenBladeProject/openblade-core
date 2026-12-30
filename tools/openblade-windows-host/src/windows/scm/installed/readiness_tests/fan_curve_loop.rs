@@ -628,7 +628,7 @@ async fn an_interrupted_curve_change_is_not_stepped_until_a_fresh_entry() {
             let mut s = rig.port.state.lock().unwrap();
             (s.change_power_past_write, s.actual) = (None, ac);
         }
-        let settle = rig.source.lock().await.settle_fans().unwrap();
+        let settle = rig.source.lock().await.settle_open_row().unwrap();
         rig.held(HeldClock::Keep, settle).await.unwrap();
         assert!(!rig.storage.pending() && rig.storage.outstanding_fan());
         observe(&rig, 3).await;
@@ -675,7 +675,7 @@ async fn a_curve_halted_after_its_last_setter_says_so() {
     assert!(rig.storage.pending() && rig.runtime.fan_curve_halted());
     assert!(halted(&rig).await);
 
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
     let closed = fan_rows(&rig).pop().unwrap();
     assert_eq!(

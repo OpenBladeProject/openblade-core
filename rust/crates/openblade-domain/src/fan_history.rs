@@ -26,19 +26,21 @@ pub fn coexists(contract: &str) -> bool {
 pub fn closes_observed(contract: &str) -> bool {
     matches!(contract, CONTRACT | PREVIOUS_CONTRACT | CURVE_CONTRACT)
 }
-/// The Reconciled row: a fan request that stopped with its row open, closed by
-/// a read-only look at the fans. It repeats the request's own row and adds
-/// [`Reconciled`]; no other row carries that member.
+/// The Reconciled row: a fan, performance or battery request that stopped with
+/// its row open, closed by a read-only look. It repeats the request's own row
+/// and adds [`Reconciled`]; no other row carries that member.
 pub const RECONCILED: u8 = 90;
 /// What a Reconciled row closes and what the read showed. Its result is not
-/// written down: it follows from the record and these two
-/// ([`FanRecord::reconciles`]), so a row cannot claim more than was read.
+/// written down: it follows from the request and these two
+/// (`thermal_history::Entry::stage`), so a row cannot claim more than was read.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Reconciled {
     /// The progress of the open row this one closes.
     pub of: u8,
-    /// Fan 1 and fan 2 as read (0D/82): the selector and the manual flag.
+    /// Fan 1 and fan 2 as read (0D/82): the selector and the manual flag. A
+    /// battery request reads its one policy register twice instead (07/92),
+    /// each time with 0 beside it.
     pub observed: [[u8; 2]; 2],
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -732,7 +734,9 @@ mod tests {
     }
     /// The managed reader consumes the same vector
     /// (`NativeThermalHistoryTests`): every history a Reconciled row may
-    /// stand in, who owns the fans after it, and the rows both refuse.
+    /// stand in, who owns the fans after it, and the rows both refuse. The
+    /// managed reader always knows HyperBoost's rows; this one without the
+    /// feature refuses every history that needs them.
     #[test]
     fn reconciled_rows_match_the_managed_reader() {
         let v: Value = serde_json::from_str(include_str!(
@@ -751,14 +755,26 @@ mod tests {
                 .collect()
         };
         let read = |bytes: &[u8]| crate::thermal_history::rows(bytes, |_, _| Ok(()));
+        let known = |case: &Value| case.get("needs").is_none() || cfg!(feature = "hyperboost");
         let accepted = v["accepted"].as_array().unwrap();
-        assert!(accepted.len() >= 15);
+        assert!(accepted.len() >= 34);
         for case in accepted {
             let bytes = journal(case);
+            if !known(case) {
+                assert!(read(&bytes).is_err(), "{}", case["name"]);
+                continue;
+            }
             read(&bytes).unwrap_or_else(|_| panic!("{}", case["name"]));
             assert_eq!(
                 !crate::thermal_history::handback_complete(&bytes).unwrap(),
                 case["owned"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+            #[cfg(feature = "hyperboost")]
+            assert_eq!(
+                crate::thermal_history::hyperboost_owned(&bytes).unwrap(),
+                case["hyperBoost"] == true,
                 "{}",
                 case["name"]
             );
@@ -769,8 +785,8 @@ mod tests {
             }
         }
         let refused = v["refused"].as_array().unwrap();
-        assert!(refused.len() >= 32);
-        for case in refused {
+        assert!(refused.len() >= 54);
+        for case in refused.iter().filter(|case| known(case)) {
             let bytes = journal(case);
             assert!(read(&bytes).is_err(), "{}", case["name"]);
             // Only the last row is refused.

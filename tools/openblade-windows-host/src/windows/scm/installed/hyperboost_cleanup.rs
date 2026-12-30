@@ -57,6 +57,8 @@
 //! store is the latest capture's (`Runtime::captured`). A process that
 //! captured none reads no ownership and exits nothing. An entry another user
 //! than that store's made is refused, and a Stop reports it.
+#[cfg(feature = "service-fan-mutation-v2")]
+use super::super::fan::settlement::{Change, RowRequest};
 use super::*;
 use crate::installed::readiness::thermal_storage::Row;
 
@@ -502,6 +504,21 @@ impl Runtime {
         if matches!(scope, CleanupScope::PadLeft { .. }) && !self.needs_pad(&entered.request) {
             return Ok(CleanupExit::NotOwned);
         }
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.register_row(RowRequest {
+            request: permit.request.clone(),
+            sid: entered.sid.clone(),
+            session: entered.session,
+            storage: storage.clone(),
+            custody: reader.custody(),
+            authentication: None,
+            generation: proof.generation,
+            change: Change::Performance {
+                from: Arc::new(Mutex::new(Some(ObservedPerformance::HyperBoostObserved))),
+                destination: Arc::new(Mutex::new(Some(RESTORE_BASE))),
+            },
+            contested: AtomicBool::new(false),
+        });
         let result = reader
             .mutate_cleanup_in(permit.clone(), scope, deadline)
             .await;

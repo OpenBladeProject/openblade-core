@@ -361,11 +361,11 @@ trait StatusSource {
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-    // The origin tick's look at a fan change that stopped between its setters
-    // (`Runtime::settle_fans`), taken under the source lock and awaited after
+    // The origin tick's look at a change that stopped between its setters
+    // (`Runtime::settle_open_row`), taken under the source lock and awaited after
     // it is released.
     #[cfg(feature = "service-fan-mutation-v2")]
-    fn settle_fans(&mut self) -> Option<Reconciling> {
+    fn settle_open_row(&mut self) -> Option<Reconciling> {
         None
     }
     // The origin tick's reconciliation of what a lifecycle transition left
@@ -961,7 +961,7 @@ impl Ports {
                         maintain.await?;
                     }
                 }
-                // A fan change that a notice cut between its setters refuses
+                // A change that a notice cut between its setters refuses
                 // every other write, so it is looked at before the
                 // reconciliation that same notice may owe.
                 #[cfg(feature = "service-fan-mutation-v2")]
@@ -971,7 +971,7 @@ impl Ports {
                         feature = "service-lighting-v1"
                     ))]
                     let mut source = self.source.lock().await;
-                    let settle = source.settle_fans();
+                    let settle = source.settle_open_row();
                     drop(source);
                     if let Some(settle) = settle {
                         settle.await?;

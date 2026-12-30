@@ -1,0 +1,402 @@
+//! The look at a performance, HyperBoost or battery limit change that stopped
+//! between its setters (`fan::settlement`), through the installed runtime:
+//! which reading closes its row as what, and what stays open. When a look
+//! runs, what refuses it and that it sends no setter is shared with the fan
+//! rows (`fan_settlement`).
+use super::fan_settlement::{
+    UNCONFIRMED, chain, cleanup, controls_off, fans, look, look_again, reading, reason, sent,
+    writes,
+};
+use super::*;
+
+const BALANCED: u8 = 0;
+const PERFORMANCE: u8 = 2;
+const SILENT: u8 = 5;
+const CUSTOM: u8 = 4;
+const MODE_HELD: &str = "The laptop reports neither the new mode nor the earlier one with automatic fans. OpenBlade sends no performance, fan or battery commands until it reports one of them.";
+
+/// Balanced over a saved Performance, whose request 1 (`value`) got no
+/// acknowledgement of its setter `n`.
+async fn cut(from: u8, value: Value, n: usize) -> Rig {
+    let rig = fan_rig(from, 0);
+    rig.port.state.lock().unwrap().corrupt_ack = Some(n);
+    let out = rig.set(1, value).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    assert_eq!(writes(&rig), n);
+    assert_eq!(*chain(&rig, 1).last().unwrap() as usize, 2 * n - 1);
+    assert!(rig.storage.pending());
+    rig
+}
+fn last(rig: &Rig) -> Value {
+    fan_rows(rig).pop().unwrap()
+}
+
+/// Both fans Automatic under the new mode or the earlier one close the row,
+/// whichever setter it stopped at, with a row that repeats the open one and
+/// says what was read. Later changes are sent again.
+#[tokio::test]
+async fn a_performance_change_closes_on_its_new_or_its_old_mode() {
+    for n in [1, 2] {
+        for selector in [PERFORMANCE, BALANCED] {
+            let rig = cut(BALANCED, value(2, 1), n).await;
+            let open = last(&rig);
+            assert_eq!(controls_off(&rig).await, 0);
+            fans(&rig, [selector; 2], [0; 2]);
+            let from = sent(&rig);
+            look(&rig).await;
+            let looked: Vec<(u8, u8)> = rig.port.state.lock().unwrap().sent[from..]
+                .iter()
+                .map(|sent| (sent.0, sent.1))
+                .collect();
+            assert_eq!(looked, [(13, 0x82); 4], "{n} {selector}");
+            let mut expected = open;
+            expected["progress"] = json!(90);
+            expected["reconciled"] = reading(2 * n as u8 - 1, [[selector, 0]; 2]);
+            assert_eq!(last(&rig), expected, "{n} {selector}");
+            assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
+            // Prepared reserved the recipe at this width.
+            let widest = expected.to_string().len() + 1;
+            let reserved = rig.files.last_reservation.load(Ordering::Acquire);
+            assert!(reserved >= widest, "{reserved} {widest}");
+            // The journal reads the same to a process started from it.
+            let reopened = Storage::open(Box::new(rig.files.clone()), SID).unwrap();
+            assert!(!reopened.pending());
+            let next = rig.set(2, value(0, 1)).await;
+            assert_eq!(next["result"]["status"], 1, "{next}");
+            rig.stop().await;
+        }
+    }
+}
+
+/// Every other reading leaves the row open and says so. A later look can
+/// still close it.
+#[tokio::test]
+async fn another_mode_leaves_a_performance_change_open_and_says_why() {
+    for (selectors, manual) in [
+        ([SILENT; 2], [0; 2]),
+        ([PERFORMANCE, BALANCED], [0; 2]),
+        ([PERFORMANCE; 2], [1; 2]),
+        ([BALANCED; 2], [1; 2]),
+        ([7; 2], [0; 2]),
+    ] {
+        let rig = cut(BALANCED, value(2, 1), 1).await;
+        let (rows, written) = (fan_rows(&rig), writes(&rig));
+        fans(&rig, selectors, manual);
+        look(&rig).await;
+        assert_eq!(fan_rows(&rig), rows, "{selectors:?}");
+        assert!(reason(&rig).ends_with(MODE_HELD), "{}", reason(&rig));
+        assert_eq!(controls_off(&rig).await, UNCONFIRMED);
+        let refused = rig.set(2, value(0, 1)).await;
+        assert_eq!(refused["result"]["status"], 2, "{refused}");
+        assert_eq!(writes(&rig), written, "{selectors:?}");
+        fans(&rig, [PERFORMANCE; 2], [0; 2]);
+        look_again(&rig).await;
+        assert!(!rig.storage.pending(), "{selectors:?}");
+        assert_eq!(controls_off(&rig).await, 0);
+        rig.stop().await;
+    }
+}
+
+/// A mode that cannot be read says nothing about the change.
+#[tokio::test]
+async fn an_unread_mode_is_told_from_another_one() {
+    let rig = cut(BALANCED, value(2, 1), 1).await;
+    rig.port
+        .state
+        .lock()
+        .unwrap()
+        .zone_replies
+        .extend([[2, 0], [2, 0], [0, 0], [0, 0]]);
+    look(&rig).await;
+    assert!(rig.storage.pending());
+    assert!(reason(&rig).contains("could not be read reliably"));
+    rig.stop().await;
+}
+
+/// Custom is the new or the earlier state only with its levels: after a cut
+/// between them, one level may be new and the other old.
+#[tokio::test]
+async fn custom_closes_only_with_both_levels() {
+    let to = |cpu: u8, gpu: u8| {
+        let mut custom = value(5, 1);
+        custom["customPerformance"] =
+            json!({"cpu":cpu,"gpu":gpu,"maximumFans":false,"gpuClockOffsets":null});
+        custom
+    };
+    for (levels, closed) in [([2, 1], true), ([1, 0], true), ([2, 0], false)] {
+        let rig = fan_rig(CUSTOM, 0);
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            s.custom_levels = [1, 0];
+            s.corrupt_ack = Some(3);
+        }
+        let out = rig.set(1, to(2, 1)).await;
+        assert_eq!(out["result"]["status"], 2, "{out}");
+        assert!(rig.storage.pending(), "{out}");
+        rig.port.state.lock().unwrap().custom_levels = levels;
+        look(&rig).await;
+        assert_eq!(!rig.storage.pending(), closed, "{levels:?}");
+        rig.stop().await;
+    }
+    // A change away from Custom writes no level, so none has to match.
+    let rig = cut(CUSTOM, value(2, 1), 1).await;
+    fans(&rig, [CUSTOM; 2], [0; 2]);
+    rig.port.state.lock().unwrap().custom_levels = [0, 1];
+    look(&rig).await;
+    assert_eq!(last(&rig)["progress"], 90);
+    rig.stop().await;
+}
+
+/// The coordinated Stop looks once more, under the Service's own admission.
+#[tokio::test]
+async fn stop_looks_at_a_performance_change() {
+    let rig = cut(BALANCED, value(2, 1), 2).await;
+    cleanup(&rig);
+    let written = writes(&rig);
+    rig.origin.stop();
+    rig.stop().await;
+    assert_eq!(last(&rig)["progress"], 90);
+    assert_eq!(writes(&rig), written);
+}
+
+/// Another logon, device custody or store than the change's own never closes
+/// its row.
+async fn needs_its_own_admission(rig: &Rig) {
+    let rows = fan_rows(rig);
+    let generation = rig.custody.generation.load(Ordering::Acquire);
+    for (authentication, custody, store) in [
+        (99, generation, false),
+        (1, generation + 1, false),
+        (1, generation, true),
+        (1, generation, false),
+    ] {
+        let own = (authentication, custody, store) == (1, generation, false);
+        rig.custody
+            .authentication
+            .store(authentication, Ordering::Release);
+        rig.custody.generation.store(custody, Ordering::Release);
+        rig.custody.other_storage.store(store, Ordering::Release);
+        look_again(rig).await;
+        assert_eq!(!rig.storage.pending(), own);
+        assert_eq!(fan_rows(rig) == rows, !own);
+        assert_eq!(controls_off(rig).await, if own { 0 } else { UNCONFIRMED });
+    }
+}
+#[tokio::test]
+async fn a_performance_look_needs_the_admission_of_the_change() {
+    needs_its_own_admission(&cut(BALANCED, value(2, 1), 2).await).await;
+}
+
+/// HyperBoost read after a change makes this process its owner only where
+/// every setter of an entry was acknowledged. Read after an exit, the earlier
+/// owner stays; read as another mode, no one owns it.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+mod hyperboost {
+    use super::*;
+
+    const HYPERBOOST: u8 = 7;
+    const UNOWNED: &str = "HyperBoost is on, but OpenBlade cannot tell that its own change turned it on. OpenBlade sends no performance, fan or battery commands until HyperBoost is off.";
+
+    async fn switch(rig: &Rig, n: u32, enabled: bool) -> Value {
+        rig.request(json!({"operation":"setHyperBoost","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"enabled":enabled}))
+            .await
+    }
+    /// An entry whose setters were all acknowledged and whose readback failed,
+    /// or whose setter `n` got no acknowledgement.
+    async fn entry(n: Option<usize>) -> Rig {
+        let rig = fan_rig(BALANCED, 0);
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            s.corrupt_ack = n;
+            s.final_read_timeout = n.is_none();
+        }
+        let out = switch(&rig, 1, true).await;
+        assert_eq!(out["result"]["status"], 2, "{out}");
+        let mut s = rig.port.state.lock().unwrap();
+        (s.corrupt_ack, s.final_read_timeout) = (None, false);
+        drop(s);
+        assert!(rig.storage.pending());
+        rig
+    }
+
+    #[tokio::test]
+    async fn an_acknowledged_entry_read_as_hyperboost_is_owned() {
+        let rig = entry(None).await;
+        assert_eq!(chain(&rig, 1), [0, 1, 2, 3, 4]);
+        look(&rig).await;
+        assert_eq!(last(&rig)["reconciled"], reading(4, [[HYPERBOOST, 0]; 2]));
+        assert!(rig.storage.owns_hyperboost());
+        // The ordinary exit applies to it.
+        let out = switch(&rig, 2, false).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        assert!(!rig.storage.owns_hyperboost());
+        rig.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_unacknowledged_or_contested_entry_owns_nothing() {
+        for n in [Some(1), Some(2), None] {
+            let rig = entry(n).await;
+            let rows = fan_rows(&rig);
+            if n.is_none() {
+                rig.custody.controller.store(true, Ordering::Release);
+                look(&rig).await;
+                rig.custody.controller.store(false, Ordering::Release);
+            }
+            fans(&rig, [HYPERBOOST; 2], [0; 2]);
+            look_again(&rig).await;
+            assert_eq!(fan_rows(&rig), rows, "{n:?}");
+            assert!(reason(&rig).ends_with(UNOWNED), "{}", reason(&rig));
+            assert!(!rig.storage.owns_hyperboost(), "{n:?}");
+            // Off again, the entry left nothing.
+            fans(&rig, [BALANCED; 2], [0; 2]);
+            look_again(&rig).await;
+            assert_eq!(last(&rig)["progress"], 90, "{n:?}");
+            assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
+            rig.stop().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_exit_keeps_or_ends_the_owner_as_it_reads() {
+        for (selector, owned) in [(HYPERBOOST, true), (BALANCED, false)] {
+            let rig = fan_rig(BALANCED, 0);
+            assert_eq!(switch(&rig, 1, true).await["result"]["status"], 1);
+            {
+                let mut s = rig.port.state.lock().unwrap();
+                s.corrupt_ack = Some(s.writes + 2);
+            }
+            let out = switch(&rig, 2, false).await;
+            assert_eq!(out["result"]["status"], 2, "{out}");
+            fans(&rig, [selector; 2], [0; 2]);
+            look(&rig).await;
+            assert_eq!(last(&rig)["reconciled"], reading(3, [[selector, 0]; 2]));
+            assert_eq!(rig.storage.owns_hyperboost(), owned);
+            rig.port.state.lock().unwrap().corrupt_ack = None;
+            if owned {
+                let out = switch(&rig, 3, false).await;
+                assert_eq!(out["result"]["status"], 1, "{out}");
+            }
+            rig.stop().await;
+        }
+    }
+}
+
+/// The charge limit is one value, read twice: the new one is saved as after
+/// an uninterrupted change, the earlier one changes nothing, and any other
+/// leaves the row open.
+#[cfg(feature = "service-battery-policy-v1")]
+mod battery {
+    use super::*;
+    use openblade_domain::battery_history::Desired;
+
+    const LIMIT_HELD: &str = "The laptop reports neither the new limit nor the earlier one. OpenBlade sends no performance, fan or battery commands until it reports one of them.";
+
+    /// Request 2, a limit of 70 over 60, without an acknowledgement.
+    async fn cut() -> (Rig, [u8; 2]) {
+        let rig = fan_rig(BALANCED, 0);
+        let limit = |n, limit: u8| {
+            battery_request(n, "setBatteryPolicy", json!({"chargeLimitPercent":limit}))
+        };
+        assert_eq!(rig.request(limit(1, 60)).await["result"]["status"], 1);
+        let old = rig.port.state.lock().unwrap().battery_raw;
+        rig.port.state.lock().unwrap().battery_bad_ack = true;
+        let out = rig.request(limit(2, 70)).await;
+        assert_eq!(out["result"]["status"], 2, "{out}");
+        rig.port.state.lock().unwrap().battery_bad_ack = false;
+        assert_eq!(chain(&rig, 2), [0, 60]);
+        let new = request_rows(&rig, 2)[0]["battery"]["target"]
+            .as_u64()
+            .unwrap() as u8;
+        assert!(rig.storage.pending() && new != old);
+        (rig, [old, new])
+    }
+    fn saved(rig: &Rig) -> Desired {
+        rig.storage.desired_battery(0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_charge_limit_closes_on_its_new_or_its_old_value() {
+        for landed in [false, true] {
+            let (rig, values) = cut().await;
+            assert_eq!(saved(&rig).limit, 60);
+            let read = values[usize::from(landed)];
+            rig.port.state.lock().unwrap().battery_raw = read;
+            let from = sent(&rig);
+            look(&rig).await;
+            let looked: Vec<(u8, u8)> = rig.port.state.lock().unwrap().sent[from..]
+                .iter()
+                .map(|sent| (sent.0, sent.1))
+                .collect();
+            assert_eq!(looked, [(7, 0x92); 2], "{landed}");
+            {
+                let s = rig.port.state.lock().unwrap();
+                let gap = s.sent_at[from + 1] - s.sent_at[from];
+                assert!(gap >= std::time::Duration::from_millis(250), "{gap:?}");
+            }
+            assert_eq!(last(&rig)["reconciled"], reading(60, [[read, 0]; 2]));
+            assert!(!rig.storage.pending());
+            assert_eq!(saved(&rig).limit, if landed { 70 } else { 60 });
+            assert_eq!(controls_off(&rig).await, 0);
+            let reopened = Storage::open(Box::new(rig.files.clone()), SID).unwrap();
+            assert!(!reopened.pending());
+            let out = rig.set(3, value(2, 1)).await;
+            assert_eq!(out["result"]["status"], 1, "{out}");
+            rig.stop().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn another_charge_limit_stays_open_and_says_why() {
+        let (rig, [_, new]) = cut().await;
+        let rows = fan_rows(&rig);
+        assert_eq!(controls_off(&rig).await, 0);
+        // 80 percent is neither.
+        rig.port.state.lock().unwrap().battery_raw = 0x80 | 80;
+        look(&rig).await;
+        assert_eq!(fan_rows(&rig), rows);
+        assert!(reason(&rig).ends_with(LIMIT_HELD), "{}", reason(&rig));
+        assert_eq!(controls_off(&rig).await, UNCONFIRMED);
+        // Two readings that differ say nothing about it.
+        rig.port
+            .state
+            .lock()
+            .unwrap()
+            .battery_replies
+            .extend([new, 0x80 | 80]);
+        look_again(&rig).await;
+        assert_eq!(fan_rows(&rig), rows);
+        assert!(reason(&rig).contains("could not be read reliably"));
+        rig.port.state.lock().unwrap().battery_raw = new;
+        look_again(&rig).await;
+        assert!(!rig.storage.pending());
+        rig.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_charge_limit_look_needs_the_admission_of_the_change() {
+        needs_its_own_admission(&cut().await.0).await;
+    }
+
+    /// A temporary full charge is not looked at: its row stays open, says so
+    /// at once, and nothing is read.
+    #[cfg(feature = "service-temporary-charge-v1")]
+    #[tokio::test]
+    async fn a_temporary_full_charge_is_left_to_the_next_start() {
+        let rig = fan_rig(BALANCED, 0);
+        let limit = battery_request(1, "setBatteryPolicy", json!({"chargeLimitPercent":70}));
+        assert_eq!(rig.request(limit).await["result"]["status"], 1);
+        rig.port.state.lock().unwrap().temporary_bad_ack = true;
+        let full = battery_request(2, "setFullChargeOverride", json!(true));
+        assert_eq!(rig.request(full).await["result"]["status"], 2);
+        assert!(rig.storage.pending());
+        assert_eq!(controls_off(&rig).await, UNCONFIRMED);
+        let from = sent(&rig);
+        look(&rig).await;
+        assert_eq!(sent(&rig), from);
+        assert!(rig.storage.pending());
+    }
+}

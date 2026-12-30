@@ -246,7 +246,7 @@ pub(super) use brightness::{
 mod shortcut;
 pub(super) use fan::FanRequest;
 #[cfg(all(test, feature = "service-fan-mutation-v2"))]
-pub(super) use fan::settlement::LOOK_PACE as FAN_LOOK_PACE;
+pub(super) use fan::settlement::LOOK_PACE as ROW_LOOK_PACE;
 #[cfg(feature = "service-fan-stop-v1")]
 pub(super) use fan_stop::FanStopRequest;
 #[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
@@ -829,10 +829,14 @@ pub(super) struct Runtime {
     // admits no cleanup.
     #[cfg(feature = "service-fan-mutation-v2")]
     cleanup: Rc<std::cell::OnceCell<CleanupFactory>>,
-    // The origin tick's last look at an interrupted fan change
+    // The last performance or battery limit request, for a look at its row
     // (`fan::settlement`).
     #[cfg(feature = "service-fan-mutation-v2")]
-    fan_look: Rc<std::cell::Cell<Option<fan::settlement::Look>>>,
+    row_request: Rc<RefCell<Option<Arc<fan::settlement::RowRequest>>>>,
+    // The origin tick's last look at an interrupted change
+    // (`fan::settlement`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    row_look: Rc<std::cell::Cell<Option<fan::settlement::Look>>>,
     // How long ago a gate transition's QPC timestamp was (`Lifecycle::age`).
     // Unset reads a fresh notice.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1296,7 +1300,9 @@ impl Runtime {
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::default(),
             #[cfg(feature = "service-fan-mutation-v2")]
-            fan_look: Rc::default(),
+            row_look: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            row_request: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1744,7 +1750,9 @@ impl Runtime {
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::new(cleanup.into()),
             #[cfg(feature = "service-fan-mutation-v2")]
-            fan_look: Rc::default(),
+            row_look: Rc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            row_request: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             notice_age: Rc::new(notice_age.into()),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -2366,7 +2374,9 @@ impl Runtime {
             baseline: Mutex::new(None),
             application,
             accepted: AtomicBool::new(false),
-            destination: Mutex::new(None),
+            destination: Arc::default(),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            from: Arc::default(),
             power: Mutex::new(None),
             selected_source: Mutex::new(None),
             cause: Mutex::new(Cause::CurrentAdmission),
@@ -2394,6 +2404,21 @@ impl Runtime {
             hyperboost,
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu_clock,
+        });
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.register_row(fan::settlement::RowRequest {
+            request: permit.request.clone(),
+            sid: sid.clone(),
+            session: permit.session,
+            storage: permit.storage.clone(),
+            custody: reader.custody(),
+            authentication: Some(permit.fresh.authentication()),
+            generation: proof.generation,
+            change: fan::settlement::Change::Performance {
+                from: permit.from.clone(),
+                destination: permit.destination.clone(),
+            },
+            contested: AtomicBool::new(false),
         });
         let result = reader.mutate(permit.clone(), deadline).await;
         // In the poll that gave up the read lane, so before any later job:
@@ -2869,7 +2894,11 @@ struct RequestPermit {
     baseline: Mutex<Option<ObservedPerformance>>,
     application: Foreground,
     accepted: AtomicBool,
-    destination: Mutex<Option<Destination>>,
+    // Shared with the look at this request's row (`fan::settlement`), as the
+    // state its own reading found is.
+    destination: Arc<Mutex<Option<Destination>>>,
+    #[cfg(feature = "service-fan-mutation-v2")]
+    from: Arc<Mutex<Option<ObservedPerformance>>>,
     power: Mutex<Option<i32>>,
     selected_source: Mutex<Option<i32>>,
     cause: Mutex<Cause>,
@@ -3852,6 +3881,10 @@ impl Permit for RequestPermit {
         (|| {
             if self.accepted.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            #[cfg(feature = "service-fan-mutation-v2")]
+            {
+                *self.from.lock().map_err(|_| io::ErrorKind::Other)? = Some(baseline);
             }
             let unclassified = power == UNCLASSIFIED_EXTERNAL;
             // Managed `CanAdmitUnclassifiedExternalControl` needs confirmed

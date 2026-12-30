@@ -752,10 +752,10 @@ struct State {
     configuration_unread: bool,
     preparation_failed: bool,
     intent_append_failed: bool,
-    // Why the open fan row stays open: what the last read-only look at it
-    // found (`Storage::fan_row_open`), or `SUBMITTED` when this process looks
-    // at it no more (`Storage::fan_row_kept`).
-    fan_reading: Option<&'static str>,
+    // Why the open row stays open: what the last read-only look at it found
+    // (`Storage::row_says`), or `SUBMITTED` when this process looks at it no
+    // more (`Storage::row_kept`).
+    look: Option<&'static str>,
     bytes: Option<Vec<u8>>,
     document: Value,
     journal: Option<Vec<u8>>,
@@ -836,13 +836,22 @@ pub(super) struct Storage {
 pub(super) type PowerObserver = Box<dyn Fn(i32) + Send + Sync>;
 #[cfg(test)]
 type AppendHook = Arc<dyn Fn(&str) + Send + Sync>;
+/// Whether a read-only look may close the open row `e` (`fan::settlement`):
+/// a setter's intent stands in it, and it is no temporary charge, whose
+/// enable would need an owner for its automatic cancel.
+fn looked_at(e: &Entry) -> bool {
+    cfg!(feature = "service-fan-mutation-v2")
+        && e.progress != 0
+        && !settled(e.progress)
+        && e.tfc.is_none()
+}
 const SUBMITTED: &str = "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed.";
 fn pending_reason_locked(s: &State) -> &'static str {
     if s.last
         .as_ref()
         .is_some_and(|entry| entry.progress >= 1 && !settled(entry.progress))
     {
-        s.fan_reading.unwrap_or(SUBMITTED)
+        s.look.unwrap_or(SUBMITTED)
     } else if s.intent_append_failed {
         "Thermal submission-intent journal publication could not be confirmed. Pending or published journal evidence is retained. Read-only reconciliation is required and no mutation will be replayed."
     } else if s.preparation_failed {
@@ -932,7 +941,7 @@ impl Storage {
                 intent_append_failed: false,
                 // Only the store a fan change was written through looks at
                 // its open row (`fan_settlement`).
-                fan_reading: Some(SUBMITTED),
+                look: Some(SUBMITTED),
                 bytes,
                 document,
                 journal,
@@ -1063,14 +1072,13 @@ impl Storage {
     /// process will settle it, so the controls stay off and the next start
     /// finds the same doubt (`continuity::rows_in_doubt`). Such a row refuses
     /// every later request's row (`append`), and only its own running job adds
-    /// to it. An interrupted fan change is left out until a look at the fans
-    /// has left its row open (`fan_settlement`): the first one usually closes
-    /// it, and a look can still close it later.
+    /// to it. A row this process looks at (`looked_at`) is left out until a
+    /// look has left it open: the first one usually closes it, and a look can
+    /// still close it later.
     pub(super) fn row_left_open(&self) -> bool {
         self.state.lock().is_ok_and(|s| {
             s.last.as_ref().is_some_and(|e| {
-                let look_due =
-                    e.fan.is_some() && e.progress != 0 && !s.quarantined && s.fan_reading.is_none();
+                let look_due = looked_at(e) && !s.quarantined && s.look.is_none();
                 !settled(e.progress) && !look_due
             })
         })
@@ -1584,17 +1592,49 @@ impl Storage {
         Ok(pending_reason_locked(&s))
     }
 
-    /// The request and progress of a fan row left open after a setter's
-    /// intent, which only a look at the fans can close
-    /// (`fan::settlement`). `None` for a quarantined journal.
+    /// The last row where only a read-only look can close it (`looked_at`).
+    /// `None` for a quarantined journal.
     #[cfg(feature = "service-fan-mutation-v2")]
-    pub(super) fn open_fan_row(&self) -> Option<(String, u8)> {
+    pub(super) fn open_row(&self) -> Option<Entry> {
         let s = self.state.lock().ok()?;
         s.last
             .as_ref()
-            .filter(|e| !s.quarantined && e.fan.is_some())
-            .filter(|e| e.progress != 0 && !settled(e.progress))
-            .map(|e| (e.request.clone(), e.progress))
+            .filter(|e| !s.quarantined && looked_at(e))
+            .cloned()
+    }
+    /// Closes the open row with `row`, its Reconciled one: the journal's own
+    /// last row with the reading that settles it (`Entry::stage`), and nothing
+    /// else changed. The caller has judged the reading (`OpenRow::settle`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn reconcile_row(
+        &self,
+        row: Entry,
+        cleanup: Option<CleanupScope>,
+    ) -> io::Result<()> {
+        let started = Instant::now();
+        let mut s = self.state.lock().map_err(|_| denied())?;
+        if s.quarantined || row.reconciled.is_none() {
+            return Err(denied());
+        }
+        let mut bytes = s.journal.clone().unwrap_or_default();
+        bytes.extend(serde_json::to_vec(&row)?);
+        bytes.push(b'\n');
+        // The reader every later process uses admits it after the open row.
+        crate::thermal_history::rows(&bytes, |_, _| Ok(()))?;
+        let expected = s.journal.as_deref();
+        let result = match cleanup {
+            Some(scope) => self.files.replace_cleanup(JOURNAL, scope, expected, &bytes),
+            None => self.files.replace(JOURNAL, expected, &bytes),
+        };
+        if let Err(error) = result {
+            s.quarantined = true;
+            return Err(error);
+        }
+        s.look = None;
+        s.journal = Some(bytes);
+        s.last = Some(row);
+        s.appends.record(started.elapsed());
+        Ok(())
     }
     /// Whether the last row left the fans in firmware's hands.
     #[cfg(feature = "service-fan-mutation-v2")]
@@ -1603,20 +1643,20 @@ impl Storage {
             .lock()
             .is_ok_and(|s| s.last.as_ref().is_some_and(Entry::ends_fans))
     }
-    /// Why a look at the fans left the open row open (`pending_reason`).
+    /// Why a look left the open row open (`pending_reason`).
     #[cfg(feature = "service-fan-mutation-v2")]
-    pub(super) fn fan_row_open(&self, reading: &'static str) {
+    pub(super) fn row_says(&self, reading: &'static str) {
         if let Ok(mut s) = self.state.lock() {
-            s.fan_reading = Some(reading);
+            s.look = Some(reading);
         }
     }
-    /// The open fan row gets no further look from this process. A reason an
+    /// The open row gets no further look from this process. A reason an
     /// earlier look gave stays. True when there was none.
     #[cfg(feature = "service-fan-mutation-v2")]
-    pub(super) fn fan_row_kept(&self) -> bool {
+    pub(super) fn row_kept(&self) -> bool {
         self.state.lock().is_ok_and(|mut s| {
-            let first = s.fan_reading.is_none();
-            s.fan_reading.get_or_insert(SUBMITTED);
+            let first = s.look.is_none();
+            s.look.get_or_insert(SUBMITTED);
             first
         })
     }
@@ -1889,7 +1929,7 @@ impl Storage {
             }
             // Full manual operation plus owned Stop release, including two-digit
             // progress values, must fit without rollover while ownership is live.
-            let row = serde_json::to_vec(&entry.widest_fan_row())?.len() + 1;
+            let row = serde_json::to_vec(&entry.widest_row())?.len() + 1;
             let rows = if record.intent.manual() {
                 8 + 2 * record.setters()
             } else {
@@ -1910,7 +1950,7 @@ impl Storage {
                 Ok(())
             })?;
             let retained = if let Some(old) = held {
-                (serde_json::to_vec(&old.widest_fan_row())?.len() + 1)
+                (serde_json::to_vec(&old.widest_row())?.len() + 1)
                     .checked_mul(6)
                     .ok_or_else(denied)?
             } else {
@@ -1965,7 +2005,7 @@ impl Storage {
             s.intent_append_failed = matches!(entry.progress, 10 | 12 | 14 | 16 | 40 | 42);
             return Err(e);
         }
-        s.fan_reading = None;
+        s.look = None;
         s.journal = Some(bytes);
         s.last = Some(entry);
         s.appends.record(started.elapsed());
@@ -2280,24 +2320,25 @@ impl Storage {
         if progress == Progress::Prepared {
             // Reserve the exact request's largest legal branch, its whole chain
             // (0..5, Custom's 0..4, 7..10, 5, or a battery preset's HyperBoost
-            // restore chain 0, 80..83, 1..5). The Prepared row's progress is
-            // one digit; each step adds its own extra digits. The 0->6
-            // retirement path is shorter.
+            // restore chain 0, 80..83, 1..5), with its last row at the width of
+            // a Reconciled one, which may close any stop of it. The Prepared
+            // row's progress is one digit; each step adds its own extra digits.
+            // The 0->6 retirement path is shorter.
             let row = serde_json::to_vec(&entry)?
                 .len()
                 .checked_add(1)
                 .ok_or_else(denied)?;
             let chain = Progress::longest_chain(destination.wire()).ok_or_else(denied)?;
             let extra = |step: &Progress| (*step as u8).to_string().len() - 1;
-            if chain
-                .iter()
-                .any(|step| row + extra(step) > crate::thermal_history::ROW)
-            {
+            let widest = serde_json::to_vec(&entry.widest_row())?.len() + 1;
+            if widest > crate::thermal_history::ROW {
                 return Err(denied());
             }
             let needed = chain
                 .iter()
-                .try_fold(0usize, |total, step| total.checked_add(row + extra(step)))
+                .try_fold(widest - row, |total, step| {
+                    total.checked_add(row + extra(step))
+                })
                 .and_then(|n| n.checked_add(s.temporary_capacity))
                 .ok_or_else(denied)?;
             // A live process-scoped TFC origin and its reserved cancellation
@@ -2372,6 +2413,7 @@ impl Storage {
             s.intent_append_failed = progress.is_intent();
             return Err(error);
         }
+        s.look = None;
         s.journal = Some(bytes);
         s.last = Some(entry);
         s.appends.record(started.elapsed());

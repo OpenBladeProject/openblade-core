@@ -2567,7 +2567,7 @@ impl Runtime {
         // A change interrupted between its setters is looked at once more:
         // only a reading that proves the fans' state closes its row.
         #[cfg(feature = "service-fan-mutation-v2")]
-        self.settle_fans_at_stop(reader, deadline).await?;
+        self.settle_row_at_stop(reader, deadline).await?;
         let latest = self
             .fan_pending
             .borrow()
@@ -2596,7 +2596,7 @@ impl Runtime {
         // fans: a look that reads both Automatic confirms it.
         #[cfg(feature = "service-fan-mutation-v2")]
         if permit.storage.pending() && !result.as_ref().is_err_and(is_fatal_admission) {
-            self.settle_fans_at_stop(reader, deadline).await?;
+            self.settle_row_at_stop(reader, deadline).await?;
             if !permit.storage.pending() && permit.storage.fans_ended() {
                 return Ok(());
             }

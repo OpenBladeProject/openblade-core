@@ -86,8 +86,90 @@
   "mReconciled34": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"bf4e328058572907c4d1acfbc7dbf5e1d541bcac08f4c35a158ac94b51bc3bee\",\"progress\":30,\"fan\":{\"contract\":\"service-fan-mutation-v2/rz09-0581-linked-v2\",\"requested\":{\"settings\":null,\"value\":{\"lifetime\":1,\"value\":1}},\"intent\":{\"mode\":1,\"rpm\":3700},\"selector\":2,\"entry\":true,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10],[11,12],[13,14],[15,16]],\"cleanup\":[[17,18],[19,20],[21,22],[23,24],[25,26]]},\"reconciled\":{\"of\":17,\"observed\":[[2,1],[2,1]]}}",
   "p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
   "p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
-  "p90": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[2,0],[2,0]]}}",
-  "mReconciled35": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"bf4e328058572907c4d1acfbc7dbf5e1d541bcac08f4c35a158ac94b51bc3bee\",\"progress\":90,\"fan\":{\"contract\":\"service-fan-mutation-v2/rz09-0581-linked-v2\",\"requested\":{\"settings\":null,\"value\":{\"lifetime\":1,\"value\":1}},\"intent\":{\"mode\":1,\"rpm\":3700},\"selector\":2,\"entry\":true,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10],[11,12],[13,14],[15,16]],\"cleanup\":[[17,18],[19,20],[21,22],[23,24],[25,26]]},\"reconciled\":{\"of\":11,\"observed\":[[2,0],[2,0]]}}"
+  "p90": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[2,1],[2,1]]}}",
+  "mReconciled35": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"bf4e328058572907c4d1acfbc7dbf5e1d541bcac08f4c35a158ac94b51bc3bee\",\"progress\":90,\"fan\":{\"contract\":\"service-fan-mutation-v2/rz09-0581-linked-v2\",\"requested\":{\"settings\":null,\"value\":{\"lifetime\":1,\"value\":1}},\"intent\":{\"mode\":1,\"rpm\":3700},\"selector\":2,\"entry\":true,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10],[11,12],[13,14],[15,16]],\"cleanup\":[[17,18],[19,20],[21,22],[23,24],[25,26]]},\"reconciled\":{\"of\":11,\"observed\":[[2,0],[2,0]]}}",
+  "r3d1p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "r3d1p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+  "r3d1p90of1read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[0,0],[0,0]]}}",
+  "r3d1p2": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+  "r3d1p90of2read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":2,\"observed\":[[0,0],[0,0]]}}",
+  "r3d1p3": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":3}",
+  "r3d1p90of3read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":3,\"observed\":[[0,0],[0,0]]}}",
+  "r3d1p4": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":4}",
+  "r3d1p90of4read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":4,\"observed\":[[0,0],[0,0]]}}",
+  "r3d1p90of1read5050": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[5,0],[5,0]]}}",
+  "r3d5p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "r3d5p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+  "r3d5p2": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+  "r3d5p3": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":3}",
+  "r3d5p4": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":4}",
+  "r3d5p7": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":7}",
+  "r3d5p8": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":8}",
+  "r3d5p9": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":9}",
+  "r3d5p90of9read4040": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":5,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":9,\"observed\":[[4,0],[4,0]]}}",
+  "r5d2p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":2,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "r5d2p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":2,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+  "r5d2p2": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":2,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+  "r5d2p3": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":2,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":3}",
+  "r5d2p4": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":2,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":4}",
+  "r5d2p5": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":2,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":5}",
+  "l0": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":0}",
+  "l60": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":60}",
+  "l61": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":61}",
+  "l62": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":62}",
+  "l90of60read19801980": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":60,\"observed\":[[198,0],[198,0]]}}",
+  "l90of61read19801980": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":61,\"observed\":[[198,0],[198,0]]}}",
+  "l90of61read20802080": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":61,\"observed\":[[208,0],[208,0]]}}",
+  "l90of60read20802080": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":60,\"observed\":[[208,0],[208,0]]}}",
+  "r4d100p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "r4d100p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+  "r4d100p2": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+  "r4d100p3": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":3}",
+  "r4d100p4": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":4}",
+  "r4d100p90of4read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":4,\"observed\":[[7,0],[7,0]]}}",
+  "r4d100p90of1read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[0,0],[0,0]]}}",
+  "r4d100p5": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":5}",
+  "r5d1p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "r5d1p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+  "r5d1p90of1read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[7,0],[7,0]]}}",
+  "r5d1p2": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+  "r5d1p3": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":3}",
+  "r5d1p90of3read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":3,\"observed\":[[0,0],[0,0]]}}",
+  "r5d3p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "r5d3p80": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":80}",
+  "r5d3p90of80read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":80,\"observed\":[[7,0],[7,0]]}}",
+  "r5d3p81": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":81}",
+  "r5d3p82": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":82}",
+  "r5d3p83": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":83}",
+  "r5d3p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+  "r5d3p2": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+  "r5d3p90of2read3030": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":2,\"observed\":[[3,0],[3,0]]}}",
+  "r6d1p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000006\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "r6d1p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000006\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}",
+  "r6d1p2": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000006\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":2}",
+  "r6d1p3": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000006\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":3}",
+  "r6d1p4": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000006\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":4}",
+  "r6d1p5": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000006\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":5}",
+  "r3d1p90of1read0050": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[0,0],[5,0]]}}",
+  "r3d1p90of1read0001": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[0,0],[0,1]]}}",
+  "r3d1p90of1read1010": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[1,0],[1,0]]}}",
+  "r3d1p90of1read8080": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[8,0],[8,0]]}}",
+  "r3d1p90of0read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":0,\"observed\":[[0,0],[0,0]]}}",
+  "r3d1p5": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":5}",
+  "r3d1p90of5read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":5,\"observed\":[[0,0],[0,0]]}}",
+  "r3d1p90of7read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":7,\"observed\":[[0,0],[0,0]]}}",
+  "r3d1p90of10read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":10,\"observed\":[[0,0],[0,0]]}}",
+  "l90of61read20302030": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":61,\"observed\":[[203,0],[203,0]]}}",
+  "l90of61read19802080": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":61,\"observed\":[[198,0],[208,0]]}}",
+  "l90of61read19811981": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":61,\"observed\":[[198,1],[198,1]]}}",
+  "l90of0read19801980": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":0,\"observed\":[[198,0],[198,0]]}}",
+  "l90of62read19801980": "{\"battery\":{\"contract\":\"service-battery-policy-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setBatteryPolicy\",\"value\":{\"chargeLimitPercent\":70}},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":70,\"protection\":true,\"temporary\":false},\"source\":0,\"baseline\":208,\"target\":198,\"temporary\":false,\"ids\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113],\"fan_owner\":null},\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"567f6b5a8f5935d94e51bdf02a19b666a36c742345c53e0d2d6657fe3ec0194f\",\"progress\":90,\"reconciled\":{\"of\":62,\"observed\":[[198,0],[198,0]]}}",
+  "t0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"5de3022dbe03d7f70c4822c8a73cd5baee10bf23128ae858a02d8f0eb46959e7\",\"progress\":0,\"tfc\":{\"contract\":\"service-temporary-charge-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setFullChargeOverride\",\"enabled\":true},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":80,\"protection\":true,\"temporary\":true},\"source\":0,\"baseline\":0,\"target\":4,\"policy\":208,\"ids\":[100,101,102,103,104,105,106,107],\"cancel_ids\":[108,109,110,111,112,113,114,115],\"origin\":null,\"fan_owner\":null}}",
+  "t70": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"5de3022dbe03d7f70c4822c8a73cd5baee10bf23128ae858a02d8f0eb46959e7\",\"progress\":70,\"tfc\":{\"contract\":\"service-temporary-charge-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setFullChargeOverride\",\"enabled\":true},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":80,\"protection\":true,\"temporary\":true},\"source\":0,\"baseline\":0,\"target\":4,\"policy\":208,\"ids\":[100,101,102,103,104,105,106,107],\"cancel_ids\":[108,109,110,111,112,113,114,115],\"origin\":null,\"fan_owner\":null}}",
+  "t90": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000002\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":44,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"5de3022dbe03d7f70c4822c8a73cd5baee10bf23128ae858a02d8f0eb46959e7\",\"progress\":90,\"tfc\":{\"contract\":\"service-temporary-charge-v1/rz09-0581-v1\",\"requested\":{\"operation\":\"setFullChargeOverride\",\"enabled\":true},\"configured\":{\"limit\":80,\"protection\":true,\"temporary\":false},\"desired\":{\"limit\":80,\"protection\":true,\"temporary\":true},\"source\":0,\"baseline\":0,\"target\":4,\"policy\":208,\"ids\":[100,101,102,103,104,105,106,107],\"cancel_ids\":[108,109,110,111,112,113,114,115],\"origin\":null,\"fan_owner\":null},\"reconciled\":{\"of\":70,\"observed\":[[4,0],[4,0]]}}",
+  "r4d100p90of3read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":3,\"observed\":[[7,0],[7,0]]}}",
+  "r4d100p90of4read7171": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":4,\"observed\":[[7,1],[7,1]]}}",
+  "r3d1p90of80read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000003\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":80,\"observed\":[[0,0],[0,0]]}}"
  },
  "accepted": [{ "name": "manual after the first acknowledged setter", "rows": [ "m0", "m10", "m11", "mReconciled1"],
    "owned": true
@@ -161,6 +243,127 @@
    "name": "a battery limit beside the owner",
    "rows": ["b0", "b10", "b11", "bReconciled11", "c0", "c60", "c61", "c62", "b31", "b40", "b41", "b42", "b43", "b50"],
    "owned": false
+  },
+  {
+   "name": "a preset cut at progress 1, Automatic under one selector",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read0000"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a preset cut at progress 2, Automatic under one selector",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p2", "r3d1p90of2read0000"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a preset cut at progress 3, Automatic under one selector",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p2", "r3d1p3", "r3d1p90of3read0000"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a preset cut at progress 4, Automatic under one selector",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p2", "r3d1p3", "r3d1p4", "r3d1p90of4read0000"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a preset cut in its first setter, still under another preset",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read5050"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "Custom cut in its last level",
+   "rows": ["r3d5p0", "r3d5p1", "r3d5p2", "r3d5p3", "r3d5p4", "r3d5p7", "r3d5p8", "r3d5p9", "r3d5p90of9read4040"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a closed preset, then another",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read5050", "r5d2p0", "r5d2p1", "r5d2p2", "r5d2p3", "r5d2p4", "r5d2p5"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a closed preset, then a battery limit",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read5050", "l0", "l60", "l61", "l62"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a battery limit without its acknowledgement, read as the new one",
+   "rows": ["l0", "l60", "l90of60read19801980"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a battery limit read as the new one",
+   "rows": ["l0", "l60", "l61", "l90of61read19801980"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a battery limit read as the old one",
+   "rows": ["l0", "l60", "l61", "l90of61read20802080"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a closed battery limit, then a preset",
+   "rows": ["l0", "l60", "l90of60read20802080", "r5d2p0", "r5d2p1", "r5d2p2", "r5d2p3", "r5d2p4", "r5d2p5"],
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "HyperBoost after its last acknowledged setter",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p90of4read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": true
+  },
+  {
+   "name": "a HyperBoost entry cut in its first setter, still under a preset",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p90of1read0000"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "an exit cut in its first setter, still in HyperBoost",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d1p0", "r5d1p1", "r5d1p90of1read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": true
+  },
+  {
+   "name": "an exit cut in its last setter, out of HyperBoost",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d1p0", "r5d1p1", "r5d1p2", "r5d1p3", "r5d1p90of3read0000"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "a restore cut in its first setter, still in HyperBoost",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d3p0", "r5d3p80", "r5d3p90of80read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": true
+  },
+  {
+   "name": "an exit after a restore, under the battery preset",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d3p0", "r5d3p80", "r5d3p81", "r5d3p82", "r5d3p83", "r5d3p1", "r5d3p2", "r5d3p90of2read3030"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "still in HyperBoost, then out of it",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d1p0", "r5d1p1", "r5d1p90of1read7070", "r6d1p0", "r6d1p1", "r6d1p2", "r6d1p3", "r6d1p4", "r6d1p5"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false
   }
  ],
  "refused": [{ "name": "manual without the setter acknowledgement", "rows": [ "m0", "m10", "mReconciled12"]
@@ -270,7 +473,7 @@
    "rows": ["m0", "m10", "m11", "m12", "m13", "m14", "m15", "m16", "m17", "mReconciled34"]
   },
   {
-   "name": "a reading on a performance row",
+   "name": "manual fans on a performance row",
    "rows": ["p0", "p1", "p90"]
   },
   {
@@ -288,6 +491,97 @@
   {
    "name": "Automatic, then a hand-back",
    "rows": ["m0", "m10", "m11", "mReconciled35", "m31"]
+  },
+  {
+   "name": "a preset under two selectors",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read0050"]
+  },
+  {
+   "name": "a preset with one manual fan",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read0001"]
+  },
+  {
+   "name": "a preset under selector 1",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read1010"]
+  },
+  {
+   "name": "a preset under selector 8",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read8080"]
+  },
+  {
+   "name": "closes a preset before its first setter",
+   "rows": ["r3d1p0", "r3d1p90of0read0000"]
+  },
+  {
+   "name": "closes a confirmed preset",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p2", "r3d1p3", "r3d1p4", "r3d1p5", "r3d1p90of5read0000"]
+  },
+  {
+   "name": "closes a preset at a Custom level",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p2", "r3d1p3", "r3d1p4", "r3d1p90of7read0000"]
+  },
+  {
+   "name": "closes a preset at a fan progress",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of10read0000"]
+  },
+  {
+   "name": "closes a later setter of a preset than the open row",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of2read0000"]
+  },
+  {
+   "name": "closes a preset twice",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read0000", "r3d1p90of1read0000"]
+  },
+  {
+   "name": "a closed preset, then the rest of its setters",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of1read0000", "r3d1p2"]
+  },
+  {
+   "name": "a third charge policy",
+   "rows": ["l0", "l60", "l61", "l90of61read20302030"]
+  },
+  {
+   "name": "two charge policies",
+   "rows": ["l0", "l60", "l61", "l90of61read19802080"]
+  },
+  {
+   "name": "a charge policy with a flag",
+   "rows": ["l0", "l60", "l61", "l90of61read19811981"]
+  },
+  {
+   "name": "closes a battery limit before its setter",
+   "rows": ["l0", "l90of0read19801980"]
+  },
+  {
+   "name": "closes a confirmed battery limit",
+   "rows": ["l0", "l60", "l61", "l62", "l90of62read19801980"]
+  },
+  {
+   "name": "closes a later stage of a battery limit than the open row",
+   "rows": ["l0", "l60", "l90of61read19801980"]
+  },
+  {
+   "name": "a closed battery limit, then its confirmation",
+   "rows": ["l0", "l60", "l61", "l90of61read19801980", "l62"]
+  },
+  {
+   "name": "a temporary full charge",
+   "rows": ["t0", "t70", "t90"]
+  },
+  {
+   "name": "HyperBoost without the last acknowledgement",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read7070"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost with manual fans",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p90of4read7171"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "closes a preset at a restore setter",
+   "rows": ["r3d1p0", "r3d1p1", "r3d1p90of80read0000"],
+   "needs": "hyperboost"
   }
  ]
 }

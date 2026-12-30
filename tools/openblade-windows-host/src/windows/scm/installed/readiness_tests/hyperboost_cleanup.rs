@@ -1618,6 +1618,57 @@ mod under_a_stalled_observer {
     }
 }
 
+/// A suspend's exit that stopped between its setters is looked at after the
+/// resume, for the session that entered, though no user asked for it. Balanced
+/// ends the ownership and owes that session its saved settings, as a confirmed
+/// exit does; HyperBoost still on stays owned. No look sends a setter.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn a_look_closes_a_suspend_exit_that_stopped() {
+    use crate::installed::readiness::mailbox_read::MailboxSource;
+    for landed in [true, false] {
+        let rig = owned_with_cleanup().await;
+        let (rows, before) = (journal(&rig).len(), writes(&rig));
+        assert_eq!(owed(&rig), None);
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            if landed {
+                state.corrupt_ack = Some(before + 2);
+            } else {
+                state.fail_write = Some(before + 1);
+            }
+        }
+        suspend(&rig);
+        let scope = CleanupScope::LowPower {
+            generation: rig.custody.lifecycle.low_power().unwrap().generation,
+        };
+        let mailbox = MailboxSource::Reader(rig.reader.clone());
+        rig.runtime
+            .exit_owned_hyperboost_for(&mailbox, scope, Instant::now() + HANG_GUARD)
+            .await
+            .unwrap();
+        assert!(pending(&rig) && owns(&rig), "{landed}");
+        let (open, written) = (journal(&rig).len(), writes(&rig));
+        assert_eq!(written, before + if landed { 2 } else { 1 });
+        let look = || async {
+            let settle = rig.source.lock().await.settle_open_row().unwrap();
+            rig.held(HeldClock::Keep, settle).await.unwrap();
+        };
+        look().await;
+        assert!(pending(&rig), "nothing is read in low power");
+        resume(&rig);
+        look().await;
+        let last = journal(&rig).pop().unwrap();
+        assert_eq!(journal(&rig).len(), open + 1, "{landed}");
+        assert_eq!(last["progress"], 90);
+        assert_eq!(last["request"], journal(&rig)[rows]["request"]);
+        assert_eq!(writes(&rig), written, "{landed}");
+        assert!(!pending(&rig));
+        assert_eq!(owns(&rig), !landed);
+        assert_eq!(owed(&rig).is_some(), landed);
+    }
+}
+
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "hyperboost_display_off.rs"]
 mod display_off;

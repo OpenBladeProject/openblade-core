@@ -611,11 +611,11 @@ public sealed class NativeThermalHistoryTests : IDisposable
         }
     }
 
-    // Rows that close an interrupted fan change after reading the fans; the Rust reader
-    // (fan_history.rs) consumes the same vector. Manual fans it proves are an obligation
-    // to hand back exactly as a row at 30, and every other history here retires.
+    // Rows that close an interrupted fan, performance or battery change after a read-only
+    // look; the Rust reader (fan_history.rs) consumes the same vector. Manual fans it proves
+    // are an obligation to hand back exactly as a row at 30, and every other history retires.
     [Fact]
-    public void ReconciledFanRowsReadAndClassifyAsTheRustReaderReadsThem()
+    public void ReconciledRowsReadAndClassifyAsTheRustReaderReadsThem()
     {
         using var vector = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "thermal-reconcile-v1.json")));
         var v = vector.RootElement;
@@ -625,7 +625,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] active = Owner(files, record, new string('7', 64));
         var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         var accepted = v.GetProperty("accepted").EnumerateArray().ToArray();
-        Assert.True(accepted.Length >= 15);
+        Assert.True(accepted.Length >= 34);
         foreach (var c in accepted)
         {
             string name = c.GetProperty("name").GetString()!;
@@ -648,7 +648,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
             }
         }
         var refused = v.GetProperty("refused").EnumerateArray().ToArray();
-        Assert.True(refused.Length >= 32);
+        Assert.True(refused.Length >= 54);
         foreach (var c in refused)
         {
             string name = c.GetProperty("name").GetString()!;

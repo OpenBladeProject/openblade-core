@@ -839,7 +839,7 @@ async fn fans_of_an_interrupted_change_are_not_the_exact_saved_setting() {
         let mut s = rig.port.state.lock().unwrap();
         (s.change_power_past_write, s.actual) = (None, actual);
     }
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
     observed(&rig, 1).await;
     assert!(rig.storage.outstanding_fan());

@@ -104,7 +104,7 @@ async fn battery_profile_fans_enter_on_unplug_and_return_on_replug() {
 /// The look at an interrupted fan change that a serving tick takes before its
 /// reconciliation.
 async fn look(rig: &Rig) {
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
 }
 
@@ -143,7 +143,7 @@ async fn a_replug_during_the_unplugs_fan_entry_is_reconciled_in_the_next_tick() 
     assert_eq!(device(&rig), ([0; 2], [0; 2]));
     assert!(!rig.storage.outstanding_fan());
     // Nothing more is owed, and no later look finds anything.
-    rig.runtime.age_fan_look(std::time::Duration::ZERO);
+    rig.runtime.age_row_look(std::time::Duration::ZERO);
     let from = sent(&rig);
     look(&rig).await;
     tick(&rig).await;

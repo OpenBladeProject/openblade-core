@@ -1169,12 +1169,12 @@ impl StatusSource for GuardedStatus {
         Ok(status.with_one_shot_message(&message))
     }
     #[cfg(feature = "service-fan-mutation-v2")]
-    fn settle_fans(&mut self) -> Option<super::Reconciling> {
+    fn settle_open_row(&mut self) -> Option<super::Reconciling> {
         let runtime = self.mutation.clone()?;
         let publisher = self.inner.publisher.clone()?;
         let mailbox = self.mailbox.clone();
         Some(Box::pin(async move {
-            if runtime.settle_fans(&mailbox).await? {
+            if runtime.settle_open_row(&mailbox).await? {
                 let latest = publisher.borrow().active.clone();
                 publish_reconciled(&publisher, &mailbox, latest)?;
             }

@@ -3164,7 +3164,7 @@ fn changes_pair(permit: &dyn crate::discovery::performance::mutation::Permit) ->
     if permit.fan_stop_entry().is_some() {
         return false;
     }
-    !permit.settles_fans()
+    permit.settles().is_none()
 }
 
 #[cfg(feature = "service-thermal-mutation-v1")]

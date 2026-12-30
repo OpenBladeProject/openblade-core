@@ -106,6 +106,20 @@ impl BatteryRecord {
     pub fn valid_progress(&self, p: u8) -> bool {
         matches!(p, 0 | 6 | 60 | 61 | 62 | 63)
     }
+    /// The settled progress a Reconciled row (`fan_history::RECONCILED`)
+    /// stands for: 62 where the charge policy read as the target, 6 where it
+    /// read as the baseline, and `None` for any other value. It is one
+    /// register, read twice, so `observed` holds `[policy, 0]` both times.
+    pub fn reconciles(&self, reading: &crate::fan_history::Reconciled) -> Option<u8> {
+        let [[policy, zero], other] = reading.observed;
+        if !matches!(reading.of, 60 | 61) || zero != 0 || other != [policy, zero] {
+            None
+        } else if policy == self.target {
+            Some(62)
+        } else {
+            (policy == self.baseline).then_some(6)
+        }
+    }
     // 63 is an independently observed unchanged destination; it has no setter ACK.
     pub fn follows(&self, p: u8, n: u8) -> bool {
         matches!((p, n), (0, 6) | (0, 60) | (60, 61) | (61, 62))

@@ -348,15 +348,23 @@ impl Storage {
             if s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
                 return Err(denied());
             }
-            let mut largest = entry.clone();
-            largest.progress = if largest.tfc.is_some() { 72 } else { 62 };
+            // A temporary charge has no Reconciled row, and none of its rows is
+            // wider than its 72.
+            let largest = if entry.tfc.is_some() {
+                Entry {
+                    progress: 72,
+                    ..entry.clone()
+                }
+            } else {
+                entry.widest_row()
+            };
             let row = serde_json::to_vec(&largest)?.len() + 1;
             // Preserve exact original fan handback rows as well as its transaction IDs.
             let mut retained = 0usize;
             crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
                 if e.fan.is_some() {
                     if e.owns_fans() {
-                        retained = (serde_json::to_vec(&e.widest_fan_row())?.len() + 1) * 6;
+                        retained = (serde_json::to_vec(&e.widest_row())?.len() + 1) * 6;
                     } else if e.ends_fans() {
                         retained = 0;
                     }
@@ -413,6 +421,7 @@ impl Storage {
             s.intent_append_failed = matches!(entry.progress, 60 | 70);
             return Err(e);
         }
+        s.look = None;
         s.journal = Some(bytes);
         s.appends.record(started.elapsed());
         if entry.progress == 0
