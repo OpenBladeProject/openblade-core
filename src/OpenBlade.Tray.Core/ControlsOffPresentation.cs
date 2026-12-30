@@ -29,6 +29,8 @@ internal static class ControlsOffPresentation
             "Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.ChangesNotSupported => TrayText.Get(
             "Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on."),
+        ControlsOffReason.TakeoverRefused => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t confirm the records that another version of OpenBlade left on this computer. Restarting won’t turn them back on. Install the newest version of OpenBlade. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null),
     };
 }

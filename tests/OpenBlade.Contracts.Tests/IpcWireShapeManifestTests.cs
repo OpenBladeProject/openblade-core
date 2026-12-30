@@ -113,7 +113,7 @@ public sealed class IpcWireShapeManifestTests
             // Protocol 94 admits GPU Boost in Custom levels; JSON fields and types are unchanged.
             94 => "29127152A437C5080B84BE0AF1C8B7E77744B278C344564BC05996E9423677B2",
             // Protocol 95 adds ServiceStatusSnapshot.ControlsOffReason and its enum.
-            95 => "C5459D9652DBAD6BA9998AB6EC10BE3FFB53FCE81B9CC78AD10E686545BCB69F",
+            95 => "7FF5CEACDE9EE2CA8F24B60860031811927EF0BA6C478033E1CAEAA68A778664",
             _ => null,
         };
 

@@ -507,6 +507,7 @@ type enum OpenBlade.Contracts.ControlsOffReason
   field const OpenBlade.Contracts.ControlsOffReason SessionInterrupted = 1
   field const OpenBlade.Contracts.ControlsOffReason SessionRecordFull = 3
   field const OpenBlade.Contracts.ControlsOffReason SessionRecordUnreadable = 2
+  field const OpenBlade.Contracts.ControlsOffReason TakeoverRefused = 11
 type enum OpenBlade.Contracts.CoolingPadAutoProfile
   field System.Int32 value__
   field const OpenBlade.Contracts.CoolingPadAutoProfile Balanced = 1

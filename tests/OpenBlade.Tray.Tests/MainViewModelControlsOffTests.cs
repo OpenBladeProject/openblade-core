@@ -52,6 +52,18 @@ public sealed partial class MainViewModelTests
             ControlsOffPresentation.Message(ControlsOffReason.ChangesNotSupported));
     }
 
+    // A newer version may read the records, so it comes first. Nothing promises
+    // that it does.
+    [Theory]
+    [InlineData("en-US", "Laptop controls are off because OpenBlade couldn’t confirm the records that another version of OpenBlade left on this computer. Restarting won’t turn them back on. Install the newest version of OpenBlade. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file.")]
+    [InlineData("ru-RU", "Управление ноутбуком отключено, поскольку OpenBlade не удалось подтвердить записи, которые оставила на этом компьютере другая версия OpenBlade. Перезагрузка не поможет. Установите самую новую версию OpenBlade. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.")]
+    [InlineData("zh-CN", "由于 OpenBlade 无法确认另一个 OpenBlade 版本在这台电脑上留下的记录，笔记本控制功能已禁用。重新启动后也不会恢复。请安装最新版本的 OpenBlade。如果控制功能仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。")]
+    public void ControlsOffMessage_NamesTheNewestVersionForRecordsOfAnotherOne(string culture, string message)
+    {
+        using var scope = new CultureScope(culture);
+        Assert.Equal(message, ControlsOffPresentation.Message(ControlsOffReason.TakeoverRefused));
+    }
+
     [Theory]
     [InlineData("zh-CN", "“导出诊断信息”", "“报告问题”", "修复安装")]
     [InlineData("ru-RU", "«Экспорт диагностики»", "«Сообщить о проблеме»", "восстановите установку")]
@@ -157,6 +169,7 @@ public sealed partial class MainViewModelTests
 
     // One status event per reason, recorded from the native Service
     // (`writes_blocked_reasons::recorded`), through the strict codec to the page text.
+    // Only the managed Service gives the last reason: the next test shows that one.
     [Fact]
     public async Task NativeControlsOffFrames_ShowTheirReason()
     {
@@ -164,7 +177,7 @@ public sealed partial class MainViewModelTests
         string path = Path.Combine(AppContext.BaseDirectory, "controls-off-native-frames.json");
         JsonArray frames = JsonNode.Parse(await File.ReadAllTextAsync(path))!["frames"]!.AsArray();
         Assert.Equal(
-            Enum.GetValues<ControlsOffReason>(),
+            Enum.GetValues<ControlsOffReason>().Where(reason => reason != ControlsOffReason.TakeoverRefused),
             frames.Select(frame => (ControlsOffReason)(int)frame!["reason"]!));
 
         foreach (JsonNode? frame in frames)
@@ -197,6 +210,37 @@ public sealed partial class MainViewModelTests
                 Assert.Equal(check, viewModel.ShowHardwareControlStateCheck);
             }
         }
+    }
+
+    // A managed Service that did not take over the laptop (`BlockedService.CreateStatus`)
+    // has verified no laptop. The Tray must not say that there is none, and offers
+    // the export that the text asks for.
+    [Fact]
+    public async Task AServiceThatDidNotTakeOverTheLaptopIsNotShownAsAMissingOne()
+    {
+        using var culture = new CultureScope("en-US");
+        var client = new FakeServiceClient();
+        var dispatcher = new RecordingDispatcher();
+        await using var viewModel = new MainViewModel(client, dispatcher);
+        await viewModel.StartAsync();
+        await PushAsync(client, dispatcher, CreateStatus(verified: false, blocked: true) with
+        {
+            Revision = 0,
+            ActivePowerSource = PowerSource.ExternalUnknown,
+            ControlsOffReason = ControlsOffReason.TakeoverRefused,
+        });
+
+        string expected = ControlsOffPresentation.Message(ControlsOffReason.TakeoverRefused);
+        Assert.Equal(expected, viewModel.ControlsOffMessage);
+        Assert.Equal(expected, viewModel.HardwareControlUnavailableMessage);
+        Assert.Equal(expected, viewModel.LightingControlUnavailableMessage);
+        Assert.Equal("Controls unavailable", viewModel.ProfileStateLabel);
+        Assert.True(viewModel.IsReadinessWarning);
+        Assert.False(viewModel.IsReadinessError);
+        Assert.False(viewModel.CanControlHardware);
+        Assert.False(viewModel.CanCheckCurrentState);
+        Assert.False(viewModel.ShowHardwareControlStateCheck);
+        Assert.True(viewModel.ExportDiagnosticsCommand.CanExecute(null));
     }
 
     // The native service names a write it could not confirm, and Check current state

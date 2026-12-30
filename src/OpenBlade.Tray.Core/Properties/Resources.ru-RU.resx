@@ -1979,4 +1979,7 @@
   <data name="Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on." xml:space="preserve">
     <value>Управление ноутбуком отключено, поскольку эта версия OpenBlade пока только показывает настройки этого ноутбука и не может их изменять. Перезагрузка не поможет.</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade couldn’t confirm the records that another version of OpenBlade left on this computer. Restarting won’t turn them back on. Install the newest version of OpenBlade. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
+    <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось подтвердить записи, которые оставила на этом компьютере другая версия OpenBlade. Перезагрузка не поможет. Установите самую новую версию OpenBlade. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
+  </data>
 </root>

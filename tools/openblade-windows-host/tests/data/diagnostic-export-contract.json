@@ -73,6 +73,10 @@
       [
         "ChangesNotSupported",
         10
+      ],
+      [
+        "TakeoverRefused",
+        11
       ]
     ],
     "CustomPerformanceLevel": [

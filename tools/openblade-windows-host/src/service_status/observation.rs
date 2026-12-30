@@ -53,8 +53,9 @@ pub(crate) mod subsystem {
 }
 
 /// The contract's `ControlsOffReason`, for `controlsOffReason`: why every
-/// laptop control stays off until this process ends. Managed has no such state
-/// and always publishes 0.
+/// laptop control stays off until this process ends. A managed Service that
+/// runs the laptop publishes 0. One that may not take it over publishes 11
+/// (`TakeoverRefused`), which no native Service does: it does not start then.
 #[cfg(feature = "service-mailbox-observation-v1")]
 #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
