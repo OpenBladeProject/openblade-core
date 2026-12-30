@@ -405,7 +405,7 @@ function Get-OpenBladePackageRoles {
         $image = Join-Path $Images "$($role.binary).exe"
         if ($null -ne $Signer) {
             [void](Assert-OpenBladeNativeRoleImage -Role $role -Images $Images -Revision $Revision -Nonce $provenance.buildNonce `
-                    -Compiler $provenance.compiler[0] -PrivatePath @($Repository, $env:USERPROFILE))
+                    -ProductVersion $provenance.productVersion -Compiler $provenance.compiler[0] -PrivatePath @($Repository, $env:USERPROFILE))
             Remove-Item -LiteralPath (Join-Path $Images "$($role.binary).record")
         }
         [ordered]@{

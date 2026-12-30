@@ -138,7 +138,7 @@ try {
                 })
             foreach ($name in @('NOTICE.txt', 'source.zip', 'crates.zip')) { Write-Fixture (Join-Path $Output "OpenBlade.NativeRoles.$name") $name }
             Write-Fixture (Join-Path $Output 'OpenBlade.NativeRoles.provenance.json') (ConvertTo-Json -Depth 5 -InputObject ([ordered]@{
-                        sourceRevision = & git -C $Repository rev-parse HEAD; buildNonce = 'nonce'; compiler = @('rustc'); roles = $roles }))
+                        productVersion = 'stated'; sourceRevision = & git -C $Repository rev-parse HEAD; buildNonce = 'nonce'; compiler = @('rustc'); roles = $roles }))
             if ($case.ContainsKey('OnRoles')) { & $case.OnRoles $Output }
         }
         function Invoke-OpenBladeNativeRoleReader {
@@ -147,8 +147,8 @@ try {
             foreach ($role in $case.Roles) { Write-Fixture (Join-Path $Images "$role.record") 'record' }
         }
         function Assert-OpenBladeNativeRoleImage {
-            param([psobject]$Role, [string]$Images, [string]$Revision, [string]$Nonce, [string]$Compiler, [string[]]$PrivatePath)
-            Assert-True ($Revision -ceq $fixture.Revision -and $Nonce -ceq 'nonce' -and $Compiler -ceq 'rustc' -and
+            param([psobject]$Role, [string]$Images, [string]$Revision, [string]$Nonce, [string]$ProductVersion, [string]$Compiler, [string[]]$PrivatePath)
+            Assert-True ($Revision -ceq $fixture.Revision -and $Nonce -ceq 'nonce' -and $ProductVersion -ceq 'stated' -and $Compiler -ceq 'rustc' -and
                 ($PrivatePath -join '|') -ceq "$repo|$env:USERPROFILE") 'A signed role must be checked against its own provenance.'
             $steps.Add("check signed $($Role.role)")
         }
