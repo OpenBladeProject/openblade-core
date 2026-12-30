@@ -82,6 +82,22 @@ mod thermal_presets;
 mod unclassified_external;
 #[path = "unconfirmed_writes.rs"]
 mod unconfirmed_writes;
+// The set the other Tray recordings of the full status come from
+// (`control_readings::recorded_frames`).
+#[cfg(all(
+    feature = "service-special-key-bindings-v1",
+    feature = "service-lighting-restore-v1",
+    feature = "service-fan-stop-v1",
+    feature = "service-brightness-hid-usage-v1",
+    feature = "service-hyperboost-v1",
+    feature = "service-gpu-clock-tuning-v1",
+    feature = "service-thermal-convergence-v1",
+    feature = "service-fan-curve-v1",
+    feature = "service-diagnostics-export-v1",
+    not(feature = "service-dynamic-lighting-v1")
+))]
+#[path = "write_block_frames.rs"]
+mod write_block_frames;
 #[path = "writes_blocked_reasons.rs"]
 mod writes_blocked_reasons;
 use crate::discovery::performance::{
