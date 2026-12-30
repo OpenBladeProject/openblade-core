@@ -289,9 +289,6 @@ pub(super) enum Debt {
     Owed {
         classes: Classes,
         attempts: u8,
-        /// The change's lighting write may have been submitted and was not
-        /// confirmed, so no retry of it writes lighting again.
-        lighting_spent: bool,
     },
 }
 impl Debt {
@@ -300,7 +297,6 @@ impl Debt {
         Self::Owed {
             classes,
             attempts: 0,
-            lighting_spent: false,
         }
     }
 }
@@ -416,8 +412,6 @@ struct Reconcile<'a> {
     // (`thermal_drift`).
     mode: thermal_drift::Mode,
     resume: bool,
-    // `Debt::Owed::lighting_spent` of the change it runs for.
-    lighting_spent: bool,
     // A convergence attempt's scope: only its declared subsystems run, and
     // each write is admitted by its reservation (`convergence_loop`).
     #[cfg(feature = "service-thermal-convergence-v1")]
@@ -458,9 +452,6 @@ struct Reconciled {
     // A step had not finished at the bound (`RECONCILE_MARGIN`) and was not
     // a deferral: its worker may still submit.
     unfinished: bool,
-    // The change's lighting write, by this reconciliation or an earlier one
-    // of it, may have been submitted and was not confirmed.
-    lighting_spent: bool,
     // The last step that needed a change was refused with nothing of it
     // possibly submitted, as managed's last attempt is KnownNotApplied
     // (`ThermalTransitionExecutor.Disposition`): the convergence loop's
@@ -482,18 +473,12 @@ impl Reconciled {
     /// retried, so renewals while the laptop sleeps never exhaust it and the
     /// deferred step is not dropped.
     fn after(&self, classes: Classes, attempts: u8) -> Debt {
-        let lighting_spent = self.lighting_spent;
         if self.deferred {
-            Debt::Owed {
-                classes,
-                attempts,
-                lighting_spent,
-            }
+            Debt::Owed { classes, attempts }
         } else if self.retry && attempts < RETRIES {
             Debt::Owed {
                 classes,
                 attempts: attempts + 1,
-                lighting_spent,
             }
         } else {
             Debt::Settled
@@ -505,11 +490,7 @@ impl Reconciled {
     /// transient refusal with nothing possibly submitted may be retried; a
     /// possible submission fences the store and is never replayed.
     #[cfg(feature = "service-hyperboost-v1")]
-    fn exit_unsettled(
-        exit: hyperboost::LifecycleExit,
-        storage: &Storage,
-        lighting_spent: bool,
-    ) -> Self {
+    fn exit_unsettled(exit: hyperboost::LifecycleExit, storage: &Storage) -> Self {
         let stepped = exit.stepped;
         Self {
             applied: false,
@@ -519,7 +500,6 @@ impl Reconciled {
             deferred: false,
             read: Classes::of(stepped.class),
             unfinished: exit.unfinished,
-            lighting_spent,
             #[cfg(feature = "service-thermal-convergence-v1")]
             refused_last: !exit.possible,
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -668,7 +648,7 @@ impl Runtime {
             Err(error) => {
                 record(prior);
                 if is_competing_controller(&error) {
-                    self.drop_for_controller(&sid, caller.session);
+                    self.drop_for_controller(&sid, caller.session, &error);
                 }
                 return Ok((
                     Outcome::blocked(format!(
@@ -705,7 +685,6 @@ impl Runtime {
         let Debt::Owed {
             classes: owed,
             attempts,
-            lighting_spent,
         } = debt
         else {
             return stored(idle);
@@ -772,7 +751,6 @@ impl Runtime {
                     status,
                     mode,
                     resume: false,
-                    lighting_spent,
                     #[cfg(feature = "service-thermal-convergence-v1")]
                     scope: None,
                 },
@@ -960,7 +938,6 @@ impl Runtime {
                     status,
                     mode,
                     resume: false,
-                    lighting_spent: false,
                     #[cfg(feature = "service-thermal-convergence-v1")]
                     scope: None,
                 },
@@ -978,7 +955,6 @@ impl Runtime {
             Debt::Owed {
                 classes: combined,
                 attempts: reconciled.spent(),
-                lighting_spent: reconciled.lighting_spent,
             }
         } else {
             match prior {
@@ -1024,12 +1000,9 @@ impl Runtime {
             status,
             mode,
             resume,
-            lighting_spent,
             #[cfg(feature = "service-thermal-convergence-v1")]
             scope,
         } = step;
-        #[cfg(feature = "service-lighting-restore-v1")]
-        let mut lighting_spent = lighting_spent;
         // One drift decision for both steps, from the first step's own
         // fresh reading (`thermal_drift::Transition`). The user's startup
         // reconciliation applies over drift, whatever its cause; any resume
@@ -1114,7 +1087,7 @@ impl Runtime {
         #[cfg(feature = "service-hyperboost-v1")]
         let boundary = match boundary {
             Some(exit) if !exit.settled => {
-                return Ok(Reconciled::exit_unsettled(exit, storage, lighting_spent));
+                return Ok(Reconciled::exit_unsettled(exit, storage));
             }
             boundary => boundary,
         };
@@ -1326,18 +1299,11 @@ impl Runtime {
                 session: caller.session,
                 classes,
                 mode: caused,
-                spent: lighting_spent,
                 deadline,
             };
             let followed = self
                 .lighting_step(mailbox, storage, bound, step, &drawn)
                 .await?;
-            if let Some((step, true)) = &followed.step
-                && step.outcome.status != 1
-            {
-                lighting_spent = true;
-                self.spend_lighting(step.class);
-            }
             unfinished = followed.unfinished;
             deferred = followed.step.is_none();
             steps.extend(followed.step);
@@ -1458,7 +1424,6 @@ impl Runtime {
             deferred,
             read,
             unfinished,
-            lighting_spent,
             #[cfg(feature = "service-thermal-convergence-v1")]
             refused_last,
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1758,13 +1723,15 @@ impl Runtime {
     ///
     /// Only captures take this path. A step whose own authorization a
     /// controller refuses inside `reconcile_locked` spends a retry instead.
-    pub(super) fn drop_for_controller(&self, sid: &str, session: u32) {
+    pub(super) fn drop_for_controller(&self, sid: &str, session: u32, error: &io::Error) {
         self.startup
             .borrow_mut()
             .insert(sid.to_owned(), Startup::Ended);
         self.end_battery_startup(sid);
         #[cfg(feature = "service-lighting-restore-v1")]
-        self.lose_lighting_to_controller(sid);
+        self.lose_lighting_to_controller(sid, error);
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
+        let _ = error;
         self.owe((sid.to_owned(), session), Debt::Settled);
         #[cfg(feature = "service-power-observation-v1")]
         self.drop_power();

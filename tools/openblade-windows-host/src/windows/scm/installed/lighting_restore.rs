@@ -100,8 +100,9 @@ pub(super) struct Ownership {
     /// confirmed baseline, so reading that Off back is no external change
     /// (`latches`).
     own_off: Cell<bool>,
-    /// Another controller, or a failed look for one, kept OpenBlade from the
-    /// keyboard since it last lit it (`Runtime::keep_external_off`).
+    /// Another controller kept OpenBlade from the keyboard since OpenBlade's
+    /// own lighting was last confirmed (`Runtime::keep_external_off`,
+    /// `Session::confirmed`).
     yielded: Cell<bool>,
     /// A message for the next origin step to publish.
     notice: Cell<Option<&'static str>>,
@@ -343,6 +344,7 @@ impl Runtime {
             .ownership
             .set_explicit(lit && lighting.renderer().is_some());
         lighting.ownership.pause.set(None);
+        lighting.confirmed();
         self.clear_lighting_drift();
     }
 
@@ -357,7 +359,6 @@ impl Runtime {
     /// Clears the latch (an applied request or recovery, or the policy
     /// enabled), publishing the change.
     pub(super) fn clear_lighting_drift(&self) {
-        self.lighting.ownership.set_yielded(false);
         if self.set_lighting_drift(false) {
             self.lighting.republish.set(true);
         }
@@ -490,7 +491,7 @@ impl Runtime {
     pub(super) fn yield_lighting(&self, decision: Yield) -> bool {
         let lighting = &self.lighting;
         let ownership = &lighting.ownership;
-        if decision.controller || decision.warning {
+        if decision.controller {
             ownership.set_yielded(true);
         }
         if decision.relinquishes() || (decision.yields() && decision.controller) {
@@ -547,14 +548,15 @@ impl Runtime {
     /// Managed's periodic `RestoreLightingRendererAsync` (14428-14727), on
     /// the origin tick under the gate the tick holds, in managed's order:
     ///
-    /// 1. a pause, the low-power gate or a latched doubt returns; a
-    ///    delegated keyboard drops the candidate;
+    /// 1. a pause or the low-power gate returns; a delegated keyboard drops
+    ///    the candidate;
     /// 2. the candidate: the pending one for the console pair (one a change
     ///    armed beside a controller ends with the policy), or, with the
     ///    policy on and the latch set, the correction
     ///    `LastKnownLighting ?? desired`;
     /// 3. any suppression returns without a write;
-    /// 4. a yield relinquishes or pauses (`yield_lighting`);
+    /// 4. a yield relinquishes or pauses (`yield_lighting`), and a write in
+    ///    doubt is only read, so the next tick may go on;
     /// 5. an unclassified power class keeps the candidate;
     /// 6. an Off candidate writes only if the keyboard does not read Off;
     /// 7. an owned renderer is kept unless this is a correction or a change's
@@ -563,7 +565,8 @@ impl Runtime {
     /// 8. the candidate is applied, forced with the policy on.
     ///
     /// The candidate is consumed before the write. A write refused before
-    /// submission owes it again (Deferred); one that failed or may have been
+    /// submission, as one held for an earlier doubt is, owes it again
+    /// (Deferred); one that failed or may have been
     /// submitted publishes `Faulted` and is not retried, and an uncertain one
     /// latched the doubt, which the next request resolves read-only. Only
     /// fatal admission evidence is an error.
@@ -573,7 +576,7 @@ impl Runtime {
             return Ok(());
         };
         let lighting = &self.lighting;
-        if self.write_pause(reader).is_some() || self.lighting_low_power() || lighting.latched() {
+        if self.write_pause(reader).is_some() || self.lighting_low_power() {
             return Ok(());
         }
         let Some((sid, session)) = self.console.get().and_then(|read| read()) else {
@@ -637,6 +640,18 @@ impl Runtime {
                 }
             };
         let deadline = Instant::now() + RESTORE_BUDGET;
+        if lighting.latched() {
+            let read = self
+                .resolve_lighting_doubt(reader, storage, fresh, deadline)
+                .await?;
+            let (brightness, logo) = read.reading();
+            reader.record_lighting(brightness, logo);
+            lighting.republish.set(true);
+            if !lighting.latched() {
+                lighting.ownership.due_now();
+            }
+            return Ok(());
+        }
         let power = match self
             .classify_power(reader, &storage, &fresh, deadline)
             .await?

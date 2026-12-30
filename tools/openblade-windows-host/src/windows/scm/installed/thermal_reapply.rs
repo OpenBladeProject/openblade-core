@@ -208,7 +208,7 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {
                 if is_competing_controller(&error) {
-                    self.drop_for_controller(&sid, caller.session);
+                    self.drop_for_controller(&sid, caller.session, &error);
                 }
                 return Ok(Reapplied::blocked(format!(
                     "Saved configuration or the current session is unavailable: {error}"
@@ -315,7 +315,6 @@ impl Runtime {
                     status,
                     mode: thermal_drift::Mode::Overwrite,
                     resume: false,
-                    lighting_spent: false,
                     scope: Some(Arc::new(Drifted {
                         performance,
                         fans: targets.contains(&FANS),

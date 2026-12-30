@@ -133,6 +133,8 @@ impl Runtime {
         if stored.outcome.status != STORED {
             return stored;
         }
+        // The user set the lighting, which is not what was in doubt.
+        self.lighting.doubted.set(None);
         *self.lighting.pending.borrow_mut() = Some(Pending {
             pair: Some((sid.into(), session)),
             settings: None,
@@ -155,7 +157,8 @@ impl Runtime {
     /// 2. a generation no longer current and suspending (`STALE`);
     /// 3. the renderer ends without a write, kept as the lifecycle
     ///    candidate;
-    /// 4. a delegated keyboard or a latched doubt (`UNAUTHORIZED`);
+    /// 4. a delegated keyboard or an earlier write in doubt (`UNAUTHORIZED`,
+    ///    managed 13667);
     /// 5. the cleanup admission for the generation, which refuses a
     ///    competing controller or a detection warning (`BLOCKED`);
     /// 6. the Off job, within what is left of the share (`EXHAUSTED` when
@@ -216,7 +219,7 @@ impl Runtime {
             return Ok(standby::NO_PORT);
         };
         reader.custody().verify_integrity()?;
-        if self.lighting.latched() || self.standby_delegated(reader)? {
+        if self.lighting.latched() || self.lighting_held(None) || self.standby_delegated(reader)? {
             return Ok(standby::UNAUTHORIZED);
         }
         let scope = CleanupScope::LowPower { generation };
@@ -234,6 +237,7 @@ impl Runtime {
                 // so reading it back later is no external change, and an
                 // earlier one is acknowledged.
                 self.lighting.ownership.confirmed_own_off();
+                self.lighting.confirmed();
                 self.clear_lighting_drift();
                 standby::CONFIRMED
             }

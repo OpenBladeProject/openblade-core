@@ -154,6 +154,11 @@ const PARTIAL: &str = "The lighting transition stopped after partial submission.
 #[cfg(feature = "service-lighting-policy-v1")]
 const UNRESOLVED_APPLY: &str =
     "The saved lighting could not be resolved; lighting was not changed.";
+/// No automatic cause writes lighting while an earlier write is in doubt
+/// (`Runtime::lighting_held`). It holds back a new change as well, so it does
+/// not say that something was sent.
+#[cfg(feature = "service-lighting-restore-v1")]
+const HELD: &str = "The keyboard lighting was not changed because an earlier lighting change could not be confirmed. Set the lighting again if the keyboard does not show it.";
 /// An apply that resolved the desired lighting at one power class and found
 /// another when its job classified power.
 #[cfg(feature = "service-lighting-policy-v1")]
@@ -226,6 +231,10 @@ pub(super) struct Session {
     /// unconfirmed: the next request resolves it read-only. While it is set
     /// nothing owns the renderer (`latch`), so no keepalive frame goes.
     doubt: Cell<bool>,
+    /// The write that ended in doubt, until `Runtime::lighting_held` or a
+    /// confirmed or explicit write ends it: the one record of it, set only by
+    /// `latch`. It outlives the read that clears `doubt`.
+    doubted: Cell<Option<Doubt>>,
     /// The 00/86 layout byte this session read: managed reads it once per
     /// port session, before the first lit write.
     layout: Cell<Option<u8>>,
@@ -286,14 +295,6 @@ pub(super) struct Session {
         feature = "service-profile-triggers-v1"
     ))]
     started: RefCell<super::Started>,
-    /// The class and the Windows power generation at which a reconciliation's
-    /// lighting write last ended unconfirmed (`Runtime::lighting_spent_at`).
-    /// The class is unknown when the bound dropped the step.
-    #[cfg(all(
-        feature = "service-lighting-restore-v1",
-        feature = "service-profile-triggers-v1"
-    ))]
-    spent: Cell<Option<(Option<i32>, u64)>>,
     /// The renderer owned now was drawn by that recovery and has not yet had a
     /// frame confirmed written: a frame of it refused unsent owes none again,
     /// so a persistent refusal is not retried without bound (managed
@@ -354,6 +355,20 @@ struct Owner {
     boundary: Option<u64>,
     /// An animated renderer's stream; `None` for Static.
     stream: Option<Stream>,
+    /// The power class it was last drawn at, for a frame that ends in doubt.
+    class: Option<i32>,
+}
+
+/// Where a lighting write ended in doubt, managed's pending lighting
+/// confirmation (`PendingWriteConfirmationTracker`).
+#[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "service-lighting-restore-v1"), allow(dead_code))]
+struct Doubt {
+    /// The Windows power generation, and the class; `None` when unknown.
+    generation: Option<u64>,
+    class: Option<i32>,
+    /// It wrote Off, the one lighting a read confirms.
+    off: bool,
 }
 
 #[path = "lighting_hosted.rs"]
@@ -460,20 +475,38 @@ impl Session {
     /// Latches the doubt and ends the renderer: nothing owns what an
     /// unconfirmed submission left, so no keepalive draws over it, and the
     /// request after the resolution draws anew.
-    fn latch(&self) {
+    fn latch(&self, doubt: Doubt) {
         self.doubt.set(true);
+        self.doubted.set(Some(doubt));
         self.retire();
     }
 
-    /// A complete read-only resolution clears the latch.
-    fn resolve(&self) {
+    /// A complete read-only resolution, which found the keyboard Off or not,
+    /// clears the latch. It ends the doubt only of an Off it finds: a lit
+    /// effect has no readback.
+    fn resolve(&self, off: bool) {
         self.doubt.set(false);
+        if off && self.doubted.get().is_some_and(|doubt| doubt.off) {
+            self.doubted.set(None);
+        }
     }
 
-    /// Holds the session for one job that may submit (`Claim`).
-    fn claim(&self) -> Claim<'_> {
+    /// A lighting job, which reads the keyboard before it writes, confirmed
+    /// OpenBlade's own lighting: nothing is in doubt, and the keyboard is no
+    /// longer as another controller left it. A keepalive or stream frame says
+    /// neither: it reads nothing.
+    fn confirmed(&self) {
+        self.doubted.set(None);
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.ownership.set_yielded(false);
+    }
+
+    /// Holds the session for one job that may submit (`Claim`), which leaves
+    /// `doubt` when nothing confirms it.
+    fn claim(&self, doubt: Doubt) -> Claim<'_> {
         Claim {
             session: self,
+            doubt,
             settled: false,
         }
     }
@@ -555,6 +588,7 @@ impl Session {
                     due: now + KEEPALIVE_INTERVAL,
                     boundary,
                     stream,
+                    class: None,
                 }));
                 #[cfg(feature = "service-cooling-pad-v1")]
                 self.mirror.publish(job.take_written().as_ref());
@@ -585,16 +619,22 @@ impl Session {
 #[must_use]
 struct Claim<'a> {
     session: &'a Session,
+    doubt: Doubt,
     settled: bool,
 }
 
 impl Claim<'_> {
+    /// The power class the job classified, when the request named none.
+    fn at(mut self, class: Option<i32>) -> Self {
+        self.doubt.class = self.doubt.class.or(classified(class));
+        self
+    }
     /// The job's outcome was read: one that may have submitted unconfirmed
     /// latches the doubt.
     fn settle(mut self, in_doubt: bool) {
         self.settled = true;
         if in_doubt {
-            self.session.latch();
+            self.session.latch(self.doubt);
         }
     }
 }
@@ -602,9 +642,20 @@ impl Claim<'_> {
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
         if !self.settled {
-            self.session.latch();
+            self.session.latch(self.doubt);
         }
     }
+}
+
+/// Whether both are known and differ.
+#[cfg(feature = "service-lighting-restore-v1")]
+fn other<T: PartialEq>(then: Option<T>, now: Option<T>) -> bool {
+    then.zip(now).is_some_and(|(then, now)| then != now)
+}
+
+/// `class` unless it names none.
+fn classified(class: Option<i32>) -> Option<i32> {
+    class.filter(|&class| class != UNCLASSIFIED_EXTERNAL)
 }
 
 /// Whether an Off job may have changed the keyboard the renderer drew, so
@@ -719,9 +770,11 @@ impl LightingPermit {
     /// The power class a clear was stored at.
     #[cfg(feature = "service-lighting-policy-v1")]
     fn cleared_at(&self) -> Option<i32> {
-        if !matches!(self.intent, Intent::Save(None)) {
-            return None;
-        }
+        self.power()
+            .filter(|_| matches!(self.intent, Intent::Save(None)))
+    }
+    /// The power class the job classified and was admitted at.
+    fn power(&self) -> Option<i32> {
         match self.admission.lock().ok()?.as_ref()? {
             Admission::Stored(power) => Some(*power),
             Admission::Refused(_) => None,
@@ -1615,6 +1668,8 @@ impl Runtime {
         requested: Option<LightingSettings>,
     ) -> io::Result<(Lit, Option<Arc<LightingPermit>>)> {
         let (sid, session) = who;
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let held = self.lighting_held(Some(power));
         let desired = match requested {
             Some(requested) => requested,
             None => {
@@ -1629,6 +1684,10 @@ impl Runtime {
                 }
             }
         };
+        #[cfg(feature = "service-lighting-restore-v1")]
+        if held {
+            return Ok((Lit::refused(Outcome::blocked(HELD)), None));
+        }
         let suppressed = self.lighting.suppressions.get().any();
         let hardware = if suppressed {
             suppressed_lighting()
@@ -1656,6 +1715,44 @@ impl Runtime {
             controls::remember_lighting(&permit.storage, &desired);
         }
         Ok((lit, Some(permit)))
+    }
+
+    /// The doubt a lighting write at `class` leaves now when nothing confirms
+    /// it.
+    fn doubt_at(&self, class: Option<i32>, off: bool) -> Doubt {
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let generation = self.power_generation.get().and_then(|read| read());
+        #[cfg(not(feature = "service-profile-triggers-v1"))]
+        let generation = None;
+        Doubt {
+            generation,
+            class: classified(class),
+            off,
+        }
+    }
+
+    /// Whether a lighting write in doubt holds back every automatic one at
+    /// `class` now, as managed's pending confirmation does
+    /// (`GetWriteExclusions`, ServiceControlRuntime.cs 17314-17316 and
+    /// 19661-19668; the scoped writes, 15293; the restore, 14526; the standby
+    /// Off, 13667). Each of them sends through `apply_target` or
+    /// `standby_under_gate`, which ask here directly before; a keepalive and
+    /// the stream need a renderer, which the doubt ended. A read alone does
+    /// not end it: a matrix effect has no readback. Another power source does
+    /// (managed 18865, 19425-19433): its lighting is a new destination. So do
+    /// the user's own lighting request (`run_lighting`) and a confirmed write
+    /// (`Session::confirmed`). An unknown generation or class ends nothing.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    fn lighting_held(&self, class: Option<i32>) -> bool {
+        let Some(doubt) = self.lighting.doubted.get() else {
+            return false;
+        };
+        let now = self.doubt_at(class, false);
+        let ended = other(doubt.generation, now.generation) || other(doubt.class, now.class);
+        if ended {
+            self.lighting.doubted.set(None);
+        }
+        !ended
     }
 
     /// Whether managed's suppressions make the hardware desired lighting
@@ -1767,9 +1864,16 @@ impl Runtime {
         let admitted = fresh.clone();
         #[cfg(feature = "service-lighting-restore-v1")]
         let evidence = fresh.clone();
+        let class = match &intent {
+            #[cfg(feature = "service-lighting-policy-v1")]
+            Intent::Apply(power) => Some(*power),
+            _ => None,
+        };
         // A write job holds the session until its outcome is read, so a
         // request dropped meanwhile latches the doubt.
-        let claim = request.is_some().then(|| lighting.claim());
+        let claim = request.as_ref().map(|request| {
+            lighting.claim(self.doubt_at(class, matches!(request, Request::Off(_))))
+        });
         let permit = LightingPermit::new(self, fresh, storage, job, intent);
         let result = reader.mutate(permit.clone(), deadline).await;
         verify_retained_failure(&self.fatal)?;
@@ -1789,8 +1893,19 @@ impl Runtime {
             ),
             _ => {}
         }
+        // The lighting the user stored is not the one in doubt.
+        let class = permit.power();
+        if class.is_some() && matches!(permit.intent, Intent::Save(_)) {
+            lighting.doubted.set(None);
+        }
         if let Some(claim) = claim {
-            claim.settle(permit.job.outcome().in_doubt());
+            claim.at(class).settle(permit.job.outcome().in_doubt());
+        }
+        if reply(&permit.job).status == APPLIED {
+            lighting.confirmed();
+            if let Some(owner) = lighting.owner.borrow_mut().as_mut() {
+                owner.class = classified(class);
+            }
         }
         #[cfg(feature = "service-lighting-restore-v1")]
         self.observe_lighting_drift(
@@ -1833,7 +1948,7 @@ impl Runtime {
             registered: AtomicBool::new(false),
         });
         let claim = StandbyClaim {
-            claim: Some(self.lighting.claim()),
+            claim: Some(self.lighting.claim(self.doubt_at(None, true))),
             permit: permit.clone(),
         };
         let result = reader
@@ -1881,10 +1996,11 @@ impl Runtime {
             permit.job.outcome(),
             LightingOutcome::Observed | LightingOutcome::Malformed
         );
-        if read {
-            self.lighting.resolve();
-        }
         let confirmation = permit.job.confirmation();
+        if read {
+            self.lighting
+                .resolve(confirmation.brightness == Some(Some(0)));
+        }
         Ok(Lit {
             outcome: Outcome::blocked(PENDING),
             publish: confirmation != LightingConfirmation::default(),
@@ -1969,7 +2085,7 @@ impl Runtime {
             return Ok(());
         }
         let lighting = &self.lighting;
-        let Some((renderer, sid, session, due, animated)) =
+        let Some((renderer, sid, session, due, animated, class)) =
             lighting.owner.borrow().as_ref().map(|owner| {
                 (
                     owner.renderer,
@@ -1977,6 +2093,7 @@ impl Runtime {
                     owner.session,
                     owner.due,
                     owner.stream.is_some(),
+                    owner.class,
                 )
             })
         else {
@@ -2036,7 +2153,7 @@ impl Runtime {
             }
         };
         fresh.verify_health()?;
-        let claim = lighting.claim();
+        let claim = lighting.claim(self.doubt_at(class, false));
         let permit = LightingPermit::new(
             self,
             fresh,
@@ -2170,7 +2287,7 @@ impl Runtime {
     /// Latches the lighting doubt, as an unconfirmed submission does.
     #[cfg(feature = "service-lighting-policy-v1")]
     pub(in super::super) fn latch_lighting_for_tests(&self) {
-        self.lighting.latch();
+        self.lighting.latch(self.doubt_at(None, false));
     }
 
     /// Whether the lighting doubt is latched.

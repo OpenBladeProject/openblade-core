@@ -460,27 +460,7 @@ impl Runtime {
             Some(pair) => {
                 if std::mem::take(&mut cause.owe) {
                     // A new change at every class, as a changed report owes.
-                    let debt = Debt::Owed {
-                        classes: Classes::ALL,
-                        attempts: 0,
-                        // The adapter classification can name a change anew
-                        // after the steps that ran for it settled.
-                        #[cfg(all(
-                            feature = "service-lighting-restore-v1",
-                            feature = "service-power-observation-v1"
-                        ))]
-                        lighting_spent: cause.mode != thermal_drift::Mode::Overwrite
-                            && self
-                                .power_applied
-                                .get()
-                                .is_some_and(|applied| self.lighting_spent_at(applied)),
-                        #[cfg(not(all(
-                            feature = "service-lighting-restore-v1",
-                            feature = "service-power-observation-v1"
-                        )))]
-                        lighting_spent: false,
-                    };
-                    self.owe((pair.sid.clone(), pair.session), debt);
+                    self.owe((pair.sid.clone(), pair.session), Debt::owed(Classes::ALL));
                 }
                 self.attempt(mailbox, pair, status, (cause.mode, cause.resume))
                     .await?
@@ -621,7 +601,6 @@ impl Runtime {
         let Debt::Owed {
             classes: owed,
             attempts,
-            lighting_spent,
         } = self.debt(&key)
         else {
             return Ok(Attempt::Done(None));
@@ -640,12 +619,10 @@ impl Runtime {
             // and nothing is kept owed for after it leaves, which would
             // overwrite what the user chose there (module comment).
             Err(error) if is_competing_controller(&error) => {
-                self.drop_for_controller(&sid, session);
+                self.drop_for_controller(&sid, session, &error);
                 // The user may let OpenBlade light the keyboard beside it.
                 #[cfg(feature = "service-lighting-restore-v1")]
-                if !lighting_spent {
-                    self.owe_lighting_beside_controller(reader, &sid, session)?;
-                }
+                self.owe_lighting_beside_controller(reader, &sid, session)?;
                 return Ok(Attempt::Done(None));
             }
             // A locked or switched session, an unknown AC line status, or a
@@ -716,7 +693,6 @@ impl Runtime {
                     status: status(),
                     mode,
                     resume,
-                    lighting_spent,
                     #[cfg(feature = "service-thermal-convergence-v1")]
                     scope: None,
                 },

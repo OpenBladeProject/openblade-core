@@ -13,19 +13,18 @@
 //! (`capture_under`): beside another controller or after lighting changed
 //! outside OpenBlade, only the user's saved override policy admits it.
 //!
-//! Nothing here is replayed. A write that may have been submitted latches the
-//! lighting doubt, and the next step first resolves that with a read.
+//! Nothing here is replayed. A write that may have been submitted leaves the
+//! lighting in doubt (`Doubt`): the next step only reads, and `apply_target`
+//! then sends nothing while the doubt holds.
 use super::restore::{Automatic, saved_override};
 use super::*;
 use crate::installed::readiness::{
     mailbox_read::ReadSource,
     thermal_drift::{Exclusion, Mode},
-    thermal_mutation::{Classes, Stepped, profiles::Reading},
+    thermal_mutation::{Classes, Stepped, controller_named, profiles::Reading},
 };
 use openblade_domain::automation::UNCLASSIFIED_EXTERNAL;
 
-/// The change's own lighting write was not confirmed.
-const NOT_SENT_AGAIN: &str = "The last lighting change could not be confirmed, so it was not sent again. Set the lighting again if the keyboard does not show it.";
 const UNREAD: &str =
     "The keyboard lighting could not be read, so the saved lighting was not applied.";
 
@@ -38,9 +37,6 @@ pub(in super::super::super) struct LightingStep {
     /// lighting changed outside OpenBlade until one has applied this user's
     /// lighting (`Started`).
     pub(in super::super::super) mode: Mode,
-    /// An earlier attempt at the same change may have submitted a lighting
-    /// write that was not confirmed: this one only reads.
-    pub(in super::super::super) spent: bool,
     pub(in super::super::super) deadline: Instant,
 }
 
@@ -70,7 +66,6 @@ impl Runtime {
             session,
             classes,
             mode,
-            spent,
             deadline,
         } = step;
         verify_retained_failure(&self.fatal)?;
@@ -100,10 +95,6 @@ impl Runtime {
         if let Some(pause) = self.write_pause(reader) {
             return Ok(Stepped::new(Outcome::blocked(pause), None));
         }
-        let not_again = || Ok(Stepped::new(Outcome::blocked(NOT_SENT_AGAIN), None));
-        if spent && !self.lighting.latched() {
-            return not_again();
-        }
         let over_drift = self.lighting.started.borrow().mode(&sid, mode) == Mode::Overwrite;
         let (storage, fresh) =
             match self.capture_following(&sid, session, reader.custody(), over_drift)? {
@@ -114,16 +105,13 @@ impl Runtime {
                 }
                 Automatic::Refused(error) => return unread(error),
             };
-        // An earlier write in doubt: this step only reads. The retry that finds
-        // the doubt resolved may write, unless the doubt is this change's own.
+        // An earlier write in doubt: this step only reads. Whether the retry
+        // may write is `apply_target`'s decision.
         if self.lighting.latched() {
             let read = self
                 .resolve_lighting_doubt(reader, storage, fresh, deadline)
                 .await?;
             self.show_lighting(reader, drawn, &read);
-            if spent {
-                return not_again();
-            }
             return Ok(Stepped::transient(read.outcome));
         }
         let (power, ended) = self.classify(reader, &storage, &fresh, deadline).await?;
@@ -182,12 +170,16 @@ impl Runtime {
             )
             .await?;
         self.show_lighting(reader, drawn, &lit);
-        // Nothing saved at this class, or a store that could not be read.
+        // Nothing saved at this class, an earlier write still in doubt, or a
+        // store that could not be read.
         let Some(permit) = permit else {
-            return Ok(if lit.outcome.message == UNRESOLVED_APPLY {
-                Stepped::unchanged()
-            } else {
-                Stepped::transient(lit.outcome)
+            return Ok(match lit.outcome.message.as_str() {
+                UNRESOLVED_APPLY => Stepped::unchanged(),
+                HELD => Stepped {
+                    class: Some(power),
+                    ..Stepped::new(lit.outcome, None)
+                },
+                _ => Stepped::transient(lit.outcome),
             });
         };
         let outcome = permit.job.outcome();
@@ -225,9 +217,16 @@ impl Runtime {
 
     /// Ends the lighting startup of `sid` with nothing applied, when a
     /// competing controller drops the reconciliation it was owed
-    /// (`Runtime::drop_for_controller`).
-    pub(in super::super::super) fn lose_lighting_to_controller(&self, sid: &str) {
-        self.lighting.ownership.set_yielded(true);
+    /// (`Runtime::drop_for_controller`). A failed look for one drops it too,
+    /// but nothing then had the keyboard.
+    pub(in super::super::super) fn lose_lighting_to_controller(
+        &self,
+        sid: &str,
+        error: &io::Error,
+    ) {
+        if controller_named(error) {
+            self.lighting.ownership.set_yielded(true);
+        }
         self.lighting.started.borrow_mut().mark(sid);
     }
     /// Forgets whose lighting was applied, as a Service restart does.
@@ -283,26 +282,7 @@ impl Runtime {
         Ok(desired.is_some_and(|desired| desired.effect != LightingEffect::OFF))
     }
 
-    /// A reconciliation's lighting write ended unconfirmed at `class`: no
-    /// restore sends it again, and neither does the same change named anew.
-    pub(in super::super::super) fn spend_lighting(&self, class: Option<i32>) {
-        self.lighting.pending.borrow_mut().take();
-        let generation = self.power_generation.get().and_then(|read| read());
-        self.lighting.spent.set(generation.map(|at| (class, at)));
-    }
-    /// Whether the lighting write for the power class `applied` names already
-    /// ended unconfirmed there.
-    #[cfg(feature = "service-power-observation-v1")]
-    pub(in super::super::super) fn lighting_spent_at(
-        &self,
-        (class, generation): (Option<i32>, u64),
-    ) -> bool {
-        self.lighting.spent.get().is_some_and(|(spent, at)| {
-            at == generation && (spent.is_none() || class.is_none() || spent == class)
-        })
-    }
-
-    /// Whether an earlier lighting write is still in doubt.
+    /// Whether an earlier lighting write is in doubt and not read since.
     pub(in super::super::super) fn lighting_in_doubt(&self) -> bool {
         self.lighting.latched()
     }

@@ -97,7 +97,9 @@ The order is managed `ExecuteScopedMutationAsync` (ServiceControlRuntime.cs
    own text naming the low-power state (see Stricter than managed).
 2. A possible earlier submission left unconfirmed: a read-only job runs, the
    reply is managed's pending refusal (`PendingWriteBlockedResult`, 19255),
-   and a complete read clears the doubt. Nothing is replayed.
+   and after a complete read the next request may write. Nothing is replayed,
+   and automatic lighting stays held back
+   ([A lighting write in doubt](#a-lighting-write-in-doubt)).
 3. Keyboard delegated to Windows Dynamic Lighting in the stored preferences
    (`IsKeyboardLightingDelegated`): Blocked, managed's delegation text, before
    anything is stored. Managed checks it in the apply, after the store, and
@@ -882,13 +884,9 @@ still owns, gets no write, and the step reports nothing. Around it:
 
 - The Fan Stop fence, a pending laptop-control record, the low-power gate, and
   a thermal or battery write in doubt stop the step.
-- After a lighting write in doubt the step only reads. A change whose own
-  lighting write was not confirmed never writes lighting again: its retries,
-  owed for performance, fans or the battery policy, say that the lighting was
-  not sent again (`Debt::Owed::lighting_spent`), no restore sends it either,
-  and an adapter classification that names the same class a change once more
-  is still that change (`Runtime::lighting_spent_at`). A later change reads
-  first and may then draw its own lighting.
+- After a lighting write in doubt the step first only reads, and then writes
+  nothing at that power source
+  ([A lighting write in doubt](#a-lighting-write-in-doubt)).
 - Lighting changed outside OpenBlade is kept, with managed's "Automatic
   lighting profile application is paused because the setting changed outside
   OpenBlade.", unless the user turned the override policy on. A user's
@@ -898,12 +896,14 @@ still owns, gets no write, and the step reports nothing. Around it:
   the startup of performance and fans. A keyboard that then reads as saved gets no
   write, and its renderer's keepalive goes on. Another controller found during the step
   yields the keyboard as for every automatic writer.
-- A keyboard turned Off while another controller ran is such a change too.
-  Native reads no lighting beside a controller, so it remembers that one kept
-  it from the keyboard, and the first step after the controller left reads
-  before it writes: Off where the saved lighting is lit is kept and reported
+- A keyboard turned Off while another controller was detected is such a change
+  too; a failed look for controllers alone is not. Native reads no lighting
+  beside a controller, so it remembers that one kept it from the keyboard, and
+  the first step after the controller left reads before it writes: Off where the saved lighting is lit is kept and reported
   as changed outside OpenBlade, unless OpenBlade wrote that Off
-  (`Runtime::keep_external_off`).
+  (`Runtime::keep_external_off`). A lighting job that confirms OpenBlade's own
+  lighting ends that. A keepalive frame does not: it does not read whether the
+  keyboard is lit.
 - A refusal before anything was sent stays owed when its cause may clear by
   itself. Its retry repeats no step that may have been submitted.
 - A lighting refusal holds back no performance, fan or battery retry.
@@ -923,6 +923,45 @@ Three differences from managed:
 - An Off set beside a controller is found at the first change after that
   controller left, where managed reports it while the controller still runs.
   An Off with another cause in between is kept as well.
+
+### A lighting write in doubt
+
+A lighting write that may have been sent and was not confirmed leaves the
+lighting in doubt at its power source: the Windows power generation and the
+adapter class. The session keeps that in one place (`Session::doubted`, managed
+`PendingWriteConfirmationTracker`), and `Claim` sets it for every writer: a
+request, an automatic step, a keepalive or stream frame, and the standby Off.
+
+While it stands, no automatic cause writes lighting at that power source: a
+retry, a report, an expired lease, an activation, a profile save, a restore, a
+suppression, a resume or the standby Off. `Runtime::lighting_held` decides it
+directly before the write. Managed excludes the pending lighting from every
+transition and refuses its scoped writes, restore and standby Off in the same
+way (`GetWriteExclusions`, ServiceControlRuntime.cs 17314-17316 and
+19661-19668; 15293; 14526; 13667). The reply is "The keyboard lighting was not
+changed because an earlier lighting change could not be confirmed. Set the
+lighting again if the keyboard does not show it."
+
+It ends in one of these ways:
+
+- The power source changes, to another generation or another class. Its
+  lighting is a new destination, so it is drawn (managed 18865 and
+  19425-19433).
+- The user sets, steps or clears the lighting. Managed refuses that too while
+  the write is pending (15006, 15293); native refuses the first request, which
+  only reads, and writes the next one.
+- A lighting job confirms OpenBlade's own lighting.
+- A read finds the keyboard Off after an Off in doubt, as managed settles it
+  (`ReconcilePendingWriteConfirmations`, 19441). No other read ends it: a lit
+  effect has no readback.
+
+A profile save or an activation that changes the lighting is stored and not
+drawn while the doubt stands, as in managed. There an activation (1738-1745)
+takes the second branch at 17316, which still leaves the pending lighting out,
+and a save (2223-2231) applies nothing at all while a pending write blocks
+writes (16566). Native still applies performance, fans and the battery policy.
+The new lighting appears at the next power source or when the user sets the
+lighting.
 
 ## Host-rendered effects (slice L4c)
 
@@ -1193,22 +1232,22 @@ step, the tick runs `restore_lighting` under the gate it holds; a pass that
 falls due while a request holds the gate runs at the next tick that gets it.
 In managed's order (14428-14727):
 
-1. A write pause, the low-power gate or a latched doubt returns; so does no
-   console user.
+1. A write pause or the low-power gate returns; so does no console user.
 2. A delegated keyboard drops the pending candidate.
 3. The candidate: the pending restore for the console pair, or, with the
    policy on and the latch set, the correction `LastKnownLighting ?? desired`.
    Nothing else is restored.
 4. Any held suppression returns without a write and keeps the candidate.
 5. The capture yields (above) or, refused, keeps the candidate
-   (`RESTORE_DEFERRED`).
+   (`RESTORE_DEFERRED`). With a write in doubt that nothing has read since,
+   the pass only reads, and the next tick runs it again.
 6. An unclassified power class keeps the candidate.
 7. The candidate is consumed before the write. An owned renderer, explicit
    or not, is kept unless this is a correction (14561-14571, 22942).
 8. The candidate is applied, forced with the policy on.
 
-A write refused before anything was submitted owes the candidate again
-(Deferred). One that failed or may have been submitted publishes `Faulted`
+A write refused before anything was submitted, or held back by one in doubt
+([below](#a-lighting-write-in-doubt)), owes the candidate again (Deferred). One that failed or may have been submitted publishes `Faulted`
 with managed's failure text (`RESTORE_FAILED`) and is not retried; an
 uncertain one latched the doubt, which the next request resolves read-only.
 Success publishes `RESTORE_APPLIED`.
@@ -1328,7 +1367,8 @@ the keyboard Normal-mode release and the HyperBoost exit, as managed's
 2. A generation no longer current, or no longer suspending, is stale
    (`STALE`).
 3. The renderer ends without a write and is kept as above.
-4. A delegated keyboard or a latched doubt skips it (`UNAUTHORIZED`). The
+4. A delegated keyboard or a write in doubt at this power source skips it
+   (`UNAUTHORIZED`). The
    delegation is read from the console user's saved preferences; nobody at
    the console delegates nothing, and unreadable preferences skip the Off.
 5. The Service cleanup admission for the generation

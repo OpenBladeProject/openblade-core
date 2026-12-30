@@ -234,7 +234,7 @@ impl Runtime {
             self.retire_at_boundary();
         }
         let application = self.foreground(&sid, caller.session);
-        let claim = self.lighting.claim();
+        let claim = self.lighting.claim(self.doubt_at(None, false));
         let permit = LightingPermit::new(
             self,
             fresh,
@@ -256,7 +256,7 @@ impl Runtime {
             return Err(error);
         }
         let outcome = permit.job.outcome();
-        claim.settle(outcome.in_doubt());
+        claim.at(permit.power()).settle(outcome.in_doubt());
         let power = match permit.admission.lock().ok().and_then(|mut a| a.take()) {
             Some(Admission::Stored(power)) => power,
             Some(Admission::Refused(outcome)) => return done(outcome),
