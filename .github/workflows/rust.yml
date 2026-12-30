@@ -1585,6 +1585,17 @@ jobs:
               # The automatic battery step with its admission lost at each of
               # its checks: about two minutes, so in this lane alone.
               ($complete + 'lost_at_any_check' + '--ignored'),
+              # The pause after an unanswered thermal read, and what a read reports.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'thermal_pause'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'thermal_reads'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'mutation::installed_later'),
+              ($liveReadingsDriverMode + 'thermal_pause'),
+              # The waits of the loops that repeat a job a silent device does
+              # not answer, and how long the transaction IDs then last.
+              ($driverModeOwner + 'step_spacing'),
+              ($fanCurve + 'step_spacing'),
+              # The early Driver-mode refresh runs beside the special keys only.
+              ($specialKeys + 'driver_mode'),
               # The fan stop and one-shot blocks that hold the pad's settings.
               ($complete + 'cooling_pad::tests'),
               # The recorded Tray input between readings and for each write block.

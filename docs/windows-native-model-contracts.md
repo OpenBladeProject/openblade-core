@@ -149,6 +149,9 @@ The mutation workers never look for a collection.
   power notice, a stop or a mutation starts no pause and does not lengthen one.
   Nor does one whose time ran out with every getter answered, unless the attempt
   before it ended that way too: a host that stays too slow waits like the others.
+  A "Check current state" does not wait for the pause (`Queries::at_once`), and a
+  change's own job would not either. It counts when it fails, and no failure ends
+  a pause early.
   A completed rejection is an answer, as it is for its ID. Each of the last
   four candidate sets that failed has its own pause, so a collection that comes
   and goes cannot reset it.
@@ -318,8 +321,8 @@ Service restarts. It ends the read, so one failed read of the kept collection
 costs at most one ID. A new discovery costs one for each candidate that stays silent. After any
 failure the next attempt waits 15 s, then 30 s, 60 s, 2 min, 4 min and 5 min for
 each further failure in a row. Four IDs per minute is thus the most a collection
-can lose, when every second attempt succeeds. One that never answers takes about
-an hour and three quarters to lose 26. A state the model does not define was
+can lose, when every second attempt succeeds. One that never answers takes 1 hour
+and 48 minutes to lose 26, and 1 hour and 58 minutes to lose 28. A state the model does not define was
 answered, so it costs nothing and starts no pause. A session or power notice or a
 stop that ends a read starts no pause either, but a getter that was out at that
 moment still costs its ID.
@@ -328,9 +331,10 @@ moment still costs its ID.
 kept collection is read until 26 are lost with maximum fans, 27 with Custom
 levels alone and 28 without Custom. From then on a job ends before its first
 getter. The last settings expire after 5 s, the status says that they are
-unavailable, and only a restart of the Service brings the reads back. Stage P75
-pauses the reads of RZ09-0581 after an unanswered getter in the same way. It gives
-no lost ID back either.
+unavailable, and only a restart of the Service brings the reads back. RZ09-0581
+pauses its reads by the same steps, from the second unanswered read in a row
+([the pool](windows-rust-development-service.md#phase-10n-ownership-binding)).
+It gets no lost ID back either.
 
 ### Not read yet
 

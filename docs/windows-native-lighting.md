@@ -1134,7 +1134,13 @@ In managed's order (14428-14727):
 4. Any held suppression returns without a write and keeps the candidate.
 5. The capture yields (above) or, refused, keeps the candidate
    (`RESTORE_DEFERRED`).
-6. An unclassified power class keeps the candidate.
+6. An unclassified power class keeps the candidate. After a pass whose
+   adapter query got no reply, the next ones ask for nothing for 15 s, then
+   30 s, doubling up to 5 minutes, since each unanswered request spends a
+   transaction ID until the Service restarts (`step_spacing`). An answered
+   thermal read, if the last one had gone unanswered too, and a session, power
+   or suspend notice each let the next pass ask again. Managed asks every
+   15 s, since its IDs start again with each session.
 7. The candidate is consumed before the write. An owned renderer, explicit
    or not, is kept unless this is a correction (14561-14571, 22942).
 8. The candidate is applied, forced with the policy on.
