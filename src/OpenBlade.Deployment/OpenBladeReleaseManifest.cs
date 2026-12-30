@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment;
 
@@ -37,7 +38,7 @@ public static partial class OpenBladeReleaseManifestCodec
     public const long MaximumInstallerBytes = 1024L * 1024L * 1024L;
     public const string SignatureAlgorithm = "ECDSA-P256-SHA256-P1363";
     public const string SigningKeyCurve = "P-256";
-    public const string LocalDevChannel = "LocalDev";
+    public const string LocalDevChannel = nameof(NativeTrustDomain.LocalDev);
     public const string Product = "OpenBlade";
     public const string Architecture = "x64";
     public const int MinimumWindowsBuild = 26100;
@@ -68,10 +69,13 @@ public static partial class OpenBladeReleaseManifestCodec
         "installerSha256",
     ];
 
-    public static byte[] SerializeCanonical(OpenBladeReleaseManifest manifest)
+    public static byte[] SerializeCanonical(OpenBladeReleaseManifest manifest) =>
+        SerializeCanonical(manifest, NativeTrustDomain.LocalDev);
+
+    internal static byte[] SerializeCanonical(OpenBladeReleaseManifest manifest, NativeTrustDomain domain)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-        Validate(manifest);
+        Validate(manifest, domain);
 
         using MemoryStream stream = new();
         using (Utf8JsonWriter writer = new(stream, new JsonWriterOptions { Indented = false }))
@@ -107,7 +111,7 @@ public static partial class OpenBladeReleaseManifestCodec
         return stream.ToArray();
     }
 
-    internal static OpenBladeReleaseManifest ParseCanonical(ReadOnlySpan<byte> manifestBytes)
+    internal static OpenBladeReleaseManifest ParseCanonical(ReadOnlySpan<byte> manifestBytes, NativeTrustDomain domain)
     {
         if (manifestBytes.IsEmpty || manifestBytes.Length > MaximumManifestBytes)
         {
@@ -166,8 +170,7 @@ public static partial class OpenBladeReleaseManifestCodec
                 CpuVoltageServiceVersion = properties.ContainsKey("cpuVoltageServiceVersion") ? ReadString(properties, "cpuVoltageServiceVersion") : null,
             };
 
-            Validate(manifest);
-            byte[] canonicalBytes = SerializeCanonical(manifest);
+            byte[] canonicalBytes = SerializeCanonical(manifest, domain);
             if (!manifestBytes.SequenceEqual(canonicalBytes))
             {
                 throw new OpenBladeReleaseVerificationException(
@@ -293,8 +296,9 @@ public static partial class OpenBladeReleaseManifestCodec
         return items;
     }
 
-    private static void Validate(OpenBladeReleaseManifest manifest)
+    private static void Validate(OpenBladeReleaseManifest manifest, NativeTrustDomain domain)
     {
+        RequireDomain(manifest, domain);
         if (manifest.SchemaVersion is not (CurrentSchemaVersion or CpuVoltageSchemaVersion))
         {
             throw InvalidManifest($"schemaVersion must be {CurrentSchemaVersion}.");
@@ -302,7 +306,6 @@ public static partial class OpenBladeReleaseManifestCodec
 
         RequireFixed(manifest.SignatureAlgorithm, SignatureAlgorithm, nameof(manifest.SignatureAlgorithm));
         RequireFixed(manifest.SigningKeyCurve, SigningKeyCurve, nameof(manifest.SigningKeyCurve));
-        RequireFixed(manifest.Channel, LocalDevChannel, nameof(manifest.Channel));
         RequireFixed(manifest.Product, Product, nameof(manifest.Product));
         RequireFixed(manifest.Architecture, Architecture, nameof(manifest.Architecture));
         RequireFixed(manifest.InstallerFileName, InstallerFileName, nameof(manifest.InstallerFileName));
@@ -328,12 +331,6 @@ public static partial class OpenBladeReleaseManifestCodec
         if (manifest.Sequence <= 0)
         {
             throw InvalidManifest("sequence must be a positive 64-bit integer.");
-        }
-
-        if (!IsCanonicalLocalDevVersion(manifest.Version))
-        {
-            throw InvalidManifest(
-                "version must be a canonical reserved 65535.x.y.z local-development version.");
         }
 
         if (!LowerHexRevisionPattern().IsMatch(manifest.SourceRevision))
@@ -362,6 +359,31 @@ public static partial class OpenBladeReleaseManifestCodec
 
     }
 
+    // What the two domains do not share: the channel, the installation, the
+    // version and the CPU validation profile.
+    private static void RequireDomain(OpenBladeReleaseManifest manifest, NativeTrustDomain domain)
+    {
+        RequireFixed(manifest.Channel, domain.ToString(), nameof(manifest.Channel));
+        bool productInstallation = manifest.InstallationId.ToString("D") == NativeReleaseTrust.Installation;
+        if (domain == NativeTrustDomain.Release)
+        {
+            if (manifest.SchemaVersion != CurrentSchemaVersion)
+            { throw InvalidManifest($"A release's schemaVersion must be {CurrentSchemaVersion}."); }
+            if (!productInstallation)
+            { throw InvalidManifest("A release's installationId must be the product's own."); }
+            if (ReadReleaseVersion(manifest.Version) is null)
+            { throw InvalidManifest("A release's version must be X.Y.Z or X.Y.Z-nightly.N."); }
+            return;
+        }
+        if (productInstallation)
+        { throw InvalidManifest("A local-development package cannot use the product's installationId."); }
+        if (!IsCanonicalLocalDevVersion(manifest.Version))
+        {
+            throw InvalidManifest(
+                "version must be a canonical reserved 65535.x.y.z local-development version.");
+        }
+    }
+
     private static void RequireFixed(string? actual, string expected, string propertyName)
     {
         if (!string.Equals(actual, expected, StringComparison.Ordinal))
@@ -378,6 +400,29 @@ public static partial class OpenBladeReleaseManifestCodec
             OpenBladeReleaseVerificationFailure.ManifestInvalid,
             message,
             innerException);
+    }
+
+    // The four version words of a release: X.Y.Z is X.Y.Z.0 and X.Y.Z-nightly.N
+    // is X.Y.Z.N, as build/BuildIdentity.ps1 numbers them. Null for every other
+    // text. Major versions 65534 and 65535 belong to local-development builds.
+    internal static Version? ReadReleaseVersion(string? value)
+    {
+        if (value is null || ReleaseVersionPattern().Match(value) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        ushort[] words = new ushort[4];
+        for (int index = 0; index < words.Length; index++)
+        {
+            Group part = match.Groups[index + 1];
+            if (part.Success && !ushort.TryParse(part.ValueSpan, out words[index]))
+            {
+                return null;
+            }
+        }
+
+        return words[0] < 65534 ? new Version(words[0], words[1], words[2], words[3]) : null;
     }
 
     public static bool IsCanonicalLocalDevVersion(string? value)
@@ -399,9 +444,12 @@ public static partial class OpenBladeReleaseManifestCodec
     [GeneratedRegex("^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$")]
     private static partial Regex FourPartVersionPattern();
 
-    [GeneratedRegex("^[0-9a-f]{40}$")]
+    [GeneratedRegex("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-nightly\\.([1-9][0-9]*))?\\z")]
+    private static partial Regex ReleaseVersionPattern();
+
+    [GeneratedRegex("^[0-9a-f]{40}\\z")]
     private static partial Regex LowerHexRevisionPattern();
 
-    [GeneratedRegex("^[0-9a-f]{64}$")]
+    [GeneratedRegex("^[0-9a-f]{64}\\z")]
     private static partial Regex LowerSha256Pattern();
 }
