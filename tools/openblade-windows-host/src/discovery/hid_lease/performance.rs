@@ -105,6 +105,8 @@ mod device_mode_guard_tests;
 pub(crate) mod device_mode_tests;
 #[cfg(feature = "service-thermal-mutation-v1")]
 mod fan;
+#[cfg(feature = "service-thermal-mutation-v1")]
+mod fan_settlement;
 #[cfg(feature = "service-diagnostics-export-v1")]
 pub(crate) mod firmware_queries;
 #[cfg(test)]
