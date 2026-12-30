@@ -55,7 +55,8 @@ recipe and their existing admission, rather than inheriting another backend.
 
 C# and Rust know a second domain for signed releases, Release. Its list of
 built-in public keys is empty in both languages, so every Release package is
-refused, and no Service, Setup or tool asks for the domain yet.
+refused. `ReleaseNativePackageTrust` is the C# code that will open them once a key is
+listed. No Service, Setup or tool uses it yet.
 
 | | LocalDev | Release |
 |---|---|---|
@@ -96,9 +97,29 @@ that both languages replay. `NativeReleaseTrustVectorGenerator` in
 OpenBlade.Deployment.Tests makes the whole file with new throwaway keys, whose private
 halves are never stored; its comment says how to run it.
 
+Which keys count depends on where C# finds the package:
+
+| Package | Release keys that count |
+|---|---|
+| New to the computer, native or managed | Every key that is not for records only |
+| The cached managed version that the Service enrolls when it starts | The same |
+| The managed version that already ran, which a native one follows | Every key |
+| Kept with a `verification.bin` or a run history | The one key that the record names |
+
+Without such a record the key is the one whose signature the package carries, looked up
+in the list. The `verification.bin` of that key is then kept with the package. LocalDev
+takes the one enrolled key in every case.
+
+The installer registers the version words: X.Y.Z for a stable release and X.Y.Z.N for a
+nightly one. A package whose installer registers another version than its manifest signs
+is refused.
+
 Managed history is read by its shape in either domain, and one history never holds
 both. The trust domain that opens it then authenticates the packages behind it, so a
-LocalDev build still refuses the history of a release.
+LocalDev build still refuses the history of a release. For LocalDev the record of a
+managed version must also equal that of the native version that followed it. For
+releases the two may name different keys, because each must be in the built-in list: a
+native version can follow a managed one that the spare signed.
 
 ### The order of packages
 
