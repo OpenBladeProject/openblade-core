@@ -1321,7 +1321,12 @@ impl Fresh for PinnedFresh {
     fn verify_health(&self) -> io::Result<()> {
         Fresh::verify_health(self.custody.as_ref())
     }
+    // The Service's write captures also refuse a locked console at every
+    // admission (`Gates::STRICT`).
     fn authorize(&self) -> Option<ReadAdmission> {
+        if self.custody.console_locked.load(Ordering::Acquire) {
+            return None;
+        }
         self.admit(|| Fresh::authorize(self.custody.as_ref()))
     }
     fn enter_flight(&self) {

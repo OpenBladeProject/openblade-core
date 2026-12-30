@@ -1531,6 +1531,8 @@ jobs:
               ($coolingPadExits + 'hyperboost'),
               # The status frame limit with the pad's largest status in it.
               ($coolingPad + 'frame::'),
+              # What the automatic battery step decides from one reading.
+              @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'battery::step'),
               # Where the features meet in the finished Service: the lifecycle
               # and its reconciliations, owned HyperBoost, the Fan Stop
               # guardian's hardware delegation, external power without a class,
@@ -1579,14 +1581,17 @@ jobs:
               ($oneShotTriggers + 'control_reading'),
               ($oneShotTriggers + 'thermal_drift'),
               ($specialKeysRecorded + 'control_reading'),
-              ($complete + 'control_reading'))) {
+              ($complete + 'control_reading'),
+              # The automatic battery step with its admission lost at each of
+              # its checks: about two minutes, so in this lane alone.
+              ($complete + 'lost_at_any_check' + '--ignored'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
             $ran++
             # Capture the exit code instead of throwing, so the output is printed first.
             $PSNativeCommandUseErrorActionPreference = $false
-            $output = cargo test --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $run[0] --features $run[1] -- $run[2]
+            $output = cargo test --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $run[0] --features $run[1] -- $run[2] @($run | Select-Object -Skip 3)
             $exit = $LASTEXITCODE
             $output
             if ($exit -ne 0) {

@@ -1,6 +1,6 @@
 //! Installed `reapplyChangedSettings`: managed `ReapplyChangedSettingsAsync`
-//! for the subsystems native tracks for drift, performance and fans
-//! (`thermal_drift::Tracker::external`).
+//! for the subsystems native tracks for drift: performance, fans and the
+//! battery policy (`thermal_drift::Tracker::external`).
 //!
 //! Under the operation gate, in managed's order:
 //!
@@ -37,8 +37,9 @@
 //! only a step's own reading finds unclassified is that step's refusal; a
 //! power class changed since the last reconciliation is the lifecycle
 //! tick's, so no full transition runs first; and native has no automatic
-//! fan-stop arming to pause. A battery change is named and stays reported:
-//! no native step applies saved battery intent, so the user sets it again.
+//! fan-stop arming to pause. The battery step leaves a temporary full charge
+//! that OpenBlade did not start on, so that change stays reported with the
+//! step's reason (`battery::step`).
 use super::*;
 use crate::installed::readiness::thermal_drift::{BATTERY, FANS, PERFORMANCE};
 
@@ -54,10 +55,6 @@ pub(in super::super::super) const UNCLASSIFIED: &str =
 /// a performance reapply (`RequiresManualFanPerformanceBridge`).
 pub(in super::super::super) const PERFORMANCE_BRIDGE: &str = "Power mode cannot be reapplied while manual fan control is active. Switch fans to Automatic, then reapply.";
 pub(in super::super::super) const FANS_BRIDGE: &str = "Fans were not reapplied because OpenBlade kept manual fan control unchanged while Power mode recovery was blocked.";
-
-/// The reply for a battery change, which has no native reapply step.
-pub(in super::super::super) const BATTERY_UNAPPLIED: &str =
-    "Battery settings cannot be reapplied here. Set them again in OpenBlade.";
 
 /// Managed `ControlOperationStatus`.
 const STORED: u8 = 0;
@@ -92,10 +89,14 @@ impl Reapplied {
 struct Drifted {
     performance: bool,
     fans: bool,
+    battery: bool,
 }
 impl thermal_drift::Scope for Drifted {
     fn declares(&self, fans: bool) -> bool {
         if fans { self.fans } else { self.performance }
+    }
+    fn declares_battery(&self) -> bool {
+        self.battery
     }
     fn open(&self) -> bool {
         true
@@ -270,7 +271,8 @@ impl Runtime {
         }
         // Managed `DeviceSubsystemOrder.ForTransition` over the drifted
         // subsystems, and its manual-fan bridge: manual fans on both sides
-        // leave a performance reapply unconfirmable, so neither runs.
+        // leave a performance reapply unconfirmable, so no thermal step runs.
+        // The battery step does not depend on it.
         let manual = mailbox.confirmed_manual_fans() || storage.outstanding_fan();
         let next_manual = match self.next_manual(&storage, &sid, caller.session, classes) {
             Ok(next_manual) => next_manual,
@@ -289,22 +291,24 @@ impl Runtime {
             .filter(|subsystem| external.contains(subsystem))
             .collect();
         let performance = targets.contains(&PERFORMANCE);
-        if performance && manual && next_manual {
-            let results: Vec<(i32, Outcome)> = targets
-                .iter()
-                .map(|&subsystem| {
-                    let message = match subsystem {
-                        PERFORMANCE => PERFORMANCE_BRIDGE,
-                        BATTERY => BATTERY_UNAPPLIED,
-                        _ => FANS_BRIDGE,
-                    };
-                    (subsystem, Outcome::blocked(message))
-                })
-                .collect();
-            return Ok(Reapplied {
-                outcome: summary(&targets, &targets, &results),
-                snapshot: None,
-            });
+        let battery = targets.contains(&BATTERY);
+        let bridged = performance && manual && next_manual;
+        let mut results: Vec<(i32, Outcome)> = Vec::with_capacity(targets.len());
+        if bridged {
+            results.extend(targets.iter().filter(|&&of| of != BATTERY).map(|&of| {
+                let message = if of == PERFORMANCE {
+                    PERFORMANCE_BRIDGE
+                } else {
+                    FANS_BRIDGE
+                };
+                (of, Outcome::blocked(message))
+            }));
+            if !battery {
+                return Ok(Reapplied {
+                    outcome: summary(&targets, &targets, &results),
+                    snapshot: None,
+                });
+            }
         }
         let reconciled = self
             .reconcile_locked(
@@ -320,8 +324,9 @@ impl Runtime {
                     mode: thermal_drift::Mode::Overwrite,
                     resume: false,
                     scope: Some(Arc::new(Drifted {
-                        performance,
-                        fans: targets.contains(&FANS),
+                        performance: performance && !bridged,
+                        fans: targets.contains(&FANS) && !bridged,
+                        battery,
                     })),
                 },
             )
@@ -334,23 +339,15 @@ impl Runtime {
             .into_iter()
             .filter(|subsystem| targets.contains(subsystem))
             .collect();
-        let results: Vec<(i32, Outcome)> = reconciled
-            .outcomes
-            .into_iter()
-            .map(|(step, outcome)| {
-                let subsystem = if step == Step::Fans {
-                    FANS
-                } else {
-                    PERFORMANCE
-                };
-                (subsystem, outcome)
-            })
-            .chain(
-                targets
-                    .contains(&BATTERY)
-                    .then(|| (BATTERY, Outcome::blocked(BATTERY_UNAPPLIED))),
-            )
-            .collect();
+        results.extend(reconciled.outcomes.into_iter().map(|(step, outcome)| {
+            let subsystem = if step == Step::Fans {
+                FANS
+            } else {
+                PERFORMANCE
+            };
+            (subsystem, outcome)
+        }));
+        results.extend(reconciled.battery.map(|outcome| (BATTERY, outcome)));
         Ok(Reapplied {
             outcome: summary(&targets, &remaining, &results),
             snapshot: reconciled.snapshot,
@@ -410,11 +407,11 @@ mod tests {
         );
         let battery = [
             (PERFORMANCE, outcome(1, "Power mode applied.")),
-            (BATTERY, outcome(2, BATTERY_UNAPPLIED)),
+            (BATTERY, outcome(2, "Battery was refused.")),
         ];
         assert_eq!(
             pair(summary(&[PERFORMANCE, BATTERY], &[BATTERY], &battery)).1,
-            "OpenBlade reapplied Power mode. Still changed: Battery. Battery settings cannot be reapplied here. Set them again in OpenBlade."
+            "OpenBlade reapplied Power mode. Still changed: Battery. Battery was refused."
         );
         // A remaining subsystem whose steps gave no reason adds none.
         assert_eq!(

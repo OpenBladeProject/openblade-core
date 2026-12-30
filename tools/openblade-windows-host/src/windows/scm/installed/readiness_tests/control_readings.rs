@@ -323,7 +323,12 @@ async fn a_battery_change_outside_openblade_is_an_external_change() {
     assert_eq!(status["externalChanges"], json!([2]), "{status}");
 
     #[cfg(feature = "service-thermal-convergence-v1")]
-    reapply_names_the_battery(&rig).await;
+    {
+        reapply_writes_the_saved_battery_policy(&rig).await;
+        rig.port.state.lock().unwrap().battery_raw = 0x50;
+        let status = observed(&rig, INTERVAL).await;
+        assert_eq!(status["externalChanges"], json!([2]), "{status}");
+    }
     let own = battery_request(612, "setBatteryPolicy", json!({"chargeLimitPercent":65}));
     assert_eq!(rig.request(own).await["result"]["status"], 1);
     let status = observed(&rig, INTERVAL).await;
@@ -506,22 +511,35 @@ async fn the_message_and_the_battery_end_together() {
     rig.stop().await;
 }
 
-/// Reapply names the battery, sends nothing and keeps it reported.
+/// Reapply writes the saved battery policy alone and clears the change. Under
+/// a temporary full charge OpenBlade did not start it writes nothing and names
+/// the battery as still changed.
 #[cfg(feature = "service-thermal-convergence-v1")]
-async fn reapply_names_the_battery(rig: &Rig) {
-    use crate::installed::readiness::thermal_mutation::BATTERY_UNAPPLIED;
-    let sent = rig.port.state.lock().unwrap().sent.len();
-    let reply = rig
-        .request(json!({"operation":"reapplyChangedSettings","version":PROTOCOL_VERSION,"requestId":"ffffffff-bbbb-cccc-3333-000000000001"}))
-        .await;
+async fn reapply_writes_the_saved_battery_policy(rig: &Rig) {
+    let reapply = |n: u8| json!({"operation":"reapplyChangedSettings","version":PROTOCOL_VERSION,"requestId":format!("ffffffff-bbbb-cccc-3333-{n:012}")});
+    let writes = || {
+        let s = rig.port.state.lock().unwrap();
+        (s.battery_raw, s.writes)
+    };
+    let (kept, before) = writes();
+    rig.port.state.lock().unwrap().temporary_raw = 4;
+    let reply = rig.request(reapply(1)).await;
     let message = reply["result"]["message"].as_str().unwrap();
     assert_eq!(reply["result"]["status"], 2, "{reply}");
     assert!(
-        message.contains("Battery") && message.contains(BATTERY_UNAPPLIED),
+        message.contains("Still changed: Battery. Temporary full charge is active"),
         "{reply}"
     );
-    assert_eq!(rig.port.state.lock().unwrap().sent.len(), sent);
+    assert_eq!(writes(), (kept, before));
     assert_eq!(rig.get().await["status"]["externalChanges"], json!([2]));
+    rig.port.state.lock().unwrap().temporary_raw = 0;
+    let reply = rig.request(reapply(2)).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":1,"message":"OpenBlade reapplied Battery from the current settings."})
+    );
+    assert_eq!(writes(), (0x80 | 70, before + 1));
+    assert_eq!(rig.get().await["status"]["externalChanges"], json!([]));
 }
 
 /// The recorded status carries every capability of the feature set the other

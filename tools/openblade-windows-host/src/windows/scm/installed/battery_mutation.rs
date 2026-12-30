@@ -6,12 +6,23 @@ use crate::discovery::performance::mutation::RecordPins;
 use crate::thermal_history::Entry;
 use openblade_domain::battery_history::{BatteryRecord, CONTRACT, Request};
 
+/// The battery step of an automatic reconciliation (`triggers`).
+#[cfg(feature = "service-profile-triggers-v1")]
+#[path = "battery_step.rs"]
+pub(super) mod step;
+
+const DEADLINE: &str =
+    "The remaining request time cannot cover the battery change; no setter was submitted.";
 // One fixed public observation record, independent of per-user desired intent.
 // Each getter owns its completion time. This history never authorizes a write.
 #[derive(Default)]
 pub(super) struct BatteryObservation {
     policy: Option<(u8, Instant)>,
     temporary: Option<(bool, Instant)>,
+    /// Users whose saved policy OpenBlade has matched or confirmed since it
+    /// started, by SID. Until then the battery step is still that user's
+    /// startup and applies over what it finds (`step::Follow`).
+    started: std::collections::HashSet<String>,
 }
 impl BatteryObservation {
     fn current<T: Copy>(
@@ -208,6 +219,9 @@ pub(super) struct BatteryPermit {
     // value, so a later reason never keeps an earlier reason's status.
     cause: Mutex<Outcome>,
     fatal: Arc<Mutex<Option<&'static str>>>,
+    /// An automatic step's terms (`step::Follow`); `None` for a request.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    follow: Option<step::Follow>,
 }
 /// The status text after an automatic cancel found the charge already off.
 const TEMPORARY_CHARGE_ENDED: &str =
@@ -426,6 +440,10 @@ impl Permit for BatteryPermit {
     fn is_battery(&self) -> bool {
         true
     }
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn follows(&self) -> bool {
+        self.follow.is_some()
+    }
     fn authorize(&self) -> Option<ReadAdmission> {
         verify_retained_failure(&self.fatal).ok()?;
         self.fresh
@@ -486,7 +504,20 @@ impl Permit for BatteryPermit {
         self.authorize().ok_or(io::ErrorKind::PermissionDenied)?;
         self.source.store(source, Ordering::Release);
         let configured = self.storage.desired_battery(source)?;
-        if matches!(self.requested, Request::SetFullChargeOverride { .. }) {
+        // An automatic step names what it changes from this reading, or
+        // decides to write nothing.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let followed = match &self.follow {
+            Some(follow) => match self.follow(follow, source, baseline, temporary, configured)? {
+                Some(change) => Some(change),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        #[cfg(not(feature = "service-profile-triggers-v1"))]
+        let followed: Option<Request> = None;
+        let requested = followed.as_ref().unwrap_or(&self.requested);
+        if matches!(requested, Request::SetFullChargeOverride { .. }) {
             // The request is retained on this original permit until runtime response;
             // no temporary-full-charge command or hardware support claim is invented.
 
@@ -499,20 +530,20 @@ impl Permit for BatteryPermit {
         }
         // A newly supplied limit must be an admitted choice even while Off;
         // generic stored provenance is not permission for a new hardware target.
-        if matches!(&self.requested, Request::SetBatteryPolicy { value }
+        if matches!(requested, Request::SetBatteryPolicy { value }
             if !openblade_protocol::battery::admitted_limit(value.charge_limit_percent))
         {
             self.reason("The requested limit is outside exact0581 admitted values.");
             return Ok(None);
         }
-        let desired = configured.requested(&self.requested);
+        let desired = configured.requested(requested);
         let Some(target) = desired.raw() else {
             self.reason("The configured limit is outside exact0581 admitted values.");
             return Ok(None);
         };
         let record = BatteryRecord {
             contract: CONTRACT.into(),
-            requested: self.requested.clone(),
+            requested: requested.clone(),
             configured,
             desired,
             source,
@@ -545,6 +576,7 @@ impl Permit for BatteryPermit {
                 .map_err(|_| io::ErrorKind::Other)?
                 .clone();
             let tfc = self.tfc.lock().map_err(|_| io::ErrorKind::Other)?.clone();
+            let policy = basic.is_some();
             let (source, desired) = match (basic, tfc) {
                 (Some(r), None) => (r.source, r.desired),
                 (None, Some(r)) => (r.source, r.desired),
@@ -557,6 +589,10 @@ impl Permit for BatteryPermit {
             }
             if matches!(progress, 72 | 73) && desired.temporary {
                 *self.positive_at.lock().map_err(|_| io::ErrorKind::Other)? = Some(Instant::now());
+            }
+            if policy {
+                let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
+                observation.started.insert(self.sid.clone());
             }
             self.confirmed.store(true, Ordering::Release);
         }
@@ -593,12 +629,12 @@ impl Permit for BatteryPermit {
                 "Complete battery transaction budget is unavailable; no setter was submitted."
             }
             Refusal::PowerChanged => "Battery operation source changed before submission.",
-            // NoDirectPath, Deadline, ThermalPending, NoFanRecipe and
-            // SelectorChanged are thermal-recipe refusals; a battery permit
-            // never plans one.
+            // Only an automatic step is refused for these (`follows`).
+            Refusal::Deadline => DEADLINE,
+            Refusal::UnclassifiedBlocked => UNCLASSIFIED_BLOCKED,
+            // NoDirectPath, ThermalPending, NoFanRecipe and SelectorChanged are
+            // thermal-recipe refusals; a battery permit never plans one.
             Refusal::CurrentAdmission
-            | Refusal::UnclassifiedBlocked
-            | Refusal::Deadline
             | Refusal::NoFanRecipe(_)
             | Refusal::SelectorChanged
             | Refusal::ThermalPending => "Fresh battery admission is unavailable.",
@@ -718,6 +754,19 @@ fn source_request_id(creator: &str, epoch: u64) -> String {
         &h[16..20],
         &h[20..32]
     )
+}
+/// The fresh admission one battery operation holds.
+struct Admitted {
+    storage: Arc<Storage>,
+    fresh: Arc<dyn Fresh>,
+    proof: ReadAdmission,
+}
+/// Whom one battery operation is journaled for, and its journal id.
+struct Requester {
+    sid: String,
+    request: String,
+    caller_pid: u32,
+    session: u32,
 }
 impl Runtime {
     fn retain_battery_view(
@@ -1117,6 +1166,8 @@ impl Runtime {
                 source: self.battery_source.clone(),
                 cause: Mutex::new(Outcome::blocked(message.clone())),
                 fatal: self.fatal.clone(),
+                #[cfg(feature = "service-profile-triggers-v1")]
+                follow: None,
             });
             self.retain_battery_view(&reader, permit.clone());
             let awaiting = BatteryAwaitGuard(permit.clone());
@@ -1269,6 +1320,70 @@ impl Runtime {
             proof,
         })
     }
+    /// The permit of one battery operation under its fresh admission: a
+    /// request's, or an automatic step's with its terms.
+    fn battery_permit(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        Admitted {
+            storage,
+            fresh,
+            proof,
+        }: Admitted,
+        Requester {
+            sid,
+            request,
+            caller_pid,
+            session,
+        }: Requester,
+        requested: Request,
+        #[cfg(feature = "service-profile-triggers-v1")] follow: Option<step::Follow>,
+    ) -> Arc<BatteryPermit> {
+        #[cfg(feature = "service-temporary-charge-v1")]
+        let authentication = fresh.authentication();
+        Arc::new(BatteryPermit {
+            tfc: Mutex::new(None),
+            reserved_ids: None,
+            superseded: None,
+            #[cfg(feature = "service-temporary-charge-v1")]
+            cancel_spent: AtomicBool::new(false),
+            #[cfg(feature = "service-temporary-charge-v1")]
+            unsent_retries: std::sync::atomic::AtomicU8::new(0),
+            origin: None,
+            #[cfg(feature = "service-temporary-charge-v1")]
+            authentication,
+            custody: reader.custody().clone(),
+            sid,
+            storage,
+            fresh,
+            request,
+            requested,
+            owner: format!("{:x}", Sha256::digest(proof.generation)),
+            caller_pid,
+            session,
+            proof,
+            record: Mutex::new(None),
+            pins: RecordPins::default(),
+            settled: self.settled_pins.clone(),
+            observation: self.battery_observation.clone(),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            drift: self.drift.clone(),
+            prepared: AtomicBool::new(false),
+            confirmed: AtomicBool::new(false),
+            joined: AtomicBool::new(false),
+            registered: AtomicBool::new(false),
+            unsent: AtomicBool::new(true),
+            abandoned: AtomicBool::new(false),
+            positive_at: Mutex::new(None),
+            source: self.battery_source.clone(),
+            cause: Mutex::new(Outcome::blocked(
+                "Battery operation was not confirmed; no success is claimed.",
+            )),
+            fatal: self.fatal.clone(),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            follow,
+        })
+    }
     pub(in super::super) async fn apply_battery(
         &self,
         mailbox: MailboxSource,
@@ -1335,48 +1450,23 @@ impl Runtime {
                 None,
             ));
         };
-        #[cfg(feature = "service-temporary-charge-v1")]
-        let authentication = fresh.authentication();
-        let permit = Arc::new(BatteryPermit {
-            tfc: Mutex::new(None),
-            reserved_ids: None,
-            superseded: None,
-            #[cfg(feature = "service-temporary-charge-v1")]
-            cancel_spent: AtomicBool::new(false),
-            #[cfg(feature = "service-temporary-charge-v1")]
-            unsent_retries: std::sync::atomic::AtomicU8::new(0),
-            origin: None,
-            #[cfg(feature = "service-temporary-charge-v1")]
-            authentication,
-            custody: reader.custody().clone(),
-            sid: sid.clone(),
-            storage,
-            fresh,
-            request,
+        let permit = self.battery_permit(
+            &reader,
+            Admitted {
+                storage,
+                fresh,
+                proof,
+            },
+            Requester {
+                sid: sid.clone(),
+                request,
+                caller_pid: caller.pid.unwrap(),
+                session: caller.session,
+            },
             requested,
-            owner: format!("{:x}", Sha256::digest(proof.generation)),
-            caller_pid: caller.pid.unwrap(),
-            session: caller.session,
-            proof,
-            record: Mutex::new(None),
-            pins: RecordPins::default(),
-            settled: self.settled_pins.clone(),
-            observation: self.battery_observation.clone(),
             #[cfg(feature = "service-profile-triggers-v1")]
-            drift: self.drift.clone(),
-            prepared: AtomicBool::new(false),
-            confirmed: AtomicBool::new(false),
-            joined: AtomicBool::new(false),
-            registered: AtomicBool::new(false),
-            unsent: AtomicBool::new(true),
-            abandoned: AtomicBool::new(false),
-            positive_at: Mutex::new(None),
-            source: self.battery_source.clone(),
-            cause: Mutex::new(Outcome::blocked(
-                "Battery operation was not confirmed; no success is claimed.",
-            )),
-            fatal: self.fatal.clone(),
-        });
+            None,
+        );
         self.retain_battery_view(&reader, permit.clone());
         if cfg!(feature = "service-temporary-charge-v1")
             && matches!(
@@ -1565,6 +1655,7 @@ mod observation_tests {
         let mut history = BatteryObservation {
             policy: Some((0xc6, at)),
             temporary: Some((true, at + std::time::Duration::from_secs(1))),
+            started: Default::default(),
         };
         assert_eq!(history.next_expiry(at), Some(at + window));
         assert_eq!(history.projection(at + window), None);

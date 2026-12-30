@@ -1,8 +1,12 @@
 //! Battery commands on the same serialized, original native Reader custody.
-use super::mutation::{Permit, Refusal};
+use super::mutation::{Pace, Permit, Refusal};
 use super::*;
 use openblade_domain::battery_history::EXCHANGES;
 use openblade_protocol::battery as codec;
+/// The confirmation reads after the setter, and the waits between them.
+const CONFIRMATIONS: u32 = EXCHANGES as u32 - 5;
+const CONFIRMATION_WAITS: Duration =
+    Duration::from_millis(codec::CONFIRMATION_INTERVAL_MS * (CONFIRMATIONS as u64 - 1));
 impl<P: Port> Reader<P, ReadAdmission> {
     pub(super) async fn apply_battery(
         &mut self,
@@ -16,15 +20,24 @@ impl<P: Port> Reader<P, ReadAdmission> {
             pair.copy_from_slice(&self.reserve_pair()?);
         }
         let admission = self.admission;
+        // Only an automatic step checks its pace (`Permit::follows`).
+        let mut pace = Pace::start(self);
         let mut authorize = || permit.authorize();
         let mut a = Attempt {
             reader: self,
             completed: false,
         };
-        let source = a
+        let power = a
             .read_power(ids[0], &mut authorize, admission, limit)
-            .await?
-            .source()? as u8;
+            .await?;
+        let Some(source) = power.source() else {
+            // An automatic step says so, as the steps before it do.
+            if permit.follows() {
+                permit.refused(Refusal::UnclassifiedBlocked);
+            }
+            return None;
+        };
+        let source = source as u8;
         let q = codec::policy_query(ids[1]);
         let raw = codec::policy(
             &q,
@@ -47,7 +60,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
         let record = permit.resolve_battery(source, raw, temporary, ids).ok()??;
         record.validate().ok()?;
         a.checkpoint(&mut authorize, admission, limit).ok()?;
-        permit.record_battery(0).ok()?;
+        pace.prepared(a.reader, || permit.record_battery(0)).ok()?;
         if raw == record.target {
             permit.record_battery(63).ok()?;
             a.completed = true;
@@ -59,6 +72,15 @@ impl<P: Port> Reader<P, ReadAdmission> {
             .source()?;
         if now != source as i32 {
             permit.refused(Refusal::PowerChanged);
+            return None;
+        }
+        // An automatic step shares its deadline with the steps before it. One
+        // that cannot finish its setter and every confirmation read is refused
+        // here, before the setter, and stays owed.
+        if permit.follows()
+            && !pace.covers(a.reader, 1 + CONFIRMATIONS, 1, CONFIRMATION_WAITS, limit)
+        {
+            permit.refused(Refusal::Deadline);
             return None;
         }
         // Battery and known limited external power are valid policy sources; no Full gate.

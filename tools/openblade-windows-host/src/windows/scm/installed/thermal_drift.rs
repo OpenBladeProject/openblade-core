@@ -42,10 +42,12 @@
 //! like a preset's (`submitted`).
 //!
 //! The battery policy and the temporary full charge are compared with their
-//! last readings alone (`observe_battery`): no reconciliation applies saved
-//! battery intent, so none compares it, and a value that already differed
-//! when the Service started is only the baseline. Managed compares that first
-//! reading with the saved policy in its startup transition.
+//! last readings (`observe_battery`), and a value that already differed when
+//! the Service started is only the baseline there. The battery step of a
+//! reconciliation compares its own fresh reading of the policy with the saved
+//! intent and with what OpenBlade last confirmed (`battery::step::decide`).
+//! It adopts a policy that shows the intent (`own_battery`) and reports one it
+//! keeps (`keep_battery`).
 use super::thermal_mutation::PENDING_OTHER;
 use openblade_domain::{
     fan_recipe::Plan,
@@ -197,6 +199,10 @@ struct Battery {
     external: bool,
     policy: Option<u8>,
     temporary: Option<bool>,
+    /// The raw policy OpenBlade last confirmed as its own: the readback of its
+    /// own write, or a reading that already showed its saved intent. It has no
+    /// age and never admits a write by itself.
+    own_policy: Option<u8>,
     /// What a setter may have left without a readback of its own
     /// (`Tracker::submitted`).
     submitted_policy: Option<u8>,
@@ -630,12 +636,26 @@ impl Tracker {
         battery.external = false;
         if policy.is_some() {
             battery.policy = policy;
+            battery.own_policy = policy;
             battery.submitted_policy = None;
         }
         if temporary.is_some() {
             battery.temporary = temporary;
             battery.submitted_temporary = None;
         }
+    }
+
+    /// The policy an automatic battery step may follow without asking whether
+    /// something else set it.
+    pub(super) fn own_battery_policy(&self) -> Option<u8> {
+        self.battery.own_policy
+    }
+
+    /// A battery step kept `policy`, which is neither the saved one nor
+    /// OpenBlade's own (managed `ExternalChangePreserved`).
+    pub(super) fn keep_battery(&mut self, policy: u8) {
+        self.battery.external = true;
+        self.battery.policy = Some(policy);
     }
 
     /// The temporary charge OpenBlade wanted ended (managed
@@ -748,6 +768,10 @@ impl Tracker {
 pub(super) trait Scope: Send + Sync {
     /// Whether the subsystem's step runs at all.
     fn declares(&self, fans: bool) -> bool;
+    /// Whether the battery step runs too. A thermal attempt never runs it.
+    fn declares_battery(&self) -> bool {
+        false
+    }
     /// Checked at every authorization: nothing has stopped the attempt.
     fn open(&self) -> bool;
     /// Checked before each setter's journaled intent: the reservation, the
@@ -822,6 +846,17 @@ impl Transition {
             return scope.declares(fans);
         }
         let _ = fans;
+        true
+    }
+    /// Whether the battery step runs (`Scope::declares_battery`).
+    pub(super) fn declares_battery(&self) -> bool {
+        #[cfg(any(
+            feature = "service-thermal-convergence-v1",
+            feature = "service-fan-curve-v1"
+        ))]
+        if let Some(scope) = &self.scope {
+            return scope.declares_battery();
+        }
         true
     }
     /// Whether this is a user's reapply of changed settings
@@ -1016,6 +1051,26 @@ mod tests {
         assert!(tracker.external().is_empty());
         tracker.observe_battery(Some(0xc1), None);
         assert_eq!(tracker.external(), [BATTERY]);
+    }
+
+    /// A policy a battery step keeps is reported, and stays apart from the one
+    /// OpenBlade confirmed, until OpenBlade confirms its own again. A confirmed
+    /// temporary charge names no policy.
+    #[test]
+    fn a_kept_battery_policy_is_external_and_not_openblades_own() {
+        let mut tracker = Tracker::default();
+        tracker.observe_battery(Some(0xc1), Some(false));
+        assert_eq!(tracker.own_battery_policy(), None);
+        tracker.keep_battery(0xc1);
+        assert_eq!(tracker.external(), [BATTERY]);
+        tracker.own_battery(Some(0xc6), Some(false));
+        assert!(tracker.external().is_empty());
+        tracker.keep_battery(0x50);
+        tracker.observe_battery(Some(0x50), None);
+        assert_eq!(tracker.external(), [BATTERY]);
+        assert_eq!(tracker.own_battery_policy(), Some(0xc6));
+        tracker.own_battery(None, Some(true));
+        assert_eq!(tracker.own_battery_policy(), Some(0xc6));
     }
 
     /// A setter left without a readback may have landed, so the first reading

@@ -183,11 +183,17 @@ async fn a_reviewed_laptop_shows_no_exact_model_reading() {
                 held: Box::new(|| Some((0xc6, Some(false)))),
             });
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-        rig.source.one_shot.borrow_mut().confirm(
-            openblade_protocol::laptop_control::Setting::StartupAnimation(true),
-        );
+        rig.source
+            .one_shot
+            .borrow_mut()
+            .confirm(openblade_protocol::laptop_control::Setting::StartupAnimation(true));
         let reply = rig.observe().await.unwrap();
-        for status in rig.published().iter().chain(&refreshed(&rig)).chain([&reply]) {
+        for status in rig
+            .published()
+            .iter()
+            .chain(&refreshed(&rig))
+            .chain([&reply])
+        {
             assert!(status["confirmedState"].is_object(), "{status}");
             assert_eq!(status["confirmedState"]["battery"].is_object(), shown);
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
