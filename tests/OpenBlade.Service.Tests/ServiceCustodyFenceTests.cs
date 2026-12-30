@@ -7,10 +7,11 @@ using OpenBlade.Testing;
 
 namespace OpenBlade.Service.Tests;
 
-// A fenced custody admission must stop the Service deliberately: report one
-// reason, construct nothing after the custody startup, and stop through the
-// host lifetime, which is what reports SERVICE_STOPPED to SCM. Contention is
-// never a fence: it is retried, then fails startup so SCM restarts the Service.
+// A fenced custody admission must not take over the laptop: report one reason,
+// construct nothing after the custody startup, explain until something stops the
+// Service, and stop through the host lifetime, which is what reports
+// SERVICE_STOPPED to SCM. Contention is never a fence: it is retried, then fails
+// startup so SCM restarts the Service. BlockedServiceTests has the explanation.
 public sealed class ServiceCustodyFenceTests : IDisposable
 {
     private readonly NativeFixtureRoots fixtures = new();
@@ -33,12 +34,12 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         using IHost host = Build(events, fence);
         var reports = new List<ServiceCustodyFencedException>();
 
-        bool started = ServiceHostRun.Run(host, value => { reports.Add(value); events.Add("report"); });
+        bool started = ServiceHostRun.Run(host, value => { reports.Add(value); events.Add("report"); }, Explain(events));
 
         Assert.False(started);
         Assert.Same(fence, Assert.Single(reports).InnerException);
-        Assert.Equal(["start", "report", "stop"], events);
-        Assert.StartsWith("OpenBlade Service stopped without taking control", reports[0].Message, StringComparison.Ordinal);
+        Assert.Equal(["start", "report", "explain", "stop"], events);
+        Assert.StartsWith("OpenBlade Service did not take control of the laptop", reports[0].Message, StringComparison.Ordinal);
         Assert.Equal(kind == "refused", reports[0].Message.Contains("LocalDev", StringComparison.Ordinal));
         // The one critical entry carries the refusal's own detail.
         Assert.EndsWith(" Detail: " + fence.Message, reports[0].Message, StringComparison.Ordinal);
@@ -53,8 +54,40 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         var events = new List<string>();
         using IHost host = Build(events, failure);
 
-        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"))));
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events))));
         Assert.Equal(["start"], events);
+    }
+
+    // When it cannot even explain, it still stops through the lifetime.
+    [Fact]
+    public void AFailedExplanationStillStopsThroughTheHostLifetime()
+    {
+        var events = new List<string>();
+        using IHost host = Build(events, new InvalidDataException("unreadable"));
+        var failure = new InvalidOperationException("no pipe");
+
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), _ => throw failure)));
+        Assert.Equal(["start", "report", "stop"], events);
+    }
+
+    // This is every computer without native records: the rest of the Service is
+    // constructed and started, and nothing is reported or explained.
+    [Fact]
+    public void AnAdmittedStartRunsTheWholeServiceAndExplainsNothing()
+    {
+        var events = new List<string>();
+        using IHost host = Build(events, () => new ManagedMailboxStartup.Admission(null, null, null, NativeHandbackBinding.None));
+        host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.Register(() =>
+        {
+            events.Add("started");
+            host.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+        });
+
+        Assert.True(ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events)));
+
+        Assert.Equal(["start", "later-constructed", "started"], events.Take(3));
+        Assert.DoesNotContain("report", events);
+        Assert.DoesNotContain("explain", events);
     }
 
     // A custody lock that another process keeps holding is retried, then fails
@@ -72,7 +105,7 @@ public sealed class ServiceCustodyFenceTests : IDisposable
             throw new IOException("The native epoch path could not be retained: C:\\custody\\exclusion.lock", new Win32Exception(32));
         }, waits.Add, logs);
 
-        var error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report")));
+        var error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events)));
 
         Assert.IsType<IOException>(error.InnerException);
         Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
@@ -108,7 +141,7 @@ public sealed class ServiceCustodyFenceTests : IDisposable
                 () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()),
                 native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, storage), _ => null,
                 native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, storage)), waits.Add, logs);
-            error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report")));
+            error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events)));
         }
 
         Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
@@ -119,6 +152,8 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(anchor.Root, "ManagedHandoff")));
     }
 #endif
+
+    private static Func<IHost, Task> Explain(List<string> events) => _ => { events.Add("explain"); return Task.CompletedTask; };
 
     private static IHost Build(List<string> events, Exception admission) => Build(events, () => throw admission);
 

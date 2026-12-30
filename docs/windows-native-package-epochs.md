@@ -216,7 +216,7 @@ hidden while it shows, because it cannot help. A reason always comes with
 
 | Value | Name | Native source |
 | --- | --- | --- |
-| 0 | `None` | Nothing lasting keeps the controls off. The managed service always sends this. |
+| 0 | `None` | Nothing lasting keeps the controls off. A managed Service that took over the laptop always sends this. |
 | 1 | `SessionInterrupted` | `Unclean::UndrainedLaunch`, `Unclean::UnretiredOwner` |
 | 2 | `SessionRecordUnreadable` | `Unclean::OwnerSeal`, `Unclean::ThermalStage`, `Unclean::ThermalHistory` |
 | 3 | `SessionRecordFull` | `Unclean::OwnerBudget` |
@@ -227,6 +227,7 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 | 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
 | 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`): the 38 models of [Reading the other models](windows-native-model-contracts.md#reading-the-other-models) |
+| 11 | `TakeoverRefused` | Never sent by the native Service. The managed Service sends it when native records do not let it take over the laptop ([A managed Service that may not take over](#a-managed-service-that-may-not-take-over)) |
 
 `Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
 causes hold, it names 8 before 6, then what the last process left, then a row
@@ -997,8 +998,8 @@ installer, because its reader may have come from Installed apps.
 The install refusal also names the way back: remove the installed version in
 Windows Installed apps, then run this installer. That works when this
 installer's managed Service trusts the signature of the native version. A
-release build trusts none yet, so its Service does not start after a
-local-development native version, removed or not.
+release build trusts none yet, so its Service does not take over the laptop after
+a local-development native version, removed or not.
 
 RunsFromStore looks for the store anywhere in the command line, not only in the
 image path. The Tray starts no Agent for a command that names the store in an
@@ -1117,10 +1118,54 @@ started had passed and only a record could not be written.
 After Retired, the managed Service is admitted. An ordinary Setup cannot retire
 an epoch, so the previous installer repairs the installation only after that.
 
+#### A managed Service that may not take over
+
+At its start the managed Service reads the native records before it opens
+anything. When they do not let it take over the laptop, it used to stop, and only
+its log said why. It now keeps running, for that one purpose (`BlockedService`):
+
+| Request | Answer |
+| --- | --- |
+| Status, subscription, state check, cooling pad status | A status with `writesBlocked`, no verified laptop, no confirmed state and `controlsOffReason` 11. The Tray shows the reason and the next step. |
+| Diagnostics export | An archive with the reason and the log line that names the evidence. |
+| Complete shutdown | The Service stops, under the same access rules as before. |
+| Everything else | Blocked, with the reason. |
+
+It cannot reach the laptop, because nothing that could is constructed. Its host
+fails before Windows' service host resolves the worker, so the control HID handle,
+the readers, the Fan Stop guardian's client, the driver backends and the saved
+settings are never created. `BlockedServiceTests` starts the product's own
+registrations that way, lists what was constructed, and lists every object that
+the pipe holds.
+
+The cases are the ones that stopped it before:
+
+| At the start | Managed Service |
+| --- | --- |
+| No native records, or a store that is not OpenBlade's | Takes over, as before. |
+| Records that it can confirm as finished | Takes over, as before. |
+| Another process holds a record or a lock | Waits up to about six seconds, then fails, and Windows starts it again. It does not explain: the holder may be a Service that is just stopping. |
+| Records that it cannot read, cannot verify, or that are still owed | Keeps running and explains. |
+| Any other failure | Fails, and Windows starts it again. |
+
+Windows shows such a Service as Running, so Setup does not go by that state:
+
+- `SetupServiceHealthProbe` refuses a status with that reason. An install or an
+  update that ends there is rolled back, as it was when the Service stopped. It is
+  not asked a second time.
+- Before any change, Setup asks a running managed Service once whether it is
+  blocked, for at most five seconds, and only beside a native store or a handoff
+  record. A rollback accepts a blocked Service only where it was blocked before.
+- Beside an open epoch Setup stops the blocked Service first and goes on as it
+  does without a running Service: it closes an epoch that never started, or an
+  uninstall retires it.
+- Setup does not ask a blocked Service for a mailbox handoff and does not stop it
+  for one.
+
 #### An abandoned preparation
 
 A crash or a power loss before the frontier leaves an epoch folder that nothing
-selected. The managed Service refuses to start beside it. Setup with native
+selected. The managed Service does not take over the laptop beside it. Setup with native
 support therefore begins every install and uninstall by moving such folders out
 of the store, to `%ProgramData%\OpenBlade\NativeAbandoned`
 (`WindowsNativeAbandonedPreparation`). The store is then the verified bootstrap
@@ -1213,6 +1258,7 @@ What Setup reports:
 | --- | --- |
 | "The previous version of OpenBlade was restored" | The previous Service, managed or native, runs and passed its health check, or it is "left stopped, as it was before". |
 | "Setup did not remove OpenBlade" | An uninstall was refused before it removed anything for good. The Service runs again, or is "still stopped, as it was before". |
+| "OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed" | The Service that Setup started runs only to say so ([A managed Service that may not take over](#a-managed-service-that-may-not-take-over)). Setup put the previous files back. Install the newest version. If this is already the newest version, report a problem and attach the setup log. |
 | "Setup did not finish and could not put everything back" | The files are the previous ones, or the message names the folder that holds them. The Service, a startup entry or a shortcut may be missing. Restart the computer, which also starts the Service, then run Setup again. |
 | "OpenBlade was not started again, because Fan Stop may still control the fans" | Everything else was put back. Restart the computer. |
 | "Setup did not finish, and OpenBlade may be stopped" | Setup could not confirm that the installed version can run again, and restored nothing. Restart the computer, then run the same installer again. |
@@ -1253,8 +1299,8 @@ Limits:
 - Released managed installers cannot clear a folder in Program Files or an
   abandoned preparation. Run the native installer or its uninstall first.
 - After an abandoned preparation or an interrupted creation of the store, the
-  managed Service stays stopped until the native installer or its uninstall
-  runs. No message is shown when the computer lost power.
+  laptop controls of the managed version stay off until the native installer or
+  its uninstall runs. The Tray says why.
 - An ordinary Setup does not clear an abandoned preparation. Its install ends in
   the health check and puts the previous files back.
 - A store that ever selected an epoch keeps its older rules. An abandoned folder

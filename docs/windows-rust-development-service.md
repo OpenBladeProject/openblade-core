@@ -3058,8 +3058,8 @@ and drains on STOP even if an application lease is active.
 ### Protocol 95
 
 Protocol 95 adds one status member, `controlsOffReason`: why every laptop
-control stays off until the Service process ends. The managed Service always
-sends `None`. [How the native Service maps it](windows-native-package-epochs.md)
+control stays off until the Service process ends. A managed Service sends `None`,
+or `TakeoverRefused` when native records do not let it take over the laptop. [How the native Service maps it](windows-native-package-epochs.md)
 lists the values. The protocol-51 projection leaves the member out. The branch
 v94 `service.json` and `service-runtime.json` are frozen under
 `tests/data/ipc94`, and the development host closes every request in them
