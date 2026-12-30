@@ -76,8 +76,9 @@ impl Retained {
 impl ClientStatus {
     /// `status` as a client is shown it: the current status, with each
     /// observed member the current refresh left unknown as the retained
-    /// observation showed it. The write block, the device facts and every
-    /// other member stay current.
+    /// observation showed it. The device facts and every other member stay
+    /// current. So does the write block, except that it follows the power facts
+    /// the client is shown.
     pub(crate) fn of(mut status: Snapshot) -> Self {
         if let Some(retained) = status.retained.take() {
             status.show(*retained);
@@ -136,6 +137,7 @@ impl Snapshot {
         // Managed clears the presence when its own capture fails or finds
         // battery power, whatever its observation showed.
         if observed.external_power_present && matches!(power, None | Some(Some(false))) {
+            self.external_power_present = true;
             self.show_external_power();
         }
         for member in OBSERVED {
@@ -155,6 +157,7 @@ impl Snapshot {
         }
         self.potential_controllers = observed.potential_controllers;
         self.controller_detection_warning = observed.controller_detection_warning;
+        self.derive_writes_blocked();
     }
 
     /// The members that follow the power class, beside a battery source:
@@ -166,6 +169,8 @@ impl Snapshot {
             }
             return;
         };
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let settled = !intent.holds_unsettled_write();
         self.performance_override = intent.performance_override;
         self.fan_override = intent.fan_override;
         self.lighting_override = intent.lighting_override;
@@ -188,7 +193,7 @@ impl Snapshot {
         // The saved values are shown here too, so the line that says the laptop
         // does not run them follows, unless a submission was open.
         #[cfg(feature = "service-profile-triggers-v1")]
-        if !intent.write_pending {
+        if settled {
             self.name_unapplied_battery_settings();
         }
     }

@@ -2142,7 +2142,10 @@ impl Runtime {
                 let profile = layer.at(BATTERY)?;
                 let desired = store.desired(BATTERY, profile.as_ref())?;
                 let battery = battery
-                    .with_write_fence(store.pending(), false)
+                    .with_write_blocks(crate::service_status::WriteBlocks {
+                        unsettled: store.pending(),
+                        ..Default::default()
+                    })
                     .thermal_intent(
                         store.current_override(BATTERY)?.as_ref(),
                         desired.map(|(value, _)| value),
@@ -3568,6 +3571,19 @@ impl RequestPermit {
 pub(super) fn battery_reading_contradicts_windows(power: i32, fresh: &dyn Fresh) -> bool {
     power == 1 && fresh.on_battery() != Some(true)
 }
+/// Keeps the contradiction a step refused on, as an adapter round does
+/// (`power_class`), until a reading classifies the charger again: the status
+/// says that writes are blocked (managed `PublishScopedUnavailable`) and
+/// convergence waits.
+#[cfg_attr(not(feature = "service-power-observation-v1"), allow(unused_variables))]
+pub(super) fn retain_contradicted_power(storage: &Storage, fresh: &dyn Fresh) -> io::Result<()> {
+    #[cfg(feature = "service-power-observation-v1")]
+    if let Some(generation) = fresh.power_generation() {
+        use crate::service_status::observation::PowerClass;
+        storage.retain_power(generation, PowerClass::Conflicting)?;
+    }
+    Ok(())
+}
 /// Managed's `Automation.PowerSource` for classified reading `power`, as
 /// `ResolveCurrentPowerSourceAsync` resolves it: Battery whenever Windows
 /// reports battery, without sampling the adapter, and otherwise the adapter's
@@ -3940,6 +3956,7 @@ impl Permit for RequestPermit {
                 return Ok(None);
             }
             if battery_reading_contradicts_windows(power, self.fresh.as_ref()) {
+                retain_contradicted_power(&self.storage, self.fresh.as_ref())?;
                 self.set_cause(self.unclassified_blocked());
                 return Ok(None);
             }

@@ -841,6 +841,7 @@ impl Permit for FanPermit {
             return Ok(None);
         }
         if battery_reading_contradicts_windows(power, self.fresh.as_ref()) {
+            retain_contradicted_power(&self.storage, self.fresh.as_ref())?;
             self.unclassified_blocked.store(true, Ordering::Release);
             return Ok(None);
         }

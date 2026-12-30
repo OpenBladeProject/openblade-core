@@ -234,8 +234,6 @@ impl Snapshot {
     /// Managed `ResolveCoolingPadProfile`: the settings saved for the source
     /// this status follows (`profile_power_source`), and None while it follows
     /// none. It is decided as the status is read, so every fact is this one's.
-    /// Only a lasting block counts (`writes_held`): the pad reads publications,
-    /// none of which carries a fresh laptop read.
     fn cooling_pad_profile(&self) -> Option<PadProfile> {
         const SOURCES: [PowerSource; 3] = [
             PowerSource::PluggedIn,
@@ -243,7 +241,7 @@ impl Snapshot {
             PowerSource::UsbC,
         ];
         let saved = self.cooling_pad_settings.as_ref()?;
-        let wire = usize::try_from(self.profile_power_source_unless(self.writes_held)).ok()?;
+        let wire = usize::try_from(self.profile_power_source()).ok()?;
         Some((*SOURCES.get(wire)?, saved.get(wire)?.clone()))
     }
 

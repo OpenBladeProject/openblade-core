@@ -23,7 +23,8 @@ const ALLOWED: &[&str] = &[
     "performance_runtime.rs",
     "runtime.rs",
     "service_status.rs",
-    "service_status/fan_stop.rs",
+    // Derives the flag again for the client's view.
+    "service_status/client_view.rs",
     // Managed `IsBlade18FnInputAdmitted` admits no Fn-layer input from a
     // writes-blocked status; the flag only decides where Fn is assumed
     // released.
@@ -37,9 +38,9 @@ const ALLOWED: &[&str] = &[
     // for an unnamed source from a writes-blocked status; the flag only
     // withholds them.
     "service_status/profile_power.rs",
-    // Another model's status is always published writes-blocked.
-    "service_status/reviewed.rs",
     "service_status/thx_audio.rs",
+    // The one derivation.
+    "service_status/write_block.rs",
     "session_native/lighting/input/status.rs",
     "session_native/lighting/microphone/status.rs",
     // Managed selects no preset from a writes-blocked status and leaves the

@@ -391,7 +391,7 @@ pub(super) trait ReadCustody: Send + Sync {
     /// an unclean end before it (`continuity::clean_end`), only recovers
     /// what earlier owners recorded and refuses mutation activation for its
     /// whole life (`ReadLease`). Every status carries the reason
-    /// (`ReadSource::derive_writes_blocked`). It has no default: a custody
+    /// (`ReadSource::with_write_blocks`). It has no default: a custody
     /// that forgot it would refuse every write and report open controls.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn unclean_end(&self) -> Option<Unclean>;
@@ -1649,8 +1649,15 @@ impl MailboxSource {
                 // record that cannot be read included.
                 let reason = " OpenBlade could not start reading this laptop, so its settings and controls are unavailable. Restart the laptop. If this message stays, report it to the OpenBlade project.";
                 let unread = |base: &Snapshot| {
-                    base.unavailable_mailbox(current.active.revision(), reason, false)
-                        .with_controls_off(Some(ControlsOff::LaptopReadUnavailable))
+                    let status = base
+                        .unavailable_mailbox(current.active.revision(), reason, false)
+                        .with_controls_off(Some(ControlsOff::LaptopReadUnavailable));
+                    #[cfg(feature = "service-thermal-mutation-v1")]
+                    let status = status.with_write_blocks(crate::service_status::WriteBlocks {
+                        controls_off: true,
+                        ..Default::default()
+                    });
+                    status
                 };
                 let mut next = Publication {
                     active: unread(&metadata.active),
@@ -2421,9 +2428,9 @@ impl ReadSource {
     /// - A source-reviewed laptop's own capability record and support basis
     ///   (`Snapshot::with_reviewed_model`), over every member another step
     ///   took from the exact RZ09-0581.
-    ///
-    /// A publication that derives `writesBlocked` derives it before this
-    /// step, which can only add a block.
+    /// - `writesBlocked` and why the controls stay off (`with_write_blocks`),
+    ///   last, because they follow the members above. A composition without a
+    ///   writer never derives the flag, so its statuses stay blocked.
     pub(super) fn project_device(&self, value: Snapshot) -> Snapshot {
         let value = value
             .with_device_verification(self.holds_verification())
@@ -2444,7 +2451,10 @@ impl ReadSource {
         let value = with_cooling_pad(&self.cooling_pad, value);
         #[cfg(feature = "service-dynamic-lighting-v1")]
         let value = self.with_advisory(value);
-        value.with_reviewed_model(self.reviewed.get())
+        let value = value.with_reviewed_model(self.reviewed.get());
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        let value = self.with_write_blocks(value);
+        value
     }
     /// `value` with the advisory its verified model has now, Unknown without
     /// one or for an unverified laptop.
@@ -2549,6 +2559,12 @@ impl ReadSource {
     ) -> (Instant, Observation) {
         self.power_observer.ask(generation);
         self.own_read(publisher, Instant::now())
+    }
+    /// The adapter round that just ended found no class
+    /// (`Cadence::found_no_class`).
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn found_no_class(&self) -> bool {
+        self.verification.found_no_class()
     }
     /// Publishes the retained status again after what it projects changed.
     #[cfg(feature = "service-power-observation-v1")]
@@ -3607,12 +3623,14 @@ impl ReadSource {
         }
         *self.one_shot_pause.borrow_mut() = Some(pause);
     }
-    /// The one derivation of `writesBlocked` (`Snapshot::with_derived_writes_blocked`)
-    /// over this source's mutation record. Every publication that can follow a
-    /// write applies it after its last projection. A recovery-only custody
-    /// blocks every write and says why. `controlsOffReason` names whatever
-    /// keeps the controls off until this process ends.
-    pub(super) fn derive_writes_blocked(&self, value: Snapshot) -> Snapshot {
+    /// `value` with everything this source knows that blocks writes, which
+    /// decides `writesBlocked` with the status's own facts
+    /// (`crate::service_status::WriteBlocks`), and with the members that say
+    /// why. A recovery-only custody blocks every write and says so in the
+    /// message. `controlsOffReason` names whatever keeps the controls off
+    /// until this process ends, and always comes with the block.
+    fn with_write_blocks(&self, value: Snapshot) -> Snapshot {
+        use crate::service_status::WriteBlocks;
         use openblade_domain::model::served::serves_any;
         let fence = self.write_fence();
         let running = self.runs_its_row(fence);
@@ -3627,15 +3645,25 @@ impl ReadSource {
                 || self.run_unrecorded.get()
                 || self.unsettled.borrow().is_some(),
             // The last reading is of a source-reviewed model that serves no
-            // write area. `project_device` blocks its writes.
+            // write area.
             no_writer: self.reviewed.get().is_some_and(|model| !serves_any(model)),
+        };
+        let reason = lasting.reason();
+        let blocks = WriteBlocks {
+            // A row its own running job keeps open is not in doubt yet.
+            unsettled: fence.pending && !running || !self.settled(),
+            owns_hyperboost: fence.owns_hyperboost,
+            one_shot_paused: self.one_shot_control_pause().is_some(),
+            fan_stop_recovery: self.fan_stop_fenced(),
+            reads_failed: self.verification.reads_failed(),
+            classless: self.verification.classless(),
+            controls_off: reason.is_some(),
         };
         value
             .with_recovery_only(unclean.map(Unclean::message))
-            .with_controls_off(lasting.reason())
-            .with_write_fence(fence.pending, fence.owns_hyperboost)
+            .with_controls_off(reason)
             .with_unconfirmed_writes(self.unconfirmed(fence))
-            .with_derived_writes_blocked(!self.settled())
+            .with_write_blocks(blocks)
     }
     /// Registers the write job that is about to run.
     fn job_started(&self) {
@@ -3772,8 +3800,8 @@ impl ReadSource {
     }
     /// Every projection `current_policy` applies after the thermal one: the
     /// public facts, the saved Battery family, the drift, the shortcut
-    /// preview, the laptop-control status, the GPU clock lane, Fan Stop's
-    /// write fence and the device facts (`project_device`). A publisher that
+    /// preview, the GPU clock lane, and the device facts and write block
+    /// (`project_device`). A publisher that
     /// rebases a step's snapshot onto the latest status and has projected the
     /// thermal family itself (the fan request) applies this one, so no family
     /// can be dropped from its publication.
@@ -3791,15 +3819,10 @@ impl ReadSource {
                     .map_or(Ok(base.clone()), |policy| policy(base))
             },
         )?;
-        // The one fold of every block native derives, before the later
-        // projections that add their own (one-shot, Fan Stop).
-        let value = self.derive_writes_blocked(value);
         #[cfg(feature = "service-profile-triggers-v1")]
         let value = self.with_drift(value)?;
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(self.shortcut_preview.borrow().as_ref());
-        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-        let value = value.with_one_shot_pause(self.one_shot_control_pause().is_some());
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         let value = {
             let lane = self
@@ -3812,12 +3835,7 @@ impl ReadSource {
                 None => value.with_gpu_clock_lane(false, false, None),
             }
         };
-        // Managed `ProjectFanStopStatus` ORs `RequiresRecovery` into
-        // `WritesBlocked` over every other projection.
-        #[cfg(feature = "service-fan-stop-v1")]
-        let value = value.with_fan_stop_writes_blocked(self.fan_stop_startup.fenced());
-        // The device facts last, after every `writesBlocked` owner: the
-        // verification and the special-key capability this read source
+        // The device facts and the write block last: what this read source
         // decides now, whatever base the status was built from
         // (`project_device`).
         Ok(self.project_device(value))
@@ -4453,7 +4471,7 @@ mod tests {
         assert_eq!(json["activePowerSource"], 1);
         // A healthy battery read blocks nothing, except that a composition with
         // one-shot controls and no pending-record store pauses them
-        // (`with_one_shot`), and one without a writer has nothing to authorise.
+        // (`one_shot_control_pause`), and one without a writer has nothing to authorise.
         assert_eq!(
             json["writesBlocked"],
             cfg!(feature = "service-one-shot-laptop-controls-v1")
@@ -4481,10 +4499,11 @@ mod tests {
         assert_eq!(custody.releases.load(Ordering::Acquire), 1);
     }
 
-    /// A row whose write is still running is not in doubt; a doubt no row
-    /// records stays named beside it. Once that write has ended, the row keeps
-    /// the controls off, and a later job without a row changes nothing. A row
-    /// whose reading is still due stays named without a reason.
+    /// A row whose write is still running is not in doubt and blocks nothing; a
+    /// doubt no row records stays named beside it. Once that write has ended,
+    /// the row keeps the controls off, and a later job without a row changes
+    /// nothing. A row whose reading is still due stays named without a reason.
+    /// Without a row, a job that did not end as it should still blocks.
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[tokio::test]
     async fn a_write_in_flight_names_no_unconfirmed_subsystem() {
@@ -4499,7 +4518,7 @@ mod tests {
         let open = row.clone();
         source.retain_write_fence(Rc::new(move || {
             Some(WriteFence {
-                pending: true,
+                pending: open.get(),
                 unconfirmed: if open.get() { subsystem::BATTERY } else { 0 },
                 in_doubt: subsystem::LIGHTING,
                 row_unsettled: open.get(),
@@ -4510,26 +4529,36 @@ mod tests {
                 ..WriteFence::default()
             })
         }));
-        let expect = |unconfirmed: serde_json::Value, reason: i32| {
-            let value = serde_json::to_value(source.derive_writes_blocked(status(0))).unwrap();
+        // No one-shot control is pending.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        source.one_shot_pause.replace(Some(None));
+        let expect = |unconfirmed: serde_json::Value, reason: i32, blocked: bool| {
+            let verified = status(0)
+                .with_external_power_presence(true)
+                .with_device_verification(true);
+            let value = serde_json::to_value(source.with_write_blocks(verified)).unwrap();
             assert_eq!(value["unconfirmedWrites"], unconfirmed);
             assert_eq!(value["controlsOffReason"], reason);
-            assert_eq!(value["writesBlocked"], true);
+            assert_eq!(value["writesBlocked"], blocked);
         };
         source.job_started();
         row.set(true);
-        expect(serde_json::json!([3]), 0);
+        expect(serde_json::json!([3]), 0, false);
         for phase in [
             MutationPhase::ReaderDrain,
             MutationPhase::Idle,
             MutationPhase::Fenced,
         ] {
             source.phase.set(phase);
-            expect(serde_json::json!([2, 3]), unconfirmed);
+            expect(serde_json::json!([2, 3]), unconfirmed, true);
         }
         source.job_started();
-        expect(serde_json::json!([2, 3]), unconfirmed);
+        expect(serde_json::json!([2, 3]), unconfirmed, true);
+        row.set(false);
+        source.phase.set(MutationPhase::Fenced);
+        expect(serde_json::json!([3]), 0, true);
         source.phase.set(MutationPhase::Idle);
+        expect(serde_json::json!([3]), 0, false);
     }
 
     #[tokio::test]

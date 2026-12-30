@@ -234,16 +234,17 @@ this process left unsettled, then 7 before 9, and 10 last.
 
 Value 10 is the one reason where nothing went wrong. The Tray keeps Check
 current state for it, because the check still reads the laptop.
-`ReadSource::derive_writes_blocked` sets `no_writer` when the last reading is of
-a model without a served write area (`served::serves_any`). Such a status reports
-`writesBlocked` as well (`Snapshot::with_reviewed_model`), because the Tray shows
-no reason without that.
+`ReadSource::with_write_blocks` sets `no_writer` when the last reading is of a
+model without a served write area (`served::serves_any`). Any reason sets
+`writesBlocked` there as well, because the Tray shows no reason without that.
 
 Only a cause that stays until the process ends gives a reason. These block
 writes without one:
 
-- A read that failed or is too old, low power, a locked or remote session and
-  another controller. Each ends by itself or with the next read.
+- The third read in a row that failed and low power, which end the block with
+  the next read, and an unnamed charger that Windows does
+  not confirm. A read that is only old blocks nothing, and another controller
+  is shown by its own warning.
 - Saved settings that could not be opened. The same refusal comes from a
   session change or a file that is open for a moment, and the next request
   opens them again.

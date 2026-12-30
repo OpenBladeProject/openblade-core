@@ -169,12 +169,11 @@ Native keeps it the same way:
 - The verification outlives the read's published `confirmedState`, which
   keeps its 5 s retention. The capability record is the identified one while
   either holds. Past the retention a verified status carries the identified
-  capability record and the special-key pair with `confirmedState` null and
-  writes blocked, as managed's `PublishObservationUnavailable` keeps the
-  record of a verified status (ServiceControlRuntime.cs 19946-19990). The tray
-  reads that status as managed's verified status with an unknown confirmed
-  state: `MainViewModel` shows the "current settings unavailable" message for
-  `ConfirmedState` null or all-null alike, and every other use is null-safe.
+  capability record and the special-key pair with `confirmedState` null.
+  Writes stay open, as managed keeps a verified status open between readings
+  ([Writes blocked](windows-native-thermal-mutation.md#writes-blocked)). The
+  tray keeps its controls usable and every use of a null `ConfirmedState` is
+  null-safe.
 - The Driver-mode owner follows the same verification
   (`ReadSource::driver_mode_verified`), as managed's step follows
   `TryGetVerifiedDevice`. Each of its jobs captures a fresh exact-device
@@ -187,9 +186,8 @@ fan-curve messages all carry `deviceVerified: true`, and with it the verified
 `firmware.modelNumber`, while the verification holds. The model is the
 firmware capture's catalog model (the registry SKU, as managed's
 `WindowsFirmwareVersionSource`), never a metadata guess. Both Agents then
-admit a key from a native subscription status. Verifying never clears
-`writesBlocked`, which is derived first: a refresh without its own fresh read
-stays blocked. Withdrawing blocks writes, withholds the Driver mode and the
+admit a key from a native subscription status. `writesBlocked` is derived after
+the verification, so withdrawing it blocks writes. It also withholds the Driver mode and the
 special-key pair, and publishes the unidentified record once the confirmed
 state's retention has passed. Within the retention an unverified status keeps
 its confirmed state and identified record, as managed's unverified

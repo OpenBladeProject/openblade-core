@@ -66,16 +66,56 @@ fn clients_are_shown_each_retained_member() {
     assert_eq!(shown["revision"], 5);
 }
 
-/// `writesBlocked` follows the current status alone, in both directions.
+/// `writesBlocked` is the current status's own, in both directions, and
+/// never the retained one's.
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[test]
 fn the_write_block_is_never_the_retained_one() {
+    let blocks = |unsettled| WriteBlocks {
+        unsettled,
+        ..Default::default()
+    };
     for (current, retained) in [(true, false), (false, true)] {
         let mut late = missed(0);
-        late.writes_blocked = current;
-        let mut observed = completed(0, false, &[]);
-        observed.writes_blocked = retained;
+        late.device_verified = true;
+        let late = late.with_write_blocks(blocks(current));
+        let observed = completed(0, false, &[]).with_write_blocks(blocks(retained));
         let late = late.with_retained_observation(observed, false);
         assert_eq!(client(&late)["writesBlocked"], current);
+        assert_eq!(strict(&late)["writesBlocked"], true, "power is unknown");
+    }
+}
+
+/// A client's flag follows the power facts it is shown: the last observation's
+/// charger or battery, and nothing where the Service's own capture denies it.
+/// Every other block stays the current status's.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[test]
+fn the_write_block_follows_the_power_a_client_is_shown() {
+    const AC: Option<bool> = Some(false);
+    const DC: Option<bool> = Some(true);
+    for (battery, capture, verified, expected) in [
+        (false, AC, true, false),
+        (false, DC, true, true),
+        (false, None, true, true),
+        (false, AC, false, true),
+        (true, DC, true, false),
+        (true, None, true, false),
+        (true, AC, true, true),
+    ] {
+        let mut late = missed(0);
+        late.device_verified = verified;
+        let late = late
+            .with_write_blocks(WriteBlocks::default())
+            .with_retained_observation(completed(0, battery, &[]), false)
+            .with_retained_power(|| capture, false, Ok)
+            .unwrap();
+        assert_eq!(
+            client(&late)["writesBlocked"],
+            expected,
+            "{battery} {capture:?} {verified}"
+        );
+        assert_eq!(strict(&late)["writesBlocked"], true);
     }
 }
 

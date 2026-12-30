@@ -2438,10 +2438,9 @@ async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_pu
     assert_eq!(initial["status"]["writesBlocked"], false);
     let result = rig.set(1, value(1, 1)).await;
     let status = rig.get().await;
-    assert_eq!(status["status"]["writesBlocked"], true);
     assert_eq!(result["result"]["status"], 1);
     assert_eq!(status["status"]["confirmedState"]["performance"], 1);
-    assert_eq!(status["status"]["writesBlocked"], true);
+    assert_eq!(status["status"]["writesBlocked"], false);
     assert_eq!(
         status["status"]["capabilities"],
         Value::from(crate::service_status::capability_record::without_gpu_clock_lane(true))
@@ -2472,7 +2471,7 @@ async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_pu
     assert_eq!(projected["performanceOverride"]["value"], 1);
     assert_eq!(projected["desiredState"]["performance"]["value"], 1);
     assert_eq!(projected["confirmedState"]["performance"], 1);
-    assert_eq!(projected["writesBlocked"], true);
+    assert_eq!(projected["writesBlocked"], false);
     drop(source);
     assert_eq!(rig.custody.activations.load(Ordering::Acquire), 1);
     rig.stop().await;
@@ -2488,7 +2487,7 @@ async fn installed_temporary_clear_and_application_precedence_use_saved_canonica
     report_game(&rig).await;
     let result = rig.set(3, Value::Null).await;
     let status = rig.get().await;
-    assert_eq!(status["status"]["writesBlocked"], true);
+    assert_eq!(status["status"]["writesBlocked"], false);
     assert_eq!(result["result"]["status"], 1);
     assert_eq!(status["status"]["confirmedState"]["performance"], 2);
     assert_eq!(status["status"]["activePowerSource"], STEP_POWER);
@@ -2990,7 +2989,11 @@ async fn installed_private_projection_is_bound_to_sid_for_get_observe_and_subscr
             assert!(!encoded.contains("Game.exe"));
             assert!(other["status"]["performanceOverride"].is_null());
             if !other["status"].is_null() {
-                assert_eq!(other["status"]["writesBlocked"], true);
+                // An active caller whose settings these are not is blocked;
+                // another session's view carries the Service's own answer
+                // beside its control access.
+                let active = other["status"]["controlAccess"] == 0;
+                assert_eq!(other["status"]["writesBlocked"], active, "{other}");
             }
         }
     }
@@ -3416,14 +3419,14 @@ async fn correction_fresh_metadata_expires_temporary_policy_without_promoting_pr
     let status = rig.get().await;
     assert_eq!(status["status"]["activePowerSource"], 1);
     assert!(status["status"]["performanceOverride"].is_null());
-    assert_eq!(status["status"]["writesBlocked"], true);
+    assert_eq!(status["status"]["writesBlocked"], false);
     rig.metadata.store(3, Ordering::Release);
     let status = rig.get().await;
     // Only the reader's retained read verifies the device: unavailable
     // metadata neither verifies it nor proves it lost (architecture rule 4),
-    // and the retained status stays blocked.
+    // and blocks nothing by itself.
     assert_eq!(status["status"]["deviceVerified"], true);
-    assert_eq!(status["status"]["writesBlocked"], true);
+    assert_eq!(status["status"]["writesBlocked"], false);
     assert_eq!(rig.port.state.lock().unwrap().writes, 2);
     rig.stop().await;
 }
@@ -3605,12 +3608,9 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
         let response = rig.request(request).await;
         assert_eq!(response["status"]["performanceOverride"]["value"], 2);
         assert_eq!(response["status"]["activePowerSource"], STEP_POWER);
-        // Windows AC is fresh presence for the unclassified source, so a fresh
-        // read opens the controls; a retained or published status has no read.
-        assert_eq!(
-            response["status"]["writesBlocked"],
-            operation != "observeState"
-        );
+        // Windows AC is fresh presence for the unclassified source, so the
+        // controls are open whether or not this status took a reading.
+        assert_eq!(response["status"]["writesBlocked"], false, "{operation}");
     }
     rig.metadata.store(1, Ordering::Release);
     // Fresh Windows power agrees with the battery base (`status_query_power`).
@@ -9182,11 +9182,10 @@ async fn battery_v1_only_exact_stale_baseline_waits_nine_reads_with_one_setter()
     r.stop().await;
 }
 /// An applied battery write publishes through the same derivation as every
-/// status. Its publication carries no read witness, so the derived flag is
-/// blocked until the next observation reads again.
+/// status. Its publication carries no read witness, which blocks nothing.
 #[cfg(feature = "service-battery-policy-v1")]
 #[tokio::test]
-async fn an_applied_battery_write_publishes_the_derived_flag_without_a_read() {
+async fn an_applied_battery_write_leaves_writes_open_without_a_read() {
     let r = Rig::new(MemoryFiles::default());
     let observed = fresh_observe(&r).await;
     assert_eq!(observed["status"]["writesBlocked"], false, "{observed}");
@@ -9210,7 +9209,7 @@ async fn an_applied_battery_write_publishes_the_derived_flag_without_a_read() {
         .clone();
     assert_eq!(
         serde_json::to_value(published.project_private(Some(SID))).unwrap()["writesBlocked"],
-        true
+        false
     );
     r.stop().await;
 }

@@ -130,8 +130,9 @@ async fn an_unverified_reviewed_laptop_names_no_basis() {
 }
 
 /// A late refresh shows clients the last observation's battery power
-/// (`service_status::client_view`). Why the controls are off and that writes
-/// are blocked stay this laptop's own, and none of it is the exact model's.
+/// (`service_status::client_view`). Why the controls are off and what blocks
+/// writes stay this laptop's own, and none of it is the exact model's, whose
+/// controls stay usable there.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[tokio::test]
 async fn a_late_refresh_keeps_the_laptops_own_reason() {
@@ -148,8 +149,11 @@ async fn a_late_refresh_keeps_the_laptops_own_reason() {
     ] {
         rig.source.probed(true);
         rig.observe().await;
-        let late =
-            |access| status(access).with_retained_observation(battery(access, observed), false);
+        let late = |access| {
+            status(access)
+                .with_external_power_presence(false)
+                .with_retained_observation(battery(access, observed), false)
+        };
         let late = Arc::new(Publication {
             active: late(0),
             inactive: late(1),
@@ -159,9 +163,10 @@ async fn a_late_refresh_keeps_the_laptops_own_reason() {
         for view in [&published.active, &published.inactive] {
             let shown = serde_json::to_value(ClientStatus::of(view.clone())).unwrap();
             assert_eq!(shown["activePowerSource"], 1, "{shown}");
-            for status in [&shown, &serde_json::to_value(view).unwrap()] {
+            let strict = serde_json::to_value(view).unwrap();
+            for (status, blocked) in [(&shown, reason == 10), (&strict, true)] {
                 assert_eq!(status["controlsOffReason"], reason, "{status}");
-                assert_eq!(status["writesBlocked"], true, "{status}");
+                assert_eq!(status["writesBlocked"], blocked, "{status}");
             }
             if reason == 10 {
                 assert_reviewed(&shown, contract);

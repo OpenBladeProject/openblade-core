@@ -84,7 +84,7 @@ async fn a_fresh_service_publishes_every_value_before_any_request() {
         [&json!(false), &json!(1), &json!(true)],
         "{status}"
     );
-    assert_eq!(status["writesBlocked"], true, "a refresh opens no writes");
+    assert_eq!(status["writesBlocked"], false, "{status}");
     reads_only(&rig);
     // Nothing is owed to the steady state.
     assert!(rig.source.lock().await.verify_device().is_none());

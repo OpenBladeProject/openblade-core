@@ -114,9 +114,7 @@ The status that carries them also decides the power source, as managed
 `PowerSourcePolicy.ProfileSource` does. A charger Windows cannot name, or a
 source the Service only retained, takes the plugged-in settings while Windows
 confirms external power, the laptop is verified, writes are not blocked and the
-session has control. Otherwise the pad follows no profile. A status that only
-waits for a fresh laptop read, which native reports as `writesBlocked`, does not
-count as blocked here: managed does not block it, and the pad never sees another. This chooses saved
+session has control. Otherwise the pad follows no profile. This chooses saved
 pad settings only. The laptop's performance, fan and HyperBoost requests still
 select no profile on an unnamed charger.
 

@@ -1,5 +1,7 @@
 use super::*;
-use crate::service_status::{PROTOCOL_VERSION, thermal_convergence::DISCLOSURE_ACKNOWLEDGED};
+use crate::service_status::{
+    PROTOCOL_VERSION, WriteBlocks, thermal_convergence::DISCLOSURE_ACKNOWLEDGED,
+};
 use serde_json::json;
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
@@ -161,9 +163,7 @@ fn followed(facts: Facts) -> Option<(PowerSource, i32)> {
     let mut value = owned(MAINTAIN, 0, None).with_cooling_pad_settings(Some(saved()));
     value.active_power_source = facts.source;
     value.device_verified = facts.verified;
-    // As every publication is: none carries a fresh read.
-    value.writes_blocked = true;
-    value.writes_held = facts.blocked;
+    value.writes_blocked = facts.blocked;
     value.control_access = facts.access;
     for (name, member) in [
         ("observationReason", facts.reason.map(Value::from)),
@@ -262,54 +262,45 @@ fn a_classified_source_follows_its_own_settings() {
     }
 }
 
-/// An unnamed charger as the projections leave it before `writesBlocked` is
-/// derived: the device is verified after that.
-fn unnamed() -> Snapshot {
+/// An unnamed charger as a publication ends, between two laptop readings.
+fn published(blocks: WriteBlocks) -> Snapshot {
     let mut value = owned(MAINTAIN, 0, None).with_cooling_pad_settings(Some(saved()));
     value.active_power_source = 3;
-    value.control_access = 0;
     value.external_power_present = true;
     value
         .feature_fields
         .insert("externalPowerPresent".into(), json!(true));
     value
-}
-
-/// `unnamed` as a publication ends: derived, then verified.
-fn published(unsettled: bool) -> Snapshot {
-    unnamed()
-        .with_derived_writes_blocked(unsettled)
         .with_device_verification(true)
+        .with_write_blocks(blocks)
 }
 
-fn follows_a_profile(value: &Snapshot) -> bool {
-    value.cooling_pad_policy(USER).unwrap().profile.is_some()
-}
-
+/// The pad follows the ordinary flag: a status that only waits for its next
+/// reading keeps the settings, and a real block holds them back.
 #[test]
-fn a_missing_fresh_read_blocks_writes_and_not_the_pads_settings() {
-    let published = published(false);
-    assert!(published.writes_blocked);
-    assert!(follows_a_profile(&published));
-    // An unsettled write is a block managed's flag has too.
-    assert!(!follows_a_profile(&self::published(true)));
-}
-
-#[cfg(feature = "service-fan-stop-v1")]
-#[test]
-fn a_fan_stop_recovery_holds_the_pads_settings() {
-    assert!(!follows_a_profile(
-        &published(false).with_fan_stop_writes_blocked(true)
-    ));
-}
-
-#[cfg(feature = "service-one-shot-laptop-controls-v1")]
-#[test]
-fn a_paused_one_shot_holds_the_pads_settings() {
-    assert!(follows_a_profile(
-        &published(false).with_one_shot_pause(false)
-    ));
-    assert!(!follows_a_profile(
-        &published(false).with_one_shot_pause(true)
-    ));
+fn the_pads_settings_follow_the_published_write_block() {
+    let profile = |blocks| {
+        let value = published(blocks);
+        (
+            value.writes_blocked,
+            value.cooling_pad_policy(USER).unwrap().profile.is_some(),
+        )
+    };
+    assert_eq!(profile(WriteBlocks::default()), (false, true));
+    for blocks in [
+        WriteBlocks {
+            unsettled: true,
+            ..Default::default()
+        },
+        WriteBlocks {
+            fan_stop_recovery: true,
+            ..Default::default()
+        },
+        WriteBlocks {
+            one_shot_paused: true,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(profile(blocks), (true, false), "{blocks:?}");
+    }
 }

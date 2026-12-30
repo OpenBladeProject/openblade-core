@@ -97,8 +97,7 @@ pub(super) async fn round(rig: &Rig) {
         refreshed(rig).await;
     }
 }
-/// The status an ObserveState answers with, which alone carries a fresh read
-/// (every publication projects a retained one, whose writes are blocked).
+/// The status an ObserveState answers with, which alone carries a fresh read.
 async fn replied(rig: &Rig) -> Value {
     refreshed(rig).await;
     let reply = rig.request(json!({"operation":"observeState","version":95,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
@@ -208,9 +207,7 @@ async fn classifications_publish_and_apply_as_managed_recorded() {
                 "externalPowerPresent",
             ] {
                 assert_eq!(active[member], step[member], "{member} {sequence}\n{step}");
-                if member != "writesBlocked" {
-                    assert_eq!(published[member], step[member], "{member} {step}");
-                }
+                assert_eq!(published[member], step[member], "{member} {step}");
             }
             assert_eq!(
                 inactive["externalPowerPresent"],
@@ -225,6 +222,59 @@ async fn classifications_publish_and_apply_as_managed_recorded() {
         rig.stop().await;
     }
     assert_eq!(replayed, 11);
+}
+
+/// A round that finds no class blocks nothing while the laptop answers. One
+/// whose reading of the laptop failed too leaves both in doubt, which blocks
+/// writes until a reading succeeds, with the charger still unnamed.
+#[tokio::test]
+async fn a_round_without_a_class_beside_a_failed_reading_blocks_writes() {
+    let rig = observed().await;
+    replied(&rig).await;
+    adapter(&rig, None);
+    round(&rig).await;
+    assert_eq!(status(&rig)["writesBlocked"], false);
+    rig.port.state.lock().unwrap().zone_replies = [[0xff; 2]; 8].into();
+    observer(&rig).age_for_tests(INTERVAL, true);
+    tick(&rig).await;
+    rig.port.state.lock().unwrap().zone_replies.clear();
+    for status in [status(&rig), refreshed(&rig).await] {
+        assert_eq!(status["observationReason"], 2, "{status}");
+        assert_eq!(status["writesBlocked"], true, "{status}");
+    }
+    assert_eq!(replied(&rig).await["writesBlocked"], false);
+    assert_eq!(status(&rig)["observationReason"], 3);
+    rig.stop().await;
+}
+
+/// A request whose own reading gives a battery class while Windows confirms
+/// external power is refused, and the status says that writes are blocked
+/// until a round names the charger again (managed `PublishScopedUnavailable`).
+#[tokio::test]
+async fn a_step_windows_contradicts_blocks_writes_until_the_charger_is_named() {
+    for fans in [false, true] {
+        let rig = observed().await;
+        replied(&rig).await;
+        assert_eq!(status(&rig)["writesBlocked"], false);
+        {
+            let mut port = rig.port.state.lock().unwrap();
+            port.windows_on_battery = Some(Some(false));
+            port.actual = 0;
+        }
+        let before = writes(&rig);
+        let refused = if fans {
+            rig.request(fan_request(1, Some(1), 3700)).await
+        } else {
+            rig.set(1, value(2, 0)).await
+        };
+        assert_ne!(refused["result"]["status"], 1, "{refused}");
+        assert_eq!(writes(&rig), before);
+        assert_eq!(refreshed(&rig).await["writesBlocked"], true, "fans {fans}");
+        adapter(&rig, Some(FULL));
+        round(&rig).await;
+        assert_eq!(status(&rig)["writesBlocked"], false, "fans {fans}");
+        rig.stop().await;
+    }
 }
 
 /// An unchanged adapter costs two samples a round and no write, and the

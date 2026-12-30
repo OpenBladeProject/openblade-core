@@ -173,7 +173,6 @@ fn the_basis_follows_the_verified_laptop_alone() {
 
     let mut verified = status();
     verified.device_verified = true;
-    verified.writes_blocked = false;
     let verified = verified.with_reviewed_model(Some(contract));
     let published = value(&verified);
     assert!(own(&published));
@@ -299,7 +298,7 @@ fn the_recorded_reviewed_statuses_are_the_published_ones() {
         ("expired", expired),
     ]
     .map(|(name, status)| {
-        // As `ReadSource::derive_writes_blocked` gives it for this laptop.
+        // As `ReadSource::with_write_blocks` gives it for this laptop.
         let reason = super::super::observation::ControlsOff::ChangesNotSupported;
         let mut status = value(&status.with_controls_off(Some(reason)));
         // Not of this build, so a release changes nothing here.

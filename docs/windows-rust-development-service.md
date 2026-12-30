@@ -1387,15 +1387,13 @@ Known differences from managed:
 - Under Custom the dashboard still lists Fixed and Maximum, and choosing one
   reverts without a message
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
-  command cannot run). This is reachable now that native derives
-  `writesBlocked` and reports it false on a healthy read, after a write as well.
+  command cannot run).
 - The record stays identified while the device is verified or a confirmed
   state is retained, as managed keeps its last record. The confirmed state is retained for 5 seconds
   after the last completed read (`RETENTION_WINDOW` in `mailbox_read.rs`); a
   status refresh does not renew it. After that a verified status keeps the
-  identified record with `confirmedState` null and writes blocked, and the
-  tray shows the "current settings unavailable" message it shows for
-  managed's unknown confirmed state. Only a withdrawn verification returns
+  identified record with `confirmedState` null and writes open, and the tray
+  keeps its controls usable beside the last settings it was shown. Only a withdrawn verification returns
   the Unavailable record.
 - The special-key pair follows the Service's confirmed Driver mode and the
   device verification, applied to every publication
@@ -2346,15 +2344,17 @@ names each function that may add to the view or send a status to a client.
 | `potentialControllers`, `controllerDetectionWarning` | As last observed, as in managed: a reply to `observeState` then shows no warning that the controllers are unknown now, and the Service still refuses what needs that check. A controller named there also shows convergence paused |
 | `unsupportedLaptop`, `displayBrightnessHidAvailability`, HyperBoost eligibility and its blocking controllers | As last observed |
 | `fanStopStatus` | As last observed, with the guardian's current state. `canStop` follows everything a Stop needs now except the late evidence |
-| `writesBlocked` | Always the current status's own |
-| `controlsOffReason` | Always the current status's own, like the write block it explains |
+| `writesBlocked` | The current status's own blocks, over the power facts shown here: battery, or external power that Windows still confirms, blocks nothing by itself |
+| `controlsOffReason` | Always the current status's own |
 
 Where a client can still see a difference from managed:
 
 - While a refresh is late on battery, convergence shows that power is not
   settled where managed keeps its last state.
 - A Stop that is offered is refused until the next completed refresh.
-- `writesBlocked` can be true where managed's is false, so what waits for it
+- Once the last observation is 30 s old, or when the Service's own Windows
+  reading fails, an unnamed charger is unconfirmed and `writesBlocked` is true,
+  where managed keeps its flag until its next observation. What waits for it
   (automatic THX settings, the performance shortcut, the mute lights and Fn
   input) waits for the next refresh.
 - Without a Windows reading, a completed refresh on AC shows an unknown source

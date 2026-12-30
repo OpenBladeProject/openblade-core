@@ -1,125 +1,154 @@
-//! `Snapshot::with_derived_writes_blocked`: every condition that blocks, and
-//! the one healthy status that does not. The flag is a presentation fact;
-//! `an_open_writes_blocked_flag_is_never_write_authority` (the readiness
-//! mutation tests) shows no write path reads it.
+//! `writesBlocked` (`write_block`): a healthy status between two readings
+//! blocks nothing, and each source of a block blocks alone. The flag is a
+//! presentation fact; `an_open_writes_blocked_flag_is_never_write_authority`
+//! (the readiness mutation tests) shows no write path reads it.
 use super::*;
-use openblade_domain::thermal_observation::ObservedPerformance;
-use std::time::Duration;
 
 const ON_BATTERY: bool = true;
 const EXTERNAL: bool = false;
 
-/// A verified status with a fresh read, as `ReadSource` projects it before
-/// the fold.
-fn read(on_battery: bool, fresh: bool) -> Snapshot {
-    let taken = tokio::time::Instant::now();
-    let deadline = taken + Duration::from_secs(60);
-    Snapshot::observed_read_only(0, 0, on_battery, false, vec![], None, "Awaiting.".into())
-        .with_mailbox_read(
-            ObservedPerformance::BalancedAutomatic,
-            ReadConfirmation::new(taken, deadline, move || fresh),
-        )
+/// The verified laptop between two readings: no fresh one, as managed's
+/// status is a minute after its last observation.
+fn healthy(on_battery: bool) -> Snapshot {
+    let mut status =
+        Snapshot::observed_read_only(0, 0, on_battery, false, vec![], None, "Awaiting.".into())
+            .with_external_power_presence(!on_battery);
+    status.device_verified = true;
+    assert!(status.writes_blocked && status.read_confirmation.is_none());
+    status
 }
 
-fn blocked(status: Snapshot, unsettled: bool) -> bool {
-    status.with_derived_writes_blocked(unsettled).writes_blocked
+fn blocked(status: Snapshot, blocks: WriteBlocks) -> bool {
+    status.with_write_blocks(blocks).writes_blocked
 }
+
+const NONE: WriteBlocks = WriteBlocks {
+    unsettled: false,
+    owns_hyperboost: false,
+    one_shot_paused: false,
+    fan_stop_recovery: false,
+    reads_failed: false,
+    classless: false,
+    controls_off: false,
+};
 
 #[test]
-fn a_healthy_read_blocks_nothing() {
-    assert!(!blocked(read(ON_BATTERY, true), false));
+fn a_healthy_laptop_between_two_readings_blocks_nothing() {
+    assert!(!blocked(healthy(ON_BATTERY), NONE));
     // An unclassified external source stays open while Windows reports AC.
-    assert!(!blocked(
-        read(EXTERNAL, true).with_external_power_presence(true),
-        false
-    ));
+    assert!(!blocked(healthy(EXTERNAL), NONE));
+}
+
+/// Nothing but the read source opens writes: a status it never projected
+/// blocks them, whatever its own facts say.
+#[test]
+fn a_status_no_read_source_projected_blocks() {
+    let mut status = healthy(ON_BATTERY);
+    status.writes_blocked = false;
+    status.derive_writes_blocked();
+    assert!(status.writes_blocked);
 }
 
 #[test]
-fn every_condition_blocks_alone() {
-    let rows = [
-        (
-            "no verified device",
-            Snapshot::observed_read_only(0, 0, ON_BATTERY, false, vec![], None, String::new()),
-            false,
-        ),
-        (
-            "unverified device with a fresh read",
-            {
-                let mut status = read(ON_BATTERY, true);
-                status.device_verified = false;
-                status
-            },
-            false,
-        ),
-        (
-            "read retained or unavailable",
-            read(ON_BATTERY, false),
-            false,
-        ),
-        ("Fenced or unsettled record", read(ON_BATTERY, true), true),
-        (
-            "unconfirmed power, no AC presence",
-            read(EXTERNAL, true),
-            false,
-        ),
-        (
-            "unconfirmed power, presence withdrawn",
-            read(EXTERNAL, true).with_external_power_presence(false),
-            false,
-        ),
+fn every_source_the_read_source_knows_blocks_alone() {
+    type Block = fn(&mut WriteBlocks);
+    let rows: [(&str, Block); 5] = [
+        ("an unsettled write", |b| b.unsettled = true),
+        ("a one-shot pause", |b| b.one_shot_paused = true),
+        ("a Fan Stop recovery", |b| b.fan_stop_recovery = true),
+        ("a third failed reading", |b| b.reads_failed = true),
+        ("a lasting reason", |b| b.controls_off = true),
     ];
-    for (name, status, unsettled) in rows {
-        assert!(blocked(status, unsettled), "{name}");
+    for (name, set) in rows {
+        let mut blocks = NONE;
+        set(&mut blocks);
+        for on_battery in [ON_BATTERY, EXTERNAL] {
+            assert!(blocked(healthy(on_battery), blocks), "{name}");
+        }
     }
 }
 
 #[test]
-fn the_fold_replaces_an_earlier_stage_s_value() {
-    // A stage's forced true does not survive a healthy derivation, and a
-    // stage's false does not hide a condition.
-    let mut healthy = read(ON_BATTERY, true);
-    healthy.writes_blocked = true;
-    assert!(!blocked(healthy, false));
-    let mut unsettled = read(ON_BATTERY, true);
-    unsettled.writes_blocked = false;
-    assert!(blocked(unsettled, true));
+fn an_unverified_device_blocks() {
+    let mut status = healthy(ON_BATTERY);
+    status.device_verified = false;
+    assert!(blocked(status, NONE));
 }
 
+/// Each publication decides the flag anew: an earlier value neither stays nor
+/// hides a block.
 #[test]
-fn saved_write_evidence_and_owned_hyperboost_block() {
-    let thermal = read(ON_BATTERY, true).with_write_fence(true, false);
-    assert!(blocked(thermal, false), "pending thermal row");
-    // Owned HyperBoost blocks on unclassified external power even with Windows
-    // AC presence, and not on battery.
-    let external = |owned| {
-        read(EXTERNAL, true)
-            .with_external_power_presence(true)
-            .with_write_fence(false, owned)
+fn the_flag_is_never_carried_over() {
+    let held = healthy(ON_BATTERY).with_write_blocks(WriteBlocks {
+        unsettled: true,
+        ..NONE
+    });
+    assert!(held.writes_blocked && held.holds_unsettled_write());
+    let settled = held.with_write_blocks(NONE);
+    assert!(!settled.writes_blocked && !settled.holds_unsettled_write());
+    let mut lost = settled;
+    lost.device_verified = false;
+    assert!(blocked(lost, NONE));
+}
+
+/// The charger's own rows: whether its class is current, Windows reports AC,
+/// native owns HyperBoost, or a round found no class while the laptop was in
+/// doubt.
+#[test]
+fn a_charger_without_a_current_class_blocks_unless_windows_confirms_it() {
+    use observation::PowerClass::{Confirmed, Conflicting, Retained};
+    const UNNAMED: i32 = 3;
+    const PLUGGED_IN: i32 = 0;
+    const USB_C: i32 = 2;
+    for (source, class, present, owned, classless, expected) in [
+        (PLUGGED_IN, Confirmed, false, true, true, false),
+        (USB_C, Confirmed, false, true, true, false),
+        (UNNAMED, Confirmed, true, false, false, false),
+        (UNNAMED, Confirmed, false, false, false, true),
+        (UNNAMED, Confirmed, true, true, false, true),
+        (UNNAMED, Confirmed, true, false, true, true),
+        // A retained class admits what an unnamed charger does.
+        (PLUGGED_IN, Retained, true, false, false, false),
+        (PLUGGED_IN, Retained, false, false, false, true),
+        (PLUGGED_IN, Retained, true, true, false, true),
+        (PLUGGED_IN, Retained, true, false, true, true),
+        // Classes that contradict each other admit nothing.
+        (PLUGGED_IN, Conflicting, true, false, false, true),
+        (UNNAMED, Conflicting, true, false, false, true),
+    ] {
+        let mut status = healthy(EXTERNAL).with_external_power_presence(present);
+        status.active_power_source = source;
+        status.power_class = class;
+        let blocks = WriteBlocks {
+            owns_hyperboost: owned,
+            classless,
+            ..NONE
+        };
+        assert_eq!(
+            blocked(status, blocks),
+            expected,
+            "{source} {class:?} {present} {owned} {classless}"
+        );
+    }
+    let on_battery = WriteBlocks {
+        owns_hyperboost: true,
+        classless: true,
+        ..NONE
     };
-    assert!(!blocked(external(false), false));
-    assert!(blocked(external(true), false), "owned on external power");
-    let on_battery = read(ON_BATTERY, true).with_write_fence(false, true);
-    assert!(!blocked(on_battery, false));
+    assert!(!blocked(healthy(ON_BATTERY), on_battery));
 }
 
-/// A recovery-only process blocks every write and its message says why, in
-/// each later message too, until the reason is withdrawn.
+/// A recovery-only process says why in each later message too, until the
+/// reason is withdrawn. Its block is the lasting reason's.
 #[test]
-fn a_recovery_only_process_blocks_and_says_why() {
+fn a_recovery_only_process_says_why() {
     const WHY: &str = "Laptop controls are off.";
-    let healthy = read(ON_BATTERY, true).message;
-    let mut status = read(ON_BATTERY, true).with_recovery_only(Some(WHY));
-    assert_eq!(status.message, format!("{healthy} {WHY}"));
+    let message = healthy(ON_BATTERY).message;
+    let mut status = healthy(ON_BATTERY).with_recovery_only(Some(WHY));
+    assert_eq!(status.message, format!("{message} {WHY}"));
     status.set_public_message("Read.");
     assert_eq!(status.message, format!("Read. {WHY}"));
-    let status = status.with_derived_writes_blocked(false);
-    assert!(status.writes_blocked);
-    let status = status
-        .with_recovery_only(None)
-        .with_derived_writes_blocked(false);
-    assert_eq!(status.message, "Read.");
-    assert!(!status.writes_blocked);
+    assert_eq!(status.with_recovery_only(None).message, "Read.");
 }
 
 #[cfg(feature = "service-hyperboost-v1")]
@@ -148,44 +177,19 @@ fn a_hyperboost_journal_fault_or_pending_restore_blocks() {
             false,
         ),
     ] {
-        let observed = read(ON_BATTERY, true).with_hyperboost(&status);
-        assert_eq!(blocked(observed, false), expected, "{name}");
+        let observed = healthy(ON_BATTERY).with_hyperboost(&status);
+        assert_eq!(blocked(observed, NONE), expected, "{name}");
     }
 }
 
-/// A retained adapter class admits what an unclassified one does, and a
-/// conflicting one nothing.
-#[test]
-fn an_unconfirmed_class_blocks_as_unclassified_power() {
-    use observation::PowerClass::{Confirmed, Conflicting, Retained};
-    for (class, present, owned, expected) in [
-        (Confirmed, false, true, false),
-        (Retained, true, false, false),
-        (Retained, false, false, true),
-        (Retained, true, true, true),
-        (Conflicting, true, false, true),
-    ] {
-        let mut status = read(EXTERNAL, true)
-            .with_external_power_presence(present)
-            .with_write_fence(false, owned);
-        status.active_power_source = 0;
-        status.power_class = class;
-        assert_eq!(
-            blocked(status, false),
-            expected,
-            "{class:?} {present} {owned}"
-        );
-    }
-}
-
-/// The Agent's lighting ladder reads the folded flag: a false one leaves the
+/// The Agent's lighting ladder reads the derived flag: a false one leaves the
 /// controls available, a true one makes them unavailable.
 #[cfg(feature = "service-lighting-policy-v1")]
 #[test]
 fn the_lighting_view_admits_on_a_false_flag_and_refuses_on_a_true_one() {
     let view = |unsettled| {
-        read(ON_BATTERY, true)
-            .with_derived_writes_blocked(unsettled)
+        healthy(ON_BATTERY)
+            .with_write_blocks(WriteBlocks { unsettled, ..NONE })
             .lighting_view()
             .uniform(false)
             .controls_unavailable
@@ -194,57 +198,40 @@ fn the_lighting_view_admits_on_a_false_flag_and_refuses_on_a_true_one() {
     assert!(view(true));
 }
 
+/// The active session's other account and a saved family that could not be
+/// read are blocked. Another session keeps the Service's own answer, as
+/// managed's does.
 #[test]
-fn a_status_redacted_for_another_caller_or_with_a_private_family_down_blocks() {
-    let redacted = read(ON_BATTERY, true).redact_private();
-    assert!(blocked(redacted, false), "redacted for another caller");
+fn a_view_without_the_users_saved_settings_blocks() {
+    let open = healthy(ON_BATTERY).with_write_blocks(NONE);
+    assert!(open.redact_private().writes_blocked);
+    let inactive = open.inactive_mutation();
+    assert!(!inactive.writes_blocked);
+    assert_eq!(inactive.control_access, 1);
+    let mut held = open.clone().with_write_blocks(WriteBlocks {
+        unsettled: true,
+        ..NONE
+    });
+    assert!(held.inactive_mutation().writes_blocked);
+    // A user bound again is no longer another caller.
+    held = open.redact_private().bind_private_user("S-1-5-21-1");
+    assert!(!blocked(held, NONE));
     for family in [PrivatePolicyFamily::Thermal, PrivatePolicyFamily::Battery] {
-        let down = read(ON_BATTERY, true).private_policy_unavailable(family);
-        assert!(
-            blocked(down, false),
-            "family {} unavailable",
-            family as usize
-        );
+        let down = open.private_policy_unavailable(family);
+        assert!(down.writes_blocked, "family {}", family as usize);
+        let up = down.private_policy_reconciling(family);
+        assert!(!blocked(up, NONE), "family {}", family as usize);
     }
 }
 
-/// The device verification every publication ends with
-/// (`with_device_verification`) comes after the fold, so it can only add a
-/// block: verifying keeps the derived flag, and withdrawing blocks.
+/// A status without its own fresh reading is verified only by the read
+/// source's verification, whatever a copy claims.
 #[test]
-fn a_later_verification_never_clears_a_block_and_a_withdrawal_blocks() {
-    // An own fresh read stays verified and open.
-    let open = read(ON_BATTERY, true)
-        .with_derived_writes_blocked(false)
-        .with_device_verification(false);
-    assert!(open.device_verified && !open.writes_blocked);
-    // A retained read verifies a status the fold blocked; it stays blocked.
-    let retained = read(ON_BATTERY, false)
-        .with_derived_writes_blocked(false)
-        .with_device_verification(true);
-    assert!(retained.device_verified && retained.writes_blocked);
-    // A stage's open flag on a status whose read lapsed is withdrawn and
-    // blocked.
-    let mut lapsed = read(ON_BATTERY, false);
-    lapsed.writes_blocked = false;
-    let lapsed = lapsed.with_device_verification(false);
-    assert!(!lapsed.device_verified && lapsed.writes_blocked);
-}
-
-/// A status without its own fresh read, such as a metadata status past the
-/// confirmed state's retention, is verified only by the read source's
-/// retained read, whatever a copy claims, and verifying it never opens
-/// writes.
-#[test]
-fn a_status_without_its_own_read_is_verified_only_by_the_retained_read() {
-    let mut metadata =
-        Snapshot::observed_read_only(0, 0, ON_BATTERY, false, vec![], None, String::new());
-    metadata.device_verified = true;
-    metadata.writes_blocked = false;
-    let claimed = metadata.clone().with_device_verification(false);
-    assert!(!claimed.device_verified && claimed.writes_blocked);
-    metadata.writes_blocked = true;
-    let retained = metadata.with_device_verification(true);
-    assert!(retained.device_verified && retained.writes_blocked);
-    assert!(retained.confirmed_state.is_none());
+fn a_status_without_its_own_read_is_verified_only_by_the_read_source() {
+    for retained in [false, true] {
+        let status = healthy(ON_BATTERY).with_device_verification(retained);
+        assert_eq!(status.device_verified, retained);
+        assert!(status.confirmed_state.is_none());
+        assert_eq!(blocked(status, NONE), !retained);
+    }
 }
