@@ -1,9 +1,9 @@
 //! The status members managed publishes about its own observation:
 //! `firmwareCompatibility`, `unconfirmedWrites`, `observationReason` and
 //! `externalPowerPresent` (`PublishStatusUpdateWithPowerBlock`,
-//! ServiceControlRuntime.cs 22640), and `controlsOffReason`, which only native
-//! gives a reason. Each is projected from evidence native
-//! holds; a member no evidence projects stays absent, and an absent member
+//! ServiceControlRuntime.cs 22640), and `controlsOffReason`, which managed gives
+//! a reason only when it did not take over the laptop. Each is projected from
+//! evidence native holds; a member no evidence projects stays absent, and an absent member
 //! decodes as managed's default. `tests/data/status-observation-vectors.json`
 //! records managed's values.
 use super::Snapshot;
