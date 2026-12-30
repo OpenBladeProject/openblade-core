@@ -112,8 +112,10 @@ public static class OpenBladeSignedReleaseVerifier
                 [.. keys.Select(key => new OpenBladeReleaseTrustKey(key.Id, key.Spki))]),
             NativeTrustDomain.Release);
 
-    // The one check behind every domain. Only the LocalDev openings in
-    // OpenBlade.Deployment bring keys of their own.
+    // The one check behind every domain. A Release caller goes through VerifyRelease, and only
+    // OpenBladeLocalDevRelease calls this from outside with keys of its own. The compiler does not
+    // stop another assembly that sees internals; NativePackagesBoundaryTests and
+    // RepositoryArchitectureTests check it.
     internal static OpenBladeVerifiedRelease Verify(
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,

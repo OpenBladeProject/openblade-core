@@ -51,6 +51,15 @@ public sealed class NativePackagesBoundaryTests : IDisposable
         Assert.Equal(["Projection", "get_IncomingKeys", "get_Keys"], Used(nameof(NativeReleaseTrust)));
         Assert.Equal(["Create", "VerifyHash"], Used("ECDsa"));
         Assert.DoesNotContain(Used("Environment"), name => name is "GetFolderPath" or "GetEnvironmentVariable" or "ExpandEnvironmentVariables");
+
+        // Wherever else a key text came from, it would have to become one of these. Only VerifyRelease makes them,
+        // from the entries of the built-in list, and no reader makes such an entry or a verified release by hand.
+        string[] verifyRelease = ["OpenBladeSignedReleaseVerifier.VerifyRelease"];
+        Assert.Equal(verifyRelease, UsersOf(nameof(OpenBladeReleaseTrustKey), ".ctor"));
+        Assert.Equal(verifyRelease, UsersOf(nameof(OpenBladeReleaseTrustPolicy), ".ctor"));
+        Assert.Equal(verifyRelease, UsersOf(nameof(OpenBladeSignedReleaseVerifier), nameof(OpenBladeSignedReleaseVerifier.Verify)));
+        Assert.Equal(["OpenBladeSignedReleaseVerifier.Verify"], UsersOf(nameof(OpenBladeVerifiedRelease), ".ctor"));
+        Assert.DoesNotContain(".ctor", Used(nameof(NativeReleaseKey)));
     }
 
     // The shared manifest codec still knows the LocalDev version form, which is no
@@ -76,6 +85,34 @@ public sealed class NativePackagesBoundaryTests : IDisposable
         .. type.GetFields().Select(handle => Name(metadata.GetFieldDefinition(handle).Name)),
         .. type.GetProperties().Select(handle => Name(metadata.GetPropertyDefinition(handle).Name)),
     ];
+
+    // The methods whose code names a member of a type of this assembly. A lambda or an asynchronous method
+    // counts as the method that it is written in. A record's own copy method does not count.
+    private IEnumerable<string> UsersOf(string type, string member)
+    {
+        byte[][] tokens = [.. Types.Where(owner => Name(owner.Name) == type).SelectMany(owner => owner.GetMethods())
+            .Where(handle => Name(metadata.GetMethodDefinition(handle).Name) == member)
+            .Select(handle => BitConverter.GetBytes(MetadataTokens.GetToken(handle)))];
+        Assert.NotEmpty(tokens);
+        return Types.SelectMany(user => user.GetMethods()).Select(metadata.GetMethodDefinition)
+            .Where(method => method.RelativeVirtualAddress != 0 && Name(method.Name) != "<Clone>$"
+                && image.GetMethodBody(method.RelativeVirtualAddress).GetILBytes() is { } code
+                && tokens.Any(token => code.AsSpan().IndexOf(token) >= 0))
+            .Select(Written).Distinct().Order(StringComparer.Ordinal);
+    }
+
+    private string Written(MethodDefinition method)
+    {
+        TypeDefinition type = metadata.GetTypeDefinition(method.GetDeclaringType());
+        string name = Name(method.Name);
+        while (!type.GetDeclaringType().IsNil)
+        {
+            if (!name.StartsWith('<') && Name(type.Name).StartsWith('<')) { name = Name(type.Name); }
+            type = metadata.GetTypeDefinition(type.GetDeclaringType());
+        }
+
+        return $"{Name(type.Name)}.{(name.StartsWith('<') ? name[1..name.IndexOf('>')] : name)}";
+    }
 
     // The members of a type of another assembly that its code uses.
     private IEnumerable<string> Used(string type) => metadata.MemberReferences.Select(metadata.GetMemberReference)
