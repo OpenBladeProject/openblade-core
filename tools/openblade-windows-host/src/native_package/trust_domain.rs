@@ -3,7 +3,7 @@
 //! managed side states the same values in NativeReleaseTrust.cs, and
 //! native-release-trust-v1.json holds both to them.
 
-use super::{ZERO, encode, is_hex};
+use super::{ZERO, decode64, digest, encode, is_hex};
 use crate::windows_protected_path as paths;
 use std::io;
 
@@ -83,6 +83,20 @@ fn word(text: &str) -> Option<u16> {
         .filter(|value| value.to_string() == text)
 }
 
+/// Each of `keys` with its ID. One that is malformed or listed twice makes the
+/// whole list untrusted, as in the managed reader.
+pub(super) fn trusted_keys<'a>(keys: &[&'a str]) -> Option<Vec<(String, &'a str)>> {
+    let mut trusted: Vec<(String, &str)> = Vec::new();
+    for spki in keys {
+        let key = digest(&decode64(spki).ok()?);
+        if trusted.iter().any(|(id, _)| *id == key) {
+            return None;
+        }
+        trusted.push((key, spki));
+    }
+    Some(trusted)
+}
+
 /// The one verification projection of a built-in key. No enrollment took
 /// part, so the enrollment digest is zero.
 pub(super) fn release_projection(key: &str, spki: &str) -> Vec<u8> {
@@ -99,11 +113,31 @@ pub(super) fn release_projection(key: &str, spki: &str) -> Vec<u8> {
     )
 }
 
-/// A record or package of one domain met in the other.
-pub(super) fn mixed() -> io::Error {
-    paths::denied(
-        "LocalDev and Release packages are separate trust domains; one computer never mixes them",
-    )
+/// What refused a release. The shared vectors name it for each input.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Refusal {
+    /// The verification record, or its key or installation.
+    Record,
+    Manifest,
+    /// The manifest is of the other domain than the record.
+    OtherDomain,
+    Installation,
+    Key,
+    Signature,
+}
+impl From<Refusal> for io::Error {
+    fn from(refusal: Refusal) -> Self {
+        paths::denied(match refusal {
+            Refusal::Record => "the native verification record is changed or not trusted",
+            Refusal::Manifest => "the native release manifest is not admitted",
+            Refusal::OtherDomain => {
+                "LocalDev and Release packages are separate trust domains; one computer never mixes them"
+            }
+            Refusal::Installation => "the native release belongs to another installation",
+            Refusal::Key => "the native release was signed by another key than its record names",
+            Refusal::Signature => "the native release signature is invalid",
+        })
+    }
 }
 
 #[cfg(test)]

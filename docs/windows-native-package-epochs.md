@@ -75,15 +75,20 @@ can never add a key.
 The domains never mix. The channel and the hashed text separate the signatures,
 also when both domains know the same key. LocalDev refuses the product
 installation ID and Release takes no other, so the existing installation check
-between epochs keeps their histories apart. A record of the other domain is
-refused with a message that names both.
+between epochs keeps their histories apart. A LocalDev computer with the product
+installation ID cannot be enrolled. C# refuses a record of the other domain with a
+message that names both. Rust reads either domain, so it does the same when the
+manifest is of another domain than its record.
 
 The key list can hold a spare next to the signing key. Keys may only be added:
-the records of a removed key could never be read again. Tests use throwaway keys
+the records of a removed key could never be read again. A malformed or repeated key
+makes the whole list untrusted and leaves LocalDev alone. Tests use throwaway keys
 that product builds cannot reach: the C# test factory is compiled only with
 OPENBLADE_NATIVE_PACKAGE_TESTS, and the Rust production reader passes only its
-constant list. `native-release-trust-v1.json` holds the inputs and verdicts that
-both languages replay.
+constant list. `native-release-trust-v1.json` holds the inputs, verdicts and reasons
+that both languages replay. `NativeReleaseTrustVectorGenerator` in
+OpenBlade.Deployment.Tests makes the whole file with new throwaway keys, whose private
+halves are never stored; its comment says how to run it.
 
 ## Records and publication
 

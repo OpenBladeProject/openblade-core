@@ -15,13 +15,16 @@ internal sealed record NativeReleaseTrustVectors(
     // Words is null for a version the domain refuses.
     internal sealed record VersionCase(string Domain, string Version, int[]? Words);
     internal sealed record InstallerCase(string Name, string? Failure, byte[] Bytes);
-    // Accepts names the domain that accepts the package, or is null.
+    // Accepts names the domain that accepts the package, or is null. Reason is
+    // the managed refusal, and NativeReason the group the Rust reader names.
     internal sealed record PackageCase(
-        string Name, string? Accepts, string? Reason, string[] ReleaseKeys, string Projection, string Manifest, byte[] Signature);
+        string Name, string? Accepts, string? Reason, string? NativeReason, string[] ReleaseKeys, string Projection, string Manifest, byte[] Signature);
 
     internal static NativeReleaseTrustVectors Read() =>
-        JsonSerializer.Deserialize<NativeReleaseTrustVectors>(
-            File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "native-release-trust-v1.json")), JsonSerializerOptions.Web)!;
+        Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "native-release-trust-v1.json")));
+
+    internal static NativeReleaseTrustVectors Parse(string json) =>
+        JsonSerializer.Deserialize<NativeReleaseTrustVectors>(json, JsonSerializerOptions.Web)!;
 
     internal PackageCase Case(string name) => Cases.Single(item => item.Name == name);
 }

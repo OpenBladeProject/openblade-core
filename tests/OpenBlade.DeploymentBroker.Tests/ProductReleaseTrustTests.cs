@@ -27,7 +27,7 @@ public sealed class ProductReleaseTrustTests
                 FieldInfo field => field.FieldType == typeof(NativeReleaseTrust),
                 _ => false,
             }).Select(member => member.DeclaringType!.Name + "." + member.Name);
-        Assert.Equal(["NativeReleaseTrust.<BuiltIn>k__BackingField", "NativeReleaseTrust.get_BuiltIn"], sources.Order(StringComparer.Ordinal));
+        Assert.Equal(["NativeReleaseTrust.get_BuiltIn"], sources);
         Assert.Equal(Vectors.BuiltInKeys, NativeReleaseTrust.BuiltIn.Keys.Select(key => key.Spki));
         Assert.Empty(NativeReleaseTrust.BuiltIn.Keys);
         Assert.Equal(NativeReleaseTrust.Installation, Vectors.Installation);
@@ -44,7 +44,7 @@ public sealed class ProductReleaseTrustTests
             OpenBladeSignedReleaseVerifier.VerifyRelease(manifest, item.Signature, NativeReleaseTrust.BuiltIn)).Failure);
         // The existing entry point is LocalDev only, whatever keys its policy holds.
         var policy = new OpenBladeReleaseTrustPolicy(true,
-            [.. Vectors.Keys.Values.Select(spki => new OpenBladeReleaseTrustKey(NativeCanonical.Digest(Convert.FromBase64String(spki)), spki))]);
+            [.. Vectors.Keys.Where(key => key.Key is not ("malformed" or "spaced")).Select(key => key.Value).Select(spki => new OpenBladeReleaseTrustKey(NativeCanonical.Digest(Convert.FromBase64String(spki)), spki))]);
         try { Assert.Equal("LocalDev", OpenBladeSignedReleaseVerifier.Verify(manifest, item.Signature, policy).Manifest.Channel); }
         catch (OpenBladeReleaseVerificationException) { Assert.NotEqual("LocalDev", item.Accepts); }
     });

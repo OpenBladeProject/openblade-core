@@ -38,7 +38,9 @@ mod root_selection;
 use root_selection::{Selection, Store, Verified};
 #[path = "native_package/trust_domain.rs"]
 mod trust_domain;
-use trust_domain::{RELEASE_INSTALLATION, RELEASE_KEYS, TrustDomain, release_projection};
+use trust_domain::{
+    RELEASE_INSTALLATION, RELEASE_KEYS, Refusal, TrustDomain, release_projection, trusted_keys,
+};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "native_package/guardian_image.rs"]
 mod guardian_image;
@@ -729,8 +731,7 @@ fn authenticate(enrollment: &[u8], manifest: &[u8], signature: &[u8]) -> io::Res
         signature,
     )
 }
-/// `spki64` is the key that `domain` trusts, whose digest is `key`. A
-/// manifest of the other domain is refused by name.
+/// `spki64` is the key that `domain` trusts, whose digest is `key`.
 fn authenticate_key(
     domain: TrustDomain,
     installation: &str,
@@ -740,14 +741,13 @@ fn authenticate_key(
     signature: &[u8],
 ) -> io::Result<Release> {
     if manifest.len() > 4096 {
-        return Err(deny());
+        return Err(Refusal::Manifest.into());
     }
-    let r: Release = serde_json::from_slice(manifest).map_err(|_| deny())?;
+    let r: Release = serde_json::from_slice(manifest).map_err(|_| Refusal::Manifest)?;
     if TrustDomain::named(&r.channel).is_some_and(|other| other != domain) {
-        return Err(trust_domain::mixed());
+        return Err(Refusal::OtherDomain.into());
     }
-    if installation != r.installation_id
-        || !domain.admits_installation(installation)
+    if !domain.admits_installation(&r.installation_id)
         || r.schema_version != 1
         || r.channel != domain.name()
         || r.product != "OpenBlade"
@@ -765,21 +765,25 @@ fn authenticate_key(
         || r.installer_size > 1024 * 1024 * 1024
         || !is_hex(&r.installer_sha256, 64)
         || !is_hex(&r.source_revision, 40)
-        || serde_json::to_vec(&r).map_err(|_| deny())? != manifest
+        || domain.version_words(&r.version).is_none()
+        || serde_json::to_vec(&r).map_err(|_| Refusal::Manifest)? != manifest
     {
-        return Err(deny());
+        return Err(Refusal::Manifest.into());
     }
-    if domain.version_words(&r.version).is_none() {
-        return Err(deny());
+    if installation != r.installation_id {
+        return Err(Refusal::Installation.into());
     }
-    let spki = decode64(spki64)?;
-    if key != digest(&spki) || r.signing_key_id != key {
-        return Err(deny());
+    let spki = decode64(spki64).map_err(|_| Refusal::Record)?;
+    if key != digest(&spki) {
+        return Err(Refusal::Record.into());
+    }
+    if r.signing_key_id != key {
+        return Err(Refusal::Key.into());
     }
     let mut hash = Sha256::new();
     hash.update(domain.signed_prefix());
     hash.update(manifest);
-    verify_p256(&spki, signature, &hash.finalize().into())?;
+    verify_p256(&spki, signature, &hash.finalize().into()).map_err(|_| Refusal::Signature)?;
     Ok(r)
 }
 
@@ -804,22 +808,32 @@ fn authenticate_projection(
     manifest: &[u8],
     signature: &[u8],
 ) -> io::Result<Release> {
-    for spki in release_keys {
-        let key = digest(&decode64(spki)?);
-        if release_projection(&key, spki) == projection {
-            return authenticate_key(
-                TrustDomain::Release,
-                RELEASE_INSTALLATION,
-                &key,
-                spki,
-                manifest,
-                signature,
-            );
-        }
+    let f = lines(projection, "OpenBlade.NativeVerification.v1", 6).map_err(|_| Refusal::Record)?;
+    if f[0] == TrustDomain::Release.name() {
+        // Only here is the built-in list read, so a mistake in it cannot stop
+        // a LocalDev package.
+        let (key, spki) = trusted_keys(release_keys)
+            .and_then(|keys| {
+                keys.into_iter()
+                    .find(|(key, spki)| release_projection(key, spki) == projection)
+            })
+            .ok_or(Refusal::Record)?;
+        return authenticate_key(
+            TrustDomain::Release,
+            RELEASE_INSTALLATION,
+            &key,
+            spki,
+            manifest,
+            signature,
+        );
     }
-    let f = lines(projection, "OpenBlade.NativeVerification.v1", 6)?;
-    if f[0] != "LocalDev" || f[2].is_empty() || !is_hex(f[3], 64) || !is_hex(f[5], 64) {
-        return Err(deny());
+    if f[0] != TrustDomain::LocalDev.name()
+        || !TrustDomain::LocalDev.admits_installation(f[1])
+        || f[2].is_empty()
+        || !is_hex(f[3], 64)
+        || !is_hex(f[5], 64)
+    {
+        return Err(Refusal::Record.into());
     }
     // Custody is checked by the fixed protected generation reader before this
     // crypto function. An adjacent key alone is never a trust root.

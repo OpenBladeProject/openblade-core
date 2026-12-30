@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using OpenBlade.NativeCustody;
 
@@ -87,29 +88,30 @@ public static class OpenBladeSignedReleaseVerifier
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,
         NativeReleaseTrust trust) =>
-        Verify(
-            manifestBytes,
-            signatureBytes,
-            new OpenBladeReleaseTrustPolicy(
-                trust.Keys.Length != 0,
-                [.. trust.Keys.Select(key => new OpenBladeReleaseTrustKey(key.Id, key.Spki))]),
-            NativeTrustDomain.Release);
+        VerifyRelease(manifestBytes, signatureBytes, trust.Keys);
 
-    // A release whose records were retained: the same key must have signed it.
+    // A release whose records were retained. Only the key its record names counts.
     internal static OpenBladeVerifiedRelease VerifyRetainedRelease(
         byte[] projection,
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,
         NativeReleaseTrust trust)
     {
-        (string keyId, _) = NativeVerificationProjection.ParseRelease(projection, trust);
-        OpenBladeVerifiedRelease release = VerifyRelease(manifestBytes, signatureBytes, trust);
-        return release.SigningKeyId == keyId
-            ? release
-            : throw Failure(
-                OpenBladeReleaseVerificationFailure.UnknownSigningKey,
-                "The retained release was signed by another key than its verification record names.");
+        var key = NativeVerificationProjection.ParseRelease(projection, trust);
+        return VerifyRelease(manifestBytes, signatureBytes, [key]);
     }
+
+    private static OpenBladeVerifiedRelease VerifyRelease(
+        ReadOnlySpan<byte> manifestBytes,
+        ReadOnlySpan<byte> signatureBytes,
+        ImmutableArray<(string Id, string Spki)> keys) =>
+        Verify(
+            manifestBytes,
+            signatureBytes,
+            new OpenBladeReleaseTrustPolicy(
+                keys.Length != 0,
+                [.. keys.Select(key => new OpenBladeReleaseTrustKey(key.Id, key.Spki))]),
+            NativeTrustDomain.Release);
 
     private static OpenBladeVerifiedRelease Verify(
         ReadOnlySpan<byte> manifestBytes,

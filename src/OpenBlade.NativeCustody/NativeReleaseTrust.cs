@@ -21,10 +21,23 @@ internal sealed class NativeReleaseTrust
 
     // The signing key and a spare, each as base64 of its P-256 SPKI. The list
     // may only grow: records signed by a removed key can never be read again.
-    internal static NativeReleaseTrust BuiltIn { get; } = new([]);
+    internal static NativeReleaseTrust BuiltIn => new([]);
 
-    private NativeReleaseTrust(ImmutableArray<string> keys) =>
-        Keys = [.. keys.Select(spki => (NativeCanonical.Digest(NativeCanonical.Base64(spki, nameof(NativeReleaseTrust))), spki))];
+    // A key that is malformed or listed twice makes the whole list untrusted,
+    // as in the Rust reader. LocalDev never reads the list.
+    private NativeReleaseTrust(ImmutableArray<string> keys)
+    {
+        Keys = [.. keys.Select(spki => (NativeCanonical.Digest(Decode(spki)), spki))];
+        if (Keys.Distinct().Count() != Keys.Length)
+        { throw new InvalidDataException("A built-in release key is listed twice."); }
+    }
+
+    private static byte[] Decode(string spki)
+    {
+        byte[] key = NativeCanonical.Base64(spki, nameof(NativeReleaseTrust));
+        return Convert.ToBase64String(key) == spki ? key
+            : throw new InvalidDataException("A built-in release key is not canonical base64.");
+    }
 
     internal ImmutableArray<(string Id, string Spki)> Keys { get; }
 

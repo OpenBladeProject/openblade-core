@@ -41,13 +41,28 @@ fn named<'a>(data: &'a Value, name: &str) -> &'a Value {
 }
 
 #[test]
-fn both_domains_give_the_shared_verdict_on_every_input() {
+fn both_domains_give_the_shared_verdict_and_reason_on_every_input() {
     let data = data();
-    assert_eq!(cases(&data).len(), 153);
+    assert_eq!(cases(&data).len(), 161);
     for case in cases(&data) {
+        let expected = match case["accepts"].as_str() {
+            Some(domain) => Ok(domain.to_owned()),
+            None => Err(io::Error::from(match text(case, "nativeReason") {
+                "Record" => Refusal::Record,
+                "Manifest" => Refusal::Manifest,
+                "OtherDomain" => Refusal::OtherDomain,
+                "Installation" => Refusal::Installation,
+                "Key" => Refusal::Key,
+                "Signature" => Refusal::Signature,
+                other => panic!("{other}"),
+            })
+            .to_string()),
+        };
         assert_eq!(
-            verdict(&data, case).ok().map(|release| release.channel),
-            case["accepts"].as_str().map(str::to_owned),
+            verdict(&data, case)
+                .map(|release| release.channel)
+                .map_err(|error| error.to_string()),
+            expected,
             "{}",
             case["name"]
         );
@@ -78,18 +93,6 @@ fn production_refuses_every_release_and_keeps_localdev() {
             "{}",
             case["name"]
         );
-    }
-}
-
-#[test]
-fn a_package_of_the_other_domain_is_refused_by_name() {
-    let data = data();
-    for name in [
-        "release behind an earlier LocalDev record of the same key",
-        "LocalDev behind an earlier release record",
-    ] {
-        let error = verdict(&data, named(&data, name)).err().unwrap();
-        assert_eq!(error.to_string(), mixed().to_string(), "{name}");
     }
 }
 

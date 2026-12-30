@@ -14,7 +14,7 @@ public sealed class NativeReleaseTrustTests
     [Fact]
     public void BothDomainsGiveTheSharedVerdictOnEveryInput()
     {
-        Assert.Equal(153, Vectors.Cases.Length);
+        Assert.Equal(161, Vectors.Cases.Length);
         Assert.All(Vectors.Cases, item =>
         {
             string? release = Refusal(() => ReadRelease(item)), localDev = Refusal(() => ReadLocalDev(item));
@@ -23,6 +23,32 @@ public sealed class NativeReleaseTrustTests
             if (item.Accepts is null)
             { Assert.Equal(item.Reason, item.Projection.Contains("\nLocalDev\n", StringComparison.Ordinal) ? localDev : release); }
         });
+    }
+
+    // The keys and signatures differ in every run, and nothing else does.
+    [Fact]
+    public void TheSharedDataIsTheGeneratorsOutput()
+    {
+        string generated = NativeReleaseTrustVectorGenerator.Generate();
+        if (Environment.GetEnvironmentVariable("OPENBLADE_REGENERATE_NATIVE_RELEASE_TRUST") is { Length: > 0 } path)
+        { File.WriteAllText(path, generated); return; }
+        var fresh = NativeReleaseTrustVectors.Parse(generated);
+        Assert.Equal(Outline(Vectors), Outline(fresh));
+        Assert.DoesNotContain(Vectors.Keys["signing"], fresh.Keys.Values);
+    }
+
+    // The data with each key, key ID and signature replaced by its name or length.
+    private static string Outline(NativeReleaseTrustVectors vectors)
+    {
+        string text = System.Text.Json.JsonSerializer.Serialize(vectors with
+        { Cases = [.. vectors.Cases.Select(item => item with { Signature = [(byte)item.Signature.Length] })] },
+            new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        foreach (var (name, spki) in vectors.Keys.Where(key => key.Key is not ("malformed" or "spaced")))
+        {
+            text = text.Replace(spki, name, StringComparison.Ordinal)
+                .Replace(NativeCanonical.Digest(Convert.FromBase64String(spki)), name + "-id", StringComparison.Ordinal);
+        }
+        return text;
     }
 
     // A package that has no record yet is checked against the keys alone.
@@ -34,6 +60,8 @@ public sealed class NativeReleaseTrustTests
         foreach (var (name, reason) in new[]
         {
             ("release, no built-in release key", "PolicyDisabled"),
+            ("release, its key built in twice", "Projection"),
+            ("release, a malformed key built in beside it", "Projection"),
             ("release, key that is not built in", "UnknownSigningKey"),
             ("release signed for LocalDev by the release key", "SignatureInvalid"),
             ("LocalDev", "ManifestInvalid"),
