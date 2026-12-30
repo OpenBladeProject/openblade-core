@@ -1034,4 +1034,17 @@ mod tests {
         }
         assert_eq!(Progress::chain(100), None);
     }
+    /// A reading closes only a stop between a destination's own setters.
+    #[cfg(feature = "thermal-history")]
+    #[test]
+    fn a_reading_closes_only_a_stop_of_its_own_destination() {
+        for (destination, stops) in [(1, &[1, 2, 3, 4][..]), (5, &[1, 2, 3, 4, 7, 8, 9, 10])] {
+            for of in 0..=u8::MAX {
+                let observed = [[0, 0]; 2];
+                let reading = crate::fan_history::Reconciled { of, observed };
+                let stage = stops.contains(&of).then_some(5);
+                assert_eq!(reconciles(destination, &reading), stage, "{of}");
+            }
+        }
+    }
 }

@@ -186,4 +186,27 @@ mod tests {
             assert!(crate::thermal_history::rows(text.as_bytes(), |_, _| Ok(())).is_err());
         }
     }
+    /// Which row a reading stands for, at every progress and policy.
+    #[test]
+    fn a_reading_confirms_the_new_policy_and_ends_on_the_old_one() {
+        let v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/battery-history-v1.json"
+        ))
+        .unwrap();
+        let record: BatteryRecord = serde_json::from_value(v["battery"].clone()).unwrap();
+        assert_ne!(record.target, record.baseline);
+        for of in 0..=u8::MAX {
+            for policy in 0..=u8::MAX {
+                let observed = [[policy, 0]; 2];
+                let stage = match policy {
+                    _ if !matches!(of, 60 | 61) => None,
+                    p if p == record.target => Some(62),
+                    p if p == record.baseline => Some(6),
+                    _ => None,
+                };
+                let reading = crate::fan_history::Reconciled { of, observed };
+                assert_eq!(record.reconciles(&reading), stage, "{of} {policy}");
+            }
+        }
+    }
 }
