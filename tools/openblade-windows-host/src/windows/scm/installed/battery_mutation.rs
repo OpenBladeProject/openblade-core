@@ -229,6 +229,7 @@ impl BatteryPermit {
                     destination: 0,
                     intent,
                     progress,
+                    reconciled: None,
                 },
                 self.deadline,
             )

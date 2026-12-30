@@ -188,7 +188,8 @@ fn the_watcher_admits_each_status_it_resolved_before_the_coordinator_observes_it
         .unwrap();
     assert_eq!(rig.file.record()["LastReconciledPowerSource"], 1);
 
-    // Unconfirmed: ExternalUnknown with manual-external evidence cancels.
+    // Unconfirmed: ExternalUnknown with manual-external evidence and blocked
+    // writes cancels.
     let plugged = status(|status| status["activePowerSource"] = json!(0));
     rig.automation
         .observe(&plugged, || rig.power.observed(0, false))
@@ -199,6 +200,7 @@ fn the_watcher_admits_each_status_it_resolved_before_the_coordinator_observes_it
         status["externalPowerPresent"] = json!(true);
         status["deviceVerified"] = json!(true);
         status["controlAccess"] = json!(0);
+        status["writesBlocked"] = json!(true);
     });
     rig.automation
         .observe(&external, || {

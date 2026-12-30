@@ -113,7 +113,18 @@ adapter helper cannot classify wattage. This establishes an existing command
 path; it does not establish charger type, sufficient wattage, firmware recovery,
 or physical validation of this admission.
 
-OpenBlade keeps current classification unavailable and retains the failed raw query diagnostic. Initial unclassified AC displays `Unknown`; a previously confirmed source label may be retained for presentation with `RetainedPowerSource`, which grants no advanced or profile authority.
+OpenBlade keeps the failed query diagnostic. When Windows confirms external
+power but the charger wattage is unavailable, the tray shows **AC profile ·
+Wattage unknown**. On every model, the tray and Session Agent use the AC slot
+for saving preferences, display settings, Windows power mode, lighting idle
+policy, cooling pad settings, host keyboard preferences and supported audio automation. A retained
+label alone cannot select a profile. The fallback requires a verified laptop,
+an active session, current external power and no write block. A confirmed
+low-power adapter still selects the low-power profile.
+
+This preference does not certify charger capacity or cause the service to
+apply an AC firmware preset. Saving a manual setting leaves its override in
+place while the charger is unclassified.
 The separately source-reviewed
 `SupportsOrdinaryThermalControlOnUnclassifiedExternalPower` capability permits
 only existing ordinary performance, Fixed/host-curve targets, Custom CPU/GPU

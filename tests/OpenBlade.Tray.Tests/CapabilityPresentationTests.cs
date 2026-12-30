@@ -65,7 +65,7 @@ public sealed class CapabilityPresentationTests
         Assert.DoesNotContain("Root.Resources[\"SecondaryTextStyle\"]", handler, StringComparison.Ordinal);
         Assert.Contains("editor.SetKeyColor(slot, color)", handler, StringComparison.Ordinal);
         Assert.Contains("editor.BuildLightingSettings()", handler, StringComparison.Ordinal);
-        int contextCheck = handler.IndexOf("ViewModel.ActivePowerSource != source || ViewModel.LightingDraft != draft", StringComparison.Ordinal);
+        int contextCheck = handler.IndexOf("ViewModel.ProfilePowerSource != source || ViewModel.LightingDraft != draft", StringComparison.Ordinal);
         Assert.InRange(contextCheck,
             handler.IndexOf("await ShowContentDialogAsync(dialog)", StringComparison.Ordinal),
             handler.IndexOf("editor.SetKeyColor(slot, color)", StringComparison.Ordinal) - 1);
