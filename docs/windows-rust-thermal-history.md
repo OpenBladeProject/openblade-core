@@ -539,7 +539,8 @@ Standing state writes nothing to the laptop:
   read-only reconciliation then clears an entry the laptop confirms and keeps
   any other as an answered request, which is not sent again. Until the import is
   saved and resolved, every control write is paused. It also waits while
-  managed's file holds entries of another laptop, so neither side loses one.
+  managed's file holds entries of another laptop that can be read back, so
+  neither side loses one.
 
 Beside a schema 2 record the resolution has the header
 OpenBlade.NativeHandbackResolution.v2 and one more field for each of the three.

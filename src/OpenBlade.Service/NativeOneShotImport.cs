@@ -16,14 +16,17 @@ namespace OpenBlade.Service;
 internal sealed record NativeOneShotImport(NativeHandbackOneShot OneShot, Func<bool> Resolve)
 {
     // Null when managed's record holds entries of another laptop: neither side's
-    // entries may be dropped, so the import waits.
+    // entries may be dropped, so the import waits. Write-only entries of another
+    // laptop mean nothing on this one, and ExecuteAsync drops them as well.
     internal LaptopControlPendingDocument? MergeInto(LaptopControlPendingDocument? current)
     {
-        if (current is null || current.Entries.Length == 0)
+        bool sameLaptop = string.Equals(current?.Identity, OneShot.Identity, StringComparison.Ordinal);
+        if (current is null || current.Entries.Length == 0
+            || !sameLaptop && current.Entries.All(entry => LaptopControlPendingEntry.IsWriteOnly(entry.Requested.Control)))
         {
             return new(1, Environment.MachineName, OneShot.Identity, [.. Requests().Select(request => new LaptopControlPendingEntry(request, true))]);
         }
-        if (!string.Equals(current.Identity, OneShot.Identity, StringComparison.Ordinal)) { return null; }
+        if (!sameLaptop) { return null; }
         var entries = current.Entries.ToList();
         foreach (ApplyOneShotLaptopControl request in Requests())
         {

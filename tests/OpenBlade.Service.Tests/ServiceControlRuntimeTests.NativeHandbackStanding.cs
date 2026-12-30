@@ -229,6 +229,26 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(0, context.Device.OneShotSetCalls);
     }
 
+    // Write-only entries of another laptop can never be answered, so the import
+    // does not wait for them.
+    [Fact]
+    public async Task NativeHandback_WriteOnlyEntriesOfAnotherLaptopDoNotStopTheImport()
+    {
+        Directory.CreateDirectory(directory);
+        LaptopControlPendingStore pending = ManagedOneShots();
+        Assert.True(await pending.TrySaveAsync(null, new(1, "PRIOR", "RZ09-0528|1532:02C6",
+            [new(new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true), false)]), CancellationToken.None));
+        var executor = new LaptopControlExecutor(pending);
+        int resolved = 0;
+        executor.AdoptNative(new(new(LaptopIdentity, null, FunctionKeyPrimary: 1, null), () => { resolved++; return true; }));
+
+        await executor.ReconcileAsync(new CountingBladeDevice(), LaptopIdentity, CancellationToken.None);
+
+        LaptopControlPendingDocument document = pending.Load().Document!;
+        Assert.Equal((LaptopIdentity, 1), (document.Identity, resolved));
+        Assert.Equal([new LaptopControlPendingEntry(LeftFunctionKeys, true)], document.Entries);
+    }
+
     // An import that cannot be saved drops nothing on either side: the item stays
     // unresolved and control writes stay paused.
     [Theory]
