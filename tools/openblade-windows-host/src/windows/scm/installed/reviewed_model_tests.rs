@@ -129,6 +129,47 @@ async fn an_unverified_reviewed_laptop_names_no_basis() {
     }
 }
 
+/// A late refresh shows clients the last observation's battery power
+/// (`service_status::client_view`). Why the controls are off and that writes
+/// are blocked stay this laptop's own, and none of it is the exact model's.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[tokio::test]
+async fn a_late_refresh_keeps_the_laptops_own_reason() {
+    use crate::service_status::ClientStatus;
+    let battery = |access, reason| {
+        Snapshot::observed_read_only(0, access, true, false, vec![], None, "Seen.".into())
+            .with_controls_off(reason)
+    };
+    let contract = model::ALL.last().unwrap();
+    let (reviewed, _script) = read_of(contract);
+    for (rig, observed, reason) in [
+        (reviewed, Some(ControlsOff::LaptopReadUnavailable), 10),
+        (Rig::new(), Some(ControlsOff::ChangesNotSupported), 0),
+    ] {
+        rig.source.probed(true);
+        rig.observe().await;
+        let late =
+            |access| status(access).with_retained_observation(battery(access, observed), false);
+        let late = Arc::new(Publication {
+            active: late(0),
+            inactive: late(1),
+        });
+        rig.source.decorate(&rig.publisher, Some(late)).unwrap();
+        let published = rig.publisher.borrow().clone();
+        for view in [&published.active, &published.inactive] {
+            let shown = serde_json::to_value(ClientStatus::of(view.clone())).unwrap();
+            assert_eq!(shown["activePowerSource"], 1, "{shown}");
+            for status in [&shown, &serde_json::to_value(view).unwrap()] {
+                assert_eq!(status["controlsOffReason"], reason, "{status}");
+                assert_eq!(status["writesBlocked"], true, "{status}");
+            }
+            if reason == 10 {
+                assert_reviewed(&shown, contract);
+            }
+        }
+    }
+}
+
 /// A failed read keeps the earlier one, as the exact model's does.
 #[tokio::test]
 async fn a_failed_reviewed_read_keeps_the_last_one() {
