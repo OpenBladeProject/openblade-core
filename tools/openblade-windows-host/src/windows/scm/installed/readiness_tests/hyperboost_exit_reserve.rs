@@ -528,3 +528,57 @@ async fn the_refusals_steps_work_in_every_state() {
         stop(&rig).await.unwrap();
     }
 }
+
+/// The automatic battery step leaves the exit its space as an explicit change
+/// does, and a saved limit it refuses is applied once after HyperBoost is off:
+/// by the next renewal while its two retries (`RETRIES`) last. In a longer
+/// session no further renewal reads firmware for it, and the next change of
+/// the active application applies it.
+#[tokio::test]
+async fn a_saved_limit_refused_for_the_exit_is_applied_once_hyperboost_is_off() {
+    let path = Some(r"C:\Games\Game.exe");
+    for long in [false, true] {
+        let rig = owned_with(RESERVE + 1000).await;
+        let reported = report(&rig, 1, path).await;
+        assert_eq!(owed(&rig), None, "{reported}");
+        assert!(owns(&rig));
+        let policies = || {
+            let state = rig.port.state.lock().unwrap();
+            let policy = state.sent.iter().filter(|s| (s.0, s.1) == (7, 0x12));
+            policy.count()
+        };
+        let (rows, sent) = (used(&rig), writes(&rig));
+        // A save and a renewal answer for the whole report, so the refusal is
+        // in the message.
+        let refused = |reply: &Value| {
+            let message = reply["result"]["message"].as_str().unwrap();
+            assert!(message.contains(KEPT_FOR_EXIT), "{reply}");
+            assert_eq!((used(&rig), writes(&rig)), (rows, sent), "{reply}");
+            assert!(owns(&rig) && !rolled(&rig) && !pending(&rig));
+        };
+        let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+        profiles["batteryPolicy"]["chargeLimitPercent"] = json!(70);
+        refused(&rig.request(update(2, &profiles)).await);
+        assert_eq!(owed(&rig), Some(1));
+        refused(&report(&rig, 2, path).await);
+        assert_eq!(owed(&rig), Some(2));
+        if long {
+            refused(&report(&rig, 3, path).await);
+            assert_eq!(owed(&rig), None);
+            let read = super::sent(&rig);
+            report(&rig, 4, path).await;
+            assert_eq!((super::sent(&rig), used(&rig)), (read, rows));
+        }
+        let off = hyperboost(&rig, 7, false).await;
+        assert!(confirmed(&off) && !owns(&rig), "{off}");
+        assert_eq!(policies(), 0);
+        for sequence in 5..8 {
+            let path = if long && sequence < 7 { None } else { path };
+            let reply = report(&rig, sequence, path).await;
+            assert_eq!((owed(&rig), policies()), (None, 1), "{long} {reply}");
+        }
+        assert_eq!(rig.port.state.lock().unwrap().battery_raw, 0x80 | 70);
+        assert!(!rolled(&rig) && !pending(&rig));
+        stop(&rig).await.unwrap();
+    }
+}
