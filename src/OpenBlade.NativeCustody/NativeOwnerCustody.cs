@@ -61,8 +61,11 @@ internal static class NativeOwnerCustody
     {
         WindowsNativeDriverModeHistory.Record.RequireOpenableBy(files, incoming);
         WindowsNativeOneShotHistory.Record.RequireOpenableBy(files, incoming);
+        // An observation Service opens an empty owner history only (durable_owner.rs
+        // acquire_empty_read_history). One without a mailbox role never opens it, and
+        // is what repairs a crashed native version.
         string owner = Path.Combine(files.Root, "owner");
-        if (!incoming.ThermalMutation && Directory.Exists(owner) && Directory.EnumerateFileSystemEntries(owner).Any(path => WindowsNativeThermalHistory.IsNamespace(Path.GetFileName(path))))
+        if (incoming.ReadOnlyMailbox && Directory.Exists(owner) && Directory.EnumerateFileSystemEntries(owner).Any(path => WindowsNativeThermalHistory.IsNamespace(Path.GetFileName(path))))
         { throw NotOpenable("performance and fan record"); }
     }
     // Whether an incoming native build may take over what the lease holds: it reads
@@ -72,7 +75,7 @@ internal static class NativeOwnerCustody
     internal static void RequireInheritable(WindowsNativeEpochFiles files, OwnerLease owner, NativeArtifact incoming)
     {
         RequireOpenableForIncoming(files, incoming);
-        if (!owner.Thermal.ReadBy(incoming)) { throw NotOpenable("HyperBoost record"); }
+        if (incoming.ThermalMutation && !owner.Thermal.ReadBy(incoming)) { throw NotOpenable("HyperBoost record"); }
         var managed = new NativeHandbackTakeovers(files, owner.References, throughLast: true);
         bool driverMode, oneShot;
         try

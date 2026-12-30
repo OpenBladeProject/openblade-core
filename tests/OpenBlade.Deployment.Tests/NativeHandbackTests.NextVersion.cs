@@ -317,15 +317,19 @@ public sealed partial class NativeHandbackTests
         Assert.NotNull(open);
     }
 
-    // A build that writes nothing thermal reads no thermal journal.
-    [Fact]
-    public async Task ABuildWithoutThermalControlIsRefusedOverItsJournal()
+    // An observation build opens an empty owner history only. A build without a
+    // mailbox role never opens it, so it may follow, and repairs a crashed version.
+    [Theory]
+    [InlineData("private-service-custody-v1,service-mailbox-observation-v1", true)]
+    [InlineData("private-service-custody-v1", false)]
+    public async Task ABuildThatOnlyObservesIsRefusedOverAThermalJournal(string capabilities, bool refused)
     {
         using var ended = await Generation(CleanStop);
         await Retire(ended);
         _ = Managed(ended);
-        var service = ended.Packages.Native.Service;
-        await AssertNextGenerationIsRefused(ended, "performance and fan record", new Staged(ended.Packages.Native, service with { Capabilities = "private-service-custody-v1,service-mailbox-observation-v1" }));
+        var incoming = new Staged(ended.Packages.Native, ended.Packages.Native.Service with { Capabilities = capabilities });
+        if (refused) { await AssertNextGenerationIsRefused(ended, "performance and fan record", incoming); return; }
+        Assert.Null(Record.Exception(() => NativeOwnerCustody.RequireOpenableForIncoming(ended.Epochs, incoming.Service)));
     }
 
     // The installed Service may still be writing when Setup opens the store, so names

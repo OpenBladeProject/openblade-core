@@ -666,9 +666,11 @@ Service:
   laptop-control-record-v2. The feature brings that name into the build's
   features (Cargo.toml). A changed format gets a new name. A Service without the
   feature refuses the record names in its owner history.
-- A thermal journal needs service-thermal-mutation-v1. HyperBoost rows also need
-  service-hyperboost-v1 or service-thermal-hyperboost-exit-v1, for the rows that
-  each of them writes.
+- A thermal journal is refused for an observation Service, which opens an empty
+  owner history only. A Service with service-thermal-mutation-v1 reads it, and
+  needs service-hyperboost-v1 or service-thermal-hyperboost-exit-v1 for the
+  HyperBoost rows that each of them writes. A Service without a mailbox role
+  never opens the journal, so it may follow and repair a crashed version.
 - In doubt are an unknown record, AcquireIntent and ReleaseIntent, and a one-shot
   entry that the Service still has to read back. The last three are settled once
   managed took the item over: managed then answers for it, and Setup asks managed
