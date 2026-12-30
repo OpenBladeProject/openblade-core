@@ -287,6 +287,9 @@ public sealed partial class DiagnosticArchiveProviderTests
             "Battery",
             configuration.RootElement.GetProperty("status.unconfirmedWrites").GetString());
         Assert.Equal(
+            "ChangeUnconfirmed",
+            configuration.RootElement.GetProperty("status.controlsOffReason").GetString());
+        Assert.Equal(
             FunctionKeyPrimaryMode.MultimediaKeys.ToString(),
             configuration.RootElement.GetProperty("laptop.functionKeyPrimary").GetString());
         Assert.Equal(
@@ -745,6 +748,7 @@ public sealed partial class DiagnosticArchiveProviderTests
             FullChargeOverride: false)
         {
             UnconfirmedWrites = [DeviceSubsystem.Battery],
+            ControlsOffReason = ControlsOffReason.ChangeUnconfirmed,
             Firmware = new FirmwareVersions(
                 "2.02",
                 "1.09",

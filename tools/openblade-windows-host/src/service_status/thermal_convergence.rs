@@ -1,4 +1,4 @@
-//! Managed `ThermalConvergenceStatus` (ServiceMessages v94): the status
+//! Managed `ThermalConvergenceStatus` (ServiceMessages v95): the status
 //! member that reports the saved thermal control policy and whether saved
 //! thermal intent is being kept.
 //!
@@ -198,6 +198,47 @@ impl ThermalConvergence {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(feature = "service-profile-triggers-v1")]
+impl super::Snapshot {
+    /// Shows clients convergence paused for the competing controller a
+    /// retained observation named (`client_view`), where the current status,
+    /// whose refresh found no controller inventory, would show it running or
+    /// waiting. The steps managed checks before the controller
+    /// (`ResolveThermalConvergenceClosureReason`) keep their own status, and
+    /// so does a reservation that awaits its observation.
+    pub(super) fn pause_convergence(&mut self) {
+        const BEFORE_CONTROLLER: [Reason; 5] = [
+            Reason::ConfigurationQuarantined,
+            Reason::StrictPolicy,
+            Reason::UpgradeDisclosurePending,
+            Reason::LowPower,
+            Reason::PowerUnsettled,
+        ];
+        let Ok(Some(mut status)) =
+            ThermalConvergence::decode(self.feature_fields.get("thermalConvergence"))
+        else {
+            return;
+        };
+        let reserved = status.state == State::AwaitingObservation as i32
+            && !status.affected_components.is_empty();
+        if reserved
+            || BEFORE_CONTROLLER
+                .iter()
+                .any(|reason| *reason as i32 == status.reason)
+        {
+            return;
+        }
+        status.state = State::Paused as i32;
+        status.reason = Reason::CompetingControllerPresent as i32;
+        status.affected_components.clear();
+        status.explicit_reapply_required = false;
+        self.feature_fields.insert(
+            "thermalConvergence".into(),
+            serde_json::to_value(status).expect("a plain record serializes"),
+        );
     }
 }
 

@@ -12,6 +12,7 @@ public sealed partial class MainViewModel
         && left.ControlAccess == right.ControlAccess
         && left.ObservationReason == right.ObservationReason
         && left.WritesBlocked == right.WritesBlocked
+        && left.ControlsOffReason == right.ControlsOffReason
         && left.HyperBoostRestorePending == right.HyperBoostRestorePending
         && CpuTuningEqual(left.CpuTuning, right.CpuTuning)
         && CoolingPadEqual(left.CoolingPad, right.CoolingPad)
@@ -38,6 +39,7 @@ public sealed partial class MainViewModel
         && left.Profiles == right.Profiles
         && left.DesiredState == right.DesiredState
         && left.ActivePowerSource == right.ActivePowerSource
+        && left.ExternalPowerPresent == right.ExternalPowerPresent
         && left.ActiveApplicationProfileId == right.ActiveApplicationProfileId
         && left.EffectiveLaptopBehavior == right.EffectiveLaptopBehavior
         && left.PerformanceOverride == right.PerformanceOverride

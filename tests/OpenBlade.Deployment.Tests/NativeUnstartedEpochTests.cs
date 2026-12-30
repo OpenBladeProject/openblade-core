@@ -88,9 +88,12 @@ public sealed class NativeUnstartedEpochTests : IDisposable
     }
 
     // Begin can stop after any single entry, including a reserved name without
-    // its folder. The first count entries are what is left.
-    [Fact]
-    public async Task EveryPrefixOfAPreparationIsFinishedByteForByte()
+    // its folder. The first count entries are what is left. An attempts folder
+    // that an earlier build left listable is kept; a missing one is made private.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EveryPrefixOfAPreparationIsFinishedByteForByte(bool listable)
     {
         for (int count = -1; count <= Entries.Length; count++)
         {
@@ -106,10 +109,14 @@ public sealed class NativeUnstartedEpochTests : IDisposable
                 if (Directory.Exists(path)) { Directory.Delete(path); } else { File.Delete(path); }
             }
             if (count < 0) { Directory.Delete(directory); }
+            string attempts = Path.Combine(directory, "attempts");
+            bool kept = Directory.Exists(attempts);
+            if (listable && kept) { ManagedMailboxCorrectionTests.MakeListable(attempts); }
 
             await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
             Assert.Equal((reservation.Epoch, NativeEpochPhase.Retired), (Current(files).Epoch, Current(files).Phase));
             foreach (var (path, bytes) in complete) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+            Assert.Equal(!(listable && kept), ManagedMailboxCorrectionTests.IsPrivate(attempts));
             Admit(files);
         }
     }
@@ -177,7 +184,9 @@ public sealed class NativeUnstartedEpochTests : IDisposable
     [InlineData("unknown-attempt")]
     [InlineData("committed")]
     [InlineData("committed-only")]
+    [InlineData("attempt-stage")]
     [InlineData("owner-only")]
+    [InlineData("reservation-only")]
     [InlineData("custody-held")]
     public async Task AnySignOfANativeStartKeepsTheFence(string evidence)
     {
@@ -194,6 +203,12 @@ public sealed class NativeUnstartedEpochTests : IDisposable
             if (evidence == "torn-submission") { files.Publish(Path.Combine(directory, "submission.bin"), [1]); }
             if (evidence == "unknown-attempt") { files.Publish(Path.Combine(directory, "attempts", "unknown.bin"), [1]); }
             if (evidence == "owner-only") { ManagedMailboxCorrectionTests.RetiredOwner(files, epoch.Record.Epoch, package.Installation, package.Service.Id); }
+            if (evidence == "attempt-stage") { files.Publish(Path.Combine(directory, "attempts", WindowsNativeAttemptHistory.StageName), [1]); }
+            if (evidence == "reservation-only")
+            {
+                files.Publish(Path.Combine(files.Root, "owner", "owner-00000000000000000001.bin"), NativeCanonical.Lines("OpenBlade.NativeOwner.v1", "Reserved", "1",
+                    new string('0', 64), package.Installation, epoch.Record.Epoch, package.Service.Id, "17:1", new string('d', 64)));
+            }
             if (evidence is "committed" or "committed-only") { epoch.CommitAfterBoundReadiness(new string('e', 64)); }
             else { epoch.MarkUnresolved(); }
         }

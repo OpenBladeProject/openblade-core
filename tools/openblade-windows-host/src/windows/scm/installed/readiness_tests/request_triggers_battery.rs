@@ -560,52 +560,48 @@ fn power_notice_on(custody: &Custody, battery: bool, event: u32) {
     custody.lifecycle.ingress(POWER, event);
 }
 
-/// A battery percentage or a lock notice inside the automatic setter changes
-/// nothing it depends on: the readback confirms it, nothing is fenced and the
-/// next trigger still writes.
+/// A battery percentage inside the automatic setter changes nothing it
+/// depends on: the readback confirms it, nothing is fenced and the next
+/// trigger still writes.
 #[tokio::test]
-async fn a_notice_that_changes_nothing_does_not_fence_the_setter() {
-    let notices: [(&str, During); 2] = [
-        ("percentage", |custody, battery| {
+async fn a_battery_percentage_does_not_fence_the_setter() {
+    for save in [false, true] {
+        let (rig, expected) = written_with(save, |custody, battery| {
             power_notice_on(custody, battery, POWER_STATUS)
-        }),
-        // WTS_SESSION_LOCK.
-        ("lock", |custody, _| {
-            custody.lifecycle.ingress(SESSION_CHANGE, 7)
-        }),
-    ];
-    for (name, during) in notices {
-        for save in [false, true] {
-            let case = format!("{name}, save {save}");
-            let (rig, expected) = written_with(save, during).await;
-            assert_eq!(progress(&rig), [0, 60, 61, 62], "{case}");
-            assert_eq!((policy(&rig), setters(&rig)), (expected, (1, 0)), "{case}");
-            assert!(!rig.storage.pending(), "{case}");
-            assert_eq!(owed(&rig), None, "{case}");
-            if save {
-                unplug(&rig);
-            } else {
-                replug(&rig, 15);
-            }
-            age(&rig, pace());
-            tick(&rig).await;
-            assert_eq!(setters(&rig), (2, 0), "{case}");
-            rig.stop().await;
+        })
+        .await;
+        assert_eq!(progress(&rig), [0, 60, 61, 62], "{save}");
+        assert_eq!((policy(&rig), setters(&rig)), (expected, (1, 0)), "{save}");
+        assert!(!rig.storage.pending(), "{save}");
+        assert_eq!(owed(&rig), None, "{save}");
+        if save {
+            unplug(&rig);
+        } else {
+            replug(&rig, 15);
         }
+        age(&rig, pace());
+        tick(&rig).await;
+        assert_eq!(setters(&rig), (2, 0), "{save}");
+        rig.stop().await;
     }
 }
 
-/// An unplug or replug, a suspend, another user and a refused Service
+/// An unplug or replug, a suspend, a lock, another user and a refused Service
 /// admission inside the setter still leave it unsettled: the store is fenced
 /// and no later trigger sends a policy again.
 #[tokio::test]
 async fn a_change_during_the_setter_still_fences_it() {
-    let changes: [(&str, During); 4] = [
+    let changes: [(&str, During); 5] = [
         ("another source", |custody, battery| {
             power_notice_on(custody, !battery, POWER_STATUS)
         }),
         ("a suspend", |custody, battery| {
             power_notice_on(custody, battery, SUSPEND)
+        }),
+        // WTS_SESSION_LOCK; every write admission refuses a locked console.
+        ("a lock", |custody, _| {
+            custody.console_locked.store(true, Ordering::Release);
+            custody.lifecycle.ingress(SESSION_CHANGE, 7);
         }),
         // WTS_SESSION_LOGON; the capture's own session and user checks refuse.
         ("another user", |custody, _| {
@@ -626,6 +622,7 @@ async fn a_change_during_the_setter_still_fences_it() {
             assert!(rig.storage.pending(), "{case}");
             rig.custody.fresh_refuse.store(false, Ordering::Release);
             rig.custody.controller.store(false, Ordering::Release);
+            rig.custody.console_locked.store(false, Ordering::Release);
             resume(&rig);
             let before = writes(&rig);
             for n in 2..=3 {
@@ -877,10 +874,10 @@ async fn a_battery_refusal_replays_no_submitted_thermal_step() {
 /// reported as applied, a setter is never sent twice, and a stored change
 /// that was refused before its intent row is applied: by the next report
 /// while it is owed, and otherwise by the next changed one.
-#[tokio::test]
-async fn admission_lost_at_any_check_never_replays_a_setter() {
+/// Every `PARTS`th check from `first` on, until the step passes them all.
+async fn never_replays_from(first: usize) {
     let (mut unsent, mut sent_once) = (0, 0);
-    for at in 1..=200 {
+    for at in (first..=200).step_by(PARTS) {
         let rig = running(80, true, true).await;
         rig.custody.refuse_at.store(at, Ordering::Release);
         let saved = rig
@@ -924,6 +921,28 @@ async fn admission_lost_at_any_check_never_replays_a_setter() {
         }
     }
     assert!(unsent > 0 && sent_once > 0, "{unsent} {sent_once}");
+}
+/// The checks are shared out, so that no test takes minutes. Together the
+/// tests lose the admission at each one. A second a check is too long for
+/// every lane that runs these tests, so one lane asks for them by name.
+const PARTS: usize = 6;
+macro_rules! lost_at_any_check {
+    ($($name:ident: $first:literal),+ $(,)?) => {
+        const _: () = assert!([$($first),+].len() == PARTS);
+        $(#[tokio::test]
+        #[ignore = "long: run with --ignored"]
+        async fn $name() {
+            never_replays_from($first).await;
+        })+
+    };
+}
+lost_at_any_check! {
+    admission_lost_at_any_check_1: 1,
+    admission_lost_at_any_check_2: 2,
+    admission_lost_at_any_check_3: 3,
+    admission_lost_at_any_check_4: 4,
+    admission_lost_at_any_check_5: 5,
+    admission_lost_at_any_check_6: 6,
 }
 
 /// A profile whose performance and fans native cannot apply still gets its

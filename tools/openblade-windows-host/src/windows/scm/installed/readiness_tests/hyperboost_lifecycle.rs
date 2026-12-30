@@ -10,6 +10,8 @@ use super::*;
 
 #[path = "hyperboost_cleanup.rs"]
 mod cleanup;
+#[path = "hyperboost_exit_fans.rs"]
+mod exit_fans;
 
 const SELECTOR_HYPERBOOST: u8 = 7;
 const SELECTOR_BALANCED: u8 = 0;
@@ -18,7 +20,7 @@ const SELECTOR_CUSTOM: u8 = 4;
 
 /// One owned HyperBoost request, as the tray sends it.
 async fn hyperboost(rig: &Rig, n: u8, enabled: bool) -> Value {
-    rig.request(json!({"operation":"setHyperBoost","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
+    rig.request(json!({"operation":"setHyperBoost","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
         .await
 }
 /// A rig on a full adapter whose Game rule applied Performance as its

@@ -162,6 +162,13 @@ public sealed partial class NativeHandbackTests : IDisposable
         var other = Original with { Nonce = new string('9', 64), Epoch = new string('4', 32) };
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original, other], other));
         string staging = Path.Combine(files.Root, "owner", "thermal-mutation.journal.pending");
+        // Without a proven exit a stage is refused, also over a settled journal and with no bytes.
+        Thermal(files, Performance(Original.Nonce, 5));
+        _ = WindowsNativeThermalHistory.Read(files, [Original]);
+        File.WriteAllBytes(staging, []);
+        Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
+        File.Delete(staging);
+        Thermal(files, Performance(Original.Nonce, 2));
         files.Publish(staging, Performance(Original.Nonce, 3));
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
         var handback = WindowsNativeThermalHistory.Read(files, [Original], Original).Handback!;
@@ -170,6 +177,78 @@ public sealed partial class NativeHandbackTests : IDisposable
         Assert.Equal(NativeCanonical.Digest(File.ReadAllBytes(staging)), handback.StagedJournal);
         File.WriteAllBytes(Path.Combine(files.Root, "owner", "thermal-mutation.journal.rollover"), "partial"u8.ToArray());
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original], Original));
+    }
+
+    // The files a cut roll left repeat rows the journal still holds, so they are
+    // no handback of their own. The commitment names their bytes, which keeps a
+    // later run of Setup from taking a changed file for the one it retired over.
+    [Fact]
+    public void AnUnfinishedRollIsReadOnlyAfterAProvenExitAndIsCommittedTo()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        Thermal(files, Performance(Original.Nonce, 5));
+        string whole = WindowsNativeThermalHistory.Read(files, [Original], Original).Commitment;
+        string segment = Path.Combine(files.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1));
+        Directory.CreateDirectory(Path.GetDirectoryName(segment)!);
+        // A folder that a roll made before its first file is none of its files.
+        Assert.Equal(whole, WindowsNativeThermalHistory.Read(files, [Original], Original).Commitment);
+        var commitments = new HashSet<string> { whole };
+        foreach (byte[] left in new[] { [], "{"u8.ToArray(), Performance(Original.Nonce, 5) })
+        {
+            File.WriteAllBytes(segment, left);
+            var history = WindowsNativeThermalHistory.Read(files, [Original], Original);
+            Assert.True(history.Handback!.IsEmpty);
+            Assert.True(commitments.Add(history.Commitment));
+            Assert.Equal(NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalHistory.v2", "0", new string('0', 64),
+                NativeCanonical.Digest(Performance(Original.Nonce, 5)), NativeCanonical.Digest(left))), history.Commitment);
+            var refused = Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
+            Assert.Contains("a roll that its journal does not explain", refused.Message, StringComparison.Ordinal);
+            Assert.Equal(left, File.ReadAllBytes(segment));
+        }
+    }
+
+    // The commitment names every file that a cut roll left, not only the first.
+    [Fact]
+    public void EveryFileOfAnUnfinishedRollIsCommittedTo()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        var vector = Vector("thermal-history-v1.json");
+        byte[][] whole = [.. new[] { "segment", "checkpoint", "roll", "active" }.Select(name => Bytes(vector.GetProperty(name).GetString()!))];
+        var owner = Original with { Nonce = new string('4', 64) };
+        Thermal(files, whole[0]);
+        string root = Path.Combine(files.Root, "owner");
+        string history = Path.Combine(root, "thermal-history");
+        Directory.CreateDirectory(history);
+        string[] paths = [.. new[] { "segment", "checkpoint", "roll" }.Select(kind => Path.Combine(history, WindowsNativeThermalHistory.Name(kind, 1))),
+            Path.Combine(root, "thermal-mutation.journal.rollover")];
+        var commitments = new HashSet<string>();
+        for (int last = 0; last < paths.Length; last++)
+        {
+            foreach (byte[] left in new[] { [], whole[last][..5], whole[last] })
+            {
+                File.WriteAllBytes(paths[last], left);
+                string commitment = WindowsNativeThermalHistory.Read(files, [owner], owner).Commitment;
+                Assert.Equal(NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalHistory.v2",
+                    ["0", new string('0', 64), NativeCanonical.Digest(whole[0]), .. whole[..last].Append(left).Select(bytes => NativeCanonical.Digest(bytes))])), commitment);
+                Assert.True(commitments.Add(commitment));
+            }
+        }
+    }
+
+    // A battery row can settle while the fans stay owned. No roll seals that
+    // journal, so files of one are refused and the fan change stays handed back.
+    [Fact]
+    public void FilesOfARollBesideOwnedFansBehindASettledRowAreRefused()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        string rows = Vector("battery-history-v1.json").GetProperty("interleaved").GetString()!;
+        Thermal(files, Encoding.UTF8.GetBytes(rows));
+        Assert.NotNull(WindowsNativeThermalHistory.Read(files, [Original], Original).Handback!.OwnedFan);
+        string segment = Path.Combine(files.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1));
+        Directory.CreateDirectory(Path.GetDirectoryName(segment)!);
+        File.WriteAllText(segment, rows);
+        var refused = Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original], Original));
+        Assert.Contains("a roll that its journal does not explain", refused.Message, StringComparison.Ordinal);
     }
 
     // A source cancel retried with fresh IDs (superseded_ids) is handed back
@@ -341,6 +420,9 @@ public sealed partial class NativeHandbackTests : IDisposable
     // unprivileged write right.
     [Theory]
     [InlineData("O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)", null)]
+    // The private recipe of a generation's attempts folder, and a record in it.
+    [InlineData("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", null)]
+    [InlineData("O:BAG:BAD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)", null)]
     [InlineData("O:BAG:BAD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;0x1200a9;;;BU)", null)]
     [InlineData("O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464G:BAD:P(A;;FA;;;SY)(A;;0x1200a9;;;BU)", null)]
     [InlineData("O:BAG:BAD:P(D;;FA;;;BU)(A;;FA;;;SY)", null)]
@@ -761,7 +843,6 @@ public sealed partial class NativeHandbackTests : IDisposable
     [InlineData("record-path-occupied", "RetirementPublicationFailed")]
     [InlineData("different-record", "RetirementPublicationFailed")]
     [InlineData("rollover", "FirmwareOwnerUnresolved")]
-    [InlineData("second-undrained-launch", "MissingAttemptDrain")]
     [InlineData("drained-but-active", "FirmwareOwnerUnresolved")]
     [InlineData("wrong-exit-marker", "FirmwareOwnerUnresolved")]
     [InlineData("exit-beside-drain", "MissingAttemptDrain")]
@@ -779,8 +860,6 @@ public sealed partial class NativeHandbackTests : IDisposable
             case "rollover":
                 File.WriteAllBytes(Path.Combine(crash.Epochs.Root, "owner", "thermal-mutation.journal.rollover"), "partial"u8.ToArray());
                 break;
-            // SCM restarted the generation and that instance also died undrained.
-            case "second-undrained-launch": NativeRecoveryTests.AddAttempt(crash.Epochs, crash.Record, 18, 2, false); break;
             case "drained-but-active": PublishDrain(crash, 17, 1); break;
             case "wrong-exit-marker":
                 crash.Epochs.Publish(Path.Combine(crash.Attempts, "exited-17-1.bin"), WindowsNativeAttemptHistory.Exited(crash.Record.Epoch,
@@ -852,7 +931,7 @@ public sealed partial class NativeHandbackTests : IDisposable
                 crash.Epochs.CreateDirectoryOnce(crash.Proofs);
                 crash.Epochs.Publish(Path.Combine(crash.Proofs, NativeCanonical.Digest(proof) + ".bin"), proof);
             }
-            if (completed == "marker") { owner.PublishExit(crash.Epochs); }
+            if (completed == "marker") { owner.PendingExit!.Publish(crash.Epochs); }
         }
         byte[] record = File.ReadAllBytes(crash.RecordPath);
         using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);

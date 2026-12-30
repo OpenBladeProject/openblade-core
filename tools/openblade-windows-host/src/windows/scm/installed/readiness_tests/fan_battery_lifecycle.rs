@@ -104,6 +104,93 @@ async fn battery_profile_fans_enter_on_unplug_and_return_on_replug() {
     rig.stop().await;
 }
 
+/// The look at an interrupted fan change that a serving tick takes before its
+/// reconciliation.
+async fn look(rig: &Rig) {
+    let settle = rig.source.lock().await.settle_fans().unwrap();
+    rig.held(HeldClock::Keep, settle).await.unwrap();
+}
+
+/// A replug during the unplug's own fan entry stops it after one setter. The
+/// next tick looks first, so the replug's reconciliation runs in that tick
+/// over the fans the look proved, and returns them with the AC preset.
+#[tokio::test]
+async fn a_replug_during_the_unplugs_fan_entry_is_reconciled_in_the_next_tick() {
+    let rig = plugged_in(FIXED).await;
+    let ac = {
+        let mut s = rig.port.state.lock().unwrap();
+        s.shared_flag = true;
+        s.actual
+    };
+    unplug(&rig);
+    let from = sent(&rig);
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.change_power_past_write = Some((s.writes + 1, ac));
+    }
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), pair(0, 1)[..1]);
+    assert!(rig.storage.pending());
+    replug(&rig, ac);
+    // Without the look the reconciliation is refused and stays owed.
+    let from = sent(&rig);
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), []);
+    assert!(rig.storage.pending());
+    look(&rig).await;
+    assert!(!rig.storage.pending());
+    assert_eq!(setters(&rig, from), []);
+    // No notice moves the epoch here: the look itself makes the cause due.
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), pair(0, 0));
+    assert_eq!(device(&rig), ([0; 2], [0; 2]));
+    assert!(!rig.storage.outstanding_fan());
+    // Nothing more is owed, and no later look finds anything.
+    rig.runtime.age_fan_look(std::time::Duration::ZERO);
+    let from = sent(&rig);
+    look(&rig).await;
+    tick(&rig).await;
+    assert_eq!(sent(&rig), from);
+    rig.stop().await;
+}
+
+/// Neither low power nor an operation in flight leaves room for a look:
+/// nothing is read until the gate clears, and the next tick looks at once.
+#[tokio::test]
+async fn an_interrupted_change_is_looked_at_on_resume() {
+    let rig = plugged_in(0).await;
+    {
+        let mut s = rig.port.state.lock().unwrap();
+        s.shared_flag = true;
+        s.corrupt_ack = Some(s.writes + 1);
+    }
+    let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    let from = sent(&rig);
+    {
+        let _held = rig.runtime.hold_mutation_gate();
+        look(&rig).await;
+        assert_eq!(sent(&rig), from);
+    }
+    look(&rig).await;
+    assert_eq!(sent(&rig), from + 4);
+    suspend(&rig);
+    let (from, captured) = (sent(&rig), captures(&rig));
+    look(&rig).await;
+    assert_eq!((sent(&rig), captures(&rig)), (from, captured));
+    resume(&rig);
+    look(&rig).await;
+    assert_eq!(sent(&rig), from + 4);
+    let from = sent(&rig);
+    // An epoch that moves without a gate also looks at once.
+    look(&rig).await;
+    assert_eq!(sent(&rig), from);
+    unlock(&rig);
+    look(&rig).await;
+    assert_eq!(sent(&rig), from + 4);
+    assert!(rig.storage.pending());
+}
+
 /// A preset left waiting on battery owes nothing: the report that finds it
 /// is applied by its fan step alone, with no text about unapplied intent.
 #[tokio::test]
@@ -212,7 +299,9 @@ async fn an_application_switch_names_what_an_unplug_left_under_an_ac_preset() {
 /// switch counts both again, and a reapply writes the battery preset and
 /// enters the fans. These are managed's changed settings after each step, but
 /// for the full adapter, where managed reconciles the new class and counts
-/// none (recorded from managed `ControlCoordinator`).
+/// none (recorded from managed `ControlCoordinator`). Only a build with
+/// thermal convergence serves the reapply.
+#[cfg(feature = "service-thermal-convergence-v1")]
 #[tokio::test]
 async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
     for full in [false, true] {
@@ -246,7 +335,7 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
             continue;
         }
         let reply = rig
-            .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
+            .request(json!({"operation":"reapplyChangedSettings","version":95,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
             .await;
         assert_eq!(
             reply["result"],
@@ -303,6 +392,10 @@ async fn the_settings_an_unplug_left_follow_the_classified_adapter() {
         rig.stop().await;
     }
 }
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    feature = "service-power-observation-v1"
+))]
 async fn changed(rig: &Rig, n: u8) -> Value {
     observe(rig, n).await["status"]["externalChanges"].clone()
 }
@@ -328,6 +421,45 @@ async fn an_open_submission_ends_the_line_on_unapplied_battery_settings() {
         rig.origin.stop();
         assert!(rig.source.lock().await.drain().await.is_err(), "{lost}");
     }
+}
+
+/// The saved values stay shown to clients through a late refresh, so the line
+/// that says the laptop does not run them does too, until a submission is
+/// open. The status the Service decides from shows neither.
+#[tokio::test]
+async fn a_late_refresh_keeps_the_line_on_unapplied_battery_settings_for_clients() {
+    let rig = unplugged_under(value(2, 0), 2).await;
+    let status = observe(&rig, 1).await;
+    assert!(message(&status).contains(UNAPPLIED), "{status}");
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    assert_eq!(late["status"]["activePowerSource"], 1, "{late}");
+    assert_eq!(late["status"]["desiredState"]["fans"]["value"], FIXED);
+    assert_eq!(message(&late).matches(UNAPPLIED).count(), 1, "{late}");
+    let decided = {
+        let source = rig.source.lock().await;
+        let publication = source.publications().unwrap().borrow().clone();
+        serde_json::to_value(&publication.active).unwrap()
+    };
+    assert_eq!(decided["activePowerSource"], 3, "{decided}");
+    assert!(!decided["message"].as_str().unwrap().contains(UNAPPLIED));
+
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
+    observe(&rig, 2).await;
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.fail_write = Some(state.writes + 1);
+    }
+    let reply = rig.set(7, value(3, 1)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert!(rig.storage.pending());
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    assert_eq!(late["status"]["activePowerSource"], 1, "{late}");
+    assert!(!message(&late).contains(UNAPPLIED), "{late}");
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
+    rig.origin.stop();
+    assert!(rig.source.lock().await.drain().await.is_err());
 }
 
 /// Selecting Automatic fans there writes the preset that waits, from every

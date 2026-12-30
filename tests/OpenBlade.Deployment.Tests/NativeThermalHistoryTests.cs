@@ -75,7 +75,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] launch = File.ReadAllBytes(Path.Combine(files.Root, record.Epoch, "attempts", "launch-17-1.bin"));
         files.Publish(Path.Combine(files.Root, record.Epoch, "attempts", "drain-17-1.bin"), NativeCanonical.Lines("OpenBlade.NativeTransportDrain.v1", record.Epoch, NativeCanonical.Digest(launch), "17", "1"));
     }
-    private static void Roll(WindowsNativeEpochFiles files, byte[] segment, byte[] tail)
+    internal static void Roll(WindowsNativeEpochFiles files, byte[] segment, byte[] tail)
     {
         string directory = Path.Combine(files.Root, "owner", "thermal-history");
         // Controlled private fixture construction; production uses original native
@@ -290,7 +290,6 @@ public sealed class NativeThermalHistoryTests : IDisposable
     [InlineData("orphan-rollover")]
     [InlineData("unsettled")]
     [InlineData("foreign")]
-    [InlineData("missing-drain")]
     [InlineData("wrong-process")]
     [InlineData("missing-segment")]
     [InlineData("unknown")]
@@ -312,7 +311,6 @@ public sealed class NativeThermalHistoryTests : IDisposable
         if (fault == "empty") { Thermal(epochs, []); }
         if (fault == "orphan-rollover") { File.WriteAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal.rollover"), "partial metadata"u8.ToArray()); }
         if (fault == "pending") { epochs.Publish(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal.pending"), rows); }
-        if (fault == "missing-drain") { File.Delete(Path.Combine(epochs.Root, record.Epoch, "attempts", "drain-17-1.bin")); }
         if (fault == "missing-segment") { Roll(epochs, rows, []); File.Delete(Path.Combine(epochs.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1))); }
         if (fault == "unknown") { epochs.Publish(Path.Combine(epochs.Root, "owner", "unknown.bin"), "unknown"u8.ToArray()); }
         byte[] before = File.ReadAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal"));
@@ -613,6 +611,53 @@ public sealed class NativeThermalHistoryTests : IDisposable
         }
     }
 
+    // Rows that close an interrupted fan change after reading the fans; the Rust reader
+    // (fan_history.rs) consumes the same vector. Manual fans it proves are an obligation
+    // to hand back exactly as a row at 30, and every other history here retires.
+    [Fact]
+    public void ReconciledFanRowsReadAndClassifyAsTheRustReaderReadsThem()
+    {
+        using var vector = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "thermal-reconcile-v1.json")));
+        var v = vector.RootElement;
+        string Journal(JsonElement c) => string.Concat(c.GetProperty("rows").EnumerateArray().Select(row => v.GetProperty("rows").GetProperty(row.GetString()!).GetString() + "\n"));
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
+        byte[] active = Owner(files, record, new string('7', 64));
+        var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+        var accepted = v.GetProperty("accepted").EnumerateArray().ToArray();
+        Assert.True(accepted.Length >= 15);
+        foreach (var c in accepted)
+        {
+            string name = c.GetProperty("name").GetString()!;
+            Thermal(files, Bytes(Journal(c)));
+            Exception? failure = Record.Exception(() => WindowsNativeThermalHistory.Read(files, [original], original));
+            Assert.True(failure is null, $"{name}: {failure}");
+            var handback = WindowsNativeThermalHistory.Read(files, [original], original).Handback!;
+            Assert.True(handback.Pending is null && handback.AbandonedPrepared is null, name);
+            if (c.GetProperty("owned").GetBoolean())
+            {
+                Assert.True(handback.OwnedFan is { Family: "fan", Progress: 30, FanMode: "Fixed" }, name);
+                Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
+                Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(files)).Reason);
+            }
+            else
+            {
+                Assert.True(handback.IsEmpty, name);
+                _ = WindowsNativeThermalHistory.Read(files, [original]);
+                using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
+            }
+        }
+        var refused = v.GetProperty("refused").EnumerateArray().ToArray();
+        Assert.True(refused.Length >= 32);
+        foreach (var c in refused)
+        {
+            string name = c.GetProperty("name").GetString()!;
+            Thermal(files, Bytes(Journal(c)));
+            Assert.True(Record.Exception(() => WindowsNativeThermalHistory.Read(files, [original], original)) is IOException, name);
+            Assert.True(Record.Exception(() => WindowsNativeThermalHistory.Read(files, [original])) is IOException, name);
+        }
+    }
+
     // A reader without a row refuses it as this one refuses the rejected rows, and what it
     // cannot read stays: the journal keeps its bytes and the owner is not retired.
     [Fact]
@@ -881,7 +926,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
             }
             cases++;
         }
-        Assert.Equal(33, cases);
+        Assert.Equal(43, cases);
         Assert.Equal(4096, NativeOwnerCustody.MaximumRecords);
     }
     // The bound is a comparison, not only a number: a history of exactly

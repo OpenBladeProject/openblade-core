@@ -130,8 +130,7 @@ public sealed class ServiceLightingIdlePolicyLoop
                 case ServiceWatchUpdate.Connected connectedUpdate:
                     LightingPowerPolicy nextPolicy =
                         connectedUpdate.Status.Profiles.LightingPowerPolicyFor(
-                            connectedUpdate.Status.ObservationReason == DeviceObservationReason.RetainedPowerSource
-                                ? PowerSource.ExternalUnknown : connectedUpdate.Status.ActivePowerSource);
+                            PowerSourcePolicy.ProfileSource(connectedUpdate.Status));
                     LightingPowerPolicy previousPolicy = Interlocked.Exchange(
                         ref currentPolicy,
                         nextPolicy);

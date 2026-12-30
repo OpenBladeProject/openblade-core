@@ -47,10 +47,10 @@ use crate::{
     },
 };
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v95.frames");
 const QUIET: u64 = 100;
 
-/// The managed v94 fixture status as a verified RZ09-0581 on AC with Driver
+/// The managed v95 fixture status as a verified RZ09-0581 on AC with Driver
 /// mode active, Balanced desired and confirmed, and Silent, Balanced,
 /// Performance and Custom admitted; `patch` changes it further.
 fn status(patch: impl FnOnce(&mut Value)) -> Status {

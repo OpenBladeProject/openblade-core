@@ -67,7 +67,8 @@ the 15 s validity, and the device is the read source's verification, which
 `project_device` decides just before (below) and only the exact RZ09-0581
 Reader's confirmed read establishes. No member the status brought with it
 (`deviceVerified`, `keyboardDriverModeActive`) is read for the pair, because a
-subscription refresh is built from a base that never read the device. The
+subscription refresh is built from a base that never read the device. The same
+step publishes `keyboardDriverModeActive` from the mode it holds. The
 pair does not follow `confirmedState`, which keeps its 5 s retention. The
 compiled baseline record carries the unconfirmed pair, and
 `capability_record::set_special_keys` is the only place that publishes the
@@ -203,15 +204,15 @@ Remaining deviations:
   lost, where it admits no read.
 - Managed's verified unavailable status keeps its `confirmedState`; native's
   keeps its 5 s retention. Every consumer gates on `deviceVerified` first.
-- `keyboardDriverModeActive` is published only on a status with its own fresh
-  read, so a refresh carries null where managed publishes the mode on every
-  status.
+- `keyboardDriverModeActive` is published on every status of the verified
+  device from the same held result as the pair, so it ends with it 15 s after
+  the last read. Managed keeps the last mode without an age limit.
 
 ## Verification
 
 `capability_record.json` holds the `specialKeys` fragment. The managed vectors
 `tests/data/capability-record-vectors.json` record it from the real
-`ProductionLightingPort.CreateCapabilities` through the v94 codec
+`ProductionLightingPort.CreateCapabilities` through the v95 codec
 (`ServiceControlRuntimeTests.NativeCapabilityRecordVectors`: the `special keys`,
 `special keys without lighting` and `every group` rows, which are managed's
 open-port record), and the Rust tests replay every row. The Driver-mode gate is

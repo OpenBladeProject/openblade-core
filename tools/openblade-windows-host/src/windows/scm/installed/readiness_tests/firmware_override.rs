@@ -19,14 +19,14 @@ fn request_id(n: u8) -> String {
 
 fn set_override(n: u8, enabled: Value) -> Value {
     json!({
-        "operation": "setFirmwareCompatibilityOverride", "version": 94,
+        "operation": "setFirmwareCompatibilityOverride", "version": 95,
         "requestId": request_id(n), "enabled": enabled,
     })
 }
 
 fn result(status: u8, message: &str, n: u8) -> Value {
     json!({
-        "frame": "response", "version": 94, "requestId": request_id(n),
+        "frame": "response", "version": 95, "requestId": request_id(n),
         "success": true, "error": null, "status": null,
         "result": {"status": status, "message": message},
         "archive": null, "errorCode": null,
@@ -148,7 +148,7 @@ async fn the_value_is_published_to_the_active_user_only() {
     // Another user's status of the same Service reads false.
     let other = rig
         .request_as(
-            json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000077"}),
+            json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000077"}),
             USER,
             OTHER_SID,
         )

@@ -14,7 +14,7 @@
 //!    `Unavailable`), keyboard speed (exit 1), stop (exit 0), then the
 //!    ownership marker (exit 4), and the hook loop.
 //! 7. A clean retirement deletes the marker (exit 0, or 4 when the marker
-//!    changed); any other end keeps it (exit 1).
+//!    changed); any other end keeps it latched (exit 1).
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering::SeqCst},

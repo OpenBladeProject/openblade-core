@@ -300,23 +300,29 @@ pub(crate) fn fan_stop_delegated(delegated: bool) {
     FAN_STOP_DELEGATED.store(delegated, std::sync::atomic::Ordering::Release);
 }
 
+/// The time a Stop has for its drain and its records: the wait hint, and
+/// about what a system shutdown allows (`status_for`).
+pub(crate) const STOP_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The Stop wait hint in milliseconds. A Stop that finds the hardware
 /// delegated first waits for the owner's Auto handback and then for its
 /// client's run to end, each within managed's 60 s
 /// `FanStopController.AutomaticCleanupBudget`, before the 5 s drain. A
 /// system shutdown still allows only its own window.
 fn stop_wait_hint() -> u32 {
+    const WINDOW: u32 = STOP_WINDOW.as_millis() as u32;
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     if FAN_STOP_DELEGATED.load(std::sync::atomic::Ordering::Acquire) {
-        return 5000 + 2 * 60_000;
+        return WINDOW + 2 * 60_000;
     }
-    5000
+    WINDOW
 }
 
 pub(crate) fn status_for(phase: Phase) -> SERVICE_STATUS {
-    // The 5 s Stop hint covers the drain: the listener's 2 s and the source's
-    // up to 2.9 s (`readiness::SOURCE_DRAIN_TIMEOUT`). At system shutdown the SCM
-    // allows about the same, WaitToKillServiceTimeout, for SHUTDOWN.
+    // The 5 s Stop hint covers the drain, the listener's 2 s and the source's
+    // up to 2.9 s (`readiness::SOURCE_DRAIN_TIMEOUT`), and what its records
+    // may add (`STOP_RECORDS`). At system shutdown the SCM allows about the
+    // same, WaitToKillServiceTimeout, for SHUTDOWN.
     let (state, controls, checkpoint, wait_hint, error) = match phase {
         Phase::Starting => (SERVICE_START_PENDING, 0, 1, 5000, NO_ERROR),
         Phase::Running => (SERVICE_RUNNING, RUNNING_CONTROLS, 0, 0, NO_ERROR),

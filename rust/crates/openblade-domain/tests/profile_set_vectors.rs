@@ -48,7 +48,7 @@ fn frame(profiles: Json) -> Vec<u8> {
     json::write(
         &Json::Object(vec![
             ("operation".into(), Json::string("updateProfiles")),
-            ("version".into(), Json::int(94)),
+            ("version".into(), Json::int(95)),
             (
                 "requestId".into(),
                 Json::string("aaaaaaaa-bbbb-cccc-dddd-000000000001"),

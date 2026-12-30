@@ -111,14 +111,17 @@ pub(crate) const RUN_RECORDS: u64 = RUN.len() as u64;
 /// records still fit (`Store::activate_bound`).
 pub(crate) const MAXIMUM_RECORDS: u64 = 4096;
 /// Whether `next` may follow `prior`: the next phase of the same run, or the
-/// reservation of a new run after the previous one published Retired.
+/// reservation of a new run after the previous one published Retired or was
+/// only reserved. A reservation is published before anything can be written
+/// and Active before the first write, so a run that stopped at its
+/// reservation never started and leaves nothing to retire.
 ///
 /// A new run belongs to the same installation. Another generation names
 /// another epoch. A later process of the same generation, a restarted
 /// Service, names the same epoch and artifact and is another process with
 /// another nonce: identical identity never continues a history.
 ///
-/// Every new run follows Retired. Admitting a proven crash would relax
+/// No run follows Active or Retiring. Admitting a proven crash would relax
 /// exactly that phase check, here and in NativeOwnerCustody.cs, for a prior
 /// run whose process has its exit record; the record format already names
 /// each run's process and binds the exact record it follows.
@@ -149,7 +152,7 @@ fn follows(prior: &Record, head: &str, next: &Record) -> io::Result<()> {
         && prior.artifact == next.artifact
         && prior.process != next.process
         && prior.nonce != next.nonce;
-    if prior.phase != Phase::Retired
+    if !matches!(prior.phase, Phase::Reserved | Phase::Retired)
         || next.phase != Phase::Reserved
         || prior.installation != next.installation
         || prior.epoch == next.epoch && !restarted
@@ -356,7 +359,7 @@ mod tests {
     /// after Retired, as another process with another nonce and the same
     /// artifact and installation.
     #[test]
-    fn a_later_process_of_the_generation_follows_only_a_retired_run() {
+    fn a_later_process_of_the_generation_follows_only_an_ended_run() {
         let reserved = reserved();
         let active = next(&reserved, Phase::Active);
         let retiring = next(&active, Phase::Retiring);
@@ -366,8 +369,11 @@ mod tests {
             nonce: "6".repeat(64),
             ..next(prior, Phase::Reserved)
         };
-        assert!(require_transition(&retired, &restarted(&retired)).is_ok());
-        for unretired in [&reserved, &active, &retiring] {
+        // A reservation that never became Active opened nothing.
+        for ended in [&retired, &reserved] {
+            assert!(require_transition(ended, &restarted(ended)).is_ok());
+        }
+        for unretired in [&active, &retiring] {
             assert!(require_transition(unretired, &restarted(unretired)).is_err());
         }
         let change = |edit: fn(&mut Record)| {
