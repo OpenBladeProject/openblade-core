@@ -149,9 +149,9 @@ public sealed partial class NativeHandbackTests
     // Begin is the authoritative gate under the epoch writer. Owner admission
     // names a doubt first; a record it can read is refused by the build gate.
     [Theory]
-    [InlineData("owned", "keyboard Driver-mode record, which the incoming native build cannot open")]
-    [InlineData("acquire-intent", "keyboard Driver-mode record, which the incoming native build cannot open")]
-    [InlineData("release-intent", "keyboard Driver-mode record, which the incoming native build cannot open")]
+    [InlineData("owned", "keyboard Driver-mode record, which this native version cannot open")]
+    [InlineData("acquire-intent", "keyboard Driver-mode record, which this native version cannot open")]
+    [InlineData("release-intent", "keyboard Driver-mode record, which this native version cannot open")]
     [InlineData("corrupt", "unknown")]
     [InlineData("stage", "stage")]
     public async Task BeginRefusesANewGenerationOverTheRecord(string kind, string named)

@@ -51,11 +51,11 @@ internal sealed record NativeOwnerStagedRecord(string Name, string Subject, int 
     {
         string? found = Attributes(files, StageName) is not null ? "record stage" : Attributes(files, Name) is not null ? "record" : null;
         if (found is not null)
-        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, $"Native owner custody holds a {Subject} {found}, which the incoming native build cannot open; it was not installed and the {found} was preserved."); }
+        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, $"The previous native service left a {Subject} {found}, which this native version cannot open. It was not installed and nothing was changed. Install the managed version of OpenBlade instead; it takes over what the previous service left."); }
     }
 
     internal NativeRecoveryException Refused(string doubt) => new(NativeRecoveryReason.FirmwareOwnerUnresolved,
-        $"The native {Subject} record {doubt}; retirement and handback were refused and the record was preserved.");
+        $"The native service's {Subject} record {doubt}, so OpenBlade cannot tell what that service left. Nothing was changed and the record was kept. Report this message to the OpenBlade project.");
 
     private static string PathOf(WindowsNativeEpochFiles files, string name) => Path.Combine(files.Root, "owner", name);
     private static FileAttributes? Attributes(WindowsNativeEpochFiles files, string name)

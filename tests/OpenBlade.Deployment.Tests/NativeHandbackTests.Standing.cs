@@ -128,7 +128,7 @@ public sealed partial class NativeHandbackTests
         foreach (var refusal in new[] { open, begin })
         {
             Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refusal.Reason);
-            Assert.Contains($"holds a {subject}, which the incoming native build cannot open; it was not installed", refusal.Message, StringComparison.Ordinal);
+            Assert.Contains($"left a {subject}, which this native version cannot open. It was not installed", refusal.Message, StringComparison.Ordinal);
         }
         Assert.Equal(entries, Directory.EnumerateFileSystemEntries(ended.Epochs.Root).Order(StringComparer.Ordinal));
     }
@@ -305,7 +305,7 @@ public sealed partial class NativeHandbackTests
             Assert.False(selection.RetirementMayHaveBegun);
         }
         var incoming = await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, ended.Epochs.RetainFixtureView(), default, incoming: ended.Packages.Native));
-        Assert.Contains("which the incoming native build cannot open", incoming.Message, StringComparison.Ordinal);
+        Assert.Contains("which this native version cannot open", incoming.Message, StringComparison.Ordinal);
         Assert.Equal(owner, Entries(ended.Owner));
         Assert.Equal(attempts, Entries(ended.Attempts));
         Assert.Equal(generation, Entries(ended.Generation));

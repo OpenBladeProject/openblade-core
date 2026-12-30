@@ -68,7 +68,7 @@ public sealed class NativeStandingRehearsalTests : IDisposable
         var refused = await Assert.ThrowsAsync<NativeRecoveryException>(() => computer.InstallNativeAsync(build));
 
         Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refused.Reason);
-        Assert.Contains("which the incoming native build cannot open; it was not installed", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("which this native version cannot open. It was not installed", refused.Message, StringComparison.Ordinal);
         Assert.Equal(windows, computer.Windows.State);
         Assert.Equal(files, computer.InstalledFiles());
         Assert.Equal(store, Store(computer));
@@ -98,8 +98,8 @@ public sealed class NativeStandingRehearsalTests : IDisposable
         });
 
         // A new native build is refused over any such record, readable or not.
-        Assert.Contains(command == "upgrade" ? "which the incoming native build cannot open; it was not installed and the record was preserved"
-            : "The native one-shot laptop-control record", refused.ToString(), StringComparison.Ordinal);
+        Assert.Contains(command == "upgrade" ? "which this native version cannot open. It was not installed and nothing was changed. Install the managed version of OpenBlade instead"
+            : "The native service's one-shot laptop-control record", refused.ToString(), StringComparison.Ordinal);
         Assert.Equal(service, computer.Windows.ServicePath);
         Assert.Equal(files, computer.InstalledFiles());
         Assert.Equal(store, Store(computer));
