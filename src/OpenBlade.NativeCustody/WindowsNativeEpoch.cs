@@ -107,8 +107,9 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             if (!package.Service.RequiresMailboxHandoff && previous is null && WindowsNativeRecoveryState.Inspect(files, package).State != NativeInstallationState.VerifiedBootstrap)
             { throw new NativeRecoveryException(NativeRecoveryReason.UnknownBootstrapHistory, "Native bootstrap admission changed; preserved mappings/reservations/ownership were not reset."); }
             using var prefix = package.Service.RequiresMailboxHandoff ? ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView(), package.Authenticator) : null;
-            // After the owner admission above has named any record it cannot read.
-            NativeOwnerCustody.RequireOpenableForIncoming(files);
+            // After the owner admission above has named any record it cannot read. A
+            // build without a prefix opens none of them, so their names are enough.
+            if (prefix is null) { NativeOwnerCustody.RequireOpenableForIncoming(files, package.Service); } else { prefix.RequireInheritableBy(package.Service); }
             using var legacyAdmission = prefix is null ? null : WindowsManagedMailboxRun.AcquireLegacyExclusion(prefix, storage);
             using var handoff = package.Service.RequiresMailboxHandoff
                 ? (managedTransfer ?? throw new IOException("A real managed transport handoff is required for native observation.")).AcquireForBegin(package, request) : null;

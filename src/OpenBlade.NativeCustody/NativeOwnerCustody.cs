@@ -30,31 +30,71 @@ internal static class NativeOwnerCustody
             // Before thermal: a record that cannot be read refuses even an exited owner.
             var driverMode = WindowsNativeDriverModeHistory.Read(files, references);
             driverMode.RequireReadable();
-            var oneShot = WindowsNativeOneShotHistory.Read(files, hadActiveOwner: references.Count != 0);
+            var oneShot = WindowsNativeOneShotHistory.Read(files, references);
             oneShot.RequireReadable();
             var thermal = WindowsNativeThermalHistory.Read(files, references, exited);
             string commitment = thermal.Present ? NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerHistory.v2", ownerCommitment, thermal.Commitment)) : ownerCommitment;
-            // The last owner hands back what stands, whichever run left it standing.
+            // The last owner hands back what stands, whichever run left it standing,
+            // unless managed took it over from an earlier generation.
             var handback = thermal.Handback ?? (references.Count == 0 ? null : new(references[^1].Epoch, null, null, null, null, null));
-            if (handback is not null) { handback = handback with { Standing = new(oneShot.Unmet, driverMode.Standing, thermal.OwnedHyperBoost) }; }
-            return new OwnerLease(directory, writer, oneShot.Commit(driverMode.Commit(commitment)), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, handback, pending);
+            if (handback is not null)
+            {
+                var earlier = new NativeHandbackTakeovers(files, references, throughLast: false);
+                bool Left(string key, string? run) => run is not null && !earlier.Covers(key, run);
+                handback = handback with
+                {
+                    Standing = new(oneShot.Unmet(run => !Left(NativeHandbackResolution.OneShotKey, run)),
+                        Left(NativeHandbackResolution.DriverModeKey, driverMode.Owner) ? driverMode.Standing : null,
+                        Left(NativeHandbackResolution.OwnedHyperBoostKey, thermal.OwnedHyperBoostOwner) ? thermal.OwnedHyperBoost : null)
+                };
+            }
+            return new OwnerLease(directory, writer, oneShot.Commit(driverMode.Commit(commitment)), references.ToImmutableArray(), [.. runs.Select(run => run.Epoch)], thermal, driverMode, oneShot, handback, pending);
         }
         catch (NativeRecoveryException) { writer?.Dispose(); directory?.Dispose(); throw; }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
         { writer?.Dispose(); directory?.Dispose(); throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native firmware ownership history is active, partial or unknown; no drain was inferred.", error); }
     }
-    // Whether an incoming native build can open the owner directory. It cannot yet
-    // over either record that a feature outside packaging leaves there.
-    internal static void RequireOpenableForIncoming(WindowsNativeEpochFiles files)
+    // Whether an incoming native build can open the owner directory that it inherits.
+    // Setup asks before it stops anything, while the installed Service may still write
+    // there, so this looks at names alone. RequireInheritable asks the rest.
+    internal static void RequireOpenableForIncoming(WindowsNativeEpochFiles files, NativeArtifact incoming)
     {
-        WindowsNativeDriverModeHistory.Record.RequireAbsentForIncoming(files);
-        WindowsNativeOneShotHistory.Record.RequireAbsentForIncoming(files);
+        WindowsNativeDriverModeHistory.Record.RequireOpenableBy(files, incoming);
+        WindowsNativeOneShotHistory.Record.RequireOpenableBy(files, incoming);
+        string owner = Path.Combine(files.Root, "owner");
+        if (!incoming.ThermalMutation && Directory.Exists(owner) && Directory.EnumerateFileSystemEntries(owner).Any(path => WindowsNativeThermalHistory.IsNamespace(Path.GetFileName(path))))
+        { throw NotOpenable("performance and fan record"); }
     }
+    // Whether an incoming native build may take over what the lease holds: it reads
+    // every record, and none is in doubt. A change nobody confirmed is in doubt until
+    // managed took it over, and then managed answers for it (SetupSwitchFromManaged).
+    // The caller has changed nothing yet, so a refusal keeps the installed version.
+    internal static void RequireInheritable(WindowsNativeEpochFiles files, OwnerLease owner, NativeArtifact incoming)
+    {
+        RequireOpenableForIncoming(files, incoming);
+        if (!owner.Thermal.ReadBy(incoming)) { throw NotOpenable("HyperBoost record"); }
+        var managed = new NativeHandbackTakeovers(files, owner.References, throughLast: true);
+        bool driverMode, oneShot;
+        try
+        {
+            driverMode = owner.DriverMode is { Unsettled: true, Owner: { } writer } && !managed.Covers(NativeHandbackResolution.DriverModeKey, writer);
+            oneShot = owner.OneShot.Entries.Any(entry => entry.Unread && !managed.Covers(NativeHandbackResolution.OneShotKey, entry.Owner));
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "OpenBlade could not read what the managed version took over from an earlier native one. This version was not installed and nothing was changed. Report this message to the OpenBlade project.", error); }
+        if (driverMode) { throw WindowsNativeDriverModeHistory.Record.Unsettled(); }
+        if (oneShot) { throw WindowsNativeOneShotHistory.Record.Unsettled(); }
+    }
+    internal static NativeRecoveryException NotOpenable(string what) => new(NativeRecoveryReason.FirmwareOwnerUnresolved,
+        $"An earlier native version of OpenBlade left a {what}, which this native version cannot open. It was not installed and nothing was changed. Keep using the installed version. To use the managed version instead, remove OpenBlade in Windows Installed apps, then run the managed version's installer.");
     internal sealed record OwnerReference(string Installation, string Epoch, string Service, string Process, string Nonce, string Active);
-    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, ImmutableHashSet<string> epochs, WindowsNativeThermalHistory thermal, WindowsNativeHandback? handback, NativeProcessExit? pendingExit = null) : IDisposable
+    internal sealed class OwnerLease(IDisposable directory, IDisposable writer, string commitment, ImmutableArray<OwnerReference> references, ImmutableHashSet<string> epochs, WindowsNativeThermalHistory thermal,
+        WindowsNativeDriverModeHistory driverMode, WindowsNativeOneShotHistory oneShot, WindowsNativeHandback? handback, NativeProcessExit? pendingExit = null) : IDisposable
     {
         internal string Commitment { get; } = commitment;
         internal WindowsNativeThermalHistory Thermal { get; } = thermal;
+        internal WindowsNativeDriverModeHistory DriverMode { get; } = driverMode;
+        internal WindowsNativeOneShotHistory OneShot { get; } = oneShot;
         // What the last owner leaves for managed, or null when it leaves nothing.
         internal WindowsNativeHandback? Handback { get; } = handback is { IsEmpty: false } ? handback : null;
         // The runs that became Active. Epochs also names the runs that never did.

@@ -16,33 +16,63 @@ internal sealed record NativeHandbackOneShot(string Identity, bool? StartupAnima
         && Identity.Length is > 0 and <= 256 && Identity.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '|' or ':');
 }
 
+// One request of the record. Unread is one that the native Service still has to read
+// back. Owner is the run that made it, whichever later run read it.
+internal sealed record NativeOneShotEntry(int Control, bool? Enabled, int? Mode, bool Unread, string Owner);
+
 // Setup's reader of owner\laptop-control-pending.json and its stage: managed's
-// document as one_shot_mutation.rs writes and validates it.
+// document with an owner for each entry, as one_shot_mutation.rs writes and
+// validates it.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeOneShotHistory
 {
-    internal static readonly NativeOwnerStagedRecord Record = new("laptop-control-pending.json", "one-time laptop-control", 8192);
+    internal static readonly NativeOwnerStagedRecord Record = new("laptop-control-pending.json", "one-time laptop-control", 8192,
+        "service-one-shot-laptop-controls-v1", "laptop-control-record-v2");
     private const int StartupAnimation = 0, FunctionKeyPrimary = 1, GamingMode = 2, MicrophoneMuteIndicator = 3;
     private readonly byte[]? bytes;
+    private readonly string identity;
     private readonly string? doubt;
-    private WindowsNativeOneShotHistory(byte[]? bytes = null, NativeHandbackOneShot? unmet = null, string? doubt = null)
-    { this.bytes = bytes; Unmet = unmet; this.doubt = doubt; }
-    // Null when the record is absent or names no control that can be read back.
-    internal NativeHandbackOneShot? Unmet { get; }
+    private WindowsNativeOneShotHistory(byte[]? bytes = null, string identity = "", IReadOnlyList<NativeOneShotEntry>? entries = null, string? doubt = null)
+    { this.bytes = bytes; this.identity = identity; Entries = entries ?? []; this.doubt = doubt; }
+    internal IReadOnlyList<NativeOneShotEntry> Entries { get; }
+    // The requests for a control that can be read back, without those of the owners
+    // that takenOver names. Null when there is none.
+    internal NativeHandbackOneShot? Unmet(Func<string, bool> takenOver) => Unmet(identity, Entries.Where(entry => !takenOver(entry.Owner)));
+    private static NativeHandbackOneShot? Unmet(string identity, IEnumerable<NativeOneShotEntry> entries)
+    {
+        var unmet = new NativeHandbackOneShot(identity, null, null, null);
+        foreach (var entry in entries)
+        {
+            unmet = entry.Control switch
+            {
+                StartupAnimation => unmet with { StartupAnimation = entry.Enabled },
+                FunctionKeyPrimary => unmet with { FunctionKeyPrimary = entry.Mode },
+                GamingMode => unmet with { GamingMode = entry.Enabled },
+                _ => unmet,
+            };
+        }
+        return unmet.IsEmpty ? null : unmet;
+    }
 
-    // Only an Active owner writes the record, so one without any is unknown.
-    internal static WindowsNativeOneShotHistory Read(WindowsNativeEpochFiles files, bool hadActiveOwner)
+    // Only an Active owner writes the record and each entry names one, so a record
+    // without any and an owner that this history never made Active are unknown.
+    internal static WindowsNativeOneShotHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners)
     {
         var (presence, bytes) = Record.Read(files);
         switch (presence)
         {
             case NativeOwnerRecordPresence.Absent: return new();
             case NativeOwnerRecordPresence.UnknownStage: return new(doubt: "has a stage that the native service did not write");
-            case NativeOwnerRecordPresence.Present when hadActiveOwner:
-                try { return new(bytes, Parse(bytes)); }
+            case NativeOwnerRecordPresence.Present when owners.Count != 0:
+                try
+                {
+                    var (identity, entries) = Parse(bytes);
+                    if (entries.All(entry => owners.Any(owner => owner.Nonce == entry.Owner))) { return new(bytes, identity, entries); }
+                    break;
+                }
                 catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or InvalidDataException) { break; }
         }
-        return new(doubt: "is unknown, corrupt or has no Active owner");
+        return new(doubt: "is unknown, corrupt or names no Active owner");
     }
 
     internal void RequireReadable() { if (doubt is not null) { throw Record.Refused(doubt); } }
@@ -52,19 +82,19 @@ internal sealed class WindowsNativeOneShotHistory
     internal string Commit(string ownerCommitment) => bytes is null ? ownerCommitment
         : NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerOneShot.v1", ownerCommitment, NativeCanonical.Digest(bytes)));
 
-    private static NativeHandbackOneShot? Parse(byte[] bytes)
+    private static (string Identity, IReadOnlyList<NativeOneShotEntry> Entries) Parse(byte[] bytes)
     {
         using var document = JsonDocument.Parse(bytes);
         var e = document.RootElement;
         WindowsNativeHandback.Members(e, "Version", "Machine", "Identity", "Entries");
-        if (e.GetProperty("Version").GetInt32() != 1) { throw Invalid(); }
+        if (e.GetProperty("Version").GetInt32() != 2) { throw Invalid(); }
         string Bounded(string name) => e.GetProperty(name).GetString() is { Length: <= 256 } text && !string.IsNullOrWhiteSpace(text) ? text : throw Invalid();
         _ = Bounded("Machine");
-        var unmet = new NativeHandbackOneShot(Bounded("Identity"), null, null, null);
-        var controls = new HashSet<int>();
+        string identity = Bounded("Identity");
+        var entries = new List<NativeOneShotEntry>();
         foreach (var entry in e.GetProperty("Entries").EnumerateArray())
         {
-            WindowsNativeHandback.Members(entry, "Requested", "ReconciliationRequired");
+            WindowsNativeHandback.Members(entry, "Requested", "ReconciliationRequired", "Owner");
             var requested = entry.GetProperty("Requested");
             WindowsNativeHandback.Members(requested, "Control", "Enabled", "FunctionKeyMode");
             int control = requested.GetProperty("Control").GetInt32();
@@ -76,18 +106,12 @@ internal sealed class WindowsNativeOneShotHistory
                 StartupAnimation or GamingMode or MicrophoneMuteIndicator => enabled is not null && mode is null,
                 _ => false,
             };
-            if (!wellFormed || !controls.Add(control)) { throw Invalid(); }
-            // Read for its type alone: managed reads each of these controls again.
-            _ = entry.GetProperty("ReconciliationRequired").GetBoolean();
-            unmet = control switch
-            {
-                StartupAnimation => unmet with { StartupAnimation = enabled },
-                FunctionKeyPrimary => unmet with { FunctionKeyPrimary = mode },
-                GamingMode => unmet with { GamingMode = enabled },
-                _ => unmet,
-            };
+            string owner = WindowsNativeHandback.Text(entry, "Owner");
+            if (!wellFormed || entries.Any(earlier => earlier.Control == control) || !NativeCanonical.IsHex(owner, 64)) { throw Invalid(); }
+            // The microphone light has no reading, so its entry waits for none.
+            entries.Add(new(control, enabled, mode, entry.GetProperty("ReconciliationRequired").GetBoolean() && control != MicrophoneMuteIndicator, owner));
         }
-        return unmet.IsEmpty ? null : unmet.IsValid ? unmet : throw Invalid();
+        return Unmet(identity, entries) is { IsValid: false } ? throw Invalid() : (identity, entries);
     }
     private static InvalidDataException Invalid() => new("The one-time laptop-control record is unsupported or invalid.");
 }

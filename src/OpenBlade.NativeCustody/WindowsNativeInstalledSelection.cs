@@ -11,6 +11,8 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     private readonly List<IDisposable> held = [];
     private byte[] selected;
     private IAuthenticatedNativePackage? package;
+    // The native Service that Setup installs in place of this one, if any.
+    private NativeArtifact? incoming;
     internal NativeEpochRecord Record { get; private set; }
     internal NativeArtifact ServiceArtifact => package?.Service ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal byte[] ManagedVerificationProjection => package?.VerificationProjection ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
@@ -53,7 +55,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         var writer = files.AcquireWriter();
         try
         {
-            if (incoming is not null) { NativeOwnerCustody.RequireOpenableForIncoming(files); }
+            if (incoming is not null) { NativeOwnerCustody.RequireOpenableForIncoming(files, incoming.Service); }
             var inspection = WindowsNativeRecoveryState.Inspect(files, incoming);
             if (inspection.State == NativeInstallationState.VerifiedBootstrap)
             {
@@ -73,6 +75,18 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             }
             var value = await OpenWithWriterAsync(trust, files, inspection.Selection!, writer, token,
                 inspection.State == NativeInstallationState.InterruptedPublication);
+            value.incoming = incoming?.Service;
+            // No native Service runs from a retired generation, so its records can
+            // be read before anything stops. Those of another one wait for Retire.
+            if (value.incoming is not null && value.Record.Phase == NativeEpochPhase.Retired)
+            {
+                try
+                {
+                    using var owner = NativeOwnerCustody.AcquireRetiredOwner(files);
+                    NativeOwnerCustody.RequireInheritable(files, owner, value.incoming);
+                }
+                catch { value.Dispose(); throw; }
+            }
             return value;
         }
         catch { writer.Dispose(); throw; }
@@ -214,6 +228,9 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // Only a thermal producer journals every firmware write it may have
         // submitted, so only its exit can hand an open owner run to managed.
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation && !neverStarted ? Record.Epoch : null);
+        // The Service has stopped, so what it left is final and can be read. A refusal
+        // here leaves the generation as it was, and Setup starts it again.
+        if (incoming is not null) { NativeOwnerCustody.RequireInheritable(files, owner, incoming); }
         // Thermal and Driver-mode rows name an epoch only through a reference;
         // the lease above refuses a row that has none.
         if (neverStarted && (owner.Epochs.Contains(Record.Epoch) || owner.References.Any(reference => reference.Epoch == Record.Epoch)))

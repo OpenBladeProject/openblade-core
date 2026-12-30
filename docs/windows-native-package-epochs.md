@@ -272,7 +272,7 @@ whose owner had exited, the history still ends in that owner's open run, so
 processes of every later native generation stay recovery-only too.
 
 The Driver-mode record and the one-shot pending record are not part of the
-rule. They name no owner run, each pauses its own writer in every process,
+rule. They name the run that wrote them, whichever run is open, each pauses its own writer in every process,
 and the process that owns the writer resolves them with its existing
 read-only step. Setup hands back what they still hold, after a clean Stop too
 ([standing state](windows-rust-thermal-history.md#native-to-managed-handback)).

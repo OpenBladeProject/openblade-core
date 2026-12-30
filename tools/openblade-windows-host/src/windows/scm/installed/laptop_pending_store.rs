@@ -1,12 +1,14 @@
 //! The protected adapter for the one-shot laptop-control pending record,
 //! `laptop-control-pending.json` in the same original owner custody as the
-//! thermal journal: managed `LaptopControlPendingStore`'s document, which
-//! managed keeps in `ProgramData\OpenBlade`. Never resolves a new root.
+//! thermal journal. Managed keeps its `LaptopControlPendingStore` document in
+//! `ProgramData\OpenBlade`; native's also names each entry's owner run.
+//! Never resolves a new root.
 //!
 //! This layer holds bytes only; the document's validation is the runtime's
 //! (`one_shot_mutation`), as managed's `Load` validates after reading. Reads
-//! fail closed: a record larger than managed's 8 KiB bound, or one beside a
-//! stage left by an earlier replace, is refused. A later start removes such a
+//! fail closed: a record larger than managed's 8 KiB bound, one that names an
+//! owner this history never made Active, or one beside a stage left by an
+//! earlier replace, is refused. A later start removes such a
 //! stage after a clean end (`laptop_remove_leftover_stage`); the record itself
 //! is never repaired. A file of the wrong identity or protection is fatal admission evidence,
 //! as for every owner record.
@@ -16,7 +18,7 @@
 //! publication as the thermal journal (`replace_staged`). A recovery-only
 //! process never activates, so it can read the record but never write it.
 use super::*;
-use crate::installed::readiness::thermal_mutation::one_shot_readable;
+use crate::installed::readiness::thermal_mutation::one_shot_owners;
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 /// The record.
@@ -36,7 +38,21 @@ impl Store {
         if self.laptop_stage_present()? {
             return Err(deny());
         }
-        self.laptop_file()
+        let bytes = self.laptop_file()?;
+        if bytes
+            .as_deref()
+            .is_some_and(|bytes| !self.laptop_owners_known(bytes))
+        {
+            return Err(deny());
+        }
+        Ok(bytes)
+    }
+
+    /// Whether every entry of a record names an owner that this history made
+    /// Active. Bytes that are no record name none: the runtime refuses them.
+    fn laptop_owners_known(&self, bytes: &[u8]) -> bool {
+        one_shot_owners(bytes)
+            .is_none_or(|owners| owners.iter().all(|owner| self.runs.owner(owner).is_some()))
     }
 
     /// Replaces the record with `next` only while it still holds `expected`
@@ -53,6 +69,9 @@ impl Store {
             return Err(deny());
         }
         self.laptop_writer()?;
+        if !self.laptop_owners_known(next) {
+            return Err(deny());
+        }
         if self.laptop_pending_read()?.as_deref() != expected {
             return Err(deny());
         }
@@ -78,7 +97,7 @@ impl Store {
         }
         if self
             .laptop_file()?
-            .is_some_and(|bytes| !one_shot_readable(&bytes))
+            .is_some_and(|bytes| one_shot_owners(&bytes).is_none())
         {
             return Err(deny());
         }

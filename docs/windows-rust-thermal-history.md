@@ -446,6 +446,20 @@ too, for the last generation in the owner history:
 [Records beside the journal](#keyboard-driver-mode-record-in-setup) says which
 contents of the two files refuse instead.
 
+Standing state stays in the owner directory after managed took it over, and a
+later native version inherits it. Managed can have a newer request by then, so an
+item is handed over once. Each item names the run that left it: the Driver-mode
+record and the HyperBoost row by their owner, and each entry of
+laptop-control-pending.json by its Owner member. An item is left out when the
+generation of that run, or a later one before the last, has a resolution in which
+managed finished that kind of item (NativeHandbackTakeovers). Managed resolves
+only the last generation, so the resolutions of the earlier ones are final and
+every start derives the same handback. The resolution of the last generation itself is
+not used, because it is bound to that handback. What managed did not finish is
+handed over by the next generation that had a run. A request that the later
+version made itself names its own run, and is handed over also when it repeats an
+earlier one. An earlier record or resolution that cannot be read refuses.
+
 A staged thermal-mutation.journal.pending is preserved and its SHA-256 committed,
 whatever it holds and also when it holds no bytes.
 The files of an unfinished roll are read as described
@@ -633,34 +647,54 @@ send an exact repeat of its own answered requests, after a restart either
 (LaptopControlExecutor.ExecuteAsync), so it has to know native's too. Unknown is
 anything the Service's own reader (one_shot_mutation.rs) refuses, and anything it
 would not have written itself: an unknown, missing or repeated member, another version, a control that is named twice or has no valid
-value, more than 8192 bytes, or a record without an Active owner.
+value, more than 8192 bytes, or an entry whose owner never became Active.
+
+The document is managed's with an Owner for each entry, the Active nonce of the
+run that made the request. An entry that is kept, answered or restored keeps its
+owner. The document has version 2 for that reason. Version 1 is refused: only
+development builds ever wrote it.
 
 Each refusal is FirmwareOwnerUnresolved, names the case and leaves every owner,
 attempt and generation byte as it was.
 
-No admitted build can open owner custody over either name: a Service built
-without service-keyboard-driver-mode-v1 refuses the record names in its owner
-history, and WindowsNativePackage refuses that feature for packaging. An install
-is therefore refused before anything is stopped (OpenForSetupAsync with an
-incoming package), and again under the epoch writer in Begin, after owner
-admission has named any unknown record. The one-shot record has the same gate
-(NativeOwnerCustody.RequireOpenableForIncoming), so a repair or upgrade of the
-native version over either record is refused until a native build can read what
-an earlier one left. Uninstalling or going back to the managed version works.
-The install gate checks
-presence only, so it never holds the record open while a native Service may be
-replacing it. Any record or stage blocks every later native install, a settled
-Clear record included, and nothing in Setup removes it. Only uninstall
-opens the selection without an incoming package: re-running Install passes the
-incoming package, and the product registers no Repair.
+A native version is installed over these files when it can read all of them and
+nothing in them is in doubt. Setup judges the authenticated build of the incoming
+Service:
+
+- A record, or its stage, needs the capability marker of the feature that writes it
+  and the name of its format, keyboard-driver-mode-record-v1 or
+  laptop-control-record-v2. The feature brings that name into the build's
+  features (Cargo.toml). A changed format gets a new name. A Service without the
+  feature refuses the record names in its owner history.
+- A thermal journal needs service-thermal-mutation-v1. HyperBoost rows also need
+  service-hyperboost-v1 or service-thermal-hyperboost-exit-v1, for the rows that
+  each of them writes.
+- In doubt are an unknown record, AcquireIntent and ReleaseIntent, and a one-shot
+  entry that the Service still has to read back. The last three are settled once
+  managed took the item over: managed then answers for it, and Setup asks managed
+  before it leaves that version. The microphone light has no reading and is never in
+  doubt.
+
+Setup asks before it changes anything. As long as the native Service may run,
+only the names of the files are compared, so no record is held open while the
+Service replaces it (RequireOpenableForIncoming). The contents follow when the
+store has no open generation, after the Service has stopped and before the first
+record of its retirement, and under the epoch writer in Begin
+(RequireInheritable). A refusal leaves the installed version as it was.
+Uninstalling or going back to the managed version does not ask: only an install
+passes an incoming package, and the product registers no Repair.
+
+WindowsNativePackage still refuses both features by name, so no package passes
+this over either record today. A version that controls the laptop also takes over
+from a running managed version, never from a native one directly.
 
 Do not move or delete these files by hand, on a development machine either. The
 handback record is bound to them, so the managed version would find a history
 that differs from its record and keep performance, fan and battery changes
 paused. After a development build with one of these features, uninstall or
 install the managed version: Setup hands over what the record holds, and the
-managed version works on. The next native install stays refused until a native
-version reads these records at installation. An unknown record also refuses the
+managed version works on. The next native install stays refused as long as
+packaging refuses these features. An unknown record also refuses the
 uninstall; report its message.
 
 ## Verification limits
