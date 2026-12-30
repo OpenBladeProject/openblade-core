@@ -1695,7 +1695,7 @@ async fn an_automatic_battery_policy_returns_an_owned_stop_to_auto_first() {
         let guarded = guarded_over(files);
         let rig = &guarded.rig;
         fresh_observe(rig).await;
-        let active = rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+        let active = rig.request(json!({"operation":"reportApplicationContext","version":PROTOCOL_VERSION,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
         assert_eq!(active["result"]["status"], 1, "{active}");
         guarded.stop(1).await;
         assert!(guarded.hold().delegated());
@@ -1704,7 +1704,7 @@ async fn an_automatic_battery_policy_returns_an_owned_stop_to_auto_first() {
         assert_eq!(policy(rig), 0xd0);
         let mut saved = rig.files.document("profiles.json")["profiles"].clone();
         saved["batteryPolicy"]["chargeLimitPercent"] = json!(70);
-        let reply = rig.request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000002","profiles":saved})).await;
+        let reply = rig.request(json!({"operation":"updateProfiles","version":PROTOCOL_VERSION,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000002","profiles":saved})).await;
         assert_eq!(guarded.autos(), 1, "{returns}");
         if returns {
             assert_eq!(reply["result"]["status"], 1, "{reply}");
