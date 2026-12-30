@@ -192,7 +192,7 @@ async fn nothing_owed_takes_no_lease_beside_a_refused_store() {
 async fn a_stop_names_the_driver_mode_it_left_on() {
     type Refuse = fn(&Rig, &Cell<bool>);
     // (case, before the first activation, beside a valid store as well)
-    let mut refusals: Vec<(&str, bool, bool, Refuse)> = vec![
+    let refusals: &[(&str, bool, bool, Refuse)] = &[
         ("a controller at the start", true, true, |rig, _| {
             rig.custody.controller.store(true, Ordering::Release);
         }),
@@ -213,13 +213,13 @@ async fn a_stop_names_the_driver_mode_it_left_on() {
             rig.files.put("thermal-mutation.journal.pending", json!({}));
             rig.custody.other_storage.store(true, Ordering::Release);
         }),
+        #[cfg(feature = "service-fan-stop-v1")]
+        ("a Fan Stop fence", true, true, |rig, _| {
+            use openblade_domain::fan_stop::reservation::StartupDisposition;
+            super::super::fan_stop::fence(rig, StartupDisposition::Unresolved);
+        }),
     ];
-    #[cfg(feature = "service-fan-stop-v1")]
-    refusals.push(("a Fan Stop fence", true, true, |rig, _| {
-        use openblade_domain::fan_stop::reservation::StartupDisposition;
-        super::super::fan_stop::fence(rig, StartupDisposition::Unresolved);
-    }));
-    for (case, at_start, with_valid, refuse) in refusals {
+    for &(case, at_start, with_valid, refuse) in refusals {
         for valid in [true, false] {
             if valid && !with_valid {
                 continue;

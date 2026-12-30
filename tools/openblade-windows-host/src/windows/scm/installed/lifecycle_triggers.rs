@@ -586,7 +586,8 @@ impl Runtime {
     /// Stop is its guardian's to end.
     ///
     /// A refusal, a Fan Stop fence, an unsettled journal or a record that
-    /// cannot be read leaves the lease untaken. The Stop then names what was not handed back.
+    /// cannot be read leaves the lease untaken. The Stop then names what was
+    /// not handed back.
     #[cfg(any(
         feature = "service-hyperboost-v1",
         feature = "service-keyboard-driver-mode-v1"

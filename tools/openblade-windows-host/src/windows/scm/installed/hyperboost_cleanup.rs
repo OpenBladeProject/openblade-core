@@ -135,8 +135,7 @@ pub(in super::super::super) enum CleanupExit {
     /// The journal could not be read, beside a refused configuration
     /// (`Storage::ownership_unknown`) or at a Stop before any capture, and no
     /// reading showed firmware out of HyperBoost: whether native owns one is
-    /// not known. Nothing was read
-    /// from firmware or sent.
+    /// not known. Nothing was read from firmware or sent.
     Unknown,
 }
 

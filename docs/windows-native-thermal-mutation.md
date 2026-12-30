@@ -930,9 +930,10 @@ Native differs from managed here in these ways:
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
     captured no store exits nothing. Its Stop fails when the journal says that
-    OpenBlade owns HyperBoost, or can't be read. An entry another user than the latest capture's made is
-    refused, since that store cannot write its rows, and so is the exit of a
-    process whose mailbox lease never activated, as for the other cleanups.
+    OpenBlade owns HyperBoost, or can't be read. An entry another user than
+    the latest capture's made is refused, since that store cannot write its
+    rows, and so is the exit of a process whose mailbox lease never activated,
+    as for the other cleanups.
   - Firmware already out of HyperBoost is settled read-only, as at the
     battery boundary, on the exit's own reading and before any power check:
     the settlement sends no setter, so an adapter 07/8C cannot classify, or
@@ -2890,8 +2891,8 @@ requests, where managed's quarantine blocks thermal and lighting ones only, and
 it reports `writesBlocked`, because every native write needs the saved
 configuration. For the same reason native does not take keyboard Driver mode
 then. A mode OpenBlade already holds, in this process or an earlier one, is
-still released at a suspend and at Stop. Three recorded documents make managed's load throw instead of
-quarantining; native treats them as refused.
+still released at a suspend and at Stop. Three recorded documents make managed's
+load throw instead of quarantining; native treats them as refused.
 
 Packaging refuses this composition. `build.rs` gives a build with
 `service-profiles-v1` the temporary-charge capabilities followed by

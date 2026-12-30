@@ -3006,16 +3006,6 @@ impl ReadSource {
         self.driver_mode
             .active_since(admission, Instant::now(), since)
     }
-    /// Whether this source has activated its write lease. Until it has, the
-    /// owner custody writes no Driver-mode record (`Store::driver_mode_record_owner`).
-    pub(super) fn mutation_activated(&self) -> bool {
-        self.activated.get()
-    }
-    /// Whether this source can never activate a mutation: a recovery-only
-    /// lease, whose every write would only stop and rebuild the reader.
-    pub(super) fn recovery_only(&self) -> bool {
-        !self.activated.get() && self.lease.unclean_end().is_some()
-    }
     #[cfg(test)]
     pub(super) fn driver_mode_recorded_for_tests(&self) -> bool {
         self.driver_mode.recorded()
@@ -3859,6 +3849,30 @@ impl ReadSource {
         }
         self.activated.set(true);
         Ok(())
+    }
+    /// Whether this source has activated its write lease. Until it has, the
+    /// owner custody writes no Driver-mode record (`Store::driver_mode_record_owner`).
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
+    pub(super) fn mutation_activated(&self) -> bool {
+        self.activated.get()
+    }
+    /// Whether this source can never activate a mutation: a recovery-only
+    /// lease, whose every write would only stop and rebuild the reader.
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
+    pub(super) fn recovery_only(&self) -> bool {
+        !self.activated.get() && self.lease.unclean_end().is_some()
     }
     /// Activates the write lease with no job, under `fresh`, the ordinary
     /// admission, for a handback an earlier process left (`Runtime::take_owed_lease`).

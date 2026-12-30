@@ -756,6 +756,10 @@ struct State {
     refused: bool,
     /// The journal beside a refused configuration could not be read, so what
     /// native owns is unknown (`Storage::ownership_unknown`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
     journal_unread: bool,
     configuration_failed: bool,
     configuration_changed: bool,
@@ -1019,6 +1023,10 @@ impl Storage {
             state: Mutex::new(State {
                 quarantined: journal_unread,
                 refused,
+                #[cfg(all(
+                    feature = "service-hyperboost-v1",
+                    feature = "service-profile-triggers-v1"
+                ))]
                 journal_unread,
                 configuration_failed: false,
                 configuration_changed: false,

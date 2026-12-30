@@ -4226,7 +4226,15 @@ async fn edge_original_owner_integrity_loss_after_retirement_never_reopens_reads
     assert_eq!(rig.port.state.lock().unwrap().writes, 0);
     assert_eq!(rig.files.terminal_attempts.load(Ordering::Acquire), 0);
     let journal = rig.files.read("thermal-mutation.journal").unwrap();
-    rig.stop().await;
+    // The lost owner also holds the record that says whether an earlier process
+    // turned on the keyboard's Driver mode, so a Stop that asks it reports the
+    // loss.
+    let stopped = rig.drain().await;
+    assert_eq!(
+        stopped.is_err_and(|error| error.to_string().contains("integrity lost")),
+        cfg!(feature = "service-keyboard-driver-mode-v1")
+    );
+    rig.source.lock().await.confirm_drained().unwrap();
     assert_eq!(rig.files.read("thermal-mutation.journal").unwrap(), journal);
 }
 

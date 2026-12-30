@@ -659,10 +659,10 @@ three cases (`Runtime::driver_mode_left`): fatal admission evidence, a record
 that could not be read at load, and a Driver mode this process only had to hand
 back. The last is a claim the record holds in a process that never took its
 write lease, or whose saved configuration is refused. The error says that the
-mode was not released, and when HyperBoost was left on too it says both. An authorization only refuses, so a
-refused owned-Stop authorization is checked again for that evidence, such as
-lost custody integrity, before it is reported as `Unadmitted`. The Service
-has no diagnostics sink yet, so the outcome is dropped at process exit, as an
+mode was not released, and when HyperBoost was left on too it says both. An
+authorization only refuses, so a refused owned-Stop authorization is checked
+again for that evidence, such as lost custody integrity, before it is
+reported as `Unadmitted`. The Service has no diagnostics sink yet, so the outcome is dropped at process exit, as an
 unregistration failure is.
 
 The record's claim names the job's baseline, setter, readback and spare IDs
@@ -813,9 +813,8 @@ Known limits, pinned by tests and left for the attended checks below:
 - G3, an unactivated write lease. Only a console-captured mutation, or
   the first console activation of a process that finds a claim to hand back
   (`Runtime::take_owed_lease`, with `service-profile-triggers-v1`), activates
-  this process's write lease, and the record
-  custody writes nothing before it. A process in which nobody has signed in
-  since it started, such as a shutdown from the logon screen after a cold
+  this process's write lease, and the record custody writes nothing before
+  it. A process in which nobody has signed in since it started, such as a shutdown from the logon screen after a cold
   boot, therefore refuses the shutdown release over a loaded `Owned` record
   or a keyboard left in Driver mode: `Unadmitted`, nothing sent, and the
   record stays `Owned` and open, which Setup admits. The Stop over that record

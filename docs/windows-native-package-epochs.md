@@ -183,8 +183,8 @@ restarted Service its controls before Setup resolves that history.
 
 A process may take its write lease only to hand back what an earlier one left
 on: HyperBoost the journal says OpenBlade owns, or the keyboard's Driver mode
-(`Runtime::take_owed_lease`). That opens an ordinary owner run, and the same rule
-judges its end:
+(`Runtime::take_owed_lease`). That opens an ordinary owner run, and the same
+rule judges its end:
 
 - A Stop that finishes retires the run, whether the handback was made or
   refused, and the next process may write. What was not handed back stays in the
@@ -193,8 +193,8 @@ judges its end:
   the run open. Later processes are recovery-only: they read and answer, and
   hand nothing back.
 
-A process with nothing to hand back and no write of its own opens no run, and its
-end changes nothing.
+A process with nothing to hand back and no write of its own opens no run, and
+its end changes nothing.
 
 The Driver-mode record and the one-shot pending record are not part of the
 rule. They name no owner run, each pauses its own writer in every process,
