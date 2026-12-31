@@ -17,7 +17,7 @@ public sealed class NativeThermalMutationResponseTests
         Assert.True(Path.IsPathFullyQualified(path));
         using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
         var seen = new HashSet<ControlOperationStatus>();
-        bool sawConfirmedPreset = false, sawUnblockedRead = false;
+        bool sawConfirmedPreset = false, sawBlockedMetadata = false;
         bool sawPartialCustom = false;
         bool sawManualDeferral = false, sawGpuIncomplete = false, sawCapacityRefusal = false, sawPowerChanged = false, sawCleared = false;
         bool sawUnsupported = false;
@@ -66,6 +66,11 @@ public sealed class NativeThermalMutationResponseTests
                 Assert.Equal(identified, status.Capabilities.HyperBoostAccess is not null);
                 Assert.Equal(identified, status.Capabilities.PerformancePresets.Count > 0);
                 Assert.Null(response.Archive);
+                // No write here is left in doubt, so only a laptop that is not
+                // read yet blocks. A verified one stays free between readings,
+                // as managed derives the flag; the flag is never authority.
+                Assert.Equal(!status.DeviceVerified, status.WritesBlocked);
+                sawBlockedMetadata |= status.WritesBlocked;
                 if (status.ConfirmedState is { Performance: PerformancePreset.Custom, CustomPerformance: null } partial)
                 {
                     Assert.Equal(FanMode.Maximum, partial.Fans);
@@ -85,19 +90,8 @@ public sealed class NativeThermalMutationResponseTests
                 if (status.ConfirmedState?.Performance is { } preset and (PerformancePreset.Balanced or PerformancePreset.Performance))
                 {
                     Assert.Contains(preset, status.Capabilities.PerformancePresets);
-                    // A later metadata projection keeps confirmed presentation,
-                    // but cannot renew the mutation's independent read authority.
-                    // Only a fresh settled read of a verified device clears the
-                    // flag, as managed derives it; the flag is never authority.
-                    if (status.WritesBlocked)
-                    {
-                        sawConfirmedPreset = true;
-                    }
-                    else
-                    {
-                        Assert.True(status.DeviceVerified);
-                        sawUnblockedRead = true;
-                    }
+                    Assert.True(status.DeviceVerified);
+                    sawConfirmedPreset = true;
                 }
                 continue;
             }
@@ -145,8 +139,8 @@ public sealed class NativeThermalMutationResponseTests
         Assert.True(sawPartialCustom, "Actual CustomManual observation must retain known selectors and unknown settings.");
         using var requestedFrame = FrameJson("""{"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":5,"lifetime":1,"customPerformance":null,"gpuClockTuning":null}}""");
         await Assert.ThrowsAsync<InvalidDataException>(() => IpcMessageCodec.ReadRequestAsync(requestedFrame, CancellationToken.None));
-        Assert.True(sawConfirmedPreset, "Actual status retains confirmed hardware separately from the result-only reply without renewing write authority.");
-        Assert.True(sawUnblockedRead, "A fresh settled read of the verified device clears writesBlocked, as managed reports it.");
+        Assert.True(sawConfirmedPreset, "Actual status retains confirmed hardware separately from the result-only reply.");
+        Assert.True(sawBlockedMetadata, "A laptop that is not read yet blocks writes, as managed reports it.");
         Assert.Contains(ControlOperationStatus.Stored, seen);
         Assert.Contains(ControlOperationStatus.Applied, seen);
         Assert.Contains(ControlOperationStatus.Blocked, seen);
