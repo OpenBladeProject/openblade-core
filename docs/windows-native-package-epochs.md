@@ -1135,6 +1135,9 @@ locks. One runs an installed Setup's own opens on a private folder in place of
   record is opened and Setup takes the same steps as before. The older store
   location is looked at only when the store exists.
 - An entry whose owner nobody can read is left to the Service.
+- Setup asks as an administrator and the Service reads as LocalSystem. An entry
+  that only LocalSystem may open stops Setup and not the Service; OpenBlade
+  creates none.
 - A Setup that installs a native version, or that opened the store to retire
   one, does not ask. It reads the records for its own work.
 - An uninstall starts no Service and does not ask. It leaves the records alone.
@@ -1148,6 +1151,47 @@ locks. One runs an installed Setup's own opens on a private folder in place of
 Setups that were released before this check do not have it. Their install points
 the Service at the managed version and fails; their uninstall removes the
 Service. A native Setup recovers from both.
+
+#### What counts as damaged
+
+A reader that refuses the store says only that it cannot accept it.
+`WindowsNativeStoreExamination` then reads every record once more, changes
+nothing, and notes what it saw in each. One place, `NativeStoreAnswer.Judge`,
+turns those notes into an answer. Nothing acts on that answer yet: Setup, the
+Service and their messages are the same as without it.
+
+A record is damaged only when no version can read it. There are three proofs:
+
+- It has no complete first line `OpenBlade.<Name>.v<N>`. Every later record must
+  keep that form. JSON files and the rows of the thermal journal have no such
+  line; for them, text that is not JSON is the proof.
+- Its name and version are known, but it is cut off or a field has a shape that
+  the version does not allow.
+- Its bytes differ from the digest in a whole record, or a whole record names a
+  file that is gone. The package and its images are judged only this way.
+
+Everything else has another answer, and it wins over damage beside it, in this
+order:
+
+| Answer | When |
+| --- | --- |
+| `AnotherVersion` | A whole first line, word, JSON member or file name that this version does not know. |
+| `UnknownRelease` | A key or signature that this version does not trust. A released managed version trusts none, so it says this for every version that it finds. |
+| `Held` | Another program has a lock or a file open. |
+| `Unreadable` | Windows refused the read, or the disk failed. |
+| `Damaged` | One of the three proofs, and none of the above. |
+| `NotProven` | Nothing above. It is no promise that the store is whole. |
+
+An error that is none of these is not turned into an answer; it stays an error.
+What a crash can leave of a version that was never selected is no damage, because
+Setup clears it. The answer also says whether a run may still be open and whether
+a Fan Stop reservation exists, for the step that will offer to set records aside.
+
+Some damage cannot be proven, and the answer is then `NotProven`: a journal that
+ends exactly after a row, the last record of a chain that is gone or has another
+valid value, and two copies that differ without a digest between them. The
+`ManagedHandoff` folder is not examined, because the managed Service starts
+without it.
 
 ### Lifecycle rehearsal
 

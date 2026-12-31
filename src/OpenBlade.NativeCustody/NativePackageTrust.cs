@@ -81,6 +81,9 @@ internal interface INativePackageAuthenticator
     // returned package holds it.
     Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature,
         byte[] projection, CancellationToken token);
+    // Whether this domain could have made kept records that name this installation
+    // and key. A key it does not know is another version's, never damage.
+    bool KnowsKey(Guid installation, string key);
     // The signed manifest of a kept native package, authenticated without the package.
     NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection);
     // The cached managed upgrade that this computer enrolls now, under the
@@ -115,6 +118,7 @@ internal sealed class RefusingNativePackageAuthenticator : INativePackageAuthent
         package.Dispose();
         throw new NativePackageTrustRefusedException(Message);
     }
+    public bool KnowsKey(Guid installation, string key) => false;
     public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection) =>
         throw new NativePackageTrustRefusedException(Message);
     public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>

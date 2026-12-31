@@ -48,6 +48,9 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
     internal bool RequiresMailboxHandoff => ReadOnlyMailbox || ThermalMutation;
     internal string StartupPolicy => TemporaryChargeMutation ? "service-temporary-charge-v1" : BatteryMutation ? "service-battery-policy-v1" : FanMutation ? "service-fan-mutation-v2" : ThermalMutation ? "service-thermal-mutation-v1" : MetadataOnly ? "service-metadata-only-v1" : ReadOnlyMailbox ? "service-mailbox-observation-v1" : Schema == 1 ? "metadata-only-no-firmware" : "service-hardware-compile-check";
 
+    internal static string[] StartupPolicies { get; } = ["metadata-only-no-firmware", "service-hardware-compile-check", "service-metadata-only-v1", "service-mailbox-observation-v1",
+        "service-thermal-mutation-v1", "service-fan-mutation-v2", "service-battery-policy-v1", "service-temporary-charge-v1"];
+
     internal byte[] Encode()
     {
         string[] fields = [Id, Role, Target, Source, Features, Compiler, Profile,
@@ -61,6 +64,15 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
     {
         bool v2 = bytes.AsSpan().StartsWith("OpenBlade.NativeArtifactRecord.v2\n"u8);
         return NativeCanonical.ParseLines(bytes, v2 ? "OpenBlade.NativeArtifactRecord.v2" : "OpenBlade.NativeArtifactRecord.v1", v2 ? 12 : 11);
+    }
+
+    // Whether this build admits what the artifact record names, by the check that
+    // Inspect makes on the image itself.
+    internal static bool AdmitsBuild(string[] record)
+    {
+        bool v2 = record.Length == 11;
+        try { RequireCapabilities(v2 ? 2 : 1, record[1], record[4].Split(',', StringSplitOptions.RemoveEmptyEntries), v2 ? record[10] : "none"); return true; }
+        catch (InvalidDataException) { return false; }
     }
 
     // The one build the guardian role has: Cargo's feature closure of

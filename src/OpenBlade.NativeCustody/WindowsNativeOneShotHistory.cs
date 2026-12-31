@@ -84,7 +84,7 @@ internal sealed class WindowsNativeOneShotHistory
     internal string Commit(string ownerCommitment) => bytes is null ? ownerCommitment
         : NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerOneShot.v1", ownerCommitment, NativeCanonical.Digest(bytes)));
 
-    private static (string Identity, IReadOnlyList<NativeOneShotEntry> Entries) Parse(byte[] bytes)
+    internal static (string Identity, IReadOnlyList<NativeOneShotEntry> Entries) Parse(byte[] bytes)
     {
         using var document = JsonDocument.Parse(bytes);
         var e = document.RootElement;

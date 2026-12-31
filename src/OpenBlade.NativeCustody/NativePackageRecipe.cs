@@ -86,6 +86,10 @@ internal sealed class NativePackageRecipe
 
     internal static NativePackageRecipe OfEpochRecord(byte[] record) => For(HasHeader(record, EpochV2));
 
+    // Whether the first line of an epoch or package record says that it has a guardian.
+    internal static bool NamesGuardian(string header) => header is EpochV2 or PackageV3;
+    internal static string NameIn(string packageHeader) => packageHeader == PackageV3 ? WithGuardian.Name : ServiceAndAgent.Name;
+
     // Whether this build reads the epoch records of this version at all.
     internal static bool AdmitsEpochRecord(byte[] record) => AdmitsGuardian || !HasHeader(record, EpochV2);
 

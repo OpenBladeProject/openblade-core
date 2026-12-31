@@ -27,6 +27,9 @@ internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
             .ConfigureAwait(false);
     }
 
+    // LocalDev records carry their key, and every key but a release's is one of its own.
+    public bool KnowsKey(Guid installation, string key) => installation != Guid.Parse(NativeReleaseTrust.Installation);
+
     public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection)
     {
         using var enrollment = NativeLocalDevEnrollment.FromProtectedProjection(projection);
