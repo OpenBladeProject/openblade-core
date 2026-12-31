@@ -81,6 +81,61 @@ preset pair, ten for Custom, and ten for a battery preset when the HyperBoost
 exit is compiled, whose direct pair then leaves four unspent. An oversized
 operation or unavailable reservation fails before Prepared and before firmware intent.
 
+### Records of format 2
+
+Both readers also take two changes that make room while something is still live:
+held manual fans, a temporary full charge or owned HyperBoost. Nothing writes them
+yet. Every byte follows from the active journal and the segments before it.
+
+**Split roll.** The segment ends at the last row that settled with nothing live
+after it. The rows behind it are carried into the new journal byte for byte, so
+whoever is live stays in the active rows, where every reader looks for it. The
+roll file then is
+
+    OpenBlade.ThermalRoll.v2
+    old physical active SHA-256
+    new active SHA-256, with the carried rows
+    checkpoint SHA-256
+    byte length of the carried rows
+    SHA-256 of the carried rows
+    service-thermal-mutation-v1/rows-v1
+
+A roll that carries nothing keeps the v1 record. A segment under a v2 roll leaves
+nothing live. The next journal, and later the next segment, begins with the carried
+rows, and the old and the new digest are checked against them, until a compaction
+takes some of them out.
+
+**Compaction.** The active journal is replaced by itself without the curve steps
+that later ones replaced. A step goes only as a whole request, and only if:
+
+- it is a curve's step (the v4 fan contract) and not the entry, with exactly the rows
+  0, 10, 11, 12, 13, 30, or 0, 6. One that needed a reading to settle (90) stays;
+- it is older than the request that owns the fans, and of the same Service run;
+- no battery or temporary-charge row names it as the fans' owner.
+
+The rows that are left must be valid by themselves, end in the same row and leave
+the same owners. The journal then begins with
+
+    OpenBlade.ThermalActive.v2
+    sequence (0 before the first segment)
+    checkpoint SHA-256 (64 zeroes for sequence 0)
+    how many requests were taken out since the last checkpoint
+    digest over them
+    service-thermal-mutation-v1/rows-v1
+
+and a blank line. The digest starts from 64 zeroes and takes one request at a time,
+in the order of their first rows: the SHA-256 of the LF-separated lines
+OpenBlade.ThermalDroppedRequest.v1, the digest before it and the SHA-256 of the
+request's rows. It says what was taken out and cannot be computed again. The next
+checkpoint keeps the count and the digest as OpenBlade.ThermalCheckpoint.v2, between
+the row count and the contract. A v2 active journal or checkpoint names at least one
+request; without one the v1 record is written.
+
+The vectors in thermal-history-v2.json pin both readers: the result of each
+change, every cut of it, and histories that break one rule each. They derive from
+this section and from neither reader. An older reader refuses each v2 record by its
+header.
+
 ### Temporary-charge source cancellation IDs
 
 A temporary-full-charge enable row (`tfc`) reserves eight `cancel_ids` for
@@ -200,9 +255,13 @@ judge those files the same way, from the journal alone:
 - Every file but the last holds exactly the bytes that follow from the journal.
   The last was being written, so it may hold anything up to its full length, or
   nothing.
-- The journal has at least one row, ends in a settled row and owns no fan
-  change, and there is no thermal-mutation.journal.pending. A roll never starts
-  otherwise, so an open row or a staged one is never hidden behind it.
+- The journal ends in a settled row, has a row after which nothing was live, and
+  there is no thermal-mutation.journal.pending. A roll never starts otherwise, so an
+  open row or a staged one is never hidden behind it.
+
+A compaction writes only thermal-mutation.journal.rollover. That file without a
+segment, checkpoint and roll file is a compaction's, and is judged by the same
+rules: the journal ends in a settled row and has a step to take out.
 
 | Who finds them | What it does |
 | --- | --- |
@@ -251,9 +310,12 @@ it finishes the roll, the run ends as Retired and the next start may write. If
 it cannot, the run stays open as before, and the error that ends the Stop names
 the cause.
 
-Rows are never lost or counted twice: the finished segment holds exactly the
-rows of the old journal, and the generation commitment follows the rows, not
-the files. Files that break any of the rules above refuse everywhere and stay as
+Rows are never lost or counted twice: the finished segment and the carried rows
+are exactly the rows of the old journal, and the generation commitment follows
+the rows, not the files. A compaction takes rows out of its own run only, so the
+commitment of a run that ended does not change. Beside a cut compaction Setup
+commits to the rows that finishing it leaves, because the next Service that writes
+finishes it first. Files that break any of the rules above refuse everywhere and stay as
 they are, with the reason that they are files of a roll that the journal does
 not explain. A stage named thermal-mutation.journal.pending always preserves
 possible firmware-submission ambiguity; no roll starts beside it, consumes it,
@@ -706,7 +768,10 @@ Service:
   thermal journal refuses it.
 - A Service with service-thermal-mutation-v1 reads the journal, and needs
   service-hyperboost-v1 or service-thermal-hyperboost-exit-v1 for the HyperBoost
-  rows that each of them writes.
+  rows that each of them writes. Where any record is a v2 one, or a cut roll or
+  compaction can only be explained by them, the build must also name
+  thermal-history-record-v2, which service-thermal-mutation-v1 brings with it since
+  the reader exists. An earlier build is refused before it is installed.
 - In doubt are an unknown record, AcquireIntent and ReleaseIntent, and a one-shot
   entry that the Service still has to read back. The last three are settled once
   managed took the item over: managed then answers for it, and Setup asks managed

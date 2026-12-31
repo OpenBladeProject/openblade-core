@@ -294,6 +294,25 @@ public sealed partial class NativeHandbackTests
         }
     }
 
+    // A journal that a compaction changed is one that only a build with the v2 reader opens.
+    [Fact]
+    public async Task AJournalInTheSecondFormatNeedsABuildThatNamesIt()
+    {
+        using var ended = await AfterManaged(BothKeys);
+        Run(ended, await Begin(ended), NextProcess);
+        string journal = Path.Combine(ended.Owner, "thermal-mutation.journal");
+        var service = ReadsBothRecords(ended.Packages.Native).Service;
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs)) { NativeOwnerCustody.RequireInheritable(ended.Epochs, owner, service); }
+        File.WriteAllBytes(journal, [.. NativeCanonical.Lines("OpenBlade.ThermalActive.v2", "0", new string('0', 64), "1", new string('a', 64), WindowsNativeThermalHistory.Contract), 10, .. File.ReadAllBytes(journal)]);
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(ended.Epochs))
+        {
+            var refused = Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.RequireInheritable(ended.Epochs, owner, service));
+            Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refused.Reason);
+            Assert.Contains("left a thermal record in a newer format, which this native version cannot open", refused.Message, StringComparison.Ordinal);
+            NativeOwnerCustody.RequireInheritable(ended.Epochs, owner, service with { Features = service.Features + "," + WindowsNativeThermalHistory.SecondFormat });
+        }
+    }
+
     // The build must name both: that it writes the record, and its format.
     [Theory]
     [InlineData("one-shot", "", "one-time laptop-control record")]

@@ -82,7 +82,7 @@ internal static class NativeOwnerCustody
     {
         if (!incoming.RequiresMailboxHandoff) { return; }
         RequireOpenableForIncoming(files, incoming);
-        if (!owner.Thermal.ReadBy(incoming)) { throw NotOpenable("HyperBoost record"); }
+        if (owner.Thermal.NotReadBy(incoming) is { } unread) { throw NotOpenable(unread); }
         var managed = new NativeHandbackTakeovers(files, owner.References, throughLast: true);
         bool driverMode, oneShot;
         try
