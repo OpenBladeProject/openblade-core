@@ -454,6 +454,13 @@ try {
         if ((Get-OpenBladePackageRevision -Repository $repository) -cne $nativeRevision) { throw 'The source changed during the build.' }
     }
 
+    # A managed installer must not lie beside the native records of an earlier run. They go first and
+    # in one step: if a file of them is in use, the build stops here and the earlier output is whole.
+    # Move-Item would move the other files one by one.
+    if (Test-Path -LiteralPath $nativeRecords) {
+        [IO.Directory]::Move($nativeRecords, (Join-Path $stagingRoot 'earlier-records'))
+    }
+
     Complete-ValidatedBundleReplacement `
         -StagingBundle $stagingBundle `
         -Bundle $bundle `
@@ -478,10 +485,6 @@ try {
         Move-Item -LiteralPath $stagingStoreReadiness -Destination $storeReadiness
     }
 
-    # A managed installer must not lie beside the native records of an earlier run.
-    if (Test-Path -LiteralPath $nativeRecords) {
-        Remove-ValidatedPublishPath -Path $nativeRecords -PermittedRoot $artifacts
-    }
     if ($NativeRoles) { Move-Item -LiteralPath $stagingNativeRecords -Destination $nativeRecords }
 
     foreach ($nightlyArtifact in @($nightlyMetadata, $nightlyChecksum)) {

@@ -24,6 +24,7 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('openblade-managed-build-' + [
 $repo = Join-Path $testRoot 'repository'
 $stubs = {
     function Build-OpenBladeNativePayload { param([string]$Repository, [string]$Output, [psobject]$BuildIdentity)
+        $commands.Add(@('ffi', $Output))
         foreach ($name in @('openblade_ffi.dll', 'OpenBlade.Native.provenance.json', 'OpenBlade.Native.NOTICE.txt')) { Write-Fixture (Join-Path $Output $name) $name }
     }
     function Assert-OpenBladeNativePayload { param([string]$Payload, [string]$Repository, [psobject]$BuildIdentity, [string]$ExpectedUnsignedSha256, [switch]$RequireSignature) }
@@ -266,7 +267,7 @@ try {
         $installer = @(0..($off.Commands.Count - 1) | Where-Object { $off.Commands[$_] -like 'build *OpenBlade.Installer.wixproj *' })
         Assert-Same $on.Commands (@("revision $repo") + $off.Commands[0..($installer[0] - 1)] + @(
                 "roles $repo --channel $($channel.Name) $($channel.Number) --output $repo\NATIVE\roles"
-                "build $repo\build\tools\OpenBlade.NativeInventory.Tool\OpenBlade.NativeInventory.Tool.csproj $build --output $repo\NATIVE\tool"
+                "build $repo\build\tools\OpenBlade.NativeInventory.Tool\OpenBlade.NativeInventory.Tool.csproj $build --property:DebugType=None --property:DebugSymbols=false --output $repo\NATIVE\tool"
                 "$tool write $repo\NATIVE\images $staged $revision $($channel.Bundle)") + @($off.Commands[$installer[0]]) +
             @("$tool verify $repo\STAGING\installer\OpenBlade-Setup.exe $staged $revision $($channel.Bundle)") +
             $off.Commands[($installer[0] + 1)..($off.Commands.Count - 1)] + @("revision $repo")) "The native roles change another step of the $($channel.Name) build."
@@ -321,6 +322,22 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $release 'OpenBlade\kept.txt'))) { throw "'$($refusal.Expected)' must stop the build before it replaces anything." }
         & $assertNoWork
     }
+
+    # Another program reads a record of the earlier build. The managed build stops, and all of that build is still there.
+    & $prepare
+    & $publish $request
+    Write-Fixture (Join-Path $release 'OpenBlade\kept.txt') ''
+    $earlier = (& $snapshot).Release
+    & $prepare
+    $reader = [IO.File]::Open((Join-Path $release 'OpenBlade.NativeRoles\OpenBlade.NativeRoles.source.zip'), 'Open', 'Read', 'Read')
+    try {
+        $caught = ''
+        try { & $publish @{ SkipStoreReadiness = $true } } catch { $caught = $_.Exception.GetBaseException().GetType().Name }
+        if ($caught -notin @('IOException', 'UnauthorizedAccessException')) { throw "A record in use must stop the build, not '$caught'." }
+        Assert-Same (& $snapshot).Release $earlier 'A record in use must stop the build before it replaces anything.'
+        & $assertNoWork
+    }
+    finally { $reader.Dispose() }
 
     # A release with the native roles is a step of its own. Until then no workflow asks for them.
     foreach ($workflow in @(Get-ChildItem -LiteralPath (Join-Path $repository '.github\workflows') -File)) {

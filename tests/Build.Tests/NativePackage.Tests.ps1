@@ -235,6 +235,9 @@ try {
                 '^run ' {
                     $separator = [Array]::IndexOf($args, '--')
                     Assert-Same $args[0..2] @('run', '--project', "$repo\build\tools\OpenBlade.LocalDevDeployment.Tool\OpenBlade.LocalDevDeployment.Tool.csproj") 'Another tool stages the package.'
+                    foreach ($option in @('--property:DebugType=None', '--property:DebugSymbols=false')) {
+                        if ($args[0..$separator] -cnotcontains $option) { throw "The staging tool must build the shared assemblies as a release does, with $option." }
+                    }
                     Assert-Same $args[($separator + 1)..($args.Count - 1)] @('stage', '--installer', $fixture.Installer, '--version', $version,
                         '--source-revision', $fixture.Revision, '--key-name', 'fixture-key') 'The staging command changed.'
                     Assert-Same (& $packageFiles (Split-Path -Leaf (Split-Path -Parent $fixture.Installer))) $expectedFiles 'Only a complete package may be staged.'
@@ -302,13 +305,15 @@ try {
                 "$_ $(Get-OpenBladeLowerSha256 (Join-Path $parent "unsigned\$_"))" }) 'The package provenance must name every other file.'
 
         # The options are those of Publish.ps1, so the managed app is the one that ships. ManagedBuild.Tests.ps1
-        # has the common ones; here are those that only one of the two scripts gives.
+        # has the common ones; here are those that only one of the two scripts gives. The debug options are
+        # those of ManagedBuild.ps1, for the tools that build the same assemblies.
         $publishSource = [IO.File]::ReadAllText((Join-Path $repository 'build/Publish.ps1'))
         $packageSource = @('NativePackage', 'NativeBundle' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repository "build/$_.ps1")) }) -join "`n"
         $propertiesOf = { param([string]$Source) @([regex]::Matches($Source.ToLowerInvariant(), '--property:[a-z]+=[^''"\s]+') | ForEach-Object { $_.Value.Replace('$($signer.', '$(') } | Sort-Object -Unique) }
         $published = & $propertiesOf $publishSource
         $packaged = & $propertiesOf $packageSource
         Assert-Same @($packaged | Where-Object { $_ -cnotin $published }) @(
+            '--property:debugsymbols=false', '--property:debugtype=none',
             '--property:openbladebundle=$bundle', '--property:openbladeembeddotnetruntime=no', '--property:openbladeinstallerui=$installerui',
             '--property:openbladenativestatusintegration=true', '--property:openbladeprerequisites=$prerequisites',
             '--property:openbladesigningthumbprint=$(thumbprint)', '--property:openbladesigntool=$(signtool)', '--property:openbladetimestampurl=$(timestampurl)',

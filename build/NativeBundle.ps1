@@ -66,6 +66,12 @@ function Get-OpenBladeBuildArguments {
     )
 }
 
+function Get-OpenBladeToolBuildArguments {
+    # A tool compiles assemblies that it shares with the product into the same obj folders. A later
+    # release in this checkout takes them from there, so they get the debug options of the product.
+    return (Get-OpenBladeBuildArguments) + @('--property:DebugType=None', '--property:DebugSymbols=false')
+}
+
 function Invoke-OpenBladeImageSigner {
     param(
         [Parameter(Mandatory)][psobject]$Signer,
@@ -249,7 +255,7 @@ function Add-OpenBladeNativeRoles {
     # A signature changes the hash of an image, so the inventory is written from the final images.
     # It states the numeric version of the installer; a Nightly has its number as the fourth part.
     $toolDirectory = Join-Path $Work 'tool'
-    $toolArguments = Get-OpenBladeBuildArguments
+    $toolArguments = Get-OpenBladeToolBuildArguments
     & dotnet build (Join-Path $Repository 'build\tools\OpenBlade.NativeInventory.Tool\OpenBlade.NativeInventory.Tool.csproj') `
         @toolArguments --output $toolDirectory | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'The native inventory tool could not be built.' }
