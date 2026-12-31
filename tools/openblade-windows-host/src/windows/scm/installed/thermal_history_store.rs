@@ -641,9 +641,9 @@ impl Store {
             if b.namespace(sealed.sequence())? != Left::Nothing {
                 return Err(history::deny_roll());
             }
-            self.rolling.set(None);
             kept.sealed = sealed;
             self.keep(kept, b);
+            // The next read finds no unfinished change and forgets this one.
             known = vec![after];
         }
     }

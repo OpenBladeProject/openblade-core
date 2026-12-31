@@ -145,6 +145,13 @@ fn a_change_cut_at_every_step_keeps_every_owner_and_is_finished() {
         assert_ne!(live(&old), serde_json::json!([null, null, null]));
         let want = Room::Beside(SEGMENT - new.len());
         let (root, store) = holding(&before);
+        // Rows that the caller does not hold are not changed.
+        let other = [&old[..], b"{}\n"].concat();
+        assert!(store.journal_room(Some(&other), want, None).is_err());
+        assert_eq!(
+            (on_disk(&root), store.rolling.get()),
+            (before.clone(), None)
+        );
         let room = store.journal_room(Some(&old), want, None).unwrap();
         assert_eq!((room.as_ref(), store.rolling.get()), (Some(&new), None));
         // It is the head the next row goes on from, and there is no more to do.
@@ -307,13 +314,14 @@ mod curve {
     use super::super::cost_tests::Journal;
     use super::*;
     use crate::installed::readiness::thermal_storage::Storage;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, atomic::AtomicBool};
 
     const SID: &str = "S-1-5-21-111-222-333-1002";
     /// A curve that one Service run holds, and the store it journals to.
     struct Curve {
         root: OwnerRoot,
         store: Arc<Mutex<Store>>,
+        held: Arc<AtomicBool>,
         storage: Arc<Storage>,
         rows: BTreeMap<String, Entry>,
         number: u64,
@@ -349,10 +357,13 @@ mod curve {
             }
             let (root, store) = holding(&before);
             let store = Arc::new(Mutex::new(store));
-            let storage = Storage::open(Box::new(Journal(store.clone())), SID).unwrap();
+            let held = Arc::new(AtomicBool::new(false));
+            let journal = Journal(store.clone(), held.clone());
+            let storage = Storage::open(Box::new(journal), SID).unwrap();
             let mut curve = Self {
                 root,
                 store,
+                held,
                 storage,
                 rows,
                 number: 0,
@@ -441,6 +452,10 @@ mod curve {
         }
         let mut curve = Curve::entered(history::SPLIT);
         curve.step();
+        // The journal is still the old one, and the next step tries again.
+        curve.held.store(true, Ordering::Relaxed);
+        assert!(!curve.storage.tidy().unwrap());
+        assert!(!curve.held.load(Ordering::Relaxed) && !curve.storage.pending());
         cut(&mut curve.store.lock().unwrap(), "roll:written", usize::MAX);
         assert!(curve.storage.tidy().is_err());
         assert!(curve.storage.pending());

@@ -15,7 +15,10 @@ use crate::{
 };
 use openblade_domain::thermal_mutation::{Preset, Progress};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -27,7 +30,9 @@ const OWNER: char = '7';
 
 /// The Service's storage files over the real owner store. The user's own
 /// files are absent.
-pub(super) struct Journal(pub(super) Arc<Mutex<Store>>);
+/// The journal of a store. The next change that makes room fails while the flag
+/// is set, as where another program holds the file.
+pub(super) struct Journal(pub(super) Arc<Mutex<Store>>, pub(super) Arc<AtomicBool>);
 impl Files for Journal {
     fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let store = self.0.lock().unwrap();
@@ -55,6 +60,9 @@ impl Files for Journal {
         want: Room,
         again: Option<Instant>,
     ) -> io::Result<Option<Vec<u8>>> {
+        if self.1.swap(false, Ordering::Relaxed) {
+            return Err(io::Error::from_raw_os_error(32));
+        }
         self.0.lock().unwrap().journal_room(expected, want, again)
     }
     fn replace(&self, _: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
@@ -186,7 +194,7 @@ fn the_cost_of_a_row_by_sealed_segments() {
         });
         let shared = Arc::new(Mutex::new(store));
         let storage = Storage::open(
-            Box::new(Journal(shared.clone())),
+            Box::new(Journal(shared.clone(), Arc::default())),
             "S-1-5-21-111-222-333-1002",
         )
         .unwrap();

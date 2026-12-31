@@ -749,7 +749,7 @@ impl Files for Tried {
 }
 fn tried(store: Arc<Mutex<Store>>) -> Tried {
     Tried {
-        files: super::cost_tests::Journal(store),
+        files: super::cost_tests::Journal(store, Arc::default()),
         first: Mutex::default(),
         second: Mutex::default(),
         between: Mutex::default(),
