@@ -69,7 +69,7 @@ public sealed partial class NativeHandbackTests
     private static readonly Dictionary<string, string> TornEnds = new(StringComparer.Ordinal)
     {
         ["an owner record is torn"] = @"Damaged owner\owner-00000000000000000002.bin Broken Unfinished",
-        ["an owner record is torn in the middle"] = "",
+        ["an owner record is torn in the middle"] = @"Damaged owner\owner-00000000000000000002.bin Broken Unfinished",
         ["an owner record is empty"] = @"Damaged owner\owner-00000000000000000004.bin NoFirstLine Unfinished",
         ["the journal of a run that ends active holds no bytes"] = @"Damaged owner\thermal-mutation.journal NoFirstLine Unfinished",
         ["a launch record is torn"] = @"Damaged EPOCH\attempts\launch-18-2.bin NoFirstLine Unfinished",
