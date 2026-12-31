@@ -38,10 +38,19 @@ public sealed class BlockedServiceTests
         var application = host.Services.GetRequiredService<IHostApplicationLifetime>();
         List<ServiceCustodyFencedException> reports = [];
         var sign = new Sign();
+        bool? pipeCameFirst = null;
 
         Task<bool> run = Task.Run(() => ServiceHostRun.Run(host, reports.Add,
             (blocked, fence) => BlockedService.RunAsync(blocked, fence.Reason, pipe, new FixedClient(ServiceClientContext.TrustedTestClient), Session,
-                (out string? failure) => { failure = canShowItsSign ? null : "taken"; sign.Shown = true; return canShowItsSign ? sign : null; })));
+                (out string? failure) =>
+                {
+                    // Setup asks first and looks afterwards, so nobody can get an
+                    // answer before this. Listeners that run already have the pipe soon.
+                    pipeCameFirst = SpinWait.SpinUntil(() => Directory.EnumerateFiles(@"\\.\pipe\").Any(name => name.EndsWith(pipe, StringComparison.Ordinal)), TimeSpan.FromSeconds(1));
+                    failure = canShowItsSign ? null : "taken";
+                    sign.Shown = true;
+                    return canShowItsSign ? sign : null;
+                })));
 
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(30));
         var status = await AskAsync(pipe, new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()), deadline.Token);
@@ -58,7 +67,7 @@ public sealed class BlockedServiceTests
         Assert.IsType<ServiceResponse>(await IpcMessageCodec.ReadServerFrameAsync(listening, deadline.Token));
         Assert.False(run.IsCompleted);
         // Setup may look as soon as it has an answer of any kind, and as long as the Service runs.
-        Assert.Equal((true, false), (sign.Shown, sign.Ended));
+        Assert.Equal((true, false, false), (sign.Shown, pipeCameFirst, sign.Ended));
 
         application.StopApplication();
 

@@ -42,12 +42,14 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
 
     // Setup cannot answer that question for a store whose owner it cannot read,
     // but the Service is blocked beside it. The Service that was there comes back
-    // and says the same as before.
+    // and says the same as before. Its sign needs a moment, so Setup asks it first
+    // and looks afterwards.
     [Theory]
     [MemberData(nameof(Answers))]
     public async Task AnUpdateThatDoesNotEndTheBlockIsRolledBackAndLeavesTheServiceThatWasThere(string answer)
     {
         using var computer = await BlockedAsync(NativeStorePresence.Unreadable);
+        computer.Windows.ShowsItsSignLate = true;
         computer.Windows.AnswersFromNowOn(answer);
         var files = computer.InstalledFiles();
 

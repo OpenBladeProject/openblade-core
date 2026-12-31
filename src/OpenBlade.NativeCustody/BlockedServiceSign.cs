@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
@@ -15,11 +16,12 @@ namespace OpenBlade.NativeCustody;
 // It is an event that nobody signals or waits for. Its name has the process ID,
 // and it ends with the process. Any user can create an event of that name, so only
 // one that LocalSystem owns counts. An ordinary user can take the name first, and
-// Setup then does not recognize the Service.
+// Setup then does not recognize the Service. Its log says so.
 [SupportedOSPlatform("windows")]
 internal static class BlockedServiceSign
 {
     private const uint ReadControl = 0x20000, ManualReset = 1;
+    private const int FileNotFound = 2;
     private static SecurityIdentifier LocalSystem { get; } = new(WellKnownSidType.LocalSystemSid, null);
 
     internal static string Name(int processId) => FormattableString.Invariant($"Global\\OpenBlade.Service.Blocked.{processId}");
@@ -59,7 +61,13 @@ internal static class BlockedServiceSign
     internal static bool IsShownBy(int processId, SecurityIdentifier owner)
     {
         using SafeWaitHandle sign = OpenEventW(ReadControl, false, Name(processId));
-        return !sign.IsInvalid && Describe(sign, AccessControlSections.Owner).Owner == owner;
+        int error = Marshal.GetLastPInvokeError();
+        if (sign.IsInvalid && error == FileNotFound) { return false; }
+        SecurityIdentifier? found = sign.IsInvalid ? null : Describe(sign, AccessControlSections.Owner).Owner;
+        if (found == owner) { return true; }
+        Trace.TraceWarning("Another program holds the name {0} (owner {1}, Win32 error {2}), so Setup cannot tell whether the OpenBlade service is blocked.",
+            Name(processId), found?.Value ?? "unknown", error);
+        return false;
     }
 
     internal static RawSecurityDescriptor Describe(SafeWaitHandle sign, AccessControlSections sections) =>

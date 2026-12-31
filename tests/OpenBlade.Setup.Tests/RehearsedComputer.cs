@@ -511,7 +511,11 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal string? CommandLine => ServicePath is null ? null : $"\"{ServicePath}\"";
     internal string? RunningImage => process?.Image;
     internal bool RunsBlocked => process?.Blocked ?? false;
-    internal bool ShowsThatItIsBlocked(int id) => process is { Blocked: true } running && running.Id == id;
+    // A Service that Windows just started has no sign yet. It has one before it
+    // answers anything.
+    internal bool ShowsItsSignLate { get; set; }
+    private uint? withoutSign;
+    internal bool ShowsThatItIsBlocked(int id) => process is { Blocked: true } running && running.Id == id && withoutSign != running.Id;
     internal uint? RunningProcessId => process?.Id;
     internal DateTime? RunningSinceUtc => process is null ? null : DateTime.FromFileTimeUtc(process.Created);
     internal string? SignInAgent => tasks.GetValueOrDefault(SignInTaskNames.SessionAgent)?.ExecutablePath;
@@ -583,6 +587,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
             bool blocked = !admitsManaged();
             if (!blocked || !File.ReadAllText(ServicePath).StartsWith(RehearsedComputer.EndsWhenBlocked, StringComparison.Ordinal))
             { process = started with { Blocked = blocked }; }
+            if (ShowsItsSignLate) { withoutSign = started.Id; }
             return;
         }
         var selected = NativeEpochRecord.Parse(epochs.ReadCurrent()!);
@@ -728,7 +733,13 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal void AnswersNormally() => answers = null;
     private (string Version, Func<Exception> Answer)? answers;
 
-    private Task AnswerAsync() => process is not null && answers is { } old && File.ReadAllText(process.Image) == old.Version ? Task.FromException(old.Answer())
+    private Task AnswerAsync()
+    {
+        withoutSign = null;
+        return Answer();
+    }
+
+    private Task Answer() => process is not null && answers is { } old && File.ReadAllText(process.Image) == old.Version ? Task.FromException(old.Answer())
         : NeverAnswers ? Task.FromCanceled(new(canceled: true))
         : process is null ? Task.FromException(new TimeoutException("The Service did not answer."))
         : process.Blocked ? Task.FromException(new SetupServiceBlockedException(recordsUnconfirmed: true)) : Task.CompletedTask;

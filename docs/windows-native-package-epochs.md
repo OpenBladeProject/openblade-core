@@ -1311,7 +1311,11 @@ Windows shows such a Service as Running, so Setup does not go by that state:
 - Any user can create an event of that name, so only one that LocalSystem owns
   counts. Administrators may read its owner and nothing else. If someone else has
   the name already, the Service logs that and explains without the sign. Setup
-  then treats it as any other Service.
+  then treats it as any other Service. Beside a native epoch an install or a
+  removal can then fail, and an update that is rolled back can say that it could
+  not put everything back. This gives nobody control of the laptop, which the
+  blocked Service never had. Setup works again when that program has ended, and
+  its log has a line that names the event and who owns it.
 - A rollback accepts a blocked Service only where it was blocked before, also when
   it answers in another protocol or not at all.
 - A Service that still waits for a lock shows no sign yet. Setup treats it as any

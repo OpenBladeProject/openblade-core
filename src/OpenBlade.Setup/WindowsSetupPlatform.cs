@@ -378,7 +378,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     }
 
     // The managed Service reads the native records before it takes control, and
-    // does not start when it cannot accept them. Setup asks the same reader
+    // only says so when it cannot accept them. Setup asks the same reader
     // first (ManagedMailboxStartup.RequireAdmissible), so that it does not
     // replace a version only to put it back. It stays out of three cases:
     // without a store there is nothing to read; a store that Setup did not

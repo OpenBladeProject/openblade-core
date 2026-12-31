@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
@@ -42,7 +45,27 @@ public sealed class BlockedServiceSignTests
         using IDisposable? sign = BlockedServiceSign.Show(process, User, out _);
 
         Assert.NotNull(sign);
+        using var log = new Log(BlockedServiceSign.Name(process));
+        using var nothing = new Log(BlockedServiceSign.Name(process - 1));
+        Assert.False(BlockedServiceSign.IsShownBy(process - 1));
+        Assert.Empty(nothing.Lines);
         Assert.False(BlockedServiceSign.IsShownBy(process));
+        // Setup's log takes every trace, so whoever reads it finds the program.
+        Assert.Contains("owner " + User.Value, Assert.Single(log.Lines), StringComparison.Ordinal);
+        Assert.True(BlockedServiceSign.IsShownBy(process, User));
+        Assert.Single(log.Lines);
+    }
+
+    // Seen from outside: the product looks for its own process first. A name that
+    // is taken is reported before Windows judges the owner.
+    [Fact]
+    public void TheProductShowsItsOwnProcess()
+    {
+        using var taken = new Squatter(BlockedServiceSign.Name(Environment.ProcessId), "D:P(A;;GA;;;WD)");
+
+        Assert.Null(BlockedServiceSign.Show(out string? failure));
+
+        Assert.StartsWith("Win32 error 183: ", failure, StringComparison.Ordinal);
     }
 
     // Setup reads the owner. Nobody but the owner can do more with it.
@@ -73,7 +96,9 @@ public sealed class BlockedServiceSignTests
         Assert.Null(BlockedServiceSign.Show(process, User, out string? failure));
 
         Assert.StartsWith(access.EndsWith("OW)", StringComparison.Ordinal) ? "Win32 error 5: " : "Win32 error 183: ", failure, StringComparison.Ordinal);
+        using var log = new Log(BlockedServiceSign.Name(process));
         Assert.False(BlockedServiceSign.IsShownBy(process));
+        Assert.Single(log.Lines);
     }
 
     // Only LocalSystem can name itself as the owner, so nobody else shows a sign.
@@ -85,6 +110,22 @@ public sealed class BlockedServiceSignTests
         Assert.StartsWith("Win32 error 1307: ", failure, StringComparison.Ordinal);
         Assert.False(BlockedServiceSign.IsShownBy(Environment.ProcessId));
         Assert.Null(BlockedServiceSign.Show(process, LocalSystem, out _));
+    }
+
+    // The traces about one name. Other tests of this process trace as well.
+    private sealed class Log : TraceListener
+    {
+        private readonly string name;
+        internal ConcurrentQueue<string> Lines { get; } = [];
+        internal Log(string name) { this.name = name; Trace.Listeners.Add(this); }
+        public override void TraceEvent(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, string? format, params object?[]? args)
+        {
+            string line = string.Format(CultureInfo.InvariantCulture, format ?? string.Empty, args ?? []);
+            if (line.Contains(name + " ", StringComparison.Ordinal)) { Lines.Enqueue(line); }
+        }
+        public override void Write(string? message) { }
+        public override void WriteLine(string? message) { }
+        protected override void Dispose(bool disposing) { Trace.Listeners.Remove(this); base.Dispose(disposing); }
     }
 
     private sealed class Squatter : IDisposable
