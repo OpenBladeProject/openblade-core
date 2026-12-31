@@ -2340,7 +2340,7 @@ projections are in `service_status/observation.rs`.
 | `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build states the version that the package scripts name, with a Nightly's channel; another build has neither a channel nor a revision to state. The build fails when the element is missing or repeated, or when a bound build names no version of this product and revision |
 | `firmwareCompatibility` | `Tested` (1) for a BIOS version in `ValidatedBiosVersions`, else `ModelScoped` (4) | Diagnostics; only `UntestedBlocked` and `UntestedAllowed` change the Tray | The same list for RZ09-0581, from the BIOS version the host check read. Any other host is `Unknown` (0). It admits nothing |
 | `unconfirmedWrites` | The subsystems with a write that may have been submitted and that no read confirmed | The Tray's "State not confirmed" and, without a `controlsOffReason`, "Check current state"; the Agent's profile roles hold | See below |
-| `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`). 3 needs `service-power-observation-v1` |
+| `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`), a write job whose own reading the laptop left unanswered included. 3 needs `service-power-observation-v1` |
 | `externalPowerPresent` | Windows AC, while the device is verified, no transient reason stands and the caller holds the controls | The Tray's power label under an unclassified adapter | The same rule over the Windows power each publication carries |
 
 `unconfirmedWrites` comes from the evidence native keeps:
@@ -2351,14 +2351,18 @@ projections are in `service_status/observation.rs`.
   read at start, so a restarted Service names it from its first status.
 - An intent row whose save could not be confirmed, a journal that cannot be
   read and files of a roll that it does not explain name all three.
-- An uncertain GPU clock submission names Performance.
+- A GPU clock submission that is not confirmed, or whose request ended before it
+  did, names Performance and blocks writes until a read of the driver ends the
+  doubt ([Writes blocked](windows-native-thermal-mutation.md#writes-blocked)).
 - A lighting write in doubt names Lighting (3) for as long as it holds
   automatic lighting back, also after a read
   ([A lighting write in doubt](windows-native-lighting.md#a-lighting-write-in-doubt)).
   It blocks nothing. The Agent's Windows power mode waits only for Performance
   and its performance shortcut only for Performance and Fans, as managed's do.
-- A write that is still running, a failed save and a failed preparation name
-  nothing: none is a submission in doubt. Writes stay blocked for the last two.
+- A write that its request or step still waits for, a failed save and a failed
+  preparation name nothing: none is a submission in doubt. Writes stay blocked
+  for the last two. A write whose request was dropped at its deadline names its
+  row at once.
 
 Four more members carry the user's saved automation, as managed
 `ProfileAutomationState` holds it, from the user's first admitted step on:

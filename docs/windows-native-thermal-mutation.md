@@ -1641,7 +1641,11 @@ another caller, a saved family that could not be read, and the client's view
 while a refresh is late. Nothing else assigns it. A status that no read source
 projected, or a composition without a writer, stays blocked.
 
-The flag is a presentation fact for the Tray and the Agents. No native write
+The flag tells the Tray and the Agents whether to offer a change, and it is one
+of the facts that choose the saved settings a client follows on an unnamed
+charger (`Snapshot::profile_power_source`, managed
+`PowerSourcePolicy.ProfileSource`): the cooling pad, among others, moves to the
+plugged-in settings there only while the flag is false. No native write
 admission reads it: every write keeps its own fresh exact-device, read, lease,
 power, session, controller and journal checks. A test refuses a stale lease and
 an unverified device with the flag false, and a guard test fails when a write
@@ -1652,8 +1656,8 @@ The flag is true when any of these holds:
 | Managed owner | Native condition |
 |---|---|
 | Device not verified (`DeviceVerified`) | `deviceVerified` false |
-| Third failed reading in a row of a present device (`PublishVerifiedDeviceObservationFailure`, 18662) | the same count (`Cadence::reads_failed`), until a reading succeeds. The first two only give a transient reason, and a read that the pause after unanswered reads skips is no reading |
-| Pending write confirmations (`pendingWriteConfirmations`), `HasWriteUncertaintyOwner` | a mutation record is Fenced or its permit is unsettled (`ReadSource::settled`), or a saved thermal or battery row is unsettled (`Storage::pending`, read through `ReadSource::write_fence`). A row that its own running job keeps open is not in doubt yet |
+| Third failed reading in a row of a present device (`PublishVerifiedDeviceObservationFailure`, 18662) | the same count (`Cadence::reads_failed`), until a reading succeeds. The first two only give a transient reason, and a read that the pause after unanswered reads skips is no reading. A write job whose own reading the laptop left unanswered is a failed reading too, once for each job; one that was refused, was canceled or sent nothing is none, and an unanswered setter leaves its row in doubt instead |
+| Pending write confirmations (`pendingWriteConfirmations`), `HasWriteUncertaintyOwner` | a mutation record is Fenced or its permit is unsettled (`ReadSource::settled`), or a saved thermal or battery row is unsettled (`Storage::pending`, read through `ReadSource::write_fence`), or a GPU clock submission is not confirmed (`write_doubt::Unrecorded`). A row that its own running job keeps open is not in doubt yet, for as long as the request or step that started the job waits for it: once that is dropped at its deadline the row blocks, also while the job is still in the driver |
 | `hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending` | managed's journal is not absent or Relinquished, or cannot be read (`HyperBoostStatus::journal_blocked`, `restore_pending`); an unreadable journal keeps the last answer, or blocks with none |
 | `laptopControlExecutor.RequiresReconciliation` | a pending one-shot record (`ReadSource::one_shot_control_pause`) |
 | Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`ReadSource::fan_stop_fenced`) |
@@ -1661,6 +1665,7 @@ The flag is true when any of these holds:
 | Unclassified charger beside a transient reason (`PublishCompletedUnresolvedPowerClassification`, 13030) | an adapter round found no class while a missed probe or an earlier failed reading was being repeated, until the laptop is observed again (`Cadence::classless`). The failure of the round's own reading is a new reason, and does not count there |
 | Owned HyperBoost on external power (18577-18584, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3 or a retained class, with or without presence |
 | Conflicting adapter classes (`IsUnclassifiedExternalContext` false) | the last round's samples differed ([Periodic adapter classification](#periodic-adapter-classification)), or a step's reading gave a battery class that Windows contradicts (`retain_contradicted_power`) |
+| None: managed opens the device anew for each step | a read or write worker did not confirm its stop, so nothing reads or writes the laptop again in this process (`Lasting::reader_lost`, `Lasting::writer_lost`): `controlsOffReason` 6, beside the subsystem of a row that is still open |
 | None: managed keeps no owner history | `controlsOffReason` names a cause that lasts for the process, a recovery-only one and a laptop without a native writer included ([restart continuity](windows-native-package-epochs.md#restart-continuity)) |
 | None | the caller is another account of the active session, or a saved private family could not be read |
 
@@ -1692,6 +1697,20 @@ Differences from managed:
   that blocks writes stays until the first round after it.
 - An unconfirmed lighting write does not block
   ([Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)).
+  So the one-shot laptop controls also run beside one, where managed refuses
+  them. They touch no lighting state.
+- A battery request is admitted while only a GPU clock submission is in doubt,
+  as in managed; both block the controls that send it.
+
+A GPU clock submission in doubt has no journal row. Each observation first
+tries to end it with the read a thermal writer's fence makes: read-only, at most
+one second, beside the laptop's own reading. As in managed, that read wakes no
+idle GPU. It runs once after the submission and once after each power change,
+and otherwise only while the GPU is active. So the block ends at the next
+observation with an active GPU, at a power change, or with the process, which
+keeps the doubt in memory only. The submission is never sent again.
+`write_doubt.rs` is the one place that decides whether a doubt without a row
+blocks.
 
 Windows AC presence changes the published flag, so unknown versus unclassified
 external power is a new status revision.
@@ -2237,8 +2256,10 @@ GPU-only setters (`WindowsVerifiedBladeDeviceProvider.cs:1780-2050`):
   committed `Performance override intent was stored. Hardware result: `
   prefix (`ServiceControlRuntime.cs:14989-14991`).
 - While a GPU submission is uncertain, or an NVML call that outlived its request
-  is still running, every native thermal writer refuses before any row or setter
-  (managed `PendingWriteConfirmationTracker.Blocks`). With
+  is still running, every native thermal writer and one-shot laptop control
+  refuses before any row or setter (managed
+  `PendingWriteConfirmationTracker.Blocks`), and
+  [the status is blocked](#writes-blocked). With
   `service-thermal-hyperboost-exit-v1`, the restore recipe that leaves
   HyperBoost for a battery preset is refused with them, before its first row,
   and its battery destination takes the GPU half a direct step to it would. An
@@ -2257,7 +2278,8 @@ GPU-only setters (`WindowsVerifiedBladeDeviceProvider.cs:1780-2050`):
   and retires a due retry Blocked unrun, and `reapplyChangedSettings` replies
   its pending-confirmation block (`:3842`). In low power a trigger's fence
   starts no GPU call and fences on the recorded state alone, as managed's
-  tracker is in memory. Once a read resolves the management, the next report or
+  tracker is in memory. Once a read resolves the management, an observation's own
+  included, the next report or
   lifecycle retry applies the owed intent. A resume withdraws a confirmed reset,
   and a power change or a change between classified sources (PluggedIn and
   USB-C, `ServiceControlRuntime.cs:18684`) allows one more ungated query
