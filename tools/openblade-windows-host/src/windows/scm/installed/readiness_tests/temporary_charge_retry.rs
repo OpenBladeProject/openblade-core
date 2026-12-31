@@ -723,63 +723,116 @@ async fn other_session_beside_a_waiting_cancel(n: u32) -> Rig {
     console(&r, 8, SID);
     r
 }
+/// What a request of another session does to the wait.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wait {
+    /// It writes to the laptop, so it ends the wait (`Purpose::Request`).
+    Ends,
+    /// It reads, stores or reports, so the wait goes on.
+    Keeps,
+    /// Not sent here, for this reason.
+    Unsent(&'static str),
+}
+/// Every operation this Service serves, with the members a request of it adds.
+/// A new operation belongs to one of the three before it is served.
+fn classified(operation: &str) -> (Wait, Value) {
+    use Wait::{Ends, Keeps, Unsent};
+    const PAD: Wait =
+        Unsent("the cooling pad is not the laptop, and its requests capture no store");
+    let black = "A".repeat(408);
+    match operation {
+        "setPerformanceOverride" => (Ends, json!({"value": value(1, 1)})),
+        "setFanOverride" => (Ends, json!({"value": null, "settings": null})),
+        "setFullChargeOverride" => (Ends, json!({"enabled": false})),
+        "setBatteryPolicy" => (Ends, json!({"value": {"chargeLimitPercent": 60}})),
+        "setBatteryProtection" => (Ends, json!({"enabled": true})),
+        "updateProfiles" => {
+            let files = MemoryFiles::default();
+            files.profiles(1);
+            (
+                Ends,
+                json!({"profiles": files.document("profiles.json")["profiles"]}),
+            )
+        }
+        "reapplyChangedSettings" => (Ends, json!({})),
+        "setFanStopMode" => (Ends, json!({"mode": 0})),
+        "cyclePerformanceShortcut" => (Ends, json!({"source": 1})),
+        "setHyperBoost" => (Ends, json!({"enabled": false})),
+        "setLightingOverride" => (Ends, json!({"value": null})),
+        "stepKeyboardBrightness" => (Ends, json!({"direction": 1, "lifetime": 1})),
+        "applyOneShotLaptopControl" => (
+            Ends,
+            json!({"value": {"control": 0, "enabled": true, "functionKeyMode": null}}),
+        ),
+        "setGpuClockTuning" => (
+            Unsent(
+                "without a GPU it is refused before its capture, the one of the performance request",
+            ),
+            Value::Null,
+        ),
+        "getStatus" | "subscribeStatus" => (Keeps, json!({})),
+        "observeState" => (
+            Keeps,
+            json!({"includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0}),
+        ),
+        "reportApplicationContext" => (
+            Keeps,
+            json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000003", "sequence": 1, "executablePath": null}),
+        ),
+        "setThermalControlPolicy" => (Keeps, json!({"policy": 0})),
+        "acknowledgeThermalPolicyUpgradeDisclosure" => (Keeps, json!({})),
+        "setFanStopSettings" => (
+            Keeps,
+            json!({"settings": {"automaticEnabled": false, "endMode": 1, "secondsBelowLimits": 3}}),
+        ),
+        "resumeAutomaticFanStop" => (Keeps, json!({})),
+        "setBatterySaverFanStop" => (Keeps, json!({"enabled": false})),
+        "setPerformanceShortcutPreview" => (
+            Keeps,
+            json!({"sessionId": "cccccccc-bbbb-cccc-dddd-000000000004", "generation": 1, "preset": 1}),
+        ),
+        "recoverHyperBoostRestore" => (Keeps, json!({})),
+        "setDisplayBrightnessHidUsage" => (Keeps, json!({"usage": 0x6f})),
+        "setLightingRefreshRate" => (Keeps, json!({"refreshRate": 1})),
+        "setFirmwareCompatibilityOverride" => (Keeps, json!({"enabled": true})),
+        "setExternalLightingOverridePolicy" => (Keeps, json!({"enabled": true})),
+        // Refused before its capture: this model has no independent lighting.
+        "setIndependentLightingOverride" => (Keeps, json!({"value": null})),
+        "setKeyboardLightingControlMode" => (Keeps, json!({"mode": 0})),
+        "setLightingSuppression" => (Keeps, json!({"reason": 1, "suppressed": true})),
+        "pulseReactiveKey" => (Keeps, json!({"pulse": {"matrixSlot": 5}})),
+        "pushAmbientLightingFrame" => (Keeps, json!({"rgbBytes": black})),
+        "pushUniformLightingFrame" => (
+            Keeps,
+            json!({"frame": {"color": {"red": 1, "green": 2, "blue": 3}}}),
+        ),
+        "setPlaybackMuteIndicator" => (Keeps, json!({"muted": true})),
+        "reportWindowsDynamicLightingAdvisory" => {
+            (Keeps, json!({"modelNumber": "RZ09-0528", "advisory": 2}))
+        }
+        "exportDiagnostics" => (
+            Unsent("it reads the files of the Service alone"),
+            Value::Null,
+        ),
+        "shutdownOpenBlade" => (Unsent("the Stop it asks for ends every wait"), Value::Null),
+        "reportSessionPowerTransition" => (Unsent("it reports a suspend or a resume"), Value::Null),
+        "setCoolingPadSettings"
+        | "setCoolingPadDemandLease"
+        | "removeCoolingPadDemandLease"
+        | "readCoolingPadStatus"
+        | "releaseCoolingPadControl" => (PAD, Value::Null),
+        _ => panic!("say what {operation} does to another session's waiting cancel"),
+    }
+}
 #[tokio::test]
 async fn only_a_request_that_writes_ends_another_sessions_wait() {
-    #[cfg(feature = "service-profiles-v1")]
-    let profiles = {
-        let files = MemoryFiles::default();
-        files.profiles(1);
-        files.document("profiles.json")["profiles"].clone()
-    };
-    // The smallest builds add no row.
-    #[allow(unused_mut)]
-    let mut writing = vec![
-        ("setPerformanceOverride", json!({"value": value(1, 1)})),
-        ("setFanOverride", json!({"value": null, "settings": null})),
-        ("setFullChargeOverride", json!({"enabled": false})),
-    ];
-    #[allow(unused_mut)]
-    let mut saving = vec![("getStatus", json!({}))];
-    #[cfg(feature = "service-profiles-v1")]
-    writing.push(("updateProfiles", json!({"profiles": profiles})));
-    #[cfg(feature = "service-hyperboost-v1")]
-    writing.push(("setHyperBoost", json!({"enabled": false})));
-    #[cfg(feature = "service-lighting-v1")]
-    writing.push(("setLightingOverride", json!({"value": null})));
-    #[cfg(all(feature = "service-lighting-v1", feature = "service-profiles-v1"))]
-    writing.push((
-        "stepKeyboardBrightness",
-        json!({"direction": 1, "lifetime": 1}),
-    ));
-    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-    writing.push((
-        "applyOneShotLaptopControl",
-        json!({"value": {"control": 0, "enabled": true, "functionKeyMode": null}}),
-    ));
-    // `setGpuClockTuning` captures in `apply_locked`, as the performance request
-    // does. Without a GPU here it is refused before that.
-    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-    writing.push(("setFanStopMode", json!({"mode": 0})));
-    #[cfg(feature = "service-profile-triggers-v1")]
-    {
-        writing.push(("reapplyChangedSettings", json!({})));
-        saving.push((
-            "reportApplicationContext",
-            json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000003", "sequence": 1, "executablePath": null}),
-        ));
-    }
-    #[cfg(feature = "service-thermal-convergence-v1")]
-    saving.push(("setThermalControlPolicy", json!({"policy": 0})));
-    #[cfg(feature = "service-lighting-policy-v1")]
-    saving.push(("setLightingRefreshRate", json!({"refreshRate": 1})));
-    #[cfg(feature = "service-fan-stop-v1")]
-    saving.push((
-        "setFanStopSettings",
-        json!({"settings": {"automaticEnabled": false, "endMode": 1, "secondsBelowLimits": 3}}),
-    ));
-    let writing = writing.into_iter().map(|row| (row, false));
-    let rows = writing.chain(saving.into_iter().map(|row| (row, true)));
-    for ((operation, rest), waits) in rows {
+    use crate::service_status::StatusRequest;
+    let served = StatusRequest::OPERATIONS.into_iter();
+    for operation in served.filter(|operation| StatusRequest::serves(operation)) {
+        let (wait, rest) = classified(operation);
+        if let Wait::Unsent(_) = wait {
+            continue;
+        }
         let r = other_session_beside_a_waiting_cancel(1068).await;
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         if operation == "setFanStopMode" {
@@ -792,10 +845,10 @@ async fn only_a_request_that_writes_ends_another_sessions_wait() {
             .await;
         assert_eq!(
             r.runtime.temporary_owned_for_tests(),
-            waits,
+            wait == Wait::Keeps,
             "{operation}: {reply}"
         );
-        if waits {
+        if wait == Wait::Keeps {
             // The session that enabled the charge returns on battery.
             console(&r, 7, SID);
             let before = writes(&r);
@@ -804,6 +857,42 @@ async fn only_a_request_that_writes_ends_another_sessions_wait() {
         }
         r.stop().await;
     }
+}
+/// The Service leaves HyperBoost on its own, so that ends no wait either.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[tokio::test]
+async fn a_lifecycle_exit_leaves_another_sessions_wait() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    files.commit_configuration();
+    let r = scoped_rig_with(files);
+    r.port.state.lock().unwrap().selectors = [0; 2];
+    r.get().await;
+    let entry = json!({"operation":"setHyperBoost","version":95,"requestId":ID,"enabled":true});
+    let entered = r.request(entry).await;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    policy_and_enable(&r, 1080).await;
+    refused_unplug(&r).await;
+    r.custody.fresh_refuse.store(false, Ordering::Release);
+    assert!(r.runtime.temporary_owned_for_tests() && r.storage.owns_hyperboost());
+    console(&r, 8, SID);
+    let mut source = r.source.lock().await;
+    let status = source.snapshot(caller(8), Instant::now()).await.unwrap();
+    drop(source);
+    let before = writes(&r);
+    let mailbox = MailboxSource::Reader(r.reader.clone());
+    let exit = r
+        .runtime
+        .lifecycle_exit_for_tests(&mailbox, (caller(8), SID), &r.storage, status)
+        .await
+        .unwrap();
+    assert_eq!(exit.status, 2, "{}", exit.message);
+    assert_eq!(writes(&r), before);
+    assert!(r.runtime.temporary_owned_for_tests());
+    r.stop_in_hyperboost().await;
 }
 /// A request in low power only stores its value (`capture_intent_for`), so it
 /// ends no wait either.

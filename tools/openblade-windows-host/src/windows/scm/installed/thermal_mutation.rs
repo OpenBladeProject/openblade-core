@@ -2427,10 +2427,16 @@ impl Runtime {
         if !stores_nothing {
             self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
         }
-        // A reconciliation step writes, so it never takes a storage capture.
-        // A HyperBoost lifecycle exit counts as a request here: it runs only
-        // after its reconciliation's own capture admitted the pair.
-        let captured = if reconcile.is_some() {
+        // The Service runs a reconciliation step and a HyperBoost lifecycle
+        // exit on its own, so neither ends another session's wait. Both
+        // write, so neither takes a storage capture.
+        let automatic = reconcile.is_some();
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        let automatic = automatic || hyperboost.as_ref().is_some_and(|step| step.lifecycle);
+        let captured = if automatic {
             self.capture(&sid, caller.session, reader.custody())
         } else if stores_nothing {
             self.capture_request(&sid, caller.session, reader.custody())

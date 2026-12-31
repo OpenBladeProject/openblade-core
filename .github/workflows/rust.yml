@@ -1598,7 +1598,13 @@ jobs:
               ($specialKeys + 'driver_mode'),
               # A temporary full charge's automatic cancel that sent no setter:
               # its wait, its pace and its bound.
-              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'cancel_retry'))) {
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'cancel_retry'),
+              # What each request does to another session's wait: every one that
+              # the complete Service serves.
+              ($complete + 'cancel_retry'),
+              # A user who returns after another one, over real writer locks.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'user_switch'),
+              ($complete + 'user_switch'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
