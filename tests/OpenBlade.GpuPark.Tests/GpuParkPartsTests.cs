@@ -148,19 +148,20 @@ public sealed class GpuParkPartsTests
     }
 
     [Theory]
-    [InlineData(true, new[] { "TimeTrigger", "BootTrigger", "LogonTrigger" })]
-    [InlineData(false, new[] { "BootTrigger" })]
-    public void RestoreTask_RunsAsTheSystemAtStartup(bool whileChanging, string[] triggers)
+    [InlineData(nameof(GpuParkRestoreTrigger.Changing), new[] { "TimeTrigger", "BootTrigger", "LogonTrigger" })]
+    [InlineData(nameof(GpuParkRestoreTrigger.Unfinished), new[] { "BootTrigger", "LogonTrigger" })]
+    [InlineData(nameof(GpuParkRestoreTrigger.Restart), new[] { "BootTrigger" })]
+    public void RestoreTask_RunsAsTheSystemAtStartup(string trigger, string[] triggers)
     {
         XElement task = XDocument.Parse(GpuParkRestoreTask.BuildXml(
-            @"C:\Program Files\OpenBlade\OpenBlade.GpuPark.exe", "--restore-from-task", whileChanging,
+            @"C:\Program Files\OpenBlade\OpenBlade.GpuPark.exe", "--restore-from-task", Enum.Parse<GpuParkRestoreTrigger>(trigger),
             new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero))).Root!;
         XNamespace ns = task.Name.Namespace;
 
         Assert.Equal(triggers, task.Element(ns + "Triggers")!.Elements().Select(element => element.Name.LocalName));
         Assert.Equal("S-1-5-18", task.Descendants(ns + "UserId").Single().Value);
         Assert.Equal("false", task.Descendants(ns + "DisallowStartIfOnBatteries").Single().Value);
-        if (whileChanging) { Assert.StartsWith("2027-01-01T12:10:00", task.Descendants(ns + "StartBoundary").Single().Value); }
+        if (triggers.Contains("TimeTrigger")) { Assert.StartsWith("2027-01-01T12:10:00", task.Descendants(ns + "StartBoundary").Single().Value); }
     }
 
     [Fact]
@@ -168,11 +169,35 @@ public sealed class GpuParkPartsTests
     {
         var security = new DirectorySecurity();
         security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-        WindowsGpuParkPlatform.RequireAdministratorsOnly(security);
-        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;BU)");
-        Assert.Throws<UnauthorizedAccessException>(() => WindowsGpuParkPlatform.RequireAdministratorsOnly(security));
-        security.SetSecurityDescriptorSddlForm("O:BUD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-        Assert.Throws<UnauthorizedAccessException>(() => WindowsGpuParkPlatform.RequireAdministratorsOnly(security));
+        Assert.False(WindowsGpuParkPlatform.LetsOthersWrite(security));
+        // What Explorer adds for a person who opens the folder.
+        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICIIO;GRGX;;;BU)");
+        Assert.False(WindowsGpuParkPlatform.LetsOthersWrite(security));
+        foreach (string rights in (string[])["FA", "FW", "GW", "GA", "SD", "WD", "WO", "DC", "0x2", "0x4"])
+        {
+            security.SetSecurityDescriptorSddlForm($"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;{rights};;;BU)");
+            Assert.True(WindowsGpuParkPlatform.LetsOthersWrite(security), rights);
+        }
+    }
+
+    [Fact]
+    public void Records_InAFolderOfAPersonAreNotTrusted()
+    {
+        // The temporary folder belongs to whoever runs the tests and lets that person write.
+        string folder = Directory.CreateTempSubdirectory("openblade-gpu-park-").FullName;
+        try { Assert.False(WindowsGpuParkPlatform.AreRecordsProtected(folder)); }
+        finally { Directory.Delete(folder); }
+        Assert.False(WindowsGpuParkPlatform.AreRecordsProtected(folder));
+    }
+
+    [Fact]
+    public void Measurement_StopsWhenTheLaptopSlept()
+    {
+        var measurement = new GpuParkMeasurement(requireGpuAsleep: false);
+        measurement.Add(new(TimeSpan.FromSeconds(0), 50_000, true, true, true));
+        measurement.Add(new(TimeSpan.FromSeconds(1), 50_000, true, true, true));
+        Assert.Throws<GpuParkMeasurementException>(() =>
+            measurement.Add(new(TimeSpan.FromMinutes(30), 49_000, true, true, true)));
     }
 
     [Theory]

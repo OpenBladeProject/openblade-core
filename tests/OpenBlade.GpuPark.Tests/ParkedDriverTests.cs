@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using OpenBlade.Platform;
 
@@ -85,9 +86,36 @@ public sealed class ParkedDriverTests
         AssertRestored();
 
         Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+        // As if a driver change had not returned: nothing touches the devices until Windows restarts.
+        platform.BeginDriverCall();
+        Assert.Equal(GpuParkOutcome.RestartRequired, Create().Restore(fromTask: false));
+        Assert.All([audio, gpu], id => Assert.True(platform.RunsParkedDriver(id)));
+        platform.EndDriverCall();
+        // Explorer lets a person read the folder. That must not stop the way back.
+        Grant(FileSystemRights.ReadAndExecute);
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
         AssertRestored();
+        Assert.NotNull(store.Read().Trial);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+        Grant(FileSystemRights.Modify);
+        Assert.False(WindowsGpuParkPlatform.AreRecordsProtected(GpuParkStore.DefaultDirectory));
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        AssertRestored();
+        Assert.True(WindowsGpuParkPlatform.AreRecordsProtected(GpuParkStore.DefaultDirectory));
+        // Others could have written the trial, so it no longer counts.
+        Assert.Equal(GpuParkOutcome.TrialRequired, Create().Park());
+        Assert.False(platform.HasUnfinishedDriverCall());
         Assert.All([audio, gpu], id => Assert.Empty(platform.ReadD3ColdKeys(id)));
+
+        static void Grant(FileSystemRights rights)
+        {
+            var records = new DirectoryInfo(GpuParkStore.DefaultDirectory);
+            DirectorySecurity changed = records.GetAccessControl(AccessControlSections.Access);
+            changed.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), rights,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            records.SetAccessControl(changed);
+        }
 
         void AssertRestored()
         {

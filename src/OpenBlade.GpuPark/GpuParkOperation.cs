@@ -18,6 +18,17 @@ internal readonly record struct GpuParkBattery(bool OnBattery, double MilliwattH
 
 internal enum GpuParkInstallResult { Done, RestartNeeded, Failed, TimedOut }
 
+/// <summary>When Windows starts the restore task.</summary>
+internal enum GpuParkRestoreTrigger
+{
+    /// <summary>At startup.</summary>
+    Restart,
+    /// <summary>Also at sign-in, as the startup trigger does not fire after a Fast Startup shutdown.</summary>
+    Unfinished,
+    /// <summary>Also after ten minutes, in case the helper is closed.</summary>
+    Changing,
+}
+
 /// <summary>Everything the sequence needs from Windows. Nothing here decides anything.</summary>
 internal interface IGpuParkPlatform
 {
@@ -41,7 +52,16 @@ internal interface IGpuParkPlatform
 
     /// <summary>Some firmware needs the driver change to start from a GPU that is on.</summary>
     void WakeGpu(string gpuId);
-    void ProtectRecords();
+    /// <summary>
+    /// Limits the records to administrators. False if others could write to them until now, so they were cleared.
+    /// </summary>
+    bool ProtectRecords();
+    /// <summary>
+    /// Marks that Windows is changing a driver. The mark stays until Windows really restarts or the call returns.
+    /// </summary>
+    void BeginDriverCall();
+    void EndDriverCall();
+    bool HasUnfinishedDriverCall();
     void SignPackage();
     GpuParkInstallResult InstallParkedDriver(GpuParkDevice device);
     bool RunsParkedDriver(string instanceId);
@@ -55,7 +75,7 @@ internal interface IGpuParkPlatform
     void RemoveAddedD3ColdKeys(GpuParkDevice device);
     GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device);
     GpuParkInstallResult DeleteParkedPackage(string inf);
-    void ScanForDevices();
+    GpuParkInstallResult ScanForDevices();
     GpuParkInstallResult RemoveDevice(string instanceId);
     bool HasOriginalDriver(GpuParkDevice device);
     /// <summary>What Windows says about the device, for the log.</summary>
@@ -63,8 +83,7 @@ internal interface IGpuParkPlatform
 
     void RemoveCertificates();
     bool HasCertificates();
-    /// <param name="whileChanging">Also restore at sign-in and after ten minutes, not only at startup.</param>
-    void RegisterRestoreTask(bool whileChanging);
+    void RegisterRestoreTask(GpuParkRestoreTrigger trigger);
     void DeleteRestoreTask();
 }
 
@@ -81,7 +100,9 @@ internal sealed class GpuParkOperation(
     private static readonly TimeSpan BlockReleaseTime = TimeSpan.FromMilliseconds(2500);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
-    private readonly DateTimeOffset started = platform.UtcNow;
+    // From before this process waited for another one. The clock cannot tell: it may be wrong after a restart.
+    private readonly GpuParkJournal? recordAtStart = store.Read().Journal;
+    private bool recordsUsable = true;
 
     internal GpuParkOutcome Trial() => Run(trial: true);
 
@@ -89,7 +110,14 @@ internal sealed class GpuParkOperation(
 
     private GpuParkOutcome Run(bool trial)
     {
+        if (platform.HasUnfinishedDriverCall()) { return GpuParkOutcome.RestartRequired; }
         GpuParkOutcome readiness = CheckReady(trial, out IReadOnlyList<GpuParkFunction> card);
+        if (readiness == GpuParkOutcome.AlreadyParked && !store.Read().OwnsGpu)
+        {
+            // The record is lost. A new one lets the app offer to bring the GPU back.
+            _ = TryProtectRecords();
+            return Leave(GpuParkPhase.RecoveryRequired, [], readiness);
+        }
         if (readiness != GpuParkOutcome.Completed) { return readiness; }
         GpuParkDevice[] devices = [.. card.Select(function => new GpuParkDevice(function.InstanceId,
             function.HardwareId, function.IsGpu, function.Inf, function.Service,
@@ -97,7 +125,8 @@ internal sealed class GpuParkOperation(
         string gpu = card[^1].InstanceId;
         string port = card[^1].PortId;
 
-        platform.ProtectRecords();
+        // The trial went with the records that others could write to.
+        if (!platform.ProtectRecords() && !trial) { return GpuParkOutcome.TrialRequired; }
         platform.KeepAwake(true);
         try
         {
@@ -107,7 +136,7 @@ internal sealed class GpuParkOperation(
             try
             {
                 // Also clears the record if this process ends before it changes anything.
-                platform.RegisterRestoreTask(whileChanging: true);
+                platform.RegisterRestoreTask(GpuParkRestoreTrigger.Changing);
                 if (!WaitForDriverFiles()) { return Unchanged(GpuParkOutcome.DriverFilesInUse); }
                 if (trial)
                 {
@@ -143,13 +172,13 @@ internal sealed class GpuParkOperation(
         {
             Save(GpuParkPhase.Parking, devices);
             // Never change anything without a way back that does not depend on this process. This also restarts its clock.
-            platform.RegisterRestoreTask(whileChanging: true);
+            platform.RegisterRestoreTask(GpuParkRestoreTrigger.Changing);
             isParked = Swap(devices, gpu) && WaitUntilPowered(devices, port);
             if (isParked && normal is null)
             {
                 Save(GpuParkPhase.Parked, devices);
                 // A restart always brings the NVIDIA driver back.
-                platform.RegisterRestoreTask(whileChanging: false);
+                platform.RegisterRestoreTask(GpuParkRestoreTrigger.Restart);
                 return GpuParkOutcome.Completed;
             }
             if (isParked)
@@ -180,7 +209,7 @@ internal sealed class GpuParkOperation(
             (isParked, parked) = (false, null);
         }
 
-        GpuParkOutcome restored = RestoreCore();
+        GpuParkOutcome restored = RestoreCore(byUser: false);
         // The answer counts even when Windows needs a restart to finish going back.
         GpuParkVerdict? verdict = normal is not null && parked is not null
             ? GpuParkMeasurement.Judge(normal, parked) : null;
@@ -244,31 +273,52 @@ internal sealed class GpuParkOperation(
     /// <param name="fromTask">The restore task started this. It leaves alone what was parked after it started.</param>
     internal GpuParkOutcome Restore(bool fromTask)
     {
-        if (fromTask && store.Read().Journal is { Phase: GpuParkPhase.Parked } journal && journal.UpdatedAt > started)
+        if (fromTask && store.Read().Journal is { Phase: GpuParkPhase.Parked } journal
+            && (recordAtStart?.Phase != journal.Phase || recordAtStart.UpdatedAt != journal.UpdatedAt))
         {
             return GpuParkOutcome.Completed;
         }
-        return RestoreCore();
+        return RestoreCore(byUser: !fromTask);
     }
 
-    private GpuParkOutcome RestoreCore()
+    private GpuParkOutcome RestoreCore(bool byUser)
     {
-        IReadOnlyList<GpuParkDevice> devices = [];
+        GpuParkRecords records = store.Read();
+        bool owned = records.OwnsGpu;
+        GpuParkJournal? journal = records.Journal;
+        IReadOnlyList<GpuParkDevice> devices = journal?.Devices ?? [];
         try
         {
-            GpuParkRecords records = store.Read();
+            // Nothing about the records may stop the way back.
+            if (owned && !TryProtectRecords()) { (journal, devices) = (null, []); }
+            if (platform.HasUnfinishedDriverCall())
+            {
+                Trace.TraceWarning("A driver change did not finish since Windows started. Only a restart helps.");
+                return owned ? Leave(GpuParkPhase.RestartRequired, devices, GpuParkOutcome.RestartRequired)
+                    : GpuParkOutcome.RestartRequired;
+            }
             IReadOnlyList<string> packages = platform.FindParkedPackages();
-            // Without a record, the kind of GPU still says which service its driver has.
-            devices = records.Journal?.Devices ?? (packages.Count > 0
-                ? [.. platform.FindParkedDevices().Select(device => device.IsGpu
-                    ? device with { OriginalService = gpuService } : device)] : []);
+            if (packages.Count > 0 && !owned)
+            {
+                owned = true;
+                _ = TryProtectRecords();
+            }
             // An operation that ended before its first change has nothing to put back.
             if (packages.Count == 0
-                && records.Journal?.Phase is GpuParkPhase.Preparing or GpuParkPhase.MeasuringNormal) { devices = []; }
-            if (records.OwnsGpu || packages.Count > 0)
+                && journal?.Phase is GpuParkPhase.Preparing or GpuParkPhase.MeasuringNormal) { devices = []; }
+            else if (owned && devices.Count == 0) { devices = FindDevicesWithoutRecord(packages); }
+            if (owned)
             {
-                platform.ProtectRecords();
-                Save(GpuParkPhase.Restoring, devices);
+                try
+                {
+                    Save(GpuParkPhase.Restoring, devices);
+                    // Parking left only the startup trigger. The other callers have more already.
+                    if (byUser) { platform.RegisterRestoreTask(GpuParkRestoreTrigger.Unfinished); }
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    Trace.TraceError("GPU park could not record the restore: {0}", exception);
+                }
             }
             bool restart = PutBack(devices, packages);
             bool back = devices.All(platform.HasOriginalDriver);
@@ -282,9 +332,7 @@ internal sealed class GpuParkOperation(
                     string.Join(" | ", devices.Select(device => platform.Describe(device.InstanceId))));
                 return Leave(GpuParkPhase.RecoveryRequired, devices, GpuParkOutcome.RecoveryRequired);
             }
-            platform.DeleteRestoreTask();
-            store.DeleteJournal();
-            return GpuParkOutcome.Completed;
+            return Unchanged(GpuParkOutcome.Completed);
         }
         catch (GpuParkStuckException exception)
         {
@@ -294,8 +342,30 @@ internal sealed class GpuParkOperation(
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             Trace.TraceError("GPU park restore failed: {0}", exception);
-            return Leave(GpuParkPhase.RecoveryRequired, devices, GpuParkOutcome.RecoveryRequired);
+            // Without a sign of parking there is nothing to recover, so leave no record that says so.
+            return !owned ? GpuParkOutcome.Unavailable : Leave(GpuParkPhase.RecoveryRequired, devices, GpuParkOutcome.RecoveryRequired);
         }
+    }
+
+    private bool TryProtectRecords()
+    {
+        try { return platform.ProtectRecords(); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Trace.TraceError("GPU park cannot trust its records and leaves them alone: {0}", exception);
+            recordsUsable = false;
+            return false;
+        }
+    }
+
+    /// <summary>The kind of GPU still says which service its driver has.</summary>
+    private IReadOnlyList<GpuParkDevice> FindDevicesWithoutRecord(IReadOnlyList<string> packages)
+    {
+        // Without a parked package, a damaged record may still mean that the original driver is missing.
+        IEnumerable<GpuParkDevice> found = packages.Count > 0 ? platform.FindParkedDevices()
+            : platform.FindCard().Select(function => new GpuParkDevice(function.InstanceId, function.HardwareId,
+                function.IsGpu, string.Empty, string.Empty, []));
+        return [.. found.Select(device => device.IsGpu ? device with { OriginalService = gpuService } : device)];
     }
 
     private bool PutBack(IReadOnlyList<GpuParkDevice> devices, IReadOnlyList<string> packages)
@@ -307,14 +377,14 @@ internal sealed class GpuParkOperation(
         foreach (GpuParkDevice device in devices.Where(device => device.IsGpu && device.OriginalInf.Length > 0
             && platform.RunsParkedDriver(device.InstanceId)))
         {
-            restart |= Accept(platform.ReinstallOriginalDriver(device)) == GpuParkInstallResult.RestartNeeded;
+            restart |= Change(() => platform.ReinstallOriginalDriver(device)) == GpuParkInstallResult.RestartNeeded;
         }
         foreach (string inf in packages)
         {
-            restart |= Accept(platform.DeleteParkedPackage(inf)) == GpuParkInstallResult.RestartNeeded;
+            restart |= Change(() => platform.DeleteParkedPackage(inf)) == GpuParkInstallResult.RestartNeeded;
         }
         if (devices.Count == 0 || devices.All(platform.HasOriginalDriver)) { return restart; }
-        platform.ScanForDevices();
+        _ = Change(platform.ScanForDevices);
         // The NVIDIA driver took about a minute after a restart.
         if (WaitUntil(() => devices.All(platform.HasOriginalDriver), TimeSpan.FromSeconds(120)) || restart)
         {
@@ -322,9 +392,9 @@ internal sealed class GpuParkOperation(
         }
         foreach (GpuParkDevice device in devices.Where(device => !platform.HasOriginalDriver(device)))
         {
-            restart |= Accept(platform.RemoveDevice(device.InstanceId)) == GpuParkInstallResult.RestartNeeded;
+            restart |= Change(() => platform.RemoveDevice(device.InstanceId)) == GpuParkInstallResult.RestartNeeded;
         }
-        platform.ScanForDevices();
+        _ = Change(platform.ScanForDevices);
         _ = WaitUntil(() => devices.All(platform.HasOriginalDriver), TimeSpan.FromSeconds(120));
         foreach (GpuParkDevice device in devices) { platform.RemoveAddedD3ColdKeys(device); }
         return restart;
@@ -337,7 +407,7 @@ internal sealed class GpuParkOperation(
         foreach (GpuParkDevice device in devices)
         {
             platform.WakeGpu(gpu);
-            switch (Accept(platform.InstallParkedDriver(device)))
+            switch (Change(() => platform.InstallParkedDriver(device)))
             {
                 case GpuParkInstallResult.RestartNeeded:
                     Trace.TraceWarning("Something still holds the GPU: Windows wants a restart to change its driver. {0}",
@@ -425,20 +495,39 @@ internal sealed class GpuParkOperation(
         return true;
     }
 
-    private static GpuParkInstallResult Accept(GpuParkInstallResult result) =>
-        result == GpuParkInstallResult.TimedOut
+    /// <summary>
+    /// Every driver change goes through here. If one does not return, or this process ends during it, the mark
+    /// keeps every later run from making another one before Windows restarts.
+    /// </summary>
+    private GpuParkInstallResult Change(Func<GpuParkInstallResult> call)
+    {
+        platform.BeginDriverCall();
+        GpuParkInstallResult result = GpuParkInstallResult.Failed;
+        try { result = call(); }
+        finally
+        {
+            if (result != GpuParkInstallResult.TimedOut) { platform.EndDriverCall(); }
+        }
+        return result == GpuParkInstallResult.TimedOut
             ? throw new GpuParkStuckException("Windows did not finish a driver change in time.") : result;
+    }
 
     private void Save(GpuParkPhase phase, IReadOnlyList<GpuParkDevice> devices)
     {
+        if (!recordsUsable) { return; }
         store.SaveJournal(phase, devices, platform.UtcNow);
         Trace.TraceInformation("GPU park: {0}.", phase);
     }
 
     private GpuParkOutcome Unchanged(GpuParkOutcome outcome)
     {
-        platform.DeleteRestoreTask();
-        store.DeleteJournal();
+        // In this order: a task without a record removes itself, but nothing would act on a record without a task.
+        if (recordsUsable) { store.DeleteJournal(); }
+        try { platform.DeleteRestoreTask(); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Trace.TraceWarning("The restore task stays until the next restart: {0}", exception);
+        }
         return outcome;
     }
 
@@ -448,7 +537,7 @@ internal sealed class GpuParkOperation(
         try
         {
             Save(phase, devices);
-            platform.RegisterRestoreTask(whileChanging: false);
+            platform.RegisterRestoreTask(GpuParkRestoreTrigger.Unfinished);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

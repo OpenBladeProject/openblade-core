@@ -16,7 +16,6 @@ internal static class Program
     internal const string RestoreFromTask = "--restore-from-task";
 
     private const string MutexName = @"Global\OpenBlade.GpuPark";
-    private const long MaximumLogBytes = 512 * 1024;
 
     private static int Main(string[] args)
     {
@@ -28,18 +27,22 @@ internal static class Program
         if (!IsElevated() || !IsInstalled(install)) { return (int)GpuParkOutcome.Unavailable; }
 
         bool fromTask = args[0] == RestoreFromTask;
-        // Taken before waiting, so that a waiting task can tell what was parked in the meantime.
+        // Reads the record before waiting, so that a waiting task can tell what was parked in the meantime.
         var platform = new WindowsGpuParkPlatform(new GpuParkLocations(Path.Combine(install, "gpu-park-driver"),
             GpuParkStore.DefaultDirectory, Environment.ProcessPath!));
         var operation = new GpuParkOperation(platform, new GpuParkStore(GpuParkStore.DefaultDirectory));
-        using Mutex mutex = CreateMutex();
+        using Mutex? mutex = CreateMutex();
+        if (mutex is null) { return (int)GpuParkOutcome.AlreadyRunning; }
         bool owned;
         try { owned = mutex.WaitOne(fromTask ? TimeSpan.FromMinutes(20) : TimeSpan.FromSeconds(2)); }
         catch (AbandonedMutexException) { owned = true; }
         if (!owned) { return (int)GpuParkOutcome.AlreadyRunning; }
         try
         {
-            StartLog();
+            if (WindowsGpuParkPlatform.AreRecordsProtected(GpuParkStore.DefaultDirectory))
+            {
+                GpuParkLog.Start(GpuParkStore.DefaultDirectory);
+            }
             Trace.TraceInformation("GPU park helper: {0}.", args[0]);
             GpuParkOutcome outcome = args[0] switch
             {
@@ -74,7 +77,8 @@ internal static class Program
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenBlade"),
         StringComparison.OrdinalIgnoreCase);
 
-    private static Mutex CreateMutex()
+    /// <summary>Null when another program holds the name.</summary>
+    private static Mutex? CreateMutex()
     {
         var security = new MutexSecurity();
         foreach (WellKnownSidType sid in (WellKnownSidType[])
@@ -83,26 +87,10 @@ internal static class Program
             security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(sid, null),
                 MutexRights.FullControl, AccessControlType.Allow));
         }
-        return MutexAcl.Create(initiallyOwned: false, MutexName, out _, security);
-    }
-
-    private static void StartLog()
-    {
-        string directory = GpuParkStore.DefaultDirectory;
-        if (!Directory.Exists(directory)) { return; }
-        string path = Path.Combine(directory, "park.log");
-        try
+        try { return MutexAcl.Create(initiallyOwned: false, MutexName, out _, security); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
         {
-            if (File.Exists(path) && new FileInfo(path).Length > MaximumLogBytes)
-            {
-                File.Move(path, path + ".old", overwrite: true);
-            }
-            Trace.Listeners.Add(new TextWriterTraceListener(path) { TraceOutputOptions = TraceOptions.DateTime });
-            Trace.AutoFlush = true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // The change matters more than its log.
+            return null;
         }
     }
 }

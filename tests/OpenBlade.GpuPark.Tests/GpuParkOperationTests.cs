@@ -70,7 +70,7 @@ public sealed class GpuParkOperationTests : IDisposable
         Assert.Equal(GpuParkPhase.Parked, journal.Phase);
         Assert.Equal([Audio, Gpu], journal.Devices.Select(device => device.InstanceId));
         Assert.All(platform.Devices.Values, device => Assert.True(device.Parked));
-        Assert.Equal(false, platform.TaskWhileChanging);
+        Assert.Equal(GpuParkRestoreTrigger.Restart, platform.Task);
         Assert.Equal(GpuParkOutcome.AlreadyParked, Create().Park());
 
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
@@ -83,7 +83,7 @@ public sealed class GpuParkOperationTests : IDisposable
         PassTrial();
         platform.BeforeInstall = () =>
         {
-            Assert.Equal(true, platform.TaskWhileChanging);
+            Assert.Equal(GpuParkRestoreTrigger.Changing, platform.Task);
             Assert.Equal(GpuParkPhase.Parking, store.Read().Journal?.Phase);
         };
 
@@ -149,10 +149,18 @@ public sealed class GpuParkOperationTests : IDisposable
         Assert.Equal(1, platform.Installs);
         Assert.Equal(0, platform.Reinstalls);
         Assert.Equal(GpuParkPhase.RestartRequired, store.Read().Journal?.Phase);
-        Assert.Equal(false, platform.TaskWhileChanging);
+        Assert.Equal(GpuParkRestoreTrigger.Unfinished, platform.Task);
+
+        // Nothing makes another one before Windows restarts: the button, the uninstaller, the task or a new try.
+        platform.InstallResult = _ => GpuParkInstallResult.Done;
+        Assert.Equal(GpuParkOutcome.RestartRequired, Create().Restore(fromTask: false));
+        Assert.Equal(GpuParkOutcome.RestartRequired, Create().Restore(fromTask: true));
+        Assert.Equal(GpuParkOutcome.RestartRequired, Create().Park());
+        Assert.Equal((1, 1), (platform.Installs, platform.DriverCalls));
+        Assert.NotEmpty(store.Read().Journal!.Devices);
 
         // After the restart, the task finishes the job.
-        platform.InstallResult = _ => GpuParkInstallResult.Done;
+        platform.UnfinishedCall = false;
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
         AssertRestored();
     }
@@ -166,7 +174,7 @@ public sealed class GpuParkOperationTests : IDisposable
 
         Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
         Assert.Equal(GpuParkPhase.RecoveryRequired, store.Read().Journal?.Phase);
-        Assert.NotNull(platform.TaskWhileChanging);
+        Assert.NotNull(platform.Task);
         // The package that is still there was signed with it.
         Assert.True(platform.Certificates);
 
@@ -225,6 +233,112 @@ public sealed class GpuParkOperationTests : IDisposable
     }
 
     [Fact]
+    public void RestoreTask_BringsTheGpuBackWhenTheClockIsBehindAfterARestart()
+    {
+        PassTrial();
+        Create().Park();
+        platform.SetClock(platform.UtcNow.AddHours(-8));
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Restore_ByThePersonAlsoRunsAtTheNextSignInIfItIsCutOff()
+    {
+        PassTrial();
+        Create().Park();
+        platform.BeforeReinstall = () => Assert.Equal(GpuParkRestoreTrigger.Unfinished, platform.Task);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        Assert.Equal(1, platform.Reinstalls);
+    }
+
+    [Fact]
+    public void Restore_GoesBackWithoutRecordsThatCannotBeTrusted()
+    {
+        PassTrial();
+        Create().Park();
+        string before = File.ReadAllText(Path.Combine(directory, "journal.json"));
+        platform.Protect = () => throw new UnauthorizedAccessException("synthetic");
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+
+        Assert.All(platform.Devices.Values, device => Assert.False(device.Parked));
+        Assert.False(platform.Certificates);
+        Assert.Null(platform.Task);
+        // It writes nothing where others may have redirected it.
+        Assert.Equal(before, File.ReadAllText(Path.Combine(directory, "journal.json")));
+    }
+
+    [Fact]
+    public void RecordsThatOthersCouldWriteToCountForNothing()
+    {
+        PassTrial();
+        platform.Protect = () =>
+        {
+            foreach (string file in Directory.GetFiles(directory)) { File.Delete(file); }
+            return false;
+        };
+        Assert.Equal(GpuParkOutcome.TrialRequired, Create().Park());
+        Assert.Equal(0, platform.DriverCalls);
+
+        platform.Protect = () => true;
+        PassTrial();
+        Create().Park();
+        platform.Protect = () => { store.DeleteJournal(); return false; };
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Park_OffersTheWayBackWhenTheRecordIsLost()
+    {
+        PassTrial();
+        Create().Park();
+        store.DeleteJournal();
+
+        Assert.Equal(GpuParkOutcome.AlreadyParked, Create().Park());
+        Assert.Equal(GpuParkPhase.RecoveryRequired, store.Read().Journal?.Phase);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Restore_WithADamagedRecordChecksTheOriginalDriver()
+    {
+        File.WriteAllText(Path.Combine(directory, "journal.json"), "{");
+        platform.Devices[Gpu].Broken = true;
+
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+
+        platform.Devices[Gpu].Broken = false;
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Restore_WithNothingParkedLeavesNoRecordWhenWindowsFails()
+    {
+        platform.PackagesFailure = new IOException("synthetic");
+
+        Assert.Equal(GpuParkOutcome.Unavailable, Create().Restore(fromTask: false));
+        Assert.Null(store.Read().Journal);
+    }
+
+    [Fact]
+    public void Restore_KeepsTheDevicesInTheRecordWhenWindowsFails()
+    {
+        PassTrial();
+        Create().Park();
+        platform.PackagesFailure = new IOException("synthetic");
+
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: true));
+        Assert.Equal(2, store.Read().Journal?.Devices.Count);
+    }
+
+    [Fact]
     public void CheckReady_RefusesWithoutChangingAnything()
     {
         PassTrial();
@@ -249,7 +363,7 @@ public sealed class GpuParkOperationTests : IDisposable
             var operation = new GpuParkOperation(refused, store);
             Assert.Equal(expected, trial ? operation.Trial() : operation.Park());
             Assert.Equal(0, refused.Installs);
-            Assert.Null(refused.TaskWhileChanging);
+            Assert.Null(refused.Task);
             Assert.Null(store.Read().Journal);
         }
     }
@@ -259,7 +373,7 @@ public sealed class GpuParkOperationTests : IDisposable
         Assert.All(platform.Devices.Values, device => Assert.False(device.Parked));
         Assert.Empty(platform.Packages);
         Assert.False(platform.Certificates);
-        Assert.Null(platform.TaskWhileChanging);
+        Assert.Null(platform.Task);
         Assert.False(store.Read().OwnsGpu);
     }
 
@@ -292,9 +406,11 @@ public sealed class GpuParkOperationTests : IDisposable
         public bool SlotStaysOn { get; set; }
         public bool PackageStays { get; set; }
         public bool Certificates { get; private set; }
-        public bool? TaskWhileChanging { get; private set; }
+        public GpuParkRestoreTrigger? Task { get; private set; }
         public Exception? TaskFailure { get; set; }
         public Action? BeforeInstall { get; set; }
+        public Action? BeforeReinstall { get; set; }
+        public Exception? PackagesFailure { get; set; }
         public Func<string, GpuParkInstallResult> InstallResult { get; set; } = _ => GpuParkInstallResult.Done;
         public Func<GpuParkPhase?>? ReadPhase { get; set; }
         public int Installs { get; private set; }
@@ -306,6 +422,8 @@ public sealed class GpuParkOperationTests : IDisposable
 
         public DateTimeOffset UtcNow { get; private set; } = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
         public TimeSpan Uptime { get; set; } = TimeSpan.FromHours(1);
+
+        public void SetClock(DateTimeOffset now) => UtcNow = now;
 
         private bool AllParked => Devices.Values.All(device => device.Parked);
 
@@ -335,11 +453,25 @@ public sealed class GpuParkOperationTests : IDisposable
         public bool AreDriverFilesFree() => DriverFilesFree;
         public IReadOnlyList<string> ReadD3ColdKeys(string instanceId) => [];
         public void WakeGpu(string gpuId) { }
-        public void ProtectRecords() { }
+        public Func<bool> Protect { get; set; } = () => true;
+        public bool ProtectRecords() => Protect();
+        public bool UnfinishedCall { get; set; }
+        public int DriverCalls { get; private set; }
+
+        public void BeginDriverCall()
+        {
+            Assert.False(UnfinishedCall);
+            UnfinishedCall = true;
+            DriverCalls++;
+        }
+
+        public void EndDriverCall() => UnfinishedCall = false;
+        public bool HasUnfinishedDriverCall() => UnfinishedCall;
         public void SignPackage() => Certificates = true;
 
         public GpuParkInstallResult InstallParkedDriver(GpuParkDevice device)
         {
+            Assert.True(UnfinishedCall);
             BeforeInstall?.Invoke();
             Installs++;
             GpuParkInstallResult result = InstallResult(device.InstanceId);
@@ -351,7 +483,8 @@ public sealed class GpuParkOperationTests : IDisposable
         public bool RunsParkedDriver(string instanceId) => Devices[instanceId].Parked;
         public bool AcceptedPowerSettings(string instanceId) => true;
         public int ReadExtraCycles(string gpuId) => 1;
-        public IReadOnlyList<string> FindParkedPackages() => [.. Packages];
+        public IReadOnlyList<string> FindParkedPackages() =>
+            PackagesFailure is null ? [.. Packages] : throw PackagesFailure;
 
         public IReadOnlyList<GpuParkDevice> FindParkedDevices() => [.. Devices.Where(entry => entry.Value.Parked)
             .Select(entry => new GpuParkDevice(entry.Key, entry.Key, entry.Key == Gpu, "", "", []))];
@@ -360,6 +493,7 @@ public sealed class GpuParkOperationTests : IDisposable
 
         public GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device)
         {
+            BeforeReinstall?.Invoke();
             Reinstalls++;
             Devices[device.InstanceId].Parked = false;
             return GpuParkInstallResult.Done;
@@ -373,7 +507,11 @@ public sealed class GpuParkOperationTests : IDisposable
             return GpuParkInstallResult.Done;
         }
 
-        public void ScanForDevices() => Scans++;
+        public GpuParkInstallResult ScanForDevices()
+        {
+            Scans++;
+            return GpuParkInstallResult.Done;
+        }
 
         public GpuParkInstallResult RemoveDevice(string instanceId)
         {
@@ -389,12 +527,12 @@ public sealed class GpuParkOperationTests : IDisposable
         public void RemoveCertificates() => Certificates = false;
         public bool HasCertificates() => Certificates;
 
-        public void RegisterRestoreTask(bool whileChanging)
+        public void RegisterRestoreTask(GpuParkRestoreTrigger trigger)
         {
             if (TaskFailure is not null) { throw TaskFailure; }
-            TaskWhileChanging = whileChanging;
+            Task = trigger;
         }
 
-        public void DeleteRestoreTask() => TaskWhileChanging = null;
+        public void DeleteRestoreTask() => Task = null;
     }
 }

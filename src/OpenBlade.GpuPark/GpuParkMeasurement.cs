@@ -17,10 +17,12 @@ internal sealed class GpuParkMeasurement(bool requireGpuAsleep)
     internal static readonly TimeSpan Settle = TimeSpan.FromSeconds(10);
     internal static readonly TimeSpan Window = TimeSpan.FromSeconds(60);
     internal static readonly TimeSpan Limit = TimeSpan.FromSeconds(240);
+    private static readonly TimeSpan LongestGap = TimeSpan.FromSeconds(10);
 
     private readonly List<(TimeSpan Time, double Energy)> reports = [];
     private TimeSpan? begin;
     private TimeSpan since;
+    private TimeSpan? previous;
     private double? lastEnergy;
     private bool? slotSlept;
     private int slotAsleep;
@@ -30,6 +32,11 @@ internal sealed class GpuParkMeasurement(bool requireGpuAsleep)
     internal GpuParkReading? Add(GpuParkSample sample)
     {
         begin ??= since = sample.Time;
+        if (previous is { } earlier && (sample.Time < earlier || sample.Time - earlier > LongestGap))
+        {
+            throw new GpuParkMeasurementException("The laptop slept or its clock changed.");
+        }
+        previous = sample.Time;
         if (!sample.OnBattery) { throw new GpuParkMeasurementException("The charger was plugged in."); }
         if (requireGpuAsleep && sample.GpuAsleep is not true)
         {

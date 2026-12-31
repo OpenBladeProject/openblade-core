@@ -163,51 +163,100 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         throw new InvalidOperationException("The GPU did not wake up.");
     }
 
-    public virtual void ProtectRecords()
+    public virtual bool ProtectRecords()
     {
         // The restore task runs as the system and trusts what is here, so only administrators may write to it.
         string parent = Path.GetDirectoryName(locations.RecordsDirectory)!;
         if (!Directory.Exists(parent)) { throw new DirectoryNotFoundException("The machine data folder is missing."); }
-        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-        var security = new DirectorySecurity();
-        security.SetOwner(administrators);
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (SecurityIdentifier sid in (SecurityIdentifier[])
-            [administrators, new(WellKnownSidType.LocalSystemSid, null)])
+        DirectorySecurity owned = AdministratorsOnly();
+        owned.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+        new DirectoryInfo(locations.RecordsDirectory).Create(owned); // Leaves an existing folder as it is.
+        RequireOwnFolder(locations.RecordsDirectory);
+        bool kept = true;
+        foreach (string path in (string[])[parent, locations.RecordsDirectory])
         {
-            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None, AccessControlType.Allow));
+            if (!LetsOthersWrite(ReadSecurity(path))) { continue; }
+            Trace.TraceWarning("Others could write to {0}. It is limited to administrators again.", path);
+            new DirectoryInfo(path).SetAccessControl(AdministratorsOnly());
+            kept = false;
         }
-        new DirectoryInfo(locations.RecordsDirectory).Create(security); // Leaves an existing folder as it is.
-        for (string? path = locations.RecordsDirectory; path is not null; path = Path.GetDirectoryName(path))
+        if (!kept)
+        {
+            // Whoever could write here may have written the records.
+            foreach (FileSystemInfo entry in new DirectoryInfo(locations.RecordsDirectory).EnumerateFileSystemInfos())
+            {
+                if (entry is DirectoryInfo directory) { directory.Delete(recursive: true); }
+                else { entry.Delete(); }
+            }
+        }
+        GpuParkLog.Start(locations.RecordsDirectory);
+        return kept;
+    }
+
+    /// <summary>Whether the folder can be written to as it is. Changes nothing.</summary>
+    internal static bool AreRecordsProtected(string directory)
+    {
+        if (!Directory.Exists(directory)) { return false; }
+        try
+        {
+            RequireOwnFolder(directory);
+            return !LetsOthersWrite(ReadSecurity(directory))
+                && !LetsOthersWrite(ReadSecurity(Path.GetDirectoryName(directory)!));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    private static void RequireOwnFolder(string directory)
+    {
+        for (string? path = directory; path is not null; path = Path.GetDirectoryName(path))
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             {
                 throw new InvalidDataException("The machine data folder is redirected.");
             }
         }
-        foreach (string path in (string[])[parent, locations.RecordsDirectory])
+        foreach (string path in (string[])[directory, Path.GetDirectoryName(directory)!])
         {
-            RequireAdministratorsOnly(new DirectoryInfo(path).GetAccessControl(
-                AccessControlSections.Owner | AccessControlSections.Access));
+            if (!IsTrusted(ReadSecurity(path).GetOwner(typeof(SecurityIdentifier))))
+            {
+                throw new UnauthorizedAccessException("The machine data folder does not belong to administrators.");
+            }
         }
     }
 
-    internal static void RequireAdministratorsOnly(DirectorySecurity security)
+    private static DirectorySecurity ReadSecurity(string path) => new DirectoryInfo(path).GetAccessControl(
+        AccessControlSections.Owner | AccessControlSections.Access);
+
+    private static DirectorySecurity AdministratorsOnly()
     {
-        SecurityIdentifier[] trusted =
-        [
-            new(WellKnownSidType.BuiltinAdministratorsSid, null),
-            new(WellKnownSidType.LocalSystemSid, null),
-        ];
-        if (!trusted.Contains(security.GetOwner(typeof(SecurityIdentifier)))
-            || security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
-                .Any(rule => rule.AccessControlType == AccessControlType.Allow
-                    && !trusted.Contains(rule.IdentityReference)))
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (WellKnownSidType sid in (WellKnownSidType[])
+            [WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid])
         {
-            throw new UnauthorizedAccessException("The machine data folder is not limited to administrators.");
+            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
         }
+        return security;
+    }
+
+    private static bool IsTrusted(IdentityReference? identity) => identity is SecurityIdentifier sid
+        && (sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid));
+
+    /// <summary>
+    /// Reading is harmless, and Explorer grants it to a person who opens the folder and confirms.
+    /// </summary>
+    internal static bool LetsOthersWrite(DirectorySecurity security)
+    {
+        const int read = (int)(FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize)
+            | unchecked((int)0x80000000) | 0x20000000; // GENERIC_READ, GENERIC_EXECUTE
+        return security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Any(rule => rule.AccessControlType == AccessControlType.Allow && !IsTrusted(rule.IdentityReference)
+                && ((int)rule.FileSystemRights & ~read) != 0);
     }
 
     public void SignPackage()
@@ -336,13 +385,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         return result == GpuParkInstallResult.Failed ? RunPnpUtil("/delete-driver", inf, "/uninstall", "/force") : result;
     }
 
-    public void ScanForDevices()
-    {
-        if (RunPnpUtil("/scan-devices") == GpuParkInstallResult.TimedOut)
-        {
-            throw new GpuParkStuckException("Windows did not finish looking for devices.");
-        }
-    }
+    public GpuParkInstallResult ScanForDevices() => RunPnpUtil("/scan-devices");
 
     public GpuParkInstallResult RemoveDevice(string instanceId) => RunPnpUtil("/remove-device", instanceId);
 
@@ -363,10 +406,27 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         + $"service {DeviceNodes.ReadString(instanceId, DeviceNodes.Service)}, "
         + $"stack {string.Join(' ', DeviceNodes.ReadStrings(instanceId, DeviceNodes.Stack))}";
 
-    public void RegisterRestoreTask(bool whileChanging)
+    // Windows keeps a volatile key until its kernel really restarts, so also across a Fast Startup shutdown, and drops
+    // it then. No clock is involved. Only administrators can write here.
+    private const string DriverCallKey = @"SOFTWARE\OpenBladeGpuParkDriverCall";
+
+    public void BeginDriverCall()
+    {
+        using RegistryKey key = Registry.LocalMachine.CreateSubKey(DriverCallKey, writable: true, RegistryOptions.Volatile);
+    }
+
+    public void EndDriverCall() => Registry.LocalMachine.DeleteSubKey(DriverCallKey, throwOnMissingSubKey: false);
+
+    public bool HasUnfinishedDriverCall()
+    {
+        using RegistryKey? key = Registry.LocalMachine.OpenSubKey(DriverCallKey);
+        return key is not null;
+    }
+
+    public void RegisterRestoreTask(GpuParkRestoreTrigger trigger)
     {
         GpuParkRestoreTask.Register(GpuParkRestoreTask.Name, GpuParkRestoreTask.BuildXml(
-            locations.HelperExecutable, Program.RestoreFromTask, whileChanging, DateTimeOffset.Now));
+            locations.HelperExecutable, Program.RestoreFromTask, trigger, DateTimeOffset.Now));
         if (!GpuParkRestoreTask.Exists(GpuParkRestoreTask.Name))
         {
             throw new InvalidOperationException("The restore task could not be created.");

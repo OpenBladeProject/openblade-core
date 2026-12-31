@@ -14,13 +14,15 @@ internal static class GpuParkRestoreTask
     private const string SecurityDescriptor = "D:P(A;;FA;;;SY)(A;;FA;;;BA)";
     private static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
-    internal static string BuildXml(string executable, string arguments, bool whileChanging, DateTimeOffset now)
+    internal static string BuildXml(string executable, string arguments, GpuParkRestoreTrigger trigger, DateTimeOffset now)
     {
         var triggers = new XElement(Ns + "Triggers", new XElement(Ns + "BootTrigger", new XElement(Ns + "Enabled", "true")));
-        if (whileChanging)
+        if (trigger != GpuParkRestoreTrigger.Restart)
         {
-            // After a Fast Startup shutdown the startup trigger does not fire. The time covers a closed helper.
             triggers.Add(new XElement(Ns + "LogonTrigger", new XElement(Ns + "Enabled", "true")));
+        }
+        if (trigger == GpuParkRestoreTrigger.Changing)
+        {
             triggers.AddFirst(new XElement(Ns + "TimeTrigger",
                 new XElement(Ns + "StartBoundary", now.AddMinutes(10).ToString("yyyy-MM-dd'T'HH:mm:sszzz",
                     System.Globalization.CultureInfo.InvariantCulture)),

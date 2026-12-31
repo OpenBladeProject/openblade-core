@@ -41,11 +41,12 @@ You need a new trial after a BIOS update or a GPU change.
 
 ## If the GPU does not come back
 
-1. Restart Windows. A task called **OpenBlade GPU Park Restore** puts the NVIDIA driver back
+1. Choose **Restart** in Windows, not **Shut down**. A task called **OpenBlade GPU Park Restore** puts the NVIDIA driver back
    at startup, even if you don't open OpenBlade. It can take a few minutes.
 2. If the Battery card still says the GPU is not back, choose **Bring the GPU back**.
 3. If that does not help, install the NVIDIA driver again and
-   [export diagnostics](README.md). `C:\ProgramData\OpenBlade\GpuPark\park.log` shows each step.
+   [export diagnostics](README.md). Add `C:\ProgramData\OpenBlade\GpuPark\park.log` to your
+   report: it shows each step. Windows asks for permission to open that folder.
 
 ## How it works
 
@@ -63,6 +64,8 @@ Two programs share the work:
   record only after the original driver is confirmed.
 
 If Windows does not finish a driver change, the helper makes no other one until a restart.
+Only administrators can write to its records. If someone else could, it repairs that, ignores
+the records, and still brings the GPU back.
 OpenBlade's service releases the NVIDIA driver files while the helper works. Fan control
 treats a parked GPU as asleep.
 
@@ -89,6 +92,7 @@ and removes it. That cannot show that a real GPU loses power.
 These checks remain on a laptop:
 
 - a trial, parking, and bringing the GPU back with OpenBlade;
+- the same with a custom fan curve active, which reads the NVIDIA GPU's temperature;
 - a restart, sleep and resume, hibernation, and a full shutdown while the GPU is parked;
 - an NVIDIA driver update while the GPU is parked;
 - removing OpenBlade while the GPU is parked.

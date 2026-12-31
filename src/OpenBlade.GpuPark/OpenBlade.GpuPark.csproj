@@ -3,6 +3,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <SelfContained>false</SelfContained>
+    <!-- It runs elevated, so it loads no code that an environment variable names. -->
+    <StartupHookSupport>false</StartupHookSupport>
     <AppHostDotNetSearch>Global</AppHostDotNetSearch>
   </PropertyGroup>
   <ItemGroup>
