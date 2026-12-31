@@ -750,7 +750,7 @@ function dotnet {
         if ($results -ge 0) {
             [IO.Directory]::CreateDirectory($args[$results + 1]) | Out-Null
             Set-Content -LiteralPath (Join-Path $args[$results + 1] 'Service.trx') `
-                -Value '<TestRun><ResultSummary><Counters executed="16" /></ResultSummary></TestRun>'
+                -Value '<TestRun><ResultSummary><Counters executed="33" /></ResultSummary></TestRun>'
         }
         $global:LASTEXITCODE = 0
         return
