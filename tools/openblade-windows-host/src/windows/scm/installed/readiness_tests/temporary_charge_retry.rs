@@ -658,6 +658,75 @@ async fn a_wait_that_cannot_be_released_keeps_its_users_store() {
     assert_eq!(limit(&r, 1060, SECOND_SID, 60).await["status"], 1);
     r.stop().await;
 }
+/// A laptop control saved by another user waits for the first user's cancel:
+/// the step that follows the profile sends nothing and leaves the wait, which
+/// is written once its user is back on battery. The other user's own request
+/// for the same control is applied and ends the wait.
+#[cfg(all(
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[tokio::test]
+async fn only_another_users_own_laptop_control_request_ends_the_wait() {
+    use openblade_domain::profile_set::LaptopBehavior;
+    for (own, n) in [(false, 1086), (true, 1090)] {
+        let (r, _second) = second_user_beside_a_waiting_cancel(n).await;
+        plug_in(&r);
+        console(&r, 8, SECOND_SID);
+        // The other user's status names the control, so nothing but the wait
+        // refuses it.
+        let (_, rest) = classified("observeState");
+        let observe = sent_by_the_other("observeState", rest);
+        let observed = r.request_as(observe, caller(8), SECOND_SID).await;
+        let status = &observed["status"];
+        let controls = status["capabilities"]["oneShotLaptopControls"].as_array();
+        assert!(controls.unwrap().contains(&json!(2)), "{observed}");
+        assert!(r.runtime.temporary_owned_for_tests());
+        let status = serde_json::from_value(status.clone()).unwrap();
+        let gaming_mode = || r.port.state.lock().unwrap().one_shot[2];
+        assert_eq!(gaming_mode(), 0);
+        if own {
+            let request = sent_by_the_other(
+                "applyOneShotLaptopControl",
+                json!({"value": {"control": 2, "enabled": true, "functionKeyMode": null}}),
+            );
+            let reply = r.request_as(request, caller(8), SECOND_SID).await;
+            assert_eq!(reply["result"]["status"], 1, "{reply}");
+        } else {
+            let saved = LaptopBehavior {
+                gaming_mode_enabled: Some(true),
+                ..Default::default()
+            };
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            let step = r.runtime.follow_controls_for_tests(
+                &r.reader,
+                (SECOND_SID, 8),
+                &saved,
+                &status,
+                deadline,
+            );
+            let (status, transient, message) = step.await;
+            // Refused with nothing sent, so the change stays owed.
+            assert_eq!((status, transient), (2, true), "{message}");
+            assert!(r.port.state.lock().unwrap().one_shot_sent.is_empty());
+        }
+        assert_eq!(gaming_mode(), u8::from(own));
+        assert_eq!(r.runtime.temporary_owned_for_tests(), !own);
+        // The first user returns on battery.
+        console(&r, 7, SID);
+        let before = writes(&r);
+        source_battery(&r);
+        if own {
+            for _ in 0..3 {
+                paced_tick(&r).await;
+            }
+            assert_eq!(writes(&r), before);
+        } else {
+            assert_canceled_once(&r, before).await;
+        }
+        r.stop().await;
+    }
+}
 /// A write in doubt refuses every user, so the wait is not given up for one.
 #[tokio::test]
 async fn a_wait_beside_a_write_in_doubt_yields_to_nobody() {
