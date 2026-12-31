@@ -136,8 +136,9 @@ LocalDev build, a malformed enrollment), an `UnauthorizedAccessException`, and,
 in a LocalDev build, its own signature or manifest verification failure. Any
 other exception fails startup without a fence, and SCM restarts the Service. A
 release build installed on a PC with retained LocalDev native or transfer
-history therefore keeps the laptop controls off until a LocalDev build resolves
-that history. A history of LocalDev runs alone does not stop it, as described under
+history therefore keeps the laptop controls off for as long as that history is
+there, even after a LocalDev build has resolved it. A history of LocalDev runs
+alone does not stop it, as described under
 [Two trust domains on one computer](#two-trust-domains-on-one-computer).
 
 A sharing (Win32 error 32) or lock (33) violation, or an oplock break whose
