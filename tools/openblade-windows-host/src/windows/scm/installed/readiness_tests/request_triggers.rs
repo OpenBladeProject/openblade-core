@@ -984,14 +984,14 @@ async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
         let s = rig.port.state.lock().unwrap();
         (s.opened, s.sent.len(), s.power_reads)
     };
-    // With lighting: one job reads the power source, which Windows alone
-    // answers on battery, and one the brightness and the logo.
+    // With lighting: two jobs more, which read the power source twice, the
+    // brightness and the logo.
     let lighting = if cfg!(feature = "service-lighting-restore-v1") {
-        2
+        (2, 4, 2)
     } else {
-        0
+        (0, 0, 0)
     };
-    assert_eq!(after, (1 + lighting, 3 + lighting, 1));
+    assert_eq!(after, (1 + lighting.0, 3 + lighting.1, 1 + lighting.2));
     let again = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(again["result"], json!({"status":0,"message":INACTIVE}));
     rig.stop().await;
