@@ -35,10 +35,11 @@ const AT_ONCE: u8 = 2;
 
 /// What the status says of a cancel without a named cause.
 const FAILED: &str = "Temporary full charge could not be turned off on battery.";
-const WAITING: &str = "OpenBlade tries again while the laptop runs on battery.";
+const WAITING: &str = "OpenBlade will try again while the laptop stays on battery.";
 const CONTROLLER: &str = "Close other laptop control apps, such as Razer Synapse.";
-const RECORD_FULL: &str = "Temporary full charge could not be turned off on battery, because OpenBlade's change record has too little space left. Set the fans to Automatic to make space.";
-const PLUGGED: &str = "If you plug in first, turn off temporary full charge yourself.";
+const RECORD_FULL: &str = "Temporary full charge could not be turned off on battery, because OpenBlade does not have enough room to record the change. Set the fans to Automatic to make room.";
+const PLUGGED: &str =
+    "If you connect the charger before then, turn off temporary full charge yourself.";
 const GIVEN_UP: &str = "OpenBlade will not try again. Turn off temporary full charge yourself to return to your saved charge limit.";
 /// The status text once a waiting cancel's charge is read off.
 pub(super) const OFF: &str = "Temporary full charge is off; your saved charge limit applies.";

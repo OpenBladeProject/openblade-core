@@ -81,7 +81,7 @@ async fn an_automatic_cancel_names_what_blocks_it_as_managed_does() {
         r.port.state.lock().unwrap().temporary_raw = flags(&row);
         let message = unplug(&r).await;
         assert!(message.contains(refusal), "{message}");
-        assert!(message.contains("OpenBlade tries again"), "{message}");
+        assert!(message.contains("OpenBlade will try again"), "{message}");
         assert!(!message.contains("Close other"), "{message}");
         assert!(!r.storage.pending());
         {
@@ -136,7 +136,7 @@ async fn a_blocked_automatic_cancel_says_that_it_waits() {
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let message = on_battery_notice(&r).await;
     assert!(
-        message.contains("could not be turned off on battery. OpenBlade tries again"),
+        message.contains("could not be turned off on battery. OpenBlade will try again"),
         "{message}"
     );
     assert_eq!(r.port.state.lock().unwrap().writes, 1);

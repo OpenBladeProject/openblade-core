@@ -11127,7 +11127,7 @@ async fn tfc_v1_battery_event_lost_logon_gives_the_cancel_up_and_a_controller_ma
         let expected = if lose_logon {
             "OpenBlade will not try again"
         } else {
-            "OpenBlade tries again"
+            "OpenBlade will try again"
         };
         assert!(
             status["status"]["message"]

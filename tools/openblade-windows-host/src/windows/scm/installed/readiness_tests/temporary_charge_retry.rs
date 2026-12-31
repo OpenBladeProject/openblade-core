@@ -6,7 +6,7 @@ use super::tfc_release::{
 };
 use super::*;
 
-const WAITING: &str = "OpenBlade tries again while the laptop runs on battery.";
+const WAITING: &str = "OpenBlade will try again while the laptop stays on battery.";
 const GIVEN_UP: &str = "OpenBlade will not try again.";
 
 /// Every cancel names the enable it ends. That is what tells it from the
@@ -176,7 +176,7 @@ async fn a_cancel_without_journal_space_names_the_full_record() {
     origin_tick(&r).await;
     let text = message(&r).await;
     assert!(
-        text.contains("change record has too little space left. Set the fans to Automatic"),
+        text.contains("does not have enough room to record the change. Set the fans to Automatic"),
         "{text}"
     );
     assert!(
