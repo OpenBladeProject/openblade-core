@@ -84,8 +84,10 @@ async fn battery_profile_fans_enter_on_unplug_and_return_on_replug() {
     {
         let replies = rig.runtime.step_replies.borrow();
         let statuses: Vec<u8> = replies.iter().map(|reply| reply.status).collect();
-        // The third is the battery step's.
-        assert_eq!(statuses, [0, 1, 2]);
+        // The battery step's and the lighting step's follow: neither needed
+        // a write.
+        let lighting = usize::from(cfg!(feature = "service-lighting-restore-v1"));
+        assert_eq!(statuses[..], [0, 1, 2, 2][..3 + lighting]);
         assert_eq!(
             replies[0].message,
             "Performance intent was stored and will be applied when fans return to Automatic."

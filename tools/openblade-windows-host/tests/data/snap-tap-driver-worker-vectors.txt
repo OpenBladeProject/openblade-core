@@ -1141,6 +1141,12 @@ focus 1 0 0 Keep 0
 focus 1 0 1 Keep 0
 focus 1 1 0 Keep 0
 focus 1 1 1 Keep 0
+setup ~ 0 Wait 0
+setup ~ 1 Wait 0
+setup 0 0 Pause 0
+setup 0 1 Pause 0
+setup 1 0 Wait 1
+setup 1 1 Start 1
 desktop 0 0 0 0 0 0 0
 desktop 1 0 0 0 0 0 1
 desktop 0 1 0 0 0 0 0

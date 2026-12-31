@@ -45,7 +45,7 @@ pub(in super::super) struct BatteryStep {
 /// The terms a step decides under, and what it decided. `mode` is the
 /// trigger's own. The step applies over drift, whatever the trigger, until
 /// OpenBlade has matched or confirmed this user's policy once
-/// (`BatteryObservation::started`). It keeps that apart from the thermal
+/// (`Started`). It keeps that apart from the thermal
 /// steps' startup (`triggers::Startup`): theirs lasts while saved intent reads
 /// no firmware or a HyperBoost is observed, when the battery policy may long
 /// be confirmed, and it ends while a refused battery step has applied nothing.
@@ -121,21 +121,12 @@ fn decide(
     })
 }
 
-impl BatteryObservation {
-    /// The mode a step of the user `sid` decides under: its trigger's own,
-    /// or over drift while that user's battery startup lasts (`Follow`).
-    fn mode(&self, sid: &str, caused: Mode) -> Mode {
-        if self.started.contains(sid) {
-            caused
-        } else {
-            Mode::Overwrite
-        }
-    }
-}
 impl BatteryPermit {
     /// The change this step's reading calls for, or `None` when it writes
     /// nothing. A reading that shows the saved intent makes it OpenBlade's own,
-    /// and a policy it keeps is reported as changed outside OpenBlade.
+    /// and a policy it keeps is reported as changed outside OpenBlade once the
+    /// temporary charge is known too: managed's `ObserveBattery` compares no
+    /// battery without it.
     pub(super) fn follow(
         &self,
         follow: &Follow,
@@ -148,7 +139,7 @@ impl BatteryPermit {
         let mut drift = self.drift.lock().map_err(|_| io::ErrorKind::Other)?;
         let decision = decide(
             follow.classes,
-            observation.mode(&self.sid, follow.mode),
+            observation.started.mode(&self.sid, follow.mode),
             drift.own_battery_policy(),
             (source, raw, temporary),
             desired,
@@ -156,9 +147,9 @@ impl BatteryPermit {
         match decision {
             Decision::Same => {
                 drift.own_battery(Some(raw), temporary);
-                observation.started.insert(self.sid.clone());
+                observation.started.mark(&self.sid);
             }
-            Decision::External => drift.keep_battery(raw),
+            Decision::External if temporary.is_some() => drift.keep_battery(raw),
             _ => {}
         }
         drop((drift, observation));
@@ -246,6 +237,7 @@ impl Runtime {
             },
             // Never sent or journaled: the record names what `follow` decides.
             Request::SetBatteryProtection { enabled: true },
+            deadline,
             Some(Follow {
                 classes,
                 mode,
@@ -340,7 +332,7 @@ impl Runtime {
     /// (`Runtime::drop_for_controller`).
     pub(in super::super) fn end_battery_startup(&self, sid: &str) {
         if let Ok(mut observation) = self.battery_observation.lock() {
-            observation.started.insert(sid.to_owned());
+            observation.started.mark(sid);
         }
     }
     /// Forgets whose battery startup ended, as a Service restart does.
@@ -435,15 +427,6 @@ mod tests {
             at(Mode::WithPrior, None, 0xbc, None, saved),
             Decision::External
         );
-    }
-    #[test]
-    fn each_user_ends_their_own_battery_startup() {
-        let mut observation = BatteryObservation::default();
-        observation.started.insert("one".to_owned());
-        for caused in [Mode::WithPrior, Mode::Overwrite] {
-            assert_eq!(observation.mode("one", caused), caused);
-            assert_eq!(observation.mode("two", caused), Mode::Overwrite);
-        }
     }
     #[test]
     fn a_temporary_charge_that_is_on_or_unknown_is_never_written_over() {

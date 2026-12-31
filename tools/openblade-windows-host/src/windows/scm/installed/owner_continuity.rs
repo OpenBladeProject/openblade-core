@@ -48,7 +48,10 @@
 //! runs, `CleanEnd` for the others, `fold_earlier`), so nothing in doubt is
 //! ever folded.
 use super::*;
-use crate::{native_package::Undrained, service_status::observation::ControlsOff};
+use crate::{
+    held_file::while_held, native_package::Undrained, sealed_files::START_TIME,
+    service_status::observation::ControlsOff,
+};
 use openblade_domain::thermal_mutation::settled;
 
 /// Why a process may not open the next owner run.
@@ -273,7 +276,8 @@ pub(in crate::installed) fn hyperboost_disowned(
 /// A fold of earlier records, and what a failure of it is called.
 pub(in crate::installed) type Fold<'a> = (&'a str, &'a dyn Fn(&CleanEnd) -> io::Result<()>);
 
-/// Runs `folds` after a clean end, and none after any other. A fold is
+/// Runs `folds` after a clean end, and none after any other, once `owner` has
+/// removed the stages that earlier replaces of its own records left. A fold is
 /// upkeep: what it could not fold stays as it was, and a later start tries
 /// again. The failures, that of sealing `owner`'s runs included, are for the
 /// diagnostics only.
@@ -289,9 +293,21 @@ pub(in crate::installed) fn fold_earlier(
         .map(|error| failed("Sealing closed owner runs", error))
         .collect();
     if let Ok(clean) = clean_end {
+        let stages: &[Fold<'_>] = &[
+            #[cfg(feature = "service-keyboard-driver-mode-v1")]
+            (
+                "Removing an unfinished keyboard Driver-mode record",
+                &|clean| owner.driver_mode_remove_leftover_stage(clean),
+            ),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            ("Removing an unfinished laptop-control record", &|clean| {
+                owner.laptop_remove_leftover_stage(clean)
+            }),
+        ];
         failures.extend(
-            folds
+            stages
                 .iter()
+                .chain(folds)
                 .filter_map(|(what, fold)| Some(failed(what, &fold(clean).err()?))),
         );
     }
@@ -319,12 +335,21 @@ impl Store {
     /// What the thermal journal holds in doubt, as Setup's retirement reads
     /// it (`WindowsNativeThermalHistory.Read` and `Rows` with
     /// `requireSettled`). Every failed read is doubt.
+    ///
+    /// The process looks only once, so a file that somebody has open for a
+    /// moment is read again until the start's time is over.
     fn journal_in_doubt(&self) -> Option<Unclean> {
-        if !matches!(self.journal_read_release(true), Ok(None)) {
+        let until = Instant::now() + START_TIME;
+        let read = |pending| {
+            while_held(until, thermal_history_store::held_elsewhere, || {
+                self.journal_read_release(pending)
+            })
+        };
+        if !matches!(read(true), Ok(None)) {
             return Some(Unclean::ThermalStage);
         }
         // The whole history is authenticated and nothing is published.
-        let Ok(tail) = self.journal_read_release(false) else {
+        let Ok(tail) = read(false) else {
             return Some(Unclean::ThermalHistory);
         };
         rows_in_doubt(&tail.unwrap_or_default())

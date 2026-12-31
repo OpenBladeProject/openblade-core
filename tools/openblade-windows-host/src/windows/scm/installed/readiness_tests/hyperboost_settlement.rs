@@ -216,6 +216,7 @@ async fn a_settlement_without_room_or_over_a_doubt_changes_nothing() {
             owner.caller_pid,
             owner.session,
             Progress::Prepared,
+            tokio::time::Instant::now(),
         )
         .unwrap();
     let doubt = files.read(JOURNAL).unwrap().unwrap();

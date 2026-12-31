@@ -102,9 +102,7 @@ fn rename(
 ) -> io::Result<()> {
     let bounds = Bounds::until(until)?;
     let before = final_path(file)?;
-    let mut published = final_path(directory)?;
-    published.push(u16::from(b'\\'));
-    published.extend(target.encode_utf16());
+    let published = paths::final_path_in(directory, target)?;
     let name = target.to_owned();
     let ended = within(&bounds, file, move |file| {
         paths::rename_same_directory(file, &name, replace)
@@ -150,6 +148,24 @@ pub(crate) fn left(until: Instant) -> io::Result<Duration> {
         return Err(io::Error::new(io::ErrorKind::TimedOut, TimeOver));
     }
     Ok(left)
+}
+
+/// What `step` returns once nobody holds a file that it opens, or its error
+/// at `until`. `held` says whether a holder was the reason. A `step` that may
+/// have published something does not belong here, whatever it returned.
+pub(crate) fn while_held<T>(
+    until: Instant,
+    held: impl Fn(&io::Error) -> bool,
+    mut step: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    loop {
+        match step() {
+            Err(error) if held(&error) && left(until).is_ok() => {
+                thread::sleep(crate::sealed_files::HELD_RETRY);
+            }
+            ended => return ended,
+        }
+    }
 }
 
 /// The caller's time was over before a change began.

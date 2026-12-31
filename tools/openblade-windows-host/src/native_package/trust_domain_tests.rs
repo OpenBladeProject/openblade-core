@@ -43,7 +43,7 @@ fn named<'a>(data: &'a Value, name: &str) -> &'a Value {
 #[test]
 fn both_domains_give_the_shared_verdict_and_reason_on_every_input() {
     let data = data();
-    assert_eq!(cases(&data).len(), 161);
+    assert_eq!(cases(&data).len(), 179);
     for case in cases(&data) {
         let expected = match case["accepts"].as_str() {
             Some(domain) => Ok(domain.to_owned()),
@@ -69,6 +69,38 @@ fn both_domains_give_the_shared_verdict_and_reason_on_every_input() {
     }
 }
 
+/// These readers open what the computer already holds, so a key that signs
+/// nothing new still counts.
+#[test]
+fn a_key_for_records_only_opens_kept_releases() {
+    let data = data();
+    let marked = cases(&data).iter().filter(|case| {
+        case["recordsOnly"].as_array().is_some_and(|names| {
+            names
+                .iter()
+                .any(|name| data["keys"][name.as_str().unwrap()] == signer(case))
+        })
+    });
+    assert_eq!(
+        marked.filter(|case| case["accepts"] == "Release").count(),
+        2
+    );
+}
+/// The key that a case's record names.
+fn signer(case: &Value) -> &str {
+    text(case, "projection").lines().nth(5).unwrap()
+}
+
+/// One order for every release: the signed number, up to the managed maximum.
+#[test]
+fn the_sequence_is_the_signed_number() {
+    let data = data();
+    for name in ["release, largest sequence", "LocalDev, largest sequence"] {
+        let release = verdict(&data, named(&data, name)).unwrap();
+        assert_eq!(release.sequence, i64::MAX as u64, "{name}");
+    }
+}
+
 /// Production passes only the built-in list, which is empty and holds none of
 /// the throwaway keys.
 #[test]
@@ -78,6 +110,7 @@ fn production_refuses_every_release_and_keeps_localdev() {
         serde_json::to_value(RELEASE_KEYS).unwrap(),
         data["builtInKeys"]
     );
+    assert_eq!(data["builtInRecordsOnlyKeys"], serde_json::json!([]));
     assert_eq!(RELEASE_INSTALLATION, text(&data, "installation"));
     for case in cases(&data) {
         let projection = text(case, "projection").as_bytes();

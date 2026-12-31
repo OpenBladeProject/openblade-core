@@ -1018,16 +1018,28 @@ pub fn handback_complete(bytes: &[u8]) -> io::Result<bool> {
     let (_, _, owners) = rows_with_owners(bytes, |_, _| Ok(()))?;
     Ok(owners.fan.is_none())
 }
+/// A capacity refusal, with the reason a user reads where one is known.
 #[derive(Debug)]
-struct PrepublicationCapacity;
+struct PrepublicationCapacity(Option<&'static str>);
 impl fmt::Display for PrepublicationCapacity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Thermal progress capacity refused before publication; retained cleanup reservation remains intact.")
+        f.write_str(self.0.unwrap_or("Thermal progress capacity refused before publication; retained cleanup reservation remains intact."))
     }
 }
 impl std::error::Error for PrepublicationCapacity {}
 pub fn capacity_refusal() -> io::Error {
-    io::Error::new(io::ErrorKind::StorageFull, PrepublicationCapacity)
+    io::Error::new(io::ErrorKind::StorageFull, PrepublicationCapacity(None))
+}
+/// `capacity_refusal` that tells the user why and what to do about it.
+pub fn capacity_refusal_because(reason: &'static str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::StorageFull,
+        PrepublicationCapacity(Some(reason)),
+    )
+}
+/// The reason a `capacity_refusal_because` gave.
+pub fn capacity_reason(e: &io::Error) -> Option<&'static str> {
+    e.get_ref()?.downcast_ref::<PrepublicationCapacity>()?.0
 }
 pub fn known_capacity_refusal(e: &io::Error) -> bool {
     e.get_ref()
@@ -1817,6 +1829,21 @@ mod tests {
             assert_eq!(*b.files.borrow(), before);
         }
     }
+    /// A capacity refusal stays known, whether or not it names a reason.
+    #[test]
+    fn a_capacity_refusal_with_a_reason_is_still_known() {
+        let plain = capacity_refusal();
+        assert!(known_capacity_refusal(&plain));
+        assert_eq!(capacity_reason(&plain), None);
+        let because = capacity_refusal_because("Turn it off first.");
+        assert!(known_capacity_refusal(&because));
+        assert_eq!(capacity_reason(&because), Some("Turn it off first."));
+        assert_eq!(because.to_string(), "Turn it off first.");
+        let other = io::Error::from(io::ErrorKind::StorageFull);
+        assert!(!known_capacity_refusal(&other));
+        assert_eq!(capacity_reason(&other), None);
+    }
+
     /// Native ownership of HyperBoost is the history's: a settled HyperBoost
     /// entry with no later confirmed exit or HyperBoost retirement.
     #[cfg(feature = "hyperboost")]

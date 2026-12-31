@@ -241,7 +241,6 @@ impl Runtime {
             self.retire_at_boundary();
         }
         let application = self.foreground(&sid, caller.session);
-        let claim = self.lighting.claim();
         let permit = LightingPermit::new(
             self,
             fresh,
@@ -255,6 +254,9 @@ impl Runtime {
                 desired: Mutex::new(None),
             }),
         );
+        let claim = self
+            .lighting
+            .claim(self.doubt_at(None, false), Some(permit.clone()));
         let result = reader.mutate(permit.clone(), deadline).await;
         verify_retained_failure(&self.fatal)?;
         if let Err(error) = result

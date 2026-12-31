@@ -399,6 +399,7 @@ async fn a_refused_store_journals_only_the_exit() {
             pid,
             session,
             progress,
+            tokio::time::Instant::now(),
         )
     };
     let record =

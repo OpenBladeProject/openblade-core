@@ -246,3 +246,42 @@ pub(crate) fn content_identity(files: &[Content<'_>]) -> String {
         .collect();
     format!("SHA256:{digest}")
 }
+
+/// `content_identity` over each locked file's path, handle and length.
+pub(crate) fn locked_identity<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a std::fs::File, u64)>,
+) -> std::io::Result<String> {
+    let contents = files
+        .into_iter()
+        .map(|(path, file, length)| {
+            Ok(Content {
+                path,
+                length,
+                hash: content_hash(file, length)?,
+            })
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    Ok(content_identity(&contents))
+}
+
+/// The SHA256 of a verified file's `length` bytes, read from the handle that
+/// has denied writers since before the file was verified. A range that another
+/// user locked is read like the rest (`Unlocked`).
+pub(crate) fn content_hash(file: &std::fs::File, length: u64) -> std::io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut hash = Sha256::new();
+    let content = crate::windows_protected_path::Unlocked::new(file);
+    if std::io::copy(&mut content.take(length), &mut hash)? != length {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "A locked driver API file changed while its identity was read.",
+        ));
+    }
+    if file.metadata()?.len() != length {
+        return Err(std::io::Error::other(
+            "A locked driver API file changed during verification.",
+        ));
+    }
+    Ok(hash.finalize().into())
+}

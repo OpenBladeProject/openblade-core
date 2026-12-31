@@ -96,6 +96,11 @@ impl Queue {
         }
     }
 
+    /// Nothing more is taken: the final reset is next, or was.
+    pub(crate) fn closed(&self) -> bool {
+        self.stopping
+    }
+
     /// The queue closed and its final reset was taken.
     pub(crate) fn done(&self) -> bool {
         self.stopping && !self.reset_pending && self.pending.is_empty()

@@ -112,7 +112,7 @@ impl Runtime {
                 // the controller leaves, and startup ends.
                 #[cfg(feature = "service-profile-triggers-v1")]
                 if is_competing_controller(&error) {
-                    self.drop_for_controller(&sid, caller.session);
+                    self.drop_for_controller(&sid, caller.session, &error);
                 }
                 return Ok(Updated::refused(self.refused_capture(
                     reader,

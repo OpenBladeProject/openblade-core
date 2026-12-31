@@ -278,8 +278,9 @@ jobs, with or without the query, keep at most one answered ID per command out
 of the pool and never exhaust it at any interval (`transaction_tests`). A read
 whose exchange keeps failing quarantines one ID each time: about 253 failed
 reads exhaust the pool (about 173 after a start whose journal seeds the full
-80 IDs, see below), 8.5 minutes at the 2 s subscription poll or 21 minutes
-at 5 s. Before reclamation the pool ran out after
+80 IDs, see below). That would be 8.5 minutes at the 2 s subscription poll, so
+unanswered reads [pause](#phase-10n-ownership-binding) and the
+pool lasts over 20 hours. Before reclamation the pool ran out after
 about 15 minutes 45 seconds of one job every 15 seconds. The packaging refusal
 is unchanged.
 
@@ -433,7 +434,16 @@ within the interval, every 15 s brings one `00/84` exchange, with a reader
 stop and restart and their fresh admissions, when the keyboard is already in
 Driver mode. With no ObserveState in the last 5 s the device is unverified and
 a due step starts no job. A step failure continues the
-loop, and only fatal admission evidence stops the Service. A tick that finds a
+loop, and only fatal admission evidence stops the Service. After a step whose
+read or write got no reply, the next ones read and write nothing for 15 s, then
+30 s, doubling up to 5 minutes, since each unanswered request spends a
+transaction ID until the Service restarts (`step_spacing`). The status is
+already unknown by then. The wait ends when any read confirms the mode, when a
+thermal read is answered after one that was not, and at a session, power or
+suspend notice; the next step then runs at its usual time, and if it gets no
+reply either, the one after it 15 s later. The release to
+Normal at a suspend and at Stop does not wait. Managed's step runs every 15 s
+all the same, because its IDs start again with each session. A tick that finds a
 request holding the mutation gate tries again at the next tick. A
 recovery-only read lease never activates a write, so the step does not run
 there at all.
@@ -512,17 +522,17 @@ replace returned `Ok`, so memory never runs ahead of the file.
   reopens it: after an error the file may hold the old record or the new one.
   A record that cannot be read or is refused (corrupt, another version, a
   leftover stage) closes it at load and is kept byte for byte; startup does
-  not fail. A closed owner runs no acquire, maintain or release write, and
-  the status projects confirmed reads only. Stop still has to know whether the
-  keyboard was left in Driver mode. Beside a record that could not be read it
-  makes one `00/84` read under its ordinary cleanup admission, and no setter
-  (`DriverModePermit::check`). Normal means nothing was left on: Stop succeeds
-  and the record stays as it is. Driver, or a read that failed or was refused,
-  fails the Stop, which names the unread record. Setup refuses that record
-  either way
-  ([by hand](windows-rust-thermal-history.md#clearing-an-unreadable-record-by-hand)). A settle whose custody admission
-  is refused before anything is written leaves the record, and its doubt, as
-  they are without closing it.
+  not fail. After a clean end, the stage of an interrupted replace is removed
+  before the load, because its setter was never sent. A closed owner runs no
+  acquire, maintain or release write, and the status projects confirmed reads
+  only. Stop still has to know whether the keyboard was left in Driver mode.
+  Beside a record that could not be read it makes one `00/84` read under its
+  ordinary cleanup admission, and no setter (`DriverModePermit::check`). Normal
+  means nothing was left on: Stop succeeds and the record stays as it is.
+  Driver, or a read that failed or was refused, fails the Stop, which names the
+  unread record. Setup refuses that record either way. A settle whose custody
+  admission is refused before anything is written leaves the record, and its
+  doubt, as they are without closing it.
 - An intent is resolved read-only, never replayed. An intent a later process
   loads is resolved by that process's first due step with one `00/84` read
   and no `00/04` (`resolve_indeterminate`), and that job also activates the
@@ -534,15 +544,13 @@ replace returned `Ok`, so memory never runs ahead of the file.
   left is resolved from the read cadence, as below. While a release intent
   stands, every release reports `Uncertain` and sends nothing.
 
-Setup refuses to retire the custody or hand back while an intent record is
-present, and keeps its bytes; an `Owned` record is only reported. Letting
-managed resolve an intent at handback, a v2 handback item with a managed
-read-before-write, is a separate follow-up because it changes the managed
-Service and needs a versioned header. Until then an intent left by the last
-native Stop blocks retirement until a native Service resolves it. Setup also
-refuses an unreadable or unknown record and a leftover record stage, and it
-refuses to install any build over a record or its stage, because no packaged
-build can open the owner custody over them. See "Keyboard Driver-mode record
+Setup hands an intent or an `Owned` record to managed in a schema 2 handback
+record, keeps its bytes and retires the custody. Managed reads the keyboard
+mode before it writes it, so an intent whose setter may have reached firmware
+needs nothing more. Setup refuses an unreadable or unknown record and ignores
+the stage of a replace that never finished. It refuses to install any build over
+a record or its stage, because no packaged build can open the owner custody over
+them. See "Keyboard Driver-mode record
 in Setup" in `windows-rust-thermal-history.md`.
 
 ##### Cleanup admission
@@ -689,7 +697,10 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
 - A release job whose caller was dropped, as by a Stop during the low-power
   release, stays registered. The next release joins it with the active work
   and reads how far it got before it decides anything.
-- A process whose read lease is recovery-only cannot write.
+- A process whose read lease is recovery-only cannot write. The
+  display-brightness input does not pass that lease's mailbox lane, so its
+  press checks the lease itself, at its admission and again just before the
+  IOCTL. A release still goes, so a key left down comes up.
 
 Managed retries the keyboard release once after the fan handback when the fan
 guardian blocked it and the handback cleared that block
@@ -902,8 +913,8 @@ Known limits, pinned by tests and left for the attended checks below:
   can resolve it, and no client runs at the logon screen. The first client
   read after sign-in resolves it, and that settle needs no console user
   (`a_fast_startup_release_intent_waits_for_a_client_read`). Until then
-  every release reports `Uncertain` and sends nothing, Setup refuses
-  retirement and handback, and a full shutdown leaves the intent for the
+  every release reports `Uncertain` and sends nothing, Setup hands the
+  intent to managed, and a full shutdown leaves the intent for the
   next process, whose first console-captured step resolves it read-only if
   that process follows a clean end.
 
@@ -1427,8 +1438,9 @@ Known differences from managed:
   withdraws the verification, as managed's `ObservationFailureThreshold`
   does; a stalled enumeration is no probe. The Service owes itself one
   read-only observation under each new read admission, and while the device
-  is unverified and the probe finds it, at most one every 15 s; none in
-  steady state. Native also withdraws it in low power. See
+  is unverified and the probe finds it, at most one every 15 s, and less often
+  while unanswered reads pause; none in steady state. Native also withdraws
+  it in low power. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
 - One observation or write job uses the device at a time (the read lane,
   `ReadSource::enter_observation`). An ObserveState that finds another job on
@@ -1800,6 +1812,10 @@ Native differs from managed in these ways, each failing safe:
   keyboard Driver-mode owner (`service-keyboard-driver-mode-v1`). Without it,
   a usage held across a suspend is released by the next request or by Stop.
 - SYSTEM is refused as "The active interactive Windows user is required."
+- A release that no press of this Service process owes, such as the key-up of
+  a press the process before it sent, is refused while this process may not
+  write yet. The driver cannot say whether the usage is still asserted, so the
+  release is otherwise sent as managed sends it.
 - A Stop or a confirmed suspend ends a brightness request still waiting, and
   its release does not take the operation gate.
 - A pending neutralization is retried once every 15 s, also while the
@@ -1891,12 +1907,13 @@ handoff directly, and its writes touch none of the one-shot controls.
 The feature adds the capability marker `service-one-shot-laptop-controls-v1`
 after keyboard lighting's. Both package readers refuse the feature and the
 marker by name ("One-shot laptop controls are not admitted for packaging.").
-Admission is blocked by the handback: native keeps its record in its own
-custody store, the native handback document has no one-shot family
-(`WindowsNativeHandback.cs` admits performance, HyperBoost, fan, battery and
-temporary charge), and managed does not read native's record, so a pending
-entry would be lost when managed takes over. Admitting the feature needs that
-family in managed first. The feature is source-reviewed and has not been run
+Native keeps its record in its own custody store. Its document is managed's, with
+the run that made each request. A handback carries the
+entries once, and managed takes them into its own record
+([thermal history](windows-rust-thermal-history.md#native-to-managed-handback)).
+Setup installs a later native build over the record only if that build has the
+feature and the record's format, and nothing in the record is in doubt
+([how](windows-rust-thermal-history.md#keyboard-driver-mode-record-in-setup)). The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
 
 #### Firmware compatibility override
@@ -2130,9 +2147,65 @@ the only protection. Managed restarts its finite IDs at 1 for every reopened
 session after a poisoned one; native does not, because the mailbox outlives
 the handle and the process.
 
-A read whose exchange keeps failing still spends one ID per job. A thermal,
-battery or temporary-charge request then refuses with its transaction-capacity
-reason, even when the baseline read is the first reservation to fail; read jobs
+A read whose exchange keeps failing still spends one ID per job, so ordinary
+thermal reads pause from the second in a row that was sent and not answered:
+15 s, doubling with each further one up to 5 minutes (`thermal_pause`). One
+missed reply alone pauses nothing, and the next poll reads again. A confirmed
+read ends the pause. One pause covers the tray's polls and the Service's own
+reads. So a laptop that answers again is noticed up to 5 minutes late. After a
+session, power or suspend notice it is 15 s: the first unanswered read after
+one waits only that long, and the next goes on where the pause was, which costs
+at most one more ID for each notice. On a device that answers nothing, the 254
+IDs last over 20 hours for these reads alone. Managed has no such pause, since
+it starts its IDs again with each session.
+
+A laptop without a reviewed usage pair has the pause of its
+[kept collection](windows-native-model-contracts.md#transaction-ids-on-the-1f-models)
+instead, and never both. It starts after the first failure, and a notice does not
+shorten it. With 31 IDs, a collection that never answers is read for 1 hour and
+48 minutes with Custom levels and maximum fans, 1 hour and 53 minutes with Custom
+levels alone, and 1 hour and 58 minutes without Custom.
+
+Two loops write by themselves and would otherwise try again every second or
+two: the [fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back) and
+[HyperBoost's exit after the cooling pad left](windows-native-thermal-mutation.md#exit-after-the-pad-left).
+While a request of theirs gets no reply, they wait 1, 2, 4, 8 and then 15 s
+between tries, the exit at least its usual 2 s (`step_spacing`). A notice starts
+that wait over in the same way. With an active
+curve the 254 IDs then last 62 minutes instead of a few.
+
+The keyboard Driver-mode owner reads `00/84` twice in 15 s with the special
+keys composed, so alone it would use the 254 IDs in about half an hour. After a
+step the device did not answer, its next one waits 15, 30, 60, 120, 240 and
+then 300 s. The IDs then last over 20 hours beside nothing else, 10 hours
+beside a client that polls, and 57 minutes beside that client and an active
+curve. See [the owner's step](#keyboard-driver-mode-ownership).
+
+One case has no wait of its own: automatic Fan Stop tries to enter once the
+laptop has been cool for its set time, 30 s by default and 1 s at the least,
+and only while the last adapter reading is under 15 s old, so a device that
+stops answering costs it one try, or up to 15 at the 1 s setting.
+
+The look at an [interrupted fan change](windows-rust-native-fans.md#interrupted-fan-changes) keeps
+its fixed 15 s while the change is open, because every other write waits for it.
+On a device that answers nothing it uses up the 254 IDs in about an hour.
+
+- These read at once, and count when they are not answered: an ObserveState
+  that asks for no live reading (the tray's "Check current state", and the
+  Session Agent's one read after an unclear shortcut); the first read under a
+  new read admission; and a change, with its own preread and readback. The
+  tray's polls always ask for a live reading, which is how the Service tells
+  them apart.
+- A read that sent nothing, got a complete reply that confirms nothing, was
+  canceled before its deadline or lost its admission neither starts nor
+  lengthens the pause. A canceled read may still have spent an ID.
+- A poll during the pause sends nothing and is answered as one whose read
+  failed: with battery power, temperatures and a fan pair still inside its
+  retention, over the last status. It is never shown as a fresh read and is
+  not counted as a read failure.
+
+Once the IDs are used up, a thermal, battery or temporary-charge request
+refuses with its transaction-capacity reason, even when the baseline read is the first reservation to fail; read jobs
 publish no reading. Pinned records no longer exhaust the pool. A fan record's
 pins return once a durable row closes it: its own Automatic proof (50 or 51),
 its known-unsubmitted Prepared row (6), or a newer owner's 30 or 50 row. A
@@ -2293,7 +2366,11 @@ projections are in `service_status/observation.rs`.
 - An intent row whose save could not be confirmed, a journal that cannot be
   read and files of a roll that it does not explain name all three.
 - An uncertain GPU clock submission names Performance.
-- A latched lighting doubt names Lighting (3).
+- A lighting write in doubt names Lighting (3) for as long as it holds
+  automatic lighting back, also after a read
+  ([A lighting write in doubt](windows-native-lighting.md#a-lighting-write-in-doubt)).
+  It blocks nothing. The Agent's Windows power mode waits only for Performance
+  and its performance shortcut only for Performance and Fans, as managed's do.
 - A write that is still running, a failed save and a failed preparation name
   nothing: none is a submission in doubt. Writes stay blocked for the last two.
 
@@ -2315,17 +2392,19 @@ Differences from managed:
   from an inactive session but leaves these.
 - A row stays unsettled until a write reconciles it, so the member outlasts
   managed's, which an independent readback clears.
-- Lighting does not set `writesBlocked`, where managed folds it in. Native
-  resolves a lighting doubt only at the next lighting request, and a blocked
-  status would disable the controls that send one.
+- Lighting does not set `writesBlocked`, where managed folds it in. The user's
+  next lighting request is what ends a lighting doubt at the same power source,
+  and a blocked status would disable the controls that send one.
 - Managed keeps its published status while an observation is late, without a
   limit. Native shows clients the last completed observation for at most 30 s
   after it completed, and ends it at a session, suspend or resume notice (a
   power-setting notice, such as the display turning off, does not end it). See
   [a late status refresh](#a-late-status-refresh).
 - Managed counts a read failure at its next observation, which the tray or the
-  periodic loop asks for. A verified native device whose read failed owes one
-  read every 15 s until it succeeds or the third fails.
+  periodic loop asks for. A verified native device whose read failed owes the
+  next one when the pause after a failed read ends, until one succeeds or the
+  third fails. With an unanswering device that is about 45 to 55 s, where
+  managed's third failed poll takes a few seconds.
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
 - `serviceVersion` is managed's for a Stable package (`X.Y.Z+<rev>`) and a Nightly

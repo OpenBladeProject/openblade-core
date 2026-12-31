@@ -675,7 +675,10 @@ impl Runtime {
             // and nothing is kept owed for after it leaves, which would
             // overwrite what the user chose there (module comment).
             Err(error) if is_competing_controller(&error) => {
-                self.drop_for_controller(&sid, session);
+                self.drop_for_controller(&sid, session, &error);
+                // The user may let OpenBlade light the keyboard beside it.
+                #[cfg(feature = "service-lighting-restore-v1")]
+                self.owe_lighting_beside_controller(reader, &sid, session)?;
                 return Ok(Attempt::Done(None));
             }
             // A locked or switched session, an unknown AC line status, or a
@@ -914,6 +917,8 @@ impl Runtime {
     pub(in super::super::super) fn restart_drift(&self) {
         *self.drift.lock().unwrap() = Default::default();
         self.restart_battery();
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.restart_lighting();
         self.startup.borrow_mut().clear();
     }
 

@@ -380,16 +380,16 @@ public sealed class OpenBladeSignedReleaseVerifierTests
         }
 
         internal static TestRelease CreateWithInstallerBytes(byte[] installerBytes,
-            string? sourceRevision = null, string version = "65535.1.2.3")
+            string? sourceRevision = null, string version = "65535.1.2.3", long sequence = 1)
         {
             string installerSha256 = Convert.ToHexStringLower(SHA256.HashData(installerBytes));
-            return CreateCore(installerBytes.Length, installerSha256, installerBytes, sourceRevision, version);
+            return CreateCore(installerBytes.Length, installerSha256, installerBytes, sourceRevision, version, sequence);
         }
 
         private static TestRelease CreateCore(
             long installerSize,
             string installerSha256,
-            byte[] installerBytes, string? sourceRevision = null, string version = "65535.1.2.3")
+            byte[] installerBytes, string? sourceRevision = null, string version = "65535.1.2.3", long sequence = 1)
         {
             ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             byte[] subjectPublicKeyInfo = signingKey.ExportSubjectPublicKeyInfo();
@@ -401,7 +401,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
                 SigningKeyCurve = OpenBladeReleaseManifestCodec.SigningKeyCurve,
                 SigningKeyId = signingKeyId,
                 InstallationId = new Guid("11111111-1111-1111-1111-111111111111"),
-                Sequence = 1,
+                Sequence = sequence,
                 Channel = OpenBladeReleaseManifestCodec.LocalDevChannel,
                 Product = OpenBladeReleaseManifestCodec.Product,
                 Version = version,

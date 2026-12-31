@@ -703,7 +703,7 @@ impl Runtime {
             Err(error) => {
                 #[cfg(feature = "service-profile-triggers-v1")]
                 if is_competing_controller(&error) {
-                    self.drop_for_controller(sid, session);
+                    self.drop_for_controller(sid, session, &error);
                 }
                 return Ok(Err(self.refused_capture(
                     reader,

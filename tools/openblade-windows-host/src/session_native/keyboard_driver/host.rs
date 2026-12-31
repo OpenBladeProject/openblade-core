@@ -25,8 +25,8 @@ use super::{
     arguments::{self, Arguments, Backend, INPUT, Mode, RAZER_DRIVER, WORKER},
     preference,
     process::{
-        self, Event, Job, Ownership, Process, SharedProgress, admission_name, exclusion_names,
-        heartbeat_name, progress_name, start_name, stop_name, trusted_parent,
+        self, Event, Job, Ownership, Process, SharedProgress, exclusion_names, heartbeat_name,
+        progress_name, progress_window_name, start_name, stop_name, trusted_parent,
     },
     publish::DriverPublish,
     supervisor::{
@@ -179,7 +179,7 @@ fn run_worker(
     }
     let link = WindowsLink(Rc::new(LinkParts {
         heartbeat: Event::open(&heartbeat_name(arguments.parent))?,
-        admission: Event::open(&admission_name(arguments.parent))?,
+        progress_window: Event::open(&progress_window_name(arguments.parent))?,
         // A missing record only loses diagnostics.
         progress: RefCell::new(
             SharedProgress::open(&progress_name(arguments.parent))
@@ -258,7 +258,7 @@ fn run_supervisor(
     };
     let name = joint_name(session);
     let code = Supervisor::new(
-        &mut SupervisorMachine,
+        &mut SupervisorMachine::default(),
         &mut workers,
         &mut store,
         &mut host,
@@ -289,7 +289,7 @@ struct WindowsLink(Rc<LinkParts>);
 struct LinkParts {
     signals: Signals,
     heartbeat: Event,
-    admission: Event,
+    progress_window: Event,
     progress: RefCell<Option<Progress<SharedProgress>>>,
     store: RefCell<Directory>,
     evidence: String,
@@ -304,11 +304,11 @@ impl Link for WindowsLink {
         self.0.heartbeat.set();
     }
 
-    fn admitting(&self, open: bool) {
+    fn progress_window(&self, open: bool) {
         if open {
-            self.0.admission.set();
+            self.0.progress_window.set();
         } else {
-            self.0.admission.reset();
+            self.0.progress_window.reset();
         }
     }
 
@@ -370,7 +370,7 @@ impl run::Host for WindowsHost {
 /// Managed `WorkerInfrastructure`.
 struct WorkerSignals {
     heartbeat: Event,
-    admission: Event,
+    progress_window: Event,
     start: Event,
     stop: Event,
     job: Job,
@@ -406,7 +406,7 @@ impl run::Workers for WindowsWorkers {
         let signals = (|| -> io::Result<WorkerSignals> {
             Ok(WorkerSignals {
                 heartbeat: create(heartbeat_name(supervisor), false)?,
-                admission: create(admission_name(supervisor), true)?,
+                progress_window: create(progress_window_name(supervisor), true)?,
                 start: create(start_name(supervisor), true)?,
                 job: Job::new()?,
                 stop: create(stop_name(supervisor), true)?,
@@ -443,7 +443,7 @@ impl run::Workers for WindowsWorkers {
             signals.start.reset();
             signals.stop.reset();
             signals.heartbeat.reset();
-            signals.admission.reset();
+            signals.progress_window.reset();
             if let Some(progress) = signals.progress.as_mut() {
                 progress.reset();
             }
@@ -462,9 +462,9 @@ impl run::Workers for WindowsWorkers {
         }
     }
 
-    fn admitting(&mut self) -> bool {
+    fn progress_window(&mut self) -> bool {
         self.signals()
-            .is_some_and(|signals| signals.admission.wait(0))
+            .is_some_and(|signals| signals.progress_window.wait(0))
     }
 
     fn heartbeat(&mut self, wait_ms: u32) -> bool {

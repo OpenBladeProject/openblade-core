@@ -140,7 +140,6 @@ fn a_restarted_service_writes_again_after_every_clean_end() {
             journal
         );
         store.activate_injected(reservation(EPOCH, pid)).unwrap();
-        assert!(store.activation_started());
         let rows = request(
             &nonce(EPOCH, pid),
             pid,
@@ -298,9 +297,40 @@ fn a_run_that_was_only_reserved_is_followed_by_the_next_process() {
     assert_eq!(store.last.as_ref().unwrap().sequence, 10);
 }
 
+/// The journal, or the stage beside it, that another program has open as the
+/// process starts is read once they let go. One that stays open keeps the
+/// process recovery-only, as a journal that cannot be read does.
+#[test]
+fn a_start_reads_a_journal_that_was_held_for_a_moment() {
+    const JOURNAL: &str = "thermal-mutation.journal";
+    let hold = |root: &OwnerRoot, for_a_moment: bool| {
+        let holder = File::open(root.path(JOURNAL)).unwrap();
+        let time = START_TIME.mul_f32(if for_a_moment { 0.1 } else { 2.0 });
+        std::thread::spawn(move || {
+            std::thread::sleep(time);
+            drop(holder);
+        })
+    };
+    let root = OwnerRoot::new("continuity-held");
+    let mut first = root.store().unwrap();
+    first.activate_injected(reservation(EPOCH, 1)).unwrap();
+    append(&first, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
+    first.retire_unhurried().unwrap();
+    drop(first);
+    for (for_a_moment, expected) in [(true, None), (false, Some(Unclean::ThermalHistory))] {
+        let mut store = root.store().unwrap();
+        let holder = hold(&root, for_a_moment);
+        let started = Instant::now();
+        assert_eq!(found(true, &mut store), expected);
+        assert!(for_a_moment || started.elapsed() >= START_TIME);
+        drop(store);
+        holder.join().unwrap();
+    }
+}
+
 /// A run that became Active and did not reach Retired is never continued:
 /// not by the next process, and not by any process after it. The refused
-/// activation publishes nothing and does not count as started.
+/// activation publishes nothing.
 #[test]
 fn an_unretired_run_keeps_every_later_process_recovery_only() {
     for (tag, phases) in [("active", &RUN[..2]), ("retiring", &RUN[..3])] {
@@ -315,10 +345,8 @@ fn an_unretired_run_keeps_every_later_process_recovery_only() {
                 "{tag}"
             );
             assert!(store.activate_injected(reservation(EPOCH, pid)).is_err());
-            assert!(!store.activation_started());
             // Another generation's process is refused the same way.
             assert!(store.activate_injected(reservation('5', pid)).is_err());
-            assert!(!store.activation_started());
             // Nor can it retire the run for the process that left it.
             store.retire_unhurried().unwrap();
             assert_eq!(records(&root), before, "{tag}");
@@ -368,7 +396,6 @@ fn a_successor_must_be_a_new_process_of_the_same_installation() {
         let mut record = reservation('5', 3);
         edit(&mut record);
         assert!(store.activate_injected(record).is_err());
-        assert!(!store.activation_started());
     };
     // The process of the run before it, with a new nonce.
     refused(&mut store, |r| r.process = reservation('5', 2).process);
@@ -423,7 +450,6 @@ fn the_history_bound_refuses_the_run_that_would_not_fit() {
                 .activate_injected(reservation(epoch, fitting + 1))
                 .is_err()
         );
-        assert!(!store.activation_started());
     }
     let last = store.last.clone().unwrap();
     drop(store);
