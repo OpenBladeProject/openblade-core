@@ -30,8 +30,12 @@ Plugging in the charger lifts the block. The row shows what is happening now:
 - An app that opened during the block may need a restart to use the NVIDIA GPU later.
 - An allowed app can still start on the built-in graphics if it picks its graphics
   within the first tenth of a second. Close it and open it again.
-- Programs that list graphics cards or read GPU sensors can still wake the GPU briefly.
-  The block stays on unless the GPU is awake for 20 seconds.
+- Monitoring tools such as `nvidia-smi` can still wake the GPU briefly. The block stays
+  on unless the GPU is awake for 20 seconds.
+- A program that insists on the NVIDIA GPU, such as a CUDA program, gets an error instead
+  of the built-in graphics. Add it to **Allowed apps**.
+- The block saves power only when apps would otherwise wake the GPU. If nothing asks for
+  it, the GPU already sleeps.
 - OpenBlade lifts the block as soon as you connect a display. If the display stays
   blank, turn the setting off and reconnect it.
 - Leave the setting off if your laptop is set to use only the NVIDIA GPU. That GPU then
@@ -62,10 +66,28 @@ The idea of holding the driver files comes from
 ## Validation status
 
 Automated tests cover the timing, release and recovery rules, and holding ordinary
-files. The block itself has not been tested on a laptop yet. These checks remain:
+files.
 
-- new Direct3D, Vulkan, OpenGL and CUDA apps use the built-in graphics during a block;
-- power use on battery with and without the block;
+One full run on a Blade 16 (2026) (RZ09-0581, GeForce RTX 5090) on battery, on
+31 December 2026, compared the block with the normal state before and after it:
+
+| | Normal, before | Block on | Normal, after |
+| --- | --- | --- | --- |
+| Nothing asks for the GPU | 9.7 W | 10.2 W | 9.6 W |
+| A test program asks every 45 seconds | 15.2 W | 10.7 W | 15.8 W |
+
+- The idle difference is within the measurement error. With programs asking for the GPU,
+  the block saved about 4.8 W. Everyday savings are likely smaller.
+- Direct3D 11, Direct3D 12, Vulkan, CUDA and OpenCL programs that normally get the NVIDIA
+  GPU did not get it. `nvidia-smi` did.
+- An allowed app lifted the block and got the GPU, also when it asked at once. Another
+  program could use the GPU meanwhile, and the block returned after the allowed app closed.
+- The GPU woke once for 13 seconds during the block without a test program opening it. The
+  cause is unknown.
+
+These checks remain:
+
 - an external display connected to an NVIDIA-wired port during a block;
 - waking the screen in an NVIDIA-only GPU mode;
-- sleep and resume, and an NVIDIA driver update, during a block.
+- sleep and resume, and an NVIDIA driver update, during a block;
+- any other laptop.
