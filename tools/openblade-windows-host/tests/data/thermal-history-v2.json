@@ -4452,6 +4452,46 @@
    "accepted": false
   },
   {
+   "name": "a roll whose carry ends inside a row",
+   "files": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v1\n1\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\nservice-thermal-mutation-v1/rows-v1\n\n",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "step-1:0",
+     "step-1:10",
+     "step-1:11",
+     "step-1:12",
+     "step-1:13",
+     "step-1:30"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\nae77c64753686b0e23772da456ea5285b1f30b2ff75ca3cc9a2777a81ced4802\n1890\n6\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v2\nb0364393f2f28ac83fa27e6ab30b52eeaa64f39ed8e9303c5ca1a9d6932b98ae\n876acbe2c6234ed1163da91bbb7a8a2281b743f4dd7287d6839e11c25a6ed2a6\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n10083\n09b02874e520647695773963af47159d245f8c8adc32d119253fe8cf037ee20e\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "accepted": false
+  },
+  {
    "name": "a roll that carries fewer rows",
    "files": {
     "thermal-mutation.journal": [
