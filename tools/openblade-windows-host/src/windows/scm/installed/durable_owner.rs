@@ -113,9 +113,9 @@ pub(in crate::installed) struct Store {
     kept: std::cell::Cell<Option<thermal_history_store::Kept>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     segments: SegmentCount,
-    /// This process created files of a roll and has not finished it.
+    /// The change whose files this process created and has not finished.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    rolling: std::cell::Cell<bool>,
+    rolling: std::cell::Cell<Option<crate::thermal_history::Change>>,
     /// How long this process last took to authenticate every sealed segment.
     #[cfg(feature = "service-thermal-mutation-v1")]
     authenticated: std::cell::Cell<std::time::Duration>,
@@ -440,7 +440,7 @@ impl Store {
             );
         }
         // Only the process that began a roll finishes it.
-        let (view, kept) = if self.may_finish_roll() {
+        let (view, kept) = if self.may_finish_roll().is_some() {
             let (view, kept) = self.journal_view(&files)?;
             (view, Some(kept))
         } else {
@@ -451,11 +451,11 @@ impl Store {
         }
         Ok(view.physical.map(|_| view.tail))
     }
-    /// Whether an unfinished roll is this process's own. A run whose
+    /// The unfinished roll or compaction that is this process's own. A run whose
     /// retirement may have been published writes nothing any more.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    fn may_finish_roll(&self) -> bool {
-        self.rolling.get() && self.in_doubt.is_none()
+    fn may_finish_roll(&self) -> Option<crate::thermal_history::Change> {
+        self.rolling.get().filter(|_| self.in_doubt.is_none())
     }
     #[cfg(all(
         feature = "service-thermal-mutation-v1",

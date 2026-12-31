@@ -67,13 +67,13 @@ impl Backend for Memory {
         }
         Ok(b)
     }
-    fn once(&self, n: &str, b: &[u8], cut: bool) -> io::Result<()> {
+    fn once(&self, _: Change, n: &str, b: &[u8], cut: bool) -> io::Result<()> {
         if self.files.borrow().contains_key(n) != cut {
             return Err(deny());
         }
         self.write(n, b)
     }
-    fn publish_active(&self, e: Option<&[u8]>, b: &[u8], cut: bool) -> io::Result<()> {
+    fn publish_active(&self, _: Change, e: Option<&[u8]>, b: &[u8], cut: bool) -> io::Result<()> {
         if self.files.borrow().get(ACTIVE).map(Vec::as_slice) != e
             || self.files.borrow().contains_key(STAGING) != cut
         {
@@ -130,6 +130,16 @@ fn inspect(
 fn recover(
     b: &Memory,
     view: View,
+    join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+) -> io::Result<View> {
+    recover_as(b, view, Change::Full, join)
+}
+/// The same for the `change` that was begun. A process that did not begin it
+/// accepts the files as well.
+fn recover_as(
+    b: &Memory,
+    view: View,
+    change: Change,
     mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
 ) -> io::Result<View> {
     let sealed = authenticated(b, &view, &mut join)?;
@@ -137,7 +147,8 @@ fn recover(
     if left == Left::Nothing {
         return Ok(view);
     }
-    let sealed = Roll::unfinished(b, &view, &sealed, left, join)?.finish(b, &view)?;
+    Roll::explained(b, &view, &sealed, left, &mut join)?;
+    let sealed = Roll::unfinished(b, &view, &sealed, left, change, join)?.finish(b, &view)?;
     let view = active(b.read(ACTIVE, SEGMENT + 2048)?)?;
     sealed.precedes(&view)?;
     Ok(view)
@@ -639,16 +650,19 @@ fn v2_histories_match_the_managed_reader() {
 fn rows_in(bytes: &[u8]) -> usize {
     bytes.iter().filter(|b| **b == b'\n').count()
 }
-/// The operation the vectors describe, begun on the files before it.
-fn begin(b: &Memory, kind: &Value) -> io::Result<Sealed> {
+/// The change that a case of the vectors describes.
+fn change(case: &Value) -> Change {
+    if case["kind"] == "roll" {
+        Change::Split
+    } else {
+        Change::Compaction
+    }
+}
+/// It, begun on the files before it.
+fn begin(b: &Memory, case: &Value) -> io::Result<Sealed> {
     let view = read_view(b)?;
     let sealed = authenticated(b, &view, &mut |_, _| Ok(()))?;
-    let roll = if kind == "roll" {
-        Roll::split(&sealed, &view, |_, _| Ok(()))?
-    } else {
-        compacted(&sealed, &view, |_, _| Ok(()))?.ok_or_else(deny)?
-    };
-    roll.finish(b, &view)
+    Roll::of(change(case), &sealed, &view, |_, _| Ok(()))?.finish(b, &view)
 }
 /// Each split roll and compaction leaves the files the vectors say, with
 /// the same live owners, and every state a cut one leaves is finished to
@@ -663,7 +677,7 @@ fn v2_operations_match_the_managed_reader_at_every_cut() {
         let name = &case["name"];
         let (before, after) = (files_of(&v, &case["before"]), files_of(&v, &case["after"]));
         let whole = holding(&before);
-        begin(&whole, &case["kind"]).unwrap_or_else(|error| std::panic!("{name}: {error}"));
+        begin(&whole, case).unwrap_or_else(|error| std::panic!("{name}: {error}"));
         assert_eq!(*whole.files.borrow(), after, "{name}");
         let live = |b: &Memory| {
             let view = read_view(b).unwrap();
@@ -681,12 +695,13 @@ fn v2_operations_match_the_managed_reader_at_every_cut() {
             for again in [0, cut / 2 + 1, cuts] {
                 let b = holding(&before);
                 b.cut.set(cut);
-                assert!(begin(&b, &case["kind"]).is_err());
+                assert!(begin(&b, case).is_err());
                 b.step.set(0);
                 b.cut.set(again);
-                let _ = recover(&b, read_view(&b).unwrap(), |_, _| Ok(()));
+                let own = || recover_as(&b, read_view(&b)?, change(case), |_, _| Ok(()));
+                let _ = own();
                 b.cut.set(0);
-                let view = recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
+                let view = own().unwrap();
                 inspect(&b, &view, |_, _| Ok(())).unwrap();
                 let nothing = cut == 1;
                 let files = if nothing { &before } else { &after };
@@ -718,9 +733,9 @@ fn states(v: &Value, case: &Value) -> Vec<(Vec<String>, Files)> {
         })
         .collect()
 }
-/// A full roll that seals something live is finished as one, also where a
-/// split roll could start. While its segment holds no more than the split
-/// one's, either makes room, and what is live then stays in the journal.
+/// A full roll that seals something live is finished as one from every cut, also
+/// where its segment is still so short that a split roll leaves it too: a split
+/// one would make less room, with a record that nothing may write yet.
 #[test]
 fn a_full_roll_over_something_live_is_finished_as_one() {
     let v = v2();
@@ -739,9 +754,7 @@ fn a_full_roll_over_something_live_is_finished_as_one() {
                 let b = holding(&files);
                 let view = recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
                 inspect(&b, &view, |_, _| Ok(())).unwrap();
-                if names.len() > 1 {
-                    assert_eq!(*b.files.borrow(), after, "{name}: {names:?} {cut}");
-                }
+                assert_eq!(*b.files.borrow(), after, "{name}: {names:?} {cut}");
                 files = states(&v, case).swap_remove(names.len() - 1).1;
             }
         }
@@ -754,8 +767,16 @@ fn files_that_no_cut_of_a_v2_operation_leaves_are_refused() {
     let v = v2();
     let refused = |case: &Value, what: &str, files: &BTreeMap<String, Vec<u8>>| {
         let b = holding(files);
-        let result = recover(&b, read_view(&b).unwrap(), |_, _| Ok(()));
-        assert!(result.is_err(), "{}: {what}", case["name"]);
+        let view = read_view(&b).unwrap();
+        let sealed = authenticated(&b, &view, &mut |_, _| Ok(())).unwrap();
+        if let Ok(left) = b.namespace(view.sequence) {
+            let read = Roll::explained(&b, &view, &sealed, left, |_, _| Ok(()));
+            assert!(read.is_err(), "{}: {what}", case["name"]);
+            for own in [Change::Full, Change::Split, Change::Compaction] {
+                let own = Roll::unfinished(&b, &view, &sealed, left, own, |_, _| Ok(()));
+                assert!(own.is_err(), "{}: {what}", case["name"]);
+            }
+        }
         assert_eq!(*b.files.borrow(), *files, "{}: {what}", case["name"]);
     };
     for case in admitted(&v, "operations") {
@@ -767,8 +788,23 @@ fn files_that_no_cut_of_a_v2_operation_leaves_are_refused() {
             let mut any = files.clone();
             any.get_mut(last).unwrap().fill(0);
             let b = holding(&any);
-            recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
+            let own = recover_as(&b, read_view(&b).unwrap(), change(case), |_, _| Ok(()));
+            own.unwrap();
             assert_eq!(*b.files.borrow(), files_of(&v, &case["after"]));
+            // The files of one change are not another's to finish, except that a
+            // short segment is any roll's where nothing holds the fans, and that a
+            // split roll which carries nothing is the full one.
+            let after = read_view(&holding(&files_of(&v, &case["after"]))).unwrap();
+            let carries = !after.tail.is_empty();
+            for other in [Change::Full, Change::Split, Change::Compaction] {
+                let b = holding(&files);
+                let left = b.namespace(view.sequence).unwrap();
+                let sealed = authenticated(&b, &view, &mut |_, _| Ok(())).unwrap();
+                let own = Roll::unfinished(&b, &view, &sealed, left, other, |_, _| Ok(()));
+                let either = !carries || left == Left::Roll(1) && !fans;
+                let full = left != Left::Compaction && other == Change::Full && either;
+                assert_eq!(own.is_ok(), other == change(case) || full, "{other:?}");
+            }
             let mut long = files.clone();
             let file = long.get_mut(last).unwrap();
             file.push(0);
@@ -799,7 +835,7 @@ fn files_that_no_cut_of_a_v2_operation_leaves_are_refused() {
         } else {
             STAGING.into()
         };
-        assert!(begin(&holding(&files), &case["kind"]).is_err());
+        assert!(begin(&holding(&files), case).is_err());
         files.insert(file, Vec::new());
         refused(case, "a file beside it", &files);
     }

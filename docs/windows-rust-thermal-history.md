@@ -85,7 +85,8 @@ operation or unavailable reservation fails before Prepared and before firmware i
 
 Both readers also take two changes that make room while something is still live:
 held manual fans, a temporary full charge or owned HyperBoost. Nothing writes them
-yet. Every byte follows from the active journal and the segments before it.
+yet: requests begin full rolls only, and a process finishes only the kind of change
+that it began. Every byte follows from the active journal and the segments before it.
 
 **Split roll.** The segment ends at the last row that settled with nothing live
 after it. The rows behind it are carried into the new journal byte for byte, so
@@ -131,10 +132,10 @@ checkpoint keeps the count and the digest as OpenBlade.ThermalCheckpoint.v2, bet
 the row count and the contract. A v2 active journal or checkpoint names at least one
 request; without one the v1 record is written.
 
-The vectors in thermal-history-v2.json pin both readers: the result of each
-change, every cut of it, and histories that break one rule each. They derive from
-this section and from neither reader. An older reader refuses each v2 record by its
-header.
+The vectors in thermal-history-v2.json pin both readers: the result of each change,
+every cut of it, and histories that break one rule each. generate-thermal-history-v2.js
+beside them writes them from this section and from neither reader. An older reader
+refuses each v2 record by its header.
 
 ### Temporary-charge source cancellation IDs
 
@@ -255,17 +256,25 @@ judge those files the same way, from the journal alone:
 - Every file but the last holds exactly the bytes that follow from the journal.
   The last was being written, so it may hold anything up to its full length, or
   nothing.
-- The journal ends in a settled row, has a row after which nothing was live, and
-  there is no thermal-mutation.journal.pending. A roll never starts otherwise, so an
-  open row or a staged one is never hidden behind it.
+- The journal ends in a settled row and there is no
+  thermal-mutation.journal.pending. A roll never starts otherwise, so an open row or a
+  staged one is never hidden behind it.
+- The journal has the row where such a roll ends. A full roll ends at the last row and
+  needs only that no fans are held: a charge or HyperBoost that is live is sealed with
+  the rest, also from the first row on. An exit of owned HyperBoost makes such a roll
+  once refused exits have used its reserve, and so does a request beside a charge that
+  an earlier run turned on. A split roll needs a row after which nothing was live.
 
-A roll of the whole journal while a charge or HyperBoost is live is read as one where
-its segment is longer than a split roll's. An exit of owned HyperBoost makes one once
-refused exits have used its reserve.
+The finished segment tells the two apart. One that is still being written, with no
+checkpoint beside it, may be either's. The process that began the roll remembers which
+it was and finishes that one (`Roll::unfinished`). Every other reader counts it as the
+full one's unless fans are held (`Roll::explained`), gets nothing to finish, and writes
+nothing. So a short segment never asks for a build that reads the records of format 2,
+and no process turns another one's full roll into a split one.
 
 A compaction writes only thermal-mutation.journal.rollover. That file without a
 segment, checkpoint and roll file is a compaction's, and is judged by the same
-rules: the journal ends in a settled row and has a step to take out.
+rules: the journal ends in a settled row, holds the fans and has a step to take out.
 
 | Who finds them | What it does |
 | --- | --- |
@@ -318,10 +327,10 @@ Rows are never lost or counted twice: the finished segment and the carried rows
 are exactly the rows of the old journal, and the generation commitment follows
 the rows, not the files. A compaction takes rows out of its own run only, so the
 commitment of a run that ended does not change. Beside a cut compaction Setup
-commits to the rows that finishing it leaves, because the next Service that writes
-finishes it first. Files that break any of the rules above refuse everywhere and stay as
-they are, with the reason that they are files of a roll that the journal does
-not explain. A stage named thermal-mutation.journal.pending always preserves
+commits to the rows that finishing it leaves, so its proof holds before and after.
+Today only the process that began it finishes it. Files that break any of the rules
+above refuse everywhere and stay as they are, with the reason that they are files of
+a roll that the journal does not explain. A stage named thermal-mutation.journal.pending always preserves
 possible firmware-submission ambiguity; no roll starts beside it, consumes it,
 deletes it or reclassifies it. Finishing a roll sends no firmware command,
 publishes no Retired record and replays nothing.
@@ -461,7 +470,8 @@ owner-record SHA-256 extends it. Physical boundaries do not affect this digest.
 OpenBlade.ThermalHistory.v1 commits sequence, checkpoint head and exact physical
 active digest (or explicit known-empty). Beside an unfinished roll it is
 OpenBlade.ThermalHistory.v2, with the digest of each of the roll's files after
-them. OpenBlade.NativeOwnerHistory.v2 commits
+them, and beside an unfinished compaction OpenBlade.ThermalHistory.v3, with the digest
+of its stage. OpenBlade.NativeOwnerHistory.v2 commits
 the legacy owner-chain commitment and fresh thermal commitment. Truly no-thermal
 history keeps its existing v1 owner commitment.
 

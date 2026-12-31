@@ -7,10 +7,18 @@ use super::*;
 /// `once` and `publish_active` make their file new, and fail where it exists.
 /// With `cut` it must exist instead, as an unfinished roll or compaction left
 /// it (`Roll::unfinished`), and its bytes are written again from the start.
+/// `change` is the one that the file belongs to: whoever made a file remembers
+/// it, because the files of a cut one do not always say which it was.
 pub trait Backend {
     fn read(&self, name: &str, max: usize) -> io::Result<Option<Vec<u8>>>;
-    fn once(&self, name: &str, bytes: &[u8], cut: bool) -> io::Result<()>;
-    fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8], cut: bool) -> io::Result<()>;
+    fn once(&self, change: Change, name: &str, bytes: &[u8], cut: bool) -> io::Result<()>;
+    fn publish_active(
+        &self,
+        change: Change,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+        cut: bool,
+    ) -> io::Result<()>;
     /// Refuses every name but the files of the segments up to `sequence`, all
     /// of them there, and the files an operation that was cut off left.
     fn namespace(&self, sequence: u64) -> io::Result<Left>;

@@ -37,7 +37,7 @@ fn seal(store: &Store, number: u64) {
     let tail = store.journal_read(false).unwrap();
     let after = store.journal_reserve(tail.as_deref(), SEGMENT).unwrap();
     assert_eq!(after.as_deref(), Some(&[][..]));
-    assert!(!store.rolling.get());
+    assert!(store.rolling.get().is_none());
 }
 /// A history of requests 1 to `segments`, each its own sealed segment, and
 /// the process that wrote it.
@@ -386,7 +386,7 @@ fn the_process_that_rolled_finishes_its_roll_from_every_cut() {
     for boundary in ROLL {
         let (root, store) = interrupted("history-roll-cut", boundary);
         assert_eq!(store.journal_read(false).unwrap().as_deref(), Some(&[][..]));
-        assert!(!store.rolling.get(), "{boundary}");
+        assert!(store.rolling.get().is_none(), "{boundary}");
         assert_eq!(held(&store), 6, "{boundary}");
         append(&store, &request(3, CONFIRMED)).unwrap();
         drop(store);
@@ -512,13 +512,13 @@ fn only_what_a_cut_of_this_roll_leaves_is_accepted() {
     assert_eq!(cases.iter().filter(|(.., accepted)| *accepted).count(), 12);
     for (case, left, accepted) in &cases {
         put(left);
-        store.rolling.set(true);
+        store.rolling.set(Some(Change::Full));
         let (outcome, after) = read(&store);
         assert_eq!(outcome.ok(), accepted.then(Vec::new), "{case}");
         assert_eq!(&after, if *accepted { &whole } else { left }, "{case}");
         // The same files are no roll of this process once its own is done.
         put(left);
-        store.rolling.set(false);
+        store.rolling.set(None);
         assert!(read(&store).0.is_err(), "{case}");
         assert_eq!(&files(&root), left, "{case}");
     }
@@ -660,7 +660,7 @@ fn a_stop_finishes_the_roll_that_a_request_could_not() {
         );
         assert!(prepare(&storage, 2).is_err());
         let mut own = store.lock().unwrap();
-        assert!(own.may_finish_roll(), "a request finished it");
+        assert!(own.may_finish_roll().is_some(), "a request finished it");
         assert_eq!(active(&root), rows);
         if held {
             // The other program outlasts one Stop, which says so.
@@ -930,9 +930,9 @@ fn a_second_try_keeps_to_its_time_and_to_its_own_roll() {
     store.authenticated.set(took);
 
     // The roll is another process's as soon as this one did not begin it.
-    store.rolling.set(false);
+    store.rolling.set(None);
     assert!(again(later()).is_err());
-    store.rolling.set(true);
+    store.rolling.set(Some(Change::Full));
     assert_eq!(files(&root), before);
     assert_eq!(again(later()).unwrap(), Some(vec![]));
     drop(store);
@@ -1014,7 +1014,7 @@ fn a_roll_that_renamed_its_journal_in_time_is_not_late() {
             assert_eq!(again.unwrap(), Some(vec![]));
         }
         assert_eq!(renamed.load(Ordering::Relaxed), 1);
-        assert!(Instant::now() >= until && !store.rolling.get());
+        assert!(Instant::now() >= until && store.rolling.get().is_none());
         drop(store);
         assert_eq!(files(&root), whole, "{stop}");
     }
@@ -1410,4 +1410,116 @@ fn a_journal_changed_while_a_row_is_staged_is_not_replaced() {
     );
     assert!(!keeps(&store));
     assert_eq!(std::fs::read(&journal).unwrap(), changed);
+}
+
+/// The rows of a vector that a full roll seals over a live charge.
+#[cfg(feature = "service-temporary-charge-v1")]
+fn live_charge() -> Vec<u8> {
+    let v: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/data/thermal-history-v2.json"
+    ))
+    .unwrap();
+    let mut cases = v["full"].as_array().unwrap().iter();
+    let case = cases.find(|case| case["name"] == "a live charge").unwrap();
+    let journal = case["before"][ACTIVE].as_array().unwrap();
+    let mut bytes = journal[0].as_str().unwrap().as_bytes().to_vec();
+    for name in &journal[1..] {
+        bytes.extend(v["rows"][name.as_str().unwrap()].as_str().unwrap().bytes());
+        bytes.push(b'\n');
+    }
+    bytes
+}
+#[cfg(feature = "service-temporary-charge-v1")]
+fn charging(tag: &str) -> (OwnerRoot, Store) {
+    let root = OwnerRoot::new(tag);
+    let mut store = root.active('7');
+    store.battery_producer_fixture = Some(Arc::new(|_, _| Ok(())));
+    (root, store)
+}
+/// A full roll over a live charge that failed once is finished as a full one from
+/// every cut. A segment that is still short is a split roll's as well, and the
+/// second try used to finish it as one: a v2 record that nothing may write yet, a
+/// tail with rows, and the journal given up until the Service ended. A later
+/// process and an export read the old journal beside each cut and change nothing.
+#[cfg(feature = "service-temporary-charge-v1")]
+#[test]
+fn a_full_roll_over_a_live_charge_is_finished_as_one_from_every_cut() {
+    let rows = live_charge();
+    let begun = |tag: &str| {
+        let (root, store) = charging(tag);
+        store.journal_replace(None, &rows).unwrap();
+        (root, store)
+    };
+    let (root, store) = begun("history-charge-whole");
+    let reserved = store.journal_reserve(Some(&rows), SEGMENT).unwrap();
+    assert_eq!(reserved, Some(vec![]));
+    drop(store);
+    let whole = files(&root);
+    assert!(
+        !whole
+            .values()
+            .any(|bytes| bytes.starts_with(b"OpenBlade.ThermalRoll.v2"))
+    );
+    for boundary in ROLL {
+        for finish in ["again", "read", "stop", "later"] {
+            let (root, mut store) = begun("history-charge-cut");
+            cut(&mut store, boundary);
+            assert!(store.journal_reserve(Some(&rows), SEGMENT).is_err());
+            let until = Instant::now() + Duration::from_secs(60);
+            match finish {
+                "again" => {
+                    let again = store.journal_reserve_again(Some(&rows), SEGMENT, until);
+                    assert_eq!(again.unwrap(), Some(vec![]), "{boundary}");
+                }
+                "read" => assert_eq!(store.journal_read(false).unwrap(), Some(vec![])),
+                "stop" => store.finish_roll(until).unwrap(),
+                _ => {
+                    let left = files(&root);
+                    drop(store);
+                    let mut later = root.store().unwrap();
+                    later.battery_producer_fixture = Some(Arc::new(|_, _| Ok(())));
+                    let read = later.journal_read(false).unwrap();
+                    // Once the new journal has its name, the roll is done.
+                    if boundary == "active:renamed" || boundary == "active:verified" {
+                        assert_eq!((read, &left), (Some(vec![]), &whole), "{boundary}");
+                        continue;
+                    }
+                    assert_eq!(read.as_deref(), Some(&rows[..]), "{boundary}");
+                    assert!(later.journal_reserve(Some(&rows), SEGMENT).is_err());
+                    drop(later);
+                    assert_eq!(files(&root), left, "{boundary}");
+                    continue;
+                }
+            }
+            drop(store);
+            assert_eq!(files(&root), whole, "{boundary}: {finish}");
+        }
+    }
+}
+/// The same for a request after a restart, when nothing reserves room for the
+/// charge: it goes on after one failed write, and so do the ones after it.
+#[cfg(feature = "service-temporary-charge-v1")]
+#[test]
+fn a_request_over_a_live_charge_survives_one_failed_write() {
+    use openblade_domain::thermal_mutation::Progress;
+    for boundary in ["segment:created", "segment:written", "roll:written"] {
+        let (root, mut store) = charging("history-charge-storage");
+        let mut rows = live_charge();
+        for number in 100.. {
+            let next = request(number, &[0, 6]);
+            if rows.len() + next.len() > SEGMENT {
+                break;
+            }
+            rows.extend(next);
+        }
+        store.journal_replace(None, &rows).unwrap();
+        cut(&mut store, boundary);
+        let store = Arc::new(Mutex::new(store));
+        let storage = Storage::open(Box::new(tried(store.clone())), USER).unwrap();
+        prepare(&storage, 1).unwrap();
+        record(&storage, 1, Progress::KnownNotSubmitted).unwrap();
+        prepare(&storage, 2).unwrap();
+        drop((storage, store));
+        assert_eq!(files(&root)[&file("segment", 1)], rows, "{boundary}");
+    }
 }

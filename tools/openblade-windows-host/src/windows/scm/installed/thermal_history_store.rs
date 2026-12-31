@@ -21,7 +21,7 @@
 //!
 //! A roll that was cut off leaves the first of its files beside the journal it
 //! was sealing, which stays the authority (`thermal_history::Roll`). Only the
-//! process that began it finishes it: for the request whose roll failed
+//! process that began it finishes it, as the change it began: for the request whose roll failed
 //! (`journal_reserve_again`), or else at its Stop (`finish_roll`), because
 //! `Storage` gives the journal up when both tries fail and no later request
 //! reads it. A later process reads the old journal, where the run that rolled is
@@ -29,7 +29,8 @@
 //! is proven to have ended.
 use super::*;
 use crate::thermal_history::{
-    self as history, ACTIVE, Backend, Entry, Left, PENDING, Roll, SEGMENT, STAGING, Sealed, View,
+    self as history, ACTIVE, Backend, Change, Entry, Left, PENDING, Roll, SEGMENT, STAGING, Sealed,
+    View,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -81,10 +82,10 @@ impl Backend for ReleaseHistory<'_> {
     fn read(&self, name: &str, max: usize) -> io::Result<Option<Vec<u8>>> {
         self.0.read_checked(name, max, true)
     }
-    fn once(&self, _: &str, _: &[u8], _: bool) -> io::Result<()> {
+    fn once(&self, _: Change, _: &str, _: &[u8], _: bool) -> io::Result<()> {
         Err(deny())
     }
-    fn publish_active(&self, _: Option<&[u8]>, _: &[u8], _: bool) -> io::Result<()> {
+    fn publish_active(&self, _: Change, _: Option<&[u8]>, _: &[u8], _: bool) -> io::Result<()> {
         Err(deny())
     }
     fn namespace(&self, sequence: u64) -> io::Result<Left> {
@@ -277,7 +278,7 @@ impl Backend for History<'_> {
     fn read(&self, name: &str, max: usize) -> io::Result<Option<Vec<u8>>> {
         self.read_checked(name, max, false)
     }
-    fn once(&self, name: &str, bytes: &[u8], cut: bool) -> io::Result<()> {
+    fn once(&self, change: Change, name: &str, bytes: &[u8], cut: bool) -> io::Result<()> {
         self.in_time()?;
         self.store.verify_journal_custody()?;
         let f = if cut {
@@ -288,14 +289,20 @@ impl Backend for History<'_> {
         } else {
             let dir = self.directory(true)?.ok_or_else(deny)?;
             let f = self.open(&dir, name, true, false)?;
-            self.store.rolling.set(true);
+            self.store.rolling.set(Some(change));
             f
         };
         let f = self.write(f, name, bytes)?;
         self.held.borrow_mut().push((name.to_owned(), f));
         Ok(())
     }
-    fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8], cut: bool) -> io::Result<()> {
+    fn publish_active(
+        &self,
+        change: Change,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+        cut: bool,
+    ) -> io::Result<()> {
         self.store.verify_journal_custody()?;
         if self.read(PENDING, SEGMENT + 2048)?.is_some()
             || self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected
@@ -303,6 +310,8 @@ impl Backend for History<'_> {
             return Err(deny());
         }
         let f = self.open(&self.store.root, STAGING, !cut, true)?;
+        // A compaction has no file before this one.
+        self.store.rolling.set(Some(change));
         let f = self.write(f, "active", bytes)?;
         if self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected {
             return Err(deny());
@@ -367,7 +376,7 @@ impl Store {
         if self.activated_here || !matches!(last, Some(Phase::Active | Phase::Retiring)) {
             return Err(history::deny_roll());
         }
-        Roll::unfinished(b, &view, &kept.sealed, left, |e, r| self.join_row(e, r))?;
+        Roll::explained(b, &view, &kept.sealed, left, |e, r| self.join_row(e, r))?;
         self.segments.record(view.sequence);
         Ok((view, None))
     }
@@ -380,7 +389,7 @@ impl Store {
     /// dropped the head. No other Stop pays for that.
     pub(super) fn finish_roll(&self, until: Instant) -> io::Result<()> {
         let mut held = None;
-        while self.may_finish_roll() {
+        while self.may_finish_roll().is_some() {
             let b = History {
                 until: Cell::new(Some(until)),
                 ..History::new(self)
@@ -505,15 +514,17 @@ impl Store {
         let (view, mut kept) = self.journal_sealed(b)?;
         let left = b.namespace(view.sequence)?;
         if left == Left::Nothing {
-            self.rolling.set(false);
+            self.rolling.set(None);
             return Ok((view, kept));
         }
-        if !self.may_finish_roll() || b.rows.is_some_and(|rows| rows != view.tail) {
+        let change = self.may_finish_roll().ok_or_else(history::deny_roll)?;
+        if b.rows.is_some_and(|rows| rows != view.tail) {
             return Err(history::deny_roll());
         }
-        kept.sealed = Roll::unfinished(b, &view, &kept.sealed, left, |e, r| self.join_row(e, r))?
-            .finish(b, &view)?;
-        self.rolling.set(false);
+        let join = |e: &Entry, r: &[u8]| self.join_row(e, r);
+        kept.sealed =
+            Roll::unfinished(b, &view, &kept.sealed, left, change, join)?.finish(b, &view)?;
+        self.rolling.set(None);
         let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
         kept.sealed.precedes(&view)?;
         if b.namespace(view.sequence)? != Left::Nothing {
@@ -558,7 +569,7 @@ impl Store {
             rows: Some(expected.unwrap_or_default()),
             ..History::new(self)
         };
-        if !self.may_finish_roll() {
+        if self.may_finish_roll().is_none() {
             return self.reserve_in(b, expected, needed);
         }
         let (view, kept) = self.journal_view(&b)?;
@@ -588,7 +599,7 @@ impl Store {
                 if b.namespace(sealed.sequence())? != Left::Nothing {
                     return Err(history::deny_roll());
                 }
-                self.rolling.set(false);
+                self.rolling.set(None);
                 kept.sealed = sealed;
                 Some(Vec::new())
             }

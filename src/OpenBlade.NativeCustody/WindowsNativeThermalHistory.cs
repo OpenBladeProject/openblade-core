@@ -12,7 +12,7 @@ internal sealed class WindowsNativeThermalHistory
     internal const int SegmentBytes = 1024 * 1024;
     internal const int RowBytes = 16384;
     internal const string Contract = "service-thermal-mutation-v1/rows-v1";
-    private readonly Dictionary<string, string> generations = new(StringComparer.Ordinal);
+    private Dictionary<string, string> generations = new(StringComparer.Ordinal);
     internal IEnumerable<string> Epochs => generations.Keys;
     internal bool Present { get; private set; }
     internal string Commitment { get; private set; } = "";
@@ -150,8 +150,8 @@ internal sealed class WindowsNativeThermalHistory
         }
         if (head != previous) { throw Denied(); }
         carried?.Begin(tail, dropped);
-        var sealedGenerations = new Dictionary<string, string>(result.generations, StringComparer.Ordinal);
-        Row? sealedFrontier = result.frontier;
+        // For a second reading of the rows after them, without a cut compaction's.
+        var compactedRows = result.AfterSegments();
         var placed = new List<Placed>();
         result.Rows(tail, byNonce, requireSettled: exited is null, placed);
         if (result.hyperBoost is { } entered) { (result.OwnedHyperBoost, result.OwnedHyperBoostOwner) = (Item(entered), entered.Owner); }
@@ -175,7 +175,7 @@ internal sealed class WindowsNativeThermalHistory
             if (count != checked(sequence * 3)) { throw Denied(); }
         }
         string[] committed = [sequence.ToString(CultureInfo.InvariantCulture), head, physical is null ? "known-empty" : NativeCanonical.Digest(physical)];
-        // As thermal_history.rs Roll::unfinished judges it. The journal stays the
+        // As thermal_history.rs Roll::explained judges it. The journal stays the
         // authority until the last rename, so the files of a cut roll repeat
         // its rows and change nothing. The stage alone is a compaction's. The Service starts a file only once the one
         // before it is flushed and read back: every file but the last must hold
@@ -194,24 +194,24 @@ internal sealed class WindowsNativeThermalHistory
             {
                 (byte[] kept, dropped) = Compacted(tail, dropped, placed, result.ownedFan) ?? throw RollDenied();
                 whole = [Journal(sequence, head, dropped, kept)];
-                // The next native start finishes it before it adds a row, and the rows of the
-                // run that ended are then the kept ones. Its proof must hold after that too, so
-                // the generations are those of the kept rows. They leave the same owners.
-                (Row? Last, Row? Fan, Row? HyperBoost, Row? Temporary) before = (result.frontier, result.ownedFan, result.hyperBoost, result.liveTemporary);
-                result.generations.Clear();
-                foreach (var (epoch, digest) in sealedGenerations) { result.generations.Add(epoch, digest); }
-                (result.frontier, result.ownedFan) = (sealedFrontier, null);
-                result.Rows(kept, byNonce, requireSettled: false);
-                if (before != (result.frontier, result.ownedFan, result.hyperBoost, result.liveTemporary)) { throw RollDenied(); }
+                // No later process finishes it today. One that is to write beside it has to, before it adds
+                // a row, and the rows of the run that ended are then the kept ones. Its proof must hold
+                // after that too, so the generations are those of the kept rows. They leave the same owners.
+                compactedRows.Rows(kept, byNonce, requireSettled: false);
+                if ((compactedRows.frontier, compactedRows.ownedFan, compactedRows.hyperBoost, compactedRows.liveTemporary) != (result.frontier, result.ownedFan, result.hyperBoost, result.liveTemporary)) { throw RollDenied(); }
+                result.generations = compactedRows.generations;
                 result.secondFormat = true;
             }
             else
             {
-                // The last row that settled with nothing live after it ends the segment; a roll carries the rows behind it.
-                int rows = placed.FindLastIndex(row => row.Boundary) + 1;
-                // A longer segment is a full roll's over something live: an exit of owned HyperBoost makes one where the journal has no room left.
-                using (var written = files.OpenFile(Path.Combine(directory, Name("segment", n)))) { if (rows == 0 || written.Length > placed[rows - 1].End) { rows = placed.Count; } }
-                if (rows == 0 || rows == placed.Count && result.ownedFan is not null) { throw RollDenied(); }
+                // A full roll seals every row, also those of a live charge or HyperBoost; only held fans refuse it.
+                // A split one ends its segment at the last row that settled with nothing live after it. A segment
+                // that is still being written may be either's and counts as the full one's, as in Roll::explained:
+                // no v2 record is there yet, so no build has to read those.
+                bool full = result.ownedFan is null;
+                if (full && left > 1) { using var written = files.OpenFile(Path.Combine(directory, Name("segment", n))); full = written.Length == tail.Length; }
+                int rows = full ? placed.Count : placed.FindLastIndex(row => row.Boundary) + 1;
+                if (rows == 0) { throw RollDenied(); }
                 byte[] segment = tail[..placed[rows - 1].End], rest = tail[segment.Length..];
                 byte[] checkpoint = Checkpoint(n, head, segment, (ulong)rows, dropped);
                 string named = NativeCanonical.Digest(checkpoint);
@@ -229,6 +229,17 @@ internal sealed class WindowsNativeThermalHistory
         return result;
     }
     private static readonly string[] RollFiles = ["segment", "checkpoint", "roll"];
+    // What the rows of the segments leave, for rows that follow them. Nothing is live there.
+    private WindowsNativeThermalHistory AfterSegments()
+    {
+        var copy = new WindowsNativeThermalHistory { frontier = frontier, generations = new(generations, StringComparer.Ordinal) };
+        copy.batteryGenerations.UnionWith(batteryGenerations);
+        copy.fanGenerations.UnionWith(fanGenerations);
+        copy.temporaryGenerations.UnionWith(temporaryGenerations);
+        copy.hyperBoostExitGenerations.UnionWith(hyperBoostExitGenerations);
+        copy.hyperBoostGenerations.UnionWith(hyperBoostGenerations);
+        return copy;
+    }
     // A row of the active journal, as a roll or a compaction judges it: where it is, whether nothing is
     // live after it, whether it is a curve's step and not its entry, and the fans' owner it names.
     private sealed record Placed(Row Row, byte Written, int Start, int End, bool Boundary, bool Step, string? FanOwner);

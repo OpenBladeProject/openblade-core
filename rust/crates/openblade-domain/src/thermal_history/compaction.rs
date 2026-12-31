@@ -106,6 +106,7 @@ pub(super) fn compacted(
         return Err(deny());
     }
     Ok(Some(Roll {
+        change: Change::Compaction,
         files: Vec::new(),
         active: sealed.active(&dropped, &tail),
         next: sealed.clone(),

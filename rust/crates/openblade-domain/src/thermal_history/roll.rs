@@ -1,6 +1,13 @@
 //! The changes that make room in an active journal.
 use super::*;
 
+/// The changes that make room in an active journal (`Roll`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Full,
+    Split,
+    Compaction,
+}
 /// The one change that makes room in an active journal: its files, in the order
 /// they are written, and the journal that replaces it last. Every byte follows
 /// from the journal and the segments before it, so the old journal is the
@@ -9,12 +16,14 @@ use super::*;
 /// NEVER a firmware submission: it starts only at a settled row and changes no
 /// row.
 ///
-/// - A full roll seals the whole tail, which leaves nothing live.
+/// - A full roll seals the whole tail. Held fans refuse it; a charge or
+///   HyperBoost that is live goes under the segment with it.
 /// - A split roll seals the rows up to the last one that left nothing live, and
 ///   carries the ones after it, byte for byte, into the new journal.
 /// - A compaction (`compacted`) seals nothing and leaves the segments as they
 ///   are.
 pub struct Roll {
+    pub(super) change: Change,
     /// None for a compaction.
     pub(super) files: Vec<(String, Vec<u8>)>,
     pub(super) active: Vec<u8>,
@@ -41,7 +50,7 @@ impl Roll {
             records: rows.records,
             last: rows.last,
         };
-        Self::at(sealed, view, whole)
+        Self::at(Change::Full, sealed, view, whole)
     }
     /// The full roll of `view`, or the split one where its rows leave anything
     /// live. No row before the first live one is a refusal of capacity: a roll
@@ -58,10 +67,10 @@ impl Roll {
         if rows.settled.length == 0 {
             return Err(capacity_refusal());
         }
-        Self::at(sealed, view, rows.settled)
+        Self::at(Change::Split, sealed, view, rows.settled)
     }
     /// The roll that seals the rows of `view` up to `end`.
-    fn at(sealed: &Sealed, view: &View, end: Boundary) -> io::Result<Self> {
+    fn at(change: Change, sealed: &Sealed, view: &View, end: Boundary) -> io::Result<Self> {
         let (segment, carried) = view.tail.split_at_checked(end.length).ok_or_else(deny)?;
         if segment.is_empty() {
             return Err(deny());
@@ -91,6 +100,7 @@ impl Roll {
             next.carrying(&record, before, segment.len(), false)?
         };
         Ok(Self {
+            change,
             active: next.active(&Dropped::default(), carried),
             files: vec![
                 (name("segment", sequence), segment.to_vec()),
@@ -101,69 +111,117 @@ impl Roll {
             left: 0,
         })
     }
-    /// The operation that left `left` of its files (`namespace`) beside
-    /// `view`, which `sealed` precedes. A file is written only once the one
-    /// before it is flushed and read back, so every file but the last must
-    /// hold exactly its bytes. The last was being written: it may hold any
-    /// bytes a write of that length can leave. No operation starts beside a
-    /// row being staged, at an unsettled row or where it would make no room, so
-    /// files beside such a journal refuse.
+    /// The `change` of `view`, which `sealed` precedes.
+    pub(super) fn of(
+        change: Change,
+        sealed: &Sealed,
+        view: &View,
+        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        match change {
+            Change::Full => Self::new(sealed, view, join),
+            Change::Split => Self::split(sealed, view, join),
+            Change::Compaction => compacted(sealed, view, join)?.ok_or_else(capacity_refusal),
+        }
+    }
+    /// The `change` that this process began and that left `left`
+    /// (`Backend::namespace`) beside `view`, which `sealed` precedes. A file is
+    /// written only once the one before it is flushed and read back, so every one
+    /// but the last must hold exactly the bytes that follow from the journal. The
+    /// last was being written and may hold anything up to its length, also
+    /// nothing. Files of another change are refused, and never finished as this
+    /// one: a full roll over something live must not become a split one, which
+    /// makes less room and has a record that older builds do not read.
     pub fn unfinished(
         b: &impl Backend,
         view: &View,
         sealed: &Sealed,
         left: Left,
-        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+        change: Change,
+        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<Self> {
-        if b.read(PENDING, SEGMENT + 2048)?.is_some() {
-            return Err(deny_roll());
-        }
-        // Read once: a store keeps a file open that this read, and shares it with
-        // no one.
-        let mut first = None;
-        let (roll, left) = match left {
-            Left::Nothing => return Err(deny()),
-            Left::Roll(left) => {
-                let sequence = sealed.sequence.checked_add(1).ok_or_else(deny)?;
-                let segment = required(b, &name("segment", sequence), SEGMENT)?;
-                let length = segment.len();
-                first = Some(segment);
-                let roll = match Self::split(sealed, view, &mut join) {
-                    Ok(split) if length <= split.files[0].1.len() => Ok(split),
-                    Err(error) if !known_capacity_refusal(&error) => Err(error),
-                    // A full roll over something live. An exit of owned
-                    // HyperBoost makes one where the journal has no room left.
-                    _ => Self::new(sealed, view, join),
-                };
-                (roll, left)
-            }
-            Left::Compaction => (
-                compacted(sealed, view, join)
-                    .and_then(|compacted| compacted.ok_or_else(capacity_refusal)),
-                1,
-            ),
-        };
-        let roll = roll.map_err(|error| {
+        let found = Self::found(b, view, left)?;
+        let roll = Self::of(change, sealed, view, join).map_err(|error| {
             if known_capacity_refusal(&error) {
                 deny_roll()
             } else {
                 error
             }
         })?;
-        let files = roll.files.iter().map(|(name, bytes)| (&**name, bytes));
-        for (index, (name, bytes)) in files.chain([(STAGING, &roll.active)]).enumerate() {
-            if index < left {
-                // `read` refuses a file longer than its bytes.
-                let found = match first.take() {
-                    Some(segment) => segment,
-                    None => required(b, name, bytes.len())?,
-                };
-                if found.len() > bytes.len() || index + 1 < left && found != *bytes {
-                    return Err(deny_roll());
-                }
+        if !roll.leaves(&found) {
+            return Err(deny_roll());
+        }
+        let left = found.len();
+        Ok(Self { left, ..roll })
+    }
+    /// Refuses the files `left` beside `view`, which `sealed` precedes, unless
+    /// some change of it leaves them. For a process that did not begin that
+    /// change: it reads the journal, which is still the authority, and gets
+    /// nothing to finish, so it writes no record either.
+    ///
+    /// A segment that is still being written fits a full and a split roll alike.
+    /// It counts as the full one's where nothing holds the fans, and Setup reads
+    /// it so too (`WindowsNativeThermalHistory.Read`): no record on disk is a v2
+    /// one then, so no build has to read those.
+    pub fn explained(
+        b: &impl Backend,
+        view: &View,
+        sealed: &Sealed,
+        left: Left,
+        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let found = Self::found(b, view, left)?;
+        let changes: &[Change] = if left == Left::Compaction {
+            &[Change::Compaction]
+        } else {
+            &[Change::Full, Change::Split]
+        };
+        for change in changes {
+            match Self::of(*change, sealed, view, &mut join) {
+                Ok(roll) if roll.leaves(&found) => return Ok(()),
+                Err(error) if !known_capacity_refusal(&error) => return Err(error),
+                _ => {}
             }
         }
-        Ok(Self { left, ..roll })
+        Err(deny_roll())
+    }
+    /// The files `left` beside `view`, in the order they were written. Each is
+    /// read once: a store keeps a file open that this read, and shares it with no
+    /// one.
+    fn found(b: &impl Backend, view: &View, left: Left) -> io::Result<Vec<(String, Vec<u8>)>> {
+        if b.read(PENDING, SEGMENT + 2048)?.is_some() {
+            return Err(deny_roll());
+        }
+        let sequence = view.sequence.checked_add(1).ok_or_else(deny)?;
+        let names = [
+            (name("segment", sequence), SEGMENT),
+            (name("checkpoint", sequence), 2048),
+            (name("roll", sequence), 2048),
+            (STAGING.to_owned(), SEGMENT + 2048),
+        ];
+        let names = match left {
+            Left::Nothing => None,
+            Left::Roll(count) => names.get(..count),
+            Left::Compaction => names.get(3..),
+        };
+        let names = names.ok_or_else(deny)?.iter();
+        names
+            .map(|(name, max)| Ok((name.clone(), required(b, name, *max)?)))
+            .collect()
+    }
+    /// Whether this change leaves the files `found` where it is cut.
+    fn leaves(&self, found: &[(String, Vec<u8>)]) -> bool {
+        let files = self.files.iter().map(|(name, bytes)| (&**name, bytes));
+        let mut files = files.chain([(STAGING, &self.active)]);
+        let Some(((last, cut), whole)) = found.split_last() else {
+            return false;
+        };
+        whole
+            .iter()
+            .all(|(name, bytes)| files.next() == Some((name.as_str(), bytes)))
+            && files
+                .next()
+                .is_some_and(|(name, bytes)| name == last && cut.len() <= bytes.len())
     }
     /// Writes the files after the ones an earlier try left, the last of those
     /// again, and replaces the active journal of `view`. Immutable evidence is
@@ -172,11 +230,12 @@ impl Roll {
         let stage = self.files.len() + 1;
         for (index, (name, bytes)) in self.files.iter().enumerate() {
             if index + 1 >= self.left {
-                b.once(name, bytes, index + 1 == self.left)?;
+                b.once(self.change, name, bytes, index + 1 == self.left)?;
             }
         }
         // Compares the active journal with `view` before it stages the new one.
-        b.publish_active(view.physical.as_deref(), &self.active, self.left == stage)?;
+        let expected = view.physical.as_deref();
+        b.publish_active(self.change, expected, &self.active, self.left == stage)?;
         Ok(self.next)
     }
 }
