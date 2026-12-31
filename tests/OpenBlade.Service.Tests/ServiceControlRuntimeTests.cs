@@ -6166,7 +6166,8 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Assert.False(verified.UnsupportedLaptop);
     }
 
-    // Only the native Service has a cause that lasts until its process ends.
+    // Only the native Service has a cause that lasts until its process ends. The one
+    // exception, RecordsSetAside, belongs to the SetAside tests.
     [Fact]
     public async Task ControlsOffReason_StaysNoneWhileManagedBlocksWrites()
     {

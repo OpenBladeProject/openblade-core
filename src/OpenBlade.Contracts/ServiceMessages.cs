@@ -57,6 +57,7 @@ public sealed record ControlOperationResult(ControlOperationStatus Status, strin
 [JsonDerivedType(typeof(SetFirmwareCompatibilityOverrideRequest), "setFirmwareCompatibilityOverride")]
 [JsonDerivedType(typeof(SetExperimentalFeaturesRequest), "setExperimentalFeatures")]
 [JsonDerivedType(typeof(ResumeExperimentalWritesRequest), "resumeExperimentalWrites")]
+[JsonDerivedType(typeof(ApplySettingsAfterSetAsideRequest), "applySettingsAfterSetAside")]
 [JsonDerivedType(typeof(ReapplyChangedSettingsRequest), "reapplyChangedSettings")]
 [JsonDerivedType(typeof(RecoverHyperBoostRestoreRequest), "recoverHyperBoostRestore")]
 [JsonDerivedType(typeof(SetThermalControlPolicyRequest), "setThermalControlPolicy")]
@@ -331,6 +332,12 @@ public sealed record SetExperimentalFeaturesRequest(
 public sealed record ResumeExperimentalWritesRequest(int Version, Guid RequestId)
     : ServiceRequest(Version, RequestId);
 
+// The user's "Apply my settings" while ControlsOffReason is RecordsSetAside. It ends
+// that state for good and applies the saved settings once. The service checks again
+// that it may, so what the app shows is never the permission.
+public sealed record ApplySettingsAfterSetAsideRequest(int Version, Guid RequestId)
+    : ServiceRequest(Version, RequestId);
+
 public sealed record ReapplyChangedSettingsRequest(int Version, Guid RequestId)
     : ServiceRequest(Version, RequestId);
 
@@ -504,8 +511,9 @@ public enum DeviceObservationReason
 // Why every laptop control is off for as long as this service runs. Only a cause
 // that no refresh or retry can end is one; a write that pauses for a while is not.
 // Two causes are in one user's open files, saved settings and an unstored record, and
-// can end when another user uses the laptop. Of these the managed service sends None,
-// TakeoverRefused and TakeoverRecordsUnavailable.
+// can end when another user uses the laptop. RecordsSetAside is the exception: the user
+// ends it in the app. Of these the managed service sends None, TakeoverRefused,
+// TakeoverRecordsUnavailable and RecordsSetAside.
 public enum ControlsOffReason
 {
     None = 0,
@@ -539,6 +547,10 @@ public enum ControlsOffReason
     // their folders have other permissions than they need. Whether there are any that
     // stand in the way is not known.
     TakeoverRecordsUnavailable = 12,
+    // Setup set damaged records aside, so how the laptop was left is not known. The
+    // service reads it and changes nothing until the user acts: SetFanOverrideRequest
+    // with Automatic passes, and ApplySettingsAfterSetAsideRequest ends the state.
+    RecordsSetAside = 13,
 }
 
 public sealed record ServiceStatusSnapshot(

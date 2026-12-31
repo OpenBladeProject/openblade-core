@@ -504,6 +504,7 @@ public sealed partial class IpcMessageCodecTests
             Guid.NewGuid(),
             Enabled: true),
         new ResumeExperimentalWritesRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+        new ApplySettingsAfterSetAsideRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
         new ReapplyChangedSettingsRequest(
             OpenBladeIpc.ProtocolVersion,
             Guid.NewGuid()),
@@ -3755,6 +3756,7 @@ public sealed partial class IpcMessageCodecTests
     [InlineData(ControlsOffReason.ChangesNotSupported, 10)]
     [InlineData(ControlsOffReason.TakeoverRefused, 11)]
     [InlineData(ControlsOffReason.TakeoverRecordsUnavailable, 12)]
+    [InlineData(ControlsOffReason.RecordsSetAside, 13)]
     public async Task ControlsOffReason_RoundTripsAndMissingDefaultsToNone(
         ControlsOffReason reason, int wire)
     {
@@ -3782,7 +3784,7 @@ public sealed partial class IpcMessageCodecTests
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(13)]
+    [InlineData(14)]
     [InlineData(int.MaxValue)]
     public async Task ControlsOffReason_RejectsUndefinedValuesOnReadAndWrite(int reason)
     {

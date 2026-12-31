@@ -323,6 +323,7 @@ public sealed class BlockedServiceTests
         internal int Exports { get; private set; }
         internal Services() => Handler = new(BlockedService.CreateStatus(ControlsOffReason.TakeoverRefused), this, this, Session);
         public Task<DiagnosticArchive> CreateAsync(bool liveReadingsEnabled, CancellationToken cancellationToken) { Exports++; return Task.FromResult(Archive); }
+        public CancellationToken Stopping => CancellationToken.None;
         public void RequestShutdownAfterResponse() => Stops++;
     }
 

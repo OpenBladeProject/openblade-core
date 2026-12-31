@@ -422,12 +422,15 @@ mod tests {
     #[test]
     fn contract_lists_every_managed_operation_once() {
         let operations = managed_operations();
-        assert_eq!(operations.len(), 53);
+        assert_eq!(operations.len(), 54);
         assert!(operations.contains("reportSessionPowerTransition"));
         assert!(operations.contains("updateProfiles"));
         // Main's protocol 87 and 88 operations, which no native composition serves.
         assert!(operations.contains("reportWindowsDynamicLightingAdvisory"));
         assert!(operations.contains("clearLocalDimming"));
+        // It answers a hold that only a managed Service has so far.
+        assert!(operations.contains("applySettingsAfterSetAside"));
+        assert!(!StatusRequest::serves("applySettingsAfterSetAside"));
         for served in StatusRequest::OPERATIONS {
             assert!(operations.contains(served), "{served}");
         }
@@ -569,7 +572,7 @@ mod tests {
             .iter()
             .filter(|operation| !StatusRequest::serves(operation))
             .collect();
-        assert!(operations.len() >= 53 - StatusRequest::OPERATIONS.len());
+        assert!(operations.len() >= 54 - StatusRequest::OPERATIONS.len());
         for operation in operations {
             for body in [
                 json!({}),

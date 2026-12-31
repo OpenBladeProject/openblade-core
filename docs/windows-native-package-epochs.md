@@ -274,7 +274,8 @@ The Tray does not read these texts, which stay for logs. It reads
 translated text for each value: what is off, why, and what to do
 (`ControlsOffPresentation` in `OpenBlade.Tray.Core`). Every page that offers a
 laptop control and the quick controls show it, and Check current state is
-hidden while it shows, because it cannot help. A reason always comes with
+hidden while it shows, except for values 10 and 13, because it cannot help. A
+reason always comes with
 `writesBlocked` and never decides whether a write is allowed.
 
 | Value | Name | Native source |
@@ -292,13 +293,15 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`): the 38 models of [Reading the other models](windows-native-model-contracts.md#reading-the-other-models) |
 | 11 | `TakeoverRefused` | Never sent by the native Service. The managed Service sends it when native records do not let it take over the laptop ([A managed Service that may not take over](#a-managed-service-that-may-not-take-over)) |
 | 12 | `TakeoverRecordsUnavailable` | Never sent by the native Service either. The managed Service sends it when Windows did not let it read those records, or their folders have other permissions than they need |
+| 13 | `RecordsSetAside` | Never sent by the native Service so far. The managed Service sends it until the user has applied their settings ([Records set aside](#records-set-aside)) |
 
 `Lasting::reason` (`owner_continuity.rs`) is the one mapping. When several
 causes hold, it names 8 before 6, then what the last process left, then a row
 this process left unsettled, then 7 before 9, and 10 last.
 
 Value 10 is the one reason where nothing went wrong. The Tray keeps Check
-current state for it, because the check still reads the laptop.
+current state for it, because the check still reads the laptop. It does the same
+for value 13, where the user has to see how the fans are set.
 `ReadSource::derive_writes_blocked` sets `no_writer` when the last reading is of
 a model without a served write area (`served::serves_any`). Such a status reports
 `writesBlocked` as well (`Snapshot::with_reviewed_model`), because the Tray shows
@@ -1447,8 +1450,16 @@ change:
 
 - **Set fans to Automatic** sends that one command. It is not saved as a setting,
   and the hold stays.
-- **Apply my settings** ends the hold for good and applies the saved settings. The
-  app does not offer it yet.
+- **Apply my settings** (`applySettingsAfterSetAside`) ends the hold for good and
+  applies the saved settings.
+
+The status names the hold with `controlsOffReason` 13 for as long as it stands,
+and the Dashboard then shows both actions inside its notice, the fans first. The
+other pages and the quick controls show the reason and name the Dashboard. The
+notice says how the fans read, what Apply my settings changes, and that HyperBoost
+keeps the performance mode and the fans while it is on. A click sends one request.
+Nothing repeats it: the app shows the Service's answer, or says that it got none.
+The app's view permits nothing, because the Service checks every request itself.
 
 The end is one file, `%ProgramData%\OpenBlade\set-aside-released`, with the ID
 of the note. The Service writes it before the first change. If it cannot, it sends

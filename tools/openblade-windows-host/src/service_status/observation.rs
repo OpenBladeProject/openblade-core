@@ -56,7 +56,8 @@ pub(crate) mod subsystem {
 /// laptop control stays off until this process ends. A managed Service that
 /// runs the laptop publishes 0. One that may not take it over publishes 11
 /// (`TakeoverRefused`) or 12 (`TakeoverRecordsUnavailable`), which no native
-/// Service does: it does not start then.
+/// Service does: it does not start then. 13 (`RecordsSetAside`) belongs to a
+/// managed Service that waits for the user.
 #[cfg(feature = "service-mailbox-observation-v1")]
 #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

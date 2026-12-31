@@ -26,6 +26,10 @@ public sealed partial class ServiceControlRuntime
 
     private bool SetAsideStands => setAsideHold?.Stands == true;
 
+    // Every published status carries it, so the app shows it for as long as the hold
+    // stands and not longer. It takes no part in any admission.
+    private ControlsOffReason SetAsideControlsOffReason => SetAsideStands ? ControlsOffReason.RecordsSetAside : ControlsOffReason.None;
+
     private bool LaptopWritesClosed => SetAsideStands || laptopControlExecutor.RequiresReconciliation;
     // An unread request refuses the two actions as well, so it comes first: the
     // hold's own text names them.
@@ -128,7 +132,7 @@ public sealed partial class ServiceControlRuntime
     // does. Settings that then fail wait for the user while this Service runs. The
     // stored end stands, so after a clean stop the next start applies the saved
     // settings as every start does.
-    internal async Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
+    public async Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
         Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop)
     {
         EnsureInitialized();

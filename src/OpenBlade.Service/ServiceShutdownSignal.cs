@@ -2,6 +2,10 @@ namespace OpenBlade.Service;
 
 public interface IServiceShutdownSignal
 {
+    // The service's own stop. Work that a client started and that must outlast that
+    // client ends with this instead.
+    CancellationToken Stopping { get; }
+
     void RequestShutdownAfterResponse();
 }
 
@@ -29,6 +33,8 @@ public sealed class HostServiceShutdownSignal : IServiceShutdownSignal
         this.delay = delay ?? throw new ArgumentNullException(nameof(delay));
     }
 
+    public CancellationToken Stopping => applicationLifetime.ApplicationStopping;
+
     public void RequestShutdownAfterResponse()
     {
         if (Interlocked.Exchange(ref requested, 1) != 0)
@@ -53,6 +59,8 @@ internal sealed class NullServiceShutdownSignal : IServiceShutdownSignal
     private NullServiceShutdownSignal()
     {
     }
+
+    public CancellationToken Stopping => CancellationToken.None;
 
     public void RequestShutdownAfterResponse()
     {

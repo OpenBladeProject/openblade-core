@@ -349,6 +349,8 @@ public sealed partial class ServiceSessionPowerTransitionCoordinatorTests
     {
         internal int Requests { get; private set; }
 
+        public CancellationToken Stopping => CancellationToken.None;
+
         public void RequestShutdownAfterResponse() => Requests++;
     }
 }

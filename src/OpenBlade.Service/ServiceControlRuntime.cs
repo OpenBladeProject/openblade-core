@@ -334,6 +334,13 @@ public interface IServiceControlRuntime : IServiceDiagnosticState
             new ControlOperationResult(ControlOperationStatus.Blocked,
                 "Experimental write recovery is unavailable."));
 
+    // A client that goes away (token) stops this only until its end is stored. After
+    // that only the service's own stop does (serviceStop).
+    Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
+        Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop) => Task.FromResult(
+            new ControlOperationResult(ControlOperationStatus.Blocked,
+                "OpenBlade has no settings waiting to be applied."));
+
     Task<ControlOperationResult> ReapplyChangedSettingsAsync(
         CancellationToken token) => Task.FromResult(
             new ControlOperationResult(
@@ -1311,6 +1318,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         if (current.AllowExperimentalFeatures != experimental
             || current.IsExperimentalDevice != experimental
             || current.ExperimentalWritesPaused != paused
+            || current.ControlsOffReason != SetAsideControlsOffReason
             || (paused || laptopPending) && !current.WritesBlocked)
         {
             current = current with
@@ -1319,6 +1327,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 IsExperimentalDevice = experimental,
                 ExperimentalWritesPaused = paused,
                 WritesBlocked = current.WritesBlocked || paused || laptopPending,
+                ControlsOffReason = SetAsideControlsOffReason,
             };
         }
         return ApplyConfigurationQuarantineAdvisory(ProjectFanStopStatus(ProjectBatterySaverFanStopStatus(current)));
@@ -22882,8 +22891,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             ServiceStatusSnapshot previous = GetStatus() with
             {
-                // Compare the previously published cooling status, while retaining
-                // the existing live safety overlays for every other field.
+                // Compare the previously published cooling status and reason, while
+                // retaining the existing live safety overlays for every other field.
+                ControlsOffReason = Volatile.Read(ref status)?.ControlsOffReason ?? ControlsOffReason.None,
                 ExternalPowerPresent = Volatile.Read(ref status)?.ExternalPowerPresent ?? false,
                 BatterySaverFanStopStatus = Volatile.Read(ref status)?.BatterySaverFanStopStatus,
                 FanStopStatus = Volatile.Read(ref status)?.FanStopStatus ?? new(),
@@ -22900,6 +22910,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     || unconfirmedWrites.Count > 0
                     || deviceProvider.IsExperimentalWritesPaused
                     || LaptopWritesClosed,
+                ControlsOffReason = SetAsideControlsOffReason,
                 UnconfirmedWrites = unconfirmedWrites,
                 ActivePowerSource = retainExternalPresentation ? previous.ActivePowerSource : updated.ActivePowerSource,
                 ObservationReason = retainExternalPresentation

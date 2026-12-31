@@ -368,6 +368,7 @@ public static class IpcMessageCodec
             SetFirmwareCompatibilityOverrideRequest => true,
             SetExperimentalFeaturesRequest => true,
             ResumeExperimentalWritesRequest => true,
+            ApplySettingsAfterSetAsideRequest => true,
             ReapplyChangedSettingsRequest => true,
             RecoverHyperBoostRestoreRequest => true,
             SetThermalControlPolicyRequest set => Enum.IsDefined(set.Policy),

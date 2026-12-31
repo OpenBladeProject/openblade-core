@@ -67,6 +67,7 @@ public sealed partial class ControlRequestHandlerTests
                 Guid.NewGuid(),
                 Enabled: true),
             new ResumeExperimentalWritesRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+            new ApplySettingsAfterSetAsideRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
             new SetThermalControlPolicyRequest(
                 OpenBladeIpc.ProtocolVersion,
                 Guid.NewGuid(),
@@ -144,6 +145,7 @@ public sealed partial class ControlRequestHandlerTests
             "SetFirmwareCompatibilityOverride",
             "SetExperimentalFeatures",
             "ResumeExperimentalWrites",
+            "ApplySettingsAfterSetAside",
             "SetThermalControlPolicy", "AcknowledgeThermalPolicyUpgradeDisclosure",
             "ValidateThermalExternalDrift",
             "ReapplyChangedSettings",
@@ -313,6 +315,40 @@ public sealed partial class ControlRequestHandlerTests
         Assert.True(response.Success);
         Assert.Equal(0, runtime.ActivationCalls);
         Assert.NotNull(response.Status);
+    }
+
+    // The runtime needs both: the request ends with its client, the service with its host.
+    [Fact]
+    public async Task ApplySettingsAfterSetAside_KeepsTheClientApartFromTheServicesStop()
+    {
+        using var request = new CancellationTokenSource();
+        using var stop = new CancellationTokenSource();
+        var runtime = new RecordingRuntime();
+        var handler = new ControlRequestHandler(runtime, new ThrowingArchiveProvider(), new RecordingShutdownSignal { Stopping = stop.Token });
+
+        await handler.HandleAsync(new ApplySettingsAfterSetAsideRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()), request.Token);
+
+        (CancellationToken client, CancellationToken serviceStop) = Assert.NotNull(runtime.ApplyTokens);
+        request.Cancel();
+        Assert.Equal((true, false), (client.IsCancellationRequested, serviceStop.IsCancellationRequested));
+        stop.Cancel();
+        Assert.True(serviceStop.IsCancellationRequested);
+    }
+
+    // It is an ordinary change of the user in front of the laptop, and no more than that.
+    [Fact]
+    public async Task ApplySettingsAfterSetAside_IsRefusedForAnInactiveSession()
+    {
+        var runtime = new RecordingRuntime();
+        var handler = new ControlRequestHandler(runtime, new ThrowingArchiveProvider(), NullServiceShutdownSignal.Instance, new FixedSessionAuthority(4));
+
+        ServiceResponse response = await handler.HandleAsync(
+            new ApplySettingsAfterSetAsideRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+            new ServiceClientContext(new SecurityIdentifier("S-1-5-21-1-2-3-1001"), SessionId: 5, IsAdministrator: true, ServiceClientLogonKind.Interactive),
+            CancellationToken.None);
+
+        Assert.False(response.Success);
+        Assert.Empty(runtime.Calls);
     }
 
     [Fact]
@@ -831,6 +867,16 @@ public sealed partial class ControlRequestHandlerTests
             return Record("ResumeExperimentalWrites");
         }
 
+        public (CancellationToken Request, CancellationToken ServiceStop)? ApplyTokens { get; private set; }
+
+        public Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
+            Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop)
+        {
+            Assert.True(stillControlsSession());
+            ApplyTokens = (token, serviceStop);
+            return Record("ApplySettingsAfterSetAside");
+        }
+
         public Task<ControlOperationResult> SetThermalControlPolicyAsync(
             ThermalControlPolicy policy,
             Func<bool> stillControlsSession,
@@ -992,6 +1038,8 @@ public sealed partial class ControlRequestHandlerTests
     private sealed class RecordingShutdownSignal : IServiceShutdownSignal
     {
         public List<string> Calls { get; } = [];
+
+        public CancellationToken Stopping { get; init; }
 
         public void RequestShutdownAfterResponse() => Calls.Add("Shutdown");
     }

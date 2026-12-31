@@ -214,6 +214,19 @@ type sealed class OpenBlade.Contracts.ApplyOneShotLaptopControlRequest
   method virtual OpenBlade.Contracts.ApplyOneShotLaptopControlRequest <Clone>$()
   method virtual System.Boolean Equals(OpenBlade.Contracts.ApplyOneShotLaptopControlRequest other)
   property OpenBlade.Contracts.ApplyOneShotLaptopControl Value { get; init; }
+type sealed class OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest
+  base OpenBlade.Contracts.ServiceRequest
+  interface System.IEquatable<OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest>
+  ctor (System.Int32 Version, System.Guid RequestId)
+  method System.Void Deconstruct(out System.Int32 Version, out System.Guid RequestId)
+  method override System.Boolean Equals(System.Object obj)
+  method override System.Int32 GetHashCode()
+  method override System.String ToString()
+  method sealed override System.Boolean Equals(OpenBlade.Contracts.ServiceRequest other)
+  method static System.Boolean op_Equality(OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest left, OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest right)
+  method static System.Boolean op_Inequality(OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest left, OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest right)
+  method virtual OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest <Clone>$()
+  method virtual System.Boolean Equals(OpenBlade.Contracts.ApplySettingsAfterSetAsideRequest other)
 type sealed class OpenBlade.Contracts.AudioMeterLightingParameters
   base OpenBlade.Contracts.LightingEffectParameters
   interface System.IEquatable<OpenBlade.Contracts.AudioMeterLightingParameters>
@@ -503,6 +516,7 @@ type enum OpenBlade.Contracts.ControlsOffReason
   field const OpenBlade.Contracts.ControlsOffReason InstallationUnverified = 8
   field const OpenBlade.Contracts.ControlsOffReason LaptopReadUnavailable = 6
   field const OpenBlade.Contracts.ControlsOffReason None = 0
+  field const OpenBlade.Contracts.ControlsOffReason RecordsSetAside = 13
   field const OpenBlade.Contracts.ControlsOffReason SavedSettingsUnreadable = 7
   field const OpenBlade.Contracts.ControlsOffReason SessionInterrupted = 1
   field const OpenBlade.Contracts.ControlsOffReason SessionRecordFull = 3

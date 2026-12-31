@@ -73,7 +73,8 @@
     "admission": [
       "setFirmwareCompatibilityOverride",
       "setExperimentalFeatures",
-      "resumeExperimentalWrites"
+      "resumeExperimentalWrites",
+      "applySettingsAfterSetAside"
     ],
     "oneShot": [
       "applyOneShotLaptopControl",

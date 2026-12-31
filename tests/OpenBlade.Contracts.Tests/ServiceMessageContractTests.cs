@@ -73,6 +73,7 @@ public sealed class ServiceMessageContractTests
             (typeof(SetFirmwareCompatibilityOverrideRequest), "setFirmwareCompatibilityOverride"),
             (typeof(SetExperimentalFeaturesRequest), "setExperimentalFeatures"),
             (typeof(ResumeExperimentalWritesRequest), "resumeExperimentalWrites"),
+            (typeof(ApplySettingsAfterSetAsideRequest), "applySettingsAfterSetAside"),
             (typeof(ReapplyChangedSettingsRequest), "reapplyChangedSettings"),
             (typeof(RecoverHyperBoostRestoreRequest), "recoverHyperBoostRestore"),
             (typeof(SetThermalControlPolicyRequest), "setThermalControlPolicy"),

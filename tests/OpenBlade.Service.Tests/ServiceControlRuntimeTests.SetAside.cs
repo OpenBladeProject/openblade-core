@@ -119,6 +119,7 @@ public sealed partial class ServiceControlRuntimeTests
     {
         ServiceStatusSnapshot status = context.Runtime.GetStatus();
         Assert.True(status.WritesBlocked);
+        Assert.Equal(ControlsOffReason.RecordsSetAside, status.ControlsOffReason);
         Assert.Empty(status.UnconfirmedWrites);
     }
 
@@ -162,7 +163,7 @@ public sealed partial class ServiceControlRuntimeTests
 
     // Every method of the runtime, so a new one is covered without a new test.
     // A request that is refused is not kept either: it would otherwise be
-    // applied later without the user.
+    // applied later without the user. The one that ends the hold has its own tests.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -178,7 +179,8 @@ public sealed partial class ServiceControlRuntimeTests
             Assert.Equal((ControlOperationStatus.Blocked, SetAsideHold.Message), (lighting.Status, lighting.Message));
         }
         MethodInfo[] methods = [.. typeof(IServiceControlRuntime).GetMethods()
-            .Where(method => typeof(Task).IsAssignableFrom(method.ReturnType))
+            .Where(method => typeof(Task).IsAssignableFrom(method.ReturnType)
+                && method.Name != nameof(IServiceControlRuntime.ApplySettingsAfterSetAsideAsync))
             .OrderBy(method => method.Name.StartsWith("PrepareFor", StringComparison.Ordinal))];
         Assert.True(methods.Length > 60);
         foreach (MethodInfo method in methods)
@@ -336,6 +338,7 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Null(typeof(ServiceControlRuntime).GetField("setAsideHold", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(context.Runtime));
         Assert.True(context.Device.TotalSetterCalls > 0);
         Assert.False(context.Runtime.GetStatus().WritesBlocked);
+        Assert.Equal(ControlsOffReason.None, context.Runtime.GetStatus().ControlsOffReason);
         Assert.False(File.Exists(SetAsideReleasePath));
         Assert.Equal(ControlOperationStatus.Blocked, (await ApplySettingsAsync(context)).Status);
     }
@@ -496,12 +499,16 @@ public sealed partial class ServiceControlRuntimeTests
         context.Provider.Device = context.Device;
         bool? storedFirst = null;
         context.Device.AfterSetter = _ => storedFirst ??= File.Exists(SetAsideReleasePath);
+        Assert.Equal(ControlsOffReason.RecordsSetAside, context.Hub.Published[^1].ControlsOffReason);
 
         ControlOperationResult applied = await ApplySettingsAsync(context);
 
         Assert.True(applied.Status == ControlOperationStatus.Applied, applied.Message);
         Assert.True(storedFirst);
+        // Every window learns it from its status, whoever clicked.
+        Assert.Equal(ControlsOffReason.None, context.Hub.Published[^1].ControlsOffReason);
         ServiceStatusSnapshot status = context.Runtime.GetStatus();
+        Assert.Equal(ControlsOffReason.None, status.ControlsOffReason);
         DesiredDeviceState desired = status.DesiredState!;
         Assert.Equal((desired.Performance.Value, desired.Fans.Value, desired.Lighting.Value),
             (context.Device.ConfirmedState.Performance, context.Device.ConfirmedState.Fans, context.Device.ConfirmedState.Lighting));
@@ -519,6 +526,26 @@ public sealed partial class ServiceControlRuntimeTests
         var (next, _) = await StartProductionHandbackAsync(SetAsideStore(), LeftBehind);
         Assert.Equal(["deviceProvider"], ProviderFields(next));
         Assert.True(next.Device.TotalSetterCalls > 0);
+    }
+
+    // Every window shows the hold until a status without it arrives, so its end is
+    // published even when nothing else changes with it.
+    [Fact]
+    public async Task SetAside_ItsEndAloneIsPublished()
+    {
+        (TestContext context, _) = await StartHeldAsync();
+        await ActivateAndTickAsync(context);
+        var hold = (SetAsideHold)typeof(ServiceControlRuntime)
+            .GetField("setAsideHold", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(context.Runtime)!;
+        int before = context.Hub.Published.Count;
+
+        await hold.ReleaseAsync();
+        Assert.Equal(ControlsOffReason.None, context.Runtime.GetStatus().ControlsOffReason);
+        typeof(ServiceControlRuntime).GetMethod("PublishStatusUpdate", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(context.Runtime, [(Func<ServiceStatusSnapshot, ServiceStatusSnapshot>)(status => status)]);
+
+        Assert.Equal(before + 1, context.Hub.Published.Count);
+        Assert.Equal(ControlsOffReason.None, context.Hub.Published[^1].ControlsOffReason);
     }
 
     // Nothing is sent unless the end of the hold is stored first.
@@ -561,6 +588,7 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(ControlOperationStatus.Failed, applied.Status);
         Assert.StartsWith(SetAsideEndedUnapplied, applied.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(SetAsideReleasePath));
+        Assert.Equal(ControlsOffReason.None, context.Runtime.GetStatus().ControlsOffReason);
         int sent = context.Device.TotalSetterCalls;
         Assert.NotEmpty(context.Runtime.GetStatus().UnconfirmedWrites);
         Assert.True(stepsRemain == sent < 4, $"{sent} changes were sent.");

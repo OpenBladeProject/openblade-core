@@ -421,6 +421,9 @@ public sealed class ControlRequestHandler : IControlRequestHandler
             ResumeExperimentalWritesRequest => Result(
                 request.RequestId,
                 await runtime.ResumeExperimentalWritesAsync(stillControlsActiveLocalSession, cancellationToken)),
+            ApplySettingsAfterSetAsideRequest => Result(
+                request.RequestId,
+                await runtime.ApplySettingsAfterSetAsideAsync(stillControlsSession, cancellationToken, shutdownSignal.Stopping)),
             ReapplyChangedSettingsRequest => Result(
                 request.RequestId,
                 await runtime.ReapplyChangedSettingsAsync(

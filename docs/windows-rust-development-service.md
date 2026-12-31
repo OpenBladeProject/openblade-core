@@ -2257,7 +2257,7 @@ composition's typed decoder gets managed's own fallback reply: the correlated
 `operationFamilies` inventory in the
 [managed replay contract](windows-backend-replay.md), which
 `WindowsReplay_FrozenWireInventoryMatchesManagedRegistry` pins to the managed
-`ServiceRequest` registry. Its 53 operations include `reportSessionPowerTransition`
+`ServiceRequest` registry. Its 54 operations include `reportSessionPowerTransition`
 and `updateProfiles`. An operation is served only when this build's features
 dispatch it, so a read-only composition also refuses `setFanOverride` and the
 other mutations instead of closing.
