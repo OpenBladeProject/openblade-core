@@ -226,6 +226,9 @@ public sealed partial class ServiceControlRuntime
             {
                 return new(ControlOperationStatus.Blocked, "The active Windows session changed before fan-stop dispatch.");
             }
+            // A fence of Fan Stop's own needs its own answer, below.
+            if (mode == FanStopMode.Stop && SetAsideStands && !fanStopController.BlocksOrdinaryThermalWrites)
+            { return RecordSetAsideResult(new(ControlOperationStatus.Blocked, LaptopWritesClosedMessage)); }
             // Stop is transient control intent. Do not modify the saved fan profile
             // or use the legacy HID FanMode.Stop path.
             ResetAutomaticFanStopTimer();

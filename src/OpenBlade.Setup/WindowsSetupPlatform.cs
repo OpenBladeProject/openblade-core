@@ -427,6 +427,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         catch (Exception refused) when (refused is NativeCustodyFenceException or Win32Exception)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), refused);
+            // First, because the records that are still there may name a version.
+            if (refused.InnerException is NativeSetAsideUnfinishedException)
+            { return SetupStrings.Get("Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again."); }
             // The Service decides with the same rule which reason it gives.
             // Such a failure is not about the records, so no other version is
             // named. The installed version may still control the laptop.

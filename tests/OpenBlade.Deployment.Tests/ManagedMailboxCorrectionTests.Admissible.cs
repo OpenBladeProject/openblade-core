@@ -319,6 +319,28 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.NotNull(Record.Exception(() => anchor.OpenManagedHandoffChildForReading().Dispose()));
     }
 
+    // The Service keeps the handoff folder's writer lock for as long as it judges
+    // what is in it, so a record cannot change after it was read. So does Setup.
+    [Fact]
+    public void AskingKeepsTheHandoffFoldersWriterLockUntilItEnds()
+    {
+        using var data = new PrivateMachineData();
+        PrivateMachineData.CreateHandoff();
+        void Taken(bool held)
+        {
+            using var other = WindowsNativeEpochFiles.OpenProtected(PrivateMachineData.Handoff);
+            var error = Record.Exception(() => other.AcquireExistingWriter()?.Dispose());
+            Assert.Equal(held, error is not null && NativeCustodyAdmission.IsContention(error));
+            Assert.Equal(held, error is not null);
+        }
+        using (WindowsNativeEpochFiles.OpenManagedHandoffForReading()) { Taken(true); }
+        Taken(false);
+        var trust = RefusingNativePackageAuthenticator.Instance;
+        using (var native = ManagedMailboxNativeCustody.AcquireForReading(WindowsNativeEpochFiles.OpenProductForReading(PrivateMachineData.Store), trust))
+        using (WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, ManagedMailboxStorage.ProductForReading, readOnly: true)) { Taken(true); }
+        Taken(false);
+    }
+
     private static void Ask(WindowsNativeEpochFiles epochs, ManagedMailboxStorage storage, INativePackageAuthenticator trust) =>
         ManagedMailboxStartup.RequireAdmissible(() => ManagedMailboxNativeCustody.AcquireForReading(epochs.RetainFixtureView(), trust), storage);
 

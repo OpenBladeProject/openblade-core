@@ -50,6 +50,39 @@ public sealed class NativeSetAsideNoteTests : IDisposable
             Directory.EnumerateFileSystemEntries(files.Root).Select(System.IO.Path.GetFileName).Order(StringComparer.Ordinal));
     }
 
+    // The product's own opens, on a private folder in place of ProgramData.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheServiceFindsTheNotesInTheInstalledStore(bool complete)
+    {
+        using var data = new PrivateMachineData();
+        foreach (string file in new[] { "root.bin", "writer.lock" }) { File.Delete(System.IO.Path.Combine(PrivateMachineData.Store, file)); }
+        Directory.Delete(System.IO.Path.Combine(PrivateMachineData.Store, "owner"), recursive: true);
+        using (var store = PrivateMachineData.OpenStore())
+        {
+            store.Publish(System.IO.Path.Combine(store.Root, NativeSetAsideNote.FileName), Note.Encode());
+            if (complete) { store.Publish(System.IO.Path.Combine(store.Root, NativeSetAsideNote.DoneFileName), Note.EncodeDone()); }
+        }
+        string[] before = [.. Directory.EnumerateFileSystemEntries(PrivateMachineData.Store).Order(StringComparer.Ordinal)];
+        ManagedMailboxStartup.Admission Start() => PrivateMachineData.StartService(RefusingNativePackageAuthenticator.Instance);
+        for (int start = 0; start < 2; start++)
+        {
+            if (complete)
+            {
+                using var admission = Start();
+                Assert.Equal(Note, admission.NativeHandbacks.SetAside);
+                Assert.Empty(admission.NativeHandbacks.Commitments);
+                using var custody = ManagedMailboxNativeCustody.Acquire(RefusingNativePackageAuthenticator.Instance, PrivateMachineData.Store);
+                Assert.Equal(Note, custody.HandbackBinding.SetAside);
+                using var asked = ManagedMailboxNativeCustody.AcquireForReading(WindowsNativeEpochFiles.OpenProductForReading(PrivateMachineData.Store), RefusingNativePackageAuthenticator.Instance);
+                Assert.Equal(Note, asked.HandbackBinding.SetAside);
+            }
+            else { Assert.Contains("Run Setup again", Assert.IsType<NativeSetAsideUnfinishedException>(Record.Exception(() => Start().Dispose())).Message, StringComparison.Ordinal); }
+            Assert.Equal(before, Directory.EnumerateFileSystemEntries(PrivateMachineData.Store).Order(StringComparer.Ordinal));
+        }
+    }
+
     [Fact]
     public void AStoreWithoutNotesHasNoNote() => Assert.Null(NativeSetAsideNote.Read(files));
 
@@ -91,7 +124,12 @@ public sealed class NativeSetAsideNoteTests : IDisposable
             case "a record beside them": Write(Note); files.Publish(Path("root.bin"), [1]); break;
             case "a folder beside them": Write(Note); Directory.CreateDirectory(Path("owner")); break;
         }
+        // Setup's question has the Service's answer and changes nothing.
+        string[] Entries() => [.. Directory.EnumerateFileSystemEntries(files.Root).Order(StringComparer.Ordinal)];
+        string[] before = Entries();
+        Assert.Throws<NativeSetAsideUnfinishedException>(() => ManagedMailboxNativeCustody.AcquireForReading(files.RetainFixtureView(), RefusingNativePackageAuthenticator.Instance));
+        Assert.Equal(before, Entries());
         var fence = Assert.Throws<NativeCustodyFenceException>(() => Admit());
-        Assert.Contains("Run Setup again", Assert.IsType<IOException>(fence.InnerException).Message, StringComparison.Ordinal);
+        Assert.Contains("Run Setup again", Assert.IsType<NativeSetAsideUnfinishedException>(fence.InnerException).Message, StringComparison.Ordinal);
     }
 }

@@ -1150,6 +1150,13 @@ locks. One runs an installed Setup's own opens on a private folder in place of
   record is opened and Setup takes the same steps as before. The older store
   location is looked at only when the store exists.
 - An entry whose owner nobody can read is left to the Service.
+- Setup's own two notes about damaged records that it set aside are read before
+  any history, by the Service and by this question in one place. With both, the
+  Service starts and holds every change, so a repair or an update goes on. With
+  anything less the move is not finished: Setup refuses and says to run it again.
+- Setup asks as an administrator and the Service reads as LocalSystem. An entry
+  that only LocalSystem may open stops Setup and not the Service; OpenBlade
+  creates none.
 - A Setup that installs a native version, or that opened the store to retire
   one, does not ask. It reads the records for its own work.
 - An uninstall starts no Service and does not ask. It leaves the records alone.
@@ -1169,6 +1176,48 @@ locks. One runs an installed Setup's own opens on a private folder in place of
 Setups that were released before this check do not have it. Their install points
 the Service at the managed version and fails; their uninstall removes the
 Service. A native Setup recovers from both.
+
+#### What counts as damaged
+
+A reader that refuses the store says only that it cannot accept it.
+`WindowsNativeStoreExamination` then reads every record once more, changes
+nothing, and notes what it saw in each. One place, `NativeStoreAnswer.Judge`,
+turns those notes into an answer. Nothing acts on that answer yet: Setup, the
+Service and their messages are the same as without it.
+
+A record is damaged only when no version can read it. There are three proofs:
+
+- It has no complete first line `OpenBlade.<Name>.v<N>`. Every later record must
+  keep that form. JSON files and the rows of the thermal journal have no such
+  line; for them, text that is not JSON is the proof.
+- Its name and version are known, but it is cut off or a field has a shape that
+  the version does not allow.
+- Its bytes differ from the digest in a whole record, or a whole record names a
+  file that is gone. The package and its images are judged only this way.
+
+Everything else has another answer, and it wins over damage beside it, in this
+order:
+
+| Answer | When |
+| --- | --- |
+| `AnotherVersion` | A whole first line, word, JSON member or file name that this version does not know. |
+| `UnknownRelease` | A key or signature that this version does not trust. A released managed version trusts none, so it says this for every version that it finds. |
+| `Held` | Another program has a lock or a file open. |
+| `Unreadable` | Windows refused the read, or the disk failed. |
+| `Damaged` | One of the three proofs, and none of the above. |
+| `NotProven` | Nothing above. It is no promise that the store is whole. |
+
+An error that is none of these is not turned into an answer; it stays an error.
+What a crash can leave of a version that was never selected is no damage, because
+Setup clears it. `set-aside.bin` alone is a move that Setup has not finished; that
+is no damage either. The answer also says whether a run may still be open and whether
+a Fan Stop reservation exists, for the step that will offer to set records aside.
+
+Some damage cannot be proven, and the answer is then `NotProven`: a journal that
+ends exactly after a row, the last record of a chain that is gone or has another
+valid value, and two copies that differ without a digest between them. The
+`ManagedHandoff` folder is not examined, because the managed Service starts
+without it.
 
 ### Lifecycle rehearsal
 
@@ -1421,14 +1470,15 @@ change:
 The end is one file, `%ProgramData%\OpenBlade\set-aside-released`, with the ID
 of the note. The Service writes it before the first change. If it cannot, it sends
 nothing. If OpenBlade stops after writing it, the next start is what it is after
-any interrupted change, and nothing is sent again. A missing or damaged file, or
+any interrupted change: it reads first and does not repeat that change. A missing or damaged file, or
 another ID, means that the hold stands.
 
 Everything that can refuse **Apply my settings** comes before that file. After it,
 a client that disconnects does not stop the change; only the Service's own stop
-does. If the settings then fail, the hold is still over, nothing is applied later
-by itself, and the answer asks the user to check the settings and choose again
-any that did not apply.
+does. If the settings then fail, the hold is still over and the answer asks the
+user to check the settings and choose again any that did not apply. While that
+Service runs, it does not try them again. After a clean stop the next start
+applies the saved settings, as every start does.
 
 #### Folders in Program Files
 

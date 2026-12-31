@@ -76,6 +76,9 @@ Do you want to continue?</value>
   <data name="Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub." xml:space="preserve">
     <value>Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub.</value>
   </data>
+  <data name="Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again." xml:space="preserve">
+    <value>Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again.</value>
+  </data>
   <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
     <value>This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again.</value>
   </data>

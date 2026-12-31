@@ -3397,7 +3397,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             }
             if (SetAsideStands)
             {
-                return new(ControlOperationStatus.Blocked, SetAsideHold.Message);
+                return new(ControlOperationStatus.Blocked, LaptopWritesClosedMessage);
             }
             PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token)
                 .ConfigureAwait(false);
@@ -3562,7 +3562,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         // This HID device is not the laptop provider's, so the held provider cannot stop it.
         if (SetAsideStands && !displayBrightnessReleaseRequired)
         {
-            return new(ControlOperationStatus.Blocked, SetAsideHold.Message);
+            return new(ControlOperationStatus.Blocked, LaptopWritesClosedMessage);
         }
         ControlOperationResult release =
             await displayBrightnessHidController.SetUsageAsync(
@@ -3939,7 +3939,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
             if (SetAsideStands)
             {
-                return RecordSetAsideResult(new(ControlOperationStatus.Blocked, SetAsideHold.Message));
+                return RecordSetAsideResult(new(ControlOperationStatus.Blocked, LaptopWritesClosedMessage));
             }
             if (pendingWriteConfirmations.HasPending)
             {
@@ -15152,7 +15152,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 return refusedRequest;
             }
 
-            if (subsystem == DeviceSubsystem.Lighting && lowPowerGate.IsActive)
+            // The hold keeps no request for later, so it refuses this one like any other, below.
+            if (subsystem == DeviceSubsystem.Lighting && lowPowerGate.IsActive && !SetAsideStands)
             {
                 try
                 {
@@ -19480,7 +19481,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     private ControlOperationResult PendingWriteBlockedResult(DeviceSubsystem subsystem)
     {
         string message = SetAsideStands
-            ? SetAsideHold.Message
+            ? LaptopWritesClosedMessage
             : $"{subsystem} was not written because OpenBlade must confirm the current laptop state first.";
         history.RecordSummary(ControlOperationStatus.Blocked, message);
         PublishIfChanged(GetStatus() with { Message = message });

@@ -39,6 +39,9 @@ internal sealed class ReleaseNativePackageTrust(NativeReleaseTrust releaseTrust)
         await WindowsNativePackage.OpenAsync(package, new HeldPackageResources(), manifest, signature,
             () => Kept(manifest, signature, projection), this, token).ConfigureAwait(false);
 
+    public bool KnowsKey(Guid installation, string key) =>
+        installation == Guid.Parse(NativeReleaseTrust.Installation) && trust.Keys.Any(known => known.Id == key);
+
     public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection)
     {
         var release = Kept(manifest, signature, projection).Manifest;

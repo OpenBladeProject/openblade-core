@@ -5,13 +5,15 @@ namespace OpenBlade.NativeCustody;
 
 internal static class NativeCanonical
 {
+    internal const int MaximumRecordBytes = 16384;
+
     internal static bool IsHex(string value, int length) => value.Length == length
         && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     internal static byte[] Lines(string header, params string[] fields)
     {
         if (fields.Where((f, index) => f.Length > FieldMaximum(header, index) || f.Any(c => c < 0x20 || c > 0x7e)).Any()
-            || header.Length + fields.Sum(f => f.Length + 1) + 1 > 16384)
+            || header.Length + fields.Sum(f => f.Length + 1) + 1 > MaximumRecordBytes)
         { throw new InvalidDataException("Canonical native records require bounded ASCII fields."); }
         return Encoding.ASCII.GetBytes(header + "\n" + string.Join('\n', fields) + "\n");
     }
@@ -34,7 +36,7 @@ internal static class NativeCanonical
 
     internal static string[] ParseLines(byte[] bytes, string header, int lines)
     {
-        if (bytes.Length is < 1 or > 16384 || bytes.Any(c => c != 10 && (c < 0x20 || c > 0x7e)))
+        if (bytes.Length is < 1 or > MaximumRecordBytes || bytes.Any(c => c != 10 && (c < 0x20 || c > 0x7e)))
         { throw new InvalidDataException("Invalid canonical native record."); }
         string[] values = Encoding.ASCII.GetString(bytes).Split('\n');
         if (values.Length != lines + 1 || values[0] != header || values[^1] != "")

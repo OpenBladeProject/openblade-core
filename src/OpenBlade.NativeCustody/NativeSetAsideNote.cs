@@ -12,8 +12,8 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
     internal const string FileName = "set-aside.bin", DoneFileName = "set-aside-done.bin";
     private const string Header = "OpenBlade.NativeSetAside.v1", DoneHeader = "OpenBlade.NativeSetAsideDone.v1";
     private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
-    private const string Unfinished = "Setup has not finished setting the damaged native records aside. Run Setup again.";
 
+    internal static bool IsTime(string value) => DateTime.TryParseExact(value, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     internal byte[] Encode() => NativeCanonical.Lines(Header, Id, Time, Reason);
     internal byte[] EncodeDone() => NativeCanonical.Lines(DoneHeader, Id, NativeCanonical.Digest(Encode()));
 
@@ -25,18 +25,22 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
         byte[]? done = ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, DoneFileName));
         if (begun is null && done is null) { return null; }
         if (begun is null || done is null || Directory.EnumerateFileSystemEntries(files.Root).Take(3).Count() != 2)
-        { throw new IOException(Unfinished); }
+        { throw new NativeSetAsideUnfinishedException(); }
         NativeSetAsideNote note;
         try
         {
             string[] fields = NativeCanonical.ParseLines(begun, Header, 4);
             note = new(fields[0], fields[1], fields[2]);
         }
-        catch (InvalidDataException error) { throw new IOException(Unfinished, error); }
+        catch (InvalidDataException error) { throw new NativeSetAsideUnfinishedException(error); }
         if (!NativeCanonical.IsHex(note.Id, 32) || string.IsNullOrWhiteSpace(note.Reason)
-            || !DateTime.TryParseExact(note.Time, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+            || !IsTime(note.Time)
             || !done.AsSpan().SequenceEqual(note.EncodeDone()))
-        { throw new IOException(Unfinished); }
+        { throw new NativeSetAsideUnfinishedException(); }
         return note;
     }
 }
+
+// The two notes are not both there and whole, or not alone. Setup has its own text for it.
+internal sealed class NativeSetAsideUnfinishedException(Exception? cause = null)
+    : IOException("Setup has not finished setting the damaged native records aside. Run Setup again.", cause);
