@@ -891,8 +891,10 @@ fn every_lasting_cause_has_one_reason() {
     lasting.row_open = true;
     assert_eq!(lasting.reason(), Some(ControlsOff::ChangeUnconfirmed));
     lasting.unclean = Some(Unclean::FanOwned);
-    lasting.reader_lost = true;
-    assert_eq!(lasting.reason(), Some(ControlsOff::LaptopReadUnavailable));
+    for (reader_lost, writer_lost) in [(true, false), (false, true), (true, true)] {
+        (lasting.reader_lost, lasting.writer_lost) = (reader_lost, writer_lost);
+        assert_eq!(lasting.reason(), Some(ControlsOff::LaptopReadUnavailable));
+    }
     lasting.installation_lost = true;
     assert_eq!(lasting.reason(), Some(ControlsOff::InstallationUnverified));
 }

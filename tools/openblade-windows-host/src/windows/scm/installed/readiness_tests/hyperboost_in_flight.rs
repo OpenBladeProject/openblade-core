@@ -185,6 +185,11 @@ async fn stopped_while_held(rig: &Rig, nth: usize, after: Duration) -> io::Resul
         () = lighting_tick(rig) => panic!("the exit finished before its held setter"),
         () = holding.notified() => {}
     }
+    // The tick that waited for the exit has gone, so the exit's row is in
+    // doubt until the drain has waited for its job.
+    let doubt = rig.get().await["status"].clone();
+    assert_eq!(doubt["unconfirmedWrites"], json!([0]), "{doubt}");
+    assert_eq!(doubt["writesBlocked"], true, "{doubt}");
     rig.origin.stop();
     frozen(&rig.port, async {
         let drain = async { rig.source.lock().await.drain().await };

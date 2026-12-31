@@ -20,7 +20,7 @@ const STORED: &str = "Performance override intent was stored. Hardware result: "
 /// A rig at `selector` with Automatic fans on a full adapter, its GPU
 /// clock tuning over `fake` with an idle dGPU, its gate generation and its
 /// Windows power generation read from the returned counters.
-fn rig_at(selector: u8, fake: &Fake) -> (Rig, Arc<AtomicU64>, Arc<AtomicU64>) {
+pub(super) fn rig_at(selector: u8, fake: &Fake) -> (Rig, Arc<AtomicU64>, Arc<AtomicU64>) {
     let (rig, _, gate, power) = rig_with(MemoryFiles::default(), selector, fake, Arc::default());
     (rig, gate, power)
 }
@@ -28,6 +28,16 @@ fn rig_at(selector: u8, fake: &Fake) -> (Rig, Arc<AtomicU64>, Arc<AtomicU64>) {
 /// Composes GPU clock tuning over `fake` into `rig`, with an idle dGPU
 /// whose activity read sleeps `slow` ms once when it is set.
 pub(super) fn compose(rig: &Rig, fake: &Fake, slow: Arc<AtomicU64>) -> Arc<Lane> {
+    compose_with(rig, fake, slow, Arc::default())
+}
+
+/// `compose` with the dGPU active while `active` is set.
+fn compose_with(
+    rig: &Rig,
+    fake: &Fake,
+    slow: Arc<AtomicU64>,
+    active: Arc<AtomicBool>,
+) -> Arc<Lane> {
     let driver = fake.clone();
     let worker = Worker::spawn(move || {
         Management::new(
@@ -37,7 +47,7 @@ pub(super) fn compose(rig: &Rig, fake: &Fake, slow: Arc<AtomicU64>) -> Arc<Lane>
                 if ms > 0 {
                     std::thread::sleep(Duration::from_millis(ms));
                 }
-                Some(false)
+                Some(active.load(Ordering::Acquire))
             }),
             RZ09_0581,
         )
@@ -67,6 +77,17 @@ fn rig_with(
     fake: &Fake,
     slow: Arc<AtomicU64>,
 ) -> (Rig, Arc<Lane>, Arc<AtomicU64>, Arc<AtomicU64>) {
+    rig_active(files, selector, fake, slow, Arc::default())
+}
+
+/// `rig_with` with the dGPU active while `active` is set.
+fn rig_active(
+    files: MemoryFiles,
+    selector: u8,
+    fake: &Fake,
+    slow: Arc<AtomicU64>,
+    active: Arc<AtomicBool>,
+) -> (Rig, Arc<Lane>, Arc<AtomicU64>, Arc<AtomicU64>) {
     let rig = Rig::new(files);
     {
         let mut s = rig.port.state.lock().unwrap();
@@ -74,7 +95,7 @@ fn rig_with(
         s.fans = [0; 2];
         s.actual = FULL;
     }
-    let lane = compose(&rig, fake, slow);
+    let lane = compose_with(&rig, fake, slow, active);
     let gate = Arc::new(AtomicU64::new(0));
     let power = Arc::new(AtomicU64::new(1));
     let (g, p) = (gate.clone(), power.clone());
@@ -265,9 +286,10 @@ async fn an_uncertain_submission_stops_writes_until_a_read_only_resolution() {
         d.queries_fail = false;
         d.lose_on_set = false;
     });
-    let unconfirmed =
-        async || super::fresh_observe(&rig).await["status"]["unconfirmedWrites"].clone();
-    assert_eq!(unconfirmed().await, json!([0]));
+    let shown = async || write_doubts::shown(&rig).await;
+    assert_eq!(shown().await, IN_DOUBT());
+    super::fresh_observe(&rig).await;
+    assert_eq!(shown().await, IN_DOUBT());
     let (firmware, sets, inits) = (writes(&rig), fake.sets(), fake.inits());
     // The dGPU is idle and the ungated query was spent: every next step is
     // refused before any firmware row, with or without tuning.
@@ -292,7 +314,89 @@ async fn an_uncertain_submission_stops_writes_until_a_read_only_resolution() {
     assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(writes(&rig), firmware);
     assert_eq!(fake.current(), (125, 500));
-    assert_eq!(unconfirmed().await, json!([]));
+    assert_eq!(shown().await, write_doubts::open());
+    rig.stop().await;
+}
+
+/// Requests a preset whose clock submission the driver neither confirms nor
+/// refuses.
+pub(super) async fn doubted_submission(rig: &Rig, fake: &Fake) {
+    fail_after_firmware(rig, fake, true);
+    let reply = rig.set(1, tuned(2, true, 125, 500)).await;
+    assert_eq!(reply["result"]["status"], 3, "{reply}");
+}
+
+/// What the status shows while a clock submission is not confirmed. It gives
+/// no reason: the next reading of the driver may end it.
+const IN_DOUBT: fn() -> (bool, Value, u64) = || (true, json!([0]), 0);
+
+/// A submission in doubt closes the controls, so no request could end it. The
+/// Service's own observation does, by reading the driver as managed's does:
+/// once after a power change, and always while the dGPU is active. It submits
+/// nothing. An idle dGPU is not woken for it.
+#[tokio::test]
+async fn an_observation_ends_the_block_of_a_submission_in_doubt() {
+    for wakes in [false, true] {
+        let fake = Fake::new(0, 0);
+        let active = Arc::new(AtomicBool::new(false));
+        let (rig, _, _, power) = rig_active(
+            MemoryFiles::default(),
+            0,
+            &fake,
+            Arc::default(),
+            active.clone(),
+        );
+        super::fresh_observe(&rig).await;
+        assert_eq!(write_doubts::shown(&rig).await, write_doubts::open());
+        doubted_submission(&rig, &fake).await;
+        assert_eq!(write_doubts::shown(&rig).await, IN_DOUBT());
+        fake.with(|d| {
+            d.sets_fail = false;
+            d.queries_fail = false;
+            d.lose_on_set = false;
+        });
+        let (firmware, sets, inits) = (writes(&rig), fake.sets(), fake.inits());
+        for _ in 0..5 {
+            super::fresh_observe(&rig).await;
+            assert_eq!(write_doubts::shown(&rig).await, IN_DOUBT());
+        }
+        assert_eq!(fake.inits(), inits, "an idle dGPU was woken");
+        if wakes {
+            active.store(true, Ordering::Release);
+        } else {
+            power.fetch_add(1, Ordering::AcqRel);
+        }
+        assert_eq!(super::fresh_observe(&rig).await["success"], true);
+        assert_eq!(write_doubts::shown(&rig).await, write_doubts::open());
+        assert_eq!((writes(&rig), fake.sets()), (firmware, sets), "replayed");
+        rig.stop().await;
+    }
+}
+
+/// Managed refuses a one-shot control while any thermal write is in doubt,
+/// and nothing is sent for it.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_submission_in_doubt_refuses_the_one_shot_controls() {
+    let fake = Fake::new(0, 0);
+    let (rig, _, power) = rig_at(0, &fake);
+    super::fresh_observe(&rig).await;
+    doubted_submission(&rig, &fake).await;
+    let control = |n: u8| json!({"operation":"applyOneShotLaptopControl","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-1111-{n:012}"),"value":{"control":3,"enabled":true,"functionKeyMode":null}});
+    let reply = rig.request(control(41)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    let sent = || rig.port.state.lock().unwrap().one_shot_sent.len();
+    assert_eq!(sent(), 0);
+    fake.with(|d| {
+        d.sets_fail = false;
+        d.queries_fail = false;
+        d.lose_on_set = false;
+    });
+    power.fetch_add(1, Ordering::AcqRel);
+    super::fresh_observe(&rig).await;
+    let reply = rig.request(control(42)).await;
+    assert_ne!(reply["result"]["status"], 2, "{reply}");
+    assert!(sent() > 0);
     rig.stop().await;
 }
 
@@ -430,6 +534,10 @@ async fn a_gpu_submission_outlasting_its_request_replies_failed_and_fences_write
         )
     );
     assert_eq!(rig.port.state.lock().unwrap().selectors, [5; 2]);
+    // Its caller has gone: it is in doubt until it ends, whoever asks.
+    assert_eq!(write_doubts::shown(&rig).await, IN_DOUBT());
+    super::fresh_observe(&rig).await;
+    assert_eq!(write_doubts::shown(&rig).await, IN_DOUBT());
     // While it runs no thermal writer reaches firmware.
     assert!(fenced(&rig, Duration::ZERO));
     let firmware = writes(&rig);
@@ -443,6 +551,7 @@ async fn a_gpu_submission_outlasting_its_request_replies_failed_and_fences_write
         std::thread::sleep(Duration::from_millis(10));
     }
     // It ended on the worker, which recorded what the driver holds.
+    assert_eq!(write_doubts::shown(&rig).await, write_doubts::open());
     assert!(!fenced(&rig, CALL_BUDGET));
     assert_eq!(fake.current(), (200, 600));
     let reply = rig.set(4, tuned(2, true, 200, 600)).await;
@@ -1082,6 +1191,8 @@ async fn a_paired_write_never_returns_the_status_to_its_earlier_reading() {
         };
         let observed = serde_json::to_value(observed.unwrap().expect("a reading")).unwrap();
         assert_eq!(observed["confirmedState"]["performance"], 1);
+        // Its request still waits for the submission, which is not in doubt.
+        assert_eq!(write_doubts::shown(&rig).await, write_doubts::open());
         release.send(()).unwrap();
         let reply = write.await;
         assert_eq!(reply["result"]["status"], 1, "{reply}");

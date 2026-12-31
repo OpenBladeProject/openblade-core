@@ -11,8 +11,10 @@
 //! (a caller's redacted view, the view of a client while a refresh is late)
 //! derives it again, so no step sets or clears it by hand.
 //!
-//! The flag tells the Tray and the Agents whether to offer or send a change. It
-//! is never write authority: no native write admission reads it, and each write
+//! The flag tells the Tray and the Agents whether to offer or send a change, and
+//! it is one of the facts that choose the saved settings a client follows on an
+//! unnamed charger (`profile_power_source`), the cooling pad's included. It is
+//! never write authority: no native write admission reads it, and each write
 //! keeps its own fresh exact-device, reading, lease, power, session, controller
 //! and journal checks. A missing fresh reading is therefore no block of its own;
 //! the write takes one.

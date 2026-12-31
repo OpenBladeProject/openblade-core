@@ -163,6 +163,47 @@ async fn an_unnamed_charger_moves_the_pad_to_the_plugged_in_settings() {
     rig.stop().await;
 }
 
+/// A change that nobody waits for any more blocks writes, and the pad then
+/// keeps the settings of the source it last followed, as in managed: an
+/// unnamed charger moves it to the plugged-in ones on a writable laptop only.
+#[cfg(feature = "service-cooling-pad-v1")]
+#[tokio::test]
+async fn a_cut_change_keeps_the_pad_from_the_plugged_in_settings() {
+    use openblade_domain::profile_set::PowerSource;
+    let files = MemoryFiles::default();
+    files.profiles_with(1, Some(0));
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+    document["profiles"]["usbC"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 1500});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 0);
+    adapter(&rig, Some(USB_C));
+    wired(&rig).await;
+    refreshed(&rig).await;
+    tick(&rig).await;
+    compose(&rig);
+    round(&rig).await;
+    replied(&rig).await;
+    let followed = || {
+        let source = rig.source.try_lock().unwrap();
+        let active = source.publications().unwrap().borrow().active.clone();
+        active.cooling_pad_policy(SID).unwrap().profile.map(|p| p.0)
+    };
+    // The pair's second setter, so that later readings succeed.
+    let release = write_doubts::cut(&rig, 2, rig.set(1, value(1, 1))).await;
+    write_doubts::let_go(&rig, &release).await;
+    replied(&rig).await;
+    adapter(&rig, None);
+    round(&rig).await;
+    let shown = status(&rig);
+    assert_eq!(shown["observationReason"], 3, "{shown}");
+    assert_eq!(shown["writesBlocked"], true, "{shown}");
+    assert_ne!(followed(), Some(PowerSource::PluggedIn));
+    // Stop reports the change in doubt.
+    assert!(rig.drain().await.is_err());
+}
+
 /// Every classification managed recorded gives the same status, and starts a
 /// reconciliation exactly where managed's did.
 #[tokio::test]

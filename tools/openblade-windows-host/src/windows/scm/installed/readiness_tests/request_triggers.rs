@@ -1165,6 +1165,9 @@ async fn a_reconciliation_waiting_on_a_transfer_answers_at_its_bound() {
     use std::time::Instant;
     let reporting = rig_at(files_with_game(json!({"pluggedIn":{"performance":2}})), 0);
     let saving = rig_at(files_with_game(json!({"pluggedIn":{"performance":1}})), 0);
+    for rig in [&reporting, &saving] {
+        assert_eq!(fresh_observe(rig).await["success"], true);
+    }
     // The rule's preset is already confirmed, so this report writes nothing.
     assert_eq!(
         report(&saving, 1, Some(r"C:\Games\Game.exe")).await["result"]["status"],
@@ -1199,10 +1202,13 @@ async fn a_reconciliation_waiting_on_a_transfer_answers_at_its_bound() {
             ["performance"],
         2
     );
+    // Nobody waits for the step any more, so its row is in doubt at once,
+    // while its transfer is held and after it (`write_doubts`).
+    let in_doubt = (true, json!([0]), 4);
     for rig in [&reporting, &saving] {
         // The gate is free while the transfer is still held: status replies,
         // and a thermal request is refused by the unsettled row.
-        assert_eq!(rig.get().await["success"], true);
+        assert_eq!(write_doubts::shown(rig).await, in_doubt);
         let explicit = rig.set(9, value(0, 1)).await;
         assert_eq!(explicit["result"], json!({"status":2,"message":SUBMITTED}),);
         assert_eq!(writes(rig), 1);
@@ -1221,6 +1227,7 @@ async fn a_reconciliation_waiting_on_a_transfer_answers_at_its_bound() {
     }
     release.store(true, std::sync::atomic::Ordering::Release);
     for rig in [&reporting, &saving] {
+        assert_eq!(write_doubts::shown(rig).await, in_doubt);
         rig.origin.stop();
         let _ = rig.source.lock().await.drain().await;
     }

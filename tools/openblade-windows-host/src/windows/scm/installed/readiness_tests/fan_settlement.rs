@@ -37,7 +37,7 @@ fn pinned(rig: &Rig) -> Vec<u8> {
         .pinned_transactions(&(1..=254).collect::<Vec<u8>>())
 }
 /// The origin tick's look.
-async fn look(rig: &Rig) {
+pub(super) async fn look(rig: &Rig) {
     let settle = rig.source.lock().await.settle_fans().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
 }

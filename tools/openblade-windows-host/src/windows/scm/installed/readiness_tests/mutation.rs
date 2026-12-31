@@ -100,6 +100,8 @@ mod unconfirmed_writes;
 ))]
 #[path = "write_block_frames.rs"]
 mod write_block_frames;
+#[path = "write_doubts.rs"]
+mod write_doubts;
 #[path = "writes_blocked_reasons.rs"]
 mod writes_blocked_reasons;
 use crate::discovery::performance::{

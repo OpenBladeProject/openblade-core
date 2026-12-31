@@ -1,4 +1,9 @@
 //! One installed request composition. No fake or scenario transport is imported.
+#[cfg(any(
+    feature = "service-gpu-clock-tuning-v1",
+    feature = "service-lighting-v1"
+))]
+use super::mailbox_read::write_doubt::Unrecorded;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_drift;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -20,7 +25,7 @@ use super::thermal_native::StorageGuard;
 use super::thermal_native::{CustodialFiles, ProtectedFiles};
 use super::{
     Caller, Logon,
-    mailbox_read::{CleanupScope, MailboxSource, ReadCustody},
+    mailbox_read::{CleanupScope, MailboxSource, ReadCustody, write_doubt::Doubts},
     thermal_native::{SettleGuard, WindowsGuard},
     thermal_storage::{Foreground, Override, ProfileLayer, Storage},
 };
@@ -1420,7 +1425,7 @@ impl Runtime {
             )))]
             let owns_hyperboost = false;
             #[allow(unused_mut)]
-            let mut in_doubt = 0;
+            let mut in_doubt = Doubts::NONE;
             #[cfg(feature = "service-lighting-v1")]
             {
                 #[cfg(feature = "service-profile-triggers-v1")]
@@ -1428,13 +1433,12 @@ impl Runtime {
                 #[cfg(not(feature = "service-profile-triggers-v1"))]
                 let generation = None;
                 if lighting.unconfirmed(generation) {
-                    in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+                    in_doubt = in_doubt.with(Unrecorded::Lighting);
                 }
             }
-            // Managed's pending GPU clock confirmation is Performance's.
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
-            if gpu.get().is_some_and(|lane| lane.uncertain()) {
-                in_doubt |= crate::service_status::observation::subsystem::PERFORMANCE;
+            if gpu.get().is_some_and(|lane| lane.in_doubt()) {
+                in_doubt = in_doubt.with(Unrecorded::GpuClock);
             }
             Some(super::mailbox_read::WriteFence {
                 pending: store.pending(),
@@ -3053,10 +3057,18 @@ impl Runtime {
     pub(super) fn gpu_fence(&self) -> GpuFence {
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         if let Some(lane) = self.gpu.get().cloned() {
-            let boundary = self.gpu_boundary();
-            return Some(Arc::new(move |budget| lane.fenced(boundary, budget)));
+            return Some(lane.fence(self.gpu_boundary()));
         }
         None
+    }
+    /// Whether a GPU clock submission may have reached the driver and is not
+    /// confirmed, which managed's one-shot controls find in `WritesBlocked`.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) fn gpu_in_doubt(&self) -> bool {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        return self.gpu.get().is_some_and(|lane| lane.in_doubt());
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        false
     }
 }
 /// A request's override (`None` clears it) and the digest its journal

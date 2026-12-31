@@ -111,6 +111,18 @@ mod read_run;
 pub(super) mod step_spacing;
 #[path = "thermal_pause.rs"]
 mod thermal_pause;
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[cfg_attr(
+    not(all(
+        feature = "service-gpu-clock-tuning-v1",
+        feature = "service-lighting-v1"
+    )),
+    allow(dead_code)
+)]
+#[path = "write_doubt.rs"]
+pub(super) mod write_doubt;
+#[cfg(feature = "service-thermal-mutation-v1")]
+use write_doubt::Doubts;
 
 /// Managed `FanStopThermalPolicy.MaximumSampleAge`, the domain's
 /// `thermal::MAXIMUM_SAMPLE_AGE` in 100 ns ticks: how long after its start
@@ -1583,10 +1595,15 @@ pub(super) struct GpuClockPublication {
     pub(super) confirmed: Option<serde_json::Value>,
 }
 
-/// The GPU clock lane as a status publishes it: None without a composed
-/// lane.
+/// What the runtime tells the read source about its GPU clock lane.
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
-pub(super) type GpuClockLane = Rc<dyn Fn() -> Option<GpuClockPublication>>;
+pub(super) struct GpuClockLane {
+    /// The lane as a status publishes it now: None without a composed lane.
+    pub(super) published: Box<dyn Fn() -> Option<GpuClockPublication>>,
+    /// The fence of a submission nothing confirmed, whose read of the driver
+    /// may settle it (`Runtime::gpu_fence`): None without one.
+    pub(super) doubt: Box<dyn Fn() -> super::thermal_mutation::GpuFence>,
+}
 
 /// The cooling pad whose status every publication carries, once composed.
 #[cfg(feature = "service-cooling-pad-v1")]
@@ -1873,6 +1890,18 @@ enum MutationPhase {
     Fenced,
 }
 
+/// Held by whoever waits for the running write job (`ReadSource::job_started`).
+/// Its end, with the result or without one, ends the wait.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[must_use]
+struct AwaitedJob(Rc<std::cell::Cell<bool>>);
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl Drop for AwaitedJob {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 #[cfg(feature = "service-thermal-mutation-v1")]
 type PermitRef = Arc<dyn crate::discovery::performance::mutation::Permit>;
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1889,9 +1918,8 @@ pub(super) struct WriteFence {
     /// The subsystems (`observation::subsystem`) of a journaled write that may
     /// have been submitted and is not settled: a row, not a write in flight.
     pub(super) unconfirmed: u8,
-    /// The same for a write no journal row records: the lighting doubt
-    /// and an uncertain GPU clock submission.
-    pub(super) in_doubt: u8,
+    /// The writes in doubt that no journal row records.
+    pub(super) in_doubt: Doubts,
     /// The journal's last row is not settled (`Storage::row_unsettled`), as it
     /// is not while its own write job runs (`ReadSource::runs_its_row`).
     pub(super) row_unsettled: bool,
@@ -1956,17 +1984,24 @@ pub(super) struct ReadSource {
     mutation: Rc<RefCell<Option<MutationLane>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     activated: Rc<std::cell::Cell<bool>>,
-    // A read job ended in an error, and its custody was revoked for it.
+    // A read job ended in an error, so its worker was given up: no reader
+    // follows it in this process.
     #[cfg(feature = "service-thermal-mutation-v1")]
     reader_lost: Rc<std::cell::Cell<bool>>,
+    // A write job ended in an error, so its worker is never confirmed stopped
+    // and nothing reads or writes the laptop again (`drain_mutation`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    writer_lost: Rc<std::cell::Cell<bool>>,
     // The owner run's record, which the first change opens, may not have been
     // stored: this process never writes.
     #[cfg(feature = "service-thermal-mutation-v1")]
     run_unrecorded: Rc<std::cell::Cell<bool>>,
     // Whether the journal ended in an unsettled row before the running write
-    // job (`job_started`).
+    // job, and whether somebody still waits for that job (`job_started`).
     #[cfg(feature = "service-thermal-mutation-v1")]
     row_unsettled_before: Rc<std::cell::Cell<bool>>,
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    job_awaited: Rc<std::cell::Cell<bool>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     phase: Rc<std::cell::Cell<MutationPhase>>,
     // Retain original request/owner proof after uncertain settlement; never retry.
@@ -2192,9 +2227,13 @@ impl ReadSource {
             #[cfg(feature = "service-thermal-mutation-v1")]
             reader_lost: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
+            writer_lost: Rc::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
             run_unrecorded: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             row_unsettled_before: Rc::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            job_awaited: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             phase: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -2952,6 +2991,11 @@ impl ReadSource {
                 .lease
                 .authorize()
                 .filter(|admission| !paused && source.driver_mode.due(*admission, job));
+            // Managed resolves an unconfirmed GPU clock submission in its
+            // device read. The driver's answer takes no HID traffic, so it
+            // runs beside the job, whatever that job does.
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            let gpu_doubt = source.settle_gpu_doubt(deadline);
             let reviewed = crate::discovery::performance::ReviewedQuery::new(windows_on_battery);
             let waited = reviewed.clone();
             let result = if paused {
@@ -2991,6 +3035,11 @@ impl ReadSource {
                     )
                     .await
             };
+            // Before any status is projected below.
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            if let Some(answered) = gpu_doubt {
+                let _ = answered.await;
+            }
             #[cfg(any(
                 feature = "service-battery-policy-v1",
                 feature = "service-one-shot-laptop-controls-v1"
@@ -3782,6 +3831,7 @@ impl ReadSource {
         let lasting = Lasting {
             installation_lost: self.lease.installation_lost(),
             reader_lost: self.reader_lost.get(),
+            writer_lost: self.writer_lost.get(),
             unclean,
             row_open: fence.row_open && !running,
             settings_held: fence.settings_held && !running,
@@ -3795,7 +3845,7 @@ impl ReadSource {
         let reason = lasting.reason();
         let blocks = WriteBlocks {
             // A row its own running job keeps open is not in doubt yet.
-            unsettled: fence.pending && !running || !self.settled(),
+            unsettled: fence.pending && !running || fence.in_doubt.blocks() || !self.settled(),
             owns_hyperboost: fence.owns_hyperboost,
             one_shot_paused: self.one_shot_control_pause().is_some(),
             fan_stop_recovery: self.fan_stop_fenced(),
@@ -3809,28 +3859,42 @@ impl ReadSource {
             .with_unconfirmed_writes(self.unconfirmed(fence))
             .with_write_blocks(blocks)
     }
-    /// Registers the write job that is about to run.
-    fn job_started(&self) {
+    /// Reads the driver once for a GPU clock submission nothing confirmed, on a
+    /// pool thread and within what is left before `deadline`: managed's
+    /// resolution at each observation, under the same rules
+    /// (`Runtime::gpu_fence`). Nothing is submitted. `None` without a doubt.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn settle_gpu_doubt(&self, deadline: Instant) -> Option<tokio::task::JoinHandle<bool>> {
+        let fence = (self.gpu_clock_lane.borrow().as_ref()?.doubt)()?;
+        let budget = deadline.saturating_duration_since(Instant::now());
+        Some(tokio::task::spawn_blocking(move || fence(budget)))
+    }
+    /// Registers the write job that is about to run. The caller keeps the
+    /// answer for as long as it waits for the job's result, and no longer.
+    fn job_started(&self) -> AwaitedJob {
         self.row_unsettled_before
             .set(self.write_fence().row_unsettled);
         self.phase.set(MutationPhase::Active);
+        self.job_awaited.set(true);
+        AwaitedJob(self.job_awaited.clone())
     }
-    /// Whether the running write job owns the journal's unsettled row, so what
-    /// it leaves is not known yet. A row left before the job is another's: no
-    /// job adds a row over it, and a lighting or keyboard job may still run.
+    /// Whether the write job somebody still waits for owns the journal's
+    /// unsettled row, so what it leaves is not known yet. A job that its caller
+    /// left, or that outlived its deadline, may have sent its command and
+    /// reports to nobody: its row is in doubt, also while it is still in the
+    /// driver. A row left before the job is another's: no job adds a row over
+    /// it, and a lighting or keyboard job may still run.
     fn runs_its_row(&self, fence: WriteFence) -> bool {
-        self.phase.get() == MutationPhase::Active
-            && fence.row_unsettled
-            && !self.row_unsettled_before.get()
+        self.job_awaited.get() && fence.row_unsettled && !self.row_unsettled_before.get()
     }
     /// Managed `UnconfirmedWrites` (`observation::subsystem` bits): the
     /// journal's row, which names nothing while its own write job is still
     /// running, and the doubts no row records.
     fn unconfirmed(&self, fence: WriteFence) -> u8 {
         if self.runs_its_row(fence) {
-            fence.in_doubt
+            fence.in_doubt.named()
         } else {
-            fence.unconfirmed | fence.in_doubt
+            fence.unconfirmed | fence.in_doubt.named()
         }
     }
     /// The runtime's fence, installed once as it is composed
@@ -3873,7 +3937,7 @@ impl ReadSource {
             pending: true,
             owns_hyperboost: false,
             unconfirmed: subsystem::JOURNALED,
-            in_doubt: 0,
+            in_doubt: Doubts::NONE,
             row_unsettled: false,
             row_open: false,
             settings_held: false,
@@ -3915,7 +3979,7 @@ impl ReadSource {
                 pending,
                 owns_hyperboost,
                 unconfirmed,
-                in_doubt: 0,
+                in_doubt: Doubts::NONE,
                 row_unsettled: false,
                 row_open: false,
                 settings_held: false,
@@ -3973,7 +4037,7 @@ impl ReadSource {
                 .gpu_clock_lane
                 .borrow()
                 .as_ref()
-                .and_then(|lane| lane());
+                .and_then(|lane| (lane.published)());
             match lane {
                 Some(lane) => value.with_gpu_clock_lane(true, lane.writable, lane.confirmed),
                 None => value.with_gpu_clock_lane(false, false, None),
@@ -4036,10 +4100,14 @@ impl ReadSource {
         if let Some((worker, permit)) = active {
             // Only positive callback/worker retirement clears active I/O.
             if let Err(error) = worker.stop().await {
+                self.writer_lost.set(true);
                 permit.failed(&error);
                 return Err(error);
             }
             self.mutation.borrow_mut().take();
+            // Counted here, so a job whose caller has left counts too.
+            self.verification
+                .mutations_unanswered(self.thermal_pause.unanswered_readings());
             // The job may have saved its claim: the record is read again.
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
             if permit.one_shot().is_some() {
@@ -4064,8 +4132,7 @@ impl ReadSource {
             return Err(deny());
         }
         if self.phase.get() == MutationPhase::ReaderDrain {
-            let reader = self.worker.borrow().clone();
-            reader.stop().await?;
+            self.confirm_reader_stopped().await?;
             if reconstruct {
                 if let Err(error) = self.lease.verify_integrity() {
                     self.phase.set(MutationPhase::Fenced);
@@ -4095,8 +4162,16 @@ impl ReadSource {
         if self.phase.get() != MutationPhase::Fenced {
             self.phase.set(MutationPhase::ReaderDrain);
         }
+        self.confirm_reader_stopped().await
+    }
+    /// Stops the read worker. One whose last job ended in an error is never
+    /// confirmed stopped, so no reader follows it in this process.
+    async fn confirm_reader_stopped(&self) -> io::Result<()> {
         let reader = self.worker.borrow().clone();
-        reader.stop().await
+        reader
+            .stop()
+            .await
+            .inspect_err(|_| self.reader_lost.set(true))
     }
     pub(super) async fn mutate_cleanup(
         &self,
@@ -4171,17 +4246,19 @@ impl ReadSource {
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
-        self.job_started();
         let budget = permit
             .is_battery()
             .then_some(std::time::Duration::from_secs(6));
-        let result = worker
-            .mutate(
-                deadline,
-                budget,
-                self.thermal_pause.reads(self.lease.clone()),
-            )
-            .await;
+        let result = {
+            let _awaited = self.job_started();
+            worker
+                .mutate(
+                    deadline,
+                    budget,
+                    self.thermal_pause.reads(self.lease.clone()),
+                )
+                .await
+        };
         if let Err(error) = &result {
             permit.failed(error);
         }
@@ -4336,7 +4413,6 @@ impl ReadSource {
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
-        self.job_started();
         // Every job here, temporary charge included, runs under the recipe
         // budget, so its own deadline is the bound: 6 s for battery, temporary
         // charge, performance and fan requests (`readiness::mutation_budget`)
@@ -4347,13 +4423,16 @@ impl ReadSource {
         let budget = permit.budget().unwrap_or(super::RECIPE_BUDGET);
         #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
         let budget = super::RECIPE_BUDGET;
-        let result = worker
-            .mutate(
-                deadline,
-                Some(budget),
-                self.thermal_pause.reads(self.lease.clone()),
-            )
-            .await;
+        let result = {
+            let _awaited = self.job_started();
+            worker
+                .mutate(
+                    deadline,
+                    Some(budget),
+                    self.thermal_pause.reads(self.lease.clone()),
+                )
+                .await
+        };
         if let Err(error) = &result {
             permit.failed(error);
         }
@@ -4690,9 +4769,9 @@ mod tests {
         assert_eq!(custody.releases.load(Ordering::Acquire), 1);
     }
 
-    /// A row whose write is still running is not in doubt and blocks nothing; a
-    /// doubt no row records stays named beside it. Once that write has ended,
-    /// the row keeps the controls off, and a later job without a row changes
+    /// A row whose write somebody waits for is not in doubt and blocks nothing; a
+    /// doubt no row records stays named beside it. Once nobody does, the row
+    /// keeps the controls off, and a later job without a row changes
     /// nothing. A row whose reading is still due stays named without a reason.
     /// Without a row, a job that did not end as it should still blocks.
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -4711,7 +4790,7 @@ mod tests {
             Some(WriteFence {
                 pending: open.get(),
                 unconfirmed: if open.get() { subsystem::BATTERY } else { 0 },
-                in_doubt: subsystem::LIGHTING,
+                in_doubt: Doubts::NONE.with(write_doubt::Unrecorded::Lighting),
                 row_unsettled: open.get(),
                 row_open: open.get() && left,
                 // A row its job could not store gave the store up as well.
@@ -4732,10 +4811,13 @@ mod tests {
             assert_eq!(value["controlsOffReason"], reason);
             assert_eq!(value["writesBlocked"], blocked);
         };
-        source.job_started();
+        let awaited = source.job_started();
         row.set(true);
         expect(serde_json::json!([3]), 0, false);
+        // Whoever waited has gone, whatever became of the job.
+        drop(awaited);
         for phase in [
+            MutationPhase::Active,
             MutationPhase::ReaderDrain,
             MutationPhase::Idle,
             MutationPhase::Fenced,
@@ -4743,8 +4825,9 @@ mod tests {
             source.phase.set(phase);
             expect(serde_json::json!([2, 3]), unconfirmed, true);
         }
-        source.job_started();
+        let awaited = source.job_started();
         expect(serde_json::json!([2, 3]), unconfirmed, true);
+        drop(awaited);
         row.set(false);
         source.phase.set(MutationPhase::Fenced);
         expect(serde_json::json!([3]), 0, true);

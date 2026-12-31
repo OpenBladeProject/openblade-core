@@ -48,8 +48,11 @@
 //! boundary first, without a source of its own, so a power change since the
 //! last call rearms the one ungated query and the next writer or trigger
 //! admission takes it; a trigger checks the fence before any firmware read
-//! and keeps what it owes (`request_triggers`). The writers are released
-//! only by a finished read that leaves nothing uncertain.
+//! and keeps what it owes (`request_triggers`). An observation makes the same
+//! attempt (`ReadSource::settle_gpu_doubt`), because the status blocks writes
+//! while a submission is in doubt ([`Lane::in_doubt`]) and no request may come
+//! to end it. The writers are released only by a finished read that leaves
+//! nothing uncertain.
 //!
 //! The low-power boundary and the power-change rearm are applied lazily:
 //! each step carries the gate generation, the Windows power generation and
@@ -78,7 +81,7 @@ use serde_json::Value;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -365,7 +368,16 @@ const UNADMITTED: &str = "GPU clock tuning lost its write admission before it wa
 struct Outstanding {
     calls: AtomicUsize,
     uncertain: AtomicBool,
+    /// The write that runs now ([`NONE`], [`AWAITED`] or [`LEFT`]).
+    write: AtomicU8,
 }
+
+/// No write runs.
+const NONE: u8 = 0;
+/// A write runs and its caller waits for it.
+const AWAITED: u8 = 1;
+/// A write runs and its caller stopped waiting for it.
+const LEFT: u8 = 2;
 
 /// Held by a call while it runs on the worker: its end, a panic included,
 /// retires the call, after the call itself recorded the management's state.
@@ -377,6 +389,8 @@ impl Drop for Running {
         if std::thread::panicking() {
             self.0.uncertain.store(true, Ordering::SeqCst);
         }
+        // Last of all: whoever finds no write running finds what it left.
+        self.0.write.store(NONE, Ordering::SeqCst);
         self.0.calls.fetch_sub(1, Ordering::SeqCst);
     }
 }
@@ -581,34 +595,56 @@ impl Lane {
             Half::Paired(_) | Half::PairedReuse => true,
         };
         let (seen, published) = (self.seen.clone(), self.published.clone());
-        Some(
-            match self.call(budget, move |management| {
-                cross(management, &seen, boundary);
-                // The submission may change the offsets: none is published
-                // until the call records what it left.
-                publish(&published, &seen, None);
-                complete(management, half)
-            }) {
-                Called::Done(completed) => completed,
-                // Nothing was submitted.
-                Called::NotStarted if paired => Completed::failed(
-                    Subject::Performance.indeterminate(&paired_detail(NOT_STARTED)),
-                ),
-                Called::NotStarted => Completed::failed(half.subject().not_applied(NOT_STARTED)),
-                // It may have submitted and finishes on the worker, which
-                // records the driver's result; the writers stay fenced until
-                // then (`fenced`), and no read can follow it now.
-                Called::Abandoned if paired => {
-                    Completed::failed(Subject::Performance.indeterminate(&paired_detail(ABANDONED)))
-                }
-                Called::Abandoned => Completed::failed(half.subject().indeterminate(ABANDONED)),
-            },
-        )
+        let outstanding = self.outstanding.clone();
+        let called = self.call(budget, move |management| {
+            outstanding.write.store(AWAITED, Ordering::SeqCst);
+            cross(management, &seen, boundary);
+            // The submission may change the offsets: none is published
+            // until the call records what it left.
+            publish(&published, &seen, None);
+            complete(management, half)
+        });
+        if matches!(called, Called::Abandoned) {
+            // Nothing changes when it has just ended.
+            let _ = self.outstanding.write.compare_exchange(
+                AWAITED,
+                LEFT,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+        }
+        Some(match called {
+            Called::Done(completed) => completed,
+            // Nothing was submitted.
+            Called::NotStarted if paired => {
+                Completed::failed(Subject::Performance.indeterminate(&paired_detail(NOT_STARTED)))
+            }
+            Called::NotStarted => Completed::failed(half.subject().not_applied(NOT_STARTED)),
+            // It may have submitted and finishes on the worker, which
+            // records the driver's result; the writers stay fenced until
+            // then (`fenced`), and no read can follow it now.
+            Called::Abandoned if paired => {
+                Completed::failed(Subject::Performance.indeterminate(&paired_detail(ABANDONED)))
+            }
+            Called::Abandoned => Completed::failed(half.subject().indeterminate(ABANDONED)),
+        })
     }
 
-    /// Whether a clock write may have been submitted unconfirmed.
-    pub(super) fn uncertain(&self) -> bool {
-        self.outstanding.uncertain.load(Ordering::SeqCst)
+    /// Whether a clock write may have been submitted and is not confirmed: the
+    /// management holds it uncertain, or its call outlived its caller and still
+    /// runs. A write its caller waits for is not in doubt yet.
+    pub(super) fn in_doubt(&self) -> bool {
+        self.outstanding.write.load(Ordering::SeqCst) == LEFT
+            || self.outstanding.uncertain.load(Ordering::SeqCst)
+    }
+
+    /// The fence (`fenced`) for whoever was admitted under `boundary`.
+    pub(super) fn fence(
+        self: &Arc<Self>,
+        boundary: Boundary,
+    ) -> Arc<dyn Fn(Duration) -> bool + Send + Sync> {
+        let lane = self.clone();
+        Arc::new(move |budget| lane.fenced(boundary, budget))
     }
 
     /// Leaves the management's recorded state uncertain, as an

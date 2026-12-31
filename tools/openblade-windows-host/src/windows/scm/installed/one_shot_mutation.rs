@@ -722,14 +722,18 @@ impl Runtime {
         // Managed `WritesBlocked` (ServiceControlRuntime.cs 5713-5721, and
         // `LaptopControlWriteAllowed`, 11008-11011, before the setter)
         // refuses with managed's reply: an unsettled journal row, HyperBoost's
-        // included (`write_pause`, whose record pause is answered above), and
-        // an unsettled fan write (managed
+        // included (`write_pause`, whose record pause is answered above), a GPU
+        // clock submission in doubt (managed's pending confirmation), and an
+        // unsettled fan write (managed
         // `FanStopController.BlocksOrdinaryHardware`, which `GetStatus`
         // projects into `WritesBlocked`). The guardian startup fence, the
         // other part of `BlocksOrdinaryHardware`, is answered before the
         // reconciliation above; native enters no Fan Stop, so nothing else
         // blocks.
-        if super::write_pause(&reader, &storage)?.is_some() || self.fan_unsettled() {
+        if super::write_pause(&reader, &storage)?.is_some()
+            || self.fan_unsettled()
+            || self.gpu_in_doubt()
+        {
             return Ok(OneShotReply::refused(UNAVAILABLE));
         }
         if fresh.authorize().is_none() {
