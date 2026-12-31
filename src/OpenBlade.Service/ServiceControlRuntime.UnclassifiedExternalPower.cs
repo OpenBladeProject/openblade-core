@@ -57,14 +57,14 @@ public sealed partial class ServiceControlRuntime
     private bool IsUnclassifiedExternalContext =>
         Volatile.Read(ref externalClassificationUnavailable) != 0;
 
-    private bool CanAdmitUnclassifiedExternalControl(DeviceSubsystem subsystem)
+    private bool CanAdmitUnclassifiedExternalControl(DeviceSubsystem subsystem, bool throughHold = false)
     {
         if (!HasFreshExternalPowerPresence || !IsUnclassifiedExternalContext)
         {
             return false;
         }
         ServiceStatusSnapshot current = GetStatus();
-        if (current.WritesBlocked || ownsHyperBoost || hyperBoostJournalSafetyBlock || hyperBoostRestorePending
+        if (WritesBlockedFor(current, throughHold) || ownsHyperBoost || hyperBoostJournalSafetyBlock || hyperBoostRestorePending
             || pendingIndeterminateHyperBoostEntryIntent is not null || pendingIndeterminateHyperBoostExitIntent is not null)
         {
             return false;
@@ -76,11 +76,11 @@ public sealed partial class ServiceControlRuntime
                 && !ownsHyperBoost && !hyperBoostRestorePending && !hyperBoostJournalSafetyBlock;
     }
 
-    private bool FreshUnclassifiedExternalControlIsAdmitted(DeviceSubsystem subsystem)
+    private bool FreshUnclassifiedExternalControlIsAdmitted(DeviceSubsystem subsystem, bool throughHold = false)
     {
         PowerSource windows = CaptureControlPowerSource();
         return windows is PowerSource.ExternalUnknown or PowerSource.PluggedIn or PowerSource.UsbC
-            && CanAdmitUnclassifiedExternalControl(subsystem);
+            && CanAdmitUnclassifiedExternalControl(subsystem, throughHold);
     }
 
     private void RecordExplicitUnclassifiedOverride() =>
@@ -178,7 +178,7 @@ public sealed partial class ServiceControlRuntime
     // handback still needs a fresh read. It is not write uncertainty: that
     // has its own journal, restore and intent owners below.
     private bool HasNonPowerWriteBlockOwner(ServiceStatusSnapshot current) =>
-        retainedNonPowerWriteBlock
+        retainedNonPowerWriteBlock || SetAsideStands
         || ownsHyperBoost && (current.WritesBlocked || IsUnclassifiedExternalContext)
         || HasWriteUncertaintyOwner(current);
 
@@ -186,7 +186,8 @@ public sealed partial class ServiceControlRuntime
     // failed read, a lost device, an unclassified adapter and owned HyperBoost
     // are not among them: they block writes until a fresh read or
     // classification, but no write is pending. Fencing on owned HyperBoost
-    // also blocked the HyperBoost exit until restart (#1052).
+    // also blocked the HyperBoost exit until restart (#1052). A set-aside hold
+    // is not among them either: it ends when the user says so.
     private bool HasWriteUncertaintyOwner(ServiceStatusSnapshot current) =>
         hyperBoostJournalSafetyBlock || hyperBoostRestorePending
         || pendingIndeterminateHyperBoostEntryIntent is not null || pendingIndeterminateHyperBoostExitIntent is not null

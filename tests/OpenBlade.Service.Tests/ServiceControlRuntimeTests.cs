@@ -31854,7 +31854,8 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         ICoolingPadDeviceProvider? coolingPadDeviceProvider = null,
         string? coolingPadStateDirectory = null,
         MachineConfigurationWriterBinding? machineWriter = null,
-        NativeHandbackStore? nativeHandbackStore = null)
+        NativeHandbackStore? nativeHandbackStore = null,
+        CpuTuningController? cpuTuningController = null)
     {
         string profilePath = Path.Combine(directory, "profiles.json");
         string preferencesPath = Path.Combine(directory, "battery-preferences.json");
@@ -31952,6 +31953,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             laptopControlPendingStore: new LaptopControlPendingStore(Path.Combine(directory, "laptop-control-pending.json")),
             batterySaverFanStopPowerReader: batterySaverFanStopPowerReader ?? (() => telemetry.Current.PowerSource),
             fanStopBackend: fanStopBackend,
+            cpuTuningController: cpuTuningController,
             coolingPadDeviceProvider: coolingPadDeviceProvider,
             coolingPadStateDirectory: coolingPadStateDirectory,
             setAsideReleasePath: Path.Combine(directory, SetAsideHold.FileName),

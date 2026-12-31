@@ -33,7 +33,7 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
             note = new(fields[0], fields[1], fields[2]);
         }
         catch (InvalidDataException error) { throw new IOException(Unfinished, error); }
-        if (!NativeCanonical.IsHex(note.Id, 32) || note.Reason.Length == 0
+        if (!NativeCanonical.IsHex(note.Id, 32) || string.IsNullOrWhiteSpace(note.Reason)
             || !DateTime.TryParseExact(note.Time, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
             || !done.AsSpan().SequenceEqual(note.EncodeDone()))
         { throw new IOException(Unfinished); }

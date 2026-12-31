@@ -50,11 +50,8 @@ internal sealed class LaptopControlExecutor
         loaded = store?.Load() ?? new(null, null, null);
     }
 
-    // A set-aside hold blocks like an unread request, but no reading ends it.
-    internal SetAsideHold? Hold { get; set; }
-    internal bool RequiresReconciliation => Hold?.Stands == true || HasUnreadRequests;
-    internal bool HasUnreadRequests => nativeImport is not null || loaded.RequiresReconciliation;
-    internal string PendingMessage => Hold?.Stands == true ? SetAsideHold.Message : loaded.Failure
+    internal bool RequiresReconciliation => nativeImport is not null || loaded.RequiresReconciliation;
+    internal string PendingMessage => loaded.Failure
         ?? "OpenBlade must read the pending laptop-control state before further control writes.";
 
     internal void Refresh() => loaded = store?.Load() ?? loaded;

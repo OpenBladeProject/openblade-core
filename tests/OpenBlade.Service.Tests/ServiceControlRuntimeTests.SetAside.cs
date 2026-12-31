@@ -47,27 +47,68 @@ public sealed partial class ServiceControlRuntimeTests
 
     private string SetAsideReleasePath => Path.Combine(directory, SetAsideHold.FileName);
 
+    // Backends with a device or driver of their own, which the held provider
+    // cannot stop. All are available, so that a path to one of them shows.
+    private readonly HeldBackends backends = new();
+
+    private sealed class HeldBackends
+    {
+        internal readonly GuardianFanStopBackendTests.Client Guardian = new();
+        internal readonly RecordingDisplayBrightnessHidController Brightness = new();
+        internal readonly CpuLiveCurveTuningTransactionTests.MemoryStore CurveStore = new();
+        internal readonly CpuLiveCurveTuningTransactionTests.FakeBackend Curve;
+        private readonly CpuPowerTestData.FakeBackend power = new();
+        internal HeldBackends() => Curve = new(CurveStore) { CheckPeer = peer => peer.Expected == power.Pair };
+        internal CpuTuningController CreateCpuTuningController() => new(new NoSavedCpuTuning(),
+            curveBackend: Curve, curveStore: CurveStore, powerBackend: power, powerStore: new CpuPowerTestData.MemoryStore());
+
+        internal void AssertUnused() =>
+            Assert.Equal((0, 0, 0, 0), (Guardian.StartCalls, Guardian.AutoCalls, Brightness.Usages.Count, Curve.Sent.Count));
+    }
+
+    private sealed class NoSavedCpuTuning : ICpuTuningObservationSource
+    {
+        public DeviceIdentity? ReadIdentity() => null;
+        public SavedCpuFirmwareReadResult ReadSaved(DeviceIdentity identity) => throw new NotSupportedException();
+        public CpuTuningBackendStatus InspectInstalled(DeviceIdentity identity, bool useInstalledBackend) => throw new NotSupportedException();
+    }
+
     // The production start over set-aside records, after a managed run that did
-    // not end cleanly. Every call that reaches the real device is recorded.
-    private async Task<(TestContext Context, List<string> Calls)> StartHeldAsync(Action<TestContext>? arrange = null, ConfirmedDeviceState? left = null)
+    // not end cleanly, or after one that did. Every call that reaches the real
+    // device is recorded, and Fan Stop asks the runtime for its admission, as
+    // ServiceComposition wires it.
+    private async Task<(TestContext Context, List<string> Calls)> StartHeldAsync(
+        Action<TestContext>? arrange = null, ConfirmedDeviceState? left = null, bool cleanStop = false)
     {
         Directory.CreateDirectory(directory);
+        File.Delete(Path.Combine(directory, "service-running.json"));
         List<string> calls = [];
-        var (context, _) = await StartProductionHandbackAsync(SetAsideStore(), left ?? LeftBehind, recoveringManagedRun: true, arrange: context =>
+        var (context, _) = await StartProductionHandbackAsync(SetAsideStore(), left ?? LeftBehind, recoveringManagedRun: !cleanStop, arrange: context =>
         {
+            backends.Guardian.AdmissionSource = context.Runtime.ReadFanStopServiceAdmissionAsync;
             context.Device.DriverModeActive = true;
             context.Device.LightingRendererOwnership = LightingRendererOwnershipState.None;
             context.Provider.SupportsLowPowerLightingOff = true;
-            context.Device.Capabilities = HandbackCapabilities with { ChargeLimits = new HashSet<int> { 60, 80 } };
+            context.Device.Capabilities = HandbackCapabilities with
+            {
+                ChargeLimits = new HashSet<int> { 60, 80 },
+                HasFanStopTrialEvidence = true,
+                CpuVoltageOptimizer = new(new(-30, -1, 1), DeviceFeatureAccess.ReadWrite) { SupportsEnableDisable = true },
+            };
             arrange?.Invoke(context);
             context.Provider.Device = Recorder<IBladeDevice>.Over(context.Device, calls);
-        });
+        }, backends: backends);
         return (context, calls);
     }
 
-    private static void AssertOnlyRead(TestContext context, List<string> calls)
+    private static Task<ControlOperationResult> ApplySettingsAsync(
+        TestContext context, Func<bool>? controls = null, CancellationToken client = default, CancellationToken serviceStop = default) =>
+        context.Runtime.ApplySettingsAfterSetAsideAsync(controls ?? (() => true), client, serviceStop);
+
+    private void AssertOnlyRead(TestContext context, List<string> calls)
     {
         Assert.Empty(calls.Distinct().Except(HeldReads));
+        backends.AssertUnused();
         Assert.Equal((0, 0, 0, 0), (context.Provider.LowPowerOffWrites, context.Provider.InvalidationCount,
             context.Provider.RelinquishCount, context.Provider.GuardianLeaseAcquisitions));
         AssertNoHardwareWrite(context);
@@ -126,10 +167,8 @@ public sealed partial class ServiceControlRuntimeTests
     {
         (TestContext context, List<string> calls) = await StartHeldAsync();
         await ActivateAndTickAsync(context);
-        // CPU voltage has no laptop command; its changes need WritesBlocked to be false.
         MethodInfo[] methods = [.. typeof(IServiceControlRuntime).GetMethods()
-            .Where(method => typeof(Task).IsAssignableFrom(method.ReturnType)
-                && !method.Name.Contains("CpuTuning", StringComparison.Ordinal))
+            .Where(method => typeof(Task).IsAssignableFrom(method.ReturnType))
             .OrderBy(method => method.Name.StartsWith("PrepareFor", StringComparison.Ordinal))];
         Assert.True(methods.Length > 60);
         foreach (MethodInfo method in methods)
@@ -148,6 +187,8 @@ public sealed partial class ServiceControlRuntimeTests
                 }
                 catch (OperationCanceledException) when (bounded.IsCancellationRequested) { }
                 Assert.True(calls.All(HeldReads.Contains), $"{method.Name} wrote: {string.Join(", ", calls.Except(HeldReads))}");
+                Assert.True(backends.Brightness.Usages.Count == 0 && backends.Guardian.StartCalls == 0 && backends.Curve.Sent.Count == 0,
+                    $"{method.Name} reached a backend with its own device.");
             }
         }
         AssertOnlyRead(context, calls);
@@ -187,6 +228,7 @@ public sealed partial class ServiceControlRuntimeTests
             _ when type == typeof(FanControlSettings) => null,
             _ when type == typeof(ManualOverride<LightingSettings>) => new ManualOverride<LightingSettings>(LightingSettingsFactory.Off(), OverrideLifetime.Persistent),
             _ when type == typeof(ManualOverride<IndependentLightingSettings>) => new ManualOverride<IndependentLightingSettings>(new(Brightness: 10), OverrideLifetime.Persistent),
+            _ when type == typeof(CpuTuningSettings) => new CpuTuningSettings(null, new(true, -2)),
             _ when type == typeof(GpuClockTuningSettings) => GpuClockTuningSettings.Disabled,
             _ when type == typeof(FanStopSettings) => new FanStopSettings(),
             _ when type == typeof(CoolingPadSettings) => new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 1500 },
@@ -214,6 +256,9 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.True(held.TryGetVerifiedDevice(out IBladeDevice device));
         Assert.True(held.TryGetVerifiedDevice(out IBladeDevice again));
         Assert.Same(device, again);
+        // An optional interface is another way to a write, and nothing else here would see it.
+        Assert.Equal([nameof(IBladeDevice), nameof(IDeviceStateReadDiagnostics)], device.GetType().GetInterfaces().Select(i => i.Name).Order());
+        Assert.Equal([nameof(IVerifiedBladeDeviceProvider)], held.GetType().GetInterfaces().Select(i => i.Name));
 
         foreach (Type contract in new[] { typeof(IVerifiedBladeDeviceProvider), typeof(IBladeDevice) })
         {
@@ -256,7 +301,8 @@ public sealed partial class ServiceControlRuntimeTests
     ];
 
     // Every path reads the runtime's one provider field, so none can hold the
-    // real provider or name it, except the two user actions.
+    // real provider or name it, except the two user actions. The last part looks
+    // for the word: a file that reached the field under another name would pass.
     [Fact]
     public async Task SetAside_OnlyTheTwoUserActionsKnowTheRealProvider()
     {
@@ -281,7 +327,7 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.True(context.Device.TotalSetterCalls > 0);
         Assert.False(context.Runtime.GetStatus().WritesBlocked);
         Assert.False(File.Exists(SetAsideReleasePath));
-        Assert.Equal(ControlOperationStatus.Blocked, (await context.Runtime.ApplySettingsAfterSetAsideAsync(() => true, default)).Status);
+        Assert.Equal(ControlOperationStatus.Blocked, (await ApplySettingsAsync(context)).Status);
     }
 
     private static string[] ProviderFields(TestContext context) => [.. typeof(ServiceControlRuntime)
@@ -327,8 +373,14 @@ public sealed partial class ServiceControlRuntimeTests
     [InlineData("low power")]
     [InlineData("paused")]
     [InlineData("no laptop")]
+    [InlineData("unread request")]
     public async Task SetAside_AUserActionIsRefusedWithoutItsAdmission(string missing)
     {
+        if (missing == "unread request")
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "laptop-control-pending.json"), "{damaged");
+        }
         (TestContext context, _) = await StartHeldAsync();
         await ActivateAndTickAsync(context);
         context.Provider.Device = context.Device;
@@ -349,7 +401,7 @@ public sealed partial class ServiceControlRuntimeTests
         // An unreadable part does not keep the user from applying the rest.
         if (missing != "fans unread")
         {
-            ControlOperationResult apply = await context.Runtime.ApplySettingsAfterSetAsideAsync(() => controls, default);
+            ControlOperationResult apply = await ApplySettingsAsync(context, () => controls);
             Assert.True(apply.Status is ControlOperationStatus.Blocked or ControlOperationStatus.Failed, apply.Message);
         }
         AssertNoHardwareWrite(context);
@@ -372,7 +424,7 @@ public sealed partial class ServiceControlRuntimeTests
         int sent = context.Device.FanSetCalls;
         await ActivateAndTickAsync(context);
         context.Device.ConfirmedState = LeftBehind with { Fans = null };
-        Assert.Equal(ControlOperationStatus.Failed, (await context.Runtime.ApplySettingsAfterSetAsideAsync(() => true, default)).Status);
+        Assert.Equal(ControlOperationStatus.Failed, (await ApplySettingsAsync(context)).Status);
         Assert.Equal((sent, false), (context.Device.FanSetCalls, File.Exists(SetAsideReleasePath)));
 
         // It did arrive: the next click reads that and sends nothing.
@@ -392,7 +444,7 @@ public sealed partial class ServiceControlRuntimeTests
         bool? storedFirst = null;
         context.Device.AfterSetter = _ => storedFirst ??= File.Exists(SetAsideReleasePath);
 
-        ControlOperationResult applied = await context.Runtime.ApplySettingsAfterSetAsideAsync(() => true, default);
+        ControlOperationResult applied = await ApplySettingsAsync(context);
 
         Assert.True(applied.Status == ControlOperationStatus.Applied, applied.Message);
         Assert.True(storedFirst);
@@ -407,7 +459,7 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(writes, context.Device.TotalSetterCalls);
         Assert.Equal(ControlOperationStatus.Applied, (await context.Runtime.SetPerformanceOverrideAsync(
             new(PerformancePreset.Silent, OverrideLifetime.Persistent), default)).Status);
-        Assert.Equal(ControlOperationStatus.Blocked, (await context.Runtime.ApplySettingsAfterSetAsideAsync(() => true, default)).Status);
+        Assert.Equal(new(ControlOperationStatus.Blocked, SetAsideEnded), await ApplySettingsAsync(context));
 
         // The notes stay in the store, and the next start is an ordinary one.
         File.Delete(Path.Combine(directory, "service-running.json"));
@@ -425,7 +477,7 @@ public sealed partial class ServiceControlRuntimeTests
         context.Provider.Device = context.Device;
         Directory.CreateDirectory(SetAsideReleasePath);
 
-        ControlOperationResult applied = await context.Runtime.ApplySettingsAfterSetAsideAsync(() => true, default);
+        ControlOperationResult applied = await ApplySettingsAsync(context);
 
         Assert.Equal(ControlOperationStatus.Failed, applied.Status);
         await ActivateAndTickAsync(context);
@@ -443,14 +495,295 @@ public sealed partial class ServiceControlRuntimeTests
         context.Provider.Device = context.Device;
         context.Device.AfterSetter = _ => context.Device.ReadStateFailure = new IOException("The laptop did not answer.");
 
-        ControlOperationResult applied = await context.Runtime.ApplySettingsAfterSetAsideAsync(() => true, default);
+        ControlOperationResult applied = await ApplySettingsAsync(context);
 
         Assert.Equal(ControlOperationStatus.Failed, applied.Status);
+        Assert.StartsWith(SetAsideEndedUnapplied, applied.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(SetAsideReleasePath));
         int sent = context.Device.TotalSetterCalls;
         Assert.NotEmpty(context.Runtime.GetStatus().UnconfirmedWrites);
         await ActivateAndTickAsync(context);
         Assert.Equal(sent, context.Device.TotalSetterCalls);
+    }
+
+    private const string SetAsideEnded = "OpenBlade can change this laptop again. Use the controls as usual.";
+    private const string SetAsideEndedUnapplied =
+        "OpenBlade can change this laptop again, but not all of your settings were applied. Choose them again.";
+
+    // The hold closes writes. It is not an unresolved transaction, so Fan Stop
+    // is refused and not fenced, and both actions and a normal stop still work.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SetAside_FanStopIsRefusedAndNotFencedWhileHeld(bool cleanStop)
+    {
+        (TestContext context, _) = await StartHeldAsync(cleanStop: cleanStop,
+            left: LeftBehind with { Performance = PerformancePreset.Balanced });
+        async Task NotFencedAsync()
+        {
+            Assert.Equal(FanStopState.Inactive, context.Runtime.GetStatus().FanStopStatus.State);
+            Assert.False(context.Runtime.GetStatus().FanStopStatus.CanStop);
+            FanStopAdmission admission = await context.Runtime.ReadFanStopServiceAdmissionAsync(default);
+            Assert.Equal((true, false, false), (admission.TransactionResolved, admission.WritesOpen, admission.CanStop));
+            context.Runtime.RequireMailboxGuardianQuiescent();
+        }
+        await context.Runtime.MaintainFanCurveAsync(default);
+        await NotFencedAsync();
+        await ActivateAndTickAsync(context);
+        await NotFencedAsync();
+        Assert.Equal(ControlOperationStatus.Blocked,
+            (await context.Runtime.SetFanStopModeAsync(FanStopMode.Stop, () => true, default)).Status);
+        backends.AssertUnused();
+        await NotFencedAsync();
+        // The shown state still follows the laptop.
+        context.Device.ConfirmedState = context.Device.ConfirmedState with { Fans = FanMode.Maximum };
+        await context.Runtime.ObserveAsync(default);
+        Assert.Equal(FanMode.Maximum, context.Runtime.GetStatus().ConfirmedState!.Fans);
+
+        context.Provider.Device = context.Device;
+        ControlOperationResult fans = await SetFansAutomaticAsync(context);
+        Assert.True(fans.Status == ControlOperationStatus.Applied, fans.Message);
+        await context.Runtime.MaintainFanCurveAsync(default);
+        await NotFencedAsync();
+        ControlOperationResult applied = await ApplySettingsAsync(context);
+        Assert.True(applied.Status == ControlOperationStatus.Applied, applied.Message);
+        await ActivateAndTickAsync(context);
+        FanStopAdmission open = await context.Runtime.ReadFanStopServiceAdmissionAsync(default);
+        Assert.Equal((true, true), (open.TransactionResolved, open.WritesOpen));
+        await context.Runtime.PrepareForShutdownAsync(default);
+        context.Runtime.RequireMailboxGuardianQuiescent();
+    }
+
+    [Fact]
+    public async Task SetAside_ANormalStopWhileHeldLeavesFanStopQuiet()
+    {
+        (TestContext context, List<string> calls) = await StartHeldAsync();
+        await ActivateAndTickAsync(context);
+        await context.Runtime.PrepareForShutdownAsync(default);
+        context.Runtime.RequireMailboxGuardianQuiescent();
+        AssertOnlyRead(context, calls);
+    }
+
+    // What fences Fan Stop without a hold fences it with one.
+    [Theory]
+    [InlineData("open reservation")]
+    [InlineData("lost guardian")]
+    [InlineData("write in doubt")]
+    public async Task SetAside_ARealFanStopFenceStillFencesWhileHeld(string fence)
+    {
+        if (fence == "open reservation") { backends.Guardian.StartupDisposition = FanStopStartupDisposition.Unresolved; }
+        if (fence == "write in doubt")
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "laptop-control-pending.json"), "{damaged");
+        }
+        (TestContext context, _) = await StartHeldAsync();
+        if (fence == "lost guardian") { backends.Guardian.Set(backends.Guardian.Snapshot with { Unresolved = true }); }
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+
+        Assert.Equal(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+        ControlOperationResult refused = new(ControlOperationStatus.Blocked, "Fan Stop has not finished. Nothing was changed.");
+        Assert.Equal(refused, await SetFansAutomaticAsync(context));
+        Assert.Equal(refused, await ApplySettingsAsync(context));
+        AssertNoHardwareWrite(context);
+        Assert.False(File.Exists(SetAsideReleasePath));
+        Assert.Throws<IOException>(context.Runtime.RequireMailboxGuardianQuiescent);
+    }
+
+    // The proof that the held tests would see these backends: they answer once
+    // the hold is over.
+    [Fact]
+    public async Task SetAside_BackendsWithTheirOwnDeviceWorkAgainAfterApply()
+    {
+        (TestContext context, _) = await StartHeldAsync();
+        await ActivateAndTickAsync(context);
+        Assert.Equal(new(ControlOperationStatus.Blocked, SetAsideHold.Message),
+            await context.Runtime.SetDisplayBrightnessHidUsageAsync(DisplayBrightnessHidUsage.Released, default));
+        backends.AssertUnused();
+        context.Provider.Device = context.Device;
+        Assert.Equal(ControlOperationStatus.Applied, (await ApplySettingsAsync(context)).Status);
+
+        Assert.Equal(ControlOperationStatus.Applied,
+            (await context.Runtime.SetDisplayBrightnessHidUsageAsync(DisplayBrightnessHidUsage.Released, default)).Status);
+        Assert.Equal([DisplayBrightnessHidUsage.Released], backends.Brightness.Usages);
+        ControlOperationResult cpu = await context.Runtime.SetCpuTuningAsync(CpuTuningTarget.LiveNow, new(null, new(true, -2)), () => true, default);
+        Assert.True(backends.Curve.Sent.Count > 0, cpu.Message);
+    }
+
+    // The admission of the ordinary fan command, configuration included.
+    [Fact]
+    public async Task SetAside_AQuarantinedConfigurationRefusesBothActions()
+    {
+        Directory.CreateDirectory(directory);
+        TestContext context = CreateContext(providerAvailable: true, initialize: false, nativeHandbackStore: SetAsideStore());
+        context.Device.Capabilities = HandbackCapabilities;
+        context.Device.ConfirmedState = LeftBehind;
+        BatteryConfiguration loaded = await context.Store.LoadAsync(default);
+        context.Runtime.Initialize(loaded with
+        {
+            Disposition = ConfigurationLoadDisposition.Quarantined,
+            QuarantineReason = ConfigurationQuarantineReason.InvalidDocument,
+        }, PowerSource.PluggedIn);
+        await context.Runtime.ObserveAsync(default);
+
+        ControlOperationResult fans = await SetFansAutomaticAsync(context);
+        Assert.Equal(ControlOperationStatus.Blocked, fans.Status);
+        Assert.Contains("read-only", fans.Message, StringComparison.Ordinal);
+        Assert.Equal(fans, await ApplySettingsAsync(context));
+        AssertNoHardwareWrite(context);
+        Assert.False(File.Exists(SetAsideReleasePath));
+    }
+
+    // The last read before the write or before the stored end has passed. What
+    // changes after it still stops the action.
+    [Theory]
+    [InlineData("fans", "low power")]
+    [InlineData("fans", "session")]
+    [InlineData("fans", "configuration")]
+    [InlineData("apply", "low power")]
+    [InlineData("apply", "session")]
+    public async Task SetAside_AnActionChecksAgainRightBeforeItsFirstChange(string action, string change)
+    {
+        (TestContext context, _) = await StartHeldAsync();
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+        bool controls = true;
+        context.Device.AfterReadState = () =>
+        {
+            context.Device.AfterReadState = null;
+            switch (change)
+            {
+                case "low power": context.LowPowerGate.Enter(); break;
+                case "session": controls = false; break;
+                case "configuration":
+                    typeof(ServiceControlRuntime).GetField("activeConfigurationDisposition", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .SetValue(context.Runtime, (int)ConfigurationLoadDisposition.Quarantined);
+                    break;
+            }
+        };
+
+        ControlOperationResult result = action == "apply"
+            ? await ApplySettingsAsync(context, () => controls)
+            : await context.Runtime.SetFanControlOverrideAsync(new(FanMode.Automatic, OverrideLifetime.Persistent), null, () => controls, default);
+
+        Assert.Equal(ControlOperationStatus.Blocked, result.Status);
+        Assert.Null(context.Device.AfterReadState);
+        AssertNoHardwareWrite(context);
+        Assert.False(File.Exists(SetAsideReleasePath));
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+    }
+
+    // A power adapter OpenBlade cannot classify admits the fans for a laptop
+    // that supports it, as without a hold. A whole profile needs the source.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SetAside_AnUnclassifiedAdapterAdmitsOnlyTheFansAndOnlyWhereSupported(bool supported)
+    {
+        (TestContext context, _) = await StartHeldAsync(context => context.Device.Capabilities = context.Device.Capabilities with
+        { SupportsOrdinaryThermalControlOnUnclassifiedExternalPower = supported });
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        context.Device.AdapterPowerState = AdapterPowerState.Unknown;
+        await context.Runtime.HandlePowerSourceChangedAsync(default);
+        await context.Runtime.ObserveAsync(default);
+
+        Assert.Equal(ControlOperationStatus.Blocked, (await ApplySettingsAsync(context)).Status);
+        ControlOperationResult fans = await SetFansAutomaticAsync(context);
+
+        Assert.True(fans.Status == (supported ? ControlOperationStatus.Applied : ControlOperationStatus.Blocked), fans.Message);
+        Assert.Equal(supported ? 1 : 0, context.Device.TotalSetterCalls);
+        Assert.False(File.Exists(SetAsideReleasePath));
+        AssertHeld(context);
+    }
+
+    // The end is stored, so the user has asked for the settings: a client that
+    // goes away does not stop them.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SetAside_AClientThatLeavesAfterTheStoredEndDoesNotStopTheSettings(bool cleanStop)
+    {
+        (TestContext context, _) = await StartHeldAsync(cleanStop: cleanStop);
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+        using var client = new CancellationTokenSource();
+
+        ControlOperationResult applied = await ApplySettingsAsync(context, () =>
+        {
+            if (File.Exists(SetAsideReleasePath)) { client.Cancel(); }
+            return true;
+        }, client.Token);
+
+        Assert.True(client.IsCancellationRequested);
+        Assert.True(applied.Status == ControlOperationStatus.Applied, applied.Message);
+        Assert.Equal((PerformancePreset.Balanced, FanMode.Automatic), (context.Device.ConfirmedState.Performance, context.Device.ConfirmedState.Fans));
+    }
+
+    // Before the stored end, a client that leaves changes nothing.
+    [Fact]
+    public async Task SetAside_AClientThatLeavesBeforeTheStoredEndKeepsTheHold()
+    {
+        (TestContext context, _) = await StartHeldAsync();
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+        using var client = new CancellationTokenSource();
+        client.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ApplySettingsAsync(context, client: client.Token));
+        Assert.False(File.Exists(SetAsideReleasePath));
+        AssertHeld(context);
+        AssertNoHardwareWrite(context);
+    }
+
+    // The end is stored and the settings then fail. The answer says so, nothing
+    // is applied later without the user, and the ordinary controls work.
+    [Theory]
+    [InlineData(true, "session")]
+    [InlineData(false, "session")]
+    [InlineData(true, "laptop")]
+    [InlineData(false, "laptop")]
+    [InlineData(true, "service stop")]
+    [InlineData(false, "service stop")]
+    public async Task SetAside_SettingsThatFailAfterTheStoredEndAreNotAppliedLater(bool cleanStop, string failure)
+    {
+        (TestContext context, _) = await StartHeldAsync(cleanStop: cleanStop);
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+        // The power source changed while the hold stood; it must not start a transition later either.
+        context.Telemetry.Current = CreateTelemetry(PowerSource.Battery);
+        using var stop = new CancellationTokenSource();
+        int reads = context.Device.StateReadCalls;
+        bool Controls()
+        {
+            if (failure == "laptop" && context.Device.StateReadCalls > reads) { context.Provider.Available = false; }
+            if (failure == "service stop" && context.Device.StateReadCalls > reads) { stop.Cancel(); }
+            return failure != "session" || !File.Exists(SetAsideReleasePath);
+        }
+
+        if (failure == "service stop")
+        { await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ApplySettingsAsync(context, Controls, serviceStop: stop.Token)); }
+        else
+        {
+            ControlOperationResult applied = await ApplySettingsAsync(context, Controls);
+            Assert.Equal(ControlOperationStatus.Failed, applied.Status);
+            Assert.StartsWith(SetAsideEndedUnapplied, applied.Message, StringComparison.Ordinal);
+        }
+
+        Assert.True(File.Exists(SetAsideReleasePath));
+        AssertNoHardwareWrite(context);
+        context.Provider.Available = true;
+        await ActivateAndTickAsync(context);
+        await context.Runtime.RestoreLightingRendererAsync(default);
+        await context.Runtime.ObserveAsync(default);
+        AssertNoHardwareWrite(context);
+
+        ControlOperationResult ended = new(ControlOperationStatus.Blocked, SetAsideEnded);
+        Assert.Equal(ended, await ApplySettingsAsync(context));
+        Assert.False(context.Runtime.GetStatus().WritesBlocked);
+        ControlOperationResult ordinary = await SetFansAutomaticAsync(context);
+        Assert.True(ordinary.Status == ControlOperationStatus.Applied, ordinary.Message);
     }
 
     [Theory]

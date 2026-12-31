@@ -1245,13 +1245,16 @@ know the names and refuse the store.
 With both files the managed Service starts, but it does not know how native left
 the laptop. It holds everything (`SetAsideHold`): it reads and shows the real
 state, sends no change at any start, sign-in, power change, suspend, resume or
-shutdown, and turns the controls off with the reason. The hold uses the gates of
-an unread laptop-control request and of an unread confirmation. Behind them the
+shutdown, and turns the controls off with the reason. The hold closes writes for
+now. It is no write in doubt, so Fan Stop is refused without the lock that needs
+a restart. A real reason for that lock still sets it. Behind the write checks the
 runtime has only a read-only provider (`SetAsideHeldDeviceProvider`), so a path
-that asks no gate cannot write either. The cooling pad is a separate device and
-asks the hold itself.
+that asks no check cannot write either. The cooling pad, native display
+brightness, Fan Stop and CPU voltage have their own device or driver and ask the
+hold themselves.
 
-Two user actions pass, each after a fresh read and the usual checks:
+Two user actions pass, each after a fresh read and all checks of an ordinary
+change:
 
 - **Set fans to Automatic** sends that one command. It is not saved as a setting,
   and the hold stays.
@@ -1263,6 +1266,11 @@ of the note. The Service writes it before the first change. If it cannot, it sen
 nothing. If OpenBlade stops after writing it, the next start is what it is after
 any interrupted change, and nothing is sent again. A missing or damaged file, or
 another ID, means that the hold stands.
+
+Everything that can refuse **Apply my settings** comes before that file. After it,
+a client that disconnects does not stop the change; only the Service's own stop
+does. If the settings then fail, the hold is still over, nothing is applied later
+by itself, and the answer says that the user must choose the settings again.
 
 #### Folders in Program Files
 

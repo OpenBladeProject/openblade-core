@@ -4,13 +4,17 @@ using OpenBlade.Protocol;
 
 namespace OpenBlade.Service;
 
-// The set-aside hold in the runtime. The gates that block writes while a
-// laptop-control request or a confirmation is unread block them here too, and
+// The set-aside hold in the runtime. It closes writes for now; it does not say
+// that a write is in doubt. A gate that asks "may I write?" asks the Closed
+// members below. A gate that asks "is a write unresolved?", like the one that
+// fences Fan Stop, asks the owners of such writes and does not see the hold.
 // SetAsideHeldDeviceProvider is all the other paths can reach. Only the two
 // user actions in this file use the real provider.
 public sealed partial class ServiceControlRuntime
 {
-    private const string SetAsideEnded = "OpenBlade has applied your settings in the meantime. Try again.";
+    private const string SetAsideEnded = "OpenBlade can change this laptop again. Use the controls as usual.";
+    private const string SetAsideEndedUnapplied =
+        "OpenBlade can change this laptop again, but not all of your settings were applied. Choose them again.";
     private const string SetAsideFansUnread =
         "OpenBlade cannot read the fans. Save your work and shut down if the laptop gets hot.";
     private readonly string? setAsideReleasePath;
@@ -22,6 +26,15 @@ public sealed partial class ServiceControlRuntime
 
     private bool SetAsideStands => setAsideHold?.Stands == true;
 
+    private bool LaptopWritesClosed => SetAsideStands || laptopControlExecutor.RequiresReconciliation;
+    private string LaptopWritesClosedMessage => SetAsideStands ? SetAsideHold.Message : laptopControlExecutor.PendingMessage;
+    private bool WritesClosed(DeviceSubsystem subsystem, bool throughHold = false) =>
+        SetAsideStands && !throughHold || pendingWriteConfirmations.Blocks(subsystem);
+    // The status blocks every write while the hold stands. For an action that
+    // passes through it, only a write in doubt counts.
+    private bool WritesBlockedFor(ServiceStatusSnapshot current, bool throughHold) =>
+        throughHold ? HasWriteUncertaintyOwner(current) : current.WritesBlocked;
+
     // Runs once, before anything else uses the provider.
     private bool AdoptSetAsideHold()
     {
@@ -30,8 +43,6 @@ public sealed partial class ServiceControlRuntime
             ?? throw new InvalidOperationException("The set-aside hold has no place to record its end.")) is not { } hold)
         { return false; }
         setAsideHold = hold;
-        laptopControlExecutor.Hold = hold;
-        pendingWriteConfirmations.Hold = hold;
         heldProvider = deviceProvider;
         deviceProvider = new SetAsideHeldDeviceProvider(heldProvider);
         history.RecordSummary(ControlOperationStatus.Blocked, SetAsideHold.Message);
@@ -48,14 +59,21 @@ public sealed partial class ServiceControlRuntime
         {
             (ControlOperationResult? refused, IBladeDevice? device, PowerSource powerSource) =
                 await AdmitSetAsideActionAsync(DeviceSubsystem.Fans, stillControlsSession, token).ConfigureAwait(false);
-            if (refused is not null) { return RecordSetAsideResult(refused); }
+            if (refused is not null) { return refused; }
             async Task<ConfirmedDeviceState> ReadFansAsync(CancellationToken readToken)
             {
                 ConfirmedDeviceState state = await device!.ReadStateAsync(readToken).ConfigureAwait(false);
                 return state.Fans is null ? throw new InvalidDataException(SetAsideFansUnread) : state;
             }
+            static DesiredDeviceState Automatic(DesiredDeviceState desired) => desired with
+            {
+                Fans = new(FanMode.Automatic, SettingValueSource.TemporaryOverride),
+                FanControl = FanControlSettings.Default,
+            };
+            DesiredDeviceState expected = Automatic(ResolveHardwareDesired(GetStatus().ConfirmedState ?? UnknownConfirmedState));
             var coordinator = new ControlCoordinator(device!, ReadFansAsync, singleAttemptFanWrites: true,
-                fanWriteBlockReason: () => SetAsideActionBlockReason(stillControlsSession));
+                fanWriteBlockReason: () => SetAsideActionBlockReason(stillControlsSession)
+                    ?? ScopedThermalWriteBlockReason(expected, Automatic, stillControlsSession, [DeviceSubsystem.Fans], throughHold: true));
             ScopedApplyOutcome outcome;
             try
             {
@@ -101,7 +119,12 @@ public sealed partial class ServiceControlRuntime
     // reads first and sends nothing again. If a change is doubtful, the ordinary
     // confirmation rules hold it. Storing the end afterwards would hide changes
     // that were sent behind a hold, and the next click would send them again.
-    internal async Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(Func<bool> stillControlsSession, CancellationToken token)
+    //
+    // Once the end is stored, the user has asked for the settings: a client that
+    // goes away (request) no longer stops them, only the Service's own stop
+    // does. Settings that then fail are not applied later by themselves.
+    internal async Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
+        Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop)
     {
         EnsureInitialized();
         ArgumentNullException.ThrowIfNull(stillControlsSession);
@@ -109,17 +132,17 @@ public sealed partial class ServiceControlRuntime
         try
         {
             (ControlOperationResult? refused, IBladeDevice? device, PowerSource powerSource) =
-                await AdmitSetAsideActionAsync(subsystem: null, stillControlsSession, token).ConfigureAwait(false);
-            if (refused is not null) { return RecordSetAsideResult(refused); }
-            if (!ConfigurationIsAdmitted || userConfigurationRepository is not null
-                && (Volatile.Read(ref activeUserSid) is null || Volatile.Read(ref activeUserActivationIncomplete)))
-            { return RecordSetAsideResult(new(ControlOperationStatus.Blocked, "OpenBlade has not loaded your settings yet.")); }
-            await ReconcilePendingLaptopControlsAsync(token, device).ConfigureAwait(false);
-            if (laptopControlExecutor.HasUnreadRequests)
+                await AdmitSetAsideActionAsync(DeviceSubsystem.Performance, stillControlsSession, token).ConfigureAwait(false);
+            if (refused is not null) { return refused; }
+            // A whole profile follows, so it needs a known power source and the user's own settings.
+            if (powerSource == PowerSource.ExternalUnknown)
             {
                 return RecordSetAsideResult(new(ControlOperationStatus.Blocked,
-                    "OpenBlade must read an earlier laptop-control change first. Nothing was changed."));
+                    "OpenBlade could not verify the power source. Nothing was changed."));
             }
+            if (userConfigurationRepository is not null
+                && (Volatile.Read(ref activeUserSid) is null || Volatile.Read(ref activeUserActivationIncomplete)))
+            { return RecordSetAsideResult(new(ControlOperationStatus.Blocked, "OpenBlade has not loaded your settings yet.")); }
             ConfirmedDeviceState observed;
             try { observed = await ReadObservedStateAsync(device!, token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -144,13 +167,7 @@ public sealed partial class ServiceControlRuntime
             setAsideFansUncertain = false;
             experimentalLightingResumeAwaitingRequest = false;
 
-            await ObserveCoreAsync(powerSource, powerSourceConfirmed: true, LiveReadingSensors.None,
-                batteryPowerFlowMilliwatts: null, token).ConfigureAwait(false);
-            _ = ChangePowerSourceCore(powerSource);
-            ServiceTransitionApplicationOutcome applied = await ApplyFullTransitionAsync(powerSource, token,
-                preserveObservedExternalChanges: false, stillControlsSession: stillControlsSession).ConfigureAwait(false);
-            CompleteStartupProfileReconciliation();
-            return RecordSetAsideResult(applied.ToOperationResult());
+            return RecordSetAsideResult(await ApplyReleasedSettingsAsync(powerSource, stillControlsSession, serviceStop).ConfigureAwait(false));
         }
         finally
         {
@@ -158,20 +175,57 @@ public sealed partial class ServiceControlRuntime
         }
     }
 
-    // The ordinary admission of a user's change, against the real provider. A
-    // null subsystem needs a known power source, because a whole profile follows.
-    private async Task<(ControlOperationResult? Refused, IBladeDevice? Device, PowerSource PowerSource)> AdmitSetAsideActionAsync(
-        DeviceSubsystem? subsystem, Func<bool>? stillControlsSession, CancellationToken token)
+    // The transition of an Apply whose end is stored. Whatever happens here, the
+    // hold is over and the startup reconciliation, the continuation and the
+    // lighting restore that would apply the rest later end with it.
+    private async Task<ControlOperationResult> ApplyReleasedSettingsAsync(
+        PowerSource powerSource, Func<bool> stillControlsSession, CancellationToken serviceStop)
     {
-        static (ControlOperationResult?, IBladeDevice?, PowerSource) Refuse(string message) =>
-            (new(ControlOperationStatus.Blocked, message), null, PowerSource.ExternalUnknown);
+        ServiceTransitionApplicationOutcome applied;
+        try
+        {
+            // First, so that a failed read does not leave the power source for a later observation to act on.
+            _ = ChangePowerSourceCore(powerSource);
+            await ObserveCoreAsync(powerSource, powerSourceConfirmed: true, LiveReadingSensors.None,
+                batteryPowerFlowMilliwatts: null, serviceStop).ConfigureAwait(false);
+            applied = await ApplyFullTransitionAsync(powerSource, serviceStop,
+                preserveObservedExternalChanges: false, stillControlsSession: stillControlsSession).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not NativeComponentException && !serviceStop.IsCancellationRequested)
+        {
+            applied = ServiceTransitionApplicationOutcome.Interrupted(error.Message);
+        }
+        finally
+        {
+            startupProfileReconciliationPending = false;
+        }
+        if (applied.FullyApplied) { return applied.ToOperationResult(); }
+        pendingTransitionContinuation = null;
+        if (applied.Subsystems?.Results.Lighting.Status is not (ControlResultStatus.Applied or ControlResultStatus.Unchanged))
+        {
+            pendingLightingRestore = null;
+            pendingLightingRestoreFromLifecycle = false;
+        }
+        return new(ControlOperationStatus.Failed, $"{SetAsideEndedUnapplied} {applied.Message}");
+    }
+
+    // The admission of any change the user asks for, against the real provider,
+    // plus what both actions add to it.
+    private async Task<(ControlOperationResult? Refused, IBladeDevice? Device, PowerSource PowerSource)> AdmitSetAsideActionAsync(
+        DeviceSubsystem subsystem, Func<bool>? stillControlsSession, CancellationToken token)
+    {
+        (ControlOperationResult?, IBladeDevice?, PowerSource) Refuse(string message) =>
+            (RecordSetAsideResult(new(ControlOperationStatus.Blocked, message)), null, PowerSource.ExternalUnknown);
         if (!SetAsideStands) { return Refuse(SetAsideEnded); }
-        PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token).ConfigureAwait(false);
-        RefreshControllerPresenceCore(token);
+        if (RefuseUserRequest(subsystem, stillControlsSession) is { } request) { return (request, null, PowerSource.ExternalUnknown); }
+        (ControlOperationResult? refused, PowerSource powerSource) =
+            await AdmitUserChangeAsync(subsystem, stillControlsSession, token, throughHold: true).ConfigureAwait(false);
+        if (refused is not null) { return (refused, null, powerSource); }
         if (SetAsideActionBlockReason(stillControlsSession) is { } reason) { return Refuse(reason); }
-        if (powerSource == PowerSource.ExternalUnknown
-            && (subsystem is not { } only || !FreshUnclassifiedExternalControlIsAdmitted(only)))
-        { return Refuse("OpenBlade could not verify the power source. Nothing was changed."); }
+        await ReconcilePendingLaptopControlsAsync(token).ConfigureAwait(false);
+        if (RefuseApply(subsystem, powerSource, ScopedThermalAuthorityPurpose.OrdinaryConfigurationIntent,
+            stillControlsSession, throughHold: true) is { } apply)
+        { return (RecordSetAsideResult(apply), null, powerSource); }
         return heldProvider!.TryGetVerifiedDevice(out IBladeDevice device)
             ? (null, device, powerSource)
             : Refuse("OpenBlade could not verify the laptop. Nothing was changed.");

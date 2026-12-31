@@ -30,11 +30,12 @@ internal sealed class SetAsideHold
         return hold.IsRecorded() ? null : hold;
     }
 
-    // Write-ahead: the caller sends its first change only after this returns.
+    // Write-ahead: the caller sends its first change only after this returns. A
+    // completed atomic write is the stored end, so nothing is read back: a
+    // failed read could only deny an end that the next start will find.
     internal async Task ReleaseAsync()
     {
         await AtomicFile.WriteAsync(path, released, CancellationToken.None).ConfigureAwait(false);
-        if (!IsRecorded()) { throw new IOException("The end of the set-aside hold could not be read back."); }
         stands = false;
     }
 

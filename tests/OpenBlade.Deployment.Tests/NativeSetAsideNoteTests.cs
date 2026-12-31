@@ -63,6 +63,7 @@ public sealed class NativeSetAsideNoteTests : IDisposable
     [InlineData("bad id")]
     [InlineData("bad time")]
     [InlineData("no reason")]
+    [InlineData("blank reason")]
     [InlineData("a record beside them")]
     [InlineData("a folder beside them")]
     public void AnythingElseKeepsManagedStopped(string found)
@@ -86,6 +87,7 @@ public sealed class NativeSetAsideNoteTests : IDisposable
             case "bad id": Write(Note with { Id = "0123" }); break;
             case "bad time": Write(Note with { Time = "yesterday" }); break;
             case "no reason": Write(Note with { Reason = "" }); break;
+            case "blank reason": Write(Note with { Reason = "  " }); break;
             case "a record beside them": Write(Note); files.Publish(Path("root.bin"), [1]); break;
             case "a folder beside them": Write(Note); Directory.CreateDirectory(Path("owner")); break;
         }
