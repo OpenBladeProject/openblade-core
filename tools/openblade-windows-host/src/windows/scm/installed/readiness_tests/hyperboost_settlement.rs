@@ -274,7 +274,9 @@ async fn an_unrecorded_settlement_under_the_lease_passes_no_hyperboost_on() {
     use crate::installed::readiness::ownership::durable::continuity::{
         clean_end, hyperboost_disowned,
     };
+    use crate::installed::readiness::tests::mutation::run_of;
     use crate::native_package::Undrained;
+    use crate::windows_protected_path::oplock_tests::undisturbed;
     let forms: [(&str, Change); 3] = [
         ("no room", |rig| {
             rig.runtime.captured_for_tests().reserve_for_tests(SEGMENT);
@@ -289,59 +291,48 @@ async fn an_unrecorded_settlement_under_the_lease_passes_no_hyperboost_on() {
     for (form, skip) in forms {
         let files = left_owned(false).await;
         let bytes = files.read(JOURNAL).unwrap().unwrap();
-        let root = OwnerRoot::new("hyperboost-unrecorded");
         let rig = started(files, SELECTOR_HYPERBOOST, |rig| {
             rig.custody.generation.store(8, Ordering::Release);
         })
         .await;
         ticks(&rig).await;
         assert!(rig.reader.mutation_activated(), "{form}");
-        // The run this process holds, over the journal it reads.
-        let run = crate::installed::readiness::tests::mutation::run_of(&[8; 32]);
-        let mut store = root.store().unwrap();
-        store
-            .activate_injected(crate::installed::readiness::tests::mutation::run_of(
-                &[7; 32],
-            ))
-            .unwrap();
-        store.journal_replace(None, &bytes).unwrap();
-        store.retire_unhurried().unwrap();
-        drop(store);
-        let mut store = root.store().unwrap();
-        let epoch = run.epoch.clone();
-        let process = run.process.clone();
-        store.activate_injected(run).unwrap();
-
         skip(&rig);
         rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
         observed(&rig, 95).await;
         suspend(&rig);
         ticks(&rig).await;
-        let mut writes_at = writes(&rig);
-        let settled = |rig: &Rig| rows_after(rig, 0).contains(&(100, 6));
-        assert!(!settled(&rig), "{form}");
+        assert!(rows_after(&rig, 0).last() != Some(&(100, 6)), "{form}");
         rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
+        let before = writes(&rig);
         stop(&rig).await.unwrap_or_else(|e| panic!("{form}: {e}"));
-        writes_at = writes(&rig) - writes_at;
-        assert_eq!((writes_at, settled(&rig)), (0, false), "{form}");
-        assert!(owns_any(&rig), "{form}");
+        assert_eq!(writes(&rig), before, "{form}");
+        let left = rig.files.read(JOURNAL).unwrap().unwrap();
+        assert!(left == bytes && owns_any(&rig), "{form}");
 
-        store.retire_unhurried().unwrap();
-        drop(store);
-        let mut store = root.store().unwrap();
+        // The next start, over the owner store that this process left.
+        let run = run_of(&[8; 32]);
+        let latest = Some(run.process.as_str());
+        let taken_over = |undrained: &Undrained| {
+            undisturbed(|| {
+                let root = OwnerRoot::new("hyperboost-unrecorded");
+                let mut store = root.store().ok()?;
+                store.activate_injected(run_of(&[7; 32])).ok()?;
+                store.journal_replace(None, &left).ok()?;
+                store.retire_unhurried().ok()?;
+                drop(store);
+                let mut store = root.store().ok()?;
+                store.activate_injected(run.clone()).ok()?;
+                store.retire_unhurried().ok()?;
+                let clean = clean_end(undrained, &mut store);
+                clean
+                    .is_ok()
+                    .then(|| !hyperboost_disowned(&clean, (latest, undrained), &run.epoch, &store))
+            })
+        };
         // The Stop succeeded, so its process is not among the undrained.
-        let undrained = Undrained::of(&[]);
-        let clean = clean_end(&undrained, &mut store);
-        assert!(clean.is_ok(), "{form}");
-        let latest = (Some(process.as_str()), &undrained);
-        assert!(
-            hyperboost_disowned(&clean, latest, &epoch, &store),
-            "{form}"
-        );
-        // The same process after a Stop that failed.
-        let undrained = Undrained::of(&[&process]);
-        let latest = (Some(process.as_str()), &undrained);
-        assert!(!hyperboost_disowned(&clean, latest, &epoch, &store));
+        assert!(!taken_over(&Undrained::of(&[])), "{form}");
+        assert!(taken_over(&Undrained::of(&[&run.process])), "{form}");
     }
 }
 

@@ -124,24 +124,17 @@ fn mark(rig: &Rig) -> (usize, usize) {
 
 #[tokio::test]
 async fn every_boundary_exits_an_entry_whose_caller_was_dropped() {
-    let boundaries: [(&str, Change); 4] = [
+    let boundaries: &[(&str, Change)] = &[
         ("Stop", |_| {}),
         ("unplug", |rig| unplug(rig)),
+        // The keyboard owner prepares a suspend.
+        #[cfg(feature = "service-keyboard-driver-mode-v1")]
         ("suspend", |rig| suspend(rig)),
+        #[cfg(feature = "service-lighting-policy-v1")]
         ("display-off", |rig| display(rig, 0)),
     ];
     for (hold, held) in HOLDS {
-        for (boundary, cross) in boundaries {
-            // The keyboard owner prepares a suspend, and the lighting policy
-            // acts on a display-off.
-            let crossed = match boundary {
-                "suspend" => cfg!(feature = "service-keyboard-driver-mode-v1"),
-                "display-off" => cfg!(feature = "service-lighting-policy-v1"),
-                _ => true,
-            };
-            if !crossed {
-                continue;
-            }
+        for &(boundary, cross) in boundaries {
             let case = format!("{hold}, {boundary}");
             let rig = dropped(held).await;
             let before = mark(&rig);
