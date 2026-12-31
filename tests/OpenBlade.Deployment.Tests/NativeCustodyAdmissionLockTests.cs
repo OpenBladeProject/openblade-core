@@ -237,11 +237,16 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.True(pending, "The oplock was not granted.");
             if (acknowledgeAfter is TimeSpan delay)
             {
-                acknowledger = Task.Run(() =>
+                // On its own thread, already running: other tests can hold every
+                // pool thread for longer than the product waits for a break.
+                using var running = new ManualResetEventSlim();
+                acknowledger = Task.Factory.StartNew(() =>
                 {
+                    running.Set();
                     if (completed.WaitOne(TimeSpan.FromSeconds(10))) { Thread.Sleep(delay); }
                     handle.Dispose();
-                });
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                running.Wait();
             }
         }
 
