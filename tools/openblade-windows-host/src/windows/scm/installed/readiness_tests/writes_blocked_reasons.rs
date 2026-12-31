@@ -449,6 +449,15 @@ async fn an_unfinished_change_is_named_as_the_next_start_names_it() {
         ] {
             fault.store(0, Ordering::Release);
         }
+        // A look at this row comes first and may still close it
+        // (`Storage::row_left_open`). This one finds neither mode.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if let Ends::Doubted = ends {
+            let held = answered(&rig).await;
+            assert_eq!(reason(&held), 0);
+            assert!(blocked(&held));
+            fan_settlement::look(&rig).await;
+        }
         for _ in 0..2 {
             let held = answered(&rig).await;
             assert_eq!(reason(&held), now as i32, "{ends:?}");
