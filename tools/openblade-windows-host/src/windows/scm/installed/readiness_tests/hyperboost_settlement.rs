@@ -318,18 +318,35 @@ fn next_start(
 /// store in doubt. The next start then takes the entry over, as managed's would.
 #[tokio::test]
 async fn an_unrecorded_settlement_passes_hyperboost_on_only_with_a_failed_stop() {
-    let forms: [(&str, bool, Change); 3] = [
-        ("no room", false, |rig| {
-            rig.runtime.captured_for_tests().reserve_for_tests(SEGMENT);
-        }),
-        ("a store in doubt", true, |rig| {
-            rig.runtime.captured_for_tests().quarantine_for_tests();
-        }),
-        ("a failed write", true, |rig| {
-            rig.files.fail_row.store(6, Ordering::Release);
-        }),
+    // Only the keyboard's step takes a suspend, so the write that must fail
+    // before the Stop is tried at the battery boundary.
+    let forms: [(&str, bool, Change, Cross); 3] = [
+        (
+            "no room",
+            false,
+            |rig| {
+                rig.runtime.captured_for_tests().reserve_for_tests(SEGMENT);
+            },
+            |rig| suspend(rig),
+        ),
+        (
+            "a store in doubt",
+            true,
+            |rig| {
+                rig.runtime.captured_for_tests().quarantine_for_tests();
+            },
+            |rig| suspend(rig),
+        ),
+        (
+            "a failed write",
+            true,
+            |rig| {
+                rig.files.fail_row.store(6, Ordering::Release);
+            },
+            |rig| unplug(rig),
+        ),
     ];
-    for (form, doubt, skip) in forms {
+    for (form, doubt, skip, cross) in forms {
         for fan_step in [false, true] {
             let case = format!("{form}, fan step {fan_step}");
             let rig = if fan_step {
@@ -347,7 +364,7 @@ async fn an_unrecorded_settlement_passes_hyperboost_on_only_with_a_failed_stop()
             skip(&rig);
             rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
             observed(&rig, 95).await;
-            suspend(&rig);
+            cross(&rig);
             ticks(&rig).await;
             assert!(rows_after(&rig, rows).is_empty(), "{case}");
             rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
