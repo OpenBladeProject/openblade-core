@@ -72,8 +72,8 @@ public sealed partial class ServiceControlRuntime
             };
             DesiredDeviceState expected = Automatic(ResolveHardwareDesired(GetStatus().ConfirmedState ?? UnknownConfirmedState));
             var coordinator = new ControlCoordinator(device!, ReadFansAsync, singleAttemptFanWrites: true,
-                fanWriteBlockReason: () => SetAsideActionBlockReason(stillControlsSession)
-                    ?? ScopedThermalWriteBlockReason(expected, Automatic, stillControlsSession, [DeviceSubsystem.Fans], throughHold: true));
+                fanWriteBlockReason: () => ScopedThermalWriteBlockReason(
+                    expected, Automatic, stillControlsSession, [DeviceSubsystem.Fans], throughHold: true));
             ScopedApplyOutcome outcome;
             try
             {
@@ -206,7 +206,9 @@ public sealed partial class ServiceControlRuntime
             pendingLightingRestore = null;
             pendingLightingRestoreFromLifecycle = false;
         }
-        return new(ControlOperationStatus.Failed, $"{SetAsideEndedUnapplied} {applied.Message}");
+        // The ordinary low-power answer promises the lighting for later; that ended above.
+        string detail = lowPowerGate.IsActive ? "The laptop is going to sleep or shutting down." : applied.Message;
+        return new(ControlOperationStatus.Failed, $"{SetAsideEndedUnapplied} {detail}");
     }
 
     // The admission of any change the user asks for, against the real provider,
