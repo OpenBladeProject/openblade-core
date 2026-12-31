@@ -1,5 +1,6 @@
 using OpenBlade.Deployment;
 using OpenBlade.NativeCustody;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -19,7 +20,7 @@ internal static class BrokerNativePackageCommitmentProducer
     }
 
     internal static Task<WindowsNativePackage> OpenAsync(Guid request, CancellationToken cancellationToken) =>
-        OpenPackageAsync(request, WindowsNativePackage.OpenLocalDevAsync, cancellationToken);
+        OpenPackageAsync(request, LocalDevNativePackages.OpenNativeAsync, cancellationToken);
 
     internal static async Task<WindowsManagedMailboxPackage?> OpenManagedCurrentAsync(CancellationToken token)
     {
@@ -30,7 +31,7 @@ internal static class BrokerNativePackageCommitmentProducer
         using var storage = WindowsNativeEpochFiles.OpenProtected(paths.RootDirectory);
         using var held = storage.OpenFile(paths.InFlightPath);
         var active = BrokerInFlightDeploymentCodec.ParseCanonical(WindowsNativeEpochFiles.ReadBounded(held, BrokerInFlightDeploymentCodec.MaximumBytes));
-        return await OpenPackageAsync(active.RequestId, WindowsManagedMailboxPackage.OpenLocalDevAsync, token).ConfigureAwait(false);
+        return await OpenPackageAsync(active.RequestId, LocalDevNativePackages.OpenManagedAsync, token).ConfigureAwait(false);
     }
 
     private static async Task<T> OpenPackageAsync<T>(Guid request,
@@ -62,7 +63,7 @@ internal static class BrokerNativePackageCommitmentProducer
             byte[] signature = WindowsNativeEpochFiles.ReadBounded(signatureFile, OpenBladeSignedReleaseVerifier.P1363SignatureBytes);
             var policy = new OpenBladeReleaseTrustPolicy(true,
                 [new(enrollment.DevelopmentSigningKeyId, enrollment.DevelopmentSigningSubjectPublicKeyInfoBase64)]);
-            var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, policy);
+            var release = OpenBladeLocalDevRelease.Verify(manifest, signature, policy);
             var signed = release.Manifest;
             var sequence = storage.OpenFile(paths.AcceptedSequencePath);
             leases.Add(sequence);

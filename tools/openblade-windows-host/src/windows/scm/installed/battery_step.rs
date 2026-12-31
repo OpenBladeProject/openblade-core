@@ -17,7 +17,8 @@
 //! - A temporary full charge nothing here owns is left on and stops the step.
 //!   Managed cancels it. The charge this Service enabled is cancelled on
 //!   Battery by its own event (`Runtime::battery_source_event`), which runs
-//!   before the reconciliation on the same tick.
+//!   before the reconciliation on the same tick. While that cancel waits
+//!   (`cancel_retry`), this step stops at the charge as well.
 //! - A present competing controller refuses the step, as it refuses every
 //!   native write. Managed writes the battery policy beside one.
 use super::*;
@@ -124,7 +125,9 @@ fn decide(
 impl BatteryPermit {
     /// The change this step's reading calls for, or `None` when it writes
     /// nothing. A reading that shows the saved intent makes it OpenBlade's own,
-    /// and a policy it keeps is reported as changed outside OpenBlade.
+    /// and a policy it keeps is reported as changed outside OpenBlade once the
+    /// temporary charge is known too: managed's `ObserveBattery` compares no
+    /// battery without it.
     pub(super) fn follow(
         &self,
         follow: &Follow,
@@ -147,7 +150,7 @@ impl BatteryPermit {
                 drift.own_battery(Some(raw), temporary);
                 observation.started.mark(&self.sid);
             }
-            Decision::External => drift.keep_battery(raw),
+            Decision::External if temporary.is_some() => drift.keep_battery(raw),
             _ => {}
         }
         drop((drift, observation));
@@ -235,6 +238,7 @@ impl Runtime {
             },
             // Never sent or journaled: the record names what `follow` decides.
             Request::SetBatteryProtection { enabled: true },
+            deadline,
             Some(Follow {
                 classes,
                 mode,
@@ -285,7 +289,7 @@ impl Runtime {
                 ..blocked(&Exclusion::External.message("Battery"))
             },
             // The charge this Service enabled ends at its own cancel, which
-            // may still be due (`battery_source_event`).
+            // may still be due or wait (`battery_source_event`).
             Some(Decision::Charge) => Stepped {
                 transient: self.temporary_owner.borrow().is_some()
                     || self.temporary_pending.borrow().is_some(),

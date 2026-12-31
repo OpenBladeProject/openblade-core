@@ -183,13 +183,14 @@ impl Storage {
         s.battery_temporary = taken.intent;
         true
     }
-    /// Puts back the intent a claim took, for a retry with fresh IDs after
-    /// `attempt` sent some of the reserved ones and submitted no setter, and
+    /// Puts back what a claim took, for a retry with fresh IDs after
+    /// `attempt` sent some of its IDs and submitted no setter, and
     /// reserves the retry's own rows (`retry_capacity`). Like
     /// `restore_temporary_claim`, it refuses over quarantined or unsettled
     /// storage or a newer intent, and unless the attempt left the reservation
     /// as the claim saw it, or journaled only Prepared and known not
-    /// submitted, whose Prepared spent it. The room the retry reserves is what
+    /// submitted, whose Prepared spent it: a fresh-ID attempt's leaves no room,
+    /// so it is the last. The room the retry reserves is what
     /// that Prepared checked it left (`record_battery`), and nothing else
     /// writes while the claim is decided.
     #[cfg(feature = "service-temporary-charge-v1")]
@@ -357,7 +358,11 @@ impl Storage {
             .map(crate::thermal_history::battery_fan_binding)
             .transpose()
     }
-    pub(in super::super) fn record_battery(&self, mut entry: Entry) -> io::Result<()> {
+    pub(in super::super) fn record_battery(
+        &self,
+        mut entry: Entry,
+        until: tokio::time::Instant,
+    ) -> io::Result<()> {
         entry.user_sid = self.user_sid.clone();
         #[cfg(test)]
         if entry.battery.is_some()
@@ -419,6 +424,14 @@ impl Storage {
                 None => row * 4 + cancellation_capacity(&entry)? + s.temporary_capacity,
             };
             let needed = own + retained;
+            // Ending a live charge is never refused for a HyperBoost exit. The
+            // reserved cancel has its own room, and once an off is confirmed it
+            // frees more than its rows took.
+            let ends_charge = s.temporary_capacity > 0
+                && entry.tfc.as_ref().is_some_and(|t| !t.desired.temporary);
+            if !ends_charge {
+                keep_exit_reserve(s.journal.as_deref(), needed)?;
+            }
             if s.temporary_capacity > 0
                 && s.journal
                     .as_deref()
@@ -429,15 +442,7 @@ impl Storage {
             {
                 return Err(crate::thermal_history::capacity_refusal());
             }
-            match self.files.reserve(s.journal.as_deref(), needed) {
-                Ok(v) => s.journal = v,
-                Err(e) if crate::thermal_history::known_capacity_refusal(&e) => return Err(e),
-                Err(e) => {
-                    s.quarantined = true;
-                    s.preparation_failed = true;
-                    return Err(e);
-                }
-            }
+            self.reserve_rows(&mut s, needed, until)?;
         }
         let mut bytes = s.journal.clone().unwrap_or_default();
         bytes.extend(serde_json::to_vec(&entry)?);
@@ -464,8 +469,9 @@ impl Storage {
         {
             s.temporary_capacity = 0;
             s.temporary_capacity_origin = None;
-            // A fresh-ID retry is the last attempt; a reserved cancel keeps
-            // what its retry would need.
+            // The journal admits one fresh-ID cancel of an enable, so one that
+            // reached its Prepared row is the last attempt; a reserved cancel
+            // keeps what its retry would need.
             if entry
                 .tfc
                 .as_ref()

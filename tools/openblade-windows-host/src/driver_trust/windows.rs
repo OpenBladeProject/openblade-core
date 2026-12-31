@@ -6,17 +6,16 @@
 use std::{
     ffi::c_void,
     fs::{File, OpenOptions},
-    io::{self, Read},
+    io,
     mem::size_of,
     os::windows::{
-        fs::{FileExt, MetadataExt, OpenOptionsExt},
+        fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
     ptr::{null, null_mut},
 };
 
 use openblade_domain::ordinal_case::same_ordinal_ignoring_case;
-use sha2::{Digest, Sha256};
 use windows_sys::{
     Win32::{
         Devices::DeviceAndDriverInstallation::SetupGetInfDriverStoreLocationW,
@@ -54,13 +53,11 @@ use windows_sys::{
     core::GUID,
 };
 
-use super::package::{
-    MAXIMUM_PACKAGE_FILE, Machine as PackageMachine, Opened, Registry, registry_text,
-};
+use super::package::{Machine as PackageMachine, Opened, Registry, registry_text};
 use super::paths::{self, full_path};
 use super::{
-    Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher,
-    reject, require_signature_from, validate_publishers, verify_member_algorithms,
+    MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher, reject,
+    require_signature_from, validate_publishers, verify_member_algorithms,
 };
 
 #[cfg(feature = "agent-thx-audio-v1")]
@@ -204,31 +201,11 @@ impl PackageMachine for Machine {
                 & FILE_ATTRIBUTE_REPARSE_POINT
                 != 0)
         })?;
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(&full)?;
-        let length = file.metadata()?.len();
-        if length > MAXIMUM_PACKAGE_FILE {
-            return Err(reject(
-                "PackageFileTooLarge",
-                "The driver package file exceeds the inspection bound.",
-            ));
-        }
-        let mut data = Vec::with_capacity(length as usize);
-        (&mut file)
-            .take(MAXIMUM_PACKAGE_FILE + 1)
-            .read_to_end(&mut data)?;
-        if data.len() as u64 > MAXIMUM_PACKAGE_FILE {
-            return Err(reject(
-                "PackageFileTooLarge",
-                "The driver package file exceeds the inspection bound.",
-            ));
-        }
-        Ok(Opened {
-            data,
-            hold: Some(file),
-        })
+        Opened::read(file)
     }
 
     fn verify_catalog(&self, catalog: &str, members: &[&str]) -> io::Result<()> {
@@ -656,39 +633,9 @@ fn verified_publisher(data: &WINTRUST_DATA, description: &str) -> io::Result<Str
 
 /// Managed `ComputeObservedContentIdentity` over each locked file's hash.
 fn content_identity(files: &[LockedFile]) -> io::Result<String> {
-    let contents = files
-        .iter()
-        .map(|file| {
-            Ok(Content {
-                path: &file.path,
-                length: file.length,
-                hash: hash_file(file)?,
-            })
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    Ok(super::content_identity(&contents))
-}
-
-fn hash_file(file: &LockedFile) -> io::Result<[u8; 32]> {
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    let mut offset = 0u64;
-    while offset < file.length {
-        let wanted = buffer.len().min((file.length - offset) as usize);
-        let read = file.file.seek_read(&mut buffer[..wanted], offset)?;
-        if read == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "A locked driver API file changed while its identity was read.",
-            ));
-        }
-        hash.update(&buffer[..read]);
-        offset += read as u64;
-    }
-    if file.file.metadata()?.len() != file.length {
-        return Err(other(
-            "A locked driver API file changed during verification.",
-        ));
-    }
-    Ok(hash.finalize().into())
+    super::locked_identity(
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), &file.file, file.length)),
+    )
 }

@@ -152,6 +152,8 @@ public sealed partial class ServiceControlRuntime
 
     private bool CoolingPadPowerAdmission()
     {
+        // The pad has its own HID device, which the held laptop provider cannot stop.
+        if (SetAsideStands) { return false; }
         PowerSource fresh = powerStateProvider.CapturePowerSource();
         PowerSource expected = GetStatus().ActivePowerSource;
         // The accessory has its own supply. Confirmed Windows AC presence is sufficient;

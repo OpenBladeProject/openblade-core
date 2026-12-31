@@ -4,7 +4,7 @@
 //! the endpoint, and every mutation through it repeats a fresh admission,
 //! so a changed or replaced device refuses the write before it is sent. The
 //! worker runs each of those admissions inside its bracket (`worker::bracket`,
-//! the supervisor's admission window); the guardian's run bare, as managed's.
+//! the supervisor's progress window); the guardian's run bare, as managed's.
 use openblade_platform_windows::snap_tap::driver::{
     native::OpenFault,
     protocol::Purpose,

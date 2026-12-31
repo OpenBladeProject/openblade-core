@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 

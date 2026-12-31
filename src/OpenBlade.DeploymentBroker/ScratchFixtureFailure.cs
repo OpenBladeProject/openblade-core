@@ -1,7 +1,7 @@
 #if OPENBLADE_CANDIDATE_RECEIPT_FIXTURE
 using System.ComponentModel;
 using System.Runtime.ExceptionServices;
-using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 

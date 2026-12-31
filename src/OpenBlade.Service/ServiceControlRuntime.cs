@@ -19,7 +19,34 @@ public sealed record ServiceStopCleanupResult(
     ControlOperationResult Result,
     ControlOperationStatus LaptopStatus);
 
-public interface IServiceControlRuntime
+// What a diagnostics export asks the Service for. A Service that did not take
+// over the laptop answers this without a runtime, and has only a status.
+public interface IServiceDiagnosticState
+{
+    ServiceStatusSnapshot GetStatus();
+
+    Rz090581CapabilityDiagnostics? GetCachedRz090581CapabilityDiagnostics() => null;
+
+    DiagnosticDeviceVerification GetCachedDeviceVerificationDiagnostics() =>
+        DiagnosticDeviceVerification.NotObserved;
+
+    Task<DiagnosticHyperBoostOwnershipJournal>
+        GetHyperBoostOwnershipJournalDiagnosticsAsync(
+            CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(DiagnosticHyperBoostOwnershipJournal.Missing);
+    }
+
+    DiagnosticExperimentalSupport GetCachedExperimentalSupportDiagnostics() =>
+        DiagnosticExperimentalSupport.NotDetected;
+
+    // The USB product of the selected model, such as "0233". Null until one is selected.
+    // Diagnostics only: every read and write keeps its own exact-device admission.
+    string? SelectedUsbProductId => null;
+}
+
+public interface IServiceControlRuntime : IServiceDiagnosticState
 {
     void Initialize(BatteryConfiguration configuration, PowerSource powerSource) =>
         throw new NotSupportedException();
@@ -52,8 +79,6 @@ public interface IServiceControlRuntime
     // then follows unexpected-exit recovery instead of applying profiles.
     bool NativeHandbackRecoveryPending => false;
 
-    ServiceStatusSnapshot GetStatus();
-
     Task<ControlOperationResult> SetCoolingPadSettingsAsync(CoolingPadSettings settings, SecurityIdentifier userSid,
         Func<bool> stillControlsSession, CancellationToken token) => Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked, "Cooling pad control is unavailable."));
     Task<ControlOperationResult> ReadCoolingPadStatusAsync(SecurityIdentifier userSid, CancellationToken token) => Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked, "Cooling pad control is unavailable."));
@@ -73,19 +98,6 @@ public interface IServiceControlRuntime
     Task<ControlOperationResult> RestoreCpuTuningAsync(CpuTuningTarget target,
         Func<bool> stillControlsSession, CancellationToken token) => Task.FromResult(
             new ControlOperationResult(ControlOperationStatus.Blocked, "CPU restoration is unavailable."));
-
-    Rz090581CapabilityDiagnostics? GetCachedRz090581CapabilityDiagnostics() => null;
-
-    DiagnosticDeviceVerification GetCachedDeviceVerificationDiagnostics() =>
-        DiagnosticDeviceVerification.NotObserved;
-
-    Task<DiagnosticHyperBoostOwnershipJournal>
-        GetHyperBoostOwnershipJournalDiagnosticsAsync(
-            CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(DiagnosticHyperBoostOwnershipJournal.Missing);
-    }
 
     Task ActivateUserAsync(
         SecurityIdentifier userSid,
@@ -316,13 +328,6 @@ public interface IServiceControlRuntime
             new ControlOperationResult(
                 ControlOperationStatus.Blocked,
                 "Experimental laptop controls are unavailable."));
-
-    DiagnosticExperimentalSupport GetCachedExperimentalSupportDiagnostics() =>
-        DiagnosticExperimentalSupport.NotDetected;
-
-    // The USB product of the selected model, such as "0233". Null until one is selected.
-    // Diagnostics only: every read and write keeps its own exact-device admission.
-    string? SelectedUsbProductId => null;
 
     Task<ControlOperationResult> ResumeExperimentalWritesAsync(
         Func<bool> stillControlsSession, CancellationToken token) => Task.FromResult(
@@ -597,7 +602,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     private TaskCompletionSource? leasedActivationsDrained;
     private readonly IPowerStateProvider powerStateProvider;
     private readonly IStatusSubscriptionHub subscriptionHub;
-    private readonly IVerifiedBladeDeviceProvider deviceProvider;
+    private volatile IVerifiedBladeDeviceProvider deviceProvider;
     private readonly IControllerPresenceMonitor controllerPresenceMonitor;
     private readonly DiagnosticHistory history;
     private readonly LowPowerGate lowPowerGate;
@@ -994,8 +999,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         IFanStopBackend? fanStopBackend = null,
         CpuTuningController? cpuTuningController = null,
         ICoolingPadDeviceProvider? coolingPadDeviceProvider = null,
-        string? coolingPadStateDirectory = null)
+        string? coolingPadStateDirectory = null,
+        string? setAsideReleasePath = null)
     {
+        this.setAsideReleasePath = setAsideReleasePath;
         this.nativeHandbackStore = nativeHandbackStore ?? throw new ArgumentNullException(nameof(nativeHandbackStore));
         fanStopController = new(fanStopBackend ?? UnavailableFanStopBackend.Instance);
         userStores = new UserConfigurationStores(
@@ -1014,7 +1021,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             guardian.SnapshotChanged += NotifyGuardianSnapshotChanged;
         }
         this.deviceProvider.SetRecoveryWriteAdmission(() =>
-            !laptopControlExecutor.RequiresReconciliation && !fanStopController.BlocksOrdinaryHardware
+            !LaptopWritesClosed && !fanStopController.BlocksOrdinaryHardware
             && Volatile.Read(ref laptopRecoveryObservationActive) == 0
             && Volatile.Read(ref laptopRecoveryPowerDestinationPending) == 0);
         this.history = history ?? throw new ArgumentNullException(nameof(history));
@@ -1106,6 +1113,12 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 throw new InvalidOperationException("The service runtime is already initialized.");
             }
 
+            if (AdoptSetAsideHold())
+            {
+                // The run before this one was held too or knew nothing of what
+                // native left, so there is no managed state to recover.
+                recoveringUnexpectedExit = recoveringManagedRun = false;
+            }
             var initializedAutomation = new ProfileAutomationState(
                 profiles,
                 configuration.Preferences,
@@ -1192,10 +1205,12 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 pendingWriteConfirmations.Set(subsystem, new(powerSource, resolved, UnknownConfirmedState,
                     NativeHandback: NativeHandbackClaim.Unresolvable));
             }
+            laptopControlExecutor.AdoptUnreadableNative();
             history.RecordSummary(ControlOperationStatus.Blocked,
-                $"{failure} Performance, fan and battery changes stay paused until it can be read.");
+                $"{failure} Performance, fan, battery and one-time laptop control changes stay paused until it can be read.");
             return;
         }
+        if (adoption.Inheritance is { } inheritance) { SeedNativeInheritance(inheritance); }
 
         NativeHandbackObligation[] battery = [.. adoption.Obligations.Where(o =>
             o.Key is "pending" or "liveTemporaryCharge" && o.Item.Family is "battery" or "temporaryCharge")];
@@ -1255,13 +1270,44 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         }
     }
 
+    // Nothing here is written to the laptop. HyperBoost and Driver mode are
+    // reported: an observed HyperBoost managed did not start is never written over
+    // without a request, and the keyboard mode is read before managed sets it. The
+    // one-shot controls join managed's own recovery record, which reads each of
+    // them before any further control write.
+    private void SeedNativeInheritance(NativeHandbackInheritance inheritance)
+    {
+        NativeHandbackStanding standing = inheritance.Standing;
+        bool Resolve(string key, string outcome) => nativeHandbackStore.TryResolve(
+            new(inheritance.Epoch, inheritance.RecordCommitment, [key], null, EnablesTemporaryFullCharge: false), outcome);
+        // Persist first, then report; a failed write reports again next start.
+        if (standing.OwnedHyperBoost is not null)
+        {
+            _ = Resolve(NativeHandbackStore.OwnedHyperBoostKey, "reported");
+            history.RecordSummary(ControlOperationStatus.Stored,
+                "The previous native service may have left HyperBoost on. OpenBlade did not change it; turn it off if you don't need it.");
+        }
+        if (standing.DriverMode is not null)
+        {
+            _ = Resolve(NativeHandbackStore.DriverModeKey, "reported");
+            history.RecordSummary(ControlOperationStatus.Stored,
+                "The previous native service may have left the keyboard in Driver mode. OpenBlade reads the keyboard mode before it changes it.");
+        }
+        if (standing.OneShot is { } oneShot)
+        {
+            laptopControlExecutor.AdoptNative(new(oneShot, () => Resolve(NativeHandbackStore.OneShotKey, NativeHandbackStore.Imported)));
+            history.RecordSummary(ControlOperationStatus.Stored,
+                "The previous native service left a one-time laptop control that was not confirmed or did not take effect. OpenBlade reads its state before any further change and does not send it again.");
+        }
+    }
+
     public ServiceStatusSnapshot GetStatus()
     {
         ServiceStatusSnapshot current = Volatile.Read(ref status)
             ?? throw new InvalidOperationException("The service runtime is not initialized.");
         bool experimental = deviceProvider.IsExperimentalDevice;
         bool paused = deviceProvider.IsExperimentalWritesPaused;
-        bool laptopPending = laptopControlExecutor.RequiresReconciliation;
+        bool laptopPending = LaptopWritesClosed;
         if (current.AllowExperimentalFeatures != experimental
             || current.IsExperimentalDevice != experimental
             || current.ExperimentalWritesPaused != paused
@@ -2693,7 +2739,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
             PauseAutomaticFanStopIfArmed(FanStopAutomationPauseReason.ModeChanged);
 
-            if (pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance))
+            if (WritesClosed(DeviceSubsystem.Performance))
             {
                 return PendingWriteBlockedResult(DeviceSubsystem.Performance);
             }
@@ -2932,6 +2978,11 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         Func<bool>? stillControlsSession,
         CancellationToken token)
     {
+        if (SetAsideStands && value is not null
+            && (settings ?? FanControlSettings.FromLegacy(value.Value)).Mode == FanMode.Automatic)
+        {
+            return SetHeldFansToAutomaticAsync(stillControlsSession, token);
+        }
         if (GetStatus().ConfirmedState is { HyperBoostActive: not false }
             && value is not null
             && (settings ?? FanControlSettings.FromLegacy(value.Value)).Mode
@@ -3344,6 +3395,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 return new(ControlOperationStatus.Blocked,
                     "Keyboard brightness input is deferred during a low-power transition.");
             }
+            if (SetAsideStands)
+            {
+                return new(ControlOperationStatus.Blocked, SetAsideHold.Message);
+            }
             PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token)
                 .ConfigureAwait(false);
             await RefreshControllerPresenceAndRelinquishLightingAsync(token)
@@ -3503,6 +3558,11 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             return new(ControlOperationStatus.Blocked, fanStopController.RequiresRecovery
                 ? GetStatus().FanStopStatus.Message! : GuardianHardwareBlockedMessage);
+        }
+        // This HID device is not the laptop provider's, so the held provider cannot stop it.
+        if (SetAsideStands && !displayBrightnessReleaseRequired)
+        {
+            return new(ControlOperationStatus.Blocked, SetAsideHold.Message);
         }
         ControlOperationResult release =
             await displayBrightnessHidController.SetUsageAsync(
@@ -3877,6 +3937,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     "The active Windows session changed before settings could be reapplied.");
             }
 
+            if (SetAsideStands)
+            {
+                return RecordSetAsideResult(new(ControlOperationStatus.Blocked, SetAsideHold.Message));
+            }
             if (pendingWriteConfirmations.HasPending)
             {
                 const string pendingMessage =
@@ -4150,7 +4214,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 && IsUnadmittedBatteryHandoffIntent(recoveryCapabilities, restoreIntent, journal);
             if (!current.DeviceVerified
                 || !hyperBoostJournalSafetyBlock
-                || pendingWriteConfirmations.HasPending
+                || SetAsideStands || pendingWriteConfirmations.HasPending
                 || current.ControllerDetectionWarning is not null
                 || RazerThermalControllerPolicy.GetBlockingControllers(current).Count > 0
                 || !PowerSourcePolicy.IsExternal(powerSource) && !batteryHandoff
@@ -5360,7 +5424,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         token.ThrowIfCancellationRequested();
         ServiceStatusSnapshot current = GetStatus();
         if (!current.DeviceVerified
-            || laptopControlExecutor.RequiresReconciliation
+            || LaptopWritesClosed
             || fanStopController.BlocksOrdinaryHardware
             || Volatile.Read(ref laptopRecoveryObservationActive) != 0
             || EffectiveControlPowerSource(current) == PowerSource.ExternalUnknown
@@ -5728,9 +5792,13 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             await RefreshControllerPresenceAndRelinquishLightingAsync(token)
                 .ConfigureAwait(false);
             ServiceStatusSnapshot current = GetStatus();
-            if (laptopControlExecutor.RequiresReconciliation)
+            if (LaptopWritesClosed)
             {
-                return new(ControlOperationStatus.Blocked, laptopControlExecutor.PendingMessage);
+                return new(ControlOperationStatus.Blocked, LaptopWritesClosedMessage);
+            }
+            if (laptopControlExecutor.UnreadableNative is { } unreadable)
+            {
+                return unreadable;
             }
             if (!current.DeviceVerified
                 || current.WritesBlocked
@@ -6470,7 +6538,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             return "The laptop entered a low-power transition before the thermal command was submitted.";
         }
-        if (pendingWriteConfirmations.HasPending)
+        if (SetAsideStands || pendingWriteConfirmations.HasPending)
         {
             return "A prior thermal write requires read-only reconciliation before another submission.";
         }
@@ -6940,9 +7008,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     return stopRelease!;
                 }
             }
-            if (laptopControlExecutor.RequiresReconciliation)
+            if (LaptopWritesClosed)
             {
-                return new(ControlOperationStatus.Blocked, laptopControlExecutor.PendingMessage);
+                return new(ControlOperationStatus.Blocked, LaptopWritesClosedMessage);
             }
 
             if (expectedOwnershipGeneration is { } expected
@@ -11348,7 +11416,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 ? powerStateProvider.CaptureBatteryPowerFlowMilliwatts()
                 : null;
             await laptopControlExecutor.RetryAdvisoryCleanupAsync(cancellationToken).ConfigureAwait(false);
-            if (laptopControlExecutor.RequiresReconciliation)
+            if (LaptopWritesClosed)
             {
                 // A recovery observation is read-only for its entire operation,
                 // even when the fresh laptop-control read resolves uncertainty.
@@ -13098,7 +13166,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         await operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (lowPowerGate.IsActive || laptopControlExecutor.RequiresReconciliation
+            if (lowPowerGate.IsActive || LaptopWritesClosed
                 || fanStopController.BlocksOrdinaryHardware)
             {
                 return;
@@ -13664,7 +13732,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             // Capture the active baseline before a successful Off becomes the
             // confirmed state. Off is temporary hardware state, not user intent.
             CaptureResumeState(generation);
-            if (IsKeyboardLightingDelegated || pendingWriteConfirmations.Blocks(DeviceSubsystem.Lighting))
+            if (IsKeyboardLightingDelegated || WritesClosed(DeviceSubsystem.Lighting))
             {
                 return new(ControlOperationStatus.Stored,
                     "Keyboard standby Off was skipped because lighting authority is unavailable.");
@@ -13939,9 +14007,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             return new(ControlOperationStatus.Blocked, fanStopController.RequiresRecovery
                 ? GetStatus().FanStopStatus.Message! : GuardianHardwareBlockedMessage);
         }
-        if (laptopControlExecutor.RequiresReconciliation)
+        if (LaptopWritesClosed)
         {
-            return new(ControlOperationStatus.Blocked, laptopControlExecutor.PendingMessage);
+            return new(ControlOperationStatus.Blocked, LaptopWritesClosedMessage);
         }
         string boundary = reasonLabel == "shutdown"
             ? "before shutdown"
@@ -14514,7 +14582,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         CancellationToken cancellationToken,
         Func<bool>? stillControlsSession = null)
     {
-        if (laptopControlExecutor.RequiresReconciliation || fanStopController.BlocksOrdinaryHardware)
+        if (LaptopWritesClosed || fanStopController.BlocksOrdinaryHardware)
         {
             return false;
         }
@@ -14523,7 +14591,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             // Skip the old lighting intent while allowing fresh status observation.
             return true;
         }
-        if (lowPowerGate.IsActive || pendingWriteConfirmations.Blocks(DeviceSubsystem.Lighting))
+        if (lowPowerGate.IsActive || WritesClosed(DeviceSubsystem.Lighting))
         {
             return false;
         }
@@ -14950,6 +15018,116 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             ? Task.CompletedTask
             : OverrideStore.SaveAsync(staged, cancellationToken);
 
+    // RefuseUserRequest, AdmitUserChangeAsync, RefuseApply and
+    // ScopedThermalWriteBlockReason are the admission of a change the user asks
+    // for. The two actions of a set-aside hold pass the same four with
+    // throughHold: only the hold itself does not refuse them.
+    private ControlOperationResult? RefuseUserRequest(
+        DeviceSubsystem subsystem, Func<bool>? stillControlsSession)
+    {
+        if (subsystem is DeviceSubsystem.Performance or DeviceSubsystem.Fans
+            && !ConfigurationIsAdmitted)
+        {
+            return ConfigurationQuarantineBlocked(subsystem);
+        }
+
+        if (stillControlsSession?.Invoke() == false)
+        {
+            return SessionAuthorityChanged(
+                "The active Windows session changed before the control request started.");
+        }
+
+        if (subsystem is DeviceSubsystem.Performance or DeviceSubsystem.Fans)
+        { PauseAutomaticFanStopIfArmed(FanStopAutomationPauseReason.ModeChanged); }
+        return null;
+    }
+
+    private async Task<(ControlOperationResult? Refused, PowerSource PowerSource)> AdmitUserChangeAsync(
+        DeviceSubsystem subsystem, Func<bool>? stillControlsSession, CancellationToken token, bool throughHold = false)
+    {
+        if (WritesClosed(subsystem, throughHold))
+        {
+            return (PendingWriteBlockedResult(subsystem), PowerSource.ExternalUnknown);
+        }
+
+        PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token).ConfigureAwait(false);
+        if (throughHold)
+        {
+            // Nothing is owned while the hold stands, so there is no lighting to hand back.
+            RefreshControllerPresenceCore(token);
+        }
+        else
+        {
+            await RefreshControllerPresenceAndRelinquishLightingAsync(token)
+                .ConfigureAwait(false);
+        }
+        if (stillControlsSession?.Invoke() == false)
+        {
+            return (SessionAuthorityChanged(
+                "The active Windows session changed during control admission."), powerSource);
+        }
+
+        return powerSource == PowerSource.ExternalUnknown
+            && !FreshUnclassifiedExternalControlIsAdmitted(subsystem, throughHold)
+                ? (PublishScopedUnavailable(
+                    subsystem,
+                    PowerSourceForStatus(powerSource),
+                    "The external power adapter could not be classified; overrides and control writes are blocked.",
+                    preserveCurrentAvailability: true), powerSource)
+                : (null, powerSource);
+    }
+
+    private ControlOperationResult? RefuseApply(
+        DeviceSubsystem subsystem,
+        PowerSource powerSource,
+        ScopedThermalAuthorityPurpose authorityPurpose,
+        Func<bool>? stillControlsSession,
+        bool throughHold = false)
+    {
+        if (throughHold ? laptopControlExecutor.RequiresReconciliation : LaptopWritesClosed)
+        {
+            return new(ControlOperationStatus.Blocked,
+                throughHold ? laptopControlExecutor.PendingMessage : LaptopWritesClosedMessage);
+        }
+        if (subsystem == DeviceSubsystem.Lighting && lowPowerGate.IsActive)
+        {
+            return DeferLightingIntentForLowPower();
+        }
+        if (subsystem is DeviceSubsystem.Performance or DeviceSubsystem.Fans
+            && ConfigurationThermalWriteBlockReason(authorityPurpose) is not null)
+        {
+            return ConfigurationQuarantineBlocked(subsystem);
+        }
+
+        if (stillControlsSession?.Invoke() == false)
+        {
+            return PublishScopedUnavailable(
+                subsystem,
+                powerSource,
+                "The active Windows session changed before the control write started.",
+                preserveCurrentAvailability: true);
+        }
+
+        if (WritesClosed(subsystem, throughHold))
+        {
+            return PendingWriteBlockedResult(subsystem);
+        }
+
+        if (subsystem == DeviceSubsystem.Lighting && IsKeyboardLightingDelegated)
+        {
+            return WindowsDynamicLightingOwnsKeyboard();
+        }
+
+        return powerSource == PowerSource.ExternalUnknown
+            && !FreshUnclassifiedExternalControlIsAdmitted(subsystem, throughHold)
+                ? PublishScopedUnavailable(
+                    subsystem,
+                    PowerSourceForStatus(powerSource),
+                    "The external power adapter could not be classified; control writes are blocked.",
+                    preserveCurrentAvailability: true)
+                : null;
+    }
+
     private async Task<ControlOperationResult> ExecuteScopedMutationAsync(
         DeviceSubsystem subsystem,
         Func<CancellationToken, Task> mutation,
@@ -14969,20 +15147,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         await operationGate.WaitAsync(token);
         try
         {
-            if (subsystem is DeviceSubsystem.Performance or DeviceSubsystem.Fans
-                && !ConfigurationIsAdmitted)
+            if (RefuseUserRequest(subsystem, stillControlsSession) is { } refusedRequest)
             {
-                return ConfigurationQuarantineBlocked(subsystem);
+                return refusedRequest;
             }
-
-            if (stillControlsSession?.Invoke() == false)
-            {
-                return SessionAuthorityChanged(
-                    "The active Windows session changed before the control request started.");
-            }
-
-            if (subsystem is DeviceSubsystem.Performance or DeviceSubsystem.Fans)
-            { PauseAutomaticFanStopIfArmed(FanStopAutomationPauseReason.ModeChanged); }
 
             if (subsystem == DeviceSubsystem.Lighting && lowPowerGate.IsActive)
             {
@@ -15003,28 +15171,11 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 return DeferLightingIntentForLowPower();
             }
 
-            if (pendingWriteConfirmations.Blocks(subsystem))
+            (ControlOperationResult? refused, PowerSource powerSource) =
+                await AdmitUserChangeAsync(subsystem, stillControlsSession, token);
+            if (refused is not null)
             {
-                return PendingWriteBlockedResult(subsystem);
-            }
-
-            PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token);
-            await RefreshControllerPresenceAndRelinquishLightingAsync(token)
-                .ConfigureAwait(false);
-            if (stillControlsSession?.Invoke() == false)
-            {
-                return SessionAuthorityChanged(
-                    "The active Windows session changed during control admission.");
-            }
-
-            if (powerSource == PowerSource.ExternalUnknown
-                && !FreshUnclassifiedExternalControlIsAdmitted(subsystem))
-            {
-                return PublishScopedUnavailable(
-                    subsystem,
-                    PowerSourceForStatus(powerSource),
-                    "The external power adapter could not be classified; overrides and control writes are blocked.",
-                    preserveCurrentAvailability: true);
+                return refused;
             }
 
             if (powerSource == PowerSource.ExternalUnknown)
@@ -15154,7 +15305,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         await operationGate.WaitAsync(token);
         try
         {
-            if (pendingWriteConfirmations.Blocks(DeviceSubsystem.Battery))
+            if (WritesClosed(DeviceSubsystem.Battery))
             {
                 return PendingWriteBlockedResult(DeviceSubsystem.Battery);
             }
@@ -15258,14 +15409,6 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             fanStopController.RetireAutomaticObservation();
         }
-        if (laptopControlExecutor.RequiresReconciliation)
-        {
-            return new(ControlOperationStatus.Blocked, laptopControlExecutor.PendingMessage);
-        }
-        if (subsystem == DeviceSubsystem.Lighting && lowPowerGate.IsActive)
-        {
-            return DeferLightingIntentForLowPower();
-        }
         if (subsystem == DeviceSubsystem.Performance)
         {
             thermalExecutionOptions ??= new ScopedThermalExecutionOptions(
@@ -15275,39 +15418,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         ScopedThermalAuthorityPurpose authorityPurpose =
             thermalExecutionOptions?.AuthorityPurpose
             ?? ScopedThermalAuthorityPurpose.OrdinaryConfigurationIntent;
-        if (subsystem is DeviceSubsystem.Performance or DeviceSubsystem.Fans
-            && ConfigurationThermalWriteBlockReason(authorityPurpose) is not null)
+        if (RefuseApply(subsystem, powerSource, authorityPurpose, stillControlsSession) is { } refused)
         {
-            return ConfigurationQuarantineBlocked(subsystem);
-        }
-
-        if (stillControlsSession?.Invoke() == false)
-        {
-            return PublishScopedUnavailable(
-                subsystem,
-                powerSource,
-                "The active Windows session changed before the control write started.",
-                preserveCurrentAvailability: true);
-        }
-
-        if (pendingWriteConfirmations.Blocks(subsystem))
-        {
-            return PendingWriteBlockedResult(subsystem);
-        }
-
-        if (subsystem == DeviceSubsystem.Lighting && IsKeyboardLightingDelegated)
-        {
-            return WindowsDynamicLightingOwnsKeyboard();
-        }
-
-        if (powerSource == PowerSource.ExternalUnknown
-            && !FreshUnclassifiedExternalControlIsAdmitted(subsystem))
-        {
-            return PublishScopedUnavailable(
-                subsystem,
-                PowerSourceForStatus(powerSource),
-                "The external power adapter could not be classified; control writes are blocked.",
-                preserveCurrentAvailability: true);
+            return refused;
         }
 
         if (authorityPurpose != ScopedThermalAuthorityPurpose.PriorAuthorityCleanup)
@@ -15786,8 +15899,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 "The laptop entered a low-power transition before the fresh-session retry.");
         }
 
-        if (pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance)
-            || pendingWriteConfirmations.Blocks(DeviceSubsystem.Fans))
+        if (WritesClosed(DeviceSubsystem.Performance)
+            || WritesClosed(DeviceSubsystem.Fans))
         {
             return ThermalRetryAdmission.Block(
                 "A thermal write requires read-only reconciliation before another submission.");
@@ -15822,8 +15935,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         if (lowPowerGate.IsActive
             || hyperBoostJournalSafetyBlock
             || current is { DeviceVerified: true, WritesBlocked: true }
-            || pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance)
-            || pendingWriteConfirmations.Blocks(DeviceSubsystem.Fans))
+            || WritesClosed(DeviceSubsystem.Performance)
+            || WritesClosed(DeviceSubsystem.Fans))
         {
             return ThermalRetryAdmission.Block(
                 "Thermal write admission closed while waiting for the fresh-session retry.");
@@ -15869,8 +15982,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         if (lowPowerGate.IsActive
             || hyperBoostJournalSafetyBlock
             || current is { DeviceVerified: true, WritesBlocked: true }
-            || pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance)
-            || pendingWriteConfirmations.Blocks(DeviceSubsystem.Fans))
+            || WritesClosed(DeviceSubsystem.Performance)
+            || WritesClosed(DeviceSubsystem.Fans))
         {
             return ThermalRetryAdmission.Block(
                 "Thermal write admission closed before the fresh-session retry.");
@@ -15934,8 +16047,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             return "The laptop entered a low-power transition before the performance command was submitted.";
         }
 
-        if (pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance)
-            || pendingWriteConfirmations.Blocks(DeviceSubsystem.Fans))
+        if (WritesClosed(DeviceSubsystem.Performance)
+            || WritesClosed(DeviceSubsystem.Fans))
         {
             return "A thermal write requires read-only reconciliation before the performance command can be submitted.";
         }
@@ -15960,7 +16073,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         Func<string?>? additionalThermalWriteBlockReason = null,
         ScopedThermalAuthorityPurpose authorityPurpose =
             ScopedThermalAuthorityPurpose.OrdinaryConfigurationIntent,
-        Func<bool>? lowPowerFanCleanupAdmission = null)
+        Func<bool>? lowPowerFanCleanupAdmission = null,
+        bool throughHold = false)
     {
         if (ConfigurationThermalWriteBlockReason(authorityPurpose) is { } quarantineBlock)
         {
@@ -15979,15 +16093,15 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             return "The laptop entered a low-power transition before the thermal command was submitted.";
         }
-        if (pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance)
-            || pendingWriteConfirmations.Blocks(DeviceSubsystem.Fans))
+        if (WritesClosed(DeviceSubsystem.Performance, throughHold)
+            || WritesClosed(DeviceSubsystem.Fans, throughHold))
         {
             return "A thermal write requires read-only reconciliation before another command can be submitted.";
         }
 
         ServiceStatusSnapshot current = GetStatus();
         if (hyperBoostJournalSafetyBlock
-            || current is { DeviceVerified: true, WritesBlocked: true })
+            || current.DeviceVerified && WritesBlockedFor(current, throughHold))
         {
             return "Thermal write authority closed before the command was submitted.";
         }
@@ -16299,7 +16413,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         }
         if (verifiedDevice is null && !deviceProvider.TryGetVerifiedDevice(out verifiedDevice))
         {
-            PublishIfChanged(GetStatus() with { Message = laptopControlExecutor.PendingMessage });
+            PublishIfChanged(GetStatus() with { Message = LaptopWritesClosedMessage });
             return;
         }
         IReadOnlyList<LaptopControlReadback> readings = await laptopControlExecutor.ReconcileAsync(
@@ -16311,7 +16425,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         }
         if (laptopControlExecutor.RequiresReconciliation)
         {
-            PublishIfChanged(GetStatus() with { Message = laptopControlExecutor.PendingMessage });
+            PublishIfChanged(GetStatus() with { Message = LaptopWritesClosedMessage });
         }
         // Ordinary full observation clears the presentation block only after all
         // other safety conditions have been refreshed. Reconciliation alone does not.
@@ -16321,7 +16435,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         CancellationToken cancellationToken,
         bool allowRecentObservation = false)
     {
-        if (laptopControlExecutor.RequiresReconciliation || fanStopController.BlocksOrdinaryHardware)
+        if (LaptopWritesClosed || fanStopController.BlocksOrdinaryHardware)
         {
             return;
         }
@@ -16952,9 +17066,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             }
         }
         fanStopController.RetireAutomaticObservation();
-        if (laptopControlExecutor.RequiresReconciliation)
+        if (LaptopWritesClosed)
         {
-            return ServiceTransitionApplicationOutcome.Interrupted(laptopControlExecutor.PendingMessage);
+            return ServiceTransitionApplicationOutcome.Interrupted(LaptopWritesClosedMessage);
         }
         if (lowPowerGate.IsActive)
         {
@@ -18027,7 +18141,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             return;
         }
 
-        bool laptopRecoveryObservation = reconcileLaptopControls || laptopControlExecutor.RequiresReconciliation;
+        bool laptopRecoveryObservation = reconcileLaptopControls || LaptopWritesClosed;
         if (reconcileLaptopControls)
         {
             await ReconcilePendingLaptopControlsAsync(cancellationToken, device).ConfigureAwait(false);
@@ -18048,8 +18162,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 PublishVerifiedDeviceObservation(powerSource, powerSourceConfirmed,
                     includeLiveReadings, batteryPowerFlowMilliwatts, observation, batteryHealth: null,
                     preserveRecoveryState: true);
-                string recoveryMessage = laptopControlExecutor.RequiresReconciliation
-                    ? laptopControlExecutor.PendingMessage
+                string recoveryMessage = LaptopWritesClosed
+                    ? LaptopWritesClosedMessage
                     : "Laptop-control recovery was read and reconciled without writes. Unconfirmed intent will not be replayed automatically; use the explicit laptop control to request it again.";
                 if (powerSourceConfirmed && powerSource != Automation.PowerSource)
                 {
@@ -18817,7 +18931,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         // Any typed request can discover a new source before the power observer.
         // Apply the same waiting-policy boundary to all of those shared paths.
         PauseAutomaticFanStopForPowerIncrease(powerSource);
-        if (laptopControlExecutor.RequiresReconciliation)
+        if (LaptopWritesClosed)
         {
             // Keep the destination unconsumed until the read-only recovery
             // operation finishes. A later ordinary observation applies that
@@ -19365,8 +19479,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
     private ControlOperationResult PendingWriteBlockedResult(DeviceSubsystem subsystem)
     {
-        string message =
-            $"{subsystem} was not written because OpenBlade must confirm the current laptop state first.";
+        string message = SetAsideStands
+            ? SetAsideHold.Message
+            : $"{subsystem} was not written because OpenBlade must confirm the current laptop state first.";
         history.RecordSummary(ControlOperationStatus.Blocked, message);
         PublishIfChanged(GetStatus() with { Message = message });
         return new ControlOperationResult(ControlOperationStatus.Blocked, message);
@@ -22004,9 +22119,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             && Volatile.Read(ref pendingSessionAdmissions) == 0
             && !activeUserActivationIncomplete
             && activeUserStillControlsSession?.Invoke() != false
-            && !laptopControlExecutor.RequiresReconciliation
-            && !pendingWriteConfirmations.Blocks(DeviceSubsystem.Fans)
-            && !pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance)
+            && !LaptopWritesClosed
+            && !WritesClosed(DeviceSubsystem.Fans)
+            && !WritesClosed(DeviceSubsystem.Performance)
             && !FanControllerAdmissionUnsafe(current)
             && BatterySaverFanStopPhysicalPowerAdmitted();
     }
@@ -22208,8 +22323,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             && !manualFanCurveRecoveryPending
             && controllerPresenceObserved
             && !current.ExternalChanges.Contains(DeviceSubsystem.Fans)
-            && !pendingWriteConfirmations.Blocks(DeviceSubsystem.Performance)
-            && !pendingWriteConfirmations.Blocks(DeviceSubsystem.Fans)
+            && !WritesClosed(DeviceSubsystem.Performance)
+            && !WritesClosed(DeviceSubsystem.Fans)
             && IsExactFanIntentOwned(settings);
     }
 
@@ -22783,7 +22898,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     || hyperBoostJournalSafetyBlock
                     || unconfirmedWrites.Count > 0
                     || deviceProvider.IsExperimentalWritesPaused
-                    || laptopControlExecutor.RequiresReconciliation,
+                    || LaptopWritesClosed,
                 UnconfirmedWrites = unconfirmedWrites,
                 ActivePowerSource = retainExternalPresentation ? previous.ActivePowerSource : updated.ActivePowerSource,
                 ObservationReason = retainExternalPresentation

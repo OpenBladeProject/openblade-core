@@ -1,16 +1,22 @@
 using System.ComponentModel;
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+using System.Security.AccessControl;
+using System.Security.Principal;
+#endif
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
 using OpenBlade.Testing;
 
 namespace OpenBlade.Service.Tests;
 
-// A fenced custody admission must stop the Service deliberately: report one
-// reason, construct nothing after the custody startup, and stop through the
-// host lifetime, which is what reports SERVICE_STOPPED to SCM. Contention is
-// never a fence: it is retried, then fails startup so SCM restarts the Service.
+// A fenced custody admission must not take over the laptop: report one reason,
+// construct nothing after the custody startup, explain until something stops the
+// Service, and stop through the host lifetime, which is what reports
+// SERVICE_STOPPED to SCM. Contention is never a fence: it is retried, then fails
+// startup so SCM restarts the Service. BlockedServiceTests has the explanation.
 public sealed class ServiceCustodyFenceTests : IDisposable
 {
     private readonly NativeFixtureRoots fixtures = new();
@@ -33,15 +39,59 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         using IHost host = Build(events, fence);
         var reports = new List<ServiceCustodyFencedException>();
 
-        bool started = ServiceHostRun.Run(host, value => { reports.Add(value); events.Add("report"); });
+        bool started = ServiceHostRun.Run(host, value => { reports.Add(value); events.Add("report"); }, Explain(events));
 
         Assert.False(started);
         Assert.Same(fence, Assert.Single(reports).InnerException);
-        Assert.Equal(["start", "report", "stop"], events);
-        Assert.StartsWith("OpenBlade Service stopped without taking control", reports[0].Message, StringComparison.Ordinal);
+        Assert.Equal(["start", "report", "explain", "stop"], events);
+        Assert.StartsWith("OpenBlade Service did not take control of the laptop", reports[0].Message, StringComparison.Ordinal);
         Assert.Equal(kind == "refused", reports[0].Message.Contains("LocalDev", StringComparison.Ordinal));
         // The one critical entry carries the refusal's own detail.
         Assert.EndsWith(" Detail: " + fence.Message, reports[0].Message, StringComparison.Ordinal);
+    }
+
+    // Records that could not be read say nothing about another version, and a
+    // restart can help. These are the failures as Windows and custody throw them.
+    [Theory]
+    [InlineData("refused", ControlsOffReason.TakeoverRefused)]
+    [InlineData("structural", ControlsOffReason.TakeoverRefused)]
+    [InlineData("record", ControlsOffReason.TakeoverRefused)]
+    [InlineData("missing", ControlsOffReason.TakeoverRefused)]
+    [InlineData("no file", ControlsOffReason.TakeoverRefused)]
+    [InlineData("no folder", ControlsOffReason.TakeoverRefused)]
+    [InlineData("denied beside a missing one", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("read error", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("permissions", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("denied", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("denied record", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("disk", ControlsOffReason.TakeoverRecordsUnavailable)]
+    public void OnlyARefusalThatIsAboutTheRecordsBlamesThem(string kind, ControlsOffReason reason)
+    {
+        Exception cause = kind switch
+        {
+            "refused" => new NativePackageTrustRefusedException(RefusingNativePackageAuthenticator.Message),
+            "structural" => new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "Native startup custody is unresolved."),
+            "record" => new InvalidDataException("Native epoch differs from the issued record."),
+            "missing" => new IOException("Required immutable transfer evidence is missing."),
+            "no file" => new IOException("Native epoch evidence could not be read.", new FileNotFoundException()),
+            "no folder" => new DirectoryNotFoundException(),
+            "denied beside a missing one" => new FileNotFoundException("The record is missing.", new UnauthorizedAccessException()),
+            "read error" => new IOException("The native epoch path could not be retained: C:\\custody", new Win32Exception(1117)),
+            "permissions" => new UnauthorizedAccessException("Native epoch owner or DACL is untrusted."),
+            "denied" => new IOException("The native epoch path could not be retained: C:\\custody", new Win32Exception(5)),
+            "denied record" => new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "Native startup custody is unresolved.", new UnauthorizedAccessException()),
+            _ => new IOException("The device is not ready.", unchecked((int)0x80070015)),
+        };
+
+        var fence = new ServiceCustodyFencedException(cause);
+
+        Assert.Equal(reason, fence.Reason);
+        ServiceStatusSnapshot status = BlockedService.CreateStatus(fence.Reason);
+        Assert.Equal((reason, BlockedService.Message(reason)), (status.ControlsOffReason, status.Message));
+        bool blames = reason == ControlsOffReason.TakeoverRefused;
+        Assert.Equal(blames, BlockedService.Message(fence.Reason).Contains("another version of OpenBlade", StringComparison.Ordinal));
+        Assert.Equal(!blames, BlockedService.Message(fence.Reason).Contains("Restart the computer.", StringComparison.Ordinal));
+        Assert.Equal(!blames, fence.Message.Contains("it could not check its records on this computer.", StringComparison.Ordinal));
     }
 
     // Other startup failures keep their crash behavior and are never reported
@@ -53,8 +103,40 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         var events = new List<string>();
         using IHost host = Build(events, failure);
 
-        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"))));
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events))));
         Assert.Equal(["start"], events);
+    }
+
+    // When it cannot even explain, it still stops through the lifetime.
+    [Fact]
+    public void AFailedExplanationStillStopsThroughTheHostLifetime()
+    {
+        var events = new List<string>();
+        using IHost host = Build(events, new InvalidDataException("unreadable"));
+        var failure = new InvalidOperationException("no pipe");
+
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), (_, _) => throw failure)));
+        Assert.Equal(["start", "report", "stop"], events);
+    }
+
+    // This is every computer without native records: the rest of the Service is
+    // constructed and started, and nothing is reported or explained.
+    [Fact]
+    public void AnAdmittedStartRunsTheWholeServiceAndExplainsNothing()
+    {
+        var events = new List<string>();
+        using IHost host = Build(events, () => new ManagedMailboxStartup.Admission(null, null, null, NativeHandbackBinding.None));
+        host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.Register(() =>
+        {
+            events.Add("started");
+            host.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+        });
+
+        Assert.True(ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events)));
+
+        Assert.Equal(["start", "later-constructed", "started"], events.Take(3));
+        Assert.DoesNotContain("report", events);
+        Assert.DoesNotContain("explain", events);
     }
 
     // A custody lock that another process keeps holding is retried, then fails
@@ -72,7 +154,7 @@ public sealed class ServiceCustodyFenceTests : IDisposable
             throw new IOException("The native epoch path could not be retained: C:\\custody\\exclusion.lock", new Win32Exception(32));
         }, waits.Add, logs);
 
-        var error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report")));
+        var error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events)));
 
         Assert.IsType<IOException>(error.InnerException);
         Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
@@ -86,6 +168,46 @@ public sealed class ServiceCustodyFenceTests : IDisposable
     }
 
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
+    // The same with the store and custody that the Service reads. Windows reports
+    // a missing record by its code, which says nothing about access to it.
+    [Theory]
+    [InlineData("root.bin", 2)]
+    [InlineData("owner", 2)]
+    [InlineData("permissions", null)]
+    public void AMissingRecordInTheStoreIsAboutTheRecords(string damage, int? code)
+    {
+        using var epochs = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = Path.Combine(epochs.Root, "root.bin");
+        epochs.Publish(root, NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
+        epochs.EnsureOwnerStore();
+        switch (damage)
+        {
+            case "root.bin": File.Delete(root); break;
+            case "owner": Directory.Delete(Path.Combine(epochs.Root, "owner"), recursive: true); break;
+            default:
+                var file = new FileInfo(root);
+                FileSecurity security = file.GetAccessControl();
+                security.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.Modify, AccessControlType.Allow));
+                file.SetAccessControl(security);
+                break;
+        }
+        var events = new List<string>();
+        using IHost host = Build(events, () =>
+        {
+            ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()).Dispose();
+            throw new InvalidOperationException("admitted");
+        });
+        var reports = new List<ServiceCustodyFencedException>();
+
+        ServiceHostRun.Run(host, reports.Add, Explain(events));
+
+        ServiceCustodyFencedException fence = Assert.Single(reports);
+        Exception? cause = fence;
+        while (cause is not (null or Win32Exception)) { cause = cause.InnerException; }
+        Assert.Equal(code, (cause as Win32Exception)?.NativeErrorCode);
+        Assert.Equal(code is null ? ControlsOffReason.TakeoverRecordsUnavailable : ControlsOffReason.TakeoverRefused, fence.Reason);
+    }
+
     // Optional mailbox storage that another process holds, here by its anchor's
     // writer lock, is the same contention: retried, then startup fails with
     // one critical reason. It is never adopted as absent storage.
@@ -108,7 +230,7 @@ public sealed class ServiceCustodyFenceTests : IDisposable
                 () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()),
                 native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, storage), _ => null,
                 native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, storage)), waits.Add, logs);
-            error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report")));
+            error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), Explain(events)));
         }
 
         Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
@@ -119,6 +241,8 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(anchor.Root, "ManagedHandoff")));
     }
 #endif
+
+    private static Func<IHost, ServiceCustodyFencedException, Task> Explain(List<string> events) => (_, _) => { events.Add("explain"); return Task.CompletedTask; };
 
     private static IHost Build(List<string> events, Exception admission) => Build(events, () => throw admission);
 

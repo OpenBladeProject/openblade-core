@@ -64,8 +64,10 @@ public sealed partial class ServiceControlRuntimeTests
         string path = WindowsNativeHandbackStorage.ResolutionPath(files, epoch);
         if (!File.Exists(path)) { return null; }
         string[] lines = File.ReadAllText(path).Split('\n');
-        Assert.Equal("OpenBlade.NativeHandbackResolution.v1", lines[0]);
-        string value = lines[3 + Array.IndexOf(NativeHandbackStore.Keys, key)];
+        // Beside a schema 1 record the resolution keeps its schema 1 form.
+        string[] keys = NativeHandbackResolution.KeysOf(WindowsNativeHandback.Parse(File.ReadAllBytes(WindowsNativeHandbackStorage.RecordPath(files, epoch))).Handback);
+        Assert.Equal("OpenBlade.NativeHandbackResolution.v" + (keys.Length == 4 ? "1" : "2"), lines[0]);
+        string value = lines[3 + Array.IndexOf(keys, key)];
         return value == "-" ? null : value;
     }
 
@@ -86,11 +88,11 @@ public sealed partial class ServiceControlRuntimeTests
     // left behind first when recoveringManagedRun is set.
     private async Task<(TestContext Context, FixedUserConfigurationRepository Repository)> StartProductionHandbackAsync(
         NativeHandbackStore? store, ConfirmedDeviceState confirmed, PowerSource powerSource = PowerSource.PluggedIn,
-        bool recoveringManagedRun = false, Action<TestContext>? arrange = null)
+        bool recoveringManagedRun = false, Action<TestContext>? arrange = null, HeldBackends? backends = null, ProfileSet? profiles = null)
     {
         var repository = new FixedUserConfigurationRepository(
             new BatteryConfiguration(
-                ProfileDefaults.CreateSafeDefaults(),
+                profiles ?? ProfileDefaults.CreateSafeDefaults(),
                 new BatteryAutomationPreferences(ProtectionEnabled: true),
                 Recovered: false),
             PersistentOverrideState.Empty,
@@ -102,6 +104,9 @@ public sealed partial class ServiceControlRuntimeTests
             profileValidator: ProfileSetValidator.CreateForDeviceCapabilities(HandbackCapabilities),
             userConfigurationRepository: repository,
             initialPowerSource: powerSource,
+            displayBrightnessHidController: backends?.Brightness,
+            fanStopBackend: backends is null ? null : new GuardianFanStopBackend(backends.Guardian),
+            cpuTuningController: backends?.CreateCpuTuningController(),
             nativeHandbackStore: store);
         context.Device.Capabilities = HandbackCapabilities;
         context.Device.ConfirmedState = confirmed;

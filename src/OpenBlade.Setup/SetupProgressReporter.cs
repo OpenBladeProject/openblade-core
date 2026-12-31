@@ -143,6 +143,8 @@ public sealed record SetupProgressEvent
 
 public interface ISetupProgressReporter : IDisposable
 {
+    // Whether the steps of this run are also in a setup log.
+    bool WritesLog => false;
     void Report(SetupProgressEvent progress);
 }
 

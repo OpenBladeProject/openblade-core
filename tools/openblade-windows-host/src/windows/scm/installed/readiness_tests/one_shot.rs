@@ -8,6 +8,9 @@ use crate::discovery::performance::mutation_fixture::OneShotFault;
 /// The record's name in the rig's files (`laptop_pending_store`).
 pub(super) const RECORD: &str = "laptop-control-pending.json";
 const IDENTITY: &str = "RZ09-0581|1532:02E0";
+/// The owner nonce of every run, unless a test names another.
+const OWNER: &str = "7777777777777777777777777777777777777777777777777777777777777777";
+const LATER_OWNER: &str = "8888888888888888888888888888888888888888888888888888888888888888";
 
 const ACTIVE_USER: &str = "The active interactive Windows user is required.";
 const UNAVAILABLE: &str = "This laptop control is unavailable right now.";
@@ -47,9 +50,18 @@ pub(super) struct LaptopRecord {
     /// Runs once at the start of the next replace, as the world changing
     /// while the record is saved.
     before: StdMutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// This process's run, when it is not `OWNER`.
+    later_owner: AtomicBool,
 }
 
 impl LaptopRecord {
+    pub(super) fn owner(&self) -> String {
+        if self.later_owner.load(Ordering::Acquire) {
+            LATER_OWNER.into()
+        } else {
+            OWNER.into()
+        }
+    }
     pub(super) fn bind(&self, files: &MemoryFiles) {
         *self.files.lock().unwrap() = Some(files.clone());
     }
@@ -169,12 +181,27 @@ fn record(rig: &Rig) -> Option<Value> {
         .map(|bytes| serde_json::from_slice(&bytes).unwrap())
 }
 
+/// The run that made the request of each entry, by control.
+fn owners(rig: &Rig) -> Vec<(i64, String)> {
+    record(rig).unwrap()["Entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["Requested"]["Control"].as_i64().unwrap(),
+                e["Owner"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
 /// The record's entries as (control, enabled, mode, reconciliation required).
 fn entries(rig: &Rig) -> Vec<(i64, Value, Value, bool)> {
     let Some(document) = record(rig) else {
         return Vec::new();
     };
-    assert_eq!(document["Version"], 1);
+    assert_eq!(document["Version"], 2);
     assert_eq!(document["Identity"], IDENTITY);
     document["Entries"]
         .as_array()
@@ -475,14 +502,14 @@ async fn each_gate_before_the_record_refuses_without_effect() {
 #[tokio::test]
 async fn a_record_of_another_identity_refuses_and_is_kept() {
     let rig = admitted().await;
-    let tombstone = json!({"Requested":{"Control":2,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":false});
-    let indicator = json!({"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":false});
+    let tombstone = json!({"Requested":{"Control":2,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":false,"Owner":OWNER});
+    let indicator = json!({"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":false,"Owner":OWNER});
     for (n, entries) in [
         (1, json!([tombstone.clone()])),
         (2, json!([indicator, tombstone])),
     ] {
         let other =
-            json!({"Version":1,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":entries});
+            json!({"Version":2,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":entries});
         rig.files.put(RECORD, other.clone());
         assert_eq!(
             apply(&rig, n, 3, Some(false), None).await,
@@ -503,7 +530,7 @@ async fn a_record_of_another_identity_refuses_and_is_kept() {
 async fn an_indicator_only_record_of_another_identity_yields_to_this_laptop() {
     for (n, legacy) in [(1, false), (2, true)] {
         let files = MemoryFiles::default();
-        let other = json!({"Version":1,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":legacy}]});
+        let other = json!({"Version":2,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":legacy,"Owner":OWNER}]});
         files.put(RECORD, other.clone());
         let rig = Rig::new(files);
         status(&rig).await;
@@ -762,6 +789,59 @@ async fn a_mismatch_leaves_a_tombstone_that_is_never_replayed() {
     restarted.stop().await;
 }
 
+/// Each entry names the run that made the request, whatever a later run does
+/// with it: a reading, a request for another control and the restore of a
+/// known non-submission keep the name, and the same request made again takes
+/// the later run's.
+#[tokio::test]
+async fn an_entry_keeps_the_run_that_made_the_request() {
+    let rig = admitted().await;
+    fault(&rig, OneShotFault::Timeout);
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (3, INDETERMINATE.into())
+    );
+    assert_eq!(owners(&rig), [(2, OWNER.into())]);
+    let files = rig.files.clone();
+    rig.stop().await;
+    let later = Rig::restarted(files);
+    later
+        .custody
+        .laptop
+        .later_owner
+        .store(true, Ordering::Release);
+    status(&later).await;
+    assert_eq!(entries(&later), [(2, json!(true), Value::Null, false)]);
+    assert_eq!(owners(&later), [(2, OWNER.into())], "read by a later run");
+    fault(&later, OneShotFault::Reject(3));
+    assert_eq!(
+        apply(&later, 2, 2, Some(true), None).await,
+        (2, NOT_APPLIED.into())
+    );
+    assert_eq!(owners(&later), [(2, OWNER.into())], "restored");
+    fault(&later, OneShotFault::Ignore);
+    assert_eq!(
+        apply(&later, 3, 0, Some(false), None).await,
+        (3, MISMATCH.into())
+    );
+    assert_eq!(
+        owners(&later),
+        [(2, OWNER.into()), (0, LATER_OWNER.into())],
+        "kept beside a later request"
+    );
+    fault(&later, OneShotFault::Ignore);
+    assert_eq!(
+        apply(&later, 4, 2, Some(true), None).await,
+        (3, MISMATCH.into())
+    );
+    assert_eq!(
+        owners(&later),
+        [(0, LATER_OWNER.into()), (2, LATER_OWNER.into())],
+        "the same request, made again"
+    );
+    later.stop().await;
+}
+
 /// An exact acknowledgement whose readback cannot be read keeps the entry
 /// pending with managed's message.
 #[tokio::test]
@@ -871,7 +951,7 @@ async fn a_legacy_blocking_microphone_entry_pauses_nothing() {
     files.profiles(1);
     files.put(
         RECORD,
-        json!({"Version":1,"Machine":"PC","Identity":IDENTITY,"Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":true}]}),
+        json!({"Version":2,"Machine":"PC","Identity":IDENTITY,"Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":true,"Owner":OWNER}]}),
     );
     let rig = Rig::new(files);
     consoled(&rig);

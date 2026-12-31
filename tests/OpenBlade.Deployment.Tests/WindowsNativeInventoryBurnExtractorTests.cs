@@ -100,7 +100,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
 
             using var wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             byte[] wrongSignature = wrongKey.SignHash(
-                OpenBladeSignedReleaseVerifier.ComputeSigningDigest(signed.ManifestBytes),
+                OpenBladeLocalDevRelease.ComputeSigningDigest(signed.ManifestBytes),
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             var failure = await Assert.ThrowsAsync<OpenBladeReleaseVerificationException>(() =>
                 WindowsNativePackageRoleProof.ReadFixtureAsync(path, signed.ManifestBytes, wrongSignature,
@@ -290,7 +290,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         }
 
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bundle);
-        var verified = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+        var verified = OpenBladeLocalDevRelease.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
         var selected = new WindowsNativePayloadIdentity(signed.InstallerSha256,
             new(new string('a', 40), new(65535, 1, 2, 3)));
         DirectoryInfo directory = Directory.CreateTempSubdirectory("openblade-burn-fixture-");
@@ -456,6 +456,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
     [InlineData("engine-size-outside-bound", "certificate ranges")]
     [InlineData("outer-overlaps-attached", "certificate ranges")]
     [InlineData("outer-missing", "certificate ranges")]
+    [InlineData("outer-checksum-missing", "certificate ranges")]
     [InlineData("outer-trailing-overlay", "certificate ranges")]
     [InlineData("outer-truncated", "certificate ranges")]
     [InlineData("outer-unaligned-size", "table size is not aligned")]
@@ -477,10 +478,15 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         switch (mutation)
         {
             case "engine-checksum-missing": U32(bundle, BurnOffset + 28, 0); break;
-            case "engine-overlaps-ux": U32(bundle, BurnOffset + 32, (uint)engine - 8); break;
+            case "engine-overlaps-ux":
+                // The larger size keeps the attached cabinet in its place.
+                U32(bundle, BurnOffset + 32, (uint)engine - 8);
+                U32(bundle, BurnOffset + 36, CertificateSize + 8);
+                break;
             case "engine-size-outside-bound": U32(bundle, BurnOffset + 36, uint.MaxValue); break;
             case "outer-overlaps-attached": U32(bundle, CertificateDirectory, (uint)outer - 8); break;
             case "outer-missing": bundle.AsSpan(CertificateDirectory, 8).Clear(); break;
+            case "outer-checksum-missing": U32(bundle, Optional + 64, 0); break;
             case "outer-trailing-overlay": bundle = [.. bundle, 0]; break;
             case "outer-truncated": bundle = bundle[..^1]; break;
             case "outer-unaligned-size":
@@ -509,6 +515,34 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         }
 
         Reject(bundle, diagnostic);
+    }
+
+    // What WiX leaves when it puts a signed engine and the containers together, before a signature of the whole file.
+    [Fact]
+    public void ReadsABundleWithOnlyItsEngineSigned()
+    {
+        byte[] resource = Resource();
+        byte[] bundle = WithCertificateTables(Bundle(resource), outer: false);
+        using var stream = new MemoryStream(bundle, writable: false);
+        Assert.Equal(resource, Assert.Single(WindowsNativeInventoryBurnExtractor.Extract(stream, default)).Resource);
+
+        int engine = ReadU32(bundle, BurnOffset + 32);
+        byte[] Changed(Action<byte[]> change) { byte[] copy = [.. bundle]; change(copy); return copy; }
+        Reject([.. bundle, 0], "certificate ranges");
+        Reject(bundle[..^1], "certificate ranges");
+        Reject(Changed(bytes => U32(bytes, Optional + 64, 2)), "certificate ranges");
+        Reject(Changed(bytes => U32(bytes, CertificateDirectory + 4, CertificateSize)), "certificate ranges");
+        Reject(Changed(bytes => U32(bytes, BurnOffset + 28, 0)), "certificate ranges");
+        Reject(Changed(bytes => U32(bytes, Optional + 108, 5)), "certificate ranges");
+        Reject(Changed(bytes => U16(bytes, engine + 4, 0x0100)), "one WIN_CERTIFICATE");
+
+        // A signature of the whole file still needs a signed engine.
+        byte[] outerOnly = [.. Bundle(resource)];
+        outerOnly = [.. outerOnly, .. new byte[-outerOnly.Length & 7]];
+        U32(outerOnly, Optional + 64, 2);
+        U32(outerOnly, CertificateDirectory, (uint)outerOnly.Length);
+        U32(outerOnly, CertificateDirectory + 4, CertificateSize);
+        Reject([.. outerOnly, .. bundle.AsSpan(engine, CertificateSize)], "certificate ranges");
     }
 
     [Theory]
@@ -660,7 +694,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         string packagePath = Path.Combine(files.Root, "managed-package.exe");
         File.WriteAllBytes(packagePath, bundle);
         var enrollment = NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy);
-        using var package = await WindowsManagedMailboxPackage.OpenLocalDevAsync(files.OpenFile(packagePath), files.RetainFixtureView(),
+        using var package = await LocalDevNativePackages.OpenManagedAsync(files.OpenFile(packagePath), files.RetainFixtureView(),
             signed.ManifestBytes, signed.SignatureBytes, enrollment, default);
         using var installation = WindowsNativeEpochFiles.CreatePrivateFixture();
         File.WriteAllBytes(Path.Combine(installation.Root, "OpenBlade.Service.exe"), "service"u8.ToArray());
@@ -700,7 +734,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         bundle[^1] ^= 1;
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(files.Root, "forged-package.exe"); File.WriteAllBytes(path, bundle);
-        await Assert.ThrowsAsync<OpenBladeReleaseVerificationException>(() => WindowsManagedMailboxPackage.OpenLocalDevAsync(files.OpenFile(path),
+        await Assert.ThrowsAsync<OpenBladeReleaseVerificationException>(() => LocalDevNativePackages.OpenManagedAsync(files.OpenFile(path),
             files.RetainFixtureView(), signed.ManifestBytes, signed.SignatureBytes,
             NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy), default));
     }
@@ -734,7 +768,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, LocalDevSource, LocalDevVersion);
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         string source = Path.Combine(files.Root, "actual-managed-compile.exe"); File.WriteAllBytes(source, bytes);
-        using var package = await WindowsManagedMailboxPackage.OpenLocalDevAsync(files.OpenFile(source), files.RetainFixtureView(),
+        using var package = await LocalDevNativePackages.OpenManagedAsync(files.OpenFile(source), files.RetainFixtureView(),
             signed.ManifestBytes, signed.SignatureBytes,
             NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy), default);
         using var install = WindowsNativeEpochFiles.CreatePrivateFixture();
@@ -776,6 +810,10 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         IReadOnlyDictionary<string, byte[]> managedFiles, Action<XElement>? editManifest = null) =>
         Bundle(inventory, includeRoles: true, authored: true, serviceImage: service, agentImage: agent,
             managedFiles: managedFiles, editManifest: MoveToSeparateFolder + editManifest);
+
+    // A bundle that registers another version.
+    internal static Action<XElement> Registered(string version) =>
+        root => root.Element(Burn + "Registration")!.SetAttributeValue("Version", version);
 
     // The same folder in the single-package bundle that the WiX fixture authors.
     internal static byte[] SeparateFixtureBundle(Action<XElement>? editManifest = null) =>
@@ -930,28 +968,36 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
             new XAttribute("SourcePath", source), new XAttribute("Container", "WixAttachedContainer"),
             new XAttribute("Packaging", "embedded"), Size(bytes), Hash(bytes));
 
-    internal static byte[] WithCertificateTables(byte[] unsigned)
+    internal static byte[] WithCertificateTables(byte[] unsigned, bool outer = true)
     {
         int uxEnd = StubSize + ReadU32(unsigned, BurnOffset + 48);
         int engine = (uxEnd + 7) & ~7;
         int attached = engine + CertificateSize;
-        int outer = (attached + (unsigned.Length - uxEnd) + 7) & ~7;
-        byte[] bundle = new byte[outer + CertificateSize];
+        int attachedEnd = attached + (unsigned.Length - uxEnd);
+        int outerTable = (attachedEnd + 7) & ~7;
+        byte[] bundle = new byte[outerTable + CertificateSize];
         unsigned.AsSpan(0, uxEnd).CopyTo(bundle);
         unsigned.AsSpan(uxEnd).CopyTo(bundle.AsSpan(attached));
         U32(bundle, Optional + 64, 2);
         U32(bundle, BurnOffset + 28, 1);
         U32(bundle, BurnOffset + 32, (uint)engine);
         U32(bundle, BurnOffset + 36, CertificateSize);
-        U32(bundle, CertificateDirectory, (uint)outer);
+        U32(bundle, CertificateDirectory, (uint)outerTable);
         U32(bundle, CertificateDirectory + 4, CertificateSize);
-        foreach (int offset in new[] { engine, outer })
+        foreach (int offset in new[] { engine, outerTable })
         {
             U32(bundle, offset, CertificateSize);
             U16(bundle, offset + 4, 0x0200);
             U16(bundle, offset + 6, 0x0002);
             // Only the SignedData framing is needed. These bytes carry no signature.
             Convert.FromHexString("301206092A864886F70D010702A0053003020101").CopyTo(bundle, offset + 8);
+        }
+
+        if (!outer)
+        {
+            U32(bundle, Optional + 64, 0);
+            bundle.AsSpan(CertificateDirectory, 8).Clear();
+            return bundle[..attachedEnd];
         }
 
         return bundle;

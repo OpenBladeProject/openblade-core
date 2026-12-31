@@ -8,7 +8,8 @@ namespace OpenBlade.SessionAgent.Tests;
 
 // The native Razer-driver supervisor's decisions are pinned against the managed
 // SnapTapDriverSupervisor and RazerKeyboardOwnedHookEvidence they port: the
-// heartbeat budgets, the rearm budget, backoff and wait, the clean pauses and
+// heartbeat budgets, the rearm budget, backoff and wait, the wait for the
+// session display, the proof of a killed worker's exit, the clean pauses and
 // matching failures, the stop outcome, the journal discard, retry and start
 // rules, the published failures, the journal and evidence bytes and latch, the
 // evidence validation and the terminated-owner read. openblade-windows-host
@@ -45,6 +46,8 @@ public sealed class SnapTapDriverSupervisorNativeVectorTests
         RecordHeartbeat(text);
         RecordRearm(text);
         RecordAwait(text);
+        RecordDisplay(text);
+        RecordKilled(text);
         RecordStop(text);
         RecordPause(text);
         RecordJournalRules(text);
@@ -69,17 +72,17 @@ public sealed class SnapTapDriverSupervisorNativeVectorTests
         return field;
     }
 
-    // "heartbeat <elapsed> <started> <admitting> <expired>"
+    // "heartbeat <elapsed> <started> <progress window> <expired>"
     private static void RecordHeartbeat(StringBuilder text)
     {
         foreach (long elapsed in new long[] { 0, 1499, 1500, 1501, 9999, 10000, 10001 })
         {
             foreach (bool started in new[] { false, true })
             {
-                foreach (bool admitting in new[] { false, true })
+                foreach (bool progressWindow in new[] { false, true })
                 {
                     text.Append(CultureInfo.InvariantCulture,
-                        $"heartbeat {elapsed} {Bit(started)} {Bit(admitting)} {Bit(SnapTapDriverSupervisor.HeartbeatExpired(elapsed, started, admitting))}\n");
+                        $"heartbeat {elapsed} {Bit(started)} {Bit(progressWindow)} {Bit(SnapTapDriverSupervisor.HeartbeatExpired(elapsed, started, progressWindow))}\n");
                 }
             }
         }
@@ -164,6 +167,50 @@ public sealed class SnapTapDriverSupervisorNativeVectorTests
                 ms => { sleeps++; slept += ms; }, minimum, () => announced++);
             text.Append(CultureInfo.InvariantCulture,
                 $"await {prior} {now} {minimum} {stopAfter} {readyAfter} {result ?? "-"} {slept} {checks} {announced}\n");
+        }
+    }
+
+    // "display <stop after sleeps> <on after checks> <launch> <slept> <checks>
+    // <paused>": -1 never stops or never turns on.
+    private static void RecordDisplay(StringBuilder text)
+    {
+        foreach (int stopAfter in new[] { -1, 0, 1, 3 })
+        {
+            foreach (int onAfter in new[] { -1, 0, 3 })
+            {
+                if (stopAfter < 0 && onAfter < 0) { continue; }
+                int sleeps = 0;
+                long slept = 0;
+                int checks = 0;
+                int paused = 0;
+                bool launch = SnapTapDriverSupervisor.WaitForDisplay(
+                    () => checks++ >= onAfter && onAfter >= 0,
+                    () => stopAfter >= 0 && sleeps >= stopAfter,
+                    ms => { sleeps++; slept += ms; }, () => paused++);
+                text.Append(CultureInfo.InvariantCulture,
+                    $"display {stopAfter} {onAfter} {Bit(launch)} {slept} {checks} {paused}\n");
+            }
+        }
+    }
+
+    // "killed <exit after waits> <stop after waits> <stalled> <proven> <waits>
+    // <first> <waited>": -1 never exits or never stops.
+    private static void RecordKilled(StringBuilder text)
+    {
+        foreach (int exitAfter in new[] { -1, 1, 2, 4, 25, 26 })
+        {
+            foreach (int stopAfter in new[] { -1, 0, 1, 3 })
+            {
+                foreach (bool stalled in new[] { false, true })
+                {
+                    var waits = new List<int>();
+                    bool proven = SnapTapDriverSupervisor.ConfirmKilledWorkerExit(
+                        ms => { waits.Add(ms); return exitAfter >= 0 && waits.Count >= exitAfter; },
+                        () => stopAfter >= 0 && waits.Count >= stopAfter, stalled);
+                    text.Append(CultureInfo.InvariantCulture,
+                        $"killed {exitAfter} {stopAfter} {Bit(stalled)} {Bit(proven)} {waits.Count} {waits[0]} {waits.Sum()}\n");
+                }
+            }
         }
     }
 

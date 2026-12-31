@@ -30,6 +30,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.False(trust.IsAuthenticationFailure(error));
             Assert.False(trust.IsAuthenticationFailure(new IOException("unavailable")));
             Assert.Throws<NativePackageTrustRefusedException>(() => trust.OpenCachedManaged(null!, new string('a', 64)));
+            Assert.Throws<NativePackageTrustRefusedException>(() => trust.OpenEnrolledManaged(null!, new string('a', 64)));
             Assert.Throws<NativePackageTrustRefusedException>(
                 () => trust.OpenCachedManagedHistorical(null!, new string('a', 64), []));
         }

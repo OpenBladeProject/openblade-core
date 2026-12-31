@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The readers of a native package that a release may ship: its Burn
+       container, role inventory and payload names, the signed manifest and the
+       Release trust domain. The LocalDev trust domain, its enrollment and the
+       broker stay in OpenBlade.Deployment, which builds on this assembly. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(OpenBladeNativePackageTests)' == 'true'">
+    <DefineConstants>$(DefineConstants);OPENBLADE_NATIVE_PACKAGE_TESTS</DefineConstants>
+  </PropertyGroup>
+  <!-- The algorithm-test import references its test-define custody build instead. -->
+  <ItemGroup Condition="'$(OpenBladeAlgorithmTestImport)' != 'true'">
+    <ProjectReference Include="../OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenBlade.Deployment" />
+    <InternalsVisibleTo Include="OpenBlade.DeploymentBroker" />
+    <InternalsVisibleTo Include="OpenBlade.DeploymentBroker.Tests" />
+    <InternalsVisibleTo Include="OpenBlade.NativeInventory.Tool" />
+    <InternalsVisibleTo Include="OpenBlade.Setup" />
+    <InternalsVisibleTo Include="OpenBlade.Service" />
+    <InternalsVisibleTo Include="OpenBlade.Service.Tests" />
+    <InternalsVisibleTo Include="OpenBlade.Setup.Tests" />
+    <InternalsVisibleTo Include="OpenBlade.Deployment.Tests" />
+  </ItemGroup>
+
+</Project>

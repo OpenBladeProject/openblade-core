@@ -9,6 +9,7 @@ use crate::discovery::performance::{
     mutation::{Permit, Settlement},
 };
 use openblade_domain::thermal_mutation::{Destination, Progress};
+use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
 
 /// Whether an observeState request runs a read job on the port and confirms
 /// state. The retained observation is expired first, so only a running reader
@@ -406,9 +407,9 @@ async fn requests_refused_at_capture_in_low_power_read_again_after_resume() {
     rig.stop().await;
 }
 
-/// A Battery source event whose temporary-charge cancellation is paused
-/// (`battery_source_event` returns after its drain without a mutation) leaves
-/// reads running.
+/// A Battery source event whose temporary-charge cancellation is given up or
+/// waits (`battery_source_event` returns after its drain without a mutation)
+/// leaves reads running.
 #[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
 async fn a_paused_battery_source_event_leaves_the_next_read_running() {
@@ -477,5 +478,127 @@ async fn an_observe_state_waits_for_the_owed_verification_read() {
     let verify = async { verify.expect("an owed read").await.unwrap() };
     let reply = observed_behind(&rig, verify).await;
     assert!(!reply["status"]["confirmedState"].is_null(), "{reply}");
+    rig.stop().await;
+}
+
+/// What ends the wait of `a_suspend_or_a_stop_ends_the_wait_for_a_held_owner_run`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Interruption {
+    /// It drops the request.
+    Stop,
+    Suspend,
+    /// The laptop is awake again before the next try, which then has another
+    /// admission than the request.
+    SuspendAndResume,
+}
+
+/// Any end of the request's admission ends the wait for a program that has
+/// the files of the owner run open. Nothing tries again after it, and
+/// nothing is left in doubt.
+#[tokio::test]
+async fn a_suspend_or_a_stop_ends_the_wait_for_a_held_owner_run() {
+    use Interruption::*;
+    for interruption in [Stop, Suspend, SuspendAndResume] {
+        let rig = Rig::new(MemoryFiles::default());
+        rig.custody
+            .activation_held
+            .store(usize::MAX, Ordering::Release);
+        assert!(reads(&rig).await);
+        let current = ReadCustody::authorize(rig.custody.as_ref());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut change = Box::pin(rig.reader.mutate(Arc::new(Refused(current)), deadline));
+        let tries = || rig.custody.activation_tries.load(Ordering::Acquire);
+        let waits = async {
+            while tries() < 2 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            ended = &mut change => panic!("it did not wait: {ended:?}"),
+            () = waits => {}
+        }
+        // Whoever held the files has let go by now.
+        rig.custody.activation_held.store(0, Ordering::Release);
+        let before = tries();
+        let notices: &[u32] = match interruption {
+            Stop => &[],
+            Suspend => &[4],
+            SuspendAndResume => &[4, 18],
+        };
+        for notice in notices {
+            let lifecycle = &rig.custody.lifecycle;
+            lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, *notice);
+        }
+        if interruption == Stop {
+            drop(change);
+        } else {
+            let refused = change.await.unwrap_err().kind();
+            assert_eq!(refused, io::ErrorKind::PermissionDenied, "{interruption:?}");
+        }
+        rig.stop().await;
+        assert_eq!(tries(), before, "{interruption:?}");
+        assert_eq!(rig.custody.activations.load(Ordering::Acquire), 0);
+        assert_eq!(retired_writes(&rig), 0);
+    }
+}
+
+/// A refused request that reaches `mutate` with `left` of its time.
+async fn refused_change(
+    rig: &Rig,
+    admission: Option<ReadAdmission>,
+    left: Duration,
+) -> io::ErrorKind {
+    let deadline = Instant::now() + left;
+    let change = rig.reader.mutate(Arc::new(Refused(admission)), deadline);
+    change.await.unwrap_err().kind()
+}
+
+/// The reader's own admission refuses a later change as it refuses the first
+/// one, although the owner run is open.
+#[tokio::test]
+async fn an_open_run_still_needs_the_readers_admission() {
+    let rig = Rig::new(MemoryFiles::default());
+    assert!(reads(&rig).await);
+    assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 1);
+    let writes = rig.port.state.lock().unwrap().writes;
+    let another = ReadAdmission {
+        generation: [8; 32],
+        ..ReadCustody::authorize(rig.custody.as_ref()).unwrap()
+    };
+    for admission in [None, Some(another)] {
+        let refused = refused_change(&rig, admission, Duration::from_secs(3)).await;
+        assert_eq!(refused, io::ErrorKind::PermissionDenied);
+    }
+    assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+    rig.stop().await;
+}
+
+/// The wait for a holder of the owner run ends with the request's own time,
+/// long before the most it may take.
+#[tokio::test]
+async fn the_wait_for_a_held_owner_run_ends_with_the_requests_time() {
+    let rig = Rig::new(MemoryFiles::default());
+    let held = &rig.custody.activation_held;
+    held.store(usize::MAX, Ordering::Release);
+    assert!(reads(&rig).await);
+    let current = ReadCustody::authorize(rig.custody.as_ref());
+    let started = Instant::now();
+    refused_change(&rig, current, Duration::from_millis(100)).await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(700), "{took:?}");
+    rig.stop().await;
+}
+
+/// Only a holder is waited for. An activation that is refused for another
+/// reason is not tried again, and leaves the reader usable.
+#[tokio::test]
+async fn a_refused_owner_run_is_not_tried_again() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.custody.activation_refusal.store(1, Ordering::Release);
+    assert!(reads(&rig).await);
+    let current = ReadCustody::authorize(rig.custody.as_ref());
+    refused_change(&rig, current, Duration::from_secs(3)).await;
+    assert_eq!(rig.custody.activation_tries.load(Ordering::Acquire), 1);
+    assert!(reads(&rig).await);
     rig.stop().await;
 }

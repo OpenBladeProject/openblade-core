@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // Restrict the SDK FDI callbacks to one range of the held snapshot and one bounded output.
 // The raw table is reconciled before decompression because a name-keyed extractor

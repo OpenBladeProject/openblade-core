@@ -3,6 +3,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OpenBlade.NativeCustody;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -403,9 +404,9 @@ public static partial class BrokerEnrollmentCodec
             throw new InvalidDataException("The development signing public key is invalid.", exception);
         }
 
-        if (signingKey.Length is < 1 or > OpenBlade.Deployment.OpenBladeSignedReleaseVerifier.MaximumSubjectPublicKeyInfoBytes
+        if (signingKey.Length is < 1 or > OpenBladeSignedReleaseVerifier.MaximumSubjectPublicKeyInfoBytes
             || !string.Equals(
-                OpenBlade.Deployment.OpenBladeSignedReleaseVerifier.ComputeSigningKeyId(signingKey),
+                OpenBladeSignedReleaseVerifier.ComputeSigningKeyId(signingKey),
                 enrollment.DevelopmentSigningKeyId,
                 StringComparison.Ordinal))
         {

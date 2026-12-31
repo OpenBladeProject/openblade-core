@@ -88,7 +88,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         File.Delete(ManagedMailboxHistory.RunPath(files, Run().Run));
         File.Delete(ManagedMailboxHistory.TransferPath(files, selected));
         var before = Snapshot(files.Root); var nativeBefore = Snapshot(epochs.Root); int productReads = 0;
-        var sentinel = Assert.Throws<InvalidOperationException>(() => WindowsManagedMailboxPackage.AcquireDefaultEnrollment(files, () =>
+        var sentinel = Assert.Throws<InvalidOperationException>(() => LocalDevNativePackages.AcquireDefaultEnrollment(files, () =>
         { productReads++; throw new Exception("product resolver sentinel must never execute"); }));
         var omitted = Assert.Throws<InvalidOperationException>(() => ResolvePrivateHistory(files, epochs));
         Assert.Equal("Private mailbox fixtures require explicit enrollment.", omitted.Message);
@@ -118,7 +118,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         {
             PinnedPredecessorMailboxRecovery.Resolve(files, native, s =>
             {
-                using var cached = WindowsManagedMailboxPackage.OpenCachedHistorical(files, original.Managed.PackageDigest, original.Managed.VerificationProjection);
+                using var cached = LocalDevNativePackages.OpenCachedManagedHistorical(files, original.Managed.PackageDigest, original.Managed.VerificationProjection);
                 Assert.Equal(original.Managed.EnrollmentDigest, cached.EnrollmentDigest);
             });
         }

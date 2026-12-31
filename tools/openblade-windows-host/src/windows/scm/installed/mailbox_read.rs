@@ -4,15 +4,19 @@ use super::ownership::durable::continuity::{CleanEnd, Lasting, Unclean, fold_ear
 use super::{Observation, Snapshot, subscription::Publication};
 #[cfg(feature = "service-thermal-mutation-v1")]
 use crate::loaded_origin::{Trust, TrustedOrigin};
-#[cfg(feature = "service-thermal-mutation-v1")]
-use crate::service_status::observation::subsystem;
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
+    held_file::{is_held, while_held},
     loaded_origin::Origin,
     native_package::{create_attempt_record, digest, encode, encode64, lines},
-    sealed_files::record_end,
+    sealed_files::{START_TIME, record_end},
     service_status::observation::ControlsOff,
     windows_protected_path::{self as paths, Policy},
+};
+#[cfg(feature = "service-thermal-mutation-v1")]
+use crate::{
+    sealed_files::{HELD_RETRY, Unpublished},
+    service_status::observation::subsystem,
 };
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 use openblade_domain::driver_mode_history::Record as DriverModeRecord;
@@ -157,17 +161,27 @@ struct ReadLease {
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Debug)]
 pub(super) enum ActivationFailure {
+    /// No owner record is in doubt, so a later try may open the run or go on
+    /// opening it.
     KnownUnpublished(io::Error),
+    /// An owner record may be in place or not.
     Uncertain(io::Error),
 }
 #[cfg(feature = "service-thermal-mutation-v1")]
-impl ActivationFailure {
-    fn error(self) -> io::Error {
-        match self {
-            Self::KnownUnpublished(e) | Self::Uncertain(e) => e,
+impl From<Unpublished> for ActivationFailure {
+    fn from(failure: Unpublished) -> Self {
+        if failure.in_doubt {
+            Self::Uncertain(failure.cause)
+        } else {
+            Self::KnownUnpublished(failure.cause)
         }
     }
 }
+/// How long a request waits for whoever holds a file of the owner run that it
+/// opens: as long as for one that holds the journal (`held_file`). The rest of
+/// its time is its recipe's.
+#[cfg(feature = "service-thermal-mutation-v1")]
+const ACTIVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Which owned cleanup an admission serves. Each admits only the cleanup
 /// that holds it (`thermal_mutation::Cleanup`), never a request.
@@ -420,6 +434,17 @@ pub(super) trait ReadCustody: Send + Sync {
     fn journal_reserve(&self, _: Option<&[u8]>, _: usize) -> io::Result<Option<Vec<u8>>> {
         Err(deny())
     }
+    /// `journal_reserve` once more after it failed, under a fresh admission
+    /// (`Store::journal_reserve_again`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn journal_reserve_again(
+        &self,
+        _: Option<&[u8]>,
+        _: usize,
+        _: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        Err(deny())
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_replace(&self, _: Option<&[u8]>, _: &[u8]) -> io::Result<()> {
         Err(deny())
@@ -466,6 +491,12 @@ pub(super) trait ReadCustody: Send + Sync {
     /// recovery-only custody reads it too.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        Err(deny())
+    }
+    /// The Active owner nonce of the run this process opens at its first
+    /// change (`activate_mutation`), which a request's entry names.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
         Err(deny())
     }
     /// Replaces that record with `next` while it holds `expected`
@@ -579,6 +610,15 @@ impl ReadCustody for GuardedReadCustody {
         self.verify_integrity()?;
         self.original.journal_reserve(expected, needed)
     }
+    fn journal_reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.verify_integrity()?;
+        self.original.journal_reserve_again(expected, needed, until)
+    }
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.verify_integrity()?;
         self.original.journal_replace(expected, bytes)
@@ -617,6 +657,11 @@ impl ReadCustody for GuardedReadCustody {
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         self.verify_integrity()?;
         self.original.laptop_pending_read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        self.verify_integrity()?;
+        self.original.laptop_pending_owner()
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
@@ -930,10 +975,20 @@ fn record(root: &File, name: &str, held: &mut Vec<File>) -> io::Result<Vec<u8>> 
     held.push(file);
     Ok(bytes)
 }
-impl ReadLease {
-    fn acquire(origin: Arc<Origin>) -> io::Result<Arc<Self>> {
-        origin.verify()?;
-        let mapping = origin.mailbox_mapping()?;
+/// The managed handoff and the owner history as a read run finds them, held
+/// open and authenticated. Opening them changes nothing.
+struct Handoff {
+    root: File,
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    path: std::path::PathBuf,
+    ancestors: Vec<File>,
+    exclusion: File,
+    owner: super::ownership::durable::Store,
+    records: Vec<File>,
+    build: File,
+}
+impl Handoff {
+    fn open(installation: &str, mapping: &[u8]) -> io::Result<Self> {
         let path = crate::service_install_identity::known_folder(
             &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
         )?
@@ -985,7 +1040,7 @@ impl ReadLease {
         {
             return Err(deny());
         }
-        let m = lines(&mapping, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
+        let m = lines(mapping, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
         let name = |part: &str| format!("handoff-{}-{}.bin", m[4], part);
         let actual_mapping = record(&root, &name("mapping"), &mut held)?;
         let request = record(&root, &name("request"), &mut held)?;
@@ -994,7 +1049,7 @@ impl ReadLease {
         let selection = record(&root, &name("selection"), &mut held)?;
         let exited = record(&root, &name("original-exit"), &mut held)?;
         validate_selected_transfer(
-            &mapping,
+            mapping,
             &actual_mapping,
             &request,
             &receipt,
@@ -1019,11 +1074,11 @@ impl ReadLease {
         if record(&root, &format!("run-{}.bin", r[0]), &mut held)? != run {
             return Err(deny());
         }
-        validate_transfer(&mapping, &actual_mapping, &request, &receipt, &run)?;
+        validate_transfer(mapping, &actual_mapping, &request, &receipt, &run)?;
         let binding = record(&root, &format!("run-binding-{}.bin", r[0]), &mut held)?;
         let b = lines(&binding, "OpenBlade.ManagedMailboxBuildBinding.v1", 4)?;
         if b[0] != digest(&run)
-            || b[1] != origin.installation
+            || b[1] != installation
             || b[2].len() != 64
             || b[3].len() != 64
             || !b[2..].iter().all(|v| {
@@ -1074,6 +1129,55 @@ impl ReadLease {
             return Err(deny());
         }
         held.push(original);
+        Ok(Self {
+            root,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            path,
+            ancestors,
+            exclusion,
+            owner,
+            records: held,
+            build,
+        })
+    }
+}
+impl ReadLease {
+    /// The nonce of the one owner run that this process may open.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn owner_nonce(&self) -> String {
+        digest(&self.proof.generation)
+    }
+    /// What `run` does to the owner's journal, under a full authorization of
+    /// its own.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn admitted_owner<T>(
+        &self,
+        run: impl FnOnce(&super::ownership::durable::Store) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.authorize().ok_or_else(deny)?;
+        let resources = self.resources.lock().map_err(|_| deny())?;
+        run(&resources.as_ref().ok_or_else(deny)?._owner)
+    }
+    /// Nothing is recorded until the handoff and the history are open, and an
+    /// error here leaves the process without a reader for good. What somebody
+    /// has open for a moment is therefore opened again while the start has
+    /// time.
+    fn acquire(origin: Arc<Origin>) -> io::Result<Arc<Self>> {
+        origin.verify()?;
+        let mapping = origin.mailbox_mapping()?;
+        let until = std::time::Instant::now() + START_TIME;
+        let Handoff {
+            root,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            path,
+            ancestors,
+            exclusion,
+            owner,
+            records: held,
+            build,
+        } = while_held(until, is_held, || {
+            Handoff::open(&origin.installation, &mapping)
+        })?;
         // One read run per process, each create-new (`read_run`). The
         // exclusion and owner writer handles are already held, so with
         // mutation the run's beginning also decides, once, whether this
@@ -1084,7 +1188,7 @@ impl ReadLease {
             created: origin.created,
         };
         #[cfg(feature = "service-thermal-mutation-v1")]
-        let mut owner = owner;
+        let (mut owner, mut held) = (owner, held);
         #[cfg(feature = "service-thermal-mutation-v1")]
         let read_run::Begun {
             acquisition,
@@ -1094,7 +1198,7 @@ impl ReadLease {
             &mapping,
             &origin.undrained_launches()?,
             &mut owner,
-            |name| record(&root, name, &mut held),
+            |name| while_held(until, is_held, || record(&root, name, &mut held)),
             |name, bytes| create_attempt_record(&root, name, bytes, record_end()),
         )?;
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1210,7 +1314,7 @@ impl ReadCustody for ReadLease {
         crate::thermal_history::validate_prepared_retirement(
             expected.ok_or_else(deny)?,
             bytes,
-            &digest(&self.proof.generation),
+            &self.owner_nonce(),
         )?;
         let held = self.resources.lock().map_err(|_| deny())?;
         let owner = &held.as_ref().ok_or_else(deny)?._owner;
@@ -1301,25 +1405,20 @@ impl ReadCustody for ReadLease {
         expected: Option<&[u8]>,
         needed: usize,
     ) -> io::Result<Option<Vec<u8>>> {
-        self.authorize().ok_or_else(deny)?;
-        self.resources
-            .lock()
-            .map_err(|_| deny())?
-            .as_ref()
-            .ok_or_else(deny)?
-            ._owner
-            .journal_reserve(expected, needed)
+        self.admitted_owner(|owner| owner.journal_reserve(expected, needed))
+    }
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn journal_reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.admitted_owner(|owner| owner.journal_reserve_again(expected, needed, until))
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
-        self.authorize().ok_or_else(deny)?;
-        self.resources
-            .lock()
-            .map_err(|_| deny())?
-            .as_ref()
-            .ok_or_else(deny)?
-            ._owner
-            .journal_replace(expected, bytes)
+        self.admitted_owner(|owner| owner.journal_replace(expected, bytes))
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn unclean_end(&self) -> Option<Unclean> {
@@ -1401,6 +1500,10 @@ impl ReadCustody for ReadLease {
             ._owner
             .laptop_pending_read()
     }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Ok(self.owner_nonce())
+    }
     // The owner Store refuses a custody this process never activated as
     // well; the recovery-only check names the reason here.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1428,17 +1531,10 @@ impl ReadCustody for ReadLease {
         self.authorize().ok_or_else(|| KnownUnpublished(deny()))?;
         let mut held = self.resources.lock().map_err(|_| Uncertain(deny()))?;
         let resources = held.as_mut().ok_or_else(|| Uncertain(deny()))?;
-        let nonce = digest(&self.proof.generation);
         resources
             ._owner
-            .activate_first(&self.origin, nonce, clean_end)
-            .map_err(|e| {
-                if resources._owner.activation_started() {
-                    Uncertain(e)
-                } else {
-                    KnownUnpublished(e)
-                }
-            })
+            .activate_first(&self.origin, self.owner_nonce(), clean_end)
+            .map_err(Into::into)
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         ReadLease::authorize(self)
@@ -4142,6 +4238,44 @@ impl ReadSource {
         self.drain_mutation(false).await?;
         self.stop_reader().await
     }
+    /// Admits `permit` as a writer. The first one opens this process's owner
+    /// run, whose records somebody may hold for a moment. The wait for them
+    /// leaves the runtime thread free but keeps the operation lane, so every
+    /// other operation of this source waits as well. Each try needs the
+    /// admission afresh, so a Stop or a suspend, which take no lane, end it.
+    async fn activate(
+        &self,
+        permit: &dyn crate::discovery::performance::mutation::Permit,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        let until = deadline.min(Instant::now() + ACTIVATION_WAIT);
+        loop {
+            if permit.authorize() != self.lease.authorize() || permit.authorize().is_none() {
+                return Err(deny());
+            }
+            if self.activated.get() {
+                return Ok(());
+            }
+            self.phase.set(MutationPhase::Fenced);
+            match self.lease.activate_mutation() {
+                Ok(()) => {
+                    self.activated.set(true);
+                    return Ok(());
+                }
+                Err(ActivationFailure::Uncertain(error)) => {
+                    self.run_unrecorded.set(true);
+                    return Err(error);
+                }
+                Err(ActivationFailure::KnownUnpublished(error)) => {
+                    self.phase.set(MutationPhase::ReaderDrain);
+                    if !is_held(&error) || Instant::now() >= until {
+                        return Err(error);
+                    }
+                }
+            }
+            tokio::time::sleep(HELD_RETRY).await;
+        }
+    }
     pub(super) async fn mutate(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -4172,22 +4306,7 @@ impl ReadSource {
         // `stop_reader` retains its phase before the await. Cancellation or
         // suspend cannot lose the proof that no owner publication was attempted.
         self.stop_reader().await?;
-        if permit.authorize() != self.lease.authorize() || permit.authorize().is_none() {
-            return Err(deny());
-        }
-        if !self.activated.get() {
-            self.phase.set(MutationPhase::Fenced);
-            if let Err(failure) = self.lease.activate_mutation() {
-                match &failure {
-                    ActivationFailure::KnownUnpublished(_) => {
-                        self.phase.set(MutationPhase::ReaderDrain);
-                    }
-                    ActivationFailure::Uncertain(_) => self.run_unrecorded.set(true),
-                }
-                return Err(failure.error());
-            }
-            self.activated.set(true);
-        }
+        self.activate(&*permit, deadline).await?;
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
@@ -4243,6 +4362,21 @@ mod tests {
         time::Duration,
     };
     use tokio::time::timeout;
+
+    /// Only a record in doubt fences the process that was opening its run.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn only_a_record_in_doubt_makes_an_activation_uncertain() {
+        let held = || io::Error::from_raw_os_error(32);
+        assert!(matches!(
+            Unpublished::certainly(held()).into(),
+            ActivationFailure::KnownUnpublished(error) if is_held(&error)
+        ));
+        assert!(matches!(
+            Unpublished::perhaps(held()).into(),
+            ActivationFailure::Uncertain(_)
+        ));
+    }
 
     /// The acquired source seeds the pool its native workers reserve from.
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -5128,6 +5262,118 @@ mod tests {
         assert_eq!(custody.releases.load(Ordering::Acquire), 1);
         source.confirm_drained().unwrap();
         assert!(publisher.borrow().active.metadata_only());
+    }
+
+    /// The second try of a reservation proves the original custody once more:
+    /// one that was lost since the first try refuses it and is retained.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_second_try_of_a_reservation_proves_the_custody_again() {
+        struct Again(AtomicBool);
+        impl ReadCustody for Again {
+            fn unclean_end(&self) -> Option<Unclean> {
+                None
+            }
+            fn verify_integrity(&self) -> io::Result<()> {
+                if self.0.load(Ordering::Acquire) {
+                    return Err(super::super::thermal_mutation::fatal_admission("lost"));
+                }
+                Ok(())
+            }
+            fn journal_reserve_again(
+                &self,
+                expected: Option<&[u8]>,
+                needed: usize,
+                _: std::time::Instant,
+            ) -> io::Result<Option<Vec<u8>>> {
+                Ok(expected.map(|rows| rows.repeat(needed)))
+            }
+            fn authorize(&self) -> Option<ReadAdmission> {
+                None
+            }
+            fn revoke(&self) {}
+            fn retire(&self) -> io::Result<()> {
+                Ok(())
+            }
+            fn confirm_drained(&self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let original = Arc::new(Again(AtomicBool::new(false)));
+        let fatal = Arc::new(Mutex::new(None));
+        let guarded = GuardedReadCustody {
+            original: original.clone(),
+            fatal: fatal.clone(),
+        };
+        let again = || guarded.journal_reserve_again(Some(b"rows"), 2, std::time::Instant::now());
+        assert_eq!(again().unwrap(), Some(b"rowsrows".to_vec()));
+        original.0.store(true, Ordering::Release);
+        assert!(again().is_err());
+        assert!(fatal.lock().unwrap().is_some());
+        original.0.store(false, Ordering::Release);
+        assert!(again().is_err());
+    }
+
+    /// A program that opens the owner record does not end the custody, since
+    /// the process holds that record itself. What became of the record does,
+    /// in either try of a reservation and for good.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_changed_owner_record_ends_the_custody_and_a_holder_does_not() {
+        use super::super::ownership::durable::fixture::OwnerRoot;
+        use super::super::thermal_mutation::is_fatal_admission;
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        let root = OwnerRoot::new("lease-owner-held");
+        let directory = || {
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            open.open(root.path("")).unwrap()
+        };
+        let package = crate::native_package::InstalledPackage::unproven(directory());
+        let lease = Arc::new(ReadLease {
+            origin: Origin::unproven(package).unwrap(),
+            resources: Mutex::new(Some(Resources {
+                root: directory(),
+                _ancestors: vec![],
+                _exclusion: directory(),
+                _owner: root.active('4'),
+                _records: vec![],
+                _build: directory(),
+            })),
+            proof: ReadAdmission {
+                lifecycle: 1,
+                generation: [0; 32],
+            },
+            retirement_name: "read-retired-test.bin".into(),
+            clean_end: Err(Unclean::ThermalHistory),
+            fold_failures: vec![],
+            #[cfg(feature = "service-diagnostics-export-v1")]
+            segments: Default::default(),
+            state: AtomicU8::new(0),
+        });
+        let guard = GuardedReadCustody {
+            original: lease.clone(),
+            fatal: Arc::default(),
+        };
+        let kept = || {
+            let latched = guard.fatal.lock().unwrap().is_some();
+            !latched && lease.state.load(Ordering::Acquire) == 0
+        };
+        let record = root.path("owner-00000000000000000002.bin");
+        let reader = File::open(&record).unwrap();
+        guard.verify_integrity().unwrap();
+        assert!(kept());
+        drop(reader);
+
+        std::fs::hard_link(&record, root.path("second name")).unwrap();
+        assert!(is_fatal_admission(
+            &guard.journal_reserve(None, 1).unwrap_err()
+        ));
+        assert!(!kept());
+        let until = std::time::Instant::now() + HANG_GUARD;
+        assert!(guard.journal_reserve_again(None, 1, until).is_err());
+        assert!(guard.verify_integrity().is_err());
     }
 
     /// A stream frame's custody admission runs none of the origin tick's

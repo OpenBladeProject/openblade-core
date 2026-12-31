@@ -61,4 +61,25 @@
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>{0} Изменения не вносились.</value>
   </data>
+  <data name="OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>OpenBlade не может управлять этим ноутбуком: не удалось подтвердить записи, которые оставила на этом компьютере другая версия OpenBlade. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме на GitHub и приложите журнал установки.</value>
+  </data>
+  <data name="OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>OpenBlade не может управлять этим ноутбуком: ему не удалось проверить свои записи на этом компьютере. Перезагрузите компьютер, затем снова запустите этот установщик. Если это повторится, сообщите о проблеме на GitHub и приложите журнал установки.</value>
+  </data>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
+    <value>Установщику не удалось проверить записи другой версии OpenBlade: их использует какая-то программа. Изменения не вносились. Снова запустите этот установщик. Если это повторится, перезагрузите компьютер и повторите попытку.</value>
+  </data>
+  <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
+    <value>Версия OpenBlade из этого установщика не запустится на этом компьютере: более поздняя версия удалена не полностью. Изменения не вносились. Снова запустите установщик более поздней версии.</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>Эта версия OpenBlade не запустится на этом компьютере: ей не удаётся прочитать записи, которые оставила другая версия. Изменения не вносились. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме на GitHub и приложите журнал установки.</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>Эта версия OpenBlade не запустится на этом компьютере: ей не удаётся прочитать записи, которые оставила другая версия. Изменения не вносились. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме на GitHub.</value>
+  </data>
+  <data name="Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again." xml:space="preserve">
+    <value>Удалённая папка {0} всё ещё открыта в другой программе. Установленная версия не изменена. Перезагрузите компьютер и снова запустите установщик.</value>
+  </data>
 </root>

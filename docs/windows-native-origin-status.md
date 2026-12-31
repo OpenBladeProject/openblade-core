@@ -114,13 +114,19 @@ pass the property to the Service and to the Guardian and Capture that carry its
 references, and a reviewed LocalDev-channel exception to that guard, while
 release channels keep refusing both assemblies.
 
+The guard allows `OpenBlade.NativePackages.dll`, which holds the package readers and the
+Release trust domain. Every build installs it. A release does not use it yet, and its
+list of release keys is empty.
+
 Every other Service build uses `RefusingNativePackageAuthenticator`. It never
 enrolls a managed run, so a preserved build selection alone does not stop it,
 but it still resolves every retained native epoch, managed transfer and legacy
-history. History that needs authentication refuses, and the Service stops
-cleanly instead of crash-looping: it reports `SERVICE_STOPPED` with exit code
-0, which Setup's restart actions ignore. Besides the host's own startup-fault
-entry, it logs one critical entry with the reason and the refusal's detail.
+history. History that needs authentication refuses. The Service then does not
+take over the laptop: it runs only to
+[say why](windows-native-package-epochs.md#a-managed-service-that-may-not-take-over).
+When it is stopped it reports `SERVICE_STOPPED` with exit code 0, which Setup's
+restart actions ignore. Besides the host's own startup-fault entry, it logs one
+critical entry with the reason and the refusal's detail.
 Apart from lock contention, below, exactly these admission failures fence the
 same way: an `IOException` (including `NativeRecoveryException`), an
 `InvalidDataException` (including a malformed base64 record field and, in a
@@ -128,7 +134,8 @@ LocalDev build, a malformed enrollment), an `UnauthorizedAccessException`, and,
 in a LocalDev build, its own signature or manifest verification failure. Any
 other exception fails startup without a fence, and SCM restarts the Service. A
 release build installed on a PC with retained LocalDev native or transfer
-history therefore stays stopped until a LocalDev build resolves that history.
+history therefore keeps the laptop controls off until a LocalDev build resolves
+that history.
 
 A sharing (Win32 error 32) or lock (33) violation, or an oplock break whose
 holder did not acknowledge it within the open's short wait (742, below), is
@@ -259,6 +266,26 @@ nothing is tried again, and no other error is passed over. Every check of the
 bytes, the identity, the owner and the DACL stays as it was. The handle denies
 writers, so the bytes cannot change between two reads. A lock on a record, a
 package file or an image therefore delays neither a start nor a running process.
+
+The files of a Razer driver package (`driver_trust::package`) are read the same
+way, since every user may read them too. So is OpenBlade's own hash of them
+when the package is verified. Two things can still refuse the driver:
+
+- Windows' own signature and catalog check cannot read past a lock, so a lock
+  that is there when the package is verified refuses it. A verified package is
+  trusted for a minute and then verified again. A refused one is not
+  remembered: the next use verifies it again.
+- A user can open one of these files sharing nothing. OpenBlade's own open then
+  fails (32) for as long as that handle is open.
+
+Machine data, `%ProgramData%\OpenBlade`, needs neither these reads nor the
+bounded renames of `held_file`. Setup gives it to SYSTEM and Administrators
+alone, what is in it inherits that, and native custody checks the folder before
+it opens a store there. A standard user can neither list these folders nor open
+a file in them, so no user can lock one or take an oplock on it. This
+covers the user settings, the cooling pad state and the Fan Stop guardian
+store. The native root, `%ProgramData%\OpenBlade.NativeEpochs`, is the one that
+users may list.
 
 ### What a user's hold on a record does to a running process
 

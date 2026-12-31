@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using OpenBlade.Contracts;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -23,7 +24,7 @@ public static class BrokerTrustPolicyValidator
 
         try
         {
-            _ = OpenBladeSignedReleaseVerifier.Verify(
+            _ = OpenBladeLocalDevRelease.Verify(
                 "{}"u8,
                 new byte[OpenBladeSignedReleaseVerifier.P1363SignatureBytes],
                 configuration.TrustPolicy);

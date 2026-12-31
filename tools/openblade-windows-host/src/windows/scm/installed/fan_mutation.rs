@@ -149,6 +149,8 @@ pub(super) struct FanPermit {
     // Refused before the first setter: the remaining request time cannot cover
     // the recipe at the measured device pace (`Refusal::Deadline`).
     deadline: AtomicBool,
+    // The request's deadline (`Storage::reserve_rows`).
+    until: Instant,
     // Refused before any row or setter by the shared thermal fence
     // (`Refusal::ThermalPending`): a GPU clock submission is outstanding or
     // uncertain.
@@ -240,8 +242,13 @@ impl FanPermit {
             reconciled,
         };
         self.storage
-            .record_fan(entry, cleanup)
-            .inspect_err(|e| remember_failure(&self.fatal, e))
+            .record_fan(entry, cleanup, self.until)
+            .inspect_err(|e| {
+                if let Some(reason) = crate::thermal_history::capacity_reason(e) {
+                    let _ = self.unsent.set(reason);
+                }
+                remember_failure(&self.fatal, e);
+            })
     }
     /// Queues the record's pins for the next Reader to unpin. Called only
     /// after a durable row closes the record: its own 50, 51 or 6, or a newer
@@ -1698,7 +1705,9 @@ impl Runtime {
     /// `capture`'s release of an ended temporary-charge owner, which frees a
     /// journal reservation and not the device, so an ended owner from another
     /// pair keeps refusing the save until a capture or `temporary_event_needed`
-    /// releases it. The store's own transaction and quarantine apply.
+    /// releases it, and one whose cancel waits until this user's write capture
+    /// gives it up (`capture_scoped`). The store's own transaction and
+    /// quarantine apply.
     #[cfg(any(
         feature = "service-firmware-override-v1",
         feature = "service-lighting-policy-v1"
@@ -1765,10 +1774,16 @@ impl Runtime {
         let recovery = explicit_cancel
             .then(|| self.temporary_cancel_recovery(sid, &custody))
             .flatten();
-        if self.temporary_cross_user(sid, session) && recovery.is_none() {
+        // A charge its own user still wants keeps another user out. One whose
+        // cancel only waits yields to a user this write capture admits.
+        let foreign = self.temporary_cross_user(sid, session) && recovery.is_none();
+        if foreign && !(matches!(capture, Capture::Write) && self.cancel_waits()) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let captured = (self.factory)(sid, session, custody, capture)?;
+        if foreign {
+            self.give_up_waiting_cancel()?;
+        }
         if recovery
             .as_ref()
             .is_some_and(|storage| !Arc::ptr_eq(storage, &captured.0))
@@ -2024,6 +2039,7 @@ impl Runtime {
             rejected: Mutex::new(None),
             custom_unsupported: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
+            until: deadline,
             thermal_pending: AtomicBool::new(false),
             unsent: OnceLock::new(),
             gpu_fence: self.gpu_fence(),

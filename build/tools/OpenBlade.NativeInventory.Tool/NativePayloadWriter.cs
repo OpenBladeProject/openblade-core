@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.NativeInventoryTool;
 

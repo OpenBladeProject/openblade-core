@@ -185,8 +185,9 @@ pub(crate) fn admits(status: Option<RowStatus>, device: Device, operation: Opera
 /// Whether the release owed for `device` may go out under `status`: any
 /// status of that device, whatever it says of the usage, and no status at
 /// all. Managed's executor and the Windows hook send every release
-/// unconditionally, and the Service takes `Released` before its device
-/// checks; only a status that names another device stops it.
+/// unconditionally, and the Service asks a release for none of a press's
+/// device checks (`hid::set_usage`); only a status that names another device
+/// stops it.
 pub(crate) fn releases(status: Option<RowStatus>, device: Device) -> bool {
     status.is_none_or(|status| status.device == device)
 }

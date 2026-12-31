@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // The original signed managed upgrade, retained before broker staging cleanup.
 // Hashes reported by a running Service are never their own trust anchor.
@@ -16,37 +16,35 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
 {
     private readonly FileStream package;
     private readonly IDisposable leases;
-    private readonly NativeLocalDevEnrollment enrollment;
+    private readonly NativeVerifiedRelease release;
     private readonly byte[] manifest, signature;
     private readonly ImmutableArray<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> declarations;
     private readonly List<IDisposable> installed = [];
-    internal OpenBladeVerifiedRelease Release { get; }
-    public string PackageDigest => Release.Manifest.InstallerSha256;
-    public string Installation => enrollment.InstallationId.ToString("N");
-    public string EnrollmentDigest => NativeCanonical.Digest(enrollment.Projection);
-    public byte[] VerificationProjection => (byte[])enrollment.Projection.Clone();
+    internal OpenBladeVerifiedRelease Release => release.Verified;
+    public string PackageDigest => release.Manifest.InstallerSha256;
+    public string Installation => release.Manifest.InstallationId.ToString("N");
+    public string EnrollmentDigest => NativeCanonical.Digest(release.Projection);
+    public byte[] VerificationProjection => (byte[])release.Projection.Clone();
 
-    private WindowsManagedMailboxPackage(FileStream package, IDisposable leases, NativeLocalDevEnrollment enrollment,
-        byte[] manifest, byte[] signature, OpenBladeVerifiedRelease release,
-        ImmutableArray<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> declarations)
-    { this.package = package; this.leases = leases; this.enrollment = enrollment; this.manifest = manifest; this.signature = signature; Release = release; this.declarations = declarations; }
+    private WindowsManagedMailboxPackage(FileStream package, IDisposable leases, byte[] manifest, byte[] signature,
+        NativeVerifiedRelease release, ImmutableArray<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> declarations)
+    { this.package = package; this.leases = leases; this.manifest = manifest; this.signature = signature; this.release = release; this.declarations = declarations; }
 
-    internal static async Task<WindowsManagedMailboxPackage> OpenLocalDevAsync(FileStream package, IDisposable leases,
-        byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, CancellationToken token)
+    // Takes ownership of the package and the leases. `verify` is the trust
+    // domain's own check of the signed manifest, before any other byte is read.
+    internal static async Task<WindowsManagedMailboxPackage> OpenAsync(FileStream package, IDisposable leases,
+        byte[] manifest, byte[] signature, Func<NativeVerifiedRelease> verify, CancellationToken token)
     {
         try
         {
-            var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, enrollment.Policy);
-            if (release.Manifest.InstallationId != enrollment.InstallationId
-                || release.Manifest.SchemaVersion != OpenBladeReleaseManifestCodec.CurrentSchemaVersion)
-            { throw new InvalidDataException("Managed upgrade differs from its enrolled standard release."); }
+            var release = verify();
             package.Position = 0;
-            await OpenBladeSignedReleaseVerifier.VerifyInstallerAsync(package, release, token).ConfigureAwait(false);
+            await OpenBladeSignedReleaseVerifier.VerifyInstallerAsync(package, release.Verified, token).ConfigureAwait(false);
             package.Position = 0;
-            var declarations = WindowsNativeInventoryBurnExtractor.ReadManagedDeclarations(package, release.Manifest.Version, token);
-            return new(package, leases, enrollment, (byte[])manifest.Clone(), (byte[])signature.Clone(), release, declarations);
+            var declarations = WindowsNativeInventoryBurnExtractor.ReadManagedDeclarations(package, release.BundleVersion, token);
+            return new(package, leases, (byte[])manifest.Clone(), (byte[])signature.Clone(), release, declarations);
         }
-        catch { package.Dispose(); leases.Dispose(); enrollment.Dispose(); throw; }
+        catch { package.Dispose(); leases.Dispose(); throw; }
     }
 
     public ManagedServiceBuildIdentity AuthenticateInstalled(string directory) =>
@@ -180,48 +178,32 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
     private byte[] CacheBinding() => NativeCanonical.Lines("OpenBlade.ManagedMailboxPackage.v1", Installation, PackageDigest,
         NativeCanonical.Digest(manifest), NativeCanonical.Digest(signature), EnrollmentDigest);
 
-    internal static WindowsManagedMailboxPackage OpenCachedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
-        OpenCached(files, digest, () => NativeLocalDevEnrollment.FromProtectedProjection(projection));
-
-    internal static WindowsManagedMailboxPackage OpenCached(WindowsNativeEpochFiles files, string digest, Func<NativeLocalDevEnrollment>? acquire = null)
+    // Opens the cached package under `verify`, the trust domain's own check of
+    // its signed manifest, and takes ownership of the leases.
+    internal static WindowsManagedMailboxPackage OpenCached(WindowsNativeEpochFiles files, string digest, HeldPackageResources leases,
+        Func<byte[], byte[], NativeVerifiedRelease> verify)
     {
-        if (!NativeCanonical.IsHex(digest, 64)) { throw new InvalidDataException("Managed cached package identity differs."); }
-        var enrollment = acquire is null ? AcquireDefaultEnrollment(files) : acquire();
-        var leases = new HeldFiles();
         FileStream? package = null;
         try
         {
+            if (!NativeCanonical.IsHex(digest, 64)) { throw new InvalidDataException("Managed cached package identity differs."); }
             string directory = Path.Combine(files.Root, "build-" + digest);
             leases.Add(files.RetainDirectory(directory));
-            var manifest = files.OpenFile(Path.Combine(directory, "release.json")); leases.Add(manifest);
-            var signature = files.OpenFile(Path.Combine(directory, "release.sig")); leases.Add(signature);
+            var manifestFile = files.OpenFile(Path.Combine(directory, "release.json")); leases.Add(manifestFile);
+            var signatureFile = files.OpenFile(Path.Combine(directory, "release.sig")); leases.Add(signatureFile);
             package = files.OpenFile(Path.Combine(directory, "package.exe"));
-            var value = OpenLocalDevAsync(package, leases, WindowsNativeEpochFiles.ReadBounded(manifest),
-                WindowsNativeEpochFiles.ReadBounded(signature), enrollment, CancellationToken.None).GetAwaiter().GetResult();
+            byte[] manifest = WindowsNativeEpochFiles.ReadBounded(manifestFile), signature = WindowsNativeEpochFiles.ReadBounded(signatureFile);
+            var value = OpenAsync(package, leases, manifest, signature, () => verify(manifest, signature), CancellationToken.None).GetAwaiter().GetResult();
             if (value.PackageDigest != digest) { value.Dispose(); throw new IOException("Managed cache package was substituted."); }
             using var marker = files.OpenFile(Path.Combine(directory, "verified.bin"));
             WindowsNativeEpochFiles.RequireExact(marker, value.CacheBinding());
             return value;
         }
-        catch { package?.Dispose(); leases.Dispose(); enrollment.Dispose(); throw; }
-    }
-    // A retained private owner positively identifies fixtures. Check it before
-    // selecting the product resolver; explicit private and historical readers remain valid.
-    internal static NativeLocalDevEnrollment AcquireDefaultEnrollment(WindowsNativeEpochFiles files,
-        Func<NativeLocalDevEnrollment>? productResolver = null)
-    {
-        if (files.IsPrivateFixture) { throw new InvalidOperationException("Private mailbox fixtures require explicit enrollment."); }
-        return (productResolver ?? NativeLocalDevEnrollment.Acquire)();
+        catch { package?.Dispose(); leases.Dispose(); throw; }
     }
 
-    private sealed class HeldFiles : IDisposable
-    {
-        private readonly List<IDisposable> held = [];
-        internal void Add(IDisposable value) => held.Add(value);
-        public void Dispose() { for (int i = held.Count - 1; i >= 0; i--) { held[i].Dispose(); } held.Clear(); }
-    }
     public void Dispose()
     {
-        ReleaseInstalledPins(); package.Dispose(); leases.Dispose(); enrollment.Dispose();
+        ReleaseInstalledPins(); package.Dispose(); leases.Dispose();
     }
 }

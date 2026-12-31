@@ -381,7 +381,7 @@ public sealed class WindowsNativeRoleInventoryTests
 
             byte[] installerBytes = fixture.ToArray();
             using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(installerBytes);
-            verified = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+            verified = OpenBladeLocalDevRelease.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
             Identity = new(signed.InstallerSha256, LocalDevBuild);
             File.WriteAllBytes(InstallerPath, installerBytes);
         }

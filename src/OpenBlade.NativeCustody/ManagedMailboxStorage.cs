@@ -21,4 +21,7 @@ internal sealed record ManagedMailboxStorage(Func<bool> LegacyPresent,
         () => WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.LegacyManagedHandoffRoot),
         () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.LegacyManagedHandoffRoot),
         WindowsNativeEpochFiles.CreateOrOpenManagedHandoff);
+
+    // The same roots for a reader that creates nothing.
+    internal static ManagedMailboxStorage ProductForReading { get; } = Product with { OpenManaged = WindowsNativeEpochFiles.OpenManagedHandoffForReading };
 }

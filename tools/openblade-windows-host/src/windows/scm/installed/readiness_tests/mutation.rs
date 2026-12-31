@@ -64,11 +64,16 @@ mod profile_layer_lighting;
 mod read_lane;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "reserve_again.rs"]
+mod reserve_again;
 #[path = "saved_automation.rs"]
 mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_blockers.rs"]
 mod temporary_charge_blockers;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "temporary_charge_retry.rs"]
+mod tfc_cancel_retry;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -147,6 +152,8 @@ const USER: Caller = Caller {
     session: 7,
     control_session: Some(7),
 };
+/// What a test runs inside a reservation.
+type ReserveHook = dyn FnOnce() + Send;
 #[derive(Clone, Default)]
 struct MemoryFiles {
     bytes: Arc<StdMutex<BTreeMap<String, Vec<u8>>>>,
@@ -154,6 +161,11 @@ struct MemoryFiles {
     capacity_refuse: Arc<AtomicBool>,
     last_reservation: Arc<AtomicUsize>,
     reserve_uncertain: Arc<AtomicBool>,
+    /// Runs once in the next reservation, which another program's open file
+    /// then refuses.
+    reserve_held: Arc<StdMutex<Option<Box<ReserveHook>>>>,
+    /// The second tries of a reservation that the custody admitted.
+    reserved_again: Arc<AtomicUsize>,
     roll_settled: Arc<AtomicBool>,
     fail_quota_read: Arc<AtomicBool>,
     // Fails the next read of the saved preferences once: 1 with an
@@ -295,6 +307,11 @@ impl Files for MemoryFiles {
     }
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         self.last_reservation.store(needed, Ordering::Release);
+        let held = self.reserve_held.lock().unwrap().take();
+        if let Some(then) = held {
+            then();
+            return Err(io::Error::from_raw_os_error(32));
+        }
         if self.reserve_uncertain.load(Ordering::Acquire) {
             return Err(io::Error::other("injected uncertain reservation I/O"));
         }
@@ -615,6 +632,16 @@ impl Files for CustodialMemory {
         custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
         self.files.reserve(expected, needed)
     }
+    fn reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        _: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+        self.files.reserved_again.fetch_add(1, Ordering::AcqRel);
+        self.files.reserve(expected, needed)
+    }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         if name == CUSTODY_JOURNAL {
             custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
@@ -732,6 +759,10 @@ struct Custody {
     // that asks (`Custody::stall_owned_stop`).
     owned_stop_stall: StdMutex<Option<(usize, std::time::Duration)>>,
     activation_refusal: AtomicU8,
+    /// How many tries to open the owner run meet a file that another program
+    /// has open, from now, and the tries there were.
+    activation_held: AtomicUsize,
+    activation_tries: AtomicUsize,
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
     retired: AtomicBool,
@@ -808,6 +839,8 @@ impl Custody {
             read_refuse_at: AtomicUsize::new(0),
             owned_stop_stall: StdMutex::new(None),
             activation_refusal: AtomicU8::new(0),
+            activation_held: AtomicUsize::new(0),
+            activation_tries: AtomicUsize::new(0),
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             retired: AtomicBool::new(false),
@@ -838,6 +871,10 @@ impl ReadCustody for Custody {
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         self.laptop.read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Ok(self.laptop.owner())
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
@@ -1038,6 +1075,22 @@ impl ReadCustody for Custody {
             "activation before actual fake native port retirement"
         );
         drop(port);
+        self.activation_tries.fetch_add(1, Ordering::AcqRel);
+        if self
+            .activation_held
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(
+                crate::installed::readiness::mailbox_read::ActivationFailure::KnownUnpublished(
+                    io::Error::from_raw_os_error(
+                        windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32,
+                    ),
+                ),
+            );
+        }
         match self.activation_refusal.load(Ordering::Acquire) {
             // 3 is a recovery-only lease, which refuses every activation.
             1 | 3 => {
@@ -2092,33 +2145,7 @@ impl Rig {
         caller: Caller,
         sid: &str,
     ) -> Vec<u8> {
-        let (client, server) = duplex(65536);
-        let source = self.source.clone();
-        let publications = source.lock().await.publications();
-        let server = serve_connection(
-            Box::new(SidStream {
-                inner: test_stream(server, caller, Fault::None),
-                sid: sid.to_owned(),
-            }),
-            source,
-            publications,
-            Rc::new(Subscriptions::new(2)),
-        );
-        let client = async move {
-            let mut client = client;
-            crate::service_frame::write_payload(&mut client, &payload)
-                .await
-                .unwrap();
-            crate::service_frame::read_payload(&mut client).await
-        };
-        // Boxed: the debug build keeps every nested future on the stack, and
-        // the isolated cases run on small thread stacks.
-        let (server, bytes) = self
-            .held(
-                HeldClock::CatchUp,
-                Box::pin(async { tokio::join!(server, client) }),
-            )
-            .await;
+        let (server, bytes) = self.exchange(payload, caller, sid).await;
         // The server's error explains a missing reply.
         assert!(server.is_ok(), "{operation}: {:?}", server.err());
         let bytes = bytes.unwrap();
@@ -2144,6 +2171,41 @@ impl Rig {
             std::str::from_utf8(&bytes).unwrap()
         );
         bytes
+    }
+    /// One request on a connection of its own: how the connection ended, and the
+    /// reply frame.
+    async fn exchange(
+        &self,
+        payload: Vec<u8>,
+        caller: Caller,
+        sid: &str,
+    ) -> (Result<(), ExchangeError>, io::Result<Vec<u8>>) {
+        let (client, server) = duplex(65536);
+        let source = self.source.clone();
+        let publications = source.lock().await.publications();
+        let server = serve_connection(
+            Box::new(SidStream {
+                inner: test_stream(server, caller, Fault::None),
+                sid: sid.to_owned(),
+            }),
+            source,
+            publications,
+            Rc::new(Subscriptions::new(2)),
+        );
+        let client = async move {
+            let mut client = client;
+            crate::service_frame::write_payload(&mut client, &payload)
+                .await
+                .unwrap();
+            crate::service_frame::read_payload(&mut client).await
+        };
+        // Boxed: the debug build keeps every nested future on the stack, and
+        // the isolated cases run on small thread stacks.
+        self.held(
+            HeldClock::CatchUp,
+            Box::pin(async { tokio::join!(server, client) }),
+        )
+        .await
     }
     /// Asks whether the test has made a job thread wait for something other
     /// than the clock: a held transfer it has not released, or a deliberate
@@ -8003,6 +8065,7 @@ async fn a_performance_row_is_refused_while_an_owned_fan_change_is_outstanding()
         1,
         1,
         Progress::Prepared,
+        tokio::time::Instant::now(),
     );
     assert_eq!(
         recorded.unwrap_err().kind(),
@@ -10940,7 +11003,7 @@ async fn tfc_v1_real_service_loop_battery_event_needs_no_subscriber_and_uses_res
 
 #[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
-async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_once() {
+async fn tfc_v1_battery_event_lost_logon_gives_the_cancel_up_and_a_controller_makes_it_wait() {
     for lose_logon in [true, false] {
         let r = Rig::new(MemoryFiles::default());
         r.get().await;
@@ -10961,6 +11024,7 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         );
         r.source.lock().await.process_power_source().await.unwrap();
         assert!(!r.storage.temporary_desired());
+        assert_eq!(r.runtime.temporary_owned_for_tests(), !lose_logon);
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         r.custody.lifecycle.ingress(
             windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
@@ -10969,11 +11033,16 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         r.source.lock().await.process_power_source().await.unwrap();
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         let status = r.get().await;
+        let expected = if lose_logon {
+            "OpenBlade will not try again"
+        } else {
+            "OpenBlade tries again"
+        };
         assert!(
             status["status"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("cancellation is paused"),
+                .contains(expected),
             "{status}"
         );
         r.stop().await;

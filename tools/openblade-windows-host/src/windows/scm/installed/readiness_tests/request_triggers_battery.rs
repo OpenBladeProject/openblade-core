@@ -422,6 +422,41 @@ async fn a_policy_changed_outside_openblade_is_kept_until_an_explicit_request() 
     rig.stop().await;
 }
 
+/// While the temporary charge cannot be read, a policy changed outside
+/// OpenBlade is kept as ever but not published: managed's tracker compares no
+/// battery without it. The next step that reads both publishes the change.
+#[tokio::test]
+async fn a_kept_policy_is_published_once_the_temporary_charge_is_read() {
+    // A getter without an answer, and one with no decodable flag byte.
+    for silent in [true, false] {
+        let rig = running(80, true, false).await;
+        let ac = rig.port.state.lock().unwrap().actual;
+        let readable = rig.port.state.lock().unwrap().temporary_raw;
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            s.temporary_fail_read = silent;
+            s.temporary_raw = if silent { readable } else { 0x80 };
+        }
+        set_policy(&rig, AT_60);
+        unplug(&rig);
+        tick(&rig).await;
+        let reply = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
+        assert!(paused(&reply), "{reply}");
+        assert_eq!(external(&rig).await, json!([]));
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            s.temporary_fail_read = false;
+            s.temporary_raw = readable;
+        }
+        replug(&rig, ac);
+        tick(&rig).await;
+        assert_eq!(external(&rig).await, json!([2]));
+        assert_eq!((policy(&rig), setters(&rig)), (AT_60, (0, 0)));
+        assert_eq!(progress(&rig), [0; 0]);
+        rig.stop().await;
+    }
+}
+
 /// Performance changed outside OpenBlade pauses performance and fans only:
 /// each setting is compared with its own change.
 #[tokio::test]
