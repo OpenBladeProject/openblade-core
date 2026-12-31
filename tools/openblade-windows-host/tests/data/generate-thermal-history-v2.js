@@ -112,6 +112,11 @@ const eBr=req('other-run-entry','entry',{run:B}),EB=run(eBr,...P.entry);
 const sb=[1,2].map(n=>req('other-run-step-'+n,'step',{run:B}));
 const SB=sb.map(r=>run(r,...P.step)),SBback=run(sb[1],...P.back);
 const fixedr=req('fixed','step',{fixed:true}),FX=run(fixedr,...P.step);
+// An entry of HyperBoost that a look closed: found in it, which owns it, and found out of it.
+const look=(r,mode)=>run(r,0,1,2,3,4,[90,{of:4,observed:[[mode,0],[mode,0]]}]);
+const hbLooked=look(req('hyperboost-looked','hyperBoost'),7),hbUnsent=look(req('hyperboost-unsent','hyperBoost'),2);
+// The rows that end an ownership once a reading finds firmware out of it.
+const hbEnded=run(req('hyperboost-ended','hyperBoost'),...P.unsent);
 const flat=(...a)=>a.flat(9);
 // --- operations: what each reader derives from the journal alone
 const ops=[];
@@ -129,6 +134,10 @@ split('all three',[p1],[hb,charge,E,St[0]],{hyperBoost:true});
 split('unsent rows after the live ones',[p1],[E,St[0],unsent]);
 split('an earlier hold that ended',[p1,E,St[0],St[1],back(2),p2],[E2,St[2]]);
 split('the last of several boundaries',[p1,p2,after],[E]);
+split('owned HyperBoost that a look closed',[p1],[hbLooked],{hyperBoost:true});
+split('owned HyperBoost that a look closed, with held fans',[p1],[hbLooked,E,St[0]],{hyperBoost:true});
+split('a HyperBoost that a look closed and that ended',[p1,hbLooked,hbEnded],[E,St[0]],{hyperBoost:true});
+split('an entry that a look found unsent',[p1,hbUnsent],[E,St[0]],{hyperBoost:true});
 const dirty=compact(start(flat(p1,E,St[0],St[1],St[2],St[3])),['step-1','step-2']);
 op('a compacted journal',dirty,roll(dirty,p1.length));
 const dirtyDone=more(dirty,back(4));
@@ -157,6 +166,7 @@ squeeze('fixed fans in between',[E,St[0],FX,St[1]],['step-1']);
 squeeze('a compacted journal again',null,['step-3'],{},dirty);
 squeeze('after a segment',null,['step-1','step-3'],{},more(heldFans,St[2],St[3]));
 squeeze('HyperBoost kept',[hb,E,St[0],St[1]],['step-1'],{hyperBoost:true});
+squeeze('HyperBoost kept that a look closed',[hbLooked,E,St[0],St[1]],['step-1'],{hyperBoost:true});
 // --- full rolls over something live, as an exit of HyperBoost without room makes one
 const full=[];
 const whole=(name,tail,o={})=>{
@@ -282,6 +292,8 @@ const cs=start(flat(p1,charge,p2,E));
 bad('a split roll after a live charge',all(resealed(cs,flat(p1,charge,p2).length)));
 const hs=start(flat(p1,hb,E));
 bad('a split roll after owned HyperBoost',all(resealed(hs,flat(p1,hb).length)));
+const hls=start(flat(p1,hbLooked,E));
+bad('a split roll after owned HyperBoost that a look closed',all(resealed(hls,flat(p1,hbLooked).length)));
 const fs_=start(flat(p1,E,St[0]));
 bad('a split roll inside held fans',all(resealed(fs_,flat(p1,E).length)));
 bad('a split roll at an unsettled row',all(resealed(src,at-1)));

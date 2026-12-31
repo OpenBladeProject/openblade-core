@@ -132,6 +132,16 @@ checkpoint keeps the count and the digest as OpenBlade.ThermalCheckpoint.v2, bet
 the row count and the contract. A v2 active journal or checkpoint names at least one
 request; without one the v1 record is written.
 
+A row that a look closed (progress 90) counts here as what its reading proves. So an
+entry of HyperBoost that a look found in HyperBoost owns it like one that ended in 5,
+and no split roll seals it.
+
+Such a row needs no capability of its own. The first native release brings the
+readers of these records together with every form of row that a look writes: for
+fans, performance modes, battery settings and HyperBoost, and also after a setter
+that was not acknowledged. So no installed version reads the one and not the other.
+A form that comes after that release needs a capability.
+
 The vectors in thermal-history-v2.json pin both readers: the result of each change,
 every cut of it, and histories that break one rule each. generate-thermal-history-v2.js
 beside them writes them from this section and from neither reader. An older reader
