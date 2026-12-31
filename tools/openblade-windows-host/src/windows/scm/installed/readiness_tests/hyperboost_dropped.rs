@@ -132,7 +132,14 @@ async fn every_boundary_exits_an_entry_whose_caller_was_dropped() {
     ];
     for (hold, held) in HOLDS {
         for (boundary, cross) in boundaries {
-            if boundary == "display-off" && cfg!(not(feature = "service-lighting-policy-v1")) {
+            // The keyboard owner prepares a suspend, and the lighting policy
+            // acts on a display-off.
+            let crossed = match boundary {
+                "suspend" => cfg!(feature = "service-keyboard-driver-mode-v1"),
+                "display-off" => cfg!(feature = "service-lighting-policy-v1"),
+                _ => true,
+            };
+            if !crossed {
                 continue;
             }
             let case = format!("{hold}, {boundary}");

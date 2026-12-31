@@ -189,7 +189,8 @@ async fn a_controller_does_not_refuse_the_settlement() {
 
 /// The settlement reads no thermal state, so the pause after unanswered
 /// thermal reads (`thermal_pause`) does not hold it back once a reading showed
-/// the end, and it ends no pause.
+/// the end, and it ends no pause. The keyboard owner prepares the suspend.
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[tokio::test]
 async fn a_pause_of_thermal_reads_holds_no_settlement() {
     let rig = started(left_owned(false).await, SELECTOR_HYPERBOOST, |rig| {
