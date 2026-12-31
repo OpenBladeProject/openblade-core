@@ -64,12 +64,16 @@ internal static class WindowsSetupPlatformTestFactory
                 BundlePath: bundlePath), nativePackage, nativeRequest);
         platform.ReadPredecessorService = _ => throw NotScripted("the service configuration");
         platform.RetainPredecessorProcess = (_, _, _) => throw NotScripted("the Service's process");
+        platform.IsBlockedServiceProcess = _ => false;
         platform.OpenNativeProductStore = () => throw NotScripted("the native store");
         platform.OpenManagedHandoffStore = () => throw NotScripted("the handoff store");
         platform.CreateManagedHandoffStore = () => throw NotScripted("the handoff store");
         platform.OpenProtectedFolder = folder => throw NotScripted(folder);
         return platform;
     }
+
+    // For what the product uses itself. Nothing may be run on it.
+    internal static WindowsSetupPlatform CreateWithProductSeams() => Construct(new WindowsSetupPlatformOptions(Paths: PrivatePaths()), null, default);
 
     // The computer that runs the tests may have OpenBlade installed. A platform
     // without a script for a part of Windows works on private paths, finds

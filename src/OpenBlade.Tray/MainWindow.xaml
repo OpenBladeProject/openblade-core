@@ -3238,6 +3238,7 @@
                                 <Button Content="{CustomResource MainWindow_ButtonExportProfiles.Content}"
                                         Style="{StaticResource PageHeaderSecondaryButtonStyle}"
                                         Click="OnExportProfiles"
+                                        IsEnabled="{x:Bind ViewModel.CanExportProfiles, Mode=OneWay}"
                                         ToolTipService.ToolTip="{CustomResource MainWindow_ButtonExportProfiles.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip}"
                                         AutomationProperties.Name="{CustomResource MainWindow_ButtonExportProfiles.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
                             </StackPanel>

@@ -1830,7 +1830,7 @@ public partial class App
             ApplyExperimentalLightingSnapshotState(window, state == "blade18-wave");
             return;
         }
-        if (state is not ("read-failure" or "controls-off" or "controller-blocked" or "battery" or "unsupported"
+        if (state is not ("read-failure" or "controls-off" or "takeover-refused" or "takeover-unavailable" or "controller-blocked" or "battery" or "unsupported"
             or "direct-manual" or "battery-drift" or "keyboard" or "labs-lighting"
             or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"
             or "display-modes" or "display-modes-gpu-only" or "display-modes-unknown"))
@@ -1852,7 +1852,9 @@ public partial class App
         bool unsupported = state == "unsupported";
         bool controllerBlocked = state == "controller-blocked";
         bool controlsOff = state == "controls-off";
-        bool blocked = state == "read-failure" || controllerBlocked || unsupported;
+        // What a managed Service that did not take over the laptop publishes.
+        bool takeoverRefused = state is "takeover-refused" or "takeover-unavailable";
+        bool blocked = state == "read-failure" || controllerBlocked || unsupported || takeoverRefused;
         ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
         if (hostFunctionRow)
         {
@@ -1865,7 +1867,7 @@ public partial class App
             };
         }
         ServiceStatusSnapshot status = new(
-            1, !unsupported && !controllerBlocked, blocked || controlsOff,
+            1, !unsupported && !controllerBlocked && !takeoverRefused, blocked || controlsOff,
             controllerBlocked ? (string[])["RazerAppEngine", "razerwdl"] : [],
             null, [], "Control availability snapshot",
             unsupported || controllerBlocked
@@ -1917,7 +1919,7 @@ public partial class App
                 new ResolvedSetting<FanMode>(FanMode.Automatic, SettingValueSource.PowerProfile),
                 new ResolvedSetting<LightingSettings>(profiles.Battery.Lighting, SettingValueSource.PowerProfile),
                 new DesiredBatteryState(profiles.BatteryPolicy, true, false)),
-            fullPower ? PowerSource.PluggedIn : PowerSource.Battery,
+            takeoverRefused ? PowerSource.ExternalUnknown : fullPower ? PowerSource.PluggedIn : PowerSource.Battery,
             null, null, null, null, false)
         {
             UnsupportedLaptop = unsupported,
@@ -1925,7 +1927,9 @@ public partial class App
             ExperimentalSupportSource = hostFunctionRow ? "SynapseSourceBacked" : null,
             ObservationReason = state == "one-shot-checking"
                 ? DeviceObservationReason.RefreshingControls : DeviceObservationReason.None,
-            ControlsOffReason = controlsOff ? ControlsOffReason.FansNotReturned : ControlsOffReason.None,
+            ControlsOffReason = controlsOff ? ControlsOffReason.FansNotReturned
+                : state == "takeover-unavailable" ? ControlsOffReason.TakeoverRecordsUnavailable
+                : takeoverRefused ? ControlsOffReason.TakeoverRefused : ControlsOffReason.None,
             StartupAnimationEnabled = oneShotConfirmed ? true : null,
             FunctionKeyPrimary = keyboard && !hostFunctionRow && (!oneShot || oneShotConfirmed)
                 ? FunctionKeyPrimaryMode.FunctionKeys : null,

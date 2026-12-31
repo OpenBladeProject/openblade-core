@@ -521,9 +521,9 @@ state gives it schema 2: the three members oneShot, driverMode and
 ownedHyperBoost at the end, one line for each under the same names in the history
 commitment, and the v2 headers of both commitments. A managed version that knows
 only schema 1 cannot use such a record. After a clean Stop it expects no record
-at all, so its custody gate refuses and its Service does not start. With a
-one-shot record or a Driver-mode intent in the owner directory it does not start
-either, whatever the end was. Only after a crash without these does it start: it
+at all, so its custody gate refuses and its Service does not take over the laptop.
+With a one-shot record or a Driver-mode intent in the owner directory it does not
+take over either, whatever the end was. Only after a crash without these does it take over: it
 refuses the unknown members and keeps performance, fan and battery writes
 paused. This reader names a schema it does not know: "Native handback record has
 schema 3, which this version of OpenBlade cannot read."

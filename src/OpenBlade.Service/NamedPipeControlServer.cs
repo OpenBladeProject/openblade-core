@@ -18,7 +18,7 @@ public sealed class NamedPipeControlServer
     private static readonly TimeSpan FrameWriteTimeout = TimeSpan.FromSeconds(2);
     private readonly string pipeName;
     private readonly PipeSecurity pipeSecurity;
-    private readonly ControlRequestHandler handler;
+    private readonly IControlRequestHandler handler;
     private readonly IStatusSubscriptionHub subscriptionHub;
     private readonly IServiceClientContextResolver clientContextResolver;
     private readonly TimeProvider timeProvider;
@@ -50,6 +50,16 @@ public sealed class NamedPipeControlServer
     public NamedPipeControlServer(
         string pipeName,
         ControlRequestHandler handler,
+        IStatusSubscriptionHub subscriptionHub,
+        IServiceClientContextResolver clientContextResolver,
+        TimeProvider? timeProvider = null)
+        : this(pipeName, (IControlRequestHandler)handler, subscriptionHub, clientContextResolver, timeProvider)
+    {
+    }
+
+    internal NamedPipeControlServer(
+        string pipeName,
+        IControlRequestHandler handler,
         IStatusSubscriptionHub subscriptionHub,
         IServiceClientContextResolver clientContextResolver,
         TimeProvider? timeProvider = null)

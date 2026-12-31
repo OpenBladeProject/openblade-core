@@ -7,6 +7,52 @@ namespace OpenBlade.Service;
 
 internal static class ServiceComposition
 {
+    // Everything the Service consists of. Nothing here is constructed until the
+    // host starts, and a test starts exactly these registrations.
+    internal static IServiceCollection AddOpenBladeService(this IServiceCollection services, ServiceStartupTiming startupTiming)
+    {
+        string machineDataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "OpenBlade");
+        services.AddSingleton(provider => new BatteryConfigurationStore(
+            Path.Combine(machineDataDirectory, "profiles.json"),
+            Path.Combine(machineDataDirectory, "battery-preferences.json"),
+            Path.Combine(machineDataDirectory, "battery-configuration.commit.json"),
+            provider.GetRequiredService<ProfileSetValidator>()));
+        services.AddSingleton(new PersistentOverrideStore(
+            Path.Combine(machineDataDirectory, "manual-overrides.json")));
+        services.AddSingleton(new ServiceRunMarkerStore(
+            Path.Combine(machineDataDirectory, "service-running.json")));
+        services.AddSingleton<IUserConfigurationRepository>(provider =>
+            new UserConfigurationRepository(
+                machineDataDirectory,
+                provider.GetRequiredService<ProfileSetValidator>()));
+        services.AddSingleton<MachineProfileBootstrapper>();
+        services.AddSingleton<IRunningProcessSource, RunningProcessSource>();
+        services.AddSingleton<IWindowsServiceSource, WindowsServiceSource>();
+        services.AddSingleton<IControllerPresenceMonitor, WindowsControllerPresenceMonitor>();
+        services.AddSingleton<IHardwareAccessGuard>(provider =>
+            new WindowsHardwareAccessGuard(
+                provider.GetRequiredService<IControllerPresenceMonitor>()));
+        services.AddWindowsPowerState();
+        services.AddMultiUserSessionSupport();
+        services.AddVerifiedBladeDeviceProvider();
+        services.AddDiagnostics();
+        services.AddSingleton<IStatusSubscriptionHub>(
+            _ => new StatusSubscriptionHub(TimeProvider.System));
+        services.AddSingleton<LowPowerGate>();
+        services.AddSingleton<IServiceLifecycleEventSource, WindowsServiceLifecycleEventSource>();
+        services.AddSingleton<IDisplayBrightnessHidController, DisplayBrightnessHidController>();
+        services.AddServiceControlRuntime(machineDataDirectory);
+        services.AddSingleton<IServiceShutdownSignal, HostServiceShutdownSignal>();
+        services.AddSingleton<ControlRequestHandler>();
+        services.AddSingleton(startupTiming);
+        // Registered first: the host constructs it before Worker and so before the production factories.
+        services.AddHostedService<ServiceMailboxCustodyStartup>();
+        services.AddHostedService<Worker>();
+        return services;
+    }
+
     internal static IServiceCollection AddServiceControlRuntime(
         this IServiceCollection services,
         string machineDataDirectory)
@@ -80,6 +126,7 @@ internal static class ServiceComposition
                 cpuTuningController: provider.GetRequiredService<CpuTuningController>(),
                 coolingPadDeviceProvider: new WindowsCoolingPadDeviceProvider(),
                 coolingPadStateDirectory: Path.Combine(machineDataDirectory, "cooling-pad"),
+                setAsideReleasePath: Path.Combine(machineDataDirectory, SetAsideHold.FileName),
                 nativeHandbackStore: nativeHandbackStore);
             return runtime;
         });

@@ -3,7 +3,16 @@ using OpenBlade.Contracts;
 
 namespace OpenBlade.Service;
 
-public sealed class ControlRequestHandler
+// What the pipe needs from the Service behind it.
+internal interface IControlRequestHandler
+{
+    Task<ServiceResponse> HandleAsync(ServiceRequest request, ServiceClientContext client, CancellationToken cancellationToken);
+    Task<ServiceResponse> HandleProtocol51ReadOnlyAsync(ServiceRequest request, ServiceClientContext client, CancellationToken cancellationToken);
+    ServiceStatusSnapshot ProjectStatus(ServiceStatusSnapshot snapshot, ServiceClientContext client);
+    IDisposable RegisterProtocolCompatibilityClient();
+}
+
+public sealed class ControlRequestHandler : IControlRequestHandler
 {
     private static readonly ProfileSet InactiveSessionProfiles =
         ProfileDefaults.CreateSafeDefaults();
@@ -80,18 +89,22 @@ public sealed class ControlRequestHandler
         ServiceClientContext client,
         CancellationToken cancellationToken)
     {
+        RequireProtocol51ReadOnly(request);
+        return await HandleCoreAsync(
+            request,
+            client,
+            activateUserConfiguration: false,
+            cancellationToken);
+    }
+
+    internal static void RequireProtocol51ReadOnly(ServiceRequest request)
+    {
         if (request is not (GetStatusRequest or SubscribeStatusRequest))
         {
             throw new ArgumentException(
                 "Protocol 51 compatibility admits read-only status requests only.",
                 nameof(request));
         }
-
-        return await HandleCoreAsync(
-            request,
-            client,
-            activateUserConfiguration: false,
-            cancellationToken);
     }
 
     private async Task<ServiceResponse> HandleCoreAsync(
@@ -100,19 +113,9 @@ public sealed class ControlRequestHandler
         bool activateUserConfiguration,
         CancellationToken cancellationToken)
     {
-        if (request is null)
+        if (DescribeMalformed(request) is { } malformed)
         {
-            return Failure(Guid.Empty, "IPC request is missing.");
-        }
-
-        if (request.Version != OpenBladeIpc.ProtocolVersion)
-        {
-            return Failure(request.RequestId, "Unsupported IPC protocol version.");
-        }
-
-        if (request.RequestId == Guid.Empty)
-        {
-            return Failure(Guid.Empty, "IPC request ID is missing.");
+            return malformed;
         }
         Func<bool> stillControlsSession = () =>
             ServiceRequestAccessPolicy.GetAccess(client, sessionAuthority)
@@ -468,10 +471,11 @@ public sealed class ControlRequestHandler
                 request.RequestId,
                 await runtime.ClearLocalDimmingAsync(cancellationToken)),
             ExportDiagnosticsRequest export => await ExportDiagnosticsAsync(
+                diagnosticArchiveProvider,
                 export.RequestId,
                 export.LiveReadingsEnabled,
                 cancellationToken),
-            ShutdownOpenBladeRequest => RequestShutdown(request.RequestId),
+            ShutdownOpenBladeRequest => RequestShutdown(shutdownSignal, request.RequestId),
             _ => Failure(request.RequestId, "IPC request operation is unsupported."),
         };
     }
@@ -479,7 +483,20 @@ public sealed class ControlRequestHandler
     internal IDisposable RegisterProtocolCompatibilityClient() =>
         runtime.RegisterProtocolCompatibilityClient();
 
-    private ServiceResponse RequestShutdown(Guid requestId)
+    Task<ServiceResponse> IControlRequestHandler.HandleProtocol51ReadOnlyAsync(
+        ServiceRequest request, ServiceClientContext client, CancellationToken cancellationToken) =>
+        HandleProtocol51ReadOnlyAsync(request, client, cancellationToken);
+    ServiceStatusSnapshot IControlRequestHandler.ProjectStatus(ServiceStatusSnapshot snapshot, ServiceClientContext client) =>
+        ProjectStatus(snapshot, client);
+    IDisposable IControlRequestHandler.RegisterProtocolCompatibilityClient() => RegisterProtocolCompatibilityClient();
+
+    internal static ServiceResponse? DescribeMalformed(ServiceRequest? request) =>
+        request is null ? Failure(Guid.Empty, "IPC request is missing.")
+            : request.Version != OpenBladeIpc.ProtocolVersion ? Failure(request.RequestId, "Unsupported IPC protocol version.")
+            : request.RequestId == Guid.Empty ? Failure(Guid.Empty, "IPC request ID is missing.")
+            : null;
+
+    internal static ServiceResponse RequestShutdown(IServiceShutdownSignal shutdownSignal, Guid requestId)
     {
         shutdownSignal.RequestShutdownAfterResponse();
         return Result(
@@ -500,12 +517,15 @@ public sealed class ControlRequestHandler
     }
 
     private ServiceResponse Status(Guid requestId, ServiceClientContext client,
-        ServiceStatusSnapshot? snapshot = null) => new(
+        ServiceStatusSnapshot? snapshot = null) =>
+        Status(requestId, ProjectStatus(snapshot ?? runtime.GetStatus(), client));
+
+    internal static ServiceResponse Status(Guid requestId, ServiceStatusSnapshot projected) => new(
         OpenBladeIpc.ProtocolVersion,
         requestId,
         Success: true,
         Error: null,
-        Status: ProjectStatus(snapshot ?? runtime.GetStatus(), client),
+        Status: projected,
         Result: null,
         Archive: null);
 
@@ -519,7 +539,7 @@ public sealed class ControlRequestHandler
             ServiceRequestAccessPolicy.GetAccess(client, sessionAuthority));
     }
 
-    private static ServiceStatusSnapshot ProjectStatus(
+    internal static ServiceStatusSnapshot ProjectStatus(
         ServiceStatusSnapshot snapshot,
         SessionControlAccess access)
     {
@@ -565,7 +585,7 @@ public sealed class ControlRequestHandler
         return Status(requestId, client);
     }
 
-    private static ServiceResponse Result(Guid requestId, ControlOperationResult result) => new(
+    internal static ServiceResponse Result(Guid requestId, ControlOperationResult result) => new(
         OpenBladeIpc.ProtocolVersion,
         requestId,
         Success: true,
@@ -583,7 +603,8 @@ public sealed class ControlRequestHandler
         Result: null,
         Archive: archive);
 
-    private async Task<ServiceResponse> ExportDiagnosticsAsync(
+    internal static async Task<ServiceResponse> ExportDiagnosticsAsync(
+        IDiagnosticArchiveProvider diagnosticArchiveProvider,
         Guid requestId,
         bool liveReadingsEnabled,
         CancellationToken cancellationToken)
@@ -606,7 +627,7 @@ public sealed class ControlRequestHandler
         }
     }
 
-    private static ServiceResponse Failure(Guid requestId, string error) => new(
+    internal static ServiceResponse Failure(Guid requestId, string error) => new(
         OpenBladeIpc.ProtocolVersion,
         requestId,
         Success: false,
