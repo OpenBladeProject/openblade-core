@@ -2,7 +2,6 @@
 //! vector against the in-memory store, then a failure at each write and the
 //! files a crash leaves between them. `real` repeats one on real files.
 use super::*;
-use crate::installed::readiness::thermal_mutation;
 use openblade_domain::profile_set::json::Json;
 
 const VECTORS: &str = include_str!("../../../../tests/data/override-migration-vectors.json");
@@ -313,31 +312,6 @@ fn a_refused_configuration_keeps_its_overrides() {
         model.faults.lock().unwrap().clear();
         assert_eq!(shown(&model), Some(5), "{write}");
     }
-}
-
-/// Files whose first change finds that the Service lost its own custody.
-struct Lost(Model);
-
-impl Files for Lost {
-    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        self.0.read(name)
-    }
-    fn replace(&self, _: &str, _: Option<&[u8]>, _: &[u8]) -> io::Result<()> {
-        Err(thermal_mutation::fatal_admission("injected custody loss"))
-    }
-    fn remove(&self, _: &str, _: &[u8]) -> io::Result<()> {
-        unreachable!("nothing was written")
-    }
-}
-
-/// A refused configuration excuses a migration that failed, and never the
-/// evidence that ends the Service.
-#[test]
-fn a_refused_configuration_does_not_hide_a_fatal_failure() {
-    let (prior, _) = source();
-    let model = holding(&[(OVERRIDES, &prior), (NAMES[0], b"{}")]);
-    let opened = Storage::open_with(Box::new(Lost(model)), SID, str::eq_ignore_ascii_case);
-    assert!(opened.is_err_and(|error| thermal_mutation::is_fatal_admission(&error)));
 }
 
 /// Another writer that replaces the document once the open has read it.

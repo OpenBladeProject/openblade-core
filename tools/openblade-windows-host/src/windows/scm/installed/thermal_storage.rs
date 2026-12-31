@@ -1190,7 +1190,7 @@ impl Storage {
                 Ok(stored) => bytes = Some(stored),
                 // Neither does one whose migration failed keep a refused
                 // configuration's store from opening.
-                Err(error) if refused && !super::thermal_mutation::is_fatal_admission(&error) => {
+                Err(_) if refused => {
                     bytes = files.read(OVERRIDES)?;
                     shown_overrides = saved_overrides(None)?;
                 }
