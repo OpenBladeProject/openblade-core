@@ -478,7 +478,11 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         switch (mutation)
         {
             case "engine-checksum-missing": U32(bundle, BurnOffset + 28, 0); break;
-            case "engine-overlaps-ux": U32(bundle, BurnOffset + 32, (uint)engine - 8); break;
+            case "engine-overlaps-ux":
+                // The larger size keeps the attached cabinet in its place.
+                U32(bundle, BurnOffset + 32, (uint)engine - 8);
+                U32(bundle, BurnOffset + 36, CertificateSize + 8);
+                break;
             case "engine-size-outside-bound": U32(bundle, BurnOffset + 36, uint.MaxValue); break;
             case "outer-overlaps-attached": U32(bundle, CertificateDirectory, (uint)outer - 8); break;
             case "outer-missing": bundle.AsSpan(CertificateDirectory, 8).Clear(); break;

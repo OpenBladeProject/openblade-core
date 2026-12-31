@@ -8,7 +8,8 @@ where only the native package reader takes them from.
 
 The script signs nothing unless you ask for it. It never installs, starts,
 publishes or deploys the result. For the ordinary installer, use
-`build/Publish.ps1`. Both scripts take the rules for the managed app from
+`build/Publish.ps1`, which can [add the native images to a release](#a-release-with-the-native-images).
+Both scripts take the rules for the managed app from
 `build/ManagedBuild.ps1`: the build options, the version, and the files that are
 added beside the programs.
 
@@ -77,8 +78,8 @@ not inside it.
    this comes after signing.
 6. The installer.
 
-The script builds LocalDev packages only. Its steps already follow the version rules
-of the other channels, which `NativePackage.Tests.ps1` checks:
+The script builds LocalDev packages only. Its steps follow the version rules of the
+other channels too, which `NativePackage.Tests.ps1` checks:
 
 | Channel | Managed programs | Installer and role inventory |
 | --- | --- | --- |
@@ -107,6 +108,47 @@ out:
 
 This script compares the files with the installer's manifest instead, as described
 below.
+
+## A release with the native images
+
+`Publish.ps1 -NativeRoles` builds a Stable or Nightly installer that also holds the
+native images. It is off unless you ask for it, and no workflow asks for it. Without it,
+the script runs the steps, options and files of an ordinary release, and does not load
+the native build at all.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/Publish.ps1 -NativeRoles -SkipStoreReadiness
+```
+
+The checkout and the caches must be ready as [above](#run-it). The managed programs are
+those of an ordinary release, built with the same options. After their checks, the script
+
+1. checks that they carry the version and revision of this build;
+2. builds the native images for the channel, writes the inventory, and puts both in `payload\native`;
+3. builds the installer, and compares it with the images and the staged files as
+   [below](#what-is-checked);
+4. puts the notice, the sources, the role provenance and `OpenBlade.NativePackage.provenance.json` in
+   `artifacts\win-x64\OpenBlade.NativeRoles`, and prints how close the installer is to each
+   reader limit. The next run removes that folder or replaces it.
+
+It then runs every check of an ordinary release, also on the upgrade build. That includes
+one start of the installer that only shows its help.
+
+The result is not ready for users. The Setup in it does not install the native
+images: it leaves `payload\native` out of Program Files, and its Service trusts no native
+package. Neither depends on this option: a managed release and one with the native images have
+the same programs.
+
+The script refuses these before it builds anything:
+
+| Refused | Reason |
+| --- | --- |
+| `-BuildChannel LocalDev` | `Publish-NativePackage.ps1` builds that package, with the programs that a deployment needs |
+| `-OfflineInstaller`, or no `-SkipStoreReadiness` | An installer with .NET inside may be larger than the package readers allow |
+| `-SigningThumbprint` | Signing a release with the native images is a separate step that does not exist yet |
+| A changed checkout, or one in your user folder | The provenance names the exact source and its path |
+
+`build/NativeBundle.ps1` holds the steps that this option and `Publish-NativePackage.ps1` share.
 
 ## What is checked
 
@@ -177,18 +219,24 @@ and `Publish.ps1` do not add them, and no installer reads them yet.
 | --- | --- |
 | `null` | A whole installer and nothing behind it, or only the Authenticode signature of the file |
 | A trailer | The bundle, the manifest and the signature. Nothing is trusted yet |
-| `InvalidDataException` | Anything else: a cut, changed, second or foreign trailer, or a file that is no whole installer |
+| `InvalidDataException` | A cut or second trailer, a wrong footer, other data behind the bundle, or a file that is no whole installer |
 
 The last answer never means "no trailer". The reader can tell the two apart because
-WiX records where the bundle ends. Whoever removes the whole trailer leaves an
-installer without one, so `null` is not proof that the release had none.
+WiX records where the bundle ends, and both cabinets must have the sizes that WiX
+recorded. Whoever removes the whole trailer leaves an installer without one, so
+`null` is not proof that the release had none.
+
+The reader checks the form only. These changes come back as a trailer, and only
+`OpenBladeSignedReleaseVerifier` refuses them:
+
+- changed bytes in the manifest, in its signature or inside the bundle
+- the trailer of another installer with the same length
 
 The caller has two duties:
 
 - Copy the file into protected staging first, and open only that copy, so that nobody
   can change it. The user can change the folder of the file that was started.
 - Give the three parts to `OpenBladeSignedReleaseVerifier`, as a package opening does.
-  A trailer of another installer with the same length is refused there.
 
 The bundle is a view of the open copy. It is not read into memory and there is no
 second copy of about 100 MB. The verifier and the extractor read the view as they read a file.
@@ -197,7 +245,8 @@ second copy of about 100 MB. The verifier and the extractor read the view as the
 
 The inventory tool writes the trailer and reads it back. It refuses a manifest of another
 installer, an installer with anything behind it, and an existing output file. It holds
-no key and does not check the signature.
+no key and does not check the signature. The output gets its name when it is complete.
+If the tool is stopped before that, a `.tmp` file next to it can remain. Delete that file.
 
 ```powershell
 OpenBlade.NativeInventory.Tool.exe trailer <installer> <manifest> <signature> <output>
