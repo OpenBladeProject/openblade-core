@@ -1173,8 +1173,8 @@ A record is damaged only when no version can read it. There are three proofs:
 - It has no complete first line `OpenBlade.<Name>.v<N>`. Every later record must
   keep that form. JSON files and the rows of the thermal journal have no such
   line; for them, text that is not JSON is the proof.
-- Its name and version are known, but it is cut off or a field has a shape that
-  the version does not allow.
+- Its name and version are known, but it is cut off, has fewer lines than the
+  version, or a field has a shape that the version does not allow.
 - Its bytes differ from the digest in a whole record, or a whole record names a
   file that is gone. The package and its images are judged only this way.
 
@@ -1183,7 +1183,7 @@ order:
 
 | Answer | When |
 | --- | --- |
-| `AnotherVersion` | A whole first line, word, JSON member or file name that this version does not know. |
+| `AnotherVersion` | A whole first line, word, JSON member or file name that this version does not know, more lines than it knows, or a count above its limit. |
 | `UnknownRelease` | A key or signature that this version does not trust. A released managed version trusts none, so it says this for every version that it finds. |
 | `Held` | Another program has a lock or a file open. |
 | `Unreadable` | Windows refused the read, or the disk failed. |
@@ -1192,7 +1192,11 @@ order:
 
 An error that is none of these is not turned into an answer; it stays an error.
 What a crash can leave of a version that was never selected is no damage, because
-Setup clears it. `set-aside.bin` alone is a move that Setup has not finished; that
+Setup clears it. The same holds for files of the thermal history that no whole record
+names, because a crash can cut the start of a new segment. They are still read,
+as are the files beside a damaged `package.bin`, for a sign of another version or
+a file in use. In every other place, a record that a digest contradicts counts as
+another version's only by its first line. `set-aside.bin` alone is a move that Setup has not finished; that
 is no damage either. The answer also says whether a run may still be open and whether
 a Fan Stop reservation exists, for the step that will offer to set records aside.
 

@@ -7,9 +7,11 @@ namespace OpenBlade.NativeCustody;
 // kind of each field. A reader that has already refused a store uses this to
 // tell a broken record from one of another version; no record is admitted here.
 //
-// A name and version fix the number of fields and the shape of each. A field
-// that has not that shape is broken for every version. A word is different: a
-// later build may add one without a new version, so an unknown word is not damage.
+// A name and version fix the number of fields and the shape of each. A record
+// with fewer fields is cut, and a field that has not that shape is broken for
+// every version. No crash adds a line or a word, and nothing stops a later build
+// from doing it under the same version, so neither more lines nor an unknown word
+// nor a larger count than this build reads is damage.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal static class NativeRecordFormat
 {
@@ -38,7 +40,9 @@ internal static class NativeRecordFormat
         string[] fields = Encoding.ASCII.GetString(bytes).Split('\n')[1..^1];
         var format = Formats[NameOf(bytes)!];
         int named = format.Fields.Length;
-        if (format.Rest is null ? fields.Length != named : fields.Length <= named) { return (NativeSight.Broken, []); }
+        if (fields.Length < named || format.Rest is not null && fields.Length == named) { return (NativeSight.Broken, []); }
+        // An empty line more is no field of any version.
+        if (format.Rest is null && fields.Length > named) { return (fields[named..].Contains("") ? NativeSight.Broken : NativeSight.UnknownFormat, []); }
         NativeSight?[] seen = [.. fields.Select((field, at) => at < named ? format.Fields[at](field) : format.Rest!(field))];
         NativeSight? sight = seen.Contains(NativeSight.UnknownFormat) ? NativeSight.UnknownFormat : seen.Contains(NativeSight.Broken) ? NativeSight.Broken : null;
         return (sight, sight is null ? fields : []);
@@ -61,6 +65,7 @@ internal static class NativeRecordFormat
     private static NativeSight? Text(string value) => null;
     private static NativeSight? Number(string value) =>
         If(ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out ulong number) && number.ToString(CultureInfo.InvariantCulture) == value);
+    private static Field UpTo(int bound) => value => Number(value) ?? (ulong.Parse(value, CultureInfo.InvariantCulture) > (ulong)bound ? NativeSight.UnknownFormat : null);
     private static NativeSight? Process(string value) => value.Split(':') is [var pid, var created] ? Number(pid) ?? Number(created) : NativeSight.Broken;
     private static NativeSight? Identifier(string value) => If(Guid.TryParseExact(value, "D", out var id) && id.ToString("D") == value);
     private static NativeSight? Base64(string value) => If(Decode(value) is { Length: > 0 });
@@ -138,7 +143,7 @@ internal static class NativeRecordFormat
         ["OpenBlade.NativeTransportDrain.v1"] = new(Attempt),
         ["OpenBlade.NativeStatusDrain.v2"] = new(Attempt),
         ["OpenBlade.NativeAttemptExited.v1"] = new(Attempt),
-        ["OpenBlade.NativeDrainedLaunches.v1"] = new([Epoch, Number, Number, Digest], SealedLaunch),
+        ["OpenBlade.NativeDrainedLaunches.v1"] = new([Epoch, Number, UpTo(NativeSealedLaunches.MaximumLaunches), Digest], SealedLaunch),
         ["OpenBlade.NativeHandbackResolution.v1"] = new(Resolution),
         ["OpenBlade.NativeHandbackResolution.v2"] = new([.. Resolution, Word(NativeHandbackResolution.Unresolved, NativeHandbackResolution.Imported), Reported, Reported]),
         // WindowsNativeInstalledSelection.PublishProofSnapshot.
@@ -148,7 +153,7 @@ internal static class NativeRecordFormat
         ["OpenBlade.NativeRetirementProof.v4"] = new([.. Proof, Digest, Digest, Digest]),
         // NativeOwnerCustody and NativeSealedOwnerRuns.
         ["OpenBlade.NativeOwner.v1"] = new([Word("Reserved", "Active", "Retiring", "Retired"), Number, Digest, Epoch, Epoch, Service, Process, Digest]),
-        ["OpenBlade.NativeOwnerRuns.v1"] = new([Number, Number, Digest, Number, Digest, Epoch, Number], SealedRun),
+        ["OpenBlade.NativeOwnerRuns.v1"] = new([Number, Number, Digest, Number, Digest, Epoch, UpTo(NativeSealedOwnerRuns.MaximumRuns)], SealedRun),
         ["OpenBlade.NativeDriverMode.v1"] = new([Word(NativeDriverModeRecord.Contract), Number, Digest, DriverMode, DriverMode, FourIds]),
         ["OpenBlade.NativeSetAside.v1"] = new([Epoch, value => If(NativeSetAsideNote.IsTime(value)), value => If(!string.IsNullOrWhiteSpace(value))]),
         ["OpenBlade.NativeSetAsideDone.v1"] = new([Epoch, Digest]),

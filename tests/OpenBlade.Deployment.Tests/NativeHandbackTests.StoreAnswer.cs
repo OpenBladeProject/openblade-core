@@ -276,7 +276,7 @@ public sealed partial class NativeHandbackTests
         owner\owner-00000000000000000005.bin | Differs | Gone
         owner\owner-00000000000000000006.bin | - | -
         owner\owner-runs-00000000000000000001.bin | Broken | Gone owner\owner-00000000000000000004.bin
-        owner\thermal-history\checkpoint-00000000000000000001.bin | Differs | Gone
+        owner\thermal-history\checkpoint-00000000000000000001.bin | AnotherVersion | Gone
         owner\thermal-history\roll-00000000000000000001.bin | AnotherVersion | -
         owner\thermal-history\segment-00000000000000000001.bin | Differs | Gone
         owner\thermal-mutation.journal | - | -
