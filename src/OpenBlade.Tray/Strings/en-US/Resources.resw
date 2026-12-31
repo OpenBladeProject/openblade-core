@@ -3188,7 +3188,7 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Set fans to Automatic</value>
   </data>
   <data name="MainWindow_SetAsideSettingsText.Text" xml:space="preserve">
-    <value>Select Apply my settings to change this laptop to your saved settings, including:</value>
+    <value>Select Apply my settings to use your saved settings on this laptop, including:</value>
   </data>
   <data name="MainWindow_ApplySettingsAfterSetAsideButton.Content" xml:space="preserve">
     <value>Apply my settings</value>

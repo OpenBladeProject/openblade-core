@@ -34,7 +34,7 @@ internal static class ControlsOffPresentation
         ControlsOffReason.TakeoverRecordsUnavailable => TrayText.Get(
             "Laptop controls are off because OpenBlade couldn’t check its records on this computer. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.RecordsSetAside => TrayText.Get(
-            "Laptop controls are off because OpenBlade moved damaged data aside and doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then apply your settings."),
+            "Laptop controls are off because Setup moved OpenBlade’s damaged records to a separate folder. Nothing was deleted, but OpenBlade doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then select Apply my settings."),
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null),
     };
 }

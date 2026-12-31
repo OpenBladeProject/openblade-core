@@ -3156,7 +3156,7 @@ OpenBlade повторно проверит и остановит работаю
     <value>Включить автоматический режим вентиляторов</value>
   </data>
   <data name="MainWindow_SetAsideSettingsText.Text" xml:space="preserve">
-    <value>Выберите «Применить мои настройки», чтобы применить к этому ноутбуку ваши сохранённые настройки, в том числе:</value>
+    <value>Выберите «Применить мои настройки», чтобы задать на этом ноутбуке сохранённые вами настройки, в том числе:</value>
   </data>
   <data name="MainWindow_ApplySettingsAfterSetAsideButton.Content" xml:space="preserve">
     <value>Применить мои настройки</value>

@@ -83,7 +83,7 @@ public sealed class ControlsOffNoticeXamlTests
         Assert.Equal(
             [
                 "{x:Bind ViewModel.SetAsideFansText, Mode=OneWay}",
-                "Select Apply my settings to change this laptop to your saved settings, including:",
+                "Select Apply my settings to use your saved settings on this laptop, including:",
                 "{x:Bind ViewModel.SetAsideSettingsText, Mode=OneWay}",
                 "{x:Bind ViewModel.SetAsideHyperBoostText}",
             ],

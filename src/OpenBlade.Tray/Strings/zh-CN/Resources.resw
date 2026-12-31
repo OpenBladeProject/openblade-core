@@ -3139,7 +3139,7 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>将风扇设为自动</value>
   </data>
   <data name="MainWindow_SetAsideSettingsText.Text" xml:space="preserve">
-    <value>选择“应用我的设置”，将这台笔记本改为您保存的设置，包括：</value>
+    <value>选择“应用我的设置”，即可在这台笔记本上使用您保存的设置，包括：</value>
   </data>
   <data name="MainWindow_ApplySettingsAfterSetAsideButton.Content" xml:space="preserve">
     <value>应用我的设置</value>

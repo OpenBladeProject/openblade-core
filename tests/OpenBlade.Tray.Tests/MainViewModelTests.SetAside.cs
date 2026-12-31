@@ -139,8 +139,8 @@ public sealed partial class MainViewModelTests
     // A refusal without a result and a connection that ended look alike: the change
     // may or may not have been made. Nothing sends it again.
     [Theory]
-    [InlineData(false, "OpenBlade doesn’t know whether the fans were changed: The connection ended. Check the fan status before you try again.")]
-    [InlineData(true, "OpenBlade doesn’t know whether your settings were applied: The connection ended. Check your settings before you try again.")]
+    [InlineData(false, "OpenBlade doesn’t know whether the fans were changed. Check the fans before you try again. Details: The connection ended.")]
+    [InlineData(true, "OpenBlade doesn’t know whether your settings were applied. Check your settings before you try again. Details: The connection ended.")]
     public async Task SetAside_ALostAnswerSaysThatTheResultIsUnknown(bool apply, string expected)
     {
         using var culture = new CultureScope("en-US");

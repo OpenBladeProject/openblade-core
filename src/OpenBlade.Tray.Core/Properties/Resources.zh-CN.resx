@@ -1985,11 +1985,11 @@
   <data name="Laptop controls are off because OpenBlade couldn’t check its records on this computer. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
     <value>由于 OpenBlade 无法检查自己在这台电脑上的记录，笔记本控制功能已禁用。请重新启动电脑。如果控制功能仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
   </data>
-  <data name="Laptop controls are off because OpenBlade moved damaged data aside and doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then apply your settings." xml:space="preserve">
-    <value>由于 OpenBlade 移走了损坏的数据，并且不清楚风扇和其他设置当前处于什么状态，笔记本控制功能已禁用。请在仪表板上先检查风扇，然后应用您的设置。</value>
+  <data name="Laptop controls are off because Setup moved OpenBlade’s damaged records to a separate folder. Nothing was deleted, but OpenBlade doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then select Apply my settings." xml:space="preserve">
+    <value>由于安装程序已将 OpenBlade 的损坏记录移到单独的文件夹中，笔记本控制功能已禁用。未删除任何内容，但 OpenBlade 不清楚风扇和其他设置当前处于什么状态。请在仪表板上先检查风扇，然后选择“应用我的设置”。</value>
   </data>
   <data name="The fans are set to a manual speed. OpenBlade doesn’t know who set it." xml:space="preserve">
-    <value>风扇当前为手动转速。OpenBlade 不清楚是谁设置的。</value>
+    <value>风扇转速当前为手动设置。OpenBlade 不清楚是谁设置的。</value>
   </data>
   <data name="The fans are set to Automatic." xml:space="preserve">
     <value>风扇已设为自动。</value>
@@ -2003,10 +2003,10 @@
   <data name="To turn HyperBoost off, choose another performance mode on the Laptop page." xml:space="preserve">
     <value>如需关闭 HyperBoost，请在“笔记本电脑”页面选择其他性能模式。</value>
   </data>
-  <data name="OpenBlade doesn’t know whether the fans were changed: {0} Check the fan status before you try again." xml:space="preserve">
-    <value>OpenBlade 不清楚风扇设置是否已更改：{0} 重试前请检查风扇状态。</value>
+  <data name="OpenBlade doesn’t know whether the fans were changed. Check the fans before you try again. Details: {0}" xml:space="preserve">
+    <value>OpenBlade 不清楚风扇设置是否已更改。重试前请检查风扇。详细信息：{0}</value>
   </data>
-  <data name="OpenBlade doesn’t know whether your settings were applied: {0} Check your settings before you try again." xml:space="preserve">
-    <value>OpenBlade 不清楚您的设置是否已应用：{0} 重试前请检查设置。</value>
+  <data name="OpenBlade doesn’t know whether your settings were applied. Check your settings before you try again. Details: {0}" xml:space="preserve">
+    <value>OpenBlade 不清楚您的设置是否已应用。重试前请检查设置。详细信息：{0}</value>
   </data>
 </root>

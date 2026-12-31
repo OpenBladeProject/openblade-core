@@ -1985,11 +1985,11 @@
   <data name="Laptop controls are off because OpenBlade couldn’t check its records on this computer. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
     <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось проверить свои записи на этом компьютере. Перезагрузите ноутбук. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
   </data>
-  <data name="Laptop controls are off because OpenBlade moved damaged data aside and doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then apply your settings." xml:space="preserve">
-    <value>Управление ноутбуком отключено, поскольку OpenBlade отложил повреждённые данные и не знает, в каком состоянии остались вентиляторы и другие настройки. На панели мониторинга сначала проверьте вентиляторы, затем примените свои настройки.</value>
+  <data name="Laptop controls are off because Setup moved OpenBlade’s damaged records to a separate folder. Nothing was deleted, but OpenBlade doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then select Apply my settings." xml:space="preserve">
+    <value>Управление ноутбуком отключено, поскольку установщик перенёс повреждённые записи OpenBlade в отдельную папку. Ничего не удалено, но OpenBlade не знает, в каком состоянии остались вентиляторы и другие настройки. На панели мониторинга сначала проверьте вентиляторы, затем выберите «Применить мои настройки».</value>
   </data>
   <data name="The fans are set to a manual speed. OpenBlade doesn’t know who set it." xml:space="preserve">
-    <value>Для вентиляторов задана ручная скорость. OpenBlade не знает, кто её задал.</value>
+    <value>Скорость вентиляторов задана вручную. OpenBlade не знает, кто её задал.</value>
   </data>
   <data name="The fans are set to Automatic." xml:space="preserve">
     <value>Вентиляторы работают в автоматическом режиме.</value>
@@ -1998,15 +1998,15 @@
     <value>OpenBlade не может получить состояние вентиляторов. Если ноутбук сильно нагревается, сохраните работу и выключите его.</value>
   </data>
   <data name="HyperBoost is on. Applying your settings won’t change the performance mode or the fans. To turn HyperBoost off afterwards, choose another performance mode on the Laptop page." xml:space="preserve">
-    <value>HyperBoost включён. При применении настроек режим производительности и вентиляторы не изменятся. Чтобы затем выключить HyperBoost, выберите другой режим производительности на странице «Ноутбук».</value>
+    <value>HyperBoost включён. При применении настроек режим производительности и режим работы вентиляторов не изменятся. Чтобы затем выключить HyperBoost, выберите другой режим производительности на странице «Ноутбук».</value>
   </data>
   <data name="To turn HyperBoost off, choose another performance mode on the Laptop page." xml:space="preserve">
     <value>Чтобы выключить HyperBoost, выберите другой режим производительности на странице «Ноутбук».</value>
   </data>
-  <data name="OpenBlade doesn’t know whether the fans were changed: {0} Check the fan status before you try again." xml:space="preserve">
-    <value>OpenBlade не знает, изменился ли режим вентиляторов: {0} Проверьте состояние вентиляторов, прежде чем повторить попытку.</value>
+  <data name="OpenBlade doesn’t know whether the fans were changed. Check the fans before you try again. Details: {0}" xml:space="preserve">
+    <value>OpenBlade не знает, изменился ли режим вентиляторов. Проверьте вентиляторы, прежде чем повторить попытку. Подробности: {0}</value>
   </data>
-  <data name="OpenBlade doesn’t know whether your settings were applied: {0} Check your settings before you try again." xml:space="preserve">
-    <value>OpenBlade не знает, применились ли ваши настройки: {0} Проверьте настройки, прежде чем повторить попытку.</value>
+  <data name="OpenBlade doesn’t know whether your settings were applied. Check your settings before you try again. Details: {0}" xml:space="preserve">
+    <value>OpenBlade не знает, применились ли ваши настройки. Проверьте настройки, прежде чем повторить попытку. Подробности: {0}</value>
   </data>
 </root>

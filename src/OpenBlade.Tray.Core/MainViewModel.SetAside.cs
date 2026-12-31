@@ -98,7 +98,7 @@ public sealed partial class MainViewModel
             new ManualOverride<FanMode>(FanMode.Automatic, OverrideLifetime.UntilPowerSourceChange),
             cancellationToken),
         reason => TrayText.Format(
-            "OpenBlade doesn’t know whether the fans were changed: {0} Check the fan status before you try again.",
+            "OpenBlade doesn’t know whether the fans were changed. Check the fans before you try again. Details: {0}",
             reason),
         static _ => string.Empty,
         token);
@@ -106,7 +106,7 @@ public sealed partial class MainViewModel
     private Task ApplySettingsAfterSetAsideAsync(CancellationToken token) => RunSetAsideActionAsync(
         serviceClient.ApplySettingsAfterSetAsideAsync,
         reason => TrayText.Format(
-            "OpenBlade doesn’t know whether your settings were applied: {0} Check your settings before you try again.",
+            "OpenBlade doesn’t know whether your settings were applied. Check your settings before you try again. Details: {0}",
             reason),
         // The answer names HyperBoost as the cause. The notice that said how to turn
         // it off may be gone, because the attempt ends the state either way.
