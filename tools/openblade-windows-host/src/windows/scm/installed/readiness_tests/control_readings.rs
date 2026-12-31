@@ -434,7 +434,7 @@ async fn a_full_charge_that_ends_under_a_doubtful_write_is_not_external() {
 ))]
 #[tokio::test]
 async fn a_waiting_cancel_whose_charge_is_read_off_is_no_longer_announced() {
-    const WAITS: &str = "OpenBlade tries again while the laptop runs on battery.";
+    const WAITS: &str = "OpenBlade will try again while the laptop stays on battery.";
     let rig = Rig::new(MemoryFiles::default());
     rig.port.state.lock().unwrap().control_readings = true;
     started(&rig).await;

@@ -2,16 +2,21 @@
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
+using static OpenBlade.Setup.Tests.SetupNativePackageTransactionTests;
 
 namespace OpenBlade.Setup.Tests;
 
 // The commands a user has after a native Service ended without a clean stop,
 // over each end that leaves a file cut or that Setup refuses
-// (native-unclean-ends-v1.json). NativeHandbackTests judges every end by the
+// (native-unclean-ends-v1.json). NativeUncleanEndTests judges every end by the
 // retirement alone; here the real runner and platform reach it on their own
 // path, with only Windows itself replaced.
-public sealed partial class SetupNativePackageTransactionTests
+public sealed class SetupUncleanEndTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string NativeRepair = "native repair", ManagedInstall = "managed install", Uninstall = "uninstall", Purge = "uninstall with data";
 
     public static TheoryData<string, string> CutAndRefusedEnds()

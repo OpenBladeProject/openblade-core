@@ -655,8 +655,33 @@ foreach ($required in @(
     if (-not $fullTest.Contains($required)) { throw "Full quality fixture scope is missing '$required'." }
 }
 $lifecycleStep = [Regex]::Match($quality, '(?ms)^      - name: Test the native Setup lifecycle\r?\n.*?(?=^      - name:)').Value
-foreach ($required in @("if: matrix.shard == 'solution'", 'shell: pwsh', 'run: ./build/Test-NativeSetupLifecycle.ps1')) {
+foreach ($required in @("if: matrix.shard == 'native-setup'", 'shell: pwsh', 'run: ./build/Test-NativeSetupLifecycle.ps1')) {
     if (-not $lifecycleStep.Contains($required)) { throw "Full quality must rehearse the native Setup lifecycle: '$required' is missing." }
+}
+
+# A shard whose name matches no step runs only the setup steps and succeeds. A
+# step whose shard is not in the matrix never runs. Neither may pass unnoticed.
+function Assert-QualityShard {
+    param([string]$JobText)
+    $matrix = [Regex]::Match($JobText, "(?m)^        shard: \$\{\{ fromJSON\(inputs\.validation-mode == 'full' && '(?<full>\[[^']+\])' \|\| '(?<affected>\[[^']+\])'\) \}\}\r?$")
+    if (-not $matrix.Success) { throw 'The quality shard matrix was not found.' }
+    $shards = @(foreach ($list in @('full', 'affected')) { ConvertFrom-Json $matrix.Groups[$list].Value | ForEach-Object { $_ } })
+    $selected = @([Regex]::Matches($JobText, "(?m)^        if: (?<condition>.*matrix\.shard ==.*)\r?$") |
+            ForEach-Object { [Regex]::Matches($_.Groups['condition'].Value, "matrix\.shard == '(?<name>[^']+)'") } |
+            ForEach-Object { $_.Groups['name'].Value } | Sort-Object -Unique)
+    $difference = @(Compare-Object @($shards | Sort-Object) $selected)
+    if ($difference.Count -ne 0) { throw "Quality shards and steps differ: $($difference.InputObject -join ', ')." }
+    if ($JobText -match '(?m)^    continue-on-error:|^        continue-on-error:') { throw 'A failed quality shard must fail the job.' }
+}
+Assert-QualityShard -JobText $quality
+foreach ($invalidJob in @(
+        $quality.Replace(',"native-setup"]', ']'),
+        $quality.Replace(',"native-setup"]', ',"native-setup","other"]'),
+        $quality.Replace("if: matrix.shard == 'native-setup'", "if: matrix.shard == 'native'"),
+        $quality.Replace("    timeout-minutes: 45", "    timeout-minutes: 45`n    continue-on-error: true"))) {
+    $rejected = $false
+    try { Assert-QualityShard -JobText $invalidJob } catch { $rejected = $true }
+    Assert-Equal $true $rejected 'A quality shard without steps, or steps without a shard, must fail the CI contract.'
 }
 $affectedStep = [Regex]::Match($quality, '(?ms)^      - name: Run affected quality and tests\r?\n.*?(?=^      - name:)').Value
 if (-not $affectedStep.Contains('shell: pwsh')) {
@@ -725,7 +750,7 @@ function dotnet {
         if ($results -ge 0) {
             [IO.Directory]::CreateDirectory($args[$results + 1]) | Out-Null
             Set-Content -LiteralPath (Join-Path $args[$results + 1] 'Service.trx') `
-                -Value '<TestRun><ResultSummary><Counters executed="16" /></ResultSummary></TestRun>'
+                -Value '<TestRun><ResultSummary><Counters executed="33" /></ResultSummary></TestRun>'
         }
         $global:LASTEXITCODE = 0
         return

@@ -54,7 +54,7 @@ internal sealed class SetupInterruption(int? endsAt = null)
 
     internal class WatchedPayloadFiles : DispatchProxy
     {
-        private readonly WindowsSetupPayloadFileSystem files = new();
+        private readonly UnflushedPayloadFiles files = new();
         private SetupInterruption interruption = null!;
 
         internal static ISetupPayloadFileSystem Over(SetupInterruption interruption)

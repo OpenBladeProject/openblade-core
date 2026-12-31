@@ -23,7 +23,7 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
         files.PublishCustody(Path.Combine(files.Root, "exclusion.lock"), NativeCanonical.Lines("OpenBlade.MailboxExclusion.v1"));
         return files;
     }
-    private static ManagedMailboxRun Run(char value = '1') => new(new string(value, 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+    internal static ManagedMailboxRun Run(char value = '1') => new(new string(value, 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
     private static ManagedMailboxRequest Request(ManagedMailboxRun run, char id = '6') => new(NativeCanonical.Digest(run.Encode()), new string('5', 32), new string(id, 32), new string('7', 64));
     private static ManagedMailboxSelection Quiescent(WindowsNativeEpochFiles files, ManagedMailboxRun run, char id = '6')
     {
@@ -105,12 +105,12 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
     }
     // A tree's file bytes by relative path, plus its directory set so strict
     // preservation also sees a directory that a step created or removed.
-    private sealed class TreeSnapshot(IEnumerable<KeyValuePair<string, byte[]>> files, IReadOnlyList<string> directories)
+    internal sealed class TreeSnapshot(IEnumerable<KeyValuePair<string, byte[]>> files, IReadOnlyList<string> directories)
         : Dictionary<string, byte[]>(files, StringComparer.Ordinal)
     {
         internal IReadOnlyList<string> Directories { get; } = directories;
     }
-    private static TreeSnapshot Snapshot(string root, bool unlockedOnly = false) => new(
+    internal static TreeSnapshot Snapshot(string root, bool unlockedOnly = false) => new(
         Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Where(path => !unlockedOnly || !path.EndsWith(".lock", StringComparison.Ordinal))
             .Select(path => KeyValuePair.Create(Path.GetRelativePath(root, path), File.ReadAllBytes(path))),
@@ -127,7 +127,7 @@ public sealed partial class ManagedMailboxCorrectionTests : IDisposable
         PreservedExisting(root, before);
     }
     // Only the snapshot's files keep their bytes; a step may add others.
-    private static void PreservedExisting(string root, Dictionary<string, byte[]> before)
+    internal static void PreservedExisting(string root, Dictionary<string, byte[]> before)
     { foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(root, path))); } }
 
     [Theory]

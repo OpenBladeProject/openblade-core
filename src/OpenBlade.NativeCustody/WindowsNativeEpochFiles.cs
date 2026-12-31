@@ -100,7 +100,30 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     internal Action<string>? RenamingForTests { get; set; }
     // Called with the name of each entry that was moved out of the store.
     internal Action<string>? MovedAsideForTests { get; set; }
+    // A private fixture is gone with its test, and no test can see a power
+    // loss. A test host may leave out the wait for the disk in its fixtures:
+    // on a slow disk that wait is most of a run. The product's own store
+    // always waits, also in a test build.
+    internal static bool FixturesSkipTheDiskForTests { get; set; }
+    internal static AsyncLocal<Action<string>?> FlushedToDiskForTests { get; } = new();
+    internal static bool WaitsForTheDisk(bool privateFixture) => !privateFixture || !FixturesSkipTheDiskForTests;
 #endif
+    // Every file of the store that must survive a power loss is flushed here.
+    private void FlushToDisk(FileStream file)
+    {
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+        FlushedToDiskForTests.Value?.Invoke(file.Name);
+        if (!WaitsForTheDisk(IsPrivateFixture)) { file.Flush(); return; }
+#endif
+        file.Flush(flushToDisk: true);
+    }
+
+    private FileOptions WriteThrough =>
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+        !WaitsForTheDisk(IsPrivateFixture) ? FileOptions.None :
+#endif
+        FileOptions.WriteThrough;
+
     internal void AtMovedAside(string name)
     {
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
@@ -601,7 +624,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                     // A zero-byte private mutex has no partial payload boundary.
                     // Its existence is exclusion only, never a drain certificate.
                     using var created = files.CreatePublicationFile(exclusion, privateCustody: true);
-                    created.Flush(true);
+                    files.FlushToDisk(created);
                     AtBootstrapBoundary(ManagedBootstrapBoundary.ExclusionCreated);
                 }
                 using (var custody = files.AcquireServiceCustody(exclusion))
@@ -749,7 +772,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         using var writer = AcquireWriter();
         if (!MissesOnlyOwnerLock()) { return; }
         string path = Path.Combine(ownerPath, "writer.lock");
-        using (var created = CreatePublicationFile(path, privateCustody: true)) { created.Flush(true); }
+        using (var created = CreatePublicationFile(path, privateCustody: true)) { FlushToDisk(created); }
         // Validate the original lock and complete bootstrap under both boundaries.
         // AcquireRetiredOwner accepts known-empty history without fabricating a record.
         using var original = NativeOwnerCustody.AcquireRetiredOwner(this);
@@ -809,7 +832,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         // is never reused, also not after a failed preparation. It leaves the store
         // only together with its whole epoch (WindowsNativeAbandonedPreparation).
         string claim = path + ".reserved";
-        using (var file = new FileStream(claim, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { file.Flush(true); }
+        using (var file = new FileStream(claim, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { FlushToDisk(file); }
         RequireAbsent(path);
         CreateDirectory(path, isPrivate);
         using var check = PinDirectory(path);
@@ -848,7 +871,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             // the private recipe rather than its directory's inherited DACL,
             // which on the public native root grants Users read.
             using var created = CreatePublicationFile(path, privateCustody: true);
-            created.Flush(true);
+            FlushToDisk(created);
         }
         // Native lifecycle authority is not inferred from this filesystem lock.
         var handle = OpenChecked(path, false, this, exclusive: true);
@@ -916,11 +939,11 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         try
         {
             using (var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
-                81920, FileOptions.WriteThrough))
+                81920, WriteThrough))
             {
                 created = true;
                 write(destination);
-                destination.Flush(true);
+                FlushToDisk(destination);
                 alongside = OpenChecked(path, directory: false, this, alongsideWriter: true);
             }
             return new NativeEpochStream(OpenChecked(path, directory: false, this));
@@ -1087,7 +1110,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 AtBoundary(NativeFileBoundary.Created);
                 stream.Write(bytes);
                 AtBoundary(NativeFileBoundary.Written);
-                stream.Flush(flushToDisk: true);
+                FlushToDisk(stream);
                 AtBoundary(NativeFileBoundary.Flushed);
             }
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
@@ -1530,8 +1553,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     private FileStream CreatePublicationFile(string path, bool privateCustody)
     {
-        if (!privateCustody) { return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough); }
-        return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.None, 4096, FileOptions.WriteThrough,
+        if (!privateCustody) { return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, WriteThrough); }
+        return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.None, 4096, WriteThrough,
             PrivateFileSecurity(owner));
     }
 

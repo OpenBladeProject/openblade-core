@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using OpenBlade.NativeCustody;
-using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -12,38 +11,8 @@ namespace OpenBlade.Deployment.Tests;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed partial class NativeHandbackTests : IDisposable
 {
-    private readonly NativeFixtureRoots fixtures = new();
-
-    private readonly string? ownedRoot;
-
-    // The fixture runner supplies both the root and the SID; a plain run uses a
-    // fresh own-user temp root, as NativeThermalHistoryTests does.
-    public NativeHandbackTests()
-    {
-        string? root = Environment.GetEnvironmentVariable("OPENBLADE_HISTORY_MANAGED_FIXTURE_ROOT");
-        string? sid = Environment.GetEnvironmentVariable("OPENBLADE_THERMAL_FIXTURE_SID");
-        if (root is null && sid is null)
-        {
-            ownedRoot = root = Directory.CreateTempSubdirectory("obh").FullName;
-            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            sid = identity.User!.Value;
-        }
-        if (root is null) { throw new InvalidOperationException("Explicit fixture root required."); }
-        if (sid is null) { throw new InvalidOperationException("Explicit supplied own SID required."); }
-        if (!Path.IsPathFullyQualified(root)) { throw new InvalidOperationException("Absolute fixture root required."); }
-        WindowsNativeEpochFiles.FixtureFactoryForTests.Value = () => WindowsNativeEpochFiles.CreateSuppliedPrivateFixture(Path.Combine(root, "OpenBlade.NativeEpochFixture-" + Guid.NewGuid().ToString("N")), sid);
-    }
-    public void Dispose()
-    {
-        WindowsNativeEpochFiles.FixtureFactoryForTests.Value = null;
-        fixtures.Dispose();
-        if (ownedRoot is null) { return; }
-        // Fixture views a test did not dispose still pin directories until finalized.
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        try { Directory.Delete(ownedRoot, recursive: true); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-    }
+    private readonly SuppliedFixtureStores stores = new();
+    public void Dispose() => stores.Dispose();
 
     private static readonly NativeOwnerCustody.OwnerReference Original = new(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
     private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
@@ -731,7 +700,7 @@ public sealed partial class NativeHandbackTests : IDisposable
         public void Dispose() { Transfer.Dispose(); Packages.Dispose(); Managed.Dispose(); Epochs.Dispose(); }
     }
 
-    private static string[] Snapshot(string directory) => [.. Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal)
+    internal static string[] Snapshot(string directory) => [.. Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal)
         .Select(p => Path.GetFileName(p) + ":" + Convert.ToBase64String(File.ReadAllBytes(p)))];
 
     // The native process launched, became the Active owner, wrote rows and

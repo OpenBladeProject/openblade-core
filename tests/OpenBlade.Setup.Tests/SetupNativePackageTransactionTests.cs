@@ -1140,7 +1140,7 @@ public sealed partial class SetupNativePackageTransactionTests : IDisposable
         await platform.PrepareServiceForInstallAsync(CancellationToken.None);
     }
 
-    private sealed class InertNativeHealth : ISetupServiceHealthProbe
+    internal sealed class InertNativeHealth : ISetupServiceHealthProbe
     {
         internal Action? Verified { get; init; }
         public Task VerifyAsync(CancellationToken token) { Verified?.Invoke(); return Task.CompletedTask; }
@@ -1157,7 +1157,7 @@ public sealed partial class SetupNativePackageTransactionTests : IDisposable
         public bool FileExists(string path) => false;
         public void DeleteFile(string path) { }
     }
-    private sealed class InertNativeScm : ISetupServiceControl
+    internal sealed class InertNativeScm : ISetupServiceControl
     {
         internal List<string[]> Commands { get; } = [];
         internal bool Exists;
@@ -1173,7 +1173,7 @@ public sealed partial class SetupNativePackageTransactionTests : IDisposable
         public Task WaitForDeletionAsync(string name, TimeSpan timeout, CancellationToken token) => Task.CompletedTask;
     }
 
-    private sealed class InertNativeLaunch(SetupCandidateLaunch launch) : ISetupRetainedCandidateLaunch
+    internal sealed class InertNativeLaunch(SetupCandidateLaunch launch) : ISetupRetainedCandidateLaunch
     {
         public ValueTask<SetupCandidateLaunch?> ReadLiveAsync(CancellationToken token) => ValueTask.FromResult<SetupCandidateLaunch?>(launch);
     }
