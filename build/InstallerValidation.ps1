@@ -329,7 +329,7 @@ function Assert-OpenBladeInstallerBundle {
                 '--bundle-path "[WixBundleSourceProcessPath]"') -or
             ($startedFileCommandLine.GetAttribute('RepairArgument') -ne
                 '--bundle-path "[WixBundleSourceProcessPath]"') -or
-            $startedFileCommandLine.HasAttribute('UninstallArgument')) {
+            ($startedFileCommandLine.GetAttribute('UninstallArgument') -ne '')) {
             throw "The installer does not give Setup the file that the user started."
         }
 
