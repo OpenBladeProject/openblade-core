@@ -866,6 +866,14 @@ struct State {
     /// The journal beside a refused configuration could not be read, so what
     /// native owns is unknown (`Storage::ownership_unknown`).
     journal_unread: bool,
+    /// The Confirmed row of a HyperBoost entry was not stored for certain:
+    /// OpenBlade turned HyperBoost on, and `journal` does not name the entry
+    /// (`Storage::ownership_unknown`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    entry_unrecorded: bool,
     configuration_failed: bool,
     configuration_changed: bool,
     // The saved configuration could not be read after a change was confirmed
@@ -1145,6 +1153,11 @@ impl Storage {
                 quarantined: journal_unread,
                 refused,
                 journal_unread,
+                #[cfg(all(
+                    feature = "service-hyperboost-v1",
+                    feature = "service-profile-triggers-v1"
+                ))]
+                entry_unrecorded: false,
                 configuration_failed: false,
                 configuration_changed: false,
                 configuration_unread: false,
@@ -1202,14 +1215,17 @@ impl Storage {
         }
         read(self)
     }
-    /// Whether the journal that says what native owns could not be read, so
-    /// neither yes nor no is known (`State::journal_unread`).
+    /// Whether the journal cannot say what native owns: it could not be read
+    /// (`State::journal_unread`), or the row that names an entry may be missing
+    /// from it (`State::entry_unrecorded`).
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
     ))]
     pub(super) fn ownership_unknown(&self) -> bool {
-        self.state.lock().is_ok_and(|s| s.journal_unread)
+        self.state
+            .lock()
+            .is_ok_and(|s| s.journal_unread || s.entry_unrecorded)
     }
     /// Whether the saved configuration reads as refused now, by whichever
     /// writer damaged it.
@@ -2757,6 +2773,13 @@ impl Storage {
         };
         if let Err(error) = result {
             s.quarantined = true;
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            {
+                s.entry_unrecorded = enters && progress == Progress::Confirmed;
+            }
             // Only a new Prepared append establishes this local failure cause.
             // Staging or publication may already have left durable bytes.
             // Existing unresolved history cannot reach this append.

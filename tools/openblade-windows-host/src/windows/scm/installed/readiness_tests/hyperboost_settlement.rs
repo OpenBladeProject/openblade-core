@@ -6,12 +6,21 @@
 //! Service, and Stop succeeds because nothing was left on.
 use super::*;
 use crate::installed::readiness::{
-    ownership::durable::fixture::OwnerRoot, tests::mutation::refused_stores::unknown_member,
+    ownership::durable::{
+        continuity::{Unclean, clean_end, hyperboost_disowned},
+        fixture::OwnerRoot,
+    },
+    tests::mutation::{refused_stores::unknown_member, run_of},
 };
+use crate::native_package::Undrained;
+use crate::windows_protected_path::oplock_tests::undisturbed;
 
 const SETTLED: [(i64, u64); 2] = [(100, 0), (100, 6)];
 const JOURNAL: &str = "thermal-mutation.journal";
 const SEGMENT: usize = crate::thermal_history::SEGMENT;
+const CONFIRMED: u8 = 5;
+const FANS_IN_DOUBT: &str = "Fan submission remains unresolved at Stop.";
+const UNNAMED: &str = "HyperBoost was not exited at Stop: the journal can't say whether OpenBlade turned it on; evidence is retained.";
 
 /// The files a process leaves that ended in the HyperBoost it owns.
 async fn left_owned(refused: bool) -> MemoryFiles {
@@ -263,76 +272,206 @@ async fn a_settlement_without_room_or_over_a_doubt_changes_nothing() {
     assert_eq!(files.read(JOURNAL).unwrap().unwrap(), doubt);
 }
 
-/// A settlement the lease did not record is not an error: neither ends the
-/// Service nor fails its Stop, because nothing of OpenBlade's was left on. It
-/// has no room, its store is in doubt, or its write fails before anything is
-/// published. The Stop then leaves its drain record beside an entry whose
-/// HyperBoost somebody else may turn on, and the next start leaves that alone
-/// (`continuity::hyperboost_disowned`).
+/// What the next start decides over the owner store on files, in the directory
+/// `tag`: whether the last process before it retired its run, and whether it
+/// takes HyperBoost over. Each of `processes` is a generation and the journal it
+/// left. `drained` says whether the last one left its drain record.
+fn next_start(
+    tag: &str,
+    processes: &[(u8, &[u8])],
+    drained: bool,
+) -> (bool, Result<bool, Unclean>) {
+    let last = run_of(&[processes.last().unwrap().0; 32]);
+    let undrained: &[&str] = if drained { &[] } else { &[&last.process] };
+    let undrained = Undrained::of(undrained);
+    undisturbed(|| {
+        let root = OwnerRoot::new(tag);
+        let (mut retired, mut before) = (Ok(()), None);
+        for (generation, journal) in processes {
+            let mut store = root.store().ok()?;
+            store.activate_injected(run_of(&[*generation; 32])).ok()?;
+            if before != Some(*journal) {
+                store.journal_replace(before, journal).ok()?;
+            }
+            before = Some(*journal);
+            retired = store.retire_unhurried();
+            // Another program had a record open.
+            if retired.as_ref().is_err_and(|e| e.raw_os_error().is_some()) {
+                return None;
+            }
+        }
+        let mut store = root.store().ok()?;
+        let clean = clean_end(&undrained, &mut store);
+        let latest = (Some(last.process.as_str()), &undrained);
+        let disowned = hyperboost_disowned(&clean, latest, &last.epoch, &store);
+        Some((retired.is_ok(), clean.map(|_| !disowned)))
+    })
+}
+
+/// A settlement the lease did not record is not an error: it neither ends the
+/// Service nor fails the HyperBoost step of its Stop, because nothing of
+/// OpenBlade's was left on. It has no room, its store is in doubt, or its write
+/// fails before anything is published. The next start leaves the HyperBoost that
+/// somebody else turned on since alone where the whole Stop succeeded
+/// (`continuity::hyperboost_disowned`). A process that ran a fan step, as every
+/// one that reconciled its user outside HyperBoost did, fails its Stop over a
+/// store in doubt. The next start then takes the entry over, as managed's would.
 #[tokio::test]
-async fn an_unrecorded_settlement_under_the_lease_passes_no_hyperboost_on() {
-    use crate::installed::readiness::ownership::durable::continuity::{
-        clean_end, hyperboost_disowned,
-    };
-    use crate::installed::readiness::tests::mutation::run_of;
-    use crate::native_package::Undrained;
-    use crate::windows_protected_path::oplock_tests::undisturbed;
-    let forms: [(&str, Change); 3] = [
-        ("no room", |rig| {
+async fn an_unrecorded_settlement_passes_hyperboost_on_only_with_a_failed_stop() {
+    let forms: [(&str, bool, Change); 3] = [
+        ("no room", false, |rig| {
             rig.runtime.captured_for_tests().reserve_for_tests(SEGMENT);
         }),
-        ("a store in doubt", |rig| {
+        ("a store in doubt", true, |rig| {
             rig.runtime.captured_for_tests().quarantine_for_tests();
         }),
-        ("a failed write", |rig| {
+        ("a failed write", true, |rig| {
             rig.files.fail_row.store(6, Ordering::Release);
         }),
     ];
-    for (form, skip) in forms {
-        let files = left_owned(false).await;
-        let bytes = files.read(JOURNAL).unwrap().unwrap();
-        let rig = started(files, SELECTOR_HYPERBOOST, |rig| {
-            rig.custody.generation.store(8, Ordering::Release);
-        })
-        .await;
-        ticks(&rig).await;
-        assert!(rig.reader.mutation_activated(), "{form}");
-        skip(&rig);
-        rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
-        observed(&rig, 95).await;
-        suspend(&rig);
-        ticks(&rig).await;
-        assert!(rows_after(&rig, 0).last() != Some(&(100, 6)), "{form}");
-        rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
-        let before = writes(&rig);
-        stop(&rig).await.unwrap_or_else(|e| panic!("{form}: {e}"));
-        assert_eq!(writes(&rig), before, "{form}");
-        let left = rig.files.read(JOURNAL).unwrap().unwrap();
-        assert!(left == bytes && owns_any(&rig), "{form}");
+    for (form, doubt, skip) in forms {
+        for fan_step in [false, true] {
+            let case = format!("{form}, fan step {fan_step}");
+            let rig = if fan_step {
+                owned_with_cleanup().await
+            } else {
+                started(left_owned(false).await, SELECTOR_HYPERBOOST, |rig| {
+                    rig.custody.generation.store(8, Ordering::Release);
+                })
+                .await
+            };
+            let bytes = rig.files.read(JOURNAL).unwrap().unwrap();
+            let rows = rows_after(&rig, 0).len();
+            ticks(&rig).await;
+            assert!(rig.reader.mutation_activated(), "{case}");
+            skip(&rig);
+            rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+            observed(&rig, 95).await;
+            suspend(&rig);
+            ticks(&rig).await;
+            assert!(rows_after(&rig, rows).is_empty(), "{case}");
+            rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
+            let before = writes(&rig);
+            let stopped = stop(&rig).await;
+            assert_eq!(writes(&rig), before, "{case}");
+            let left = rig.files.read(JOURNAL).unwrap().unwrap();
+            assert!(left == bytes && owns_any(&rig), "{case}");
+            let said = stopped.err().map(|error| error.to_string());
+            let fails = (fan_step && doubt).then_some(FANS_IN_DOUBT);
+            assert_eq!(said.as_deref(), fails, "{case}");
+            // The process that ran the fan step entered HyperBoost itself.
+            let processes: &[(u8, &[u8])] = if fan_step {
+                &[(7, &left)]
+            } else {
+                &[(7, &bytes), (8, &left)]
+            };
+            for drained in [true, false] {
+                let decided = next_start("hyperboost-unrecorded", processes, drained);
+                assert_eq!(decided, (true, Ok(!drained)), "{case}, {drained}");
+            }
+        }
+    }
+}
 
-        // The next start, over the owner store that this process left.
-        let run = run_of(&[8; 32]);
-        let latest = Some(run.process.as_str());
-        let taken_over = |undrained: &Undrained| {
-            undisturbed(|| {
-                let root = OwnerRoot::new("hyperboost-unrecorded");
-                let mut store = root.store().ok()?;
-                store.activate_injected(run_of(&[7; 32])).ok()?;
-                store.journal_replace(None, &left).ok()?;
-                store.retire_unhurried().ok()?;
-                drop(store);
-                let mut store = root.store().ok()?;
-                store.activate_injected(run.clone()).ok()?;
-                store.retire_unhurried().ok()?;
-                let clean = clean_end(undrained, &mut store);
-                clean
-                    .is_ok()
-                    .then(|| !hyperboost_disowned(&clean, (latest, undrained), &run.epoch, &store))
+/// HyperBoost turned on by this process, whose Confirmed row the store could
+/// not store for certain: the journal on files names the entry, or ends before
+/// it. Neither the store nor a boundary can act on it, so the Stop names it and
+/// fails, and the next start takes the entry over or stays recovery-only. A
+/// reading that shows HyperBoost off ends the doubt. The process took an
+/// earlier entry over and ran no fan step, whose own failure would hide this.
+#[tokio::test]
+async fn a_stop_names_an_entry_whose_last_row_was_not_stored() {
+    for published in [true, false] {
+        for ended in [false, true] {
+            let case = format!("published {published}, ended {ended}");
+            let files = left_owned(false).await;
+            let entered = files.read(JOURNAL).unwrap().unwrap();
+            let rig = started(files, SELECTOR_HYPERBOOST, |rig| {
+                rig.custody.generation.store(8, Ordering::Release);
             })
+            .await;
+            ticks(&rig).await;
+            let off = hyperboost(&rig, 2, false).await;
+            assert_eq!(off["result"]["status"], 1, "{case}: {off}");
+            let row = if published { ROW_PUBLISHED } else { 0 } + CONFIRMED;
+            rig.files.fail_row.store(row, Ordering::Release);
+            let on = hyperboost(&rig, 3, true).await;
+            rig.files.fail_row.store(0, Ordering::Release);
+            assert_eq!(on["result"]["status"], 2, "{case}: {on}");
+            assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{case}");
+            let store = rig.runtime.captured_for_tests();
+            assert!(store.pending() && !store.owns_hyperboost(), "{case}");
+            assert_eq!(owns_any(&rig), published, "{case}");
+            let before = writes(&rig);
+            if ended {
+                rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+                observed(&rig, 97).await;
+                rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
+            }
+            unplug(&rig);
+            ticks(&rig).await;
+            let stopped = stop(&rig).await;
+            assert_eq!(writes(&rig), before, "{case}");
+            let said = stopped.as_ref().err().map(|error| error.to_string());
+            assert_eq!(said.as_deref(), (!ended).then_some(UNNAMED), "{case}");
+            let left = rig.files.read(JOURNAL).unwrap().unwrap();
+            let processes: [(u8, &[u8]); 2] = [(7, &entered), (8, &left)];
+            let decided = next_start("hyperboost-unnamed", &processes, stopped.is_ok());
+            let expected = if published {
+                (true, Ok(!ended))
+            } else {
+                (false, Err(Unclean::ThermalUnsettled))
+            };
+            assert_eq!(decided, expected, "{case}");
+        }
+    }
+}
+
+/// Only the last row of an entry leaves the ownership unknown. A row before it
+/// leaves the entry open on files, and another preset owns nothing.
+#[test]
+fn only_an_entrys_confirmed_row_leaves_the_ownership_unknown() {
+    use openblade_domain::thermal_mutation::{Destination, Preset, Progress};
+    const CHAIN: [Progress; 6] = [
+        Progress::Prepared,
+        Progress::FirstIntent,
+        Progress::FirstAcknowledged,
+        Progress::SecondIntent,
+        Progress::SecondAcknowledged,
+        Progress::Confirmed,
+    ];
+    let preset = Destination::Preset(Preset::Performance);
+    for (destination, stored, unknown) in [
+        (Destination::HyperBoost, 5, true),
+        (Destination::HyperBoost, 4, false),
+        (preset, 5, false),
+    ] {
+        let case = format!("{destination:?} after {stored} rows");
+        let files = MemoryFiles::default();
+        let storage = Storage::open(Box::new(files.clone()), SID).unwrap();
+        let owner = "7".repeat(64);
+        let intent = crate::native_owner_record::digest(b"null");
+        let record = |progress| {
+            let request = "aaaaaaaa-bbbb-cccc-dddd-000000000001";
+            storage.record(
+                request,
+                &owner,
+                destination,
+                &intent,
+                &None,
+                44,
+                7,
+                progress,
+                Instant::now(),
+            )
         };
-        // The Stop succeeded, so its process is not among the undrained.
-        assert!(!taken_over(&Undrained::of(&[])), "{form}");
-        assert!(taken_over(&Undrained::of(&[&run.process])), "{form}");
+        for progress in &CHAIN[..stored] {
+            record(*progress).unwrap();
+        }
+        files.fail_row.store(CHAIN[stored] as u8, Ordering::Release);
+        record(CHAIN[stored]).unwrap_err();
+        assert!(storage.pending(), "{case}");
+        assert_eq!(storage.ownership_unknown(), unknown, "{case}");
     }
 }
 
