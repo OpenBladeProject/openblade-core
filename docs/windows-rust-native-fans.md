@@ -602,7 +602,7 @@ twice, 250 ms apart, for a limit. It sends no setter.
 | The restore before a battery preset, once both of its setters may have been sent | The Balanced it writes, with Automatic fans | Closed. OpenBlade no longer owns HyperBoost. The next power change or request applies its mode |
 | HyperBoost, both setters acknowledged | HyperBoost, no other Razer controller was met, and no reading since the first setter showed another mode | Closed. OpenBlade owns it, so its exits apply |
 | HyperBoost, both setters acknowledged | HyperBoost, but another Razer controller was met or a reading since the first setter showed another mode | Closed. OpenBlade does not own it: it leaves HyperBoost on, and the user can turn it off |
-| HyperBoost, a setter without an acknowledgement | HyperBoost | Open until HyperBoost is off |
+| HyperBoost, a setter without an acknowledgement, or only the first of the two sent | HyperBoost | Closed. OpenBlade does not own it: it leaves HyperBoost on, and the user can turn it off |
 | HyperBoost | The earlier mode | Closed. OpenBlade owns none |
 | Exit from HyperBoost | The new mode, or HyperBoost still on | Closed. The ownership ends, or stays |
 | Charge limit or battery protection | The new policy | Closed, and handled as a confirmed change |
@@ -621,6 +621,15 @@ rows are one append, so no crash leaves the first one alone
 in this process or a later one. Two fans that differ are not another mode.
 `Tracker::submit_entry` starts this at the journaled intent of the setter. The
 entry's own last read, a status reading and either reading of a look count.
+
+After a setter without an acknowledgement, or between the two, no owner can be
+proved either. The entry's own Reconciled row then says that HyperBoost is on and
+nobody's: `reconciled.of` is 1, 2 or 3, the row counts as progress 6, and an
+earlier ownership ends with it. That is one row, and it needs no settlement
+beside it. Both setters of an entry write HyperBoost, so one that still takes
+effect changes nothing that was read, and the look waits until the driver holds
+none, so none comes after a later exit. Only a look writes this row. A reader
+older than it refuses the journal.
 
 The laptop can report the earlier charge limit for up to two seconds after a
 setter that landed, and the change's own confirmation reads on for 2.25 s. A look

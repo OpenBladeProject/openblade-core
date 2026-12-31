@@ -176,7 +176,15 @@
   "r7d100p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000007\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
   "r7d100p6": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000007\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":6}",
   "r5d1p4": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":4}",
-  "r5d1p5": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":5}"
+  "r5d1p5": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":5}",
+  "r4d100p90of1read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[7,0],[7,0]]}}",
+  "r4d100p90of2read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":2,\"observed\":[[7,0],[7,0]]}}",
+  "r4d100p90of3read7000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":3,\"observed\":[[7,0],[0,0]]}}",
+  "r4d100p90of3read0070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":3,\"observed\":[[0,0],[7,0]]}}",
+  "r4d100p90of3read7171": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":3,\"observed\":[[7,1],[7,1]]}}",
+  "r4d100p90of0read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":0,\"observed\":[[7,0],[7,0]]}}",
+  "r7d100p90of1read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000007\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[7,0],[7,0]]}}",
+  "r7d100p1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000007\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}"
  },
  "accepted": [{ "name": "manual after the first acknowledged setter", "rows": [ "m0", "m10", "m11", "mReconciled1"],
    "owned": true
@@ -398,7 +406,8 @@
    "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p90of4read7070", "r7d100p0", "r7d100p6"],
    "needs": "hyperboost",
    "owned": false,
-   "hyperBoost": false
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false, false, false, true, true, false]
   },
   {
    "name": "the user's exit of that HyperBoost",
@@ -406,6 +415,62 @@
    "needs": "hyperboost",
    "owned": false,
    "hyperBoost": false
+  },
+  {
+   "name": "HyperBoost after an entry cut in its first setter",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p90of1read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false]
+  },
+  {
+   "name": "HyperBoost after an entry cut between its setters",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p90of2read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false, false]
+  },
+  {
+   "name": "HyperBoost after an entry cut in its last setter",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false, false, false]
+  },
+  {
+   "name": "the user's exit of HyperBoost after a cut entry",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read7070", "r5d1p0", "r5d1p1", "r5d1p2", "r5d1p3", "r5d1p4", "r5d1p5"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false, false, false, false, false, false, false, false, false]
+  },
+  {
+   "name": "HyperBoost after a cut entry, then a HyperBoost request that sent nothing",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read7070", "r7d100p0", "r7d100p6"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false, false, false, false, false]
+  },
+  {
+   "name": "owned HyperBoost, then HyperBoost after a cut entry",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r7d100p0", "r7d100p1", "r7d100p90of1read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false, false, false, true, true, true, false]
+  },
+  {
+   "name": "owned HyperBoost that a look proved, the user's exit, then HyperBoost after a cut entry",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p90of4read7070", "r5d1p0", "r5d1p1", "r5d1p2", "r5d1p3", "r5d1p4", "r5d1p5", "r7d100p0", "r7d100p1", "r7d100p90of1read7070"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false,
+   "hyperBoostAfter": [false, false, false, false, false, true, true, true, true, true, true, false, false, false, false]
   }
  ],
  "refused": [{ "name": "manual without the setter acknowledgement", "rows": [ "m0", "m10", "mReconciled12"]
@@ -611,11 +676,6 @@
    "rows": ["t0", "t70", "t90"]
   },
   {
-   "name": "HyperBoost without the last acknowledgement",
-   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read7070"],
-   "needs": "hyperboost"
-  },
-  {
    "name": "HyperBoost with manual fans",
    "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p90of4read7171"],
    "needs": "hyperboost"
@@ -628,6 +688,41 @@
   {
    "name": "an entry's row beside the settlement of its ownership, without a Prepared row",
    "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p90of4read7070", "r7d100p6"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost on the first fan after a cut entry",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read7000"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost on the second fan after a cut entry",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read0070"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost with manual fans after a cut entry",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of3read7171"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost of an earlier step of an entry than the open row",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of1read7070"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost of a cut entry over its last acknowledgement",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p90of3read7070"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost of an acknowledged entry over a cut one",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p90of4read7070"],
+   "needs": "hyperboost"
+  },
+  {
+   "name": "HyperBoost before the first setter of an entry",
+   "rows": ["r4d100p0", "r4d100p90of0read7070"],
    "needs": "hyperboost"
   }
  ]

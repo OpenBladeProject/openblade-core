@@ -625,7 +625,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] active = Owner(files, record, new string('7', 64));
         var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         var accepted = v.GetProperty("accepted").EnumerateArray().ToArray();
-        Assert.True(accepted.Length >= 39);
+        Assert.True(accepted.Length >= 46);
         foreach (var c in accepted)
         {
             string name = c.GetProperty("name").GetString()!;
@@ -638,6 +638,19 @@ public sealed class NativeThermalHistoryTests : IDisposable
             // Schema 2 hands back HyperBoost that a look proved OpenBlade's own.
             bool entered = c.TryGetProperty("hyperBoost", out var hyperBoost) && hyperBoost.GetBoolean();
             Assert.True(history.OwnedHyperBoost is null != entered && history.OwnedHyperBoost is null or { Family: "hyperBoost", Progress: 5 }, name);
+            // Who owns HyperBoost after each of its rows, as the Rust reader says it.
+            if (c.TryGetProperty("hyperBoostAfter", out var after))
+            {
+                byte[] all = Bytes(Journal(c));
+                int end = 0;
+                foreach (var owns in after.EnumerateArray())
+                {
+                    end += all.AsSpan(end).IndexOf((byte)'\n') + 1;
+                    Thermal(files, all[..end]);
+                    Assert.True(WindowsNativeThermalHistory.Read(files, [original], original).OwnedHyperBoost is null != owns.GetBoolean(), $"{name}: {end}");
+                }
+                Assert.Equal(all.Length, end);
+            }
             if (c.GetProperty("owned").GetBoolean())
             {
                 Assert.True(handback.OwnedFan is { Family: "fan", Progress: 30, FanMode: "Fixed" }, name);
@@ -651,22 +664,25 @@ public sealed class NativeThermalHistoryTests : IDisposable
                 using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
             }
         }
-        // The three rows that close an entry on HyperBoost of nobody known come in one append. A cut of its
+        // The rows that close an entry on HyperBoost of nobody known come in one append. A cut of its
         // stage at any byte leaves the open row, and never an owner.
-        byte[] unowned = Bytes(Journal(accepted.Single(c => c.GetProperty("name").GetString() == "HyperBoost that may be somebody else's after an entry")));
-        int open = unowned.Length;
-        for (int row = 0; row < 3; row++) { open = unowned.AsSpan(0, open - 1).LastIndexOf((byte)'\n') + 1; }
-        Thermal(files, unowned[..open]);
         string stage = Path.Combine(files.Root, "owner", "thermal-mutation.journal.pending");
-        for (int cut = 0; cut <= unowned.Length; cut++)
+        foreach ((string name, int added, int progress) in new[] { ("HyperBoost that may be somebody else's after an entry", 3, 4), ("HyperBoost after an entry cut in its last setter", 1, 3) })
         {
-            File.WriteAllBytes(stage, unowned[..cut]);
-            var history = WindowsNativeThermalHistory.Read(files, [original], original);
-            Assert.True(history.OwnedHyperBoost is null && history.Handback is { Pending: { Family: "hyperBoost", Progress: 4 }, AbandonedPrepared: null }, $"{cut}");
+            byte[] unowned = Bytes(Journal(accepted.Single(c => c.GetProperty("name").GetString() == name)));
+            int open = unowned.Length;
+            for (int row = 0; row < added; row++) { open = unowned.AsSpan(0, open - 1).LastIndexOf((byte)'\n') + 1; }
+            Thermal(files, unowned[..open]);
+            for (int cut = 0; cut <= unowned.Length; cut++)
+            {
+                File.WriteAllBytes(stage, unowned[..cut]);
+                var history = WindowsNativeThermalHistory.Read(files, [original], original);
+                Assert.True(history.OwnedHyperBoost is null && history.Handback is { Pending: { Family: "hyperBoost" } pending, AbandonedPrepared: null } && pending.Progress == progress, $"{name}: {cut}");
+            }
+            File.Delete(stage);
         }
-        File.Delete(stage);
         var refused = v.GetProperty("refused").EnumerateArray().ToArray();
-        Assert.True(refused.Length >= 55);
+        Assert.True(refused.Length >= 61);
         foreach (var c in refused)
         {
             string name = c.GetProperty("name").GetString()!;

@@ -757,7 +757,7 @@ mod tests {
         let read = |bytes: &[u8]| crate::thermal_history::rows(bytes, |_, _| Ok(()));
         let known = |case: &Value| case.get("needs").is_none() || cfg!(feature = "hyperboost");
         let accepted = v["accepted"].as_array().unwrap();
-        assert!(accepted.len() >= 39);
+        assert!(accepted.len() >= 46);
         for case in accepted {
             let bytes = journal(case);
             if !known(case) {
@@ -778,6 +778,19 @@ mod tests {
                 "{}",
                 case["name"]
             );
+            // Who owns HyperBoost after each of its rows, as the managed reader
+            // says it.
+            #[cfg(feature = "hyperboost")]
+            if let Some(after) = case.get("hyperBoostAfter") {
+                let mut end = 0;
+                let mut owns = Vec::new();
+                for line in bytes.split_inclusive(|b| *b == b'\n') {
+                    end += line.len();
+                    let owned = crate::thermal_history::hyperboost_owned(&bytes[..end]);
+                    owns.push(Value::Bool(owned.unwrap()));
+                }
+                assert_eq!(*after, Value::Array(owns), "{}", case["name"]);
+            }
             // Rust writes the row the vector holds, byte for byte.
             for line in bytes.split_inclusive(|b| *b == b'\n') {
                 let entry: crate::thermal_history::Entry = serde_json::from_slice(line).unwrap();
@@ -811,7 +824,7 @@ mod tests {
             );
         }
         let refused = v["refused"].as_array().unwrap();
-        assert!(refused.len() >= 55);
+        assert!(refused.len() >= 61);
         for case in refused.iter().filter(|case| known(case)) {
             let bytes = journal(case);
             assert!(read(&bytes).is_err(), "{}", case["name"]);

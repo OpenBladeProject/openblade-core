@@ -220,36 +220,125 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
             assert_eq!(rows_after(&rig, rows), UNOWNED, "{seen:?}");
             assert!(!pending(&rig) && !owns(&rig), "{seen:?}");
             assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
-            let (from, rows) = (sent(&rig), journal(&rig).len());
-            if let Some((boundary, cross)) = crossed {
-                let case = format!("{seen:?}, {boundary}");
-                #[cfg(feature = "service-lighting-policy-v1")]
-                super::display_off::watched(&rig).await;
-                cross(&rig);
-                super::settlement::ticks(&rig).await;
-                assert_eq!(journal(&rig).len(), rows, "{case}");
-                stop(&rig).await.unwrap();
-                assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{case}");
-                assert_eq!(journal(&rig).len(), rows, "{case}");
-                assert!(!owns(&rig), "{case}");
-                // The next process finds it on and leaves it, too.
-                let next = restarted_at(rig.files.clone(), SELECTOR_HYPERBOOST).await;
-                super::settlement::ticks(&next).await;
-                assert!(!owns(&next) && !pending(&next), "{case}");
-                let from = sent(&next);
-                stop(&next).await.unwrap();
-                assert_eq!(mode_setters(&next, from), Vec::<Vec<u8>>::new(), "{case}");
-                assert_eq!(selectors(&next), [SELECTOR_HYPERBOOST; 2], "{case}");
-            } else {
-                // The user's own exit, as from any HyperBoost.
-                let out = hyperboost(&rig, 9, false).await;
-                assert_eq!(out["result"]["status"], 1, "{seen:?}: {out}");
-                assert_eq!(selectors(&rig), [SELECTOR_PERFORMANCE; 2], "{seen:?}");
-                assert!(!pending(&rig) && !owns(&rig), "{seen:?}");
-                continue;
-            }
-            assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new(), "{seen:?}");
+            leaves_it_to_the_user(&rig, crossed, &format!("{seen:?}")).await;
         }
+    }
+}
+/// HyperBoost that a look found and nobody owns: no boundary, no Stop and no
+/// later process leaves it, and the user can.
+async fn leaves_it_to_the_user(rig: &Rig, crossed: Option<(&str, Change)>, case: &str) {
+    let (from, rows) = (sent(rig), journal(rig).len());
+    let Some((boundary, cross)) = crossed else {
+        // The user's own exit, as from any HyperBoost.
+        let out = hyperboost(rig, 9, false).await;
+        assert_eq!(out["result"]["status"], 1, "{case}: {out}");
+        assert_eq!(selectors(rig), [SELECTOR_PERFORMANCE; 2], "{case}");
+        assert!(!pending(rig) && !owns(rig), "{case}");
+        return;
+    };
+    let case = format!("{case}, {boundary}");
+    #[cfg(feature = "service-lighting-policy-v1")]
+    super::display_off::watched(rig).await;
+    cross(rig);
+    super::settlement::ticks(rig).await;
+    assert_eq!(journal(rig).len(), rows, "{case}");
+    stop(rig).await.unwrap();
+    assert_eq!(selectors(rig), [SELECTOR_HYPERBOOST; 2], "{case}");
+    assert_eq!(journal(rig).len(), rows, "{case}");
+    assert!(!owns(rig), "{case}");
+    // The next process finds it on and leaves it, too.
+    let next = restarted_at(rig.files.clone(), SELECTOR_HYPERBOOST).await;
+    super::settlement::ticks(&next).await;
+    assert!(!owns(&next) && !pending(&next), "{case}");
+    let at = sent(&next);
+    stop(&next).await.unwrap();
+    assert_eq!(mode_setters(&next, at), Vec::<Vec<u8>>::new(), "{case}");
+    assert_eq!(selectors(&next), [SELECTOR_HYPERBOOST; 2], "{case}");
+    assert_eq!(mode_setters(rig, from), Vec::<Vec<u8>>::new(), "{case}");
+}
+
+/// An entry that stopped at `of`: after a setter without its acknowledgement (1
+/// and 3), or between its two setters (2). HyperBoost is on both fans, and no
+/// reading since the first setter showed another mode.
+async fn unacknowledged(of: u64) -> Rig {
+    let rig = applied_game().await;
+    cleanup(&rig);
+    let actual = {
+        let mut state = rig.port.state.lock().unwrap();
+        state.writes = 0;
+        if of == 2 {
+            state.change_power = Some((state.power_reads + 3, 0));
+        } else {
+            state.corrupt_ack = Some(of.div_ceil(2) as usize);
+        }
+        state.actual
+    };
+    let out = hyperboost(&rig, 1, true).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        assert_eq!(state.writes as u64, of.div_ceil(2), "{of}");
+        (state.change_power, state.corrupt_ack) = (None, None);
+        state.actual = actual;
+        state.selectors = [SELECTOR_HYPERBOOST; 2];
+    }
+    left_open(&rig, of);
+    rig
+}
+
+/// HyperBoost that a look finds after a setter without its acknowledgement
+/// closes the entry with one row that names no owner, whichever step it stopped
+/// at: OpenBlade never leaves that HyperBoost, and the user can.
+#[tokio::test]
+async fn an_unacknowledged_entry_closes_without_an_owner() {
+    for of in 1..=3 {
+        for &crossed in CROSSED {
+            let rig = unacknowledged(of).await;
+            let rows = journal(&rig).len();
+            look_until_closed(&rig).await;
+            assert_eq!(rows_after(&rig, rows), UNOWNED[..1], "{of}");
+            let observed = [[SELECTOR_HYPERBOOST, 0]; 2];
+            let read = json!({"of": of, "observed": observed});
+            assert_eq!(journal(&rig).last().unwrap()["reconciled"], read);
+            assert!(!pending(&rig) && !owns(&rig), "{of}");
+            assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
+            // The entry reserved more than this row needs.
+            let bytes = rig.files.read("thermal-mutation.journal").unwrap().unwrap();
+            let reserved = rig.files.last_reservation.load(Ordering::Acquire);
+            assert!(reserved >= bytes.len(), "{reserved}");
+            leaves_it_to_the_user(&rig, crossed, &format!("{of}")).await;
+        }
+    }
+}
+
+/// A HyperBoost that OpenBlade owned, which the user left and turned on again
+/// with a change that stopped, is no longer owned: the laptop had left the first
+/// one when the second began, whether by itself or by OpenBlade's exit.
+#[tokio::test]
+async fn an_unacknowledged_entry_ends_an_earlier_owner() {
+    for exits in [false, true] {
+        let rig = owned_with_cleanup().await;
+        if exits {
+            let out = hyperboost(&rig, 3, false).await;
+            assert_eq!(out["result"]["status"], 1, "{out}");
+        } else {
+            rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+            observed(&rig, 1).await;
+        }
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            state.writes = 0;
+            state.corrupt_ack = Some(2);
+        }
+        let out = hyperboost(&rig, 2, true).await;
+        assert_eq!(out["result"]["status"], 2, "{out}");
+        rig.port.state.lock().unwrap().corrupt_ack = None;
+        left_open(&rig, 3);
+        let rows = journal(&rig).len();
+        look_until_closed(&rig).await;
+        assert_eq!(rows_after(&rig, rows), UNOWNED[..1], "{exits}");
+        assert!(!pending(&rig) && !owns(&rig), "{exits}");
+        leaves_it_to_the_user(&rig, CROSSED[1], "an earlier owner").await;
     }
 }
 /// The rows that close such an entry: its Reconciled one, and an end of the
@@ -390,10 +479,13 @@ async fn fans_that_differ_are_no_reading_out_of_hyperboost() {
 /// not where it names no owner. Nothing is sent after it, and the Stop fails.
 #[tokio::test]
 async fn a_look_whose_row_was_not_stored_leaves_an_entry_in_doubt() {
-    for (owned, last) in [(true, 90), (false, 6)] {
+    // A proved entry, a contradicted one and an unacknowledged one.
+    for (owned, last, acknowledged) in [(true, 90, true), (false, 6, true), (false, 90, false)] {
         for published in [false, true] {
-            let case = format!("owned {owned}, published {published}");
-            let rig = if owned {
+            let case = format!("owned {owned}, last {last}, published {published}");
+            let rig = if !acknowledged {
+                unacknowledged(3).await
+            } else if owned {
                 unread_entry().await
             } else {
                 contradicted().await

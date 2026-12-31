@@ -346,7 +346,8 @@ internal sealed class WindowsNativeThermalHistory
     };
     // thermal_mutation.rs reconciles: both fans Automatic under one selector. A mode other than
     // HyperBoost confirms the row (5), or ends a HyperBoost entry that left nothing (6).
-    // HyperBoost confirms only an entry whose every setter was acknowledged.
+    // HyperBoost confirms only an entry whose every setter was acknowledged. After any other step
+    // of an entry it is on and nobody's (6), and after another change an earlier owner keeps it (6).
     private static byte PerformanceReconciles(int destination, JsonElement reading)
     {
         var (of, selector, manual) = WindowsNativeFanHistory.Look(reading);
@@ -355,8 +356,7 @@ internal sealed class WindowsNativeThermalHistory
         return selector switch
         {
             0 or (>= 2 and <= 6) => (byte)(entry ? 6 : 5),
-            HyperBoostSelector when !entry => 6,
-            HyperBoostSelector when of == 4 => 5,
+            HyperBoostSelector => (byte)(entry && of == 4 ? 5 : 6),
             _ => throw Denied(),
         };
     }

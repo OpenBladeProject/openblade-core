@@ -432,7 +432,9 @@ pub fn valid_progress(destination: i32, progress: u8) -> bool {
 /// - Any other mode: Confirmed. HyperBoost is not on, so an owner of it ends.
 ///   For a HyperBoost entry, KnownNotSubmitted: the entry left nothing.
 /// - HyperBoost: an entry whose every setter was acknowledged is Confirmed
-///   and owns it. A reading alone never makes an owner. For any other
+///   and owns it. A reading alone never makes an owner, so after a setter
+///   without its acknowledgement the entry is KnownNotSubmitted: HyperBoost is
+///   on, and OpenBlade owns none, nor any it owned before. For any other
 ///   destination, KnownNotSubmitted: an earlier owner still owns it.
 #[cfg(feature = "thermal-history")]
 pub fn reconciles(destination: i32, reading: &crate::fan_history::Reconciled) -> Option<u8> {
@@ -450,8 +452,10 @@ pub fn reconciles(destination: i32, reading: &crate::fan_history::Reconciled) ->
     let progress = match selector {
         0 | 2..=6 if entry => Progress::KnownNotSubmitted,
         0 | 2..=6 => Progress::Confirmed,
-        HYPERBOOST_SELECTOR if !entry => Progress::KnownNotSubmitted,
-        HYPERBOOST_SELECTOR if of == Progress::SecondAcknowledged as u8 => Progress::Confirmed,
+        HYPERBOOST_SELECTOR if entry && of == Progress::SecondAcknowledged as u8 => {
+            Progress::Confirmed
+        }
+        HYPERBOOST_SELECTOR => Progress::KnownNotSubmitted,
         _ => return None,
     };
     Some(progress as u8)
@@ -1034,6 +1038,33 @@ mod tests {
             assert!(!progress_follows(100, 0, progress));
         }
         assert_eq!(Progress::chain(100), None);
+    }
+    /// HyperBoost after an entry names OpenBlade as its owner only where both
+    /// setters were acknowledged. After every other step it is nobody's.
+    #[cfg(all(feature = "thermal-history", feature = "hyperboost"))]
+    #[test]
+    fn only_an_acknowledged_entry_owns_the_hyperboost_it_reads() {
+        for of in 0..=u8::MAX {
+            let read = |observed| {
+                let reading = crate::fan_history::Reconciled { of, observed };
+                reconciles(HYPERBOOST, &reading)
+            };
+            let expected = match of {
+                1..=3 => Some(6),
+                4 => Some(5),
+                _ => None,
+            };
+            assert_eq!(read([[7, 0]; 2]), expected, "{of}");
+            assert_eq!(read([[0, 0]; 2]), expected.map(|_| 6), "{of}");
+            for other in [
+                [[7, 0], [0, 0]],
+                [[0, 0], [7, 0]],
+                [[7, 1]; 2],
+                [[7, 0], [7, 1]],
+            ] {
+                assert_eq!(read(other), None, "{of} {other:?}");
+            }
+        }
     }
     /// A reading closes only a stop between a destination's own setters.
     #[cfg(feature = "thermal-history")]

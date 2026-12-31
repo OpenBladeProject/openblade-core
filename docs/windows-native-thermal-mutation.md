@@ -906,7 +906,12 @@ Native differs from managed here in these ways:
   with a HyperBoost row settled Confirmed and no later performance row
   settled Confirmed for another destination, nor a later HyperBoost row
   settled KnownNotSubmitted (`thermal_history::hyperboost_owned`,
-  `Storage::owns_hyperboost`). Managed holds `ownsHyperBoost` in memory beside
+  `Storage::owns_hyperboost`). A Reconciled row counts as what its reading
+  proves (`Entry::stage`). So these rows end an ownership: a confirmed exit or
+  another confirmed mode, an exit that a look read out of HyperBoost, a
+  HyperBoost request that sent nothing (rows 0 and 6, which a settlement also
+  writes), an entry that a look read as another mode, and an entry that stopped
+  before its last acknowledgement and that a look read as HyperBoost. Managed holds `ownsHyperBoost` in memory beside
   its ownership journal. A HyperBoost reading native does not own stays
   external and excluded, as before. A rollover seals rows into a segment, and
   a session whose entry rolled out reads as not owned. So a fan or

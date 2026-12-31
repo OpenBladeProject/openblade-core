@@ -24,9 +24,13 @@
 //! the row closes with the settlement that ends the ownership it would name, in
 //! one append (`Storage::reconcile_unowned`): OpenBlade leaves that HyperBoost
 //! alone, and the user can still end it. The readings before the entry do not
-//! count, and two fans that differ say nothing. After a setter without an
-//! acknowledgement no reader admits a row for HyperBoost, so that one stays open
-//! until HyperBoost is off.
+//! count, and two fans that differ say nothing.
+//!
+//! After a setter without an acknowledgement it is the same, and the row itself
+//! says so (`thermal_mutation::reconciles`): one row, and no owner. Any of the
+//! entry's steps may be the last one written. Both of its setters write
+//! HyperBoost, so none that still takes effect changes what was read, and the
+//! look waits until the driver holds none, so none comes after a later exit.
 //!
 //! A charge limit can read as the earlier one for a while after its setter, so
 //! a look closes its row as unchanged only when the time the change's own
@@ -124,6 +128,8 @@ const MODE_DIFFERENT: &str = unsettled!(
     "The laptop reports neither the new mode nor the earlier one with automatic fans."
 );
 const HYPERBOOST_UNOWNED: &str = "OpenBlade's last performance change was interrupted. HyperBoost is on, but OpenBlade cannot tell that its own change turned it on. OpenBlade sends no performance, fan or battery commands until HyperBoost is off.";
+/// The stage of an entry's row that names OpenBlade as the owner.
+const OWNED: u8 = Progress::Confirmed as u8;
 /// Whether this build can close a row on HyperBoost that is not OpenBlade's.
 const SETTLES_UNOWNED: bool = cfg!(all(
     feature = "service-hyperboost-v1",
@@ -435,13 +441,14 @@ impl LookPermit {
                 own = performance
                     .and_then(|seen| Some((seen, written(seen, from, destination, self.of)?)));
                 unowned = entered
+                    && stage == Some(OWNED)
                     && (target.contested.load(Ordering::Acquire)
                         || self.left_since_submission(&closed.request));
                 let known = own.is_some()
                     || performance
                         .zip(from)
                         .is_some_and(|(seen, from)| unchanged(seen, from, destination));
-                if entered && (stage.is_none() || unowned && !SETTLES_UNOWNED) {
+                if unowned && !SETTLES_UNOWNED {
                     Some(HYPERBOOST_UNOWNED)
                 } else {
                     (!known || stage.is_none()).then_some(MODE_DIFFERENT)
@@ -483,6 +490,9 @@ impl LookPermit {
             feature = "service-profile-triggers-v1"
         )))]
         let _ = unowned;
+        if matches!(own, Some((_, Destination::HyperBoost))) && stage != Some(OWNED) {
+            return target.storage.reconcile_row(closed, self.admission.scope());
+        }
         #[cfg(all(
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"

@@ -374,7 +374,6 @@ mod hyperboost {
     use super::*;
 
     const HYPERBOOST: u8 = 7;
-    const UNOWNED: &str = "HyperBoost is on, but OpenBlade cannot tell that its own change turned it on. OpenBlade sends no performance, fan or battery commands until HyperBoost is off.";
 
     async fn switch(rig: &Rig, n: u32, enabled: bool) -> Value {
         rig.request(json!({"operation":"setHyperBoost","version":crate::service_status::PROTOCOL_VERSION,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
@@ -428,22 +427,29 @@ mod hyperboost {
     }
 
     /// A controller may have turned on what an acknowledged entry finds, so the
-    /// row closes with an end of the ownership it names.
+    /// row closes with an end of the ownership it names. After a setter without
+    /// an acknowledgement it names none.
     #[tokio::test]
     async fn a_contested_entry_closes_without_an_owner() {
-        let rig = entry(None).await;
+        contested(None, &[4, 90, 0, 6]).await;
+        contested(Some(1), &[1, 90]).await;
+        contested(Some(2), &[3, 90]).await;
+    }
+    async fn contested(n: Option<usize>, expected: &[u64]) {
+        let rig = entry(n).await;
+        let open = fan_rows(&rig).len() - 1;
         rig.custody.controller.store(true, Ordering::Release);
         look(&rig).await;
         rig.custody.controller.store(false, Ordering::Release);
         assert!(rig.storage.pending());
         fans(&rig, [HYPERBOOST; 2], [0; 2]);
         look_again(&rig).await;
-        let rows: Vec<Value> = fan_rows(&rig)[4..].to_vec();
+        let rows: Vec<Value> = fan_rows(&rig)[open..].to_vec();
         let rows: Vec<u64> = rows
             .iter()
             .map(|r| r["progress"].as_u64().unwrap())
             .collect();
-        assert_eq!(rows, [4, 90, 0, 6]);
+        assert_eq!(rows, expected);
         assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
         let out = switch(&rig, 2, false).await;
         assert_eq!(out["result"]["status"], 1, "{out}");
@@ -452,19 +458,32 @@ mod hyperboost {
 
     #[tokio::test]
     async fn an_unacknowledged_entry_owns_nothing() {
-        for n in [1, 2] {
+        for (n, on) in [(1, true), (2, true), (1, false), (2, false)] {
             let rig = entry(Some(n)).await;
             let rows = fan_rows(&rig);
-            fans(&rig, [HYPERBOOST; 2], [0; 2]);
+            // Nothing closes it but the earlier mode, or HyperBoost, on both fans
+            // and both Automatic.
+            for (selectors, manual) in [
+                ([HYPERBOOST, BALANCED], [0; 2]),
+                ([BALANCED, HYPERBOOST], [0; 2]),
+                ([HYPERBOOST; 2], [1; 2]),
+                ([HYPERBOOST; 2], [0, 1]),
+                ([PERFORMANCE; 2], [0; 2]),
+            ] {
+                fans(&rig, selectors, manual);
+                look_again(&rig).await;
+                assert_eq!(fan_rows(&rig), rows, "{n} {selectors:?}");
+                assert!(reason(&rig).ends_with(MODE_HELD), "{}", reason(&rig));
+                assert_eq!(controls_off(&rig).await, UNCONFIRMED);
+            }
+            let selector = if on { HYPERBOOST } else { BALANCED };
+            fans(&rig, [selector; 2], [0; 2]);
             look_again(&rig).await;
-            assert_eq!(fan_rows(&rig), rows, "{n}");
-            assert!(reason(&rig).ends_with(UNOWNED), "{}", reason(&rig));
-            assert!(!rig.storage.owns_hyperboost(), "{n}");
-            // Off again, the entry left nothing.
-            fans(&rig, [BALANCED; 2], [0; 2]);
-            look_again(&rig).await;
-            assert_eq!(last(&rig)["progress"], 90, "{n}");
+            assert_eq!(fan_rows(&rig).len(), rows.len() + 1);
+            let read = reading(2 * n as u8 - 1, [[selector, 0]; 2]);
+            assert_eq!(last(&rig)["reconciled"], read, "{n}");
             assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
+            assert_eq!(controls_off(&rig).await, 0);
             rig.stop().await;
         }
     }
