@@ -732,3 +732,62 @@ async fn a_saved_limit_refused_for_the_exit_is_applied_once_hyperboost_is_off() 
         stop(&rig).await.unwrap();
     }
 }
+
+/// A cancel that sent no setter keeps the room of its enable while it waits
+/// (`cancel_retry`), here at the last space the exit does not keep: whether it
+/// was refused before anything was sent, after its first readings, or after its
+/// Prepared row, which gives the room of the fresh-ID retry back
+/// (`Storage::restore_spent_claim`). The later cancel fits in it, and the exit
+/// keeps its own and still works.
+#[tokio::test]
+async fn a_waiting_cancel_and_the_exit_both_keep_their_room() {
+    let measured = owned_with(RESERVE * 2).await;
+    let on = full_charge(&measured, 901, true).await;
+    assert!(confirmed(&on), "{on}");
+    let needed = reservation(&measured);
+    for refusal in ["admission", "adapter", "prepared"] {
+        let rig = owned_with(RESERVE + needed).await;
+        let on = full_charge(&rig, 901, true).await;
+        assert!(confirmed(&on), "{on}");
+        let (reserved, rows, sent) = (charge_reserve(&rig), used(&rig), writes(&rig));
+        unplug(&rig);
+        match refusal {
+            "admission" => rig.custody.controller.store(true, Ordering::Release),
+            "adapter" => rig.port.state.lock().unwrap().actual = 15,
+            _ => {
+                let (custody, reads) = (rig.custody.clone(), AtomicUsize::new(0));
+                rig.port.state.lock().unwrap().battery_getter_hook =
+                    Some(Arc::new(move |command, _| {
+                        if command == 0x8f && reads.fetch_add(1, Ordering::AcqRel) == 1 {
+                            custody.controller.store(true, Ordering::Release);
+                        }
+                    }));
+            }
+        }
+        rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
+        rig.process_power_source().await.unwrap();
+        rig.custody.controller.store(false, Ordering::Release);
+        {
+            let mut port = rig.port.state.lock().unwrap();
+            port.battery_getter_hook = None;
+            port.actual = 0;
+        }
+        assert!(charging(&rig) && owns(&rig) && !rolled(&rig) && !pending(&rig));
+        assert_eq!(writes(&rig), sent, "{refusal}");
+        // Its own two rows are all that it used.
+        let used_by_cancel = used(&rig) - rows;
+        assert_eq!(used_by_cancel > 0, refusal == "prepared", "{refusal}");
+        let kept = charge_reserve(&rig);
+        assert!(kept > 0 && used_by_cancel + kept <= reserved, "{refusal}");
+        assert!(left(&rig) - kept >= RESERVE, "{refusal}");
+        rig.runtime.end_cancel_pace_for_tests();
+        rig.process_power_source().await.unwrap();
+        assert!(!charging(&rig) && charge_reserve(&rig) == 0, "{refusal}");
+        assert_eq!(writes(&rig), sent + 1, "{refusal}");
+        assert!(used(&rig) - rows <= reserved, "{refusal}");
+        assert!(owns(&rig) && !rolled(&rig) && !pending(&rig));
+        tick(&rig).await;
+        assert!(!owns(&rig) && !rolled(&rig) && !pending(&rig));
+        stop(&rig).await.unwrap();
+    }
+}

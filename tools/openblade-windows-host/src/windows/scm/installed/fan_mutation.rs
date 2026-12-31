@@ -1697,7 +1697,27 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
-        self.capture_scoped(sid, session, custody, false, Capture::Write)
+        self.capture_scoped(sid, session, custody, Purpose::Other, Capture::Write)
+    }
+    /// `capture` for an explicit request that writes: only it ends another
+    /// user's wait for a full-charge cancel (`Purpose::Request`).
+    pub(super) fn capture_request(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        self.capture_scoped(sid, session, custody, Purpose::Request, Capture::Write)
+    }
+    /// `capture_intent` for an explicit request that writes, as
+    /// `capture_request`. In low power it only stores, so it ends no wait.
+    pub(super) fn capture_change(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        self.capture_intent_for(sid, session, custody, Purpose::Request)
     }
     /// The capture of an explicit request, report or save that stores
     /// intent. While the low-power gate is set or the lifecycle is unknown,
@@ -1706,20 +1726,37 @@ impl Runtime {
     /// cross-user fan and temporary fences below. Its `Fresh` authorizes no
     /// read or write, so the request stores its intent and takes the
     /// low-power deferral; a reconciliation step always takes `capture`.
+    #[cfg_attr(
+        not(any(
+            all(feature = "service-lighting-v1", feature = "service-profiles-v1"),
+            feature = "service-fan-stop-v1",
+            feature = "service-profile-triggers-v1"
+        )),
+        allow(dead_code)
+    )]
     pub(super) fn capture_intent(
         &self,
         sid: &str,
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
-        let captured = self.capture(sid, session, custody.clone());
+        self.capture_intent_for(sid, session, custody, Purpose::Other)
+    }
+    fn capture_intent_for(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+        purpose: Purpose,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        let captured = self.capture_scoped(sid, session, custody.clone(), purpose, Capture::Write);
         #[cfg(feature = "service-profile-triggers-v1")]
         if captured
             .as_ref()
             .is_err_and(|error| !is_fatal_admission(error))
             && self.in_low_power()
         {
-            return self.capture_scoped(sid, session, custody, false, Capture::Storage);
+            return self.capture_scoped(sid, session, custody, purpose, Capture::Storage);
         }
         captured
     }
@@ -1737,7 +1774,7 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
-        self.capture_scoped(sid, session, custody, false, Capture::Frame)
+        self.capture_scoped(sid, session, custody, Purpose::Other, Capture::Frame)
     }
     /// An automatic lighting write's capture (`Capture::Lighting`,
     /// `Capture::Frame` or `Capture::BesideFrame`), which only the lighting
@@ -1750,7 +1787,7 @@ impl Runtime {
         custody: Arc<dyn ReadCustody>,
         capture: Capture,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
-        self.capture_scoped(sid, session, custody, false, capture)
+        self.capture_scoped(sid, session, custody, Purpose::Other, capture)
     }
     /// Whether another user's fan write has not joined or is pending, or that
     /// user still owes a manual-fan release: that user's store must stay cached.
@@ -1775,9 +1812,9 @@ impl Runtime {
     /// `capture`'s release of an ended temporary-charge owner, which frees a
     /// journal reservation and not the device, so an ended owner from another
     /// pair keeps refusing the save until a capture or `temporary_event_needed`
-    /// releases it, and one whose cancel waits until this user's write capture
-    /// gives it up (`capture_scoped`). The store's own transaction and
-    /// quarantine apply.
+    /// releases it, and one whose cancel waits until this user's explicit
+    /// request that writes gives it up (`capture_scoped`). The store's own
+    /// transaction and quarantine apply.
     #[cfg(any(
         feature = "service-firmware-override-v1",
         feature = "service-lighting-policy-v1"
@@ -1791,7 +1828,8 @@ impl Runtime {
         if self.fan_cross_user(sid, session) || self.temporary_cross_user(sid, session) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let (storage, fresh) = (self.factory)(sid, session, custody, Capture::Preferences)?;
+        let fresh = (self.factory.admit)(sid, session, custody.clone(), Capture::Preferences)?;
+        let storage = (self.factory.store)(sid, custody)?;
         fresh.verify_health()?;
         Ok(storage)
     }
@@ -1816,7 +1854,7 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<Arc<Storage>> {
-        self.capture_any(sid, session, custody, false, Capture::Storage)
+        self.capture_any(sid, session, custody, Purpose::Other, Capture::Storage)
             .map(|(store, _)| store)
     }
     /// The write capture of a status read, of an Automatic request that hands
@@ -1830,7 +1868,7 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
-        self.capture_any(sid, session, custody, false, Capture::Write)
+        self.capture_any(sid, session, custody, Purpose::Other, Capture::Write)
     }
     // Only explicit typed TFC false can select fresh same-SID recovery. This
     // never renews the old automatic proof or bypasses the shared fan fence.
@@ -1840,7 +1878,7 @@ impl Runtime {
         session: u32,
         custody: Arc<dyn ReadCustody>,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
-        self.capture_scoped(sid, session, custody, true, Capture::Write)
+        self.capture_scoped(sid, session, custody, Purpose::Cancel, Capture::Write)
     }
     /// The capture every writer and every request takes: a refused saved
     /// configuration admits none of them (managed
@@ -1850,10 +1888,10 @@ impl Runtime {
         sid: &str,
         session: u32,
         custody: Arc<dyn ReadCustody>,
-        explicit_cancel: bool,
+        purpose: Purpose,
         capture: Capture,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
-        let captured = self.capture_any(sid, session, custody, explicit_cancel, capture)?;
+        let captured = self.capture_any(sid, session, custody, purpose, capture)?;
         if captured.0.refused() {
             return Err(configuration_refused());
         }
@@ -1864,26 +1902,32 @@ impl Runtime {
         sid: &str,
         session: u32,
         custody: Arc<dyn ReadCustody>,
-        explicit_cancel: bool,
+        purpose: Purpose,
         capture: Capture,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
         self.reconcile_temporary_owner()?;
         if self.fan_cross_user(sid, session) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let recovery = explicit_cancel
+        let recovery = (purpose == Purpose::Cancel)
             .then(|| self.temporary_cancel_recovery(sid, &custody))
             .flatten();
         // A charge its own user still wants keeps another user out. One whose
-        // cancel only waits yields to a user this write capture admits.
+        // cancel only waits yields to an explicit request that writes.
         let foreign = self.temporary_cross_user(sid, session) && recovery.is_none();
-        if foreign && !(matches!(capture, Capture::Write) && self.cancel_waits()) {
+        let yields =
+            purpose != Purpose::Other && matches!(capture, Capture::Write) && self.cancel_waits();
+        if foreign && !yields {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let captured = (self.factory)(sid, session, custody, capture)?;
+        let fresh = (self.factory.admit)(sid, session, custody.clone(), capture)?;
+        // Before the store of another user can replace the cached one: the
+        // wait's reservation is released through its own user's store, and a
+        // refused release leaves that store cached for the next attempt.
         if foreign {
             self.give_up_waiting_cancel()?;
         }
+        let captured = ((self.factory.store)(sid, custody)?, fresh);
         if recovery
             .as_ref()
             .is_some_and(|storage| !Arc::ptr_eq(storage, &captured.0))
@@ -2008,7 +2052,7 @@ impl Runtime {
         let captured = if reconcile.is_some() {
             self.capture(&sid, caller.session, reader.custody())
         } else {
-            self.capture_intent(&sid, caller.session, reader.custody())
+            self.capture_change(&sid, caller.session, reader.custody())
         };
         let (storage, fresh) = match captured {
             Ok(v) => v,

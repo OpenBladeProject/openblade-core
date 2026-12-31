@@ -62,6 +62,37 @@ pub(super) struct Guarded {
     mailbox: MailboxSource,
 }
 
+/// The guardian controller, composed over the scripted client on `rig`.
+pub(super) fn compose(
+    rig: &Rig,
+) -> (
+    Arc<Client>,
+    Arc<FanStopContinuity>,
+    Arc<AtomicBool>,
+    MailboxSource,
+) {
+    let client = Arc::new(Client::default());
+    let ended = Arc::new(AtomicBool::new(false));
+    let flag = ended.clone();
+    let continuity = Arc::new(FanStopContinuity::new(move || flag.load(Ordering::Acquire)));
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    let next = Rc::new(std::cell::Cell::new(0u8));
+    assert!(rig.runtime.compose_fan_stop(
+        client.clone(),
+        &mailbox,
+        continuity.clone(),
+        move || {
+            next.set(next.get() + 1);
+            OperationId::parse(&format!(
+                "0f8fad5b-d9cb-469f-a165-7086772895{:02x}",
+                next.get()
+            ))
+            .unwrap()
+        }
+    ));
+    (client, continuity, ended, mailbox)
+}
+
 pub(super) fn guarded() -> Guarded {
     let files = MemoryFiles::default();
     files.profiles(1);
@@ -82,25 +113,7 @@ fn guarded_over(files: MemoryFiles) -> Guarded {
             .fan_stop_supply()
             .power_for_tests(Arc::new(CustodyPower(rig.custody.clone())))
     );
-    let client = Arc::new(Client::default());
-    let ended = Arc::new(AtomicBool::new(false));
-    let flag = ended.clone();
-    let continuity = Arc::new(FanStopContinuity::new(move || flag.load(Ordering::Acquire)));
-    let mailbox = MailboxSource::Reader(rig.reader.clone());
-    let next = Rc::new(std::cell::Cell::new(0u8));
-    assert!(rig.runtime.compose_fan_stop(
-        client.clone(),
-        &mailbox,
-        continuity.clone(),
-        move || {
-            next.set(next.get() + 1);
-            OperationId::parse(&format!(
-                "0f8fad5b-d9cb-469f-a165-7086772895{:02x}",
-                next.get()
-            ))
-            .unwrap()
-        }
-    ));
+    let (client, continuity, ended, mailbox) = compose(&rig);
     Guarded {
         rig,
         client,

@@ -94,7 +94,7 @@ enum SourceCancel {
     },
     /// No cancel can be attempted now, such as beside a competing controller
     /// or in a locked session: claim nothing and wait (`cancel_retry`).
-    Refused,
+    Refused(cancel_retry::Cause),
     /// The enable's own authority is gone for good, so no later cancel can be
     /// admitted for it: claim once and give the charge up.
     Lost,
@@ -213,6 +213,9 @@ pub(super) struct BatteryPermit {
     // Whether every ID of this attempt is still unsent: until the worker
     // begins the steps that send them, then as the pool reports once they stop.
     unsent: AtomicBool,
+    // The journal had no space left for this attempt's rows.
+    #[cfg(feature = "service-temporary-charge-v1")]
+    record_full: AtomicBool,
     abandoned: AtomicBool,
     positive_at: Mutex<Option<Instant>>,
     source: Arc<std::sync::atomic::AtomicU8>,
@@ -322,6 +325,10 @@ impl BatteryPermit {
             .inspect_err(|e| {
                 if let Some(reason) = crate::thermal_history::capacity_reason(e) {
                     self.reason(reason);
+                }
+                #[cfg(feature = "service-temporary-charge-v1")]
+                if crate::thermal_history::known_capacity_refusal(e) {
+                    self.record_full.store(true, Ordering::Release);
                 }
                 remember_failure(&self.fatal, e);
             })
@@ -1119,19 +1126,23 @@ impl Runtime {
             owner.cancel_retry.end_pace();
         }
     }
-    /// Whether the only temporary-charge obligation is a cancel that waits.
+    /// Whether the only temporary-charge obligation is a cancel that waits,
+    /// over a store whose journal is settled. A write in doubt keeps the
+    /// obligation where it is: it could not be released, and the journal every
+    /// user shares refuses another user's write as well.
     pub(super) fn cancel_waits(&self) -> bool {
         self.temporary_pending.borrow().is_none()
             && self
                 .temporary_owner
                 .borrow()
                 .as_ref()
-                .is_some_and(|p| p.waiting_cancel())
+                .is_some_and(|p| p.waiting_cancel() && !p.storage.pending())
     }
     /// Gives up the charge whose cancel waits (`cancel_waits`), once another
-    /// user or session is admitted: the cancel is only ever admitted for the
-    /// session that enabled the charge, and its owner would refuse the other.
-    /// Its reservation is released as any ended owner's.
+    /// user or session is admitted for a request that writes: the cancel is
+    /// only ever admitted for the session that enabled the charge, and its
+    /// owner would refuse the other. Its reservation is released as any ended
+    /// owner's.
     pub(super) fn give_up_waiting_cancel(&self) -> io::Result<()> {
         if let Some(owner) = self.temporary_owner.borrow().as_ref() {
             #[cfg(feature = "service-temporary-charge-v1")]
@@ -1139,7 +1150,8 @@ impl Runtime {
                 *self
                     .battery_warning
                     .lock()
-                    .map_err(|_| io::ErrorKind::Other)? = Some(cancel_retry::warning(None, false));
+                    .map_err(|_| io::ErrorKind::Other)? =
+                    Some(cancel_retry::warning(&cancel_retry::Cause::Unknown, false));
             }
             *self.release_notice.borrow_mut() = Some((owner.clone(), None));
             owner.abandoned.store(true, Ordering::Release);
@@ -1215,7 +1227,7 @@ impl Runtime {
         {
             self.admit_source_cancel(&original, &reader.custody(), epoch, &fenced)?
         } else {
-            SourceCancel::Refused
+            SourceCancel::Refused(cancel_retry::Cause::Unknown)
         };
         if matches!(admission, SourceCancel::Superseded) {
             // A notice fenced this tick after it read its epoch, so this
@@ -1228,7 +1240,7 @@ impl Runtime {
         // is admitted. An attempt claims it once, and it stays claimed even if
         // later bookkeeping fails; only an attempt proven to have submitted no
         // setter gives it back.
-        let mut waits = unresolved.is_none() && matches!(admission, SourceCancel::Refused);
+        let mut waits = unresolved.is_none() && matches!(admission, SourceCancel::Refused(_));
         let mut claim = if unresolved.is_none() && !waits {
             // The gate has been held and the Reader drained since the peek, so
             // the capture's own reconcile saw the same owner. Fail closed if
@@ -1242,7 +1254,7 @@ impl Runtime {
             None
         };
         // How the charge ended, or what named setting kept it on.
-        let (mut ended, mut cause) = (None, None);
+        let (mut ended, mut cause) = (None, cancel_retry::Cause::Unknown);
         let mut attempted = None;
         if let SourceCancel::Admitted {
             record,
@@ -1293,6 +1305,8 @@ impl Runtime {
                 joined: AtomicBool::new(false),
                 registered: AtomicBool::new(false),
                 unsent: AtomicBool::new(true),
+                #[cfg(feature = "service-temporary-charge-v1")]
+                record_full: AtomicBool::new(false),
                 abandoned: AtomicBool::new(false),
                 positive_at: Mutex::new(None),
                 source: self.battery_source.clone(),
@@ -1354,22 +1368,26 @@ impl Runtime {
                     original.storage.clear_battery_temporary();
                 }
             }
-            // A blocked attempt names no cause.
+            // A blocked attempt names no cause but a full journal.
             let outcome = permit.cause()?;
             if confirmed && !permit.storage.pending() {
                 ended = Some("Temporary full charge canceled on Battery by independent readback; configured charge policy is retained.".into());
             } else if outcome.status == 1 {
                 ended = Some(outcome.message);
             } else if outcome.status != 2 {
-                cause = Some(outcome.message);
+                cause = cancel_retry::Cause::Named(outcome.message);
+            } else if permit.record_full.load(Ordering::Acquire) {
+                cause = cancel_retry::Cause::RecordFull;
             }
+        } else if let SourceCancel::Refused(refused) = admission {
+            cause = refused;
         }
         let message: String = if original.storage.pending() {
             original.storage.pending_reason()?.into()
         } else if let Some(ended) = ended {
             ended
         } else {
-            cancel_retry::warning(cause.as_deref(), waits)
+            cancel_retry::warning(&cause, waits)
         };
         if waits {
             original.cancel_retry.wait(Instant::now());
@@ -1437,7 +1455,10 @@ impl Runtime {
         {
             Err(e) if is_fatal_admission(&e) => return Err(e),
             Err(_) if fenced() => return Ok(SourceCancel::Superseded),
-            Err(_) => return Ok(SourceCancel::Refused),
+            Err(e) if controller_named(&e) => {
+                return Ok(SourceCancel::Refused(cancel_retry::Cause::Controller));
+            }
+            Err(_) => return Ok(SourceCancel::Refused(cancel_retry::Cause::Unknown)),
             Ok(captured) => captured,
         };
         fresh.verify_health()?;
@@ -1445,7 +1466,7 @@ impl Runtime {
             return Ok(if fenced() {
                 SourceCancel::Superseded
             } else {
-                SourceCancel::Refused
+                SourceCancel::Refused(cancel_retry::Cause::Unknown)
             });
         };
         // The epoch only advances, so a different one is a later notice.
@@ -1522,6 +1543,8 @@ impl Runtime {
             joined: AtomicBool::new(false),
             registered: AtomicBool::new(false),
             unsent: AtomicBool::new(true),
+            #[cfg(feature = "service-temporary-charge-v1")]
+            record_full: AtomicBool::new(false),
             abandoned: AtomicBool::new(false),
             positive_at: Mutex::new(None),
             source: self.battery_source.clone(),
@@ -1591,7 +1614,7 @@ impl Runtime {
         {
             self.capture_temporary_cancel(&sid, caller.session, reader.custody())
         } else {
-            self.capture(&sid, caller.session, reader.custody())
+            self.capture_request(&sid, caller.session, reader.custody())
         };
         let (storage, fresh) = match captured {
             Ok(v) => v,
