@@ -270,7 +270,8 @@ fn saved_on_battery(mut battery: Snapshot) -> Snapshot {
 }
 
 /// A view of the saved settings resolves them on battery wherever clients are
-/// shown battery, whether or not a capture agrees, and nowhere else.
+/// shown battery, whether or not a capture agrees, and reads them nowhere
+/// else.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[test]
 fn a_saved_view_follows_the_battery_source_clients_are_shown() {
@@ -280,7 +281,11 @@ fn a_saved_view_follows_the_battery_source_clients_are_shown() {
             Some(capture) => late.with_retained_power(|| capture, true, Ok).unwrap(),
             None => late,
         };
-        let view = late.with_shown_battery_intent(|battery| Ok(saved_on_battery(battery)));
+        let mut read = false;
+        let view = late.with_shown_battery_intent(|battery| {
+            read = true;
+            Ok(saved_on_battery(battery))
+        });
         let view = client(&view.unwrap());
         let battery = &view["desiredState"]["battery"];
         let settings = json!([
@@ -290,17 +295,43 @@ fn a_saved_view_follows_the_battery_source_clients_are_shown() {
             view["batteryPolicyOverride"]["chargeLimitPercent"],
             view["batteryProtectionOverride"],
         ]);
-        (view["activePowerSource"].clone(), settings)
+        (view["activePowerSource"].clone(), settings, read)
     };
     let saved = json!([0, 60, false, 60, false]);
     for capture in [None, Some(None), Some(Some(true))] {
-        let (source, settings) = shown(missed(0), true, capture);
-        assert_eq!((source, settings), (json!(1), saved.clone()), "{capture:?}");
+        let view = shown(missed(0), true, capture);
+        assert_eq!(view, (json!(1), saved.clone(), true), "{capture:?}");
     }
-    assert_ne!(shown(missed(0), true, Some(Some(false))).1, saved);
-    assert_ne!(shown(missed(0), false, None).1, saved);
-    // The status already shows its own class.
-    assert_ne!(shown(completed(0, true, &[]), true, None).1, saved);
+    for (status, battery, capture) in [
+        (missed(0), true, Some(Some(false))),
+        (missed(0), false, None),
+        // The status already shows its own class.
+        (completed(0, true, &[]), true, None),
+    ] {
+        let (_, settings, read) = shown(status, battery, capture);
+        assert_ne!(settings, saved);
+        assert!(!read);
+    }
+}
+
+/// A charge to full that continues on battery shows with the other battery
+/// settings there.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[test]
+fn a_saved_view_shows_a_charge_to_full_on_battery() {
+    let charging = openblade_domain::battery_history::Desired {
+        limit: 60,
+        protection: true,
+        temporary: true,
+    };
+    let view = missed(0)
+        .with_retained_observation(completed(0, true, &[]), false)
+        .with_shown_battery_intent(|battery| {
+            let battery = battery.saved_battery_settings(charging);
+            Ok(battery.with_battery_overrides(None, None))
+        })
+        .unwrap();
+    assert_eq!(client(&view)["fullChargeOverride"], true);
 }
 
 /// Another caller is shown neither the user's intent on battery nor the Stop
