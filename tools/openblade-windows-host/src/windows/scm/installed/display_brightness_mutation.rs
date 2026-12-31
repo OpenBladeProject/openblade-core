@@ -187,7 +187,7 @@ impl Runtime {
     ) -> io::Result<Arc<dyn Fresh>> {
         match self.brightness.guard.get() {
             Some(guard) => guard(sid, session, custody),
-            None => (self.factory)(sid, session, custody, Capture::Write).map(|(_, fresh)| fresh),
+            None => (self.factory.admit)(sid, session, custody, Capture::Write),
         }
     }
 

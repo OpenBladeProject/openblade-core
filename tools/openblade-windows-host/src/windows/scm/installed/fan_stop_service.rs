@@ -936,7 +936,7 @@ impl Runtime {
             ));
         };
         reader.custody().verify_integrity()?;
-        let entry = match self.capture(sid, caller.session, reader.custody()) {
+        let entry = match self.capture_request(sid, caller.session, reader.custody()) {
             Ok(captured) => Some(captured),
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {
