@@ -37,7 +37,7 @@ internal sealed class RehearsedComputer : IDisposable
         // A rehearsal is about Setup's steps, not the publication's oplock wait.
         WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = TimeSpan.FromSeconds(30);
         epochs = CreateNativeStore(tree.Paths);
-        Windows = new RehearsedWindows(tree.Paths, epochs, AdmitsManaged);
+        Windows = new RehearsedWindows(tree.Paths, epochs, AdmitsManaged) { ManagedStarted = HoldServiceLock, ManagedEnded = ReleaseServiceLock };
         // Windows always has these folders, and Setup deletes old shortcuts from it.
         Directory.CreateDirectory(tree.Paths.StartupRoot);
         Directory.CreateDirectory(tree.Paths.CommonStartupRoot);
@@ -243,6 +243,8 @@ internal sealed class RehearsedComputer : IDisposable
             return await RunAsync(run, SetupBuild.WithNativeSupport, package, payload =>
             {
                 var native = new SetupNativePackageTransaction(payload, store, package, request, readiness: Windows.Readiness, mailboxStorage: HandoffStorage);
+                // This plays the managed Service that is stopped for the handoff.
+                ReleaseServiceLock();
                 native.BindManagedHandoff(ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, mailbox, handoffRequest));
                 return native;
             });
@@ -320,6 +322,7 @@ internal sealed class RehearsedComputer : IDisposable
             : null;
         platform.BindExistingNativeSelection(existing);
         Windows.SetupIsRunning = true;
+        if (Windows.RunsManaged) { HoldServiceLock(); }
         try
         {
             return await run(select is null ? platform : NativeStaging.Over(platform, select));
@@ -339,10 +342,26 @@ internal sealed class RehearsedComputer : IDisposable
     internal ManagedMailboxStartup.Admission StartManaged(INativePackageAuthenticator? trust = null)
     {
         trust ??= ManagedTrust;
+        ReleaseServiceLock();
         return NativeCustodyAdmission.Admit(() => ManagedMailboxStartup.Open(
             () => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()),
             native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, HandoffStorage), Enroll,
             native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, HandoffStorage)), trust, _ => { });
+    }
+
+    // The managed Service holds this lock while it runs. A test that asks the
+    // Service's start needs it itself, so it ends the hold until the next Setup run.
+    private FileStream? serviceLock;
+    private void HoldServiceLock()
+    {
+        if (serviceLock is not null || ManagedStartsUnasked) { return; }
+        try { serviceLock = handoff.AcquireServiceCustody(Path.Combine(handoff.Root, "exclusion.lock")); }
+        catch (Exception held) when (NativeCustodyAdmission.IsContention(held)) { } // The test keeps an admission of its own.
+    }
+    private void ReleaseServiceLock()
+    {
+        serviceLock?.Dispose();
+        serviceLock = null;
     }
 
     // The Service's own enrollment. Its files are read where they are installed, not from the process that runs the tests.
@@ -432,6 +451,7 @@ internal sealed class RehearsedComputer : IDisposable
     public void Dispose()
     {
         WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
+        ReleaseServiceLock();
         handoff.Dispose();
         foreach (var store in stores) { store.Dispose(); }
         epochs.Dispose();
@@ -497,7 +517,18 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     }
 
     private readonly Dictionary<string, SignInTaskDefinition> tasks = [];
-    private ServiceProcess? process;
+    private ServiceProcess? process
+    {
+        get;
+        set
+        {
+            field = value;
+            if (RunsManaged) { ManagedStarted?.Invoke(); } else { ManagedEnded?.Invoke(); }
+        }
+    }
+    internal Action? ManagedStarted { get; init; }
+    internal Action? ManagedEnded { get; init; }
+    internal bool RunsManaged => process is { Blocked: false } running && !running.Image.StartsWith(epochs.Root, StringComparison.OrdinalIgnoreCase);
     private uint lastProcessId = 100;
     private bool uninstallEntry;
 

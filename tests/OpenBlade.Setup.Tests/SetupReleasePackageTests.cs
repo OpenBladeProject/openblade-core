@@ -182,6 +182,86 @@ public sealed class SetupReleasePackageTests : IDisposable
         computer.RequireSavedDataUntouched();
     }
 
+    // The computer ran a LocalDev build once. The Service of a release would not enroll beside that history, so Setup keeps
+    // no package for it. The next LocalDev build finds everything as it was.
+    [Fact]
+    public async Task ARecordedRunOfTheOtherTrustDomainKeepsEverythingAsItIs()
+    {
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        using var computer = Computer();
+        packages.Managed.Preserve(computer.Handoff);
+        var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        WindowsManagedMailboxRun.StartForTests(computer.Handoff.RetainFixtureView(), run, binding: new(NativeCanonical.Digest(run.Encode()), packages.Managed.Installation,
+            packages.Managed.PackageDigest, packages.Managed.EnrollmentDigest), projection: packages.Managed.VerificationProjection).Dispose();
+        string[] before = [.. Directory.EnumerateFileSystemEntries(computer.Handoff.Root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
+
+        foreach (var release in new[] { Release(1), Release(2), Release(2) })
+        {
+            log.Clear();
+            Assert.Equal(0, await InstallAsync(computer, release));
+            Assert.False(Enrolls(computer));
+            Assert.False(Enrolls(computer));
+            computer.RequireOwner(LaptopOwner.Managed);
+            Assert.Contains("history of the LocalDev trust domain, and this version is of the Release trust domain",
+                Assert.Single(log, line => line.Contains(nameof(SetupReleasePackage), StringComparison.Ordinal)), StringComparison.Ordinal);
+            Assert.Equal(packages.Managed.PackageDigest, Selected(computer));
+            Assert.Equal(before, Directory.EnumerateFileSystemEntries(computer.Handoff.Root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
+        }
+    }
+
+    // A damaged selection selects nothing: the Service does not enroll, and the next install writes a new one. When that
+    // install fails, the selection is removed, and the Service that comes back runs as it did before.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("?", false)]
+    [InlineData("OpenBlade.ManagedMailboxBuildSelection.v1\nnothing\n", false)]
+    [InlineData("?", true)]
+    public async Task ADamagedSelectionIsReplacedByTheNextInstall(string damaged, bool fails)
+    {
+        using var computer = Computer();
+        var (first, second) = (Release(1), Release(2));
+        Assert.Equal(0, await InstallAsync(computer, first));
+        File.WriteAllText(Path.Combine(computer.Handoff.Root, "build-current.bin"), damaged);
+        Assert.False(Enrolls(computer));
+
+        if (fails)
+        {
+            computer.Windows.FailingStep = "health";
+            Assert.NotNull(await Record.ExceptionAsync(() => InstallAsync(computer, second)));
+            Assert.Equal((null, false), (Selected(computer), Enrolls(computer)));
+            computer.RequireOwner(LaptopOwner.Managed);
+            Assert.Equal(InOrder(first, second), Kept(computer));
+        }
+
+        Assert.Equal(0, await InstallAsync(computer, second));
+        Assert.Equal((second.Digest, true), (Selected(computer), Enrolls(computer)));
+        computer.RequireOwner(LaptopOwner.Managed);
+    }
+
+    // The previous package is needed although its Service never enrolled, for example because another program held the store
+    // when it started. A removal that fails does not lose the way back either.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThePreviousPackageComesBackWithoutARunOfItsOwn(bool removalFails)
+    {
+        using var computer = Computer();
+        var (first, second, third) = (Release(1), Release(2), Release(3));
+        Assert.Equal(0, await InstallAsync(computer, first));
+        computer.ManagedStartsUnasked = true;
+        Assert.Equal(0, await InstallAsync(computer, second));
+        computer.ManagedStartsUnasked = false;
+        if (removalFails) { File.WriteAllBytes(Path.Combine(computer.Handoff.Root, "current.bin"), "?"u8.ToArray()); }
+
+        computer.Windows.FailingStep = "health";
+        Assert.NotNull(await Record.ExceptionAsync(() => InstallAsync(computer, third)));
+
+        Assert.Equal(InOrder(first, second, third), Kept(computer));
+        Assert.Equal(second.Digest, Selected(computer));
+        Assert.True(Enrolls(computer));
+        Assert.Equal(removalFails, log.Any(line => line.Contains(nameof(SetupReleasePackage), StringComparison.Ordinal)));
+    }
+
     public static TheoryData<string> Failures() => new("no trailer", "damaged trailer", "changed manifest", "changed bundle", "unknown key", "key for records only",
         "another version", "missing file", "no path at all", "a folder", "in use", "too large", "the lock is held", "no store");
 
@@ -199,20 +279,24 @@ public sealed class SetupReleasePackageTests : IDisposable
         if (failure == "changed bundle") { file[next.Bundle.Length - 1] ^= 1; }
         computer.ServiceFiles = next.ServiceFiles;
         computer.StartedFile = Started(file);
-        IDisposable? held = null;
+        IDisposable? held = null, otherProgram = null;
         switch (failure)
         {
             case "missing file" or "no path at all" or "a folder" or "in use": (computer.StartedFile, held) = StartedFile(failure); break;
             case "too large":
                 using (var large = new FileStream(computer.StartedFile, FileMode.Open)) { large.SetLength(InstallerTrailer.MaximumFileBytes + 1L); }
                 break;
-            case "the lock is held": held = computer.Handoff.AcquireServiceCustody(Path.Combine(computer.Handoff.Root, "exclusion.lock")); break;
+            // Another program takes it as soon as the previous Service has stopped.
+            case "the lock is held":
+                computer.OpeningPackageStore = () => otherProgram = computer.Handoff.AcquireServiceCustody(Path.Combine(computer.Handoff.Root, "exclusion.lock"));
+                break;
             case "no store": computer.OpeningPackageStore = () => throw new UnauthorizedAccessException("private"); break;
         }
 
         // The scripted Service starts here without the lock that this test holds for another program.
         if (failure == "the lock is held") { computer.ManagedStartsUnasked = true; }
         using (held) { Assert.Equal(0, await computer.InstallBundleAsync("managed 2", bundle)); }
+        otherProgram?.Dispose();
 
         Assert.Equal(selected, Selected(computer));
         Assert.False(Enrolls(computer));
