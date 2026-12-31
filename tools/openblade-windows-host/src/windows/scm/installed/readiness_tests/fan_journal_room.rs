@@ -648,7 +648,7 @@ async fn an_interrupted_hand_back_is_settled_by_a_look() {
         let mut s = rig.port.state.lock().unwrap();
         (s.change_power_past_write, s.actual) = (None, ac);
     }
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
     assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
     observe(&rig, 2).await;
@@ -1280,28 +1280,25 @@ async fn manual_fans_beside_a_live_charge_need_the_returns_room_too() {
 }
 
 /// The cancel an unplug owes keeps its room while it waits, although refused
-/// returns of the held fans took every byte that they may: with its reserved
-/// transaction IDs, and with fresh ones after an attempt that left two rows.
-/// One more row of either return would not fit.
+/// returns of the held fans took every byte that they may, so that not one more
+/// fits. It is refused before anything is sent, then after its Prepared row with
+/// the reserved transaction IDs, and at last written with fresh ones.
 #[tokio::test]
 async fn a_waiting_cancel_beside_held_fans_keeps_its_room() {
-    let fill = async |rig: &Rig, n: &mut u32| {
-        while stopped_return(rig, automatic_request(*n)).await {
-            *n += 1;
-            assert!(*n < 400);
-        }
-        *n += 1;
-    };
-    for fresh_ids in [false, true] {
-        let (rig, _) = entered_with(RESERVE + 60_000).await;
-        let on = full_charge(&rig, 900, true).await;
-        assert!(confirmed(&on), "{on}");
-        let mut n = 102;
-        fill(&rig, &mut n).await;
-        unplug(&rig);
-        let (rows, sent) = (fan_rows(&rig).len(), writes(&rig));
+    // The widest rows, so that few returns fill the space.
+    let (rig, _) = entered_by(Saved::Wide, RESERVE + 60_000).await;
+    let on = full_charge(&rig, 900, true).await;
+    assert!(confirmed(&on), "{on}");
+    let mut n = 102;
+    while stopped_return(&rig, automatic_request(n)).await {
+        n += 1;
+        assert!(n < 200);
+    }
+    unplug(&rig);
+    let (rows, sent) = (fan_rows(&rig).len(), writes(&rig));
+    for prepared in [false, true] {
         let (custody, reads) = (rig.custody.clone(), AtomicUsize::new(0));
-        if fresh_ids {
+        if prepared {
             rig.port.state.lock().unwrap().battery_getter_hook =
                 Some(Arc::new(move |command, _| {
                     if command == 0x8f && reads.fetch_add(1, Ordering::AcqRel) == 1 {
@@ -1311,28 +1308,32 @@ async fn a_waiting_cancel_beside_held_fans_keeps_its_room() {
         } else {
             custody.fresh_refuse.store(true, Ordering::Release);
         }
+        rig.runtime.end_cancel_pace_for_tests();
         rig.process_power_source().await.unwrap();
         rig.port.state.lock().unwrap().battery_getter_hook = None;
         rig.custody.fresh_refuse.store(false, Ordering::Release);
-        assert_eq!(fan_rows(&rig).len(), rows + 2 * usize::from(fresh_ids));
+        assert_eq!(fan_rows(&rig).len(), rows + 2 * usize::from(prepared));
         assert_eq!(writes(&rig), sent);
         assert!(rig.runtime.temporary_owned_for_tests());
-        fill(&rig, &mut n).await;
-        rig.runtime.end_cancel_pace_for_tests();
-        rig.process_power_source().await.unwrap();
-        let cancel = fan_rows(&rig).last().unwrap().clone();
-        assert_eq!((writes(&rig), &cancel["progress"]), (sent + 1, &json!(72)));
-        assert_eq!(cancel["tfc"].get("superseded_ids").is_some(), fresh_ids);
-        assert!(!rig.runtime.temporary_owned_for_tests());
-        assert!(!rig.storage.pending() && !rolled(&rig));
-        rig.stop().await;
-        assert_eq!(fans(&rig), [0; 2]);
+        let left = stopped_return(&rig, automatic_request(n + 1 + u32::from(prepared))).await;
+        assert!(!left, "a return took the cancel's space");
     }
+    rig.runtime.end_cancel_pace_for_tests();
+    rig.process_power_source().await.unwrap();
+    let rows = fan_rows(&rig);
+    let (cancel, tried) = (&rows[rows.len() - 1], &rows[rows.len() - 5]);
+    assert_eq!((writes(&rig), &cancel["progress"]), (sent + 1, &json!(72)));
+    assert_eq!(tried["progress"], 6);
+    assert_eq!(cancel["tfc"]["superseded_ids"], tried["tfc"]["ids"]);
+    assert!(!rig.runtime.temporary_owned_for_tests());
+    assert!(!rig.storage.pending() && !rolled(&rig));
+    rig.stop().await;
+    assert_eq!(fans(&rig), [0; 2]);
 }
 
 /// Beside a live charge the journal cannot roll, so without space even the
 /// user's own off is refused, and Automatic fans change nothing about that. A
-/// restarted Service keeps no room for the charge's cancel: it rolls.
+/// restarted Service keeps no room for the charge's cancel, so the off has it.
 #[tokio::test]
 async fn a_restart_makes_room_beside_a_live_charge() {
     let (measured, _) = started(Saved::Override, 4096).await;
@@ -1357,7 +1358,7 @@ async fn a_restart_makes_room_beside_a_live_charge() {
     next.port.state.lock().unwrap().temporary_raw = 4;
     next.get().await;
     let off = full_charge(&next, 903, false).await;
-    assert!(confirmed(&off) && rolled(&next), "{off}");
+    assert!(confirmed(&off), "{off}");
     assert_eq!(next.port.state.lock().unwrap().temporary_raw, 0);
     next.stop().await;
 }

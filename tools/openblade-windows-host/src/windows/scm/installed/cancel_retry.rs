@@ -52,7 +52,8 @@ pub(super) enum Cause {
     /// The journal had no space for its rows. Every other change leaves the
     /// cancel's, a return of held fans too, so nothing known leads here.
     /// Automatic fans would free none: the journal cannot roll beside the
-    /// charge. A restarted Service holds no room for the cancel, so it can roll.
+    /// charge. A restarted Service keeps no room for the cancel, so the user's
+    /// own off has it.
     RecordFull,
     /// A competing controller refused the capture.
     Controller,

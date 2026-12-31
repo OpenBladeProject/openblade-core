@@ -430,7 +430,8 @@ async fn a_settlement_always_fits_after_an_accepted_change() {
         assert!(confirmed(&reply), "{family}: {reply}");
     }
     for family in 0..3 {
-        let measured = restarted_with(RESERVE * 2, SELECTOR_BALANCED).await;
+        // Manual fans also ask for their return's space.
+        let measured = restarted_with(RESERVE * 4, SELECTOR_BALANCED).await;
         change(&measured, family).await;
         let needed = reservation(&measured);
         let rig = restarted_with(RESERVE + needed, SELECTOR_BALANCED).await;
