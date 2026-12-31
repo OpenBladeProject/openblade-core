@@ -864,6 +864,8 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
     const OPEN: u64 = 4;
     /// The process whose Stop succeeded and left its drain record.
     const DRAINED: (u64, bool) = (5, true);
+    /// The process that ended between the records of its activation.
+    const RESERVED: u64 = 6;
     for (name, later, epoch, named, disowned) in [
         (
             "the entering process right before",
@@ -907,6 +909,13 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
             true,
             false,
         ),
+        (
+            "one that only reserved its run",
+            &[(RESERVED, true)],
+            EPOCH,
+            true,
+            true,
+        ),
         ("another generation", &[], '5', true, true),
         ("a clock that went back", &[], EPOCH, false, true),
     ] {
@@ -914,6 +923,11 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
         let entry = entered(1);
         let run = |pid, journal: Option<&str>| {
             let mut store = root.store().unwrap();
+            if pid == RESERVED {
+                let record = store.admit_reservation(reservation(EPOCH, pid)).unwrap();
+                store.publish(record, record_end(), Holder::Leave).unwrap();
+                return;
+            }
             store.activate_injected(reservation(EPOCH, pid)).unwrap();
             if let Some(journal) = journal {
                 store.journal_replace(None, journal.as_bytes()).unwrap();
@@ -932,7 +946,8 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
         }
         let latest = named.then(|| reservation(EPOCH, latest).process);
         let mut store = root.store().unwrap();
-        let undrained: Vec<_> = (1..=OPEN)
+        let undrained: Vec<_> = (1..=RESERVED)
+            .filter(|pid| *pid != DRAINED.0)
             .map(|pid| reservation(EPOCH, pid).process)
             .collect();
         let undrained: Vec<_> = undrained.iter().map(String::as_str).collect();
