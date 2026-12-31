@@ -3184,13 +3184,13 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>恢复 GPU</value>
   </data>
   <data name="GpuPark_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>正在更改 NVIDIA GPU</value>
+    <value>正在切换 NVIDIA GPU 状态</value>
   </data>
   <data name="GpuPark_TryTitle" xml:space="preserve">
     <value>要试用停放 NVIDIA GPU 吗？</value>
   </data>
   <data name="GpuPark_TryBody" xml:space="preserve">
-    <value>OpenBlade 会比较停放前后的耗电情况。整个过程约需 6 分钟，之后 NVIDIA GPU 会恢复。
+    <value>OpenBlade 会比较停放与不停放 GPU 时的耗电情况。整个过程约需 6 分钟，之后 NVIDIA GPU 会恢复。
 
 请先保存工作并关闭其他应用。试用期间请使用电池供电，并且不要操作笔记本。</value>
   </data>

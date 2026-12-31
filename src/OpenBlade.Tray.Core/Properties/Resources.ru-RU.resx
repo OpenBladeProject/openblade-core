@@ -1983,13 +1983,13 @@
     <value>Идёт проба. Это займёт около 6 минут. Не подключайте зарядное устройство и не пользуйтесь ноутбуком.</value>
   </data>
   <data name="Parking the NVIDIA GPU…" xml:space="preserve">
-    <value>Парковка GPU NVIDIA…</value>
+    <value>Паркуем GPU NVIDIA…</value>
   </data>
   <data name="Bringing the NVIDIA GPU back…" xml:space="preserve">
     <value>Возвращаем GPU NVIDIA…</value>
   </data>
   <data name="The NVIDIA driver is being changed…" xml:space="preserve">
-    <value>Драйвер NVIDIA меняется…</value>
+    <value>Идёт замена драйвера NVIDIA…</value>
   </data>
   <data name="The NVIDIA GPU is parked. It stays off until you bring it back or restart Windows." xml:space="preserve">
     <value>GPU NVIDIA припаркован. Он выключен, пока вы не вернёте его или не перезагрузите Windows.</value>
@@ -2001,7 +2001,7 @@
     <value>GPU NVIDIA ещё не возвращён. Нажмите «Вернуть GPU» или перезагрузите Windows.</value>
   </data>
   <data name="Not parked. Try it first to see whether it saves power on this laptop." xml:space="preserve">
-    <value>Не припаркован. Сначала попробуйте: так вы узнаете, экономит ли это заряд на этом ноутбуке.</value>
+    <value>Не припаркован. Сначала попробуйте: так вы узнаете, экономит ли парковка заряд на этом ноутбуке.</value>
   </data>
   <data name="Not parked. The NVIDIA GPU works as usual." xml:space="preserve">
     <value>Не припаркован. GPU NVIDIA работает как обычно.</value>
@@ -2019,7 +2019,7 @@
     <value>GPU NVIDIA не готов. Проверьте его драйвер в диспетчере устройств и повторите попытку.</value>
   </data>
   <data name="Smart App Control is on, so Windows won't load the driver that parks the GPU. Use Block apps instead." xml:space="preserve">
-    <value>Включено интеллектуальное управление приложениями, поэтому Windows не загрузит драйвер для парковки GPU. Используйте способ «Блокировать приложения».</value>
+    <value>Включено «Интеллектуальное управление приложениями», поэтому Windows не загрузит драйвер для парковки GPU. Используйте способ «Блокировать приложения».</value>
   </data>
   <data name="Windows has just started. Try again in a few minutes." xml:space="preserve">
     <value>Windows только что запустилась. Повторите попытку через несколько минут.</value>
@@ -2031,7 +2031,7 @@
     <value>Зарядите аккумулятор не менее чем до 40 %, отключите зарядное устройство и повторите попытку.</value>
   </data>
   <data name="A display uses the NVIDIA GPU. Disconnect it, then try again." xml:space="preserve">
-    <value>Монитор использует GPU NVIDIA. Отключите его и повторите попытку.</value>
+    <value>Монитор использует GPU NVIDIA. Отключите монитор и повторите попытку.</value>
   </data>
   <data name="Try it first. A new GPU or BIOS version needs a new trial." xml:space="preserve">
     <value>Сначала попробуйте. После замены GPU или обновления BIOS нужна новая проба.</value>

@@ -1385,7 +1385,7 @@ public sealed class CapabilityPresentationTests
             Assert.Null(Attribute(draft, "SelectionChanged"));
             coolingPadDrafts.Add(draft);
         }
-        Assert.Equal(30, usages.Except(coolingPadDrafts).Count());
+        Assert.Equal(31, usages.Except(coolingPadDrafts).Count());
         string backendSource = ReadTraySource("MainWindow.KeyboardBackends.cs");
         Assert.All(usages, usage =>
         {
