@@ -26,6 +26,8 @@ internal interface IDiscreteGpuBlockPlatform
     IDisposable? TryHold(string path);
 
     IDisposable? WatchDisplayConnections(Action connected);
+
+    DiscreteGpuParkState ReadPark();
 }
 
 /// <summary>
@@ -93,6 +95,11 @@ internal sealed class DiscreteGpuBlockController : IDiscreteGpuBlockController
         await settingsGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
+            if (requested.Method == DiscreteGpuMethod.Park && settings.Method != DiscreteGpuMethod.Park
+                && ReadPark() == DiscreteGpuParkState.Unsupported)
+            {
+                return Result(ControlOperationStatus.Blocked, "The NVIDIA GPU of this laptop model cannot be parked.");
+            }
             if (preserveNewerDocument)
             {
                 return Result(ControlOperationStatus.Blocked,
@@ -220,8 +227,22 @@ internal sealed class DiscreteGpuBlockController : IDiscreteGpuBlockController
                 DiscreteGpuBlock = new DiscreteGpuBlockStatus(settings, shown)
                 {
                     OpenAllowedApp = shown == DiscreteGpuBlockState.AllowedAppOpen ? openAllowedApp : null,
+                    Park = ReadPark(),
                 },
             };
+        }
+    }
+
+    private DiscreteGpuParkState ReadPark()
+    {
+        try
+        {
+            return platform.ReadPark();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            DiagnosticTrace.TraceException(nameof(DiscreteGpuBlockController), nameof(ReadPark), exception);
+            return DiscreteGpuParkState.Unsupported;
         }
     }
 
@@ -259,7 +280,7 @@ internal sealed class DiscreteGpuBlockController : IDiscreteGpuBlockController
 
     private TimeSpan Step()
     {
-        if (!settings.Enabled)
+        if (!settings.Enabled || settings.Method != DiscreteGpuMethod.BlockApps)
         {
             return Lift(DiscreteGpuBlockState.Off, Timeout.InfiniteTimeSpan);
         }
@@ -275,6 +296,13 @@ internal sealed class DiscreteGpuBlockController : IDiscreteGpuBlockController
         }
         nextPowerCheck = now + BatteryInterval;
 
+        // Parking replaces the driver whose files these are. Its helper waits until they are free,
+        // so this must come before anything that could hold them again.
+        if (platform.ReadPark() is DiscreteGpuParkState.Changing or DiscreteGpuParkState.Parked
+            or DiscreteGpuParkState.RestartRequired or DiscreteGpuParkState.RecoveryRequired)
+        {
+            return Lift(DiscreteGpuBlockState.Off, BatteryInterval);
+        }
         if (!platform.IsOnBattery())
         {
             return Lift(DiscreteGpuBlockState.PluggedIn, PluggedInInterval);

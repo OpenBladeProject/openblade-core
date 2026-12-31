@@ -14,6 +14,30 @@ public enum DiscreteGpuBlockState
     AllowedAppOpen,
 }
 
+/// <summary>How OpenBlade keeps the NVIDIA GPU from using power.</summary>
+public enum DiscreteGpuMethod
+{
+    /// <summary>Keeps apps from opening the GPU on battery. The driver stays as it is.</summary>
+    BlockApps,
+    /// <summary>Replaces the GPU's driver until the user brings it back or restarts Windows.</summary>
+    Park,
+}
+
+/// <summary>What the user can do with the Park method right now.</summary>
+public enum DiscreteGpuParkState
+{
+    /// <summary>This laptop model has no reviewed way to cut the GPU's power.</summary>
+    Unsupported,
+    /// <summary>No trial has passed with this BIOS version.</summary>
+    TrialRequired,
+    Ready,
+    /// <summary>A driver change or a trial is running, or was cut off.</summary>
+    Changing,
+    Parked,
+    RestartRequired,
+    RecoveryRequired,
+}
+
 /// <summary>Whether apps are kept off the NVIDIA GPU on battery, and which may still use it.</summary>
 public sealed record DiscreteGpuBlockSettings
 {
@@ -24,14 +48,17 @@ public sealed record DiscreteGpuBlockSettings
 
     public static DiscreteGpuBlockSettings Default { get; } = new();
 
+    /// <summary>Whether the block runs on battery. It has no effect while <see cref="Method"/> is Park.</summary>
     public bool Enabled { get; init; }
+
+    public DiscreteGpuMethod Method { get; init; }
 
     /// <summary>Normalized executable paths. The block lifts while any of them runs.</summary>
     public IReadOnlyList<string> AllowedApps { get; init; } = [];
 
     public static bool IsWellFormed(DiscreteGpuBlockSettings? value)
     {
-        if (value?.AllowedApps is not { Count: <= MaximumAllowedApps } apps)
+        if (value?.AllowedApps is not { Count: <= MaximumAllowedApps } apps || !Enum.IsDefined(value.Method))
         {
             return false;
         }
@@ -71,9 +98,12 @@ public sealed record DiscreteGpuBlockStatus(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OpenAllowedApp { get; init; }
 
+    public DiscreteGpuParkState Park { get; init; }
+
     [JsonIgnore]
     public bool IsWellFormed => DiscreteGpuBlockSettings.IsWellFormed(Settings)
         && Enum.IsDefined(State)
+        && Enum.IsDefined(Park)
         && (OpenAllowedApp is not null) == (State == DiscreteGpuBlockState.AllowedAppOpen)
         && (OpenAllowedApp is null
             || Settings.AllowedApps.Contains(OpenAllowedApp, StringComparer.OrdinalIgnoreCase));

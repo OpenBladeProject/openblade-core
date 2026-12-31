@@ -1485,10 +1485,12 @@ type sealed class OpenBlade.Contracts.DiscreteGpuBlockSettings
   field const System.Int32 MaximumAllowedAppPathLength = 1024
   field const System.Int32 MaximumAllowedApps = 32
   method OpenBlade.Contracts.DiscreteGpuBlockSettings <Clone>$()
+  method OpenBlade.Contracts.DiscreteGpuMethod get_Method()
   method System.Boolean get_Enabled()
   method System.Collections.Generic.IReadOnlyList<System.String> get_AllowedApps()
   method System.Void set_AllowedApps(System.Collections.Generic.IReadOnlyList<System.String> value)
   method System.Void set_Enabled(System.Boolean value)
+  method System.Void set_Method(OpenBlade.Contracts.DiscreteGpuMethod value)
   method override System.Boolean Equals(System.Object obj)
   method override System.Int32 GetHashCode()
   method override System.String ToString()
@@ -1498,6 +1500,7 @@ type sealed class OpenBlade.Contracts.DiscreteGpuBlockSettings
   method static System.Boolean op_Inequality(OpenBlade.Contracts.DiscreteGpuBlockSettings left, OpenBlade.Contracts.DiscreteGpuBlockSettings right)
   method virtual System.Boolean Equals(OpenBlade.Contracts.DiscreteGpuBlockSettings other)
   property OpenBlade.Contracts.DiscreteGpuBlockSettings Default { get; }
+  property OpenBlade.Contracts.DiscreteGpuMethod Method { get; init; }
   property System.Boolean Enabled { get; init; }
   property System.Collections.Generic.IReadOnlyList<System.String> AllowedApps { get; init; }
 type enum OpenBlade.Contracts.DiscreteGpuBlockState
@@ -1514,10 +1517,12 @@ type sealed class OpenBlade.Contracts.DiscreteGpuBlockStatus
   method OpenBlade.Contracts.DiscreteGpuBlockSettings get_Settings()
   method OpenBlade.Contracts.DiscreteGpuBlockState get_State()
   method OpenBlade.Contracts.DiscreteGpuBlockStatus <Clone>$()
+  method OpenBlade.Contracts.DiscreteGpuParkState get_Park()
   method System.Boolean get_IsWellFormed()
   method System.String get_OpenAllowedApp()
   method System.Void Deconstruct(out OpenBlade.Contracts.DiscreteGpuBlockSettings Settings, out OpenBlade.Contracts.DiscreteGpuBlockState State)
   method System.Void set_OpenAllowedApp(System.String value)
+  method System.Void set_Park(OpenBlade.Contracts.DiscreteGpuParkState value)
   method System.Void set_Settings(OpenBlade.Contracts.DiscreteGpuBlockSettings value)
   method System.Void set_State(OpenBlade.Contracts.DiscreteGpuBlockState value)
   method override System.Boolean Equals(System.Object obj)
@@ -1528,8 +1533,22 @@ type sealed class OpenBlade.Contracts.DiscreteGpuBlockStatus
   method virtual System.Boolean Equals(OpenBlade.Contracts.DiscreteGpuBlockStatus other)
   property OpenBlade.Contracts.DiscreteGpuBlockSettings Settings { get; init; }
   property OpenBlade.Contracts.DiscreteGpuBlockState State { get; init; }
+  property OpenBlade.Contracts.DiscreteGpuParkState Park { get; init; }
   property System.Boolean IsWellFormed { get; }
   property System.String OpenAllowedApp { get; init; }
+type enum OpenBlade.Contracts.DiscreteGpuMethod
+  field System.Int32 value__
+  field const OpenBlade.Contracts.DiscreteGpuMethod BlockApps = 0
+  field const OpenBlade.Contracts.DiscreteGpuMethod Park = 1
+type enum OpenBlade.Contracts.DiscreteGpuParkState
+  field System.Int32 value__
+  field const OpenBlade.Contracts.DiscreteGpuParkState Changing = 3
+  field const OpenBlade.Contracts.DiscreteGpuParkState Parked = 4
+  field const OpenBlade.Contracts.DiscreteGpuParkState Ready = 2
+  field const OpenBlade.Contracts.DiscreteGpuParkState RecoveryRequired = 6
+  field const OpenBlade.Contracts.DiscreteGpuParkState RestartRequired = 5
+  field const OpenBlade.Contracts.DiscreteGpuParkState TrialRequired = 1
+  field const OpenBlade.Contracts.DiscreteGpuParkState Unsupported = 0
 type enum OpenBlade.Contracts.DisplayBrightnessHidAvailability
   field System.Int32 value__
   field const OpenBlade.Contracts.DisplayBrightnessHidAvailability Available = 1
@@ -2606,7 +2625,7 @@ type static class OpenBlade.Contracts.OpenBladeIpc
   field const System.Int32 MaximumDiagnosticArchiveBytes = 16777216
   field const System.Int32 MaximumDiagnosticResponseBytes = 25165824
   field const System.Int32 MaximumMessageBytes = 65536
-  field const System.Int32 ProtocolVersion = 95
+  field const System.Int32 ProtocolVersion = 96
   field const System.Int32 ReadOnlyCompatibilityProtocolVersion = 51
   field const System.String PipeName = "OpenBlade.Service.v2"
 type static class OpenBlade.Contracts.OpenBladeProductVersion
