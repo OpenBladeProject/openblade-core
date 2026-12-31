@@ -504,8 +504,8 @@ public enum DeviceObservationReason
 // Why every laptop control is off for as long as this service runs. Only a cause
 // that no refresh or retry can end is one; a write that pauses for a while is not.
 // Two causes are in one user's open files, saved settings and an unstored record, and
-// can end when another user uses the laptop. The managed service has none and always
-// sends None.
+// can end when another user uses the laptop. Of these the managed service sends None,
+// TakeoverRefused and TakeoverRecordsUnavailable.
 public enum ControlsOffReason
 {
     None = 0,
@@ -532,6 +532,13 @@ public enum ControlsOffReason
     ChangeNotRecorded = 9,
     // This service can read this laptop but has no writer for it.
     ChangesNotSupported = 10,
+    // The records that the native service left could not be confirmed, so the managed
+    // service did not take over the laptop. It reads nothing from it either.
+    TakeoverRefused = 11,
+    // The same, but Windows did not let the managed service read those records, or
+    // their folders have other permissions than they need. Whether there are any that
+    // stand in the way is not known.
+    TakeoverRecordsUnavailable = 12,
 }
 
 public sealed record ServiceStatusSnapshot(

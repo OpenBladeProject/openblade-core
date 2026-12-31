@@ -45,6 +45,8 @@ public sealed record SetupServiceInstallState(bool Existed, bool WasRunning)
 {
     public SetupServicePredecessorKind Kind { get; init; } = Existed ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent;
     public string? ExecutablePath { get; init; }
+    // It ran, but only to say that it did not take over the laptop.
+    public bool WasBlocked { get; init; }
     // What the managed Service has to finish before a native one may replace it.
     public string? NativeSwitchRefusal { get; init; }
 }

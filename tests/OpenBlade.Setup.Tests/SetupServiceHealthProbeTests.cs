@@ -185,6 +185,41 @@ public sealed class SetupServiceHealthProbeTests
         Assert.Equal("Service health response ID does not match the request.", error.Message);
     }
 
+    // Every other reason is one of a Service that has the laptop, and an update
+    // must not be rolled back over it.
+    [Theory]
+    [InlineData(ControlsOffReason.None)]
+    [InlineData(ControlsOffReason.FansNotReturned)]
+    [InlineData(ControlsOffReason.TakeoverRefused)]
+    [InlineData(ControlsOffReason.TakeoverRecordsUnavailable)]
+    public async Task SetupHealthCheck_RefusesAServiceThatDidNotTakeOverTheLaptop(ControlsOffReason reason)
+    {
+        GetStatusRequest request = new(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());
+        ServiceResponse answer = CreateStatusResponse(request);
+        int connections = 0;
+        var probe = new SetupServiceHealthProbe(async token =>
+        {
+            connections++;
+            var response = new MemoryStream();
+            await IpcMessageCodec.WriteServerFrameAsync(response, answer with { Status = answer.Status! with { ControlsOffReason = reason } }, token);
+            response.Position = 0;
+            return new TestDuplexStream(response);
+        }, () => request);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(healthProbe: probe);
+
+        Exception? failure = await Record.ExceptionAsync(() => platform.VerifyServiceHealthAsync(CancellationToken.None));
+
+        string? expected = reason switch
+        {
+            ControlsOffReason.TakeoverRefused => new SetupServiceBlockedException(recordsUnconfirmed: true).Message,
+            ControlsOffReason.TakeoverRecordsUnavailable => new SetupServiceBlockedException().Message,
+            _ => null,
+        };
+        Assert.Equal(expected, failure?.Message);
+        Assert.True(failure is null or SetupServiceBlockedException);
+        Assert.Equal(1, connections);
+    }
+
     [Fact]
     public async Task SetupHealthCheck_RejectsIncompatibleResponseWithoutReconnect()
     {

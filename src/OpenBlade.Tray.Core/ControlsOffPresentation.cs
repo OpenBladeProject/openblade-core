@@ -29,6 +29,10 @@ internal static class ControlsOffPresentation
             "Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.ChangesNotSupported => TrayText.Get(
             "Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on."),
+        ControlsOffReason.TakeoverRefused => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t confirm the records that another version of OpenBlade left on this computer. Restarting won’t turn them back on. Install the newest version of OpenBlade. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.TakeoverRecordsUnavailable => TrayText.Get(
+            "Laptop controls are off because OpenBlade couldn’t check its records on this computer. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null),
     };
 }
@@ -49,6 +53,12 @@ public sealed partial class MainViewModel
         ? ControlsOffPresentation.Message(EffectiveControlsOffReason(status))
         : string.Empty;
 
+    // A service that did not take over the laptop has not read anyone's saved
+    // settings either. What it sends are the defaults, and a file of them would
+    // replace the user's own profiles when it is imported later.
+    public bool CanExportProfiles => latestStatus?.ControlsOffReason
+        is not (ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable);
+
     // The typed member alone decides. Message carries the same reasons as English text
     // for logs and must not be interpreted.
     private ControlsOffReason EffectiveControlsOffReason(ServiceStatusSnapshot status) =>
@@ -61,5 +71,6 @@ public sealed partial class MainViewModel
     {
         NotifyComputed(nameof(ControlsOffMessage), ControlsOffMessage);
         NotifyComputed(nameof(HasControlsOffMessage), HasControlsOffMessage);
+        NotifyComputed(nameof(CanExportProfiles), CanExportProfiles);
     }
 }

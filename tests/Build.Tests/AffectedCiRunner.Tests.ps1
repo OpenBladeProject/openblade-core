@@ -153,7 +153,7 @@ try {
     }
     $lifecycleTest = @($global:OpenBladeMockDotNetCalls)[-1]
     $lifecycleFilter = $lifecycleTest[[Array]::IndexOf($lifecycleTest, '--filter') + 1]
-    Assert-Equal ('FullyQualifiedName~.NativeEarlyRefusalDefaultsTests.|FullyQualifiedName~.NativeEarlyRefusalRehearsalTests.|FullyQualifiedName~.NativeGuardianRehearsalTests.|' +
+    Assert-Equal ('FullyQualifiedName~.BlockedServiceRehearsalTests.|FullyQualifiedName~.NativeEarlyRefusalDefaultsTests.|FullyQualifiedName~.NativeEarlyRefusalRehearsalTests.|FullyQualifiedName~.NativeGuardianRehearsalTests.|' +
         'FullyQualifiedName~.NativeLifecycleRehearsalTests.|FullyQualifiedName~.NativeStandingRehearsalTests.|' +
         'FullyQualifiedName~.SetupHistoryCompatibilityTests.|FullyQualifiedName~.SetupNativePackageTransactionTests.|FullyQualifiedName~.SetupRestorationRehearsalTests.') $lifecycleFilter `
         'Only the tests that need the native package fixtures may run a second time.'
