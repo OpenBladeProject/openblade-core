@@ -270,7 +270,7 @@ internal sealed class RehearsedComputer : IDisposable
             uninstallRegistration: Windows, bundleOwnershipRegistration: Windows, installedUninstallerWriter: Windows,
             dynamicLightingIdentityRegistration: Windows, pawnIoPrerequisite: Windows, signInTaskScheduler: Windows,
             paths: tree.Paths, payloadDirectory: tree.Payload, currentUserSid: UserSid,
-            payloadFileSystem: Interruption?.PayloadFiles,
+            payloadFileSystem: Interruption?.PayloadFiles ?? new UnflushedPayloadFiles(),
             guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(tree.Paths, Windows, File.GetAttributes),
             guardianExitTimeout: GuardianExitTimeout,
             nativePackage: selected, nativeRequest: selected is null ? default : Guid.NewGuid());

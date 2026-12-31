@@ -244,7 +244,7 @@ public sealed class SetupPayloadNativeFolderTests
     // Records every path Setup looks at, to show which ones it never touched.
     private sealed class RecordingPayloadFileSystem : ISetupPayloadFileSystem
     {
-        private readonly WindowsSetupPayloadFileSystem inner = new();
+        private readonly UnflushedPayloadFiles inner = new();
 
         public List<string> Read { get; } = [];
         public Action<string>? AfterCopy { get; init; }

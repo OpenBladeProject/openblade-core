@@ -1251,7 +1251,7 @@ public sealed class SetupPayloadTransactionTests
 
     internal sealed class DelegatingPayloadFileSystem : ISetupPayloadFileSystem
     {
-        private readonly WindowsSetupPayloadFileSystem inner = new();
+        private readonly UnflushedPayloadFiles inner = new();
 
         public Func<string, string, Exception?>? CopyFailure { get; init; }
         public Func<string, string, Exception?>? MoveFailure { get; init; }
