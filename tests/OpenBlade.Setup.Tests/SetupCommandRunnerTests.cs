@@ -234,6 +234,29 @@ public sealed class SetupCommandRunnerTests
         Assert.Equal(request.EndsWith("data", StringComparison.Ordinal), platform.Operations.Contains("data-remove"));
     }
 
+    // A later installation must not find a request to move damaged records. An
+    // install that was refused left it on purpose, and Burn then rolls back.
+    [Theory]
+    [InlineData("bundle", true, true)]
+    [InlineData("bundle", false, false)]
+    [InlineData("bundle and data", false, true)]
+    [InlineData("console", false, true)]
+    public async Task Uninstall_TakesARecordsRequestBackExceptForARollbackByBurn(string request, bool marker, bool takesBack)
+    {
+        RecordingSetupPlatform platform = new() { ServiceExists = true, BundleOwnershipExisted = marker, RecordsRequested = true };
+        Assert.Equal(0, await new SetupCommandRunner(platform).RunAsync(request switch
+        {
+            "bundle" => BundleManaged("uninstall"),
+            "bundle and data" => BundleManaged("uninstall", "--purge"),
+            _ => ["uninstall"],
+        }, CancellationToken.None));
+        Assert.Equal(takesBack, platform.Operations.Contains("records-request-back"));
+        if (!takesBack) { return; }
+        // While the bundle can still repeat the uninstall.
+        int back = platform.Operations.IndexOf("records-request-back");
+        Assert.True(platform.Operations.IndexOf("service-remove") < back && back < platform.Operations.IndexOf("binaries-remove"));
+    }
+
     // Burn shows no console output, so the reason is in the package log.
     [Theory]
     [InlineData(false, "This installation did not finish, and the OpenBlade files on this computer were kept. If OpenBlade does not start, run an OpenBlade installer again.")]
@@ -1459,6 +1482,9 @@ public sealed class SetupCommandRunnerTests
         public string? ManagedStartRefusal { get; init; }
         public Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken) =>
             ManagedStartRefusal is { } refusal ? Task.FromException(new InvalidOperationException(refusal)) : Task.CompletedTask;
+        public bool RecordsRequested { get; init; }
+        public Task TakeBackRecordsRequestAsync(CancellationToken cancellationToken) =>
+            RecordsRequested ? AddAsync("records-request-back", cancellationToken) : Task.CompletedTask;
         public string? NativeSwitchRefusal { get; init; }
         public bool BundleOwnershipMatchesCurrentBuild { get; init; } = true;
         public BundleOwnershipIdentity? InitialBundleOwnership { get; init; }

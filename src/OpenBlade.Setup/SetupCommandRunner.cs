@@ -80,9 +80,13 @@ public interface ISetupPlatform
     string CurrentUserSid { get; }
     SetupServiceTransition ServiceTransition => SetupServiceTransition.Unchanged;
     // The first step of an install. It finishes a move of damaged records that
-    // was begun, or refuses while it cannot, and takes back one that was only
-    // requested.
+    // was begun, or refuses while it cannot.
     Task PrepareRecordsAsideAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    // Takes back a move that was only requested. OpenBlade is on again.
+    Task TakeBackRecordsRequestAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    // The failure to report for an install or uninstall that failed. It says why
+    // OpenBlade is off or cannot start when damaged records are the reason.
+    Task<Exception> ExplainRecordsAsync(Exception failure, bool refusedRecords, CancellationToken cancellationToken) => Task.FromResult(failure);
     // Asks the user and sets damaged records aside. Returns the exit code.
     Task<int> SetRecordsAsideAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     // Runs before the first change. Refuses a Fan Stop guardian or reservation
@@ -161,7 +165,11 @@ public sealed class SetupNativeRecordsClosedException(string? nextStep = null, E
 
 // Setup stopped before its first change, because its managed Service would not
 // start beside the native records. Its message is a complete next step.
-internal sealed class SetupNativeRecordsRefusedException(string message, Exception? cause = null) : InvalidOperationException(message, cause);
+internal sealed class SetupNativeRecordsRefusedException(string message, Exception? cause = null) : InvalidOperationException(message, cause)
+{
+    // Set when this Setup can move damaged records, for the page that offers it.
+    internal SetupRecordsState? Records { get; init; }
+}
 
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
@@ -193,8 +201,19 @@ public sealed class SetupCommandRunner(
             return 2;
         }
 
+        if (invocation.Command == SetupCommand.SetRecordsAside) { return await platform.SetRecordsAsideAsync(cancellationToken); }
+        try { return await RunAsync(invocation, cancellationToken); }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            Exception explained = await platform.ExplainRecordsAsync(failure, failure is SetupNativeRecordsRefusedException, cancellationToken);
+            if (explained != failure) { throw explained; }
+            throw;
+        }
+    }
+
+    private async Task<int> RunAsync(SetupInvocation invocation, CancellationToken cancellationToken)
+    {
         SetupCommand command = invocation.Command;
-        if (command == SetupCommand.SetRecordsAside) { return await platform.SetRecordsAsideAsync(cancellationToken); }
         if (command == SetupCommand.Install)
         {
             progress.Report(SetupProgressCode.InspectPayload);
@@ -217,7 +236,7 @@ public sealed class SetupCommandRunner(
                 }
                 if (priorLifecycle.Service.Kind == SetupServicePredecessorKind.UnopenedNative)
                 {
-                    throw new InvalidOperationException(
+                    throw new SetupNativeRecordsRefusedException(
                         "This installer cannot replace the installed version of OpenBlade, and did not change it. "
                         + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.");
                 }
@@ -229,6 +248,8 @@ public sealed class SetupCommandRunner(
                         "The OpenBlade service is registered, but its files are missing. Uninstall OpenBlade, then run Setup again.");
                 }
 
+                // From here on this install changes the computer.
+                await platform.TakeBackRecordsRequestAsync(cancellationToken);
                 progress.Report(SetupProgressCode.EnsureCpuTemperaturePrerequisite);
                 bool rebootRequired = await platform.EnsureCpuTemperaturePrerequisiteAsync(
                     transaction.StagedPayloadDirectory, cancellationToken);
@@ -540,6 +561,10 @@ public sealed class SetupCommandRunner(
         await platform.StopSessionAgentAsync(cancellationToken);
         try
         {
+            // A later installation must not find the request. Burn also runs this
+            // for an install that was refused, and that one leaves it open.
+            if (command != SetupCommand.Uninstall || !invocation.BundleManaged || uninstallLifecycle.BundleOwnershipExisted)
+            { await platform.TakeBackRecordsRequestAsync(cancellationToken); }
             progress.Report(SetupProgressCode.RemoveDynamicLightingAndOwnership);
             await platform.RemoveDynamicLightingIdentityAsync(cancellationToken);
             await platform.RemoveUninstallShortcutAsync(cancellationToken);

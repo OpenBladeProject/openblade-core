@@ -23,7 +23,7 @@ internal sealed class InstallerProgressPipe : IDisposable
         SecurityIdentifier currentUser = WindowsIdentity.GetCurrent().User
             ?? throw new InvalidOperationException("The installer user identity is unavailable.");
         PipeSecurity security = CreateSecurity(currentUser);
-        // Burn executes one OpenBlade.Setup package per plan, so a single
+        // Burn executes one run of OpenBlade.Setup per plan, so a single
         // authenticated writer is the complete progress session.
         server = new NamedPipeServerStream(
             name,
@@ -220,6 +220,8 @@ internal enum InstallerSetupProgressCode
     Failure,
     PrepareSetup,
     VerifyPayload,
+    RecordsDamaged,
+    RecordsMoved,
 }
 
 internal sealed class InstallerSetupProgress
@@ -269,7 +271,8 @@ internal sealed class InstallerSetupProgress
             return false;
         }
 
-        bool requiresArgument = code == InstallerSetupProgressCode.CopyFile;
+        bool requiresArgument = code is InstallerSetupProgressCode.CopyFile
+            or InstallerSetupProgressCode.RecordsDamaged or InstallerSetupProgressCode.RecordsMoved;
         if (fields.Length != (requiresArgument ? 3 : 2))
         {
             return false;
@@ -294,6 +297,11 @@ internal sealed class InstallerSetupProgress
             {
                 return false;
             }
+        }
+
+        if (code == InstallerSetupProgressCode.RecordsDamaged && !InstallerRecordsStep.TryReadState(argument, out _))
+        {
+            return false;
         }
 
         progress = new InstallerSetupProgress(code, argument);

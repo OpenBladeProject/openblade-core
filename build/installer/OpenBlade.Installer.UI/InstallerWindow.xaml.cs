@@ -110,12 +110,13 @@ internal partial class InstallerWindow : Window
         QueueFocus(canUninstall ? UninstallButton : ReadyCancelButton);
     }
 
-    public void ShowProgress(LaunchAction action)
+    public void ShowProgress(LaunchAction action, bool moveRecords = false)
     {
         ShowOnly(ProgressPanel);
         HeaderSubtitle.Text = InstallerStrings.Get("Working");
         ProgressHeading.Text = action switch
         {
+            _ when moveRecords => InstallerStrings.Get("Answer the question in the other window"),
             LaunchAction.Uninstall => InstallerStrings.Get("Removing OpenBlade"),
             LaunchAction.Repair => InstallerStrings.Get("Repairing OpenBlade"),
             _ => InstallerStrings.Get("Installing OpenBlade"),
@@ -123,7 +124,7 @@ internal partial class InstallerWindow : Window
         ProgressMessage.Text = InstallerStrings.Get("Preparing…");
         OverallProgress.Value = 0;
         ProgressCancelButton.IsEnabled = true;
-        ProgressCancelButton.Visibility = allowInteraction
+        ProgressCancelButton.Visibility = allowInteraction && !moveRecords
             ? Visibility.Visible
             : Visibility.Collapsed;
         DetailsToggle.Visibility = allowInteraction
@@ -133,7 +134,7 @@ internal partial class InstallerWindow : Window
         DetailsToggle.IsChecked = false;
         detailLines.Clear();
         DetailsText.Clear();
-        QueueFocus(ProgressCancelButton);
+        QueueFocus(moveRecords ? DetailsToggle : ProgressCancelButton);
     }
 
     public bool ConfirmDotNetRuntimeInstall() =>
@@ -222,9 +223,33 @@ internal partial class InstallerWindow : Window
         QueueFocus(canLaunch ? LaunchButton : SuccessCloseButton);
     }
 
-    public void ShowFailure(string message, string? bundleLogPath)
+    public void ShowRecordsOutcome(InstallerRecordsOutcome outcome, string? folder)
+    {
+        ShowOnly(SuccessPanel);
+        LaunchButton.Visibility = Visibility.Collapsed;
+        HeaderSubtitle.Text = InstallerStrings.Get(outcome == InstallerRecordsOutcome.Moved ? "Complete" : "Setup");
+        SuccessHeading.Text = outcome switch
+        {
+            InstallerRecordsOutcome.Moved => InstallerStrings.Get("Damaged records moved"),
+            InstallerRecordsOutcome.RestartNeeded => InstallerStrings.Get("Restart needed"),
+            _ => InstallerStrings.Get("Damaged records not moved"),
+        };
+        SuccessMessage.Text = outcome switch
+        {
+            InstallerRecordsOutcome.Moved => (folder is null ? string.Empty
+                    : InstallerStrings.Format("The damaged records are now in this folder: {0}", folder) + "\n\n")
+                + InstallerStrings.Get("Nothing was deleted. OpenBlade is still off. To turn it on, run this installer again."),
+            InstallerRecordsOutcome.RestartNeeded => InstallerStrings.Get(
+                "OpenBlade is off. Restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose \"Move damaged records\"."),
+            _ => InstallerStrings.Get("The records are where they were. To move them later, run this installer again."),
+        };
+        QueueFocus(SuccessCloseButton);
+    }
+
+    public void ShowFailure(string message, string? bundleLogPath, bool offerMoveRecords = false)
     {
         ShowOnly(FailurePanel);
+        MoveRecordsButton.Visibility = offerMoveRecords ? Visibility.Visible : Visibility.Collapsed;
         HeaderSubtitle.Text = InstallerStrings.Get("Setup failed");
         FailureMessage.Text = string.IsNullOrWhiteSpace(message)
             ? InstallerStrings.Get("See the setup log for more information.")
@@ -306,6 +331,8 @@ internal partial class InstallerWindow : Window
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
     private void LaunchButton_Click(object sender, RoutedEventArgs e) => bootstrapper.LaunchOpenBlade();
+
+    private void MoveRecordsButton_Click(object sender, RoutedEventArgs e) => bootstrapper.MoveDamagedRecords();
 
     private void OpenLogButton_Click(object sender, RoutedEventArgs e)
     {

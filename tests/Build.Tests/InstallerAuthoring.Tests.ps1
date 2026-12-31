@@ -257,6 +257,41 @@ foreach ($argument in @('InstallArgument', 'RepairArgument', 'UninstallArgument'
         "The setup package $argument must append its package log path."
 }
 
+# The step that moves damaged records runs only for its button, asks everything
+# itself, and never counts as an installation.
+$recordsVariable = $bundle.SelectSingleNode(
+    "*[local-name()='Variable'][@Name='OpenBladeRunRecordsStep']")
+Assert-True (($null -ne $recordsVariable) -and
+    ($recordsVariable.GetAttribute('Type') -eq 'numeric') -and
+    ($recordsVariable.GetAttribute('Value') -eq '0') -and
+    ($recordsVariable.GetAttribute('Persisted') -eq 'no')) `
+    'The records step must be off unless its button turns it on for one run.'
+Assert-True (-not $recordsVariable.OuterXml.Contains('Overridable')) `
+    'A bundle command line must not turn the records step on.'
+$recordsPackage = $bundle.SelectSingleNode(
+    "*[local-name()='Chain']/*[local-name()='ExePackage'][@Id='OpenBladeRecordsAside']")
+Assert-True ($null -ne $recordsPackage) 'The records step package is missing.'
+$expectedRecordsAttributes = [ordered]@{
+    SourceFile = '!(bindpath.OpenBladeBundle)\OpenBlade.Setup.exe'
+    InstallArguments = 'set-records-aside'
+    RepairArguments = ''
+    UninstallArguments = ''
+    InstallCondition = 'OpenBladeRunRecordsStep = 1'
+    DetectCondition = '0'
+    PerMachine = 'yes'
+    Permanent = 'yes'
+    Vital = 'yes'
+}
+foreach ($entry in $expectedRecordsAttributes.GetEnumerator()) {
+    Assert-True ($recordsPackage.GetAttribute($entry.Key) -ceq $entry.Value) `
+        "The records step attribute $($entry.Key) changed unexpectedly."
+}
+$recordsArguments = @($recordsPackage.SelectNodes("*[local-name()='CommandLine']") |
+    ForEach-Object { $_.GetAttribute('InstallArgument') })
+Assert-True (($recordsArguments -join '|') -ceq
+        '--progress-pipe "[OpenBladeSetupProgressPipe]"|--log "[WixBundleLog_OpenBladeRecordsAside]"') `
+    'The records step must receive only its progress pipe and its log path.'
+
 foreach ($commandLine in $package.SelectNodes("*[local-name()='CommandLine']")) {
     foreach ($attribute in @(
             'Condition',
@@ -308,7 +343,9 @@ foreach ($resourceReference in @(
         '!(loc.DotNetDesktopRuntimeDisplayName)',
         '!(loc.DotNetDesktopRuntimeDescription)',
         '!(loc.OpenBladeSetupDisplayName)',
-        '!(loc.OpenBladeSetupDescription)')) {
+        '!(loc.OpenBladeSetupDescription)',
+        '!(loc.OpenBladeRecordsAsideDisplayName)',
+        '!(loc.OpenBladeRecordsAsideDescription)')) {
     Assert-True ($bundleSource.Contains($resourceReference)) `
         "Bundle metadata must use localization resource $resourceReference."
 }
@@ -318,8 +355,8 @@ Assert-True ($bundleLocalization.DocumentElement.GetAttribute('Culture') -eq 'en
     'The bundle must declare en-US as its authoritative localization.'
 $bundleStrings = @($bundleLocalization.DocumentElement.ChildNodes |
     Where-Object LocalName -eq 'String')
-Assert-True ($bundleStrings.Count -eq 6) `
-    'The bundle must retain its six localized package metadata strings.'
+Assert-True ($bundleStrings.Count -eq 8) `
+    'The bundle must retain its eight localized package metadata strings.'
 foreach ($bundleString in $bundleStrings) {
     Assert-True (-not [string]::IsNullOrWhiteSpace($bundleString.GetAttribute('Value'))) `
         "Bundle localization '$($bundleString.Id)' must use the WiX Value attribute."
@@ -414,7 +451,7 @@ $completionCallback = [regex]::Match(
     $bootstrapperSource,
     '(?s)private void OnExecutePackageComplete\(.*?(?=private void OnUnregisterBegin)').Value
 $unifiedSetupLog = $completionCallback.Contains('InstallerPackageLog.AppendToBundleLog') -and
-    $completionCallback.Contains('BundleLogVariable + "_" + OpenBladeSetupPackage') -and
+    $completionCallback.Contains('BundleLogVariable + "_" + e.PackageId') -and
     -not $completionCallback.Contains('Display.') -and
     -not $completionCallback.Contains('command.Display') -and
     -not $completionCallback.Contains('window') -and

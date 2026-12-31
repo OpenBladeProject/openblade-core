@@ -140,7 +140,10 @@ public sealed class SetupFailureDetailsTests
             "The records were moved, but Setup could not finish. Restart Windows and try again.",
             "This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again.",
             "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.",
-            "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub."])
+            "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.",
+            "This version of OpenBlade cannot start on this computer, because the records that another version left here are damaged. Nothing was changed. If a newer OpenBlade version exists, install that. Otherwise choose \"Move damaged records\" in the window of the OpenBlade installer.",
+            "OpenBlade is off, because its damaged records are waiting to be moved. To continue, restart Windows. Use Restart, not Shut down. Then choose \"Move damaged records\" in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose \"Move damaged records\" now, then Cancel.",
+            "OpenBlade is off, because its damaged records are waiting to be moved. To continue, choose \"Move damaged records\" in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose \"Move damaged records\", then No."])
         {
             string text = SetupStrings.Get(english);
             Assert.Equal(cultureName == "en-US", text == english);
@@ -151,6 +154,21 @@ public sealed class SetupFailureDetailsTests
         string deleted = SetupStrings.Format(WindowsNativeEpochFiles.StoreIsBeingDeletedText, @"C:\ProgramData\OpenBlade.NativeEpochs");
         Assert.Equal(cultureName == "en-US", deleted == WindowsNativeEpochFiles.StoreIsBeingDeleted(@"C:\ProgramData\OpenBlade.NativeEpochs").Message);
         Assert.Equal(deleted, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), new InvalidOperationException(deleted)).Arguments[2]);
+    }
+
+    // The graphical installer needs the state before it shows the failure.
+    [Fact]
+    public void TheStateOfDamagedRecordsComesBeforeTheFailure()
+    {
+        var inner = new RecordingSetupProgressReporter();
+        using var reporter = new LoggingSetupProgressReporter(inner, new SetupLog(null));
+        reporter.Report(SetupProgressCode.ReadInstallState);
+        reporter.ReportFailure(new SetupNativeRecordsRefusedException("Off") { Records = SetupRecordsState.WaitsForRestart });
+        Assert.Equal(["ReadInstallState", "RecordsDamaged WaitsForRestart", "Failure ReadInstallState"],
+            inner.Events.Select(entry => (entry.Code + " " + entry.Arguments.FirstOrDefault()).TrimEnd()));
+        inner.Events.Clear();
+        reporter.ReportFailure(new SetupNativeRecordsRefusedException("Another reason"));
+        Assert.Equal([SetupProgressCode.Failure], inner.Events.Select(entry => entry.Code));
     }
 
     [Fact]

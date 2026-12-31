@@ -95,7 +95,11 @@ try {
         'progress',
         'cancel',
         'success',
-        'failure')
+        'failure',
+        'records-offer',
+        'records-progress',
+        'records-moved',
+        'records-restart')
     foreach ($installerState in $installerStates) {
         $env:OPENBLADE_LOCALIZATION_SNAPSHOT_STATE = $installerState
         dotnet test (Join-Path $repository (

@@ -18,7 +18,7 @@ internal static class InstallerPackageLog
     internal static void AppendToBundleLog(
         string packageId, int status, string? path, Action<string> write)
     {
-        if (packageId != OpenBladeBootstrapperApplication.OpenBladeSetupPackage)
+        if (!OpenBladeBootstrapperApplication.RunsSetup(packageId))
         {
             return;
         }

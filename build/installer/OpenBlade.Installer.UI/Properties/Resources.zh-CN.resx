@@ -333,4 +333,34 @@
   <data name="Verifying OpenBlade files…" xml:space="preserve">
     <value>正在验证 OpenBlade 文件…</value>
   </data>
+  <data name="Answer the question in the other window" xml:space="preserve">
+    <value>请在另一个窗口中回答问题</value>
+  </data>
+  <data name="Damaged records moved" xml:space="preserve">
+    <value>已移动损坏的记录</value>
+  </data>
+  <data name="Damaged records not moved" xml:space="preserve">
+    <value>未移动损坏的记录</value>
+  </data>
+  <data name="Nothing was deleted. OpenBlade is still off. To turn it on, run this installer again." xml:space="preserve">
+    <value>未删除任何内容。OpenBlade 仍处于关闭状态。如需启用，请再次运行此安装程序。</value>
+  </data>
+  <data name="OpenBlade has damaged records." xml:space="preserve">
+    <value>OpenBlade 有损坏的记录。</value>
+  </data>
+  <data name="OpenBlade is off. Restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;." xml:space="preserve">
+    <value>OpenBlade 已关闭。请重启 Windows。请选择“重启”，不要选择“关机”。然后再次运行此安装程序。当它停止时，请选择“移动损坏的记录”。</value>
+  </data>
+  <data name="The damaged records are now in this folder: {0}" xml:space="preserve">
+    <value>损坏的记录现在位于此文件夹：{0}</value>
+  </data>
+  <data name="The damaged records were moved." xml:space="preserve">
+    <value>已移动损坏的记录。</value>
+  </data>
+  <data name="The records are where they were. To move them later, run this installer again." xml:space="preserve">
+    <value>记录仍在原处。如需以后移动，请再次运行此安装程序。</value>
+  </data>
+  <data name="_Move damaged records" xml:space="preserve">
+    <value>移动损坏的记录(_M)</value>
+  </data>
 </root>

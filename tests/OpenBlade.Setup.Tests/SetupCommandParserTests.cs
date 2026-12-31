@@ -11,6 +11,7 @@ public sealed class SetupCommandParserTests
     [InlineData(SetupCommand.Uninstall, "uninstall", "--RECOVER-ORPHANED-BUNDLE")]
     [InlineData(SetupCommand.UninstallAndPurge, "uninstall", "--PURGE")]
     [InlineData(SetupCommand.SetRecordsAside, "SET-RECORDS-ASIDE")]
+    [InlineData(SetupCommand.SetRecordsAside, "set-records-aside", "--progress-pipe", "pipe", "--log", @"C:\setup.log")]
     public void TryParseInvocation_RecognizesOnlySupportedCommands(
         SetupCommand expected,
         params string[] arguments)
@@ -139,6 +140,10 @@ public sealed class SetupCommandParserTests
     [InlineData("install", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef", "--log", @"C:\a.log", "--log", @"C:\b.log")]
     [InlineData("install", "--log", @"C:\setup.log")]
     [InlineData("set-records-aside", "--yes")]
+    [InlineData("set-records-aside", "--progress-pipe", "pipe", "--yes")]
+    [InlineData("set-records-aside", "--progress-pipe", "pipe", "--progress-pipe", "other")]
+    [InlineData("set-records-aside", "--progress-pipe")]
+    [InlineData("set-records-aside", "--log", "relative.log")]
     [InlineData("set-records-aside", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef")]
     [InlineData("remove")]
     public void TryParseInvocation_RejectsUnknownFlagsExtraArgumentsAndDuplicateOptions(

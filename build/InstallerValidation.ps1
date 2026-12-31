@@ -237,6 +237,21 @@ function Assert-OpenBladeInstallerBundle {
             }
         }
 
+        $recordsPackage = $manifest.SelectSingleNode(
+            '/burn:BurnManifest/burn:Chain/burn:ExePackage[@Id="OpenBladeRecordsAside"]',
+            $namespaces)
+        $recordsVariable = $manifest.SelectSingleNode(
+            '/burn:BurnManifest/burn:Variable[@Id="OpenBladeRunRecordsStep"]',
+            $namespaces)
+        if (($null -eq $recordsPackage) -or
+            ($recordsPackage.GetAttribute('InstallArguments') -cne 'set-records-aside') -or
+            ($recordsPackage.GetAttribute('InstallCondition') -cne 'OpenBladeRunRecordsStep = 1') -or
+            ($recordsPackage.GetAttribute('Permanent') -ne 'yes') -or
+            ($null -eq $recordsVariable) -or
+            ($recordsVariable.GetAttribute('Value') -ne '0')) {
+            throw "The Burn manifest does not keep the records step off until its button is used."
+        }
+
         $purgeVariable = $manifest.SelectSingleNode(
             '/burn:BurnManifest/burn:Variable[@Id="OpenBladePurgeProfiles"]',
             $namespaces)

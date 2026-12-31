@@ -6,4 +6,6 @@
   <String Id="DotNetDesktopRuntimeDescription" Value="Installs the shared Microsoft .NET 10 Desktop Runtime required by OpenBlade." />
   <String Id="OpenBladeSetupDisplayName" Value="OpenBlade setup" />
   <String Id="OpenBladeSetupDescription" Value="Installs, repairs, or removes OpenBlade." />
+  <String Id="OpenBladeRecordsAsideDisplayName" Value="OpenBlade damaged records" />
+  <String Id="OpenBladeRecordsAsideDescription" Value="Moves damaged records of OpenBlade to a separate folder." />
 </WixLocalization>

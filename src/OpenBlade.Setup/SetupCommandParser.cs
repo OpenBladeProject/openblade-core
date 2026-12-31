@@ -5,8 +5,8 @@ public enum SetupCommand
     Install,
     Uninstall,
     UninstallAndPurge,
-    // Asks the user in windows. It takes no other argument, so that no command
-    // line can say yes for the user.
+    // Asks the user in windows. It takes only the places for its output, so that
+    // no command line can say yes for the user.
     SetRecordsAside,
 }
 
@@ -51,11 +51,14 @@ public static class SetupCommandParser
             return true;
         }
 
-        if (arguments.Count == 1
+        if (arguments.Count > 0
             && string.Equals(arguments[0], SetRecordsAsideCommand, StringComparison.OrdinalIgnoreCase))
         {
-            invocation = new(SetupCommand.SetRecordsAside, BundleManaged: false);
-            return true;
+            string? pipe = null, log = null;
+            int next = 1;
+            while (TryReadOutput(arguments, ref next, ref pipe, ref log)) { }
+            invocation = next == arguments.Count ? new(SetupCommand.SetRecordsAside, BundleManaged: false, ProgressPipeName: pipe, LogPath: log) : default;
+            return next == arguments.Count;
         }
 
         if (arguments.Count == 1
@@ -156,16 +159,7 @@ public static class SetupCommandParser
                 continue;
             }
 
-            if (progressPipeName is null
-                && string.Equals(option, "--progress-pipe", StringComparison.OrdinalIgnoreCase)
-                && index + 1 < arguments.Count
-                && !string.IsNullOrWhiteSpace(arguments[index + 1])
-                && !arguments[index + 1].StartsWith("--", StringComparison.Ordinal))
-            {
-                progressPipeName = arguments[index + 1];
-                index += 2;
-                continue;
-            }
+            if (TryReadOutput(arguments, ref index, ref progressPipeName, ref logPath)) { continue; }
 
             if (bundleOwnerId is null
                 && string.Equals(option, "--bundle-owner-id", StringComparison.OrdinalIgnoreCase)
@@ -177,21 +171,22 @@ public static class SetupCommandParser
                 continue;
             }
 
-            // The Burn-allocated package log; only a fully qualified path is accepted.
-            if (logPath is null
-                && string.Equals(option, "--log", StringComparison.OrdinalIgnoreCase)
-                && index + 1 < arguments.Count
-                && !string.IsNullOrWhiteSpace(arguments[index + 1])
-                && Path.IsPathFullyQualified(arguments[index + 1]))
-            {
-                logPath = arguments[index + 1];
-                index += 2;
-                continue;
-            }
-
             return false;
         }
 
         return bundleOwnerId is not null;
+    }
+
+    // Where the graphical installer reads what a run does.
+    private static bool TryReadOutput(IReadOnlyList<string> arguments, ref int index, ref string? progressPipeName, ref string? logPath)
+    {
+        if (index + 1 >= arguments.Count || string.IsNullOrWhiteSpace(arguments[index + 1])) { return false; }
+        string option = arguments[index], value = arguments[index + 1];
+        if (progressPipeName is null && string.Equals(option, "--progress-pipe", StringComparison.OrdinalIgnoreCase) && !value.StartsWith("--", StringComparison.Ordinal)) { progressPipeName = value; }
+        // The Burn-allocated package log; only a fully qualified path is accepted.
+        else if (logPath is null && string.Equals(option, "--log", StringComparison.OrdinalIgnoreCase) && Path.IsPathFullyQualified(value)) { logPath = value; }
+        else { return false; }
+        index += 2;
+        return true;
     }
 }

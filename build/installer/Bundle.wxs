@@ -48,6 +48,13 @@
         Value="0" />
 
     <Variable
+        Name="OpenBladeRunRecordsStep"
+        Type="numeric"
+        Value="0"
+        Hidden="no"
+        Persisted="no" />
+
+    <Variable
         Name="OpenBladeBundleOwnerId"
         Type="string"
         Value=""
@@ -179,6 +186,31 @@
         <Payloads Include="!(bindpath.OpenBladeBundle)\**">
           <Exclude Files="!(bindpath.OpenBladeBundle)\OpenBlade.Setup.exe" />
         </Payloads>
+        <ExitCode Value="3010" Behavior="scheduleReboot" />
+      </ExePackage>
+
+      <!-- Only the button of the failure page runs this. Permanent keeps Burn
+           from undoing it and from counting it as an installation. -->
+      <ExePackage
+          Id="OpenBladeRecordsAside"
+          SourceFile="!(bindpath.OpenBladeBundle)\OpenBlade.Setup.exe"
+          DisplayName="!(loc.OpenBladeRecordsAsideDisplayName)"
+          Description="!(loc.OpenBladeRecordsAsideDescription)"
+          Name="RecordsAside\OpenBlade.Setup.exe"
+          CacheId="OpenBladeRecordsAside-$(OpenBladeVersion)"
+          InstallArguments="set-records-aside"
+          InstallCondition="OpenBladeRunRecordsStep = 1"
+          DetectCondition="0"
+          PerMachine="yes"
+          Permanent="yes"
+          Cache="remove"
+          Vital="yes">
+        <CommandLine
+            Condition="OpenBladeSetupProgressPipe"
+            InstallArgument="--progress-pipe &quot;[OpenBladeSetupProgressPipe]&quot;" />
+        <CommandLine
+            Condition="WixBundleLog_OpenBladeRecordsAside"
+            InstallArgument="--log &quot;[WixBundleLog_OpenBladeRecordsAside]&quot;" />
         <ExitCode Value="3010" Behavior="scheduleReboot" />
       </ExePackage>
     </Chain>

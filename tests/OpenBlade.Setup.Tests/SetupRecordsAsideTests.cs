@@ -16,6 +16,10 @@ public sealed class SetupRecordsAsideTests : IDisposable
     private async Task RequestAsync() => Assert.Equal(SetupRecordsAside.RestartNeeded, await computer.RunAsync());
     private async Task RequestAndRestartAsync() { await RequestAsync(); computer.Restart(); }
     private async Task<string> RefusedAsync() => (await Assert.ThrowsAsync<SetupRecordsAsideException>(() => computer.RunAsync())).Message;
+    // The move cannot be done now, and the user wants to try it again later.
+    private async Task<string> ObstacleAsync() { await RequestAsync(); return computer.Obstacle!; }
+    private static void AssertPassed(Exception end) => Assert.True(end is RecordsAsideComputer.FirstChange, end.ToString());
+    private async Task<SetupNativeRecordsRefusedException> InstallRefusedAsync() => Assert.IsType<SetupNativeRecordsRefusedException>(await computer.InstallAsync());
 
     [Fact]
     public async Task TwoAnswersAndARestartMoveTheRecords()
@@ -32,14 +36,15 @@ public sealed class SetupRecordsAsideTests : IDisposable
         Assert.Equal(["wrote set-aside-done.bin", "cleared the mark", "said where"], computer.Steps[^3..]);
         string kept = computer.AssertMoved();
         Assert.Equal(kept, computer.ShownFolder);
+        Assert.Equal([$"RecordsMoved {kept}"], computer.Reports.Select(report => $"{report.Code} {report.Arguments[0]}"));
         // OpenBlade stays off until an installer turns it on.
         Assert.Equal((4u, RecordsAsideComputer.ManagedCommand), (computer.StartType, computer.Command));
 
         // The next run and the next install only say or do nothing more.
         Assert.Equal(0, await computer.RunAsync());
         Assert.Equal(["said where"], computer.Steps);
-        await computer.InstallAsync();
-        Assert.Empty(computer.Steps);
+        Assert.IsType<RecordsAsideComputer.FirstChange>(await computer.InstallAsync());
+        Assert.Equal(["first change"], computer.Steps);
         computer.AssertMoved();
     }
 
@@ -156,13 +161,13 @@ public sealed class SetupRecordsAsideTests : IDisposable
         await RequestAndRestartAsync();
         undo = Arrange(state);
 
-        string message = await RefusedAsync();
+        string message = mayPass ? await ObstacleAsync() : await RefusedAsync();
 
         Assert.Empty(computer.Questions);
         Assert.Empty(computer.KeptFolders);
         // For good: OpenBlade is on again. For now: it stays off, and the same
         // request still works.
-        Assert.Contains(mayPass ? "OpenBlade stays off until then. To leave" : "OpenBlade starts with Windows as before.", message, StringComparison.Ordinal);
+        Assert.Equal(!mayPass, message.EndsWith("OpenBlade starts with Windows as before.", StringComparison.Ordinal));
         Assert.Equal((mayPass ? 4u : 2u, mayPass), (computer.StartType, File.Exists(RecordsAsideComputer.RequestPath)));
         undo();
         if (mayPass) { Assert.Equal(0, await computer.RunAsync()); computer.AssertMoved(); }
@@ -257,7 +262,7 @@ public sealed class SetupRecordsAsideTests : IDisposable
     {
         await RequestAndRestartAsync();
         computer.Programs.Add(program);
-        Assert.StartsWith("OpenBlade is still running", await RefusedAsync(), StringComparison.Ordinal);
+        Assert.StartsWith("OpenBlade is still running", await ObstacleAsync(), StringComparison.Ordinal);
         computer.AssertRecordsInPlace();
         Assert.Equal((4u, true), (computer.StartType, File.Exists(RecordsAsideComputer.RequestPath)));
         computer.Programs.Clear();
@@ -270,8 +275,20 @@ public sealed class SetupRecordsAsideTests : IDisposable
     {
         await RequestAndRestartAsync();
         computer.Running = true;
-        Assert.StartsWith("OpenBlade is still running", await RefusedAsync(), StringComparison.Ordinal);
+        Assert.StartsWith("OpenBlade is still running", await ObstacleAsync(), StringComparison.Ordinal);
         computer.AssertRecordsInPlace();
+    }
+
+    // No install turns OpenBlade on again while the records are damaged.
+    [Fact]
+    public async Task TheUserCanGiveUpWhenSomethingStaysInTheWay()
+    {
+        await RequestAndRestartAsync();
+        computer.GuardianLeft = true;
+        computer.AgreesToWait = false;
+        Assert.Equal(SetupRecordsAside.Cancelled, await computer.RunAsync());
+        Assert.Equal("said cancelled", computer.Steps[^1]);
+        computer.AssertAsBefore();
     }
 
     // The restart ends a Service that does not answer to the stop.
@@ -305,7 +322,7 @@ public sealed class SetupRecordsAsideTests : IDisposable
         computer.AssertRecordsInPlace();
         Assert.True(File.Exists(RecordsAsideComputer.RequestPath));
         computer.KeepsStartType = false;
-        await computer.InstallAsync();
+        Assert.Equal(SetupRecordsAside.Cancelled, await computer.RunAsync());
         computer.AssertAsBefore();
     }
 
@@ -339,7 +356,7 @@ public sealed class SetupRecordsAsideTests : IDisposable
     // --- A run that stops anywhere ---
 
     // Before the first note. The next run of this command goes on or starts
-    // anew, and any install takes the request back.
+    // anew, and an install changes nothing about it.
     [Theory]
     [InlineData("wrote set-aside-request.bin", false)]
     [InlineData("marked", false)]
@@ -358,9 +375,14 @@ public sealed class SetupRecordsAsideTests : IDisposable
             computer.AssertRecordsInPlace();
             if (install)
             {
-                await computer.InstallAsync();
-                Assert.Empty(computer.Questions);
+                bool off = computer.StartType == 4;
+                Assert.Equal(!off ? SetupRecordsState.NotAsked : restarted ? SetupRecordsState.Restarted : SetupRecordsState.WaitsForRestart, (await InstallRefusedAsync()).Records);
+                Assert.Empty(computer.Steps);
+                Assert.Equal((off, true), (computer.StartType == 4, File.Exists(RecordsAsideComputer.RequestPath)));
+                computer.AgreesToRestart = computer.AgreesToMove = false;
+                Assert.Equal(SetupRecordsAside.Cancelled, await computer.RunAsync());
                 computer.AssertAsBefore();
+                computer.AgreesToRestart = computer.AgreesToMove = true;
                 computer.Restart();
                 continue;
             }
@@ -394,8 +416,8 @@ public sealed class SetupRecordsAsideTests : IDisposable
             bool noted = File.Exists(Path.Combine(RecordsAsideComputer.Store, NativeSetAsideNote.DoneFileName));
             Assert.Equal(noted, Record.Exception(() => PrivateMachineData.StartService(RefusingNativePackageAuthenticator.Instance).Dispose()) is null);
             other.Restart();
-            // The runner's install finishes the move first. It ends at the missing payload.
-            if (install) { Assert.Contains("payload", (await Assert.ThrowsAsync<InvalidOperationException>(() => other.RunAsync("install"))).Message, StringComparison.Ordinal); }
+            // An install finishes the move first and then passes the check.
+            if (install) { AssertPassed(await other.InstallAsync()); }
             else { Assert.Equal(0, await other.RunAsync()); }
             Assert.Empty(other.Questions);
             Assert.Null(other.Command);
@@ -413,11 +435,11 @@ public sealed class SetupRecordsAsideTests : IDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => computer.RunAsync());
         computer.Restart();
         computer.Programs.Add("OpenBlade.Tray");
-        var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.RunAsync("install"));
-        Assert.Equal("OpenBlade is still running, so Setup did not move the records. Restart Windows and try again.", refused.Message);
+        var refused = await InstallRefusedAsync();
+        Assert.Equal(("OpenBlade is still running, so Setup did not move the records. Restart Windows and try again.", null), (refused.Message, refused.Records));
         Assert.Empty(computer.Steps);
         computer.Programs.Clear();
-        await computer.InstallAsync();
+        Assert.IsType<RecordsAsideComputer.FirstChange>(await computer.InstallAsync());
         computer.AssertMoved();
     }
 
@@ -432,12 +454,115 @@ public sealed class SetupRecordsAsideTests : IDisposable
         Assert.Contains(record, message, StringComparison.Ordinal);
         Assert.EndsWith("OpenBlade stays off until then.", message, StringComparison.Ordinal);
         computer.Reached = null;
-        var install = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.RunAsync("install"));
-        Assert.Contains(record, install.Message, StringComparison.Ordinal);
+        Assert.Contains(record, (await InstallRefusedAsync()).Message, StringComparison.Ordinal);
         held!.Dispose();
         Assert.Equal(0, await computer.RunAsync());
         Assert.Empty(computer.Questions);
         computer.AssertMoved();
+    }
+
+    // --- What an install or uninstall does with a request ---
+
+    private void ArrangeInstalled(string run) => computer.BundleVersion = run switch { "repair" => computer.OwnVersion, "update" => "0.79.0", _ => null };
+
+    [Fact]
+    public async Task ARefusedInstallOffersTheMove()
+    {
+        var refused = await InstallRefusedAsync();
+        Assert.Equal(SetupRecordsState.NotAsked, refused.Records);
+        Assert.StartsWith("This version of OpenBlade cannot start on this computer, because the records that another version left here are damaged. Nothing was changed.", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(computer.Steps);
+        computer.AssertAsBefore();
+    }
+
+    // OpenBlade is off, so the user learns why and both ways out. For Setup, a
+    // repair is an install of the same version and an update one of an older version.
+    [Theory]
+    [InlineData("repair", false, "then Cancel.")]
+    [InlineData("repair", true, "then No.")]
+    [InlineData("update", false, "then Cancel.")]
+    [InlineData("update", true, "then No.")]
+    [InlineData("install", true, "then No.")]
+    public async Task ARefusedInstallLeavesTheRequestAndSaysWhyOpenBladeIsOff(string run, bool restarted, string wayBack)
+    {
+        ArrangeInstalled(run);
+        await RequestAsync();
+        if (restarted) { computer.Restart(); }
+        byte[] request = File.ReadAllBytes(RecordsAsideComputer.RequestPath);
+        var refused = await InstallRefusedAsync();
+        Assert.Equal(restarted ? SetupRecordsState.Restarted : SetupRecordsState.WaitsForRestart, refused.Records);
+        Assert.StartsWith("OpenBlade is off, because its damaged records are waiting to be moved.", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(!restarted, refused.Message.Contains("restart Windows. Use Restart, not Shut down.", StringComparison.Ordinal));
+        Assert.EndsWith(wayBack, refused.Message, StringComparison.Ordinal);
+        Assert.Empty(computer.Steps);
+        Assert.Equal(request, File.ReadAllBytes(RecordsAsideComputer.RequestPath));
+        // The same request still works.
+        if (!restarted) { computer.Restart(); }
+        Assert.Equal(0, await computer.RunAsync());
+        Assert.Equal([Move], computer.Questions);
+        computer.AssertMoved();
+    }
+
+    // For example when the user put the record back from a backup.
+    [Theory]
+    [InlineData("repair", false)]
+    [InlineData("repair", true)]
+    [InlineData("update", true)]
+    [InlineData("install", true)]
+    public async Task AnInstallThatPassesTheCheckTakesTheRequestBackBeforeItsFirstChange(string run, bool restarted)
+    {
+        ArrangeInstalled(run);
+        await RequestAsync();
+        if (restarted) { computer.Restart(); }
+        _ = Arrange("no damage");
+        Assert.IsType<RecordsAsideComputer.FirstChange>(await computer.InstallAsync());
+        Assert.Equal(["start auto", "cleared the mark", "first change"], computer.Steps);
+        Assert.Equal((2u, null, false), (computer.StartType, computer.Mark, File.Exists(RecordsAsideComputer.RequestPath)));
+    }
+
+    // Any other failure, here of an uninstall, is said after it.
+    [Fact]
+    public async Task AnotherFailureIsNotTheWholeStoryWhileARequestIsOpen()
+    {
+        string reason = (await Assert.ThrowsAsync<InvalidOperationException>(() => computer.RunAsync("uninstall"))).Message;
+        await RequestAsync();
+        var failure = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.RunAsync("uninstall"));
+        Assert.Equal((SetupRecordsState.WaitsForRestart, reason), (failure.Records, failure.InnerException!.Message));
+        Assert.StartsWith("OpenBlade is off, ", failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Reason: " + reason, failure.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("the Service is on again", SetupRecordsState.NotAsked)]
+    [InlineData("the request cannot be read", SetupRecordsState.Restarted)]
+    [InlineData("there is no Service", SetupRecordsState.WaitsForRestart)]
+    [InlineData("the records are of another version", null)]
+    [InlineData("Setup has no keys of released packages", null)]
+    public async Task TheStateComesFromTheComputer(string state, object? expected)
+    {
+        await RequestAsync();
+        switch (state)
+        {
+            case "the Service is on again": computer.StartType = 2; break;
+            case "the request cannot be read": File.WriteAllBytes(RecordsAsideComputer.RequestPath, [1]); break;
+            case "there is no Service": computer.Command = null; break;
+            case "the records are of another version": computer.StartType = 2; Arrange("another version"); break;
+            default: computer.ReleaseTrust = null; break;
+        }
+        var refused = await InstallRefusedAsync();
+        Assert.Equal(expected, refused.Records);
+        Assert.Equal(computer.StartType == 4, refused.Message.StartsWith("OpenBlade is off, ", StringComparison.Ordinal));
+    }
+
+    // An uninstall has removed the Service by then.
+    [Fact]
+    public async Task WithoutAServiceARequestIsOnlyRemoved()
+    {
+        await RequestAsync();
+        computer.Command = null;
+        await computer.CreatePlatform().TakeBackRecordsRequestAsync(CancellationToken.None);
+        Assert.Equal((null, false), (computer.Mark, File.Exists(RecordsAsideComputer.RequestPath)));
+        computer.AssertRecordsInPlace();
     }
 
     // --- Remove settings ---

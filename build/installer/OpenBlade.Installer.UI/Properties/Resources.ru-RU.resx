@@ -333,4 +333,34 @@
   <data name="Verifying OpenBlade files…" xml:space="preserve">
     <value>Проверка файлов OpenBlade…</value>
   </data>
+  <data name="Answer the question in the other window" xml:space="preserve">
+    <value>Ответьте на вопрос в другом окне</value>
+  </data>
+  <data name="Damaged records moved" xml:space="preserve">
+    <value>Повреждённые записи перенесены</value>
+  </data>
+  <data name="Damaged records not moved" xml:space="preserve">
+    <value>Повреждённые записи не перенесены</value>
+  </data>
+  <data name="Nothing was deleted. OpenBlade is still off. To turn it on, run this installer again." xml:space="preserve">
+    <value>Ничего не удалено. OpenBlade всё ещё отключён. Чтобы включить его, снова запустите этот установщик.</value>
+  </data>
+  <data name="OpenBlade has damaged records." xml:space="preserve">
+    <value>У OpenBlade есть повреждённые записи.</value>
+  </data>
+  <data name="OpenBlade is off. Restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;." xml:space="preserve">
+    <value>OpenBlade отключён. Перезагрузите Windows: выберите «Перезагрузка», а не «Завершение работы». Затем снова запустите этот установщик. Когда он остановится, нажмите «Перенести повреждённые записи».</value>
+  </data>
+  <data name="The damaged records are now in this folder: {0}" xml:space="preserve">
+    <value>Повреждённые записи теперь находятся в этой папке: {0}</value>
+  </data>
+  <data name="The damaged records were moved." xml:space="preserve">
+    <value>Повреждённые записи перенесены.</value>
+  </data>
+  <data name="The records are where they were. To move them later, run this installer again." xml:space="preserve">
+    <value>Записи остались на месте. Чтобы перенести их позже, снова запустите этот установщик.</value>
+  </data>
+  <data name="_Move damaged records" xml:space="preserve">
+    <value>_Перенести повреждённые записи</value>
+  </data>
 </root>

@@ -24,6 +24,8 @@ internal sealed record SetupRecordsAsideParts(
     Func<IEnumerable<string>> RegisteredVersions,
     // The keys of released packages, or null in a Setup that has none.
     INativePackageAuthenticator? ReleaseTrust,
+    // The graphical installer's page.
+    ISetupProgressReporter Progress,
     string OwnVersion,
     TimeProvider Clock);
 
@@ -33,6 +35,10 @@ internal sealed class SetupRecordsAsideException(string message, bool mayPass = 
 {
     internal bool MayPass { get; } = mayPass;
 }
+
+// How far the user's request to move damaged records is, for the page that
+// offers the next step. The graphical installer knows these names.
+internal enum SetupRecordsState { NotAsked, WaitsForRestart, Restarted }
 
 // Sets damaged records aside in two steps with a restart between them. Each step
 // starts with a question to the user. WindowsNativeSetAside moves the records;
@@ -65,8 +71,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         }
         if (await FinishBegunAsync(token) is { } finished)
         {
-            window.ShowMoved(finished);
-            return 0;
+            return ShowMoved(finished, window);
         }
         if (requests.Exists)
         {
@@ -80,21 +85,59 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         return await RequestAsync(window, token);
     }
 
-    // For a run that changes OpenBlade without a question to the user: it
-    // finishes a move that was begun, and takes back a request that was not.
+    // For an install, which asks the user nothing: it finishes a move that was
+    // begun. A request stays until the install may change something.
     internal async Task PrepareInstallAsync(CancellationToken token)
     {
         try
         {
-            if (await FinishBegunAsync(token) is not null) { return; }
+            _ = await FinishBegunAsync(token);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             DiagnosticTrace.TraceException(nameof(SetupRecordsAside), nameof(PrepareInstallAsync), failure);
             throw new SetupNativeRecordsRefusedException(failure is SetupRecordsAsideException ? failure.Message : WindowsSetupPlatform.SetAsideUnfinishedText, failure);
         }
+    }
+
+    internal async Task TakeBackRequestAsync(CancellationToken token)
+    {
         if (requests.Exists) { await TakeBackAsync(requests.Read(), token); }
     }
+
+    // Why OpenBlade is off or cannot start, and what the user can do, for an
+    // install or uninstall that failed. Any other failure comes back as it is.
+    // refusedRecords: this Setup stopped because of the native records.
+    internal async Task<Exception> ExplainAsync(Exception failure, bool refusedRecords, CancellationToken token)
+    {
+        try
+        {
+            // The next install finishes a move that was begun, and says so itself.
+            if (ReadNotes().Kept is not null) { return failure; }
+            if (await IsWaitingAsync(token))
+            {
+                var state = requests.Read() is { } request && !parts.Restart.HasRestartedSince(request.Boot) ? SetupRecordsState.WaitsForRestart : SetupRecordsState.Restarted;
+                string ways = SetupStrings.Get(state == SetupRecordsState.WaitsForRestart
+                    ? "OpenBlade is off, because its damaged records are waiting to be moved. To continue, restart Windows. Use Restart, not Shut down. Then choose \"Move damaged records\" in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose \"Move damaged records\" now, then Cancel."
+                    : "OpenBlade is off, because its damaged records are waiting to be moved. To continue, choose \"Move damaged records\" in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose \"Move damaged records\", then No.");
+                return refusedRecords ? Refused(ways, state) : Refused(SetupStrings.Format("{0} Reason: {1}", ways, failure.Message), state, failure);
+            }
+            if (refusedRecords && parts.ReleaseTrust is { } trust && await ExamineAsync(trust, token) is { Verdict: NativeStoreVerdict.Damaged })
+            {
+                return Refused(SetupStrings.Get("This version of OpenBlade cannot start on this computer, because the records that another version left here are damaged. Nothing was changed. If a newer OpenBlade version exists, install that. Otherwise choose \"Move damaged records\" in the window of the OpenBlade installer."), SetupRecordsState.NotAsked);
+            }
+        }
+        catch (Exception unread) when (unread is not OperationCanceledException) { DiagnosticTrace.TraceException(nameof(SetupRecordsAside), nameof(ExplainAsync), unread); }
+        return failure;
+    }
+
+    // Only a Setup with Release trust can go on, so only that one offers it.
+    private SetupNativeRecordsRefusedException Refused(string message, SetupRecordsState state, Exception? cause = null) =>
+        new(message, cause) { Records = parts.ReleaseTrust is null ? null : state };
+
+    // A Service that somebody turned on again ends the request.
+    private async Task<bool> IsWaitingAsync(CancellationToken token) =>
+        requests.Exists && await service.ReadAsync(token) is null or { StartType: SetAsideServiceSwitch.Disabled };
 
     private async Task<int> RequestAsync(IRecordsAsideWindow window, CancellationToken token)
     {
@@ -125,39 +168,52 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
             throw new SetupRecordsAsideException(SetupStrings.Get("Setup could not turn OpenBlade off, so it did not move the records. Nothing was changed. Restart Windows and try again."), cause: failure);
         }
         await service.StopIfItStopsAsync(token);
-        if (window.AskToRestart()) { return RestartNeeded; }
-        await TakeBackAsync(request, token);
-        window.ShowCancelled();
-        return Cancelled;
+        return window.AskToRestart() ? RestartNeeded : await CancelAsync(request, window, token);
     }
 
     private async Task<int> MoveAsync(SetAsideRequest request, IRecordsAsideWindow window, CancellationToken token)
     {
-        string kept;
-        try
-        {
-            await RequireOfferAsync(request.File, token);
-            if (!window.AskToMove())
-            {
-                await TakeBackAsync(request, token);
-                window.ShowCancelled();
-                return Cancelled;
-            }
-            await RequireNothingRunsAsync(token);
-            kept = Move(files => WindowsNativeSetAside.Begin(files, parts.ReleaseTrust!, request.File, parts.Clock.GetUtcNow()), request.File);
-        }
+        string? kept;
+        try { kept = await MoveIfAgreedAsync(request, window, token); }
         // Nothing was moved, and this request can never succeed.
         catch (SetupRecordsAsideException refused) when (!refused.MayPass)
         {
             await TakeBackAsync(request, token);
             throw new SetupRecordsAsideException(SetupStrings.Format("{0} OpenBlade starts with Windows as before.", refused.Message), cause: refused);
         }
+        catch (SetupRecordsAsideException refused) when (ReadNotes().Begun)
+        { throw new SetupRecordsAsideException(SetupStrings.Format("{0} OpenBlade stays off until then.", refused.Message), mayPass: true, refused); }
+        // Something is in the way, maybe for longer. The user can also give up.
         catch (SetupRecordsAsideException refused)
         {
-            throw new SetupRecordsAsideException(SetupStrings.Format(ReadNotes().Begun ? "{0} OpenBlade stays off until then."
-                : "{0} OpenBlade stays off until then. To leave the records where they are and turn OpenBlade on again, run an OpenBlade installer.", refused.Message), mayPass: true, refused);
+            DiagnosticTrace.TraceException(nameof(SetupRecordsAside), nameof(MoveAsync), refused);
+            if (window.AskToWait(refused.Message)) { return RestartNeeded; }
+            kept = null;
         }
+        if (kept is null) { return await CancelAsync(request, window, token); }
         await CompleteAsync(kept, token);
+        return ShowMoved(kept, window);
+    }
+
+    // The kept folder, or null when the user says no.
+    private async Task<string?> MoveIfAgreedAsync(SetAsideRequest request, IRecordsAsideWindow window, CancellationToken token)
+    {
+        await RequireOfferAsync(request.File, token);
+        if (!window.AskToMove()) { return null; }
+        await RequireNothingRunsAsync(token);
+        return Move(files => WindowsNativeSetAside.Begin(files, parts.ReleaseTrust!, request.File, parts.Clock.GetUtcNow()), request.File);
+    }
+
+    private async Task<int> CancelAsync(SetAsideRequest request, IRecordsAsideWindow window, CancellationToken token)
+    {
+        await TakeBackAsync(request, token);
+        window.ShowCancelled();
+        return Cancelled;
+    }
+
+    private int ShowMoved(string kept, IRecordsAsideWindow window)
+    {
+        parts.Progress.Report(SetupProgressCode.RecordsMoved, kept);
         window.ShowMoved(kept);
         return 0;
     }
@@ -261,13 +317,16 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
     private async Task<string> RequireOfferAsync(string? agreed, CancellationToken token)
     {
         if (parts.ReleaseTrust is not { } trust) { throw new SetupRecordsAsideException(SetupStrings.Get("This installer cannot set damaged records aside. Nothing was changed. Use the newest OpenBlade installer.")); }
-        var answer = await Task.Run(() => WindowsNativeStoreExamination.Examine(trust, NativeStoreDeniedOwner.Setup), token);
+        var answer = await ExamineAsync(trust, token);
         if (Refusal(answer, agreed) is { } refusal) { throw refusal; }
         try { parts.Guardian.EnsureClear(); }
         catch (InvalidOperationException failure) { throw new SetupRecordsAsideException(failure.Message, mayPass: true, failure); }
         RequireNoNewerVersion();
         return answer.File!;
     }
+
+    private static Task<NativeStoreAnswer> ExamineAsync(INativePackageAuthenticator trust, CancellationToken token) =>
+        Task.Run(() => WindowsNativeStoreExamination.Examine(trust, NativeStoreDeniedOwner.Setup), token);
 
     private static SetupRecordsAsideException? Refusal(NativeStoreAnswer answer, string? agreed) => answer switch
     {

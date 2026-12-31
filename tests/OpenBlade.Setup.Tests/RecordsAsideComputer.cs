@@ -9,11 +9,13 @@ namespace OpenBlade.Setup.Tests;
 // the request are real files on a private ProgramData. Windows' services, its
 // restarts, its programs and the user are scripted. Every run is a new Setup.
 internal sealed class RecordsAsideComputer : IDisposable, ISetupServiceControl, ISetupProcessOperations, ISetupRestartSigns, IRecordsAsideWindow,
-    ISetupGuardianQuiescenceGuard, IBundleOwnershipRegistration, IUninstallRegistration
+    ISetupGuardianQuiescenceGuard, IBundleOwnershipRegistration, IUninstallRegistration, IPawnIoPrerequisite, ISetupProgressReporter
 {
     internal const string Damaged = "root.bin", ManagedCommand = "\"C:\\Program Files\\OpenBlade\\OpenBlade.Service.exe\"";
     // The Setup process died. Its handlers do not run either.
     internal sealed class Crash() : Exception("The power failed.");
+    // An install that got as far as its first change.
+    internal sealed class FirstChange() : Exception("This computer installs nothing.");
 
     private readonly PrivateMachineData data = new();
     private readonly SetupPayloadTransactionTests.TestTree tree = new();
@@ -21,6 +23,8 @@ internal sealed class RecordsAsideComputer : IDisposable, ISetupServiceControl, 
 
     internal RecordsAsideComputer()
     {
+        tree.CreateCompletePayload();
+        tree.WriteInstall("OpenBlade.Service.exe", [1]);
         PrivateMachineData.CreateHandoff();
         Damage();
         Records = ReadRecords();
@@ -78,26 +82,27 @@ internal sealed class RecordsAsideComputer : IDisposable, ISetupServiceControl, 
     internal string? BundleVersion { get; set; } = "0.80.0";
     internal string? EntryVersion { get; set; }
 
-    internal async Task<int> RunAsync(string command = "set-records-aside")
+    internal async Task<int> RunAsync(params string[] command)
     {
         dead = false;
         Steps.Clear();
-        try { return await new SetupCommandRunner(CreatePlatform()).RunAsync([command], CancellationToken.None); }
+        Reports.Clear();
+        try { return await new SetupCommandRunner(CreatePlatform(), this).RunAsync(command.Length == 0 ? ["set-records-aside"] : command, CancellationToken.None); }
         finally { CrashAfter = null; }
     }
 
-    // An install that ends right after its first step, at a missing payload.
-    internal async Task InstallAsync()
-    {
-        dead = false;
-        Steps.Clear();
-        await CreatePlatform().PrepareRecordsAsideAsync(CancellationToken.None);
-    }
+    // The graphical installer's install, repair or update. It never succeeds here.
+    internal async Task<Exception> InstallAsync() =>
+        await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("install", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef"));
+
+    internal List<SetupProgressEvent> Reports { get; } = [];
+    void ISetupProgressReporter.Report(SetupProgressEvent progressEvent) => Reports.Add(progressEvent);
+    Task<bool> IPawnIoPrerequisite.EnsureAsync(string stagedPayloadDirectory, CancellationToken cancellationToken) { Reach("first change"); throw new FirstChange(); }
 
     internal WindowsSetupPlatform CreatePlatform()
     {
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl: this, processOperations: this, guardianQuiescenceGuard: this,
-            bundleOwnershipRegistration: this, uninstallRegistration: this, payloadDirectory: Path.Combine(tree.Root, "missing"),
+            bundleOwnershipRegistration: this, uninstallRegistration: this, pawnIoPrerequisite: this, progressReporter: this, payloadDirectory: tree.Payload,
             paths: SetupPaths.Create(tree.ProgramFiles, data.Root, Path.Combine(tree.Root, "LocalData"), Path.Combine(tree.Root, "Startup")));
         var open = platform.ReadNativeStore;
         platform.ReadNativeStore = root =>
@@ -129,10 +134,13 @@ internal sealed class RecordsAsideComputer : IDisposable, ISetupServiceControl, 
     internal bool AgreesToRequest { get; set; } = true;
     internal bool AgreesToRestart { get; set; } = true;
     internal bool AgreesToMove { get; set; } = true;
+    internal bool AgreesToWait { get; set; } = true;
+    internal string? Obstacle { get; private set; }
     internal string? ShownFolder { get; private set; }
     public bool AskToRequest(string damagedFile) { Reach("asked about " + damagedFile); return AgreesToRequest; }
     public bool AskToRestart() { Reach("asked to restart"); return AgreesToRestart; }
     public bool AskToMove() { Reach("asked to move"); return AgreesToMove; }
+    public bool AskToWait(string reason) { Obstacle = reason; Reach("said what is in the way"); return AgreesToWait; }
     public void ShowMoved(string folder) { ShownFolder = folder; Reach("said where"); }
     public void ShowCancelled() => Reach("said cancelled");
     internal IEnumerable<string> Questions => Steps.Where(step => step.StartsWith("asked", StringComparison.Ordinal));
@@ -164,7 +172,7 @@ internal sealed class RecordsAsideComputer : IDisposable, ISetupServiceControl, 
     void ISetupRestartSigns.ClearMark() { Alive(); Mark = null; Reach("cleared the mark"); }
 
     public Task<bool> ExistsAsync(string serviceName, CancellationToken cancellationToken) { Alive(); return Task.FromResult(Command is not null); }
-    public Task<SetupServiceState?> GetStateAsync(string serviceName, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public async Task<SetupServiceState?> GetStateAsync(string serviceName, CancellationToken cancellationToken) => (await GetStatusAsync(serviceName, cancellationToken))?.State;
     public Task<SetupServiceStatus?> GetStatusAsync(string serviceName, CancellationToken cancellationToken)
     {
         Alive();
@@ -208,11 +216,11 @@ internal sealed class RecordsAsideComputer : IDisposable, ISetupServiceControl, 
     public bool TrySignalEvent(string eventName) => throw new NotSupportedException();
 
     void ISetupGuardianQuiescenceGuard.EnsureClear() { if (GuardianLeft) { throw new InvalidOperationException("Fan Stop is still open."); } }
-    void ISetupGuardianQuiescenceGuard.EnsureNoForeignReservation(int? serviceProcessId) => throw new NotSupportedException();
-    void ISetupGuardianQuiescenceGuard.EnsureNoFanOwner() => throw new NotSupportedException();
+    void ISetupGuardianQuiescenceGuard.EnsureNoForeignReservation(int? serviceProcessId) { }
+    void ISetupGuardianQuiescenceGuard.EnsureNoFanOwner() { }
 
     BundleOwnershipIdentity? IBundleOwnershipRegistration.Capture() => BundleVersion is null ? null : new("bundle", BundleVersion, "build");
-    bool IBundleOwnershipRegistration.IsOwnedByCurrentBuild(BundleOwnershipIdentity ownership) => throw new NotSupportedException();
+    bool IBundleOwnershipRegistration.IsOwnedByCurrentBuild(BundleOwnershipIdentity ownership) => true;
     void IBundleOwnershipRegistration.Install() => throw new NotSupportedException();
     void IBundleOwnershipRegistration.Restore(BundleOwnershipIdentity ownership) => throw new NotSupportedException();
     void IBundleOwnershipRegistration.Remove() => throw new NotSupportedException();

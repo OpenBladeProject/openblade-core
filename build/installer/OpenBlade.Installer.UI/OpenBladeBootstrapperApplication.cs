@@ -75,6 +75,7 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
     private bool setupPackageExecuted;
     private bool cancellationRequested;
     private bool purgeProfilesRequested;
+    private bool movingRecords;
     private bool sameVersionRelatedBundleCached;
     private bool sameVersionMaintenance;
     private bool uninstallRunningBundleInstalled;
@@ -86,6 +87,8 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
     private int result;
     private string? lastError;
     private InstallerSetupFailure? setupFailure;
+    private InstallerRecordsState? recordsState;
+    private string? recordsFolder;
     private string? failedPackage;
     private string? failedPackageError;
     private readonly object failureSync = new();
@@ -202,23 +205,47 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
             return;
         }
 
+        Plan(action, purgeProfiles, moveRecords: false);
+    }
+
+    // The failure page's button. Setup asks the user before it changes anything.
+    public void MoveDamagedRecords()
+    {
+        if (command is null || !InstallerRecordsStep.CanStart(GetRecordsState(), applying, command.Display))
+        {
+            return;
+        }
+
+        sameVersionMaintenance = false;
+        Plan(LaunchAction.Install, purgeProfiles: false, moveRecords: true);
+    }
+
+    private void Plan(LaunchAction action, bool purgeProfiles, bool moveRecords)
+    {
         plannedAction = action;
+        movingRecords = moveRecords;
         cancellationRequested = false;
         lastError = null;
         failedPackage = null;
         failedPackageError = null;
         setupPackageExecuted = false;
-        lock (failureSync) { setupFailure = null; }
+        lock (failureSync)
+        {
+            setupFailure = null;
+            recordsState = null;
+            recordsFolder = null;
+        }
         purgeProfilesRequested = purgeProfiles;
         cacheProgress = 0;
         executeProgress = 0;
         uninstallSetupPackagePlanned = false;
         uninstallRegistrationAfterApply = null;
         Engine.SetVariableNumeric(PurgeProfilesVariable, purgeProfiles ? 1 : 0);
+        Engine.SetVariableNumeric(InstallerRecordsStep.RunVariable, moveRecords ? 1 : 0);
 
         progressPipe?.Dispose();
         progressPipe = null;
-        if (command.Display == Display.Full)
+        if (command?.Display == Display.Full)
         {
             progressPipe = InstallerProgressPipe.Start(AddPipeDetail);
             Engine.SetVariableString(ProgressPipeVariable, progressPipe.Name, false);
@@ -228,8 +255,10 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
             Engine.SetVariableString(ProgressPipeVariable, string.Empty, false);
         }
 
-        Ui(() => window?.ShowProgress(action));
-        AddDetail($"Planning {DescribeAction(action).ToLowerInvariant()}.");
+        Ui(() => window?.ShowProgress(action, moveRecords));
+        AddDetail(moveRecords
+            ? "Planning the move of damaged records."
+            : $"Planning {DescribeAction(action).ToLowerInvariant()}.");
         Engine.Plan(
             SelectEngineAction(action, sameVersionMaintenance),
             BundleScope.Default);
@@ -237,7 +266,8 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
 
     public void RequestCancel()
     {
-        if (!applying || completing || cancellationRequested)
+        // The user answers the step's own question instead.
+        if (!applying || completing || cancellationRequested || movingRecords)
         {
             return;
         }
@@ -542,6 +572,13 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
     private void OnPlanRelatedBundle(object? sender, PlanRelatedBundleEventArgs e)
     {
         bool detectedSameVersionBundle = IsSameVersionRelatedBundle(e.BundleCode);
+        if (movingRecords)
+        {
+            e.State = RequestState.None;
+            e.Cancel = cancellationRequested;
+            return;
+        }
+
         RequestState selected = SelectRelatedBundleRequestState(
             sameVersionMaintenance,
             plannedAction,
@@ -563,6 +600,13 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
                 e.BundleCode,
                 out DetectedRelatedBundle? relatedBundle)
             && IsSameVersion(bundleVersion, relatedBundle.Version);
+        if (movingRecords)
+        {
+            e.Type = RelatedBundlePlanType.None;
+            e.Cancel = cancellationRequested;
+            return;
+        }
+
         string? relatedVersion = relatedBundle?.Version;
         RelatedBundlePlanType selected = SelectRelatedBundlePlanType(
             sameVersionMaintenance,
@@ -581,6 +625,13 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
 
     private void OnPlanPackageBegin(object? sender, PlanPackageBeginEventArgs e)
     {
+        if (movingRecords)
+        {
+            e.State = InstallerRecordsStep.SelectPackageState(e.PackageId, e.RecommendedState);
+            e.Cancel = cancellationRequested;
+            return;
+        }
+
         RequestState selected = SelectPackageRequestState(
             sameVersionMaintenance,
             plannedAction,
@@ -675,7 +726,7 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
 
     private void OnExecutePackageBegin(object? sender, ExecutePackageBeginEventArgs e)
     {
-        if (e.PackageId == "OpenBladeSetup" && !cancellationRequested) { setupPackageExecuted = true; }
+        if (RunsSetup(e.PackageId) && !cancellationRequested) { setupPackageExecuted = true; }
         if (failedPackage is null) { lastError = null; }
         string package = GetPackageName(e.PackageId);
         bool relatedBundle = upgradeRelatedBundles.TryGetValue(
@@ -709,8 +760,8 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
         if (Failed(e.Status) || failedPackage is not null)
         {
             InstallerPackageLog.AppendToBundleLog(e.PackageId, e.Status,
-                e.PackageId == OpenBladeSetupPackage
-                    ? TryGetVariable(BundleLogVariable + "_" + OpenBladeSetupPackage) : null,
+                RunsSetup(e.PackageId)
+                    ? TryGetVariable(BundleLogVariable + "_" + e.PackageId) : null,
                 message => Engine.Log(LogLevel.Standard, message));
         }
         if (Failed(e.Status) && failedPackage is null)
@@ -819,13 +870,20 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
             return;
         }
 
-        if (Failed(completionStatus))
+        InstallerRecordsOutcome recordsOutcome = InstallerRecordsStep.SelectOutcome(completionStatus, rebootRequired);
+        if (movingRecords && recordsOutcome != InstallerRecordsOutcome.Failed)
         {
+            Ui(() => window?.ShowRecordsOutcome(recordsOutcome, GetRecordsFolder()));
+        }
+        else if (Failed(completionStatus))
+        {
+            InstallerRecordsState? records = GetRecordsState();
             Ui(() => window?.ShowFailure(
                 completionFailure ?? DescribeFailure(
                     completionStatus, GetSetupFailure(), failedPackage,
-                    failedPackage is null ? lastError : failedPackageError, cancellationRequested),
-                TryGetVariable(BundleLogVariable)));
+                    failedPackage is null ? lastError : failedPackageError, cancellationRequested, records),
+                TryGetVariable(BundleLogVariable),
+                offerMoveRecords: records is not null));
         }
         else
         {
@@ -1012,9 +1070,15 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
 
     private void AddPipeDetail(InstallerSetupProgress progress)
     {
-        if (progress.Failure is not null)
+        lock (failureSync)
         {
-            lock (failureSync) { setupFailure ??= progress.Failure; }
+            setupFailure ??= progress.Failure;
+            if (progress.Code == InstallerSetupProgressCode.RecordsMoved) { recordsFolder = progress.Argument; }
+            if (progress.Code == InstallerSetupProgressCode.RecordsDamaged
+                && InstallerRecordsStep.TryReadState(progress.Argument, out InstallerRecordsState state))
+            {
+                recordsState = state;
+            }
         }
         Ui(() =>
         {
@@ -1036,10 +1100,17 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
         else
         {
             message = $"OpenBlade.Setup step: {progress.Code}"
-                + (progress.Argument is null ? string.Empty : $"; file: {progress.Argument}");
+                + (progress.Argument is null ? string.Empty : $"; {DescribeArgument(progress.Code)}: {progress.Argument}");
         }
         return InstallerPackageLog.SanitizeRecord(message);
     }
+
+    private static string DescribeArgument(InstallerSetupProgressCode code) => code switch
+    {
+        InstallerSetupProgressCode.RecordsDamaged => "state",
+        InstallerSetupProgressCode.RecordsMoved => "folder",
+        _ => "file",
+    };
 
     internal static void PresentPipeProgress(
         InstallerWindow? target,
@@ -1060,8 +1131,19 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
         lock (failureSync) { return setupFailure; }
     }
 
+    private InstallerRecordsState? GetRecordsState()
+    {
+        lock (failureSync) { return recordsState; }
+    }
+
+    private string? GetRecordsFolder()
+    {
+        lock (failureSync) { return recordsFolder; }
+    }
+
     internal static string DescribeFailure(
-        int status, InstallerSetupFailure? failure, string? package, string? error, bool cancelled)
+        int status, InstallerSetupFailure? failure, string? package, string? error, bool cancelled,
+        InstallerRecordsState? records = null)
     {
         string code = InstallerStrings.Format("Error code: 0x{0:X8}", status);
         string cancellation = cancelled
@@ -1069,8 +1151,11 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
             : string.Empty;
         if (failure is not null)
         {
-            string message = InstallerStrings.Format("Failed step: {0}", LocalizeProgress(failure.Step))
-                + "\n\n" + failure.Error + "\n\n" + code;
+            // For damaged records, Setup's text already is the whole next step.
+            string message = (records is null
+                    ? InstallerStrings.Format("Failed step: {0}", LocalizeProgress(failure.Step)) + "\n\n"
+                    : string.Empty)
+                + failure.Error + "\n\n" + code;
             if (!string.IsNullOrWhiteSpace(failure.RecoveryError))
             {
                 message += "\n\n" + InstallerStrings.Format(
@@ -1144,6 +1229,10 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
             InstallerStrings.Format("Copying {0}…", progress.Argument ?? string.Empty),
         InstallerSetupProgressCode.CommitFiles =>
             InstallerStrings.Get("Committing OpenBlade files…"),
+        InstallerSetupProgressCode.RecordsDamaged =>
+            InstallerStrings.Get("OpenBlade has damaged records."),
+        InstallerSetupProgressCode.RecordsMoved =>
+            InstallerStrings.Get("The damaged records were moved."),
         _ => InstallerStrings.Get("Applying the requested changes…"),
     };
 
@@ -1233,6 +1322,10 @@ internal sealed class OpenBladeBootstrapperApplication : BootstrapperApplication
     }
 
     private static bool Failed(int status) => status < 0;
+
+    // Both packages are OpenBlade.Setup.exe with other arguments.
+    internal static bool RunsSetup(string packageId) =>
+        packageId is OpenBladeSetupPackage or InstallerRecordsStep.Package;
 
     internal static bool IsNewerVersion(string currentVersion, string relatedVersion)
     {

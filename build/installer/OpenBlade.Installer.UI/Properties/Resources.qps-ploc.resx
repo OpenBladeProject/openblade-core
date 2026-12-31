@@ -333,4 +333,34 @@
   <data name="Verifying OpenBlade files…" xml:space="preserve">
     <value>[!! Vérífýíng OpenBlade fílés… ~~~~~ !!]</value>
   </data>
+  <data name="Answer the question in the other window" xml:space="preserve">
+    <value>[!! Ánswér thé qúéstíón ín thé óthér wíndów ~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Damaged records moved" xml:space="preserve">
+    <value>[!! Dámágéd récórds móvéd ~~~~~~~ !!]</value>
+  </data>
+  <data name="Damaged records not moved" xml:space="preserve">
+    <value>[!! Dámágéd récórds nót móvéd ~~~~~~~~ !!]</value>
+  </data>
+  <data name="Nothing was deleted. OpenBlade is still off. To turn it on, run this installer again." xml:space="preserve">
+    <value>[!! Nóthíng wás délétéd. OpenBlade ís stíll óff. Tó túrn ít ón, rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade has damaged records." xml:space="preserve">
+    <value>[!! OpenBlade hás dámágéd récórds. ~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade is off. Restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;." xml:space="preserve">
+    <value>[!! OpenBlade ís óff. Réstárt Windows. Úsé Réstárt, nót Shút dówn. Thén rún thís ínstállér ágáín. Whén ít stóps, chóósé "Móvé dámágéd récórds". ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The damaged records are now in this folder: {0}" xml:space="preserve">
+    <value>[!! Thé dámágéd récórds áré nów ín thís fóldér: {0} ~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The damaged records were moved." xml:space="preserve">
+    <value>[!! Thé dámágéd récórds wéré móvéd. ~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The records are where they were. To move them later, run this installer again." xml:space="preserve">
+    <value>[!! Thé récórds áré whéré théý wéré. Tó móvé thém látér, rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="_Move damaged records" xml:space="preserve">
+    <value>[!! _Móvé dámágéd récórds ~~~~~~ !!]</value>
+  </data>
 </root>

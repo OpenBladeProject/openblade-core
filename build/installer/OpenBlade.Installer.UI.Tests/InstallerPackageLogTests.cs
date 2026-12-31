@@ -227,6 +227,8 @@ public sealed class InstallerPackageLogTests : IDisposable
         List<string> main = new();
         InstallerPackageLog.AppendToBundleLog("OpenBladeDotNetRuntime", -1, "invalid\0path", main.Add);
         Assert.Empty(main);
+        InstallerPackageLog.AppendToBundleLog(InstallerRecordsStep.Package, -1, null, main.Add);
+        Assert.Single(main);
     }
 
     [Fact]

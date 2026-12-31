@@ -1417,10 +1417,11 @@ An install that stopped while it created the store itself leaves only
 #### Records set aside
 
 Damaged records can stop every version. Setup can then move them to a kept
-folder, after a restart and with the user's yes. The user starts it with
-`OpenBlade.Setup.exe set-records-aside`, which asks in windows. It takes no other
-argument, so a command line cannot answer for the user. Without a window it
-changes nothing and ends with exit code 4.
+folder, after a restart and with the user's yes. The user starts it with **Move
+damaged records** on the failure page of the graphical installer, which runs
+`OpenBlade.Setup.exe set-records-aside`. That command asks in windows. It takes only
+`--progress-pipe` and `--log`, so a command line cannot answer for the user.
+Without a window it changes nothing and ends with exit code 4.
 
 **No released Setup offers this yet.** It needs the keys of released packages,
 and the product has none, so it says that this installer cannot do it. A released
@@ -1441,11 +1442,11 @@ Every one of these must hold, and Setup asks them again after the restart:
 | | Step | If Setup stops after it |
 |---|---|---|
 | | The user says yes to the warning | Nothing has changed |
-| 1a | `set-aside-request.bin` in `%ProgramData%\OpenBlade`: ID, start of Windows, the Service's start type, the damaged file | The next run goes on from here. An install takes the request back |
+| 1a | `set-aside-request.bin` in `%ProgramData%\OpenBlade`: ID, start of Windows, the Service's start type, the damaged file | The next run goes on from here. Other runs of Setup: see [an open request](#an-open-request) |
 | 1b | A registry key that Windows keeps only in memory, with the ID | Same |
 | 1c | The Service is set to Disabled, and that is read back | Same. OpenBlade stays off until then |
 | 1d | The Service is asked to stop. The restart ends one that does not | Same |
-| | The user restarts Windows, runs the command again and says yes to the move | Same |
+| | The user restarts Windows, chooses **Move damaged records** again and says yes to the move | Same |
 | 2a | No program of OpenBlade runs, the locks of the store are free, and the same file is still damaged | Same |
 | 2b | A new folder `%ProgramData%\OpenBlade.NativeSetAside-<id>`, private from its creation | An empty folder may stay. It means nothing |
 | 2c | `set-aside.bin` in the store, under its locks | No version starts. The next run of any kind finishes the move without a question |
@@ -1460,11 +1461,11 @@ Fast Startup keeps the key. A changed clock changes only the time. Without both
 signs Setup asks for the restart again.
 
 **The request is taken back** when the user cancels, when a check fails for good,
-when the Service is no longer Disabled after the restart, and by every install.
-Setup then gives the Service its start type back and reads it. If Windows refuses that, the
+and when the Service is no longer Disabled after the restart. Setup then gives the Service its start type back and reads it. If Windows refuses that, the
 message says to set **OpenBlade Service** to Automatic in Windows Services. When
-something only is in the way, such as a program that still runs, the request
-stays, OpenBlade stays off, and the message says so.
+something only is in the way, such as a program that still runs, a window asks:
+**OK** keeps the request, and OpenBlade stays off until the next try. **Cancel** takes
+the request back.
 
 An entry that cannot be moved stops the move there, and the message names it.
 Setup never copies, overwrites or deletes a record. **Remove saved data** leaves
@@ -1473,6 +1474,44 @@ the kept folder and says where it is, in the console and in the setup log.
 After the move, do not install an older OpenBlade version. Versions from this one on
 refuse an unfinished move and start with the hold after a finished one. An older
 one can start without looking at the notes.
+
+##### An open request
+
+Between the first yes and the end of the move OpenBlade is off. Every other run
+of Setup first finishes a move that has begun. A request alone moves nothing:
+
+| Run | What happens to the request |
+|---|---|
+| An install, a repair or an update that the damaged records stop | It stays. The run changes nothing. Its message says why OpenBlade is off, how to continue and how to cancel |
+| An install, a repair or an update that passes the check of the records, for example because they are readable again | It is taken back before the first change of that run |
+| An install that fails for another reason before that point | It stays, and the message gives both reasons |
+| An uninstall | It is taken back after the Service is removed, so a later installation does not find it |
+| The uninstall that Burn runs after a refused install (its rollback, without this bundle's marker) | It stays |
+| Any of these without a window | The same. The text goes to the setup log, and the exit code is that of the failure |
+
+##### The button
+
+Setup decides, and the graphical installer only shows. Before the failure, Setup
+reports `RecordsDamaged` with one of three states. It reports nothing when this
+Setup has no keys of released packages:
+
+| State | Meaning |
+|---|---|
+| `NotAsked` | The records are damaged and there is no request |
+| `WaitsForRestart` | There is a request, and no restart is proven |
+| `Restarted` | There is a request, and Windows has restarted |
+
+The page shows Setup's text and the button only with such a state. The button plans
+one package, `OpenBladeRecordsAside`, which starts `set-records-aside` elevated. The
+other packages and the installed bundle are left alone. The command checks
+everything again, so an old page cannot start a move that is no longer right.
+While it runs, the page has no **Cancel**: the command's own window has it. Setup
+reports the kept folder as `RecordsMoved`, and the last page shows it with the next
+step, to run the installer again.
+
+The package is permanent and never detected as installed, so Burn neither
+undoes it nor counts it as an installation. `OpenBladeRunRecordsStep` is 0 in every
+other run and cannot be set from the command line.
 
 ##### What it leaves
 
@@ -1619,6 +1658,8 @@ What Setup reports:
 | "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
 | "This installer's version of OpenBlade cannot start on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
 | "This version of OpenBlade cannot start on this computer" | The managed Service could not accept the native records: they are damaged, unfinished, from a later version, or signed with a key that this version does not have. Nothing was changed. Install the newest version. If it says the same, keep the store and read the reason in the setup log. |
+| "This version of OpenBlade cannot start on this computer, because the records that another version left here are damaged" | Setup can move them ([Records set aside](#records-set-aside)). Nothing was changed. Install a newer version if there is one, or choose **Move damaged records**. |
+| "OpenBlade is off, because its damaged records are waiting to be moved" | A request is open ([An open request](#an-open-request)). Choose **Move damaged records** to continue or to cancel. When a reason follows, this run failed for that reason. |
 | "Setup could not check the records of another OpenBlade version" | Another program held the native records for about six seconds. Nothing was changed. Run the installer again. If that does not help, restart the computer and try again. |
 | "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
 | "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |

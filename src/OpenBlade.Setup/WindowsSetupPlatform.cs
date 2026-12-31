@@ -466,6 +466,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // Before anything opens the native store or changes the installation.
     public Task PrepareRecordsAsideAsync(CancellationToken cancellationToken) => RecordsAside.PrepareInstallAsync(cancellationToken);
 
+    public Task TakeBackRecordsRequestAsync(CancellationToken cancellationToken) => RecordsAside.TakeBackRequestAsync(cancellationToken);
+
+    public Task<Exception> ExplainRecordsAsync(Exception failure, bool refusedRecords, CancellationToken cancellationToken) =>
+        RecordsAside.ExplainAsync(failure, refusedRecords, cancellationToken);
+
     public Task<int> SetRecordsAsideAsync(CancellationToken cancellationToken) => RecordsAside.RunAsync(RecordsAsideWindow, cancellationToken);
 
     private SetupRecordsAside RecordsAside => new(new(
@@ -479,7 +484,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             await StopSessionAgentAsync(token);
         },
         RegisteredVersions: () => ((string?[])[bundleOwnershipRegistration.Capture()?.InstalledVersion, uninstallRegistration.ReadVersion()]).OfType<string>(),
-        ReleaseTrust, OwnVersion, TimeProvider.System));
+        ReleaseTrust, progressReporter, OwnVersion, TimeProvider.System));
 
     // A guardian ends by itself when its Service stops. While the Service runs,
     // only the checks after its stop can tell whether one stayed, but a

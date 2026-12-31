@@ -344,6 +344,33 @@ public sealed class InstallerWindowTests
                     },
                     window => [window.OpenLogButton, window.FailureCloseButton]);
                 break;
+            case "records-offer":
+                Capture(
+                    "installer-records-offer",
+                    window => window.ShowFailure(
+                        "OpenBlade is off, because its damaged records are waiting to be moved. To continue, restart Windows. Use Restart, not Shut down. Then choose \"Move damaged records\" in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose \"Move damaged records\" now, then Cancel.\n\nError code: 0x80070001",
+                        "setup.log", offerMoveRecords: true),
+                    window => [window.MoveRecordsButton, window.OpenLogButton, window.FailureCloseButton]);
+                break;
+            case "records-progress":
+                Capture(
+                    "installer-records-progress",
+                    window => window.ShowProgress(LaunchAction.Install, moveRecords: true),
+                    window => [window.ProgressHeading, window.DetailsToggle]);
+                break;
+            case "records-moved":
+                Capture(
+                    "installer-records-moved",
+                    window => window.ShowRecordsOutcome(InstallerRecordsOutcome.Moved,
+                        @"C:\ProgramData\OpenBlade.NativeSetAside-0123456789abcdef0123456789abcdef"),
+                    window => [window.SuccessHeading, window.SuccessMessage, window.SuccessCloseButton]);
+                break;
+            case "records-restart":
+                Capture(
+                    "installer-records-restart",
+                    window => window.ShowRecordsOutcome(InstallerRecordsOutcome.RestartNeeded, null),
+                    window => [window.SuccessHeading, window.SuccessMessage, window.SuccessCloseButton]);
+                break;
             default:
                 throw new InvalidOperationException(
                     $"Unknown installer localization snapshot state '{snapshotState}'.");
@@ -742,6 +769,8 @@ public sealed class InstallerWindowTests
                 string wireValue = code switch
                 {
                     InstallerSetupProgressCode.CopyFile => "v1|CopyFile|T3BlbkJsYWRlLlRyYXkuZXhl",
+                    InstallerSetupProgressCode.RecordsDamaged => InstallerRecordsStepTests.Wire(code, nameof(InstallerRecordsState.NotAsked)),
+                    InstallerSetupProgressCode.RecordsMoved => InstallerRecordsStepTests.Wire(code, @"C:\kept"),
                     InstallerSetupProgressCode.Failure =>
                         InstallerFailureTests.Wire("InstallService", "", "Access denied."),
                     _ => $"v1|{code}",
@@ -1868,7 +1897,7 @@ public sealed class InstallerWindowTests
         Dispatcher.PushFrame(frame);
     }
 
-    private static void AssertUniqueAccessKeys(params FrameworkElement[] elements)
+    internal static void AssertUniqueAccessKeys(params FrameworkElement[] elements)
     {
         char[] keys = elements
             .Where(element => element.Visibility == Visibility.Visible)
@@ -1902,7 +1931,7 @@ public sealed class InstallerWindowTests
         return '\0';
     }
 
-    private static void RunWithUiCulture(string cultureName, Action action)
+    internal static void RunWithUiCulture(string cultureName, Action action)
     {
         CultureInfo previousCulture = CultureInfo.CurrentCulture;
         CultureInfo previousUiCulture = CultureInfo.CurrentUICulture;

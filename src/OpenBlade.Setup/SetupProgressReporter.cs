@@ -4,6 +4,9 @@ using System.Text;
 
 namespace OpenBlade.Setup;
 
+// RecordsDamaged: damaged records keep OpenBlade off or from starting, and this
+// Setup can move them. The argument is a SetupRecordsState. RecordsMoved: the
+// argument is the folder they are in now.
 public enum SetupProgressCode
 {
     InspectPayload,
@@ -34,6 +37,8 @@ public enum SetupProgressCode
     Failure,
     PrepareSetup,
     VerifyPayload,
+    RecordsDamaged,
+    RecordsMoved,
 }
 
 public sealed record SetupProgressEvent
@@ -59,7 +64,7 @@ public sealed record SetupProgressEvent
         ArgumentNullException.ThrowIfNull(arguments);
         int expectedArgumentCount = code switch
         {
-            SetupProgressCode.CopyFile => 1,
+            SetupProgressCode.CopyFile or SetupProgressCode.RecordsDamaged or SetupProgressCode.RecordsMoved => 1,
             SetupProgressCode.Failure => 4,
             _ => 0,
         };
@@ -135,6 +140,8 @@ public sealed record SetupProgressEvent
         SetupProgressCode.EnsureCpuTemperaturePrerequisite => "Checking and provisioning the CPU temperature prerequisite",
         SetupProgressCode.PrepareSetup => "Preparing OpenBlade setup",
         SetupProgressCode.VerifyPayload => "Verifying the staged OpenBlade files",
+        SetupProgressCode.RecordsDamaged => $"The native records are damaged: {Arguments[0]}",
+        SetupProgressCode.RecordsMoved => $"The damaged native records are in {Arguments[0]}",
         SetupProgressCode.Failure => $"Setup failed during {Arguments[0]}: {Arguments[2]}"
             + (Arguments[3].Length == 0 ? string.Empty : $"; recovery failed: {Arguments[3]}"),
         _ => Code.ToString(),

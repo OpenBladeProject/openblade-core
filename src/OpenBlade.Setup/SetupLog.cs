@@ -87,8 +87,10 @@ public sealed class LoggingSetupProgressReporter(ISetupProgressReporter inner, S
         ArgumentNullException.ThrowIfNull(exception);
         try
         {
-            Report(SetupFailureDetails.Create(
-                failureStep ?? SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), exception));
+            SetupProgressEvent failure = SetupFailureDetails.Create(
+                failureStep ?? SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), exception);
+            if (exception is SetupNativeRecordsRefusedException { Records: { } records }) { this.Report(SetupProgressCode.RecordsDamaged, records.ToString()); }
+            Report(failure);
         }
         catch
         {

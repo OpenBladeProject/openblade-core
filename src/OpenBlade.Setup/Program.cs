@@ -84,10 +84,26 @@ try
 #if OPENBLADE_NATIVE_STATUS_INTEGRATION
     // Damaged records have no selection to open, and a move of them is finished first.
     if (invocation.Command is SetupCommand.Install) { await platform.PrepareRecordsAsideAsync(CancellationToken.None); }
-    using var existingNative = invocation.Command is SetupCommand.SetRecordsAside ? null
-        : await OpenBlade.NativeCustody.WindowsNativeInstalledSelection.OpenProductAsync(
-            OpenBlade.Deployment.LocalDevNativePackageTrust.Default, CancellationToken.None, incomingNative);
+    OpenBlade.NativeCustody.WindowsNativeInstalledSelection? opened = null;
+    if (invocation.Command is not SetupCommand.SetRecordsAside)
+    {
+        try
+        {
+            opened = await OpenBlade.NativeCustody.WindowsNativeInstalledSelection.OpenProductAsync(
+                OpenBlade.Deployment.LocalDevNativePackageTrust.Default, CancellationToken.None, incomingNative);
+        }
+        catch (Exception failure)
+        {
+            Exception explained = await platform.ExplainRecordsAsync(failure, refusedRecords: invocation.Command is SetupCommand.Install, CancellationToken.None);
+            if (explained != failure) { throw explained; }
+            throw;
+        }
+    }
+    using var existingNative = opened;
     platform.BindExistingNativeSelection(existingNative);
+    // This install passed the check of the records. The switch from a managed
+    // Service needs that Service as it was before the request.
+    if (invocation.Command is SetupCommand.Install) { await platform.TakeBackRecordsRequestAsync(CancellationToken.None); }
 #endif
     int exitCode = await new SetupCommandRunner(platform,
         progress)
@@ -108,7 +124,8 @@ catch (Exception exception)
     {
         UninstallUserInterface.ShowFailure(exception.Message);
     }
-    else if (invocation.Command is SetupCommand.SetRecordsAside && Environment.UserInteractive)
+    // The graphical installer shows it on its page.
+    else if (invocation.Command is SetupCommand.SetRecordsAside && invocation.ProgressPipeName is null && Environment.UserInteractive)
     {
         RecordsAsideWindow.ShowFailure(exception.Message);
     }
