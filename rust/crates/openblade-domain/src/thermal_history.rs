@@ -1546,6 +1546,39 @@ mod tests {
             }
         }
     }
+    /// A roll seals the row that closes an entry on HyperBoost of nobody as
+    /// any settled performance row, the next request follows it, and the row is
+    /// no longer than the one its entry reserved.
+    #[cfg(feature = "hyperboost")]
+    #[test]
+    fn a_roll_seals_an_entry_that_owns_nothing() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/thermal-reconcile-v1.json"
+        ))
+        .unwrap();
+        let line = |row: &str| [v["rows"][row].as_str().unwrap().as_bytes(), b"\n"].concat();
+        for of in 1..=3 {
+            let mut journal: Vec<u8> = (0..=of)
+                .flat_map(|step| line(&format!("r4d100p{step}")))
+                .collect();
+            let closed = line(&format!("r4d100p90of{of}read7070"));
+            let open: Entry = serde_json::from_slice(&line("r4d100p0")).unwrap();
+            let widest = serde_json::to_vec(&open.widest_row()).unwrap();
+            assert!(closed.len() <= widest.len() + 1, "{of}");
+            journal.extend(closed);
+            let b = Memory::default();
+            b.files.borrow_mut().insert(ACTIVE.into(), journal.clone());
+            reserve(&b, Some(&journal), SEGMENT, |_, _| Ok(())).unwrap();
+            assert_eq!(b.files.borrow()[&name("segment", 1)], journal);
+            let sealed = b.files.borrow()[ACTIVE].clone();
+            let rows = [line("r5d1p0"), line("r5d1p1")].concat();
+            let next = [sealed, rows].concat();
+            b.files.borrow_mut().insert(ACTIVE.into(), next.clone());
+            let view = active(Some(next)).unwrap();
+            inspect(&b, &view, |_, _| Ok(())).unwrap();
+            assert!(!hyperboost_owned(&view.tail).unwrap(), "{of}");
+        }
+    }
     /// What no roll of the journal leaves refuses, and nothing is written:
     /// a stage of a row, a changed byte in a file before the last, a last file
     /// longer than its bytes, files out of order or of another sequence, and
