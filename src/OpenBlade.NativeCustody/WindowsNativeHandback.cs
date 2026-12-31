@@ -222,6 +222,8 @@ internal static class WindowsNativeHandbackStorage
 internal sealed record NativeHandbackBinding(IReadOnlyDictionary<string, string> Commitments, Func<WindowsNativeEpochFiles>? Open)
 {
     internal static readonly NativeHandbackBinding None = new(new Dictionary<string, string>(StringComparer.Ordinal), null);
+    // Setup set the native records aside, so nothing can be handed back.
+    internal NativeSetAsideNote? SetAside { get; init; }
 }
 
 // Setup-owned writer. A rerun keeps a record with the same epoch and history
