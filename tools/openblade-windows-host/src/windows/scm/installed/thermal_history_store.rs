@@ -24,12 +24,14 @@
 //! process that began it finishes it: for the request whose roll failed
 //! (`journal_reserve_again`), or else at its Stop (`finish_roll`), because
 //! `Storage` gives the journal up when both tries fail and no later request
-//! reads it. A later process reads the old journal, where the run that rolled is
+//! reads it. A split roll and a compaction (`journal_room`) are begun, cut off and
+//! finished the same way. A later process reads the old journal, where the run that rolled is
 //! still open, and changes nothing. Setup reads the same after that run's process
 //! is proven to have ended.
 use super::*;
 use crate::thermal_history::{
-    self as history, ACTIVE, Backend, Entry, Left, PENDING, Roll, SEGMENT, STAGING, Sealed, View,
+    self as history, ACTIVE, Backend, Entry, Left, PENDING, Roll, Room, SEGMENT, STAGING, Sealed,
+    View,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -51,9 +53,9 @@ pub(super) struct History<'a> {
     /// When this operation has to end: it opens and writes no file later. A
     /// roll that renamed its new journal is done, so it clears this.
     until: Cell<Option<Instant>>,
-    /// The only rows that an unfinished roll may seal here, when the caller
-    /// knows them.
-    rows: Option<&'a [u8]>,
+    /// The only rows whose unfinished change may be finished here, when the
+    /// caller knows them.
+    rows: Option<Vec<Vec<u8>>>,
 }
 /// The authenticated segments and their files, each held without sharing.
 pub(super) struct Kept {
@@ -303,6 +305,8 @@ impl Backend for History<'_> {
             return Err(deny());
         }
         let f = self.open(&self.store.root, STAGING, !cut, true)?;
+        // A compaction begins here.
+        self.store.rolling.set(true);
         let f = self.write(f, "active", bytes)?;
         if self.read(ACTIVE, SEGMENT + 2048)?.as_deref() != expected {
             return Err(deny());
@@ -508,7 +512,11 @@ impl Store {
             self.rolling.set(false);
             return Ok((view, kept));
         }
-        if !self.may_finish_roll() || b.rows.is_some_and(|rows| rows != view.tail) {
+        if !self.may_finish_roll()
+            || b.rows
+                .as_ref()
+                .is_some_and(|rows| !rows.contains(&view.tail))
+        {
             return Err(history::deny_roll());
         }
         kept.sealed = Roll::unfinished(b, &view, &kept.sealed, left, |e, r| self.join_row(e, r))?
@@ -551,11 +559,10 @@ impl Store {
         needed: usize,
         until: Instant,
     ) -> io::Result<Option<Vec<u8>>> {
-        let ends = until.checked_sub(self.authenticated.get());
-        crate::held_file::left(ends.ok_or_else(deny)?)?;
+        self.time_to_read(until)?;
         let b = History {
             until: Cell::new(Some(until)),
-            rows: Some(expected.unwrap_or_default()),
+            rows: Some(vec![expected.unwrap_or_default().to_vec()]),
             ..History::new(self)
         };
         if !self.may_finish_roll() {
@@ -570,6 +577,57 @@ impl Store {
         }
         self.keep(kept, b);
         Ok(Some(view.tail))
+    }
+    /// Refuses a second try whose read of the whole history would not end by
+    /// `until`.
+    fn time_to_read(&self, until: Instant) -> io::Result<()> {
+        let ends = until.checked_sub(self.authenticated.get());
+        crate::held_file::left(ends.ok_or_else(deny)?).map(drop)
+    }
+    /// Makes room in the journal of the rows `expected` by the changes that
+    /// keep whatever is live in it (`history::make_room`), and returns its rows
+    /// then: the same ones where no change helps. It refuses no lack of room.
+    ///
+    /// `again` is the second try's end, as `journal_reserve_again`'s. That try
+    /// finishes a change of exactly these rows, and takes a journal that such a
+    /// change already replaced.
+    pub(in crate::installed) fn journal_room(
+        &self,
+        expected: Option<&[u8]>,
+        want: Room,
+        again: Option<Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        if let Some(until) = again {
+            self.time_to_read(until)?;
+        }
+        let mut known = vec![expected.unwrap_or_default().to_vec()];
+        if again.is_some() {
+            known.extend(history::made(&known[0], want)?);
+        }
+        loop {
+            let b = History {
+                until: Cell::new(again),
+                rows: again.map(|_| known.clone()),
+                ..History::new(self)
+            };
+            let (view, mut kept) = self.journal_view(&b)?;
+            if !known.contains(&view.tail) {
+                return Err(deny());
+            }
+            let join = |e: &Entry, r: &[u8]| self.join_row(e, r);
+            let Some((sealed, after)) = history::make_room(&b, &view, &kept.sealed, want, join)?
+            else {
+                self.keep(kept, b);
+                return Ok(view.physical.map(|_| view.tail));
+            };
+            if b.namespace(sealed.sequence())? != Left::Nothing {
+                return Err(history::deny_roll());
+            }
+            self.rolling.set(false);
+            kept.sealed = sealed;
+            self.keep(kept, b);
+            known = vec![after];
+        }
     }
     fn reserve_in(
         &self,
@@ -608,6 +666,9 @@ impl Store {
 #[cfg(test)]
 #[path = "thermal_history_cost_tests.rs"]
 mod cost_tests;
+#[cfg(test)]
+#[path = "thermal_history_room_tests.rs"]
+mod room_tests;
 #[cfg(test)]
 #[path = "thermal_history_store_tests.rs"]
 mod tests;

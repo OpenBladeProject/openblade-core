@@ -164,6 +164,10 @@ struct MemoryFiles {
     /// The second tries of a reservation that the custody admitted.
     reserved_again: Arc<AtomicUsize>,
     roll_settled: Arc<AtomicBool>,
+    /// Makes the changes that keep what is live in the journal, as the file
+    /// store does (`thermal_history::make_room`), and records the journal's
+    /// length before and after each. While `None`, nothing makes room.
+    room: Arc<StdMutex<Option<Vec<[usize; 2]>>>>,
     fail_quota_read: Arc<AtomicBool>,
     // Fails the next read of the saved preferences once: 1 with an
     // ordinary I/O error, 2 with fatal admission evidence. From 3 up it lets
@@ -343,6 +347,27 @@ impl Files for MemoryFiles {
             ));
         }
         Ok(expected.map(<[u8]>::to_vec))
+    }
+    fn room(
+        &self,
+        expected: Option<&[u8]>,
+        want: crate::thermal_history::Room,
+        _: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let before = expected.map(<[u8]>::to_vec);
+        let mut room = self.room.lock().unwrap();
+        let Some(changes) = room.as_mut() else {
+            return Ok(before);
+        };
+        let made = crate::thermal_history::made(expected.unwrap_or_default(), want)?;
+        let Some(after) = made.last() else {
+            return Ok(before);
+        };
+        changes.push([before.as_ref().map_or(0, Vec::len), after.len()]);
+        let mut files = self.bytes.lock().unwrap();
+        let replaced = files.insert("thermal-mutation.journal".into(), after.clone());
+        assert_eq!(replaced, before);
+        Ok(Some(after.clone()))
     }
     fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         if name == "thermal-mutation.journal.pending"
@@ -638,6 +663,15 @@ impl Files for CustodialMemory {
         custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
         self.files.reserved_again.fetch_add(1, Ordering::AcqRel);
         self.files.reserve(expected, needed)
+    }
+    fn room(
+        &self,
+        expected: Option<&[u8]>,
+        want: crate::thermal_history::Room,
+        again: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+        self.files.room(expected, want, again)
     }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         if name == CUSTODY_JOURNAL {

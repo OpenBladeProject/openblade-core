@@ -206,6 +206,17 @@ pub(super) trait Files: Send + Sync {
     ) -> io::Result<Option<Vec<u8>>> {
         Err(denied())
     }
+    /// The journal after the changes that make room beside what is live in it
+    /// (`thermal_history::make_room`), or `expected` where none helps. With
+    /// `again` it is the second try, which ends by then.
+    fn room(
+        &self,
+        expected: Option<&[u8]>,
+        _want: Room,
+        _again: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        Ok(expected.map(<[u8]>::to_vec))
+    }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()>;
     /// A cleanup row under `scope`, which only a custodial store checks.
     fn replace_cleanup(
@@ -236,6 +247,12 @@ pub(super) trait Files: Send + Sync {
         Err(denied())
     }
 }
+/// Whether this build writes the second format of the thermal history: split
+/// rolls and compactions (`thermal_history::make_room`), without which a curve
+/// fills the journal. Both readers of that format are in every build with this
+/// journal. The curve is packaged only after a version with both was released, so
+/// no build that cannot read these records is one that wrote beside them.
+const SECOND_FORMAT: bool = cfg!(feature = "service-fan-curve-v1");
 /// The journal space a HyperBoost entry finds or rolls for, its own rows
 /// included. All but `EXIT_RESERVE` of it is for the battery changes of the
 /// session, some 2.8 KB each.
@@ -259,14 +276,15 @@ const EXIT_RESERVE: usize = 64 * 1024;
 #[cfg(feature = "service-hyperboost-v1")]
 const EXIT_RESERVED: &str = "Nothing was sent to the laptop, because the space left in OpenBlade's change record is kept for ending HyperBoost. Set the fans to Automatic, choose a different performance mode, then try again.";
 /// Why an entry beside a live temporary charge is refused: the charge's
-/// reserved cancel must stay in the journal that holds its enable, so nothing
-/// can roll it to make room. The unplug's cancel always has its space; turning
-/// the charge off by hand needs more and may be refused here too.
+/// reserved cancel must stay in the journal that holds its enable, so only the
+/// rows before that one can make room (`Storage::make_room`). The unplug's
+/// cancel always has its space; turning the charge off by hand needs more and
+/// may be refused here too.
 const ENTRY_BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
 /// The journal space that only a return to Automatic and Stop's handback may
 /// use while the active journal owns manual fans. Held fans keep the journal
-/// from rolling, so without room the fans could not return by request or at an
-/// unplug.
+/// from rolling whole, and `Storage::make_room` may find nothing to take out,
+/// so without this the fans might not return by request or at an unplug.
 ///
 /// A return writes at most ten rows and Stop's handback six. The largest row,
 /// with two curves of ten points, takes 2 KB, so 64 KiB holds both twice over.
@@ -319,7 +337,7 @@ fn keep_exit_reserve(journal: Option<&[u8]>, needed: usize) -> io::Result<()> {
 }
 /// Refuses `needed` more bytes, `RETURN_RESERVE` included while the fans are
 /// `held`, where they would use a reserve (`keep_exit_reserve`). Held fans
-/// keep the journal from rolling, so what does not fit is refused.
+/// keep the journal from rolling whole, so what does not fit is refused.
 fn keep_reserves(journal: Option<&[u8]>, needed: usize, held: bool) -> io::Result<()> {
     keep_exit_reserve(journal, needed)?;
     if held && !fits(journal, needed) {
@@ -849,9 +867,9 @@ impl ProfileLayer {
         ])
     }
 }
-use crate::thermal_history::Entry;
-/// The most that the second try of a reservation may take
-/// (`Storage::reserve_rows`), which holds the journal meanwhile: a Stop that
+use crate::thermal_history::{Entry, Room};
+/// The most that the second try of a reservation (`Storage::reserve_rows`) or
+/// of `Storage::tidy` may take, which holds the journal meanwhile: a Stop that
 /// arrives then has 2 s for its whole drain.
 const RESERVE_AGAIN: Duration = Duration::from_millis(500);
 /// What the store's last journaled rows took, of any family, each from its
@@ -2009,6 +2027,86 @@ impl Storage {
         let saved = live(&s.temporary_fan, power).unwrap_or(&s.document["overrides"]["fanControl"]);
         Ok(curve_waits(saved["mode"].as_i64(), power).then(|| saved.clone()))
     }
+    /// Makes room for `needed` bytes after the rows while something in the
+    /// journal is live, which keeps it from rolling whole: a compaction or a
+    /// split roll, in the second format. It is the first thing a request does
+    /// about its room, and refuses nothing: what still does not fit is the
+    /// caller's to refuse, as in a build that does not write that format.
+    ///
+    /// The journal is only changed where the rows do not fit, which a running
+    /// curve prevents between its steps (`tidy`).
+    fn make_room(&self, s: &mut State, needed: usize, until: Instant) -> io::Result<()> {
+        if !SECOND_FORMAT || fits(s.journal.as_deref(), needed) {
+            return Ok(());
+        }
+        let want = Room::Beside(needed);
+        self.change_journal(
+            s,
+            |journal| self.files.room(journal, want, None),
+            |journal, until| self.files.room(journal, want, Some(until)),
+            until,
+        )
+    }
+    /// `EXIT_RESERVE` where the journal names an owned HyperBoost and `needed`
+    /// bytes would use it.
+    fn kept_for_exit(journal: Option<&[u8]>, needed: usize) -> io::Result<usize> {
+        match keep_exit_reserve(journal, needed) {
+            Ok(()) => Ok(0),
+            Err(e) if crate::thermal_history::known_capacity_refusal(&e) => Ok(EXIT_RESERVE),
+            Err(e) => Err(e),
+        }
+    }
+    /// Takes replaced curve steps out of the journal, and seals the rows before
+    /// the ones that are live, where that is worth it (`Room::Tidy`). The curve
+    /// loop asks for it after a step has settled, so no step's deadline runs. It
+    /// is no part of a request: where it could not start, the journal stays as it
+    /// is and nothing is lost. Whether the journal changed.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn tidy(&self) -> io::Result<bool> {
+        let mut s = self.state.lock().map_err(|_| denied())?;
+        if s.quarantined || s.last.as_ref().is_none_or(|e| !settled(e.progress)) {
+            return Ok(false);
+        }
+        let made =
+            crate::thermal_history::made(s.journal.as_deref().unwrap_or_default(), Room::Tidy)?;
+        if made.is_empty() {
+            return Ok(false);
+        }
+        let changed = self
+            .files
+            .room(s.journal.as_deref(), Room::Tidy, None)
+            .or_else(|error| {
+                // Another program may hold a file for a moment, as it may hold a
+                // row's (`held_file`). A read finishes what this process began.
+                let until = std::time::Instant::now() + RESERVE_AGAIN;
+                loop {
+                    std::thread::sleep(crate::sealed_files::HELD_RETRY);
+                    match self.files.read(JOURNAL) {
+                        Ok(found)
+                            if found == s.journal
+                                || found.as_ref().is_some_and(|f| made.contains(f)) =>
+                        {
+                            return Ok(found);
+                        }
+                        Ok(_) => return Err(error),
+                        Err(_) if std::time::Instant::now() < until => {}
+                        Err(_) => return Err(error),
+                    }
+                }
+            });
+        match changed {
+            Ok(journal) => {
+                let changed = journal != s.journal;
+                s.journal = journal;
+                Ok(changed)
+            }
+            Err(error) => {
+                s.quarantined = true;
+                s.preparation_failed = true;
+                Err(error)
+            }
+        }
+    }
     /// Makes room for `needed` bytes of a request's rows before its first
     /// one, for every family. A known capacity refusal changed nothing.
     ///
@@ -2017,11 +2115,26 @@ impl Storage {
     /// only for a moment costs neither the request nor the store. Whatever
     /// that cannot settle quarantines the store for the failure it had first.
     fn reserve_rows(&self, s: &mut State, needed: usize, until: Instant) -> io::Result<()> {
+        self.change_journal(
+            s,
+            |journal| self.files.reserve(journal, needed),
+            |journal, until| self.files.reserve_again(journal, needed, until),
+            until,
+        )
+    }
+    /// `reserve_rows` and `make_room`: `first`, and `again` by its deadline.
+    fn change_journal(
+        &self,
+        s: &mut State,
+        first: impl FnOnce(Option<&[u8]>) -> io::Result<Option<Vec<u8>>>,
+        again: impl FnOnce(Option<&[u8]>, std::time::Instant) -> io::Result<Option<Vec<u8>>>,
+        until: Instant,
+    ) -> io::Result<()> {
         use super::ownership::durable::held_elsewhere;
         use super::thermal_mutation::is_fatal_admission;
         use crate::thermal_history::known_capacity_refusal;
         let journal = s.journal.as_deref();
-        let reserved = self.files.reserve(journal, needed).or_else(|error| {
+        let changed = first(journal).or_else(|error| {
             if known_capacity_refusal(&error) || is_fatal_admission(&error) {
                 return Err(error);
             }
@@ -2030,14 +2143,12 @@ impl Storage {
             if held_elsewhere(&error) {
                 std::thread::sleep(crate::sealed_files::HELD_RETRY);
             }
-            self.files
-                .reserve_again(journal, needed, until)
-                .map_err(|again| {
-                    let known = known_capacity_refusal(&again) || is_fatal_admission(&again);
-                    if known { again } else { error }
-                })
+            again(journal, until).map_err(|again| {
+                let known = known_capacity_refusal(&again) || is_fatal_admission(&again);
+                if known { again } else { error }
+            })
         });
-        match reserved {
+        match changed {
             Ok(journal) => s.journal = journal,
             Err(error) if known_capacity_refusal(&error) => return Err(error),
             Err(error) => {
@@ -2077,13 +2188,13 @@ impl Storage {
         requested: &Value,
         manual: bool,
         custom: bool,
+        until: Instant,
     ) -> io::Result<Option<&'static str>> {
         /// What the request's own record adds to the held row: a curve's
         /// targets, Custom's levels and IDs of three digits.
         const MARGIN: usize = 256;
-        let s = self.state.lock().map_err(|_| denied())?;
-        let journal = s.journal.as_deref();
-        let Some(mut held) = held_fans(journal)? else {
+        let mut s = self.state.lock().map_err(|_| denied())?;
+        let Some(mut held) = held_fans(s.journal.as_deref())? else {
             return Ok(None);
         };
         let retained = fan_row(&held)? * HANDBACK_ROWS;
@@ -2101,7 +2212,10 @@ impl Storage {
             (own, 0, NO_RETURN_ROOM)
         };
         let needed = row * rows + retained + s.temporary_capacity + reserve;
-        Ok((!fits(journal, needed)).then_some(reason))
+        if !s.quarantined && s.last.as_ref().is_some_and(|e| settled(e.progress)) {
+            self.make_room(&mut s, needed, until)?;
+        }
+        Ok((!fits(s.journal.as_deref(), needed)).then_some(reason))
     }
     pub(super) fn record_fan(
         &self,
@@ -2155,6 +2269,12 @@ impl Storage {
             .into_iter()
             .try_fold(0usize, |total, part| total.checked_add(part?))
             .ok_or_else(denied)?;
+            let exit = if manual || held.is_none() {
+                Self::kept_for_exit(s.journal.as_deref(), needed)?
+            } else {
+                0
+            };
+            self.make_room(&mut s, needed.saturating_add(exit), until)?;
             // A return of owned fans is never refused for a reserve: it is what
             // theirs is for, they were taken from a reading out of HyperBoost,
             // and the history admits no performance row before their return.
@@ -2545,6 +2665,11 @@ impl Storage {
             } else {
                 needed.checked_add(EXIT_RESERVE).ok_or_else(denied)?
             };
+            // What an entry without a live charge finds may roll whole, and a
+            // cleanup's journal never changes.
+            if cleanup.is_none() && (!enters || s.temporary_capacity > 0) {
+                self.make_room(&mut s, needed, until)?;
+            }
             // A live process-scoped TFC origin and its reserved cancellation
             // must stay together. Performance cannot spend or roll this quota.
             if s.temporary_capacity > 0

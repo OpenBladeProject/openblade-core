@@ -911,3 +911,178 @@ async fn a_refused_step_leads_the_status_until_one_applies() {
     assert!(!said.contains(FAN_CURVE_REFUSED), "{said}");
     rig.stop().await;
 }
+
+/// Lets the journal's writer make room from now on, as an installed Service's
+/// does. Without it these cases show what a journal that nothing helps still
+/// gives.
+fn makes_room(rig: &Rig) {
+    *rig.files.room.lock().unwrap() = Some(Vec::new());
+}
+/// The journal's length before and after each change since `makes_room`.
+fn made_room(rig: &Rig) -> Vec<[usize; 2]> {
+    rig.files.room.lock().unwrap().clone().unwrap()
+}
+/// The journal's Prepared rows.
+fn prepared(rig: &Rig) -> Vec<Value> {
+    let rows = rig.files.read(JOURNAL).unwrap().unwrap();
+    let rows = rows
+        .split(|b| *b == b'\n')
+        .filter(|row| !row.is_empty())
+        .map(|row| serde_json::from_slice::<Value>(row).unwrap());
+    rows.filter(|row| row["progress"] == 0).collect()
+}
+
+/// The hot laptop of the first case with a writer that makes room: the rows
+/// before the curve are sealed before the step's own, so the step is applied
+/// and the 64 KiB for the return stay unused. The run writes little from then
+/// on, and Stop returns the fans.
+#[tokio::test]
+async fn a_hot_laptop_gets_its_step_where_room_can_be_made() {
+    let (rig, script) = full().await;
+    makes_room(&rig);
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some([54; 2])));
+    let changes = made_room(&rig);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0][1] < 20_000, "{changes:?}");
+    assert!(left(&rig) > SEGMENT - 40_000 && !rolled(&rig));
+    let said = text(&rig).await;
+    assert!(!said.contains("fan curve stopped"), "{said}");
+    rig.stop().await;
+    assert_eq!(fans(&rig), [0; 2]);
+    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+}
+
+/// A curve over a nearly full journal seals the old rows after its first step
+/// and then drops its replaced ones, so no step ever finds the journal short,
+/// the entry's row stays, and the last step is the one Stop returns.
+#[tokio::test]
+async fn a_long_curve_keeps_a_small_journal() {
+    let (rig, script) = entered_by(Saved::Override, PLENTY).await;
+    makes_room(&rig);
+    let entry = prepared(&rig).pop().unwrap();
+    let mut most = 0;
+    for n in 0..60 {
+        let (cpu, gpu) = if n % 2 == 0 { (45, 45) } else { (96, 80) };
+        step(&rig, &script, Some(cpu), Some(gpu)).await;
+        let pair = if n % 2 == 0 { COOL } else { [54; 2] };
+        assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some(pair)), "{n}");
+        skip(60).await;
+        most = most.max(used(&rig));
+    }
+    let changes = made_room(&rig);
+    assert!(changes[0][0] > SEGMENT - PLENTY, "{changes:?}");
+    assert!((5..12).contains(&changes.len()), "{changes:?}");
+    assert!(most < 60_000, "{most} {changes:?}");
+    let rows = prepared(&rig);
+    assert_eq!(rows[0], entry);
+    assert!(rows.len() < 14, "{}", rows.len());
+    rig.stop().await;
+    assert_eq!(fans(&rig), [0; 2]);
+    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+}
+
+/// Every change over held fans that a full journal used to refuse is accepted,
+/// and the fans stay held by the same step.
+#[tokio::test]
+async fn changes_over_held_fans_make_room() {
+    let (rig, script) = full().await;
+    let holder = prepared(&rig).pop().unwrap();
+    let mut n = 901;
+    loop {
+        let at = (used(&rig), writes(&rig));
+        let reply = limit(&rig, n, if n % 2 == 0 { 55 } else { 60 }).await;
+        n += 1;
+        if !confirmed(&reply) {
+            assert_kept(&rig, &reply, at);
+            break;
+        }
+        assert!(n < 940, "no change was refused");
+    }
+    makes_room(&rig);
+    let accepted = limit(&rig, n, 70).await;
+    assert!(confirmed(&accepted), "{accepted}");
+    assert_eq!(made_room(&rig).len(), 1);
+    assert!(prepared(&rig).contains(&holder) && fans(&rig) == [1; 2]);
+    // The limits' rows name the step, so later steps never drop that one.
+    for n in 0..30 {
+        let (cpu, gpu) = if n % 2 == 0 { (96, 80) } else { (45, 45) };
+        step(&rig, &script, Some(cpu), Some(gpu)).await;
+        skip(60).await;
+    }
+    assert!(made_room(&rig).len() > 2);
+    assert!(prepared(&rig).contains(&holder));
+    let back = automatic(&rig, 990).await;
+    assert!(confirmed(&back) && fans(&rig) == [0; 2], "{back}");
+    rig.stop().await;
+}
+
+/// Beside a live temporary full charge the journal could not roll, so a curve
+/// was refused near its end. The rows before the charge are sealed now. The
+/// charge's row stays as it was, and the cancel that an unplug sends names it
+/// and has the IDs that it reserved.
+#[tokio::test]
+async fn a_curve_beside_a_live_charge_makes_room() {
+    let (idle, _) = started(Saved::Override, 4096).await;
+    let startup = used(&idle) - 4096;
+    idle.stop().await;
+    let short = 80_000;
+    let (rig, script) = started(Saved::Override, SEGMENT - short - startup).await;
+    let on = full_charge(&rig, 900, true).await;
+    assert!(confirmed(&on), "{on}");
+    let enable = prepared(&rig).pop().unwrap();
+    assert!(enable["tfc"]["desired"]["temporary"] == true, "{enable}");
+    let refused = rig.request(fan_override(101, Some(2), curve())).await;
+    assert!(!confirmed(&refused), "{refused}");
+    assert_eq!(fans(&rig), [0; 2]);
+
+    makes_room(&rig);
+    let entered = rig.request(fan_override(102, Some(2), curve())).await;
+    assert!(confirmed(&entered) && fans(&rig) == [1; 2], "{entered}");
+    assert_eq!(made_room(&rig).len(), 1);
+    assert_eq!(prepared(&rig)[0], enable);
+    for n in 0..30 {
+        let (cpu, gpu) = if n % 2 == 0 { (45, 45) } else { (96, 80) };
+        step(&rig, &script, Some(cpu), Some(gpu)).await;
+        skip(60).await;
+    }
+    assert!(made_room(&rig).len() > 2 && !rolled(&rig));
+    assert_eq!(prepared(&rig)[0], enable);
+    unplug(&rig);
+    rig.process_power_source().await.unwrap();
+    tick(&rig).await;
+    assert_eq!(fans(&rig), [0; 2]);
+    assert_eq!(rig.storage.temporary_capacity_for_tests().0, 0);
+    let cancel = prepared(&rig)
+        .into_iter()
+        .find(|row| row["tfc"]["desired"]["temporary"] == false)
+        .unwrap();
+    assert_eq!(
+        cancel["tfc"]["origin"]["request"], enable["request"],
+        "{cancel}"
+    );
+    assert_eq!(cancel["tfc"]["ids"], enable["tfc"]["cancel_ids"]);
+    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+    rig.stop().await;
+}
+
+/// Returns stopped before their first setter have used up the 64 KiB, and the
+/// next one was refused. It makes room now, so the fans return without a
+/// restart.
+#[tokio::test]
+async fn a_return_makes_room_once_its_reserve_is_used_up() {
+    let (rig, script) = full().await;
+    let mut n = 102;
+    while stopped_return(&rig, automatic_request(n)).await {
+        n += 1;
+        assert!(n < 400, "the reserve was not used up");
+    }
+    assert!(left(&rig) < RESERVE / 2 && !rolled(&rig));
+    makes_room(&rig);
+    let back = automatic(&rig, 401).await;
+    assert!(confirmed(&back) && fans(&rig) == [0; 2], "{back}");
+    assert_eq!(made_room(&rig).len(), 1);
+    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+    drop(script);
+    rig.stop().await;
+}

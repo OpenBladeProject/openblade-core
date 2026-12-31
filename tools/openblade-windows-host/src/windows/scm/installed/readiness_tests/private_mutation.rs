@@ -164,6 +164,14 @@ impl crate::installed::readiness::mailbox_read::ReadCustody for JournalCustody {
         let store = self.0.lock().unwrap();
         store.journal_reserve_again(expected, needed, until)
     }
+    fn journal_room(
+        &self,
+        expected: Option<&[u8]>,
+        want: crate::thermal_history::Room,
+        again: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.0.lock().unwrap().journal_room(expected, want, again)
+    }
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.0.lock().unwrap().journal_replace(expected, bytes)
     }

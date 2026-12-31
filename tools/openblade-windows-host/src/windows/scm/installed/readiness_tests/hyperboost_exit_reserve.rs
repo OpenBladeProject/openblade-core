@@ -575,3 +575,74 @@ async fn a_saved_limit_refused_for_the_exit_is_applied_once_hyperboost_is_off() 
         stop(&rig).await.unwrap();
     }
 }
+
+/// With the curve's writer, a battery change over an owned HyperBoost seals
+/// the rows before the entry where the exit's 64 KiB would be used. The entry's
+/// rows stay, the change is accepted and Stop exits. Rows after the entry stay
+/// too, so a journal full of those still refuses.
+#[cfg(feature = "service-fan-curve-v1")]
+#[tokio::test]
+async fn a_change_beside_an_owned_entry_makes_room() {
+    for before in [true, false] {
+        let entered = owned().await;
+        let files = entered.files.clone();
+        entered.stop_in_hyperboost().await;
+        let entry = {
+            let mut bytes = files.bytes.lock().unwrap();
+            let journal = bytes.get_mut(JOURNAL).unwrap();
+            // Only the entry: the rows before it could make room too.
+            let rows: Vec<_> = journal.split_inclusive(|b| *b == b'\n').collect();
+            let entry = rows[rows.len() - 6..].concat();
+            let more = settled_rows(SEGMENT - RESERVE - 1000 - entry.len());
+            *journal = if before {
+                [more, entry.clone()].concat()
+            } else {
+                [entry.clone(), more].concat()
+            };
+            entry
+        };
+        *files.room.lock().unwrap() = Some(Vec::new());
+        let rig = restarted_at(files, SELECTOR_HYPERBOOST).await;
+        let (rows, sent) = (used(&rig), writes(&rig));
+        let reply = limit(&rig, 901, 55).await;
+        if before {
+            assert!(confirmed(&reply), "{reply}");
+            assert!(owns(&rig) && !rolled(&rig) && !pending(&rig));
+            assert!(left(&rig) > SEGMENT - 20_000);
+            let kept = rig.files.read(JOURNAL).unwrap().unwrap();
+            assert!(kept.starts_with(&entry));
+        } else {
+            assert_kept_for_exit(&rig, &reply, rows, sent);
+        }
+        let changes = rig.files.room.lock().unwrap().clone().unwrap();
+        assert_eq!(changes.len(), usize::from(before), "{changes:?}");
+        assert_stop_exits(&rig).await;
+    }
+}
+
+/// With the curve's writer, an entry beside a live temporary full charge seals
+/// the rows before the charge where it would lack its room. The charge keeps
+/// its reserved cancel, and both end at an unplug.
+#[cfg(feature = "service-fan-curve-v1")]
+#[tokio::test]
+async fn an_entry_beside_a_live_charge_makes_room() {
+    let rig = not_entered(RESERVE + 6000).await;
+    let on = full_charge(&rig, 801, true).await;
+    assert!(confirmed(&on), "{on}");
+    let cancel = charge_reserve(&rig);
+    let refused = hyperboost(&rig, 1, true).await;
+    assert_eq!(refused["result"]["message"], BESIDE_CHARGE, "{refused}");
+    *rig.files.room.lock().unwrap() = Some(Vec::new());
+    let entered = hyperboost(&rig, 2, true).await;
+    assert!(confirmed(&entered) && owns(&rig), "{entered}");
+    let changes = rig.files.room.lock().unwrap().clone().unwrap();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0][1] < 8192 && !rolled(&rig), "{changes:?}");
+    assert!(charging(&rig) && charge_reserve(&rig) == cancel);
+    unplug(&rig);
+    rig.process_power_source().await.unwrap();
+    assert!(charge_reserve(&rig) == 0 && !charging(&rig));
+    tick(&rig).await;
+    assert!(!owns(&rig) && !rolled(&rig) && !pending(&rig));
+    stop(&rig).await.unwrap();
+}

@@ -936,6 +936,15 @@ struct Carried {
     before: Sha256,
 }
 impl Sealed {
+    /// No segment yet.
+    fn none() -> Self {
+        Self {
+            sequence: 0,
+            head: "0".repeat(64),
+            last: None,
+            carried: None,
+        }
+    }
     /// Reads every segment up to `sequence` with its checkpoint and roll,
     /// one segment at a time, and joins each of their rows.
     pub fn authenticate(
@@ -943,12 +952,7 @@ impl Sealed {
         sequence: u64,
         mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<Self> {
-        let mut sealed = Self {
-            sequence: 0,
-            head: "0".repeat(64),
-            last: None,
-            carried: None,
-        };
+        let mut sealed = Self::none();
         for seq in 1..=sequence {
             let checkpoint = required(b, &name("checkpoint", seq), 2048)?;
             let segment = required(b, &name("segment", seq), SEGMENT)?;
@@ -1113,6 +1117,8 @@ pub struct Roll {
     /// None for a compaction.
     files: Vec<(String, Vec<u8>)>,
     active: Vec<u8>,
+    /// How many bytes of `active` are rows.
+    rows: usize,
     next: Sealed,
     /// How many of its files and the stage an earlier try left.
     left: usize,
@@ -1187,6 +1193,7 @@ impl Roll {
         };
         Ok(Self {
             active: next.active(&Dropped::default(), carried),
+            rows: carried.len(),
             files: vec![
                 (name("segment", sequence), segment.to_vec()),
                 (name("checkpoint", sequence), checkpoint),
@@ -1259,6 +1266,10 @@ impl Roll {
             }
         }
         Ok(Self { left, ..roll })
+    }
+    /// The rows of the journal it leaves.
+    fn tail(&self) -> &[u8] {
+        &self.active[self.active.len() - self.rows..]
     }
     /// Writes the files after the ones an earlier try left, the last of those
     /// again, and replaces the active journal of `view`. Immutable evidence is
@@ -1382,6 +1393,7 @@ fn compacted(
     Ok(Some(Roll {
         files: Vec::new(),
         active: sealed.active(&dropped, &tail),
+        rows: tail.len(),
         next: sealed.clone(),
         left: 0,
     }))
@@ -1427,6 +1439,111 @@ pub fn hyperboost_owner(bytes: &[u8]) -> io::Result<Option<Entry>> {
 pub fn handback_complete(bytes: &[u8]) -> io::Result<bool> {
     let (_, _, owners) = rows_with_owners(bytes, |_, _| Ok(()))?;
     Ok(owners.fan.is_none())
+}
+/// What a change that keeps everything live in the journal is for (`make_room`).
+#[derive(Clone, Copy, Debug)]
+pub enum Room {
+    /// Room for this many more bytes, now.
+    Beside(usize),
+    /// Less to write with each later row, where a change is worth it. Every row
+    /// writes the whole journal again, and a curve that runs for days writes six
+    /// a step. It also keeps a journal from ever running out of the room that
+    /// these changes can make.
+    Tidy,
+}
+/// The bytes of replaced curve steps that a compaction is worth: some eight
+/// steps. A step then writes 0.16 MB, its share of the compaction included.
+pub const COMPACT: usize = 32 * 1024;
+/// The bytes of rows before the first live one that a split roll is worth while a
+/// curve runs. Each step would write them again six times; but every segment, short
+/// or long, costs each later start some 1.5 ms on top of its rows, and stays open.
+pub const SPLIT: usize = 128 * 1024;
+impl Room {
+    /// The next change of `view`, which `sealed` precedes, if one helps.
+    /// Compactions come first, since they seal nothing. A roll that would carry
+    /// nothing is not one of them: nothing is live then, and `reserve` rolls.
+    fn next(
+        self,
+        sealed: &Sealed,
+        view: &View,
+        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Option<Roll>> {
+        let length = view.tail.len();
+        let enough = |taken: usize, worth: usize| match self {
+            Self::Beside(needed) => (length - taken)
+                .checked_add(needed)
+                .is_some_and(|n| n <= SEGMENT),
+            Self::Tidy => taken >= worth,
+        };
+        if length == 0 || enough(0, 1) {
+            return Ok(None);
+        }
+        let compacted = compacted(sealed, view, &mut join)?;
+        if compacted
+            .as_ref()
+            .is_some_and(|c| enough(length - c.rows, COMPACT))
+        {
+            return Ok(compacted);
+        }
+        let split = match Roll::split(sealed, view, join) {
+            Ok(split) => Some(split).filter(|split| split.rows > 0),
+            Err(error) if known_capacity_refusal(&error) => None,
+            Err(error) => return Err(error),
+        };
+        if split
+            .as_ref()
+            .is_some_and(|s| enough(length - s.rows, SPLIT))
+        {
+            return Ok(split);
+        }
+        Ok(match self {
+            Self::Beside(_) => compacted.or(split),
+            Self::Tidy => None,
+        })
+    }
+}
+/// Changes the journal of `view`, which `sealed` precedes, by one compaction or
+/// split roll for `want`: the segments and the rows then. `None` where none
+/// helps, with nothing written. A caller that needs more room asks again. Rows
+/// are never refused here: what still does not fit is `reserve`'s to refuse.
+/// The caller has established that no change is unfinished (`namespace`).
+pub fn make_room(
+    b: &impl Backend,
+    view: &View,
+    sealed: &Sealed,
+    want: Room,
+    join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+) -> io::Result<Option<(Sealed, Vec<u8>)>> {
+    let Some(roll) = want.next(sealed, view, join)? else {
+        return Ok(None);
+    };
+    // Beside a row being staged a change could not be told from its leftovers.
+    if b.read(PENDING, SEGMENT + 2048)?.is_some() {
+        return Err(deny());
+    }
+    let tail = roll.tail().to_vec();
+    roll.finish(b, view).map(|sealed| Some((sealed, tail)))
+}
+/// The rows that each change for `want` leaves of `tail`, one after the other
+/// (`make_room`). They follow from the rows alone, so a caller that lost the
+/// result of a change knows it by them.
+pub fn made(tail: &[u8], want: Room) -> io::Result<Vec<Vec<u8>>> {
+    let mut made: Vec<Vec<u8>> = Vec::new();
+    // A compaction and a split roll, each at most once.
+    while made.len() < 2 {
+        let view = View {
+            physical: None,
+            tail: made.last().map_or(tail, |rows| rows).to_vec(),
+            sequence: 0,
+            head: "0".repeat(64),
+            dropped: Dropped::default(),
+        };
+        let Some(roll) = want.next(&Sealed::none(), &view, |_, _| Ok(()))? else {
+            break;
+        };
+        made.push(roll.tail().to_vec());
+    }
+    Ok(made)
 }
 /// A capacity refusal, with the reason a user reads where one is known.
 #[derive(Debug)]
@@ -2290,8 +2407,105 @@ mod tests {
             refused(case, "a file beside it", &files);
         }
     }
-    /// Until something writes the v2 records, only the full roll makes room,
-    /// and held fans refuse it as before.
+    /// `make_room` for `needed` bytes after the tail of `b`, once.
+    fn room(b: &Memory, want: Room) -> io::Result<Option<Vec<u8>>> {
+        let view = read_view(b)?;
+        let sealed = authenticated(b, &view, &mut |_, _| Ok(()))?;
+        Ok(make_room(b, &view, &sealed, want, |_, _| Ok(()))?.map(|(_, tail)| tail))
+    }
+    /// The room asked for picks the change: nothing while it is there, else the
+    /// compaction where that is enough, and else the split roll. The writer
+    /// leaves the files of the vectors, so what the managed reader accepts after
+    /// a cut of them it accepts after a cut of the writer.
+    #[test]
+    fn room_beside_something_live_takes_the_change_that_makes_it() {
+        let v = v2();
+        let mut changed = [0; 2];
+        let mut compacted_first = 0;
+        for case in admitted(&v, "operations") {
+            let name = &case["name"];
+            let (before, after) = (files_of(&v, &case["before"]), files_of(&v, &case["after"]));
+            let length = |b: &Memory| read_view(b).unwrap().tail.len();
+            let b = holding(&before);
+            let old = read_view(&b).unwrap().tail;
+            assert_eq!(room(&b, Room::Beside(SEGMENT - old.len())).unwrap(), None);
+            assert_eq!(room(&b, Room::Tidy).unwrap(), None, "{name}: too little");
+            let want = Room::Beside(SEGMENT - length(&holding(&after)));
+            let tail = room(&b, want).unwrap();
+            if length(&holding(&after)) == 0 {
+                // Nothing is live, and `reserve` rolls.
+                assert_eq!((tail, &*b.files.borrow()), (None, &before), "{name}");
+                assert!(made(&old, want).unwrap().is_empty());
+                continue;
+            }
+            if case["kind"] == "roll" && read_view(&b).unwrap().sequence == 0 {
+                // Its replaced steps free as much, and that seals nothing.
+                assert!(read_view(&b).unwrap().dropped.any(), "{name}");
+                compacted_first += 1;
+                continue;
+            }
+            assert_eq!(*b.files.borrow(), after, "{name}");
+            assert_eq!(tail, Some(read_view(&b).unwrap().tail), "{name}");
+            assert_eq!(made(&old, want).unwrap(), [tail.unwrap()], "{name}");
+            let roll = usize::from(case["kind"] == "roll");
+            changed[roll] += 1;
+            for cut in 1..=b.step.get() {
+                let b = holding(&before);
+                b.cut.set(cut);
+                assert!(room(&b, want).is_err());
+                b.cut.set(0);
+                let view = recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
+                let files = if cut == 1 { &before } else { &after };
+                assert_eq!(*b.files.borrow(), *files, "{name}: {cut}");
+                assert!(view.tail == old || made(&old, want).unwrap() == [view.tail]);
+            }
+            let staged = holding(&before);
+            let stage = (PENDING.to_owned(), vec![1]);
+            staged.files.borrow_mut().extend([stage]);
+            assert!(room(&staged, want).is_err(), "{name}: a row's stage");
+            assert_eq!(staged.files.borrow().len(), before.len() + 1);
+        }
+        assert!(changed[0] > 10 && changed[1] > 5, "{changed:?}");
+        assert_eq!(compacted_first, 1);
+        // Neither alone is enough: the compaction, and then the roll.
+        let both = v["operations"].as_array().unwrap().iter();
+        let more = Room::Beside(SEGMENT);
+        let mut both = both.filter(|case| {
+            let b = holding(&files_of(&v, &case["before"]));
+            made(&read_view(&b).unwrap().tail, more).unwrap().len() == 2
+        });
+        let case = both.next().expect("rows for both changes");
+        let b = holding(&files_of(&v, &case["before"]));
+        let old = read_view(&b).unwrap().tail;
+        let tails = [(); 2].map(|()| room(&b, more).unwrap().unwrap());
+        assert_eq!(tails.to_vec(), made(&old, more).unwrap());
+        let view = read_view(&b).unwrap();
+        assert!(view.sequence > 0 && view.tail == tails[1] && !view.dropped.any());
+        inspect(&b, &view, |_, _| Ok(())).unwrap();
+        assert_eq!(room(&b, more).unwrap(), None, "nothing is left to change");
+    }
+    /// Where nothing helps, nothing is written and nothing is refused: what
+    /// does not fit is `reserve`'s to refuse.
+    #[test]
+    fn a_journal_that_no_change_helps_stays_as_it_is() {
+        let v = v2();
+        for case in admitted(&v, "idle") {
+            let before = files_of(&v, &case["before"]);
+            let b = holding(&before);
+            let done = room(&b, Room::Beside(SEGMENT));
+            let unsettled = case["name"].as_str().unwrap().contains("unsettled");
+            // The other of the two changes may still help it.
+            let other = matches!(&done, Ok(Some(_)));
+            assert_eq!(done.is_err(), unsettled, "{}", case["name"]);
+            assert!(other || *b.files.borrow() == before, "{}", case["name"]);
+        }
+        assert_eq!(
+            room(&Memory::default(), Room::Beside(SEGMENT)).unwrap(),
+            None
+        );
+    }
+    /// A request that nothing live stands beside, or that ends what is live,
+    /// rolls the whole journal with v1 records, and held fans refuse that.
     #[test]
     fn a_reservation_writes_no_v2_record() {
         let v = v2();

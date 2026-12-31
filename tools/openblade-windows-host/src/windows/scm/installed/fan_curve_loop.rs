@@ -30,9 +30,10 @@
 //! filter, and the next run starts over, as managed's does; until a step
 //! applies, the status leads with the reason (`REFUSED`).
 //!
-//! A step the change record has no room for is not retried: held fans keep the
-//! record from rolling, so every later one would be refused too, whatever the
-//! temperature. The loop then returns the fans to Automatic
+//! After each applied step the loop makes the change record short again
+//! (`Storage::tidy`), so the next one finds room. A step that still has none is
+//! not retried: nothing in the record can be taken out then, so every later one
+//! would be refused too, whatever the temperature. The loop then returns the fans to Automatic
 //! (`Runtime::hand_back_curve`), runs no step until another fan write
 //! establishes an owner, and the status says which of the two the fans run. It
 //! does the same where a saved fan change that replaces the curve is refused
@@ -743,6 +744,14 @@ impl Runtime {
             loop_.spacing.answered();
             loop_.stale.set(false);
             loop_.refused.replace(None);
+            // The step is over, so none of its deadlines runs, and no other write
+            // starts before the gate is free. A failure is not the step's: a
+            // store in doubt then fences the next write, as after a row.
+            if !loop_.stop.load(Ordering::Acquire)
+                && let Err(error) = held.storage.tidy()
+            {
+                remember_failure(&self.fatal, &error);
+            }
             return Ok(Curved {
                 snapshot: stepped.and_then(|stepped| stepped.snapshot),
                 message: fail_safe.then(|| fail_safe_message(&sample.raw)),

@@ -336,7 +336,7 @@ impl FanPermit {
                 Some(Destination::Custom(_))
             );
         self.storage
-            .held_fans_refusal(&self.requested, manual, custom)
+            .held_fans_refusal(&self.requested, manual, custom, self.until)
     }
     /// `resolve_fan` for a hand-over (`FanStep::Return`): Automatic fans with
     /// `destination`. The saved fans stay as they are, and every admission from
@@ -954,9 +954,9 @@ impl Permit for FanPermit {
                     power,
                     profile,
                 )?;
-                // Over held fans the journal cannot roll. A request it has no
-                // room for would change the saved fans and not the running
-                // ones, so it stores nothing.
+                // Over held fans the journal cannot roll whole. A request that
+                // no room can be made for would change the saved fans and not
+                // the running ones, so it stores nothing.
                 if let Some(reason) = self.held_fans_refusal(&plan, power, profile)? {
                     let _ = self.unsent.set(reason);
                     return Ok(None);

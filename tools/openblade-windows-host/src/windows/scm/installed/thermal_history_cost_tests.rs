@@ -49,6 +49,14 @@ impl Files for Journal {
         let store = self.0.lock().unwrap();
         store.journal_reserve_again(expected, needed, until)
     }
+    fn room(
+        &self,
+        expected: Option<&[u8]>,
+        want: Room,
+        again: Option<Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.0.lock().unwrap().journal_room(expected, want, again)
+    }
     fn replace(&self, _: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.0.lock().unwrap().journal_replace(expected, bytes)
     }
@@ -68,7 +76,7 @@ fn thread_cpu() -> Duration {
 
 /// The mean CPU and median wall time of `run`, repeated until its CPU time
 /// is well above the clock's 15.6 ms step.
-fn cost(mut run: impl FnMut()) -> String {
+pub(super) fn cost(mut run: impl FnMut()) -> String {
     let (mut wall, before) = (Vec::new(), thread_cpu());
     while wall.len() < 3 || wall.len() < 25 && thread_cpu() - before < Duration::from_secs(1) {
         let started = Instant::now();
@@ -85,7 +93,7 @@ fn cost(mut run: impl FnMut()) -> String {
 }
 
 /// One confirmed preset of six rows, request `number`.
-fn preset(number: u64) -> Vec<u8> {
+pub(super) fn preset(number: u64) -> Vec<u8> {
     let intent = history::digest(b"null");
     let owner = OWNER.to_string().repeat(64);
     (0..=5)

@@ -416,6 +416,12 @@ impl Storage {
             // frees more than its rows took.
             let ends_charge = s.temporary_capacity > 0
                 && entry.tfc.as_ref().is_some_and(|t| !t.desired.temporary);
+            let exit = if ends_charge {
+                0
+            } else {
+                Self::kept_for_exit(s.journal.as_deref(), needed)?
+            };
+            self.make_room(&mut s, needed.saturating_add(exit), until)?;
             if !ends_charge {
                 keep_exit_reserve(s.journal.as_deref(), needed)?;
             }

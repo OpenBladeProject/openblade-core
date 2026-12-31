@@ -1285,6 +1285,14 @@ impl Files for CustodialFiles {
     ) -> io::Result<Option<Vec<u8>>> {
         self.custody.journal_reserve_again(expected, needed, until)
     }
+    fn room(
+        &self,
+        expected: Option<&[u8]>,
+        want: crate::thermal_history::Room,
+        again: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.custody.journal_room(expected, want, again)
+    }
     fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         match name {
             "thermal-mutation.journal" => self.custody.journal_read(false),

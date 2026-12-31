@@ -445,6 +445,16 @@ pub(super) trait ReadCustody: Send + Sync {
     ) -> io::Result<Option<Vec<u8>>> {
         Err(deny())
     }
+    /// Room beside what is live (`Store::journal_room`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn journal_room(
+        &self,
+        _: Option<&[u8]>,
+        _: crate::thermal_history::Room,
+        _: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        Err(deny())
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_replace(&self, _: Option<&[u8]>, _: &[u8]) -> io::Result<()> {
         Err(deny())
@@ -618,6 +628,15 @@ impl ReadCustody for GuardedReadCustody {
     ) -> io::Result<Option<Vec<u8>>> {
         self.verify_integrity()?;
         self.original.journal_reserve_again(expected, needed, until)
+    }
+    fn journal_room(
+        &self,
+        expected: Option<&[u8]>,
+        want: crate::thermal_history::Room,
+        again: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.verify_integrity()?;
+        self.original.journal_room(expected, want, again)
     }
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.verify_integrity()?;
@@ -1415,6 +1434,15 @@ impl ReadCustody for ReadLease {
         until: std::time::Instant,
     ) -> io::Result<Option<Vec<u8>>> {
         self.admitted_owner(|owner| owner.journal_reserve_again(expected, needed, until))
+    }
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn journal_room(
+        &self,
+        expected: Option<&[u8]>,
+        want: crate::thermal_history::Room,
+        again: Option<std::time::Instant>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.admitted_owner(|owner| owner.journal_room(expected, want, again))
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
