@@ -157,7 +157,9 @@ public sealed class NativeThermalHistoryV2Tests : IDisposable
                 }
                 state[last] = whole;
                 Assert.True(Record.Exception(() => Read(state, exited: false)) is IOException, name);
-                Refused(new(state, StringComparer.Ordinal) { [last] = [.. whole, 10] }, $"{name}: a longer last file");
+                // Up to the whole journal a segment may be a full roll's, which only held fans refuse.
+                int longer = names.Length == 1 && last != Stage && before.Handback!.OwnedFan is null ? state[Journal].Length + 1 - whole.Length : 1;
+                Refused(new(state, StringComparer.Ordinal) { [last] = [.. whole, .. new byte[longer]] }, $"{name}: a longer last file");
                 Refused(new(state, StringComparer.Ordinal) { [RowStage] = [] }, $"{name}: a row's stage");
                 foreach (string earlier in names[..^1])
                 {
@@ -167,6 +169,30 @@ public sealed class NativeThermalHistoryV2Tests : IDisposable
                     var missing = new SortedDictionary<string, byte[]>(state, StringComparer.Ordinal);
                     missing.Remove(earlier);
                     Refused(missing, $"{name}: no {earlier}");
+                }
+            }
+        }
+    }
+
+    // A full roll over something live is a v1 one, also where a split roll could start. Its segment tells them apart.
+    [Fact]
+    public void AFullRollOverSomethingLiveIsReadAsOne()
+    {
+        foreach (var c in Vector.GetProperty("full").EnumerateArray())
+        {
+            string name = c.GetProperty("name").GetString()!;
+            var before = Read(Files(c.GetProperty("before")));
+            _ = Read(Files(c.GetProperty("after")));
+            foreach (var (names, state) in States(c))
+            {
+                byte[] whole = state[names[^1]];
+                foreach (byte[] cut in new[] { [], whole[..1], whole[..^1], whole })
+                {
+                    state[names[^1]] = cut;
+                    var history = Read(state);
+                    Assert.Equal(before.Handback, history.Handback);
+                    Assert.Equal(Generations(before), Generations(history));
+                    if (names.Length > 1) { AssertReaders(history, records[0], second: false, name); }
                 }
             }
         }

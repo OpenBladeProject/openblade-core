@@ -209,7 +209,9 @@ internal sealed class WindowsNativeThermalHistory
             {
                 // The last row that settled with nothing live after it ends the segment; a roll carries the rows behind it.
                 int rows = placed.FindLastIndex(row => row.Boundary) + 1;
-                if (rows == 0) { throw RollDenied(); }
+                // A longer segment is a full roll's over something live: an exit of owned HyperBoost makes one where the journal has no room left.
+                using (var written = files.OpenFile(Path.Combine(directory, Name("segment", n)))) { if (rows == 0 || written.Length > placed[rows - 1].End) { rows = placed.Count; } }
+                if (rows == 0 || rows == placed.Count && result.ownedFan is not null) { throw RollDenied(); }
                 byte[] segment = tail[..placed[rows - 1].End], rest = tail[segment.Length..];
                 byte[] checkpoint = Checkpoint(n, head, segment, (ulong)rows, dropped);
                 string named = NativeCanonical.Digest(checkpoint);

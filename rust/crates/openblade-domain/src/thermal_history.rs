@@ -1208,14 +1208,30 @@ impl Roll {
         view: &View,
         sealed: &Sealed,
         left: Left,
-        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
     ) -> io::Result<Self> {
         if b.read(PENDING, SEGMENT + 2048)?.is_some() {
             return Err(deny_roll());
         }
+        // Read once: a store keeps a file open that this read, and shares it with
+        // no one.
+        let mut first = None;
         let (roll, left) = match left {
             Left::Nothing => return Err(deny()),
-            Left::Roll(left) => (Self::split(sealed, view, join), left),
+            Left::Roll(left) => {
+                let sequence = sealed.sequence.checked_add(1).ok_or_else(deny)?;
+                let segment = required(b, &name("segment", sequence), SEGMENT)?;
+                let length = segment.len();
+                first = Some(segment);
+                let roll = match Self::split(sealed, view, &mut join) {
+                    Ok(split) if length <= split.files[0].1.len() => Ok(split),
+                    Err(error) if !known_capacity_refusal(&error) => Err(error),
+                    // A full roll over something live. An exit of owned
+                    // HyperBoost makes one where the journal has no room left.
+                    _ => Self::new(sealed, view, join),
+                };
+                (roll, left)
+            }
             Left::Compaction => (
                 compacted(sealed, view, join)
                     .and_then(|compacted| compacted.ok_or_else(capacity_refusal)),
@@ -1233,8 +1249,11 @@ impl Roll {
         for (index, (name, bytes)) in files.chain([(STAGING, &roll.active)]).enumerate() {
             if index < left {
                 // `read` refuses a file longer than its bytes.
-                let found = required(b, name, bytes.len())?;
-                if index + 1 < left && found != *bytes {
+                let found = match first.take() {
+                    Some(segment) => segment,
+                    None => required(b, name, bytes.len())?,
+                };
+                if found.len() > bytes.len() || index + 1 < left && found != *bytes {
                     return Err(deny_roll());
                 }
             }
@@ -2184,6 +2203,35 @@ mod tests {
             })
             .collect()
     }
+    /// A full roll that seals something live is finished as one, also where a
+    /// split roll could start. While its segment holds no more than the split
+    /// one's, either makes room, and what is live then stays in the journal.
+    #[test]
+    fn a_full_roll_over_something_live_is_finished_as_one() {
+        let v = v2();
+        for case in admitted(&v, "full") {
+            let name = &case["name"];
+            let (before, after) = (files_of(&v, &case["before"]), files_of(&v, &case["after"]));
+            let b = holding(&before);
+            let view = read_view(&b).unwrap();
+            let sealed = authenticated(&b, &view, &mut |_, _| Ok(())).unwrap();
+            super::reserve(&b, &view, &sealed, SEGMENT, |_, _| Ok(())).unwrap();
+            assert_eq!(*b.files.borrow(), after, "{name}");
+            for (names, mut files) in states(&v, case) {
+                let last = names.last().unwrap();
+                for cut in [0, 1, files[last].len() - 1, files[last].len()] {
+                    files.get_mut(last).unwrap().truncate(cut);
+                    let b = holding(&files);
+                    let view = recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
+                    inspect(&b, &view, |_, _| Ok(())).unwrap();
+                    if names.len() > 1 {
+                        assert_eq!(*b.files.borrow(), after, "{name}: {names:?} {cut}");
+                    }
+                    files = states(&v, case).swap_remove(names.len() - 1).1;
+                }
+            }
+        }
+    }
     /// Files that no cut of the journal's own operation leaves refuse, and
     /// nothing is written.
     #[test]
@@ -2196,6 +2244,9 @@ mod tests {
             assert_eq!(*b.files.borrow(), *files, "{}: {what}", case["name"]);
         };
         for case in admitted(&v, "operations") {
+            let view = read_view(&holding(&files_of(&v, &case["before"]))).unwrap();
+            let owners = rows_with_owners(&view.tail, |_, _| Ok(())).unwrap().2;
+            let fans = owners.fan.is_some();
             for (names, files) in states(&v, case) {
                 let (last, whole) = names.split_last().unwrap();
                 let mut any = files.clone();
@@ -2204,7 +2255,13 @@ mod tests {
                 recover(&b, read_view(&b).unwrap(), |_, _| Ok(())).unwrap();
                 assert_eq!(*b.files.borrow(), files_of(&v, &case["after"]));
                 let mut long = files.clone();
-                long.get_mut(last).unwrap().push(0);
+                let file = long.get_mut(last).unwrap();
+                file.push(0);
+                // Up to the whole journal it may be the segment of a full roll,
+                // which only held fans refuse.
+                if names.len() == 1 && *last != STAGING && !fans {
+                    file.resize(view.tail.len() + 1, 0);
+                }
                 refused(case, "a longer last file", &long);
                 let mut staged = files.clone();
                 staged.insert(PENDING.into(), Vec::new());

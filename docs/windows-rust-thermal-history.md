@@ -259,6 +259,10 @@ judge those files the same way, from the journal alone:
   there is no thermal-mutation.journal.pending. A roll never starts otherwise, so an
   open row or a staged one is never hidden behind it.
 
+A roll of the whole journal while a charge or HyperBoost is live is read as one where
+its segment is longer than a split roll's. An exit of owned HyperBoost makes one once
+refused exits have used its reserve.
+
 A compaction writes only thermal-mutation.journal.rollover. That file without a
 segment, checkpoint and roll file is a compaction's, and is judged by the same
 rules: the journal ends in a settled row and has a step to take out.

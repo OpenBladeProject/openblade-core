@@ -1,5 +1,5 @@
 {
- "note": "Histories with ThermalActive.v2, ThermalCheckpoint.v2 and ThermalRoll.v2 records, derived from docs/windows-rust-thermal-history.md and not from either reader. A file is its text and then the named rows, each with a line feed. operations: what makes room in the journal of before, which leaves the files of after; every cut of it is judged from before alone. idle: journals beside which no such file can be. histories: what both readers accept or refuse. hyperBoost marks what only a reader with owned HyperBoost admits.",
+ "note": "Histories with ThermalActive.v2, ThermalCheckpoint.v2 and ThermalRoll.v2 records, derived from docs/windows-rust-thermal-history.md and not from either reader. A file is its text and then the named rows, each with a line feed. operations: what makes room in the journal of before, which leaves the files of after; every cut of it is judged from before alone. full: a v1 roll of the whole journal while something is live, which its segment tells from a split one. idle: journals beside which no such file can be. histories: what both readers accept or refuse. hyperBoost marks what only a reader with owned HyperBoost admits.",
  "owners": [
   "7777777777777777777777777777777777777777777777777777777777777777",
   "8888888888888888888888888888888888888888888888888888888888888888"
@@ -2162,6 +2162,144 @@
    },
    "dropped": 1,
    "hyperBoost": true
+  }
+ ],
+ "full": [
+  {
+   "name": "owned HyperBoost",
+   "before": {
+    "thermal-mutation.journal": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5",
+     "hyperboost:0",
+     "hyperboost:1",
+     "hyperboost:2",
+     "hyperboost:3",
+     "hyperboost:4",
+     "hyperboost:5",
+     "performance-3:0",
+     "performance-3:1",
+     "performance-3:2",
+     "performance-3:3",
+     "performance-3:4",
+     "performance-3:5"
+    ]
+   },
+   "after": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v1\n1\nc56bee737e86893676d92c0c83950f031b3407bb006e6f7f672cb1dec2c8686e\nservice-thermal-mutation-v1/rows-v1\n\n"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5",
+     "hyperboost:0",
+     "hyperboost:1",
+     "hyperboost:2",
+     "hyperboost:3",
+     "hyperboost:4",
+     "hyperboost:5",
+     "performance-3:0",
+     "performance-3:1",
+     "performance-3:2",
+     "performance-3:3",
+     "performance-3:4",
+     "performance-3:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\n6a236e9f902cd098e53a3e1c6e196820c461e25592d439359fb6799dcf2757bc\n5682\n18\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v1\n6a236e9f902cd098e53a3e1c6e196820c461e25592d439359fb6799dcf2757bc\n3dd4db279df662ac2968ff0f9ca1cf1a11482a6e956fc8a890d8965314aa654b\nc56bee737e86893676d92c0c83950f031b3407bb006e6f7f672cb1dec2c8686e\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "hyperBoost": true
+  },
+  {
+   "name": "owned HyperBoost from the first row",
+   "before": {
+    "thermal-mutation.journal": [
+     "",
+     "hyperboost:0",
+     "hyperboost:1",
+     "hyperboost:2",
+     "hyperboost:3",
+     "hyperboost:4",
+     "hyperboost:5"
+    ]
+   },
+   "after": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v1\n1\ndf43295ad9e365e081c22ac7881537e61923e03d2de36f6be591f40789a5f356\nservice-thermal-mutation-v1/rows-v1\n\n"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "hyperboost:0",
+     "hyperboost:1",
+     "hyperboost:2",
+     "hyperboost:3",
+     "hyperboost:4",
+     "hyperboost:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\nbb7b7eb81fec606e991cb308f0e8c18cf222d7615ed859d3db6703d0e17deffc\n1902\n6\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v1\nbb7b7eb81fec606e991cb308f0e8c18cf222d7615ed859d3db6703d0e17deffc\n4ede6038efcb4784b4978683e905538d29156d34b38d8001b7706c6d2e7b3a3c\ndf43295ad9e365e081c22ac7881537e61923e03d2de36f6be591f40789a5f356\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "hyperBoost": true
+  },
+  {
+   "name": "a live charge",
+   "before": {
+    "thermal-mutation.journal": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5",
+     "charge:0",
+     "charge:70",
+     "charge:71",
+     "charge:72"
+    ]
+   },
+   "after": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v1\n1\n17e18578cd3ab425543e619296332fb1d5eaafcda057ce663b6e43547fe76f1b\nservice-thermal-mutation-v1/rows-v1\n\n"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5",
+     "charge:0",
+     "charge:70",
+     "charge:71",
+     "charge:72"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\n4cf917e19e4c79428f663935d7b579b970f1a4267af09c42fc748d8c12153d6d\n4805\n10\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v1\n4cf917e19e4c79428f663935d7b579b970f1a4267af09c42fc748d8c12153d6d\ne8c221bce10b06e893297f6ff77fcc12596362e2a8cea5d0bd7e3107413d55de\n17e18578cd3ab425543e619296332fb1d5eaafcda057ce663b6e43547fe76f1b\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   }
   }
  ],
  "idle": [
