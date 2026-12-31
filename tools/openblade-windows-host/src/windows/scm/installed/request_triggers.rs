@@ -80,7 +80,7 @@ const UNFINISHED_LIGHTING: &str =
 /// A laptop-control step dropped at the same bound with nothing submitted.
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 const UNFINISHED_CONTROLS: &str =
-    "The saved laptop controls were not applied in time; none of them was sent.";
+    "The saved laptop controls were not applied in time, so none of them was changed.";
 /// A pair whose reconciliation was refused for a cause that may clear by
 /// itself, before any submission (`Stepped::transient`), stays owed and is
 /// retried on later reports, at most this many times: one change reads
