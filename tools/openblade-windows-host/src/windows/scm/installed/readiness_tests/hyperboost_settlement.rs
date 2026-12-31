@@ -316,6 +316,8 @@ fn next_start(
 /// (`continuity::hyperboost_disowned`). A process that ran a fan step, as every
 /// one that reconciled its user outside HyperBoost did, fails its Stop over a
 /// store in doubt. The next start then takes the entry over, as managed's would.
+/// Only the keyboard owner's builds settle in low power. In the others the write
+/// fails in the Stop's last step, after its fans, and that Stop succeeds.
 #[tokio::test]
 async fn an_unrecorded_settlement_passes_hyperboost_on_only_with_a_failed_stop() {
     let forms: [(&str, bool, Change); 3] = [
@@ -357,7 +359,9 @@ async fn an_unrecorded_settlement_passes_hyperboost_on_only_with_a_failed_stop()
             let left = rig.files.read(JOURNAL).unwrap().unwrap();
             assert!(left == bytes && owns_any(&rig), "{case}");
             let said = stopped.err().map(|error| error.to_string());
-            let fails = (fan_step && doubt).then_some(FANS_IN_DOUBT);
+            let early =
+                form != "a failed write" || cfg!(feature = "service-keyboard-driver-mode-v1");
+            let fails = (fan_step && doubt && early).then_some(FANS_IN_DOUBT);
             assert_eq!(said.as_deref(), fails, "{case}");
             // The process that ran the fan step entered HyperBoost itself.
             let processes: &[(u8, &[u8])] = if fan_step {
