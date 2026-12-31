@@ -2246,6 +2246,10 @@ impl Rig {
                     .held_write
                     .as_ref()
                     .is_some_and(|(_, release)| waiting(release))
+                || state
+                    .held_getter
+                    .as_ref()
+                    .is_some_and(|(_, _, release)| waiting(release))
                 || stalled.try_lock().is_ok_and(|stall| stall.is_some())
         })
     }

@@ -170,14 +170,15 @@ const UNAVAILABLE: &str = "This laptop control is unavailable right now.";
 const IDENTITY_MISMATCH: &str =
     "The laptop identity does not match the retained laptop-control recovery record.";
 const AUTHORITY_CHANGED: &str = "Laptop-control write authority changed before submission.";
-/// Managed `ProductionBatteryPort.MapWriteFailure`'s `KnownNotApplied`.
-const NOT_APPLIED: &str = "The battery write was definitively not applied.";
+/// `ProductionBatteryPort.MapWriteFailure`'s `KnownNotApplied`, which there
+/// says "battery write" also for a laptop control.
+const NOT_APPLIED: &str = "The laptop control was not applied.";
 const UNCONFIRMED: &str = "The laptop-control write is unconfirmed: ";
 /// Managed `ExecuteAsync`'s reply to an uncertain write-only indicator
 /// submission, which pauses nothing.
 const MICROPHONE_UNCONFIRMED: &str = "The microphone mute indicator update is unconfirmed: ";
-/// Managed `MapWriteFailure`'s indeterminate reason.
-const INDETERMINATE: &str = "The battery write outcome is indeterminate.";
+/// `MapWriteFailure`'s indeterminate reason, reworded as `NOT_APPLIED` is.
+const INDETERMINATE: &str = "The laptop control may or may not have been applied.";
 /// Managed `ExecuteSetterAsync`'s reason for a differing acknowledgement.
 const MISACKNOWLEDGED: &str =
     "The acknowledged payload did not match the admitted command response.";
@@ -514,6 +515,9 @@ impl OneShotReply {
 struct Executed {
     outcome: Outcome,
     readback: Option<Setting>,
+    /// Nothing was sent, for a cause that may clear by itself.
+    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
+    transient: bool,
 }
 
 impl Executed {
@@ -521,6 +525,13 @@ impl Executed {
         Self {
             outcome: Outcome::blocked(message),
             readback: None,
+            transient: false,
+        }
+    }
+    fn unsent(message: &str) -> Self {
+        Self {
+            transient: true,
+            ..Self::blocked(message)
         }
     }
     fn failed(message: impl Into<String>, readback: Option<Setting>) -> Self {
@@ -530,6 +541,7 @@ impl Executed {
                 message: message.into(),
             },
             readback,
+            transient: false,
         }
     }
 }
@@ -897,9 +909,9 @@ impl Runtime {
             OneShotStep::Pending
                 if refused.is_none_or(|kind| kind == io::ErrorKind::PermissionDenied) =>
             {
-                Executed::blocked(AUTHORITY_CHANGED)
+                Executed::unsent(AUTHORITY_CHANGED)
             }
-            OneShotStep::Pending => Executed::blocked(UNAVAILABLE),
+            OneShotStep::Pending => Executed::unsent(UNAVAILABLE),
             OneShotStep::Unrecorded => {
                 // Managed `TrySaveAsync` returns false when the record no
                 // longer holds what this request read, and its reply is then
@@ -913,7 +925,7 @@ impl Runtime {
                         .lock()
                         .ok()
                         .and_then(|slot| slot.clone())
-                        .unwrap_or_else(|| INDETERMINATE.into());
+                        .unwrap_or_else(|| "The reason is not known.".into());
                     format!("Laptop-control recovery could not be saved: {reason}")
                 };
                 self.remember_non_submission(&custody, known)?;
@@ -921,7 +933,7 @@ impl Runtime {
             }
             OneShotStep::Claimed => {
                 self.remember_non_submission(&custody, known)?;
-                Executed::blocked(AUTHORITY_CHANGED)
+                Executed::unsent(AUTHORITY_CHANGED)
             }
             OneShotStep::Rejected => {
                 self.remember_non_submission(&custody, known)?;
@@ -948,6 +960,7 @@ impl Runtime {
                             message: "The laptop control was applied.".into(),
                         },
                         readback,
+                        transient: false,
                     },
                     Ok(()) => Executed::failed(MISMATCH, readback),
                     Err(failure) => Executed::failed(failure, readback),
@@ -1562,11 +1575,11 @@ mod tests {
         }
         assert_eq!(
             unconfirmed(Setting::MicrophoneMuteIndicator(false), INDETERMINATE),
-            "The microphone mute indicator update is unconfirmed: The battery write outcome is indeterminate."
+            "The microphone mute indicator update is unconfirmed: The laptop control may or may not have been applied."
         );
         assert_eq!(
             unconfirmed(Setting::GamingMode(true), INDETERMINATE),
-            "The laptop-control write is unconfirmed: The battery write outcome is indeterminate."
+            "The laptop-control write is unconfirmed: The laptop control may or may not have been applied."
         );
     }
 

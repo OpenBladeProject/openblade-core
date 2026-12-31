@@ -117,7 +117,7 @@ async fn choose(rig: &Rig, n: u8, red: u8, lifetime: u8) {
     let set = lighting_override::set(rig, n, Some(&settings), lifetime).await;
     assert_eq!(set, (1, RENDERED.into()));
 }
-async fn save(rig: &Rig, n: u8, profiles: &Value) -> (i64, String) {
+pub(super) async fn save(rig: &Rig, n: u8, profiles: &Value) -> (i64, String) {
     let payload = text(&update(n, profiles)).into_bytes();
     let saved = rig
         .request_payload("updateProfiles", payload, USER, SID)

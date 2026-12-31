@@ -693,6 +693,7 @@ impl Runtime {
                     status: status(),
                     mode,
                     resume,
+                    explicit: false,
                     #[cfg(feature = "service-thermal-convergence-v1")]
                     scope: None,
                 },
@@ -702,10 +703,11 @@ impl Runtime {
         #[cfg(feature = "service-power-observation-v1")]
         self.applied_power(owed, debt, reconciled.unchanged, &storage)?;
         self.owe(key, debt);
-        // A debt left owed ran nothing possibly submitted and has retries
-        // left, or was deferred (`Reconciled::after`): a step the write epoch
-        // overtook, or one refused transiently at an unmoved epoch, such as
-        // an adapter not classified yet. It runs again once the epoch moves.
+        // A debt left owed has retries left and no submission without a
+        // confirmed end, or was deferred (`Reconciled::after`): a step the
+        // write epoch overtook, or one refused transiently at an unmoved
+        // epoch, such as an adapter not classified yet. It runs again once
+        // the epoch moves.
         Ok(if matches!(debt, Debt::Owed { .. }) {
             Attempt::Owed(reconciled.snapshot)
         } else {

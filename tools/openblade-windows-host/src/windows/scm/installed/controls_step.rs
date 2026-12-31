@@ -27,8 +27,17 @@
 //!   observation published (`mailbox_read::control_readings`) can be minutes
 //!   old, and never writes a control it could not read. Managed compares its
 //!   status value and writes one that is unknown.
-//! - A refusal known to have sent nothing leaves the other controls alone.
-//!   Managed stops at it.
+//! - A control that is known not to have been changed does not hold back the
+//!   others: one refused before its setter was sent, and one whose setter the
+//!   firmware rejected. Managed stops at either.
+//! - A getter that does not answer is not asked at every trigger
+//!   (`mailbox_read::control_readings`), since each such request spends a
+//!   transaction ID for the life of the process.
+//!
+//! As managed's, the step knows a source only as external or battery at each
+//! write (`Runtime::admit_controls`): the controls of one external source can
+//! still be written just after another replaced it, and the notice of that
+//! change applies the other's.
 use super::super::{Stepped, triggers::BATTERY};
 use super::*;
 use crate::installed::readiness::mailbox_read::ReadSource;
@@ -38,7 +47,23 @@ use std::{cell::Cell, time::Duration};
 
 /// Managed's transition adds no message for controls it applied; native says
 /// what it did.
-const SYNCHRONIZED: &str = "The saved function key, Gaming Mode and startup animation settings were applied and confirmed by independent readback.";
+fn synchronized(applied: &[Setting]) -> String {
+    let names: Vec<&str> = applied
+        .iter()
+        .map(|setting| match setting {
+            Setting::FunctionKeyPrimary(_) => "function key",
+            Setting::GamingMode(_) => "Gaming Mode",
+            Setting::StartupAnimation(_) => "startup animation",
+            Setting::MicrophoneMuteIndicator(_) => "microphone mute indicator",
+        })
+        .collect();
+    let (names, were) = match names.as_slice() {
+        [name] => ((*name).to_owned(), "setting was"),
+        [names @ .., last] => (format!("{} and {last}", names.join(", ")), "settings were"),
+        [] => unreachable!("only applied controls are named"),
+    };
+    format!("The saved {names} {were} applied and confirmed by independent readback.")
+}
 const UNSYNCHRONIZED: &str = "Laptop behavior could not be synchronized:";
 const UNSAFE: &str =
     "Laptop behavior was not applied because the preceding transition did not complete safely.";
@@ -52,7 +77,7 @@ const WRITE_RESERVE: Duration = Duration::from_secs(1);
 
 /// The controls `behavior` sets, in managed's order. The Gaming Mode key
 /// policy is the Session Agent's, not firmware's.
-pub(in super::super) fn saved(behavior: &LaptopBehavior) -> Vec<Setting> {
+fn saved(behavior: &LaptopBehavior) -> Vec<Setting> {
     let control = |control, enabled, function_key_mode| OneShotLaptopControl {
         control,
         enabled,
@@ -75,6 +100,14 @@ pub(in super::super) fn saved(behavior: &LaptopBehavior) -> Vec<Setting> {
     .collect()
 }
 
+/// The controls of `behavior` that this laptop's firmware holds: managed
+/// leaves one the host manages, by `status`'s record, to the Session Agent.
+pub(in super::super) fn wanted(behavior: &LaptopBehavior, status: &Snapshot) -> Vec<Setting> {
+    let mut wanted = saved(behavior);
+    wanted.retain(|setting| !status.host_manages(*setting));
+    wanted
+}
+
 /// One automatic laptop-control step under the held operation gate.
 pub(in super::super) struct ControlsStep {
     pub(in super::super) sid: String,
@@ -82,6 +115,11 @@ pub(in super::super) struct ControlsStep {
     /// The power class the steps before it read, whose controls `wanted` is.
     pub(in super::super) class: i32,
     pub(in super::super) wanted: Vec<Setting>,
+    /// The status whose capability record admits each control, as it does for
+    /// the explicit request.
+    pub(in super::super) status: Snapshot,
+    /// The user's own save, which reads a getter that waits.
+    pub(in super::super) explicit: bool,
     pub(in super::super) deadline: Instant,
 }
 
@@ -96,13 +134,10 @@ pub(in super::super) struct Written {
 
 /// The refusal of a step whose reconciliation did not end safely before it
 /// (managed's `ApplyFullTransitionAsync`, 17184-17192).
-pub(in super::super) fn unsafe_predecessor(class: i32) -> Stepped {
-    refused(class, UNSAFE)
-}
-fn refused(class: i32, message: impl Into<String>) -> Stepped {
+pub(in super::super) fn unsafe_predecessor(class: Option<i32>) -> Stepped {
     Stepped {
-        class: Some(class),
-        ..Stepped::new(Outcome::blocked(message), None)
+        class,
+        ..Stepped::new(Outcome::blocked(UNSAFE), None)
     }
 }
 
@@ -112,7 +147,7 @@ impl Runtime {
     /// error.
     pub(in super::super) async fn follow_controls(
         &self,
-        mailbox: &MailboxSource,
+        reader: &ReadSource,
         step: ControlsStep,
         written: &Written,
     ) -> io::Result<Stepped> {
@@ -121,31 +156,44 @@ impl Runtime {
             session,
             class,
             wanted,
+            status,
+            explicit,
             deadline,
         } = step;
         verify_retained_failure(&self.fatal)?;
-        let MailboxSource::Reader(reader) = mailbox else {
-            return Ok(refused(class, UNAVAILABLE));
-        };
         reader.custody().verify_integrity()?;
         // An explicit request dropped while its job ran is read before
         // another claim replaces it, as the explicit path does.
         self.settle_orphan(reader).await?;
         let Some(fresh) = self.admit_controls(reader, &sid, session, class)? else {
             return Ok(Stepped {
-                transient: true,
-                ..refused(class, format!("{UNSYNCHRONIZED} {UNAVAILABLE}"))
+                class: Some(class),
+                ..Stepped::transient(Outcome::blocked(format!("{UNSYNCHRONIZED} {UNAVAILABLE}")))
             });
         };
-        let found = self
-            .read_controls(
-                reader,
-                fresh,
-                wanted.iter().filter_map(|s| s.readable()).collect(),
-                deadline,
-            )
-            .await?;
+        let asked: Vec<_> = wanted
+            .iter()
+            .filter(|setting| status.one_shot_admitted(**setting))
+            .filter_map(|setting| setting.readable())
+            .filter(|readable| explicit || !reader.control_waits(*readable))
+            .collect();
+        let found = if asked.is_empty() {
+            Vec::new()
+        } else {
+            let unanswered = reader.unanswered_jobs();
+            let found = self
+                .read_controls(reader, fresh, asked.clone(), deadline)
+                .await?;
+            // The job ends at the first getter that did not answer.
+            if reader.unanswered_jobs() != unanswered
+                && let Some(silent) = asked.get(found.len())
+            {
+                reader.control_unanswered(*silent);
+            }
+            found
+        };
         self.publish_one_shot(reader, &found)?;
+        let mut applied: Vec<Setting> = Vec::new();
         let mut failures: Vec<String> = Vec::new();
         let (mut failed, mut transient, mut stopped) = (false, false, false);
         for setting in wanted {
@@ -153,10 +201,10 @@ impl Runtime {
                 continue;
             }
             let read = found.iter().any(|v| v.readable() == setting.readable());
-            let outcome = if !read {
-                Outcome::blocked(UNAVAILABLE)
+            let executed = if !read {
+                Executed::unsent(UNAVAILABLE)
             } else if deadline.saturating_duration_since(Instant::now()) < WRITE_RESERVE {
-                Outcome::blocked(TOO_LATE)
+                Executed::unsent(TOO_LATE)
             } else if let Some(fresh) = self.admit_controls(reader, &sid, session, class)? {
                 // A step dropped while the job runs may have sent its setter.
                 let earlier = written.uncertain.replace(true);
@@ -169,16 +217,17 @@ impl Runtime {
                 let readings: Vec<Setting> = executed.readback.into_iter().collect();
                 self.publish_one_shot(reader, &readings)?;
                 stopped = reader.laptop_control_pause().is_some();
-                executed.outcome
+                executed
             } else {
-                Outcome::blocked(UNAVAILABLE)
+                Executed::unsent(UNAVAILABLE)
             };
+            transient |= executed.transient;
+            let outcome = executed.outcome;
             if outcome.status == APPLIED {
                 written.confirmed.set(true);
+                applied.push(setting);
             } else {
                 failed |= outcome.status == FAILED;
-                transient |=
-                    [UNAVAILABLE, AUTHORITY_CHANGED, TOO_LATE].contains(&outcome.message.as_str());
                 if !failures.contains(&outcome.message) {
                     failures.push(outcome.message);
                 }
@@ -190,7 +239,7 @@ impl Runtime {
         let message = failures.join(" ");
         Ok(if !failures.is_empty() {
             Stepped {
-                transient: transient && !failed && !stopped,
+                transient,
                 class: Some(class),
                 ..Stepped::new(
                     Outcome {
@@ -205,13 +254,13 @@ impl Runtime {
                     None,
                 )
             }
-        } else if written.confirmed.get() {
+        } else if !applied.is_empty() {
             Stepped {
                 class: Some(class),
                 ..Stepped::new(
                     Outcome {
                         status: APPLIED,
-                        message: SYNCHRONIZED.into(),
+                        message: synchronized(&applied),
                     },
                     None,
                 )
@@ -229,18 +278,20 @@ impl Runtime {
         reader: &ReadSource,
         (sid, session): (&str, u32),
         behavior: &LaptopBehavior,
+        status: &Snapshot,
         deadline: Instant,
     ) -> (u8, bool, String) {
         let step = ControlsStep {
             sid: sid.to_owned(),
             session,
             class: 0,
-            wanted: saved(behavior),
+            wanted: wanted(behavior, status),
+            status: status.clone(),
+            explicit: false,
             deadline,
         };
-        let mailbox = MailboxSource::Reader(reader.clone());
         let stepped = self
-            .follow_controls(&mailbox, step, &Written::default())
+            .follow_controls(reader, step, &Written::default())
             .await
             .unwrap();
         let outcome = stepped.outcome;
@@ -265,6 +316,32 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reply names the controls that were applied and no other.
+    #[test]
+    fn the_reply_names_the_applied_controls() {
+        let all = [
+            Setting::FunctionKeyPrimary(FunctionKeyMode::MultimediaKeys),
+            Setting::GamingMode(true),
+            Setting::StartupAnimation(false),
+        ];
+        for (applied, expected) in [
+            (&all[1..2], "The saved Gaming Mode setting was"),
+            (
+                &all[..2],
+                "The saved function key and Gaming Mode settings were",
+            ),
+            (
+                &all[..],
+                "The saved function key, Gaming Mode and startup animation settings were",
+            ),
+        ] {
+            assert_eq!(
+                synchronized(applied),
+                format!("{expected} applied and confirmed by independent readback.")
+            );
+        }
+    }
 
     #[test]
     fn the_saved_controls_are_named_in_managed_order() {

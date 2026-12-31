@@ -8,14 +8,14 @@ use super::super::super::super::one_shot::{PAUSED, RECORD, drop_acknowledged_mic
 use super::*;
 use crate::discovery::performance::mutation_fixture::OneShotFault;
 
-const APPLIED: &str = "The saved function key, Gaming Mode and startup animation settings were applied and confirmed by independent readback.";
 const NOT_REAPPLIED: &str = "The previous laptop-control request was not confirmed and will not be reapplied automatically. Use the explicit laptop control to request it again.";
 const TOO_LATE: &str =
     "The remaining request time cannot cover the laptop control; no setter was submitted.";
 const UNSAFE: &str =
     "Laptop behavior was not applied because the preceding transition did not complete safely.";
 const INDETERMINATE: &str =
-    "The laptop-control write is unconfirmed: The battery write outcome is indeterminate.";
+    "The laptop-control write is unconfirmed: The laptop control may or may not have been applied.";
+const UNAVAILABLE: &str = "This laptop control is unavailable right now.";
 /// `WTS_SESSION_LOGON`.
 const LOGON: u32 = 5;
 const GAME: &str = r"C:\Games\Game.exe";
@@ -28,6 +28,10 @@ const STARTUP: (u8, u8) = (0x0f, 0x18);
 /// A saved behavior: function-key mode, Gaming Mode and startup animation.
 fn behavior(keys: Option<i32>, gaming: Option<bool>, startup: Option<bool>) -> Value {
     json!({"startupAnimationEnabled":startup,"functionKeyPrimary":keys,"gamingModeEnabled":gaming,"gamingModeKeyPolicy":null})
+}
+/// The reply of a step that applied `controls`.
+fn applied(controls: &str) -> String {
+    format!("The saved {controls} applied and confirmed by independent readback.")
 }
 fn synchronized(failures: &str) -> String {
     format!("Laptop behavior could not be synchronized: {failures}")
@@ -146,6 +150,38 @@ fn after_controls(
 fn unhook(rig: &Rig) {
     rig.port.state.lock().unwrap().on_mutation_retired = None;
 }
+/// The adapter reads a level that names no class for the job after the first
+/// `jobs - 1`, and its own again after it: that step is refused with every
+/// request answered, and may be retried.
+fn unclassified_at(rig: &Rig, jobs: usize) {
+    let state = rig.port.state.clone();
+    let level = state.lock().unwrap().actual;
+    let retired = AtomicUsize::new(1);
+    if jobs == 1 {
+        state.lock().unwrap().actual = 0x10;
+    }
+    let hook = Arc::new(move || {
+        let next = retired.fetch_add(1, Ordering::AcqRel) + 1;
+        state.lock().unwrap().actual = if next == jobs { 0x10 } else { level };
+    });
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(hook);
+}
+/// The rows the diagnostic history keeps of the subsystems, each once.
+#[cfg(feature = "service-diagnostics-export-v1")]
+fn rows(rig: &Rig) -> Vec<(String, String, String)> {
+    let mut rows = Vec::new();
+    for result in rig.runtime.diagnostic_history().snapshot().unwrap().results {
+        let row = (
+            result.subsystem,
+            result.status,
+            result.detail.unwrap_or_default(),
+        );
+        if row.0 != "Service" && !rows.contains(&row) {
+            rows.push(row);
+        }
+    }
+    rows
+}
 
 /// Each power change applies the new source's controls once, in managed's
 /// order, and a source that already has them is only read.
@@ -208,7 +244,8 @@ async fn an_application_rules_controls_follow_the_foreground() {
     set_firmware(&rig, [1, 1, 0]);
     let entered = report(&rig, 2, Some(GAME)).await;
     assert_eq!(entered["result"]["status"], 1, "{entered}");
-    assert!(message(&entered).ends_with(APPLIED), "{entered}");
+    let gaming = applied("Gaming Mode setting was");
+    assert!(message(&entered).ends_with(&gaming), "{entered}");
     assert_eq!(firmware(&rig), [1, 1, 1]);
     let left = report(&rig, 3, Some(OTHER)).await;
     assert_eq!(left["result"]["status"], 1, "{left}");
@@ -279,7 +316,8 @@ async fn a_save_applies_a_changed_control() {
     }
     let saved = rig.request(update(3, &profiles)).await;
     assert_eq!(saved["result"]["status"], 1, "{saved}");
-    assert!(message(&saved).ends_with(APPLIED), "{saved}");
+    let startup = applied("startup animation setting was");
+    assert!(message(&saved).ends_with(&startup), "{saved}");
     assert_eq!(firmware(&rig), [1, 0, 0]);
     assert_eq!(setters(&rig), [STARTUP]);
     rig.stop().await;
@@ -343,22 +381,19 @@ async fn an_uncertain_setter_stops_the_step_and_is_never_replayed() {
 #[tokio::test]
 async fn a_retry_never_sends_the_changes_own_unconfirmed_control_again() {
     let rig = running_with(both(), GAME).await;
-    {
-        let mut port = rig.port.state.lock().unwrap();
-        port.power_timeout = Some(port.power_reads + 1);
-    }
+    set_firmware(&rig, BATTERY);
+    unclassified_at(&rig, 1);
     fault(&rig, OneShotFault::Fail);
-    unplug(&rig);
-    tick(&rig).await;
-    rig.port.state.lock().unwrap().power_timeout = None;
+    report(&rig, 2, Some(OTHER)).await;
+    unhook(&rig);
     assert_eq!(setters(&rig), [KEYS]);
     assert_eq!(entries(&rig), [(1, true)]);
     assert_eq!(owed(&rig), Some(1));
-    report(&rig, 2, Some(GAME)).await;
+    report(&rig, 3, Some(OTHER)).await;
     assert_eq!((setters(&rig), owed(&rig)), (vec![KEYS], Some(1)));
     recover(&rig).await;
     assert_eq!(entries(&rig), [(1, false)]);
-    let retried = report(&rig, 3, Some(GAME)).await;
+    let retried = report(&rig, 4, Some(OTHER)).await;
     assert!(
         message(&retried).ends_with(&synchronized(NOT_REAPPLIED)),
         "{retried}"
@@ -393,7 +428,7 @@ async fn a_setter_that_did_not_take_effect_is_not_repeated() {
 /// A setter the firmware rejected left nothing: its record is restored, the
 /// other controls are applied, and only a later change asks again.
 #[tokio::test]
-async fn a_rejected_setter_leaves_the_other_controls_alone() {
+async fn a_rejected_setter_does_not_hold_back_the_other_controls() {
     let ac = behavior(Some(1), Some(true), None);
     let rig = running_with(files(Value::Null, Value::Null, None), GAME).await;
     let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
@@ -402,7 +437,7 @@ async fn a_rejected_setter_leaves_the_other_controls_alone() {
     }
     fault(&rig, OneShotFault::Reject(3));
     let saved = rig.request(update(2, &profiles)).await;
-    let expected = synchronized("The battery write was definitively not applied.");
+    let expected = synchronized("The laptop control was not applied.");
     assert!(message(&saved).ends_with(&expected), "{saved}");
     assert_eq!(firmware(&rig), [0, 0, 1]);
     assert_eq!(setters(&rig), [KEYS, GAMING]);
@@ -413,22 +448,30 @@ async fn a_rejected_setter_leaves_the_other_controls_alone() {
     rig.stop().await;
 }
 
-/// A control that could not be read is not written; the change stays owed and
-/// the next report applies it.
+/// A control that could not be read is not written, and the change stays owed:
+/// the next report applies the other control, and the one after the wait of
+/// the getter applies it.
 #[tokio::test]
 async fn an_unread_control_is_not_written() {
     let ac = behavior(Some(1), Some(true), None);
     let rig = rig_at(files(ac, Value::Null, None), 0);
     rig.port.state.lock().unwrap().one_shot_query_timeout = true;
     let first = report(&rig, 1, Some(GAME)).await;
-    let unread = synchronized("This laptop control is unavailable right now.");
+    let unread = synchronized(UNAVAILABLE);
     assert!(message(&first).ends_with(&unread), "{first}");
     assert_eq!((setters(&rig), firmware(&rig)), (vec![], AC));
     assert_eq!(owed(&rig), Some(1));
     report(&rig, 2, Some(GAME)).await;
-    assert_eq!(firmware(&rig), [0, 1, 1]);
-    assert_eq!(owed(&rig), None);
+    assert_eq!((firmware(&rig), owed(&rig)), ([0, 0, 1], Some(2)));
+    pass(&rig, 10).await;
+    report(&rig, 3, Some(GAME)).await;
+    assert_eq!((firmware(&rig), owed(&rig)), ([0, 1, 1], None));
     rig.stop().await;
+}
+/// `seconds` pass on the test's clock.
+async fn pass(rig: &Rig, seconds: u64) {
+    let passes = tokio::time::advance(std::time::Duration::from_secs(seconds));
+    rig.held(HeldClock::CatchUp, passes).await;
 }
 
 /// Admission lost once the controls were read, or after the first setter was
@@ -576,10 +619,23 @@ async fn controls_of_a_source_that_is_gone_are_not_applied() {
 
 /// A setter before them without a confirmed end leaves the controls alone: not
 /// one is read, written or retried. A step that read the class says so with
-/// managed's reason.
+/// managed's reason, and the diagnostic history keeps that reply under none of
+/// the subsystems, also not under one whose own step did not run.
 #[tokio::test]
 async fn an_unsafe_step_before_them_leaves_the_controls_alone() {
-    for battery in [false, true] {
+    for (case, said, ran) in [
+        ("performance, its admission lost", false, None),
+        ("performance, unconfirmed", true, Some("Performance")),
+        (
+            "battery, unconfirmed",
+            true,
+            Some("Performance Fans Battery"),
+        ),
+    ] {
+        let battery = case.starts_with("battery");
+        if battery && !cfg!(feature = "service-battery-policy-v1") {
+            continue;
+        }
         let ac = behavior(Some(1), None, None);
         let rig = rig_at(files(ac, Value::Null, None), 0);
         let custody = rig.custody.clone();
@@ -591,6 +647,8 @@ async fn an_unsafe_step_before_them_leaves_the_controls_alone() {
                     custody.controller.store(true, Ordering::Release);
                 }));
                 s.selectors = [2; 2];
+            } else if said {
+                s.fail_write = Some(s.writes + 1);
             } else {
                 let retired = AtomicUsize::new(0);
                 // A controller appears after the performance step's setters
@@ -607,7 +665,18 @@ async fn an_unsafe_step_before_them_leaves_the_controls_alone() {
         rig.port.state.lock().unwrap().before_write = None;
         rig.custody.controller.store(false, Ordering::Release);
         assert_eq!(reply["result"]["status"], 3, "{reply}");
-        assert_eq!(message(&reply).ends_with(UNSAFE), battery, "{reply}");
+        assert_eq!(message(&reply).ends_with(UNSAFE), said, "{case}: {reply}");
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        {
+            let rows = rows(&rig);
+            assert!(rows.iter().all(|row| row.2 != UNSAFE), "{case}: {rows:?}");
+            if let Some(ran) = ran {
+                let named: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+                assert_eq!(named.join(" "), ran, "{case}: {rows:?}");
+            }
+        }
+        #[cfg(not(feature = "service-diagnostics-export-v1"))]
+        let _ = ran;
         assert_eq!(traffic(&rig), 0);
         assert_eq!(owed(&rig), None);
         rig.origin.stop();
@@ -625,16 +694,18 @@ async fn a_setter_that_does_not_fit_is_left_for_the_retry() {
         function_key_primary: Some(FunctionKeyPrimaryMode(1)),
         ..Default::default()
     };
+    let keys = applied("function key setting was");
+    let status = identified(&rig).await;
     for (millis, expected) in [
         (900, (2, true, synchronized(TOO_LATE), vec![])),
-        (5000, (1, false, APPLIED.to_owned(), vec![KEYS])),
+        (5000, (1, false, keys, vec![KEYS])),
     ] {
         let before = traffic(&rig);
         let step = async {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(millis);
             let user = (SID, USER.session);
             rig.runtime
-                .follow_controls_for_tests(&rig.reader, user, &saved, deadline)
+                .follow_controls_for_tests(&rig.reader, user, &saved, &status, deadline)
                 .await
         };
         let (status, transient, message) = rig.held(HeldClock::Keep, Box::pin(step)).await;
@@ -793,20 +864,19 @@ async fn a_held_lighting_doubt_keeps_the_controls_back() {
     rig.stop().await;
 }
 
-/// A lighting step that sent nothing would be retried by itself, but not with
-/// a control setter in doubt after it.
-#[cfg(feature = "service-lighting-restore-v1")]
+/// A battery step that sent nothing is retried by itself, but not with a
+/// control setter in doubt after it.
 #[tokio::test]
-async fn an_uncertain_setter_ends_the_retry_of_the_lighting_before_it() {
+async fn an_uncertain_setter_ends_the_retry_of_the_step_before_it() {
     for uncertain in [false, true] {
-        let rig = lit().await;
-        let unread = lighting_sent(&rig, false) + 1;
-        rig.port.state.lock().unwrap().lighting_query_timeout = Some(unread);
+        let rig = running_with(both(), GAME).await;
+        set_firmware(&rig, BATTERY);
+        unclassified_at(&rig, 3);
         if uncertain {
             fault(&rig, OneShotFault::Fail);
         }
-        unplug(&rig);
-        tick(&rig).await;
+        report(&rig, 2, Some(OTHER)).await;
+        unhook(&rig);
         let (sent, retry) = if uncertain {
             (vec![KEYS], None)
         } else {
@@ -830,6 +900,336 @@ async fn converging_a_thermal_drift_leaves_the_controls_alone() {
     assert_ne!(performance(&drifted), 2, "{drifted}");
     let read = traffic(&rig);
     tick(&rig).await;
+    assert_eq!(performance(&rig.get().await), 2);
+    assert_eq!((traffic(&rig), firmware(&rig)), (read, BATTERY));
+    rig.stop().await;
+}
+
+/// The status a confirmed reading publishes, whose record names the controls.
+async fn identified(rig: &Rig) -> Snapshot {
+    serde_json::from_value(rig.get().await["status"].clone()).unwrap()
+}
+
+/// A step refused at its start, and one whose control could not be read, may
+/// be retried: nothing was sent.
+#[tokio::test]
+async fn a_step_refused_at_its_start_is_left_for_the_retry() {
+    use openblade_domain::profile_set::LaptopBehavior;
+    let rig = running_with(files(Value::Null, Value::Null, None), GAME).await;
+    let status = identified(&rig).await;
+    let saved = LaptopBehavior {
+        gaming_mode_enabled: Some(true),
+        ..Default::default()
+    };
+    let read = traffic(&rig);
+    rig.custody.controller.store(true, Ordering::Release);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let refused = rig
+        .runtime
+        .follow_controls_for_tests(&rig.reader, (SID, USER.session), &saved, &status, deadline)
+        .await;
+    rig.custody.controller.store(false, Ordering::Release);
+    assert_eq!(refused, (2, true, synchronized(UNAVAILABLE)));
+    assert_eq!(traffic(&rig), read);
+    rig.stop().await;
+}
+
+/// A control the laptop's record does not name is neither read nor written,
+/// as for the explicit request, and one the host manages is left to the
+/// Session Agent without a word.
+#[tokio::test]
+async fn only_a_control_the_laptop_has_is_applied() {
+    use openblade_domain::profile_set::{FunctionKeyPrimaryMode, LaptopBehavior};
+    let rig = running_with(files(Value::Null, Value::Null, None), GAME).await;
+    let mut status = rig.get().await["status"].clone();
+    let saved = LaptopBehavior {
+        function_key_primary: Some(FunctionKeyPrimaryMode(1)),
+        gaming_mode_enabled: Some(true),
+        startup_animation_enabled: Some(false),
+        ..Default::default()
+    };
+    // Function key alone is a firmware control; the host manages Gaming Mode.
+    status["capabilities"]["oneShotLaptopControls"] = json!([1]);
+    status["capabilities"]["hostManagedLaptopControls"] = json!([2]);
+    let mut behaviors = vec![(saved.clone(), 2, synchronized(UNAVAILABLE))];
+    behaviors.push((
+        LaptopBehavior {
+            startup_animation_enabled: None,
+            ..saved
+        },
+        1,
+        applied("function key setting was"),
+    ));
+    let status: Snapshot = serde_json::from_value(status).unwrap();
+    for (saved, expected, reply) in behaviors {
+        set_firmware(&rig, AC);
+        rig.port.state.lock().unwrap().one_shot_sent.clear();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let user = (SID, USER.session);
+        let found = rig
+            .runtime
+            .follow_controls_for_tests(&rig.reader, user, &saved, &status, deadline)
+            .await;
+        assert_eq!((found.0, found.2), (expected, reply));
+        assert_eq!(setters(&rig), [KEYS]);
+        assert_eq!(firmware(&rig), [0, 1, 0]);
+        let s = rig.port.state.lock().unwrap();
+        assert!(s.one_shot_sent.iter().all(|sent| sent.0 == KEYS.0));
+    }
+    rig.stop().await;
+}
+
+/// The adapter changed from one external class to the other between two
+/// steps: the controls are the later one's.
+#[tokio::test]
+async fn the_controls_are_those_of_the_last_class_read() {
+    let files = both();
+    let mut document = files.document("profiles.json");
+    document["profiles"]["usbC"]["laptopBehavior"] = behavior(None, Some(true), None);
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = running_with(files, GAME).await;
+    let state = rig.port.state.clone();
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        state.lock().unwrap().actual = 10;
+    }));
+    let reply = report(&rig, 2, Some(OTHER)).await;
+    unhook(&rig);
+    assert_eq!(setters(&rig), [GAMING], "{reply}");
+    assert_eq!(firmware(&rig), [0, 0, 1]);
+    rig.stop().await;
+}
+
+/// The laptop did not answer a read of an earlier step, with nothing sent:
+/// the controls are left alone, as managed leaves them once a device read
+/// failed, and the reply says so. A step without its class says it too.
+#[tokio::test]
+async fn an_unanswered_read_before_them_leaves_the_controls_alone() {
+    let mut getters = vec![(13, 0x82), (7, 0x8c)];
+    if cfg!(feature = "service-battery-policy-v1") {
+        getters.push((7, 0x92));
+    }
+    #[cfg(feature = "service-lighting-restore-v1")]
+    getters.push((3, 0x83));
+    for (class, command) in getters {
+        let files = both();
+        #[cfg(feature = "service-lighting-restore-v1")]
+        {
+            let mut profiles = files.document("profiles.json")["profiles"].clone();
+            profiles["pluggedIn"]["lighting"] = lighting::lighting(200);
+            lighting::put_profiles(&files, profiles);
+        }
+        let rig = running_with(files, GAME).await;
+        set_firmware(&rig, BATTERY);
+        let (sent, read) = (setters(&rig), traffic(&rig));
+        rig.port.state.lock().unwrap().silent = vec![(class, command, 0)];
+        let reply = report(&rig, 2, Some(OTHER)).await;
+        rig.port.state.lock().unwrap().silent.clear();
+        let at = format!("{class:x}/{command:x} {reply}");
+        assert!(message(&reply).ends_with(UNSAFE), "{at}");
+        assert_eq!((setters(&rig), traffic(&rig)), (sent, read), "{at}");
+        assert_eq!(firmware(&rig), BATTERY, "{at}");
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        assert!(rows(&rig).iter().all(|row| row.2 != UNSAFE), "{at}");
+        // The next change applies them.
+        report(&rig, 3, Some(GAME)).await;
+        assert_eq!(firmware(&rig), AC, "{at}");
+        rig.stop().await;
+    }
+}
+
+/// An unanswered read with no control saved for the trigger's classes adds
+/// nothing to the reply.
+#[tokio::test]
+async fn an_unanswered_read_names_no_control_that_is_not_saved() {
+    let battery = behavior(Some(1), None, None);
+    let rig = running_with(files(Value::Null, battery, None), GAME).await;
+    rig.port.state.lock().unwrap().silent = vec![(13, 0x82, 0)];
+    let reply = report(&rig, 2, Some(OTHER)).await;
+    rig.port.state.lock().unwrap().silent.clear();
+    assert!(!message(&reply).contains("Laptop behavior"), "{reply}");
+    rig.stop().await;
+}
+
+/// A getter that does not answer is asked a bounded number of times however
+/// often the application changes, since each request spends a transaction ID.
+/// The other controls are applied meanwhile, the user's own save asks again,
+/// and an answer ends the wait.
+#[tokio::test]
+async fn a_silent_getter_is_not_asked_at_every_trigger() {
+    let rig = running_with(both(), GAME).await;
+    set_firmware(&rig, BATTERY);
+    rig.port.state.lock().unwrap().silent = vec![(KEYS.0, 0x86, 0)];
+    let asked = |rig: &Rig| {
+        let s = rig.port.state.lock().unwrap();
+        s.one_shot_sent
+            .iter()
+            .filter(|sent| (sent.0, sent.1) == (KEYS.0, 0x86))
+            .count()
+    };
+    let (before, free) = (asked(&rig), rig.port.free_transactions());
+    let first = report(&rig, 2, Some(OTHER)).await;
+    assert!(
+        message(&first).ends_with(&synchronized(UNAVAILABLE)),
+        "{first}"
+    );
+    assert_eq!(asked(&rig), before + 1);
+    for n in 3..=10 {
+        let application = if n % 2 == 0 { OTHER } else { GAME };
+        let reply = report(&rig, n, Some(application)).await;
+        assert_eq!(reply["result"]["status"], 3, "{reply}");
+    }
+    assert_eq!(asked(&rig), before + 1);
+    // One ID was spent on it, beside a pair the last job may still hold.
+    assert!(rig.port.free_transactions() >= free - 3);
+    // The controls that answer were applied at once, without the silent one.
+    assert_eq!(firmware(&rig), [0, 1, 0]);
+    // Each further silence waits longer, and the sixth ends it.
+    for (n, (seconds, asks)) in [
+        (10, 2),
+        (20, 3),
+        (30, 3),
+        (10, 4),
+        (80, 5),
+        (160, 6),
+        (3600, 6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        pass(&rig, seconds).await;
+        let application = if n % 2 == 0 { GAME } else { OTHER };
+        report(&rig, 11 + n as i64, Some(application)).await;
+        assert_eq!(asked(&rig), before + asks, "{n}");
+    }
+    let before = asked(&rig);
+    // The user's own save asks, and is answered.
+    rig.port.state.lock().unwrap().silent.clear();
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    for source in ["pluggedIn", "usbC"] {
+        profiles[source]["laptopBehavior"] = behavior(Some(0), Some(false), Some(false));
+    }
+    let saved = rig.request(update(2, &profiles)).await;
+    assert_eq!(saved["result"]["status"], 1, "{saved}");
+    assert_eq!(asked(&rig), before + 2);
+    assert_eq!(firmware(&rig), [1, 0, 0]);
+    // Its answer ended the wait of the triggers.
+    set_firmware(&rig, BATTERY);
+    report(&rig, 40, Some(OTHER)).await;
+    assert_eq!(asked(&rig), before + 4);
+    assert_eq!(
+        setters(&rig).iter().filter(|sent| **sent == KEYS).count(),
+        2
+    );
+    rig.stop().await;
+}
+
+/// One save whose step holds a getter until the bound: the reply, and what is
+/// owed.
+async fn save_with_step_cut(
+    (class, command): (u8, u8),
+    saved: bool,
+) -> ((i64, String), Option<u8>) {
+    let files = files_with_game(json!({"pluggedIn":{"performance":1}}));
+    let mut profiles = files.document("profiles.json")["profiles"].clone();
+    if saved {
+        for source in ["pluggedIn", "usbC"] {
+            profiles[source]["laptopBehavior"] = behavior(Some(0), Some(false), Some(true));
+        }
+    }
+    #[cfg(feature = "service-lighting-restore-v1")]
+    {
+        profiles["pluggedIn"]["lighting"] = lighting::lighting(200);
+        lighting::put_profiles(&files, profiles.clone());
+    }
+    #[cfg(not(feature = "service-lighting-restore-v1"))]
+    {
+        let mut document = files.document("profiles.json");
+        document["profiles"] = profiles;
+        files.put("profiles.json", document);
+        files.commit_configuration();
+    }
+    let rig = rig_at(files, 0);
+    let first = report(&rig, 1, Some(GAME)).await;
+    assert_eq!(first["result"]["status"], 1, "{first}");
+    let read = traffic(&rig);
+    let release = Arc::new(AtomicBool::new(false));
+    let (state, held) = (rig.port.state.clone(), release.clone());
+    // From the second job on, so the performance step ends confirmed.
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        state.lock().unwrap().held_getter = Some((class, command, held.clone()));
+    }));
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["applicationProfiles"][0]["overrides"] =
+        serde_json::from_str(PRESET_AND_FIXED).unwrap();
+    #[cfg(feature = "service-lighting-restore-v1")]
+    let reply = lighting::save(&rig, 2, &profiles).await;
+    #[cfg(not(feature = "service-lighting-restore-v1"))]
+    let reply = {
+        let saved = rig.request(update(2, &profiles)).await;
+        let status = saved["result"]["status"].as_i64().unwrap();
+        (status, message(&saved).to_owned())
+    };
+    let owed = owed(&rig);
+    assert_eq!(traffic(&rig), read);
+    unhook(&rig);
+    release.store(true, Ordering::Release);
+    rig.port.state.lock().unwrap().held_getter = None;
+    rig.origin.stop();
+    let _ = rig.source.lock().await.drain().await;
+    (reply, owed)
+}
+/// The same reply with and without a saved control, on a thread each: a held
+/// transfer keeps the real clock until the bound.
+fn a_cut_step_fails_the_save(getter: (u8, u8), cut_reply: &str) {
+    let cut = |saved| {
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(save_with_step_cut(getter, saved))
+        })
+    };
+    let [without, with] = [false, true].map(cut).map(|cut| cut.join().unwrap());
+    let ((status, reply), _) = &without;
+    assert_eq!(*status, 3, "{reply}");
+    assert!(reply.ends_with(cut_reply), "{reply}");
+    assert_eq!(without, with);
+}
+#[test]
+fn a_cut_fan_step_fails_the_save_whatever_controls_it_saves() {
+    a_cut_step_fails_the_save((13, 0x82), "no thermal setter was submitted.");
+}
+#[cfg(feature = "service-battery-policy-v1")]
+#[test]
+fn a_cut_battery_step_fails_the_save_whatever_controls_it_saves() {
+    a_cut_step_fails_the_save((7, 0x92), "no battery setter was submitted.");
+}
+#[cfg(feature = "service-lighting-restore-v1")]
+#[test]
+fn a_cut_lighting_step_fails_the_save_whatever_controls_it_saves() {
+    a_cut_step_fails_the_save(
+        (3, 0x83),
+        "The reconciliation did not finish within its budget.",
+    );
+}
+
+/// The user's reapply of a drifted preset is scoped to it: no saved laptop
+/// control is read or written.
+#[cfg(feature = "service-thermal-convergence-v1")]
+#[tokio::test]
+async fn reapplying_a_thermal_drift_leaves_the_controls_alone() {
+    let rig = running_with(both(), GAME).await;
+    let _journal = convergence_loop::run_loop(&rig);
+    convergence_loop::select(&rig, 0).await;
+    set_firmware(&rig, BATTERY);
+    convergence_loop::drift(&rig, 1).await;
+    let read = traffic(&rig);
+    let reapplied = rig
+        .request(json!({"operation":"reapplyChangedSettings","version":PROTOCOL_VERSION,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
+        .await;
+    assert_eq!(reapplied["result"]["status"], 1, "{reapplied}");
     assert_eq!(performance(&rig.get().await), 2);
     assert_eq!((traffic(&rig), firmware(&rig)), (read, BATTERY));
     rig.stop().await;
