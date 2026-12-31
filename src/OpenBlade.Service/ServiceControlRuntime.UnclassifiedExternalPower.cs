@@ -178,7 +178,7 @@ public sealed partial class ServiceControlRuntime
     // handback still needs a fresh read. It is not write uncertainty: that
     // has its own journal, restore and intent owners below.
     private bool HasNonPowerWriteBlockOwner(ServiceStatusSnapshot current) =>
-        retainedNonPowerWriteBlock || SetAsideStands
+        retainedNonPowerWriteBlock
         || ownsHyperBoost && (current.WritesBlocked || IsUnclassifiedExternalContext)
         || HasWriteUncertaintyOwner(current);
 

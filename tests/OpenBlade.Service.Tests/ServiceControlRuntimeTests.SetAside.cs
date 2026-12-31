@@ -79,7 +79,7 @@ public sealed partial class ServiceControlRuntimeTests
     // ServiceComposition wires it.
     private async Task<(TestContext Context, List<string> Calls)> StartHeldAsync(
         Action<TestContext>? arrange = null, ConfirmedDeviceState? left = null, bool cleanStop = false,
-        bool ownDevices = true, NativeHandbackStore? store = null)
+        bool ownDevices = true, NativeHandbackStore? store = null, ProfileSet? profiles = null)
     {
         Directory.CreateDirectory(directory);
         File.Delete(Path.Combine(directory, "service-running.json"));
@@ -98,7 +98,7 @@ public sealed partial class ServiceControlRuntimeTests
             };
             arrange?.Invoke(context);
             context.Provider.Device = Recorder<IBladeDevice>.Over(context.Device, calls);
-        }, backends: ownDevices ? backends : null);
+        }, backends: ownDevices ? backends : null, profiles: profiles);
         return (context, calls);
     }
 
@@ -488,13 +488,21 @@ public sealed partial class ServiceControlRuntimeTests
 
     // The first change of Apply is doubtful. The hold is over, and the ordinary
     // confirmation keeps it from being sent again.
-    [Fact]
-    public async Task SetAside_ADoubtfulChangeOfApplyIsHeldByTheOrdinaryConfirmation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetAside_ADoubtfulChangeOfApplyIsHeldByTheOrdinaryConfirmation(bool stepsRemain)
     {
         (TestContext context, _) = await StartHeldAsync();
         await ActivateAndTickAsync(context);
         context.Provider.Device = context.Device;
-        context.Device.AfterSetter = _ => context.Device.ReadStateFailure = new IOException("The laptop did not answer.");
+        if (stepsRemain)
+        {
+            context.Device.MutatePerformanceBeforeQueuedFailure = true;
+            context.Device.PerformanceFailures.Enqueue(new BladeWriteException(WriteSubmissionState.Indeterminate, "The laptop did not answer."));
+            context.Device.BeforeQueuedPerformanceFailure = () => context.Device.ReadStateFailure = new IOException("The laptop did not answer.");
+        }
+        else { context.Device.AfterSetter = _ => context.Device.ReadStateFailure = new IOException("The laptop did not answer."); }
 
         ControlOperationResult applied = await ApplySettingsAsync(context);
 
@@ -503,6 +511,8 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.True(File.Exists(SetAsideReleasePath));
         int sent = context.Device.TotalSetterCalls;
         Assert.NotEmpty(context.Runtime.GetStatus().UnconfirmedWrites);
+        Assert.True(stepsRemain == sent < 4, $"{sent} changes were sent.");
+        Assert.Null(typeof(ServiceControlRuntime).GetField("pendingTransitionContinuation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(context.Runtime));
         await ActivateAndTickAsync(context);
         Assert.Equal(sent, context.Device.TotalSetterCalls);
 
@@ -747,8 +757,9 @@ public sealed partial class ServiceControlRuntimeTests
         context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
         context.Device.AdapterPowerState = AdapterPowerState.Unknown;
         await context.Runtime.HandlePowerSourceChangedAsync(default);
-        await context.Runtime.ObserveAsync(default);
         // The user still reads why nothing changes, not only that the adapter is unknown.
+        Assert.Contains(SetAsideHold.Message, context.Runtime.GetStatus().Message, StringComparison.Ordinal);
+        await context.Runtime.ObserveAsync(default);
         Assert.Contains(SetAsideHold.Message, context.Runtime.GetStatus().Message, StringComparison.Ordinal);
 
         Assert.Equal(ControlOperationStatus.Blocked, (await ApplySettingsAsync(context)).Status);
@@ -758,6 +769,14 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(supported ? 1 : 0, context.Device.TotalSetterCalls);
         Assert.False(File.Exists(SetAsideReleasePath));
         AssertHeld(context);
+
+        // The adapter is known again, and nothing of that time keeps writes closed.
+        context.Telemetry.Current = CreateTelemetry(PowerSource.PluggedIn);
+        await context.Runtime.HandlePowerSourceChangedAsync(default);
+        AssertHeld(context);
+        ControlOperationResult applied = await ApplySettingsAsync(context);
+        Assert.True(applied.Status == ControlOperationStatus.Applied, applied.Message);
+        Assert.False(context.Runtime.GetStatus().WritesBlocked);
     }
 
     // The end is stored, so the user has asked for the settings: a client that
@@ -812,7 +831,14 @@ public sealed partial class ServiceControlRuntimeTests
     [InlineData(true, "error")]
     public async Task SetAside_SettingsThatFailAfterTheStoredEndAreNotAppliedLater(bool cleanStop, string failure)
     {
-        (TestContext context, _) = await StartHeldAsync(cleanStop: cleanStop);
+        // The laptop has the plugged-in profile, except for its lighting. Otherwise
+        // the change of the power source below would count as one from outside
+        // OpenBlade, which already holds back everything later.
+        ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
+        LightingSettings lighting = LightingSettingsFactory.SpectrumCycling(50);
+        profiles = profiles with { PluggedIn = profiles.PluggedIn with { Lighting = lighting }, Battery = profiles.Battery with { Lighting = lighting } };
+        (TestContext context, _) = await StartHeldAsync(cleanStop: cleanStop, profiles: profiles, left: LeftBehind with
+        { Performance = profiles.PluggedIn.Performance, Fans = profiles.PluggedIn.Fans, Lighting = LightingSettingsFactory.SpectrumCycling(40) });
         await ActivateAndTickAsync(context);
         context.Provider.Device = context.Device;
         // The power source changed while the hold stood; it must not start a transition later either.
@@ -844,6 +870,7 @@ public sealed partial class ServiceControlRuntimeTests
         context.Provider.Available = true;
         context.Device.AfterReadState = null;
         if (failure == "low power") { Assert.True(context.LowPowerGate.Exit()); }
+        await context.Runtime.RestoreLightingRendererAsync(default);
         await context.Runtime.ObserveAsync(default);
         await ActivateAndTickAsync(context);
         await context.Runtime.RestoreLightingRendererAsync(default);
@@ -853,7 +880,8 @@ public sealed partial class ServiceControlRuntimeTests
         ControlOperationResult ended = new(ControlOperationStatus.Blocked, SetAsideEnded);
         Assert.Equal(ended, await ApplySettingsAsync(context));
         Assert.False(context.Runtime.GetStatus().WritesBlocked);
-        ControlOperationResult ordinary = await SetFansAutomaticAsync(context);
+        ControlOperationResult ordinary = await context.Runtime.SetFanControlOverrideAsync(
+            new(FanMode.Maximum, OverrideLifetime.Persistent), null, () => true, default);
         Assert.True(ordinary.Status == ControlOperationStatus.Applied, ordinary.Message);
     }
 
