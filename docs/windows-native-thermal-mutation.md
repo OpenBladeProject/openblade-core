@@ -1714,7 +1714,7 @@ The flag is true when any of these holds:
 | Managed owner | Native condition |
 |---|---|
 | Device not verified (`DeviceVerified`) | `deviceVerified` false |
-| Third failed reading in a row of a present device (`PublishVerifiedDeviceObservationFailure`, 18662) | the same count (`Cadence::reads_failed`), until a reading succeeds. The first two only give a transient reason, and a read that the pause after unanswered reads skips is no reading. A write job whose own reading the laptop left unanswered is a failed reading too, once for each job; one that was refused, was canceled or sent nothing is none, and an unanswered setter leaves its row in doubt instead |
+| Third failed reading in a row of a present device (`PublishVerifiedDeviceObservationFailure`, 18662) | the same count (`Cadence::reads_failed`), until a reading succeeds. The first two only give a transient reason, and a read that the pause after unanswered reads skips is no reading. A write job whose own reading the laptop left unanswered is a failed reading too, once for each job; one that was refused, was canceled or sent nothing is none, and an unanswered setter leaves its row in doubt instead. An observation that its deadline ends after at least 0.5 s of waiting for a read or write worker that does not stop is one as well (`Cadence::draining`): nothing can be read or changed until that worker returns |
 | Pending write confirmations (`pendingWriteConfirmations`), `HasWriteUncertaintyOwner` | a mutation record is Fenced or its permit is unsettled (`ReadSource::settled`), or a saved thermal or battery row is unsettled (`Storage::pending`, read through `ReadSource::write_fence`), or a GPU clock submission is not confirmed (`write_doubt::Unrecorded`). A row that its own running job keeps open is not in doubt yet, for as long as the request or step that started the job waits for it: once that is dropped at its deadline the row blocks, also while the job is still in the driver |
 | `hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending` | managed's journal is not absent or Relinquished, or cannot be read (`HyperBoostStatus::journal_blocked`, `restore_pending`); an unreadable journal keeps the last answer, or blocks with none |
 | `laptopControlExecutor.RequiresReconciliation` | a pending one-shot record (`ReadSource::one_shot_control_pause`) |
@@ -1759,14 +1759,21 @@ Differences from managed:
   them. They touch no lighting state.
 - A battery request is admitted while only a GPU clock submission is in doubt,
   as in managed; both block the controls that send it.
+- A classified power change drops managed's pending confirmations and the block
+  they held (`ReleaseWriteBlockHeldByPendingConfirmations`). Native keeps a GPU
+  clock submission in doubt over the change, and the block with it, until a read
+  settles it. Its thermal writers are refused for the same time.
+- A row that was prepared before the request left, with nothing sent, gives
+  `controlsOffReason` 4 until the next observation or request retires the job.
 
 A GPU clock submission in doubt has no journal row. Each observation first
 tries to end it with the read a thermal writer's fence makes: read-only, at most
-one second, beside the laptop's own reading. As in managed, that read wakes no
-idle GPU. It runs once after the submission and once after each power change,
-and otherwise only while the GPU is active. So the block ends at the next
-observation with an active GPU, at a power change, or with the process, which
-keeps the doubt in memory only. The submission is never sent again.
+one second, beside the laptop's own reading. As in managed, one read after the
+submission and one after each power change ignore whether the GPU is active;
+every other waits until it is, so an idle GPU is not woken again and again.
+No GPU call runs in low power. Only a read that settles the submission ends the
+block; a power change alone does not. The doubt is in memory only, so it also
+ends with the process. The submission is never sent again.
 `write_doubt.rs` is the one place that decides whether a doubt without a row
 blocks.
 
@@ -2311,11 +2318,12 @@ GPU-only setters (`WindowsVerifiedBladeDeviceProvider.cs:1780-2050`):
   3) and an unavailable GPU-only setter replies Blocked, each after the same
   committed `Performance override intent was stored. Hardware result: `
   prefix (`ServiceControlRuntime.cs:14989-14991`).
-- While a GPU submission is uncertain, or an NVML call that outlived its request
+- While a GPU submission is uncertain, or an NVML write that outlived its request
   is still running, every native thermal writer and one-shot laptop control
   refuses before any row or setter (managed
   `PendingWriteConfirmationTracker.Blocks`), and
-  [the status is blocked](#writes-blocked). With
+  [the status is blocked](#writes-blocked). A read-only NVML call that outlived
+  its request refuses the thermal writers alone until it ends. With
   `service-thermal-hyperboost-exit-v1`, the restore recipe that leaves
   HyperBoost for a battery preset is refused with them, before its first row,
   and its battery destination takes the GPU half a direct step to it would. An

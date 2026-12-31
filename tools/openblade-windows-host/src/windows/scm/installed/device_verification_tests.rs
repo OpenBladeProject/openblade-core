@@ -556,3 +556,32 @@ async fn an_adapter_sample_needs_a_verified_device_and_undelegated_hardware() {
     }
     assert_eq!(due(), None);
 }
+
+/// An observation cut while it waits for a stuck worker counts as a reading
+/// that started and failed, so the source's own next read keeps its pace. One
+/// whose admission changed meanwhile counts nothing.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[tokio::test(start_paused = true)]
+async fn a_cut_wait_for_a_stuck_worker_keeps_the_pace_of_the_owed_reads() {
+    use super::device_verification::{Cadence, STUCK};
+    let [first, next] = [1, 2].map(|lifecycle| ReadAdmission {
+        generation: [1; 32],
+        lifecycle,
+    });
+    for (after, reason) in [(first, Some(2)), (next, None)] {
+        let cadence = Cadence::default();
+        cadence.probed(true);
+        cadence.started(first, Instant::now());
+        cadence.confirmed(first);
+        tokio::time::advance(RETRY * 2).await;
+        let current = std::cell::Cell::new(first);
+        let waiting = cadence.draining(Instant::now() + STUCK, || Some(current.get()));
+        tokio::time::advance(STUCK).await;
+        current.set(after);
+        drop(waiting);
+        assert_eq!(cadence.transient(), reason);
+        assert!(!cadence.due(first, Instant::now()));
+        tokio::time::advance(RETRY).await;
+        assert_eq!(cadence.due(first, Instant::now()), reason.is_some());
+    }
+}

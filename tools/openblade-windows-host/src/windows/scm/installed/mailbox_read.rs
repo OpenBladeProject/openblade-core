@@ -60,6 +60,8 @@ pub(super) mod control_readings;
 mod device_verification;
 #[cfg(feature = "service-profile-triggers-v1")]
 pub(super) use device_verification::BUDGET as OWN_READ_BUDGET;
+#[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+pub(super) use device_verification::STUCK as STUCK_WORKER;
 #[cfg(test)]
 #[path = "device_verification_tests.rs"]
 mod device_verification_tests;
@@ -2912,7 +2914,14 @@ impl ReadSource {
                 return Ok(None);
             }
             #[cfg(feature = "service-thermal-mutation-v1")]
-            source.drain_mutation(true).await?;
+            {
+                let waiting = source
+                    .verification
+                    .draining(deadline, || source.lease.authorize());
+                let drained = source.drain_mutation(true).await;
+                waiting.ended();
+                drained?;
+            }
             let worker = source.worker.borrow().clone();
             // Managed captures battery power before its device read.
             #[cfg(feature = "service-live-readings-v1")]

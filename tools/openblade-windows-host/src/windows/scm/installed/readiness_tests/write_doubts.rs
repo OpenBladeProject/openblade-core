@@ -340,6 +340,91 @@ async fn requests_a_silent_laptop_leaves_unanswered_block_at_the_third() {
     rig.stop().await;
 }
 
+/// One observation with `budget`, dropped after `patience` as its caller's end
+/// drops it, while it still waits.
+async fn dropped_observation(rig: &Rig, budget: Duration, patience: Duration) {
+    let now = Instant::now();
+    let observation = rig
+        .source
+        .lock()
+        .await
+        .observe_performance(USER, now + budget);
+    let ended = tokio::time::timeout_at(now + patience.min(budget), observation).await;
+    assert!(ended.is_err(), "it waits for the worker");
+}
+
+/// A worker that stays in the driver, a write job's or the reader a change
+/// tried to stop, ends no stop, so nothing can be read or changed. Each
+/// observation that its deadline ends in that wait is a failed reading: the
+/// third blocks, as for a silent laptop. One whose caller left or gave it too
+/// little time is none. The block ends once the worker is back and a reading
+/// succeeds, and nothing is sent meanwhile.
+#[tokio::test]
+async fn observations_a_stuck_worker_holds_up_block_at_the_third() {
+    use crate::installed::readiness::mailbox_read::STUCK_WORKER as STUCK;
+    for writer in [true, false] {
+        let rig = Rig::new(MemoryFiles::default());
+        fresh_observe(&rig).await;
+        let release = Arc::new(AtomicBool::new(false));
+        rig.port.state.lock().unwrap().held_read = Some(release.clone());
+        let sent = || rig.port.state.lock().unwrap().sent.len();
+        let idle = sent();
+        let in_driver = async {
+            while sent() == idle {
+                tokio::task::yield_now().await;
+            }
+        };
+        if writer {
+            tokio::select! {
+                _ = rig.set(1, value(1, 1)) => panic!("the change passed its held reading"),
+                held = tokio::time::timeout(HANG_GUARD, in_driver) => held.unwrap(),
+            }
+        } else {
+            // The reader, whose observation's caller leaves.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut source = rig.source.lock().await;
+            let observation = source.observe_performance(USER, deadline);
+            drop(source);
+            tokio::select! {
+                _ = observation => panic!("the held reading ended"),
+                held = tokio::time::timeout(HANG_GUARD, in_driver) => held.unwrap(),
+            }
+            let stopping = async {
+                while rig.reader.idle_for_tests() {
+                    tokio::task::yield_now().await;
+                }
+            };
+            tokio::select! {
+                _ = rig.set(1, value(1, 1)) => panic!("the change passed the held reader"),
+                stops = tokio::time::timeout(HANG_GUARD, stopping) => stops.unwrap(),
+            }
+        }
+        assert_eq!(shown(&rig).await, open(), "{writer}");
+        for _ in 0..3 {
+            dropped_observation(&rig, STUCK / 4, STUCK).await;
+            dropped_observation(&rig, STUCK * 8, STUCK + STUCK / 4).await;
+        }
+        assert_eq!(shown(&rig).await, open(), "{writer}");
+        assert_eq!(observation_reason(&rig).await, 0, "{writer}");
+        let held = sent();
+        for (reason, blocked) in [(2, false), (2, false), (0, true)] {
+            dropped_observation(&rig, STUCK + STUCK / 4, STUCK * 2).await;
+            assert_eq!(shown(&rig).await, (blocked, json!([]), 0), "{writer}");
+            assert_eq!(observation_reason(&rig).await, reason, "{writer}");
+        }
+        assert_eq!(fresh_observe(&rig).await["success"], false);
+        assert_eq!(shown(&rig).await, (true, json!([]), 0), "{writer}");
+        assert_eq!((sent(), writes(&rig)), (held, 0), "{writer}");
+        let_go(&rig, &release).await;
+        rig.port.state.lock().unwrap().held_read = None;
+        assert_eq!(fresh_observe(&rig).await["success"], true);
+        assert_eq!(shown(&rig).await, open(), "{writer}");
+        assert_eq!(observation_reason(&rig).await, 0, "{writer}");
+        assert_eq!(writes(&rig), 0);
+        rig.stop().await;
+    }
+}
+
 /// A setter the laptop leaves unanswered puts its row in doubt. It is no failed
 /// reading, so no transient reason hides what is unconfirmed.
 #[tokio::test]
