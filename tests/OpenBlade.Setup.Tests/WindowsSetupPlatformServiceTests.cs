@@ -610,13 +610,22 @@ public sealed class WindowsSetupPlatformServiceTests
     }
 
     // An open can fail with the plain Windows error, which stops the Service.
-    // The text names the setup log only when this run writes one.
+    // Only a failure that is about the records names another version; the
+    // Service splits its two reasons in the same way. The text names the setup
+    // log only when this run writes one.
     [Theory]
-    [InlineData(null, "report a problem on GitHub.")]
-    [InlineData("setup.log", "report a problem on GitHub and attach the setup log.")]
+    [InlineData("denied", null)]
+    [InlineData("denied", "setup.log")]
     // Nothing can be appended to a folder.
-    [InlineData("", "report a problem on GitHub.")]
-    public async Task ManagedServiceCheck_ReportsAWindowsErrorAndOnlyALogThatExists(string? log, string ending)
+    [InlineData("denied", "")]
+    [InlineData("wrong permissions", "setup.log")]
+    [InlineData("denied behind another failure", null)]
+    [InlineData("read error", null)]
+    [InlineData("missing", null)]
+    [InlineData("missing", "setup.log")]
+    [InlineData("missing", "")]
+    [InlineData("damaged", "setup.log")]
+    public async Task ManagedServiceCheck_BlamesTheRecordsOnlyWhenTheFailureIsAboutThem(string failure, string? log)
     {
         using var tree = new SetupPayloadTransactionTests.TestTree();
         var setupLog = new SetupLog(log is null ? null : Path.Combine(tree.Root, log));
@@ -624,13 +633,24 @@ public sealed class WindowsSetupPlatformServiceTests
         setupLog.Write("Started");
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(new RecordingServiceControl { Exists = false }, paths: tree.Paths, progressReporter: progress);
         platform.ObserveNativeStore = _ => NativeStorePresence.Present;
-        platform.ReadNativeStore = _ => throw new Win32Exception(5);
+        (Exception error, bool aboutRecords) = failure switch
+        {
+            "denied" => (new Win32Exception(5), false),
+            "wrong permissions" => (new UnauthorizedAccessException("others may change it"), false),
+            "denied behind another failure" => (new IOException("custody", new Win32Exception(5)), false),
+            "read error" => (new IOException("read", unchecked((int)0x8007045D)), false),
+            "missing" => (new Win32Exception(2), true),
+            _ => ((Exception)new InvalidDataException("damaged"), true),
+        };
+        platform.ReadNativeStore = _ => throw error;
         _ = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
 
         string text = (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None))).Message;
 
-        Assert.StartsWith("This version of OpenBlade cannot start on this computer, because it cannot read the records", text, StringComparison.Ordinal);
-        Assert.EndsWith(ending, text, StringComparison.Ordinal);
+        Assert.Equal((aboutRecords
+            ? "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub"
+            : "Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub")
+            + (log == "setup.log" ? " and attach the setup log." : "."), text);
     }
 
     // A failure that the Service does not take for a fence says nothing about

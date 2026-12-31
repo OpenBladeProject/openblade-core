@@ -419,6 +419,15 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         catch (Exception refused) when (refused is NativeCustodyFenceException or Win32Exception)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), refused);
+            // The Service decides with the same rule which reason it gives.
+            // Such a failure is not about the records, so no other version is
+            // named. The installed version may still control the laptop.
+            if (NativeCustodyAdmission.IsAccessFailure(refused))
+            {
+                return progressReporter.WritesLog
+                    ? SetupStrings.Get("Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log.")
+                    : SetupStrings.Get("Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub.");
+            }
             if (HoldsFencingSelection())
             { return SetupStrings.Get("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again."); }
             if (ManagedServiceTrustsMore && refused.InnerException is NativePackageTrustRefusedException) { return null; }

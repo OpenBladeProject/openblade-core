@@ -1066,6 +1066,7 @@ install asks a second question: will its own managed Service start? See
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
 | None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. |
 | None or outside the store, and the managed Service could not accept the records | Install stops and asks the user to install the newest version. Uninstall works as before. |
+| None or outside the store, and Windows does not let the records be read, or others may change them | Install stops and asks for a restart. Uninstall works as before. |
 | None or outside the store, and the store was deleted but a program still holds it open | Install stops and asks for a restart, because the managed Service could not start before the store is gone. Uninstall works as before. |
 | Inside the store, running or stopped | Install and uninstall stop, say that this installer cannot replace or remove the installed version, and name the installer that can. |
 | Its configuration cannot be read, and a store exists | Setup stops before it changes the installed version, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
@@ -1145,6 +1146,12 @@ locks. One runs an installed Setup's own opens on a private folder in place of
 - A LocalDev Setup without native support has no LocalDev keys, but its Service
   has them. When only the signature is refused, that Setup goes on, and the
   health check decides as before.
+- The refusal has the same two kinds as the Service's
+  [reasons 11 and 12](#a-managed-service-that-may-not-take-over), and
+  `NativeCustodyAdmission.IsAccessFailure` decides both. Only a refusal that is
+  about the records names another version. The other says to restart the computer.
+  It does not say that OpenBlade cannot control the laptop, because the installed
+  version may still do so.
 - The reason is in the setup log. The message to the user does not contain it,
   and names that log only when this run writes one. A run of the graphical
   installer does. The command-line Setup on its own does not.
@@ -1463,6 +1470,7 @@ What Setup reports:
 | "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
 | "This installer's version of OpenBlade cannot start on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
 | "This version of OpenBlade cannot start on this computer" | The managed Service could not accept the native records: they are damaged, unfinished, from a later version, or signed with a key that this version does not have. Nothing was changed. Install the newest version. If it says the same, keep the store and read the reason in the setup log. |
+| "Setup could not check OpenBlade's records on this computer" | Windows did not let Setup read the native records, or their folders do not have the permissions that they need. Nothing was changed. Restart the computer, then run the installer again. If it says the same, read the reason in the setup log. |
 | "Setup could not check the records of another OpenBlade version" | Another program held the native records for about six seconds. Nothing was changed. Run the installer again. If that does not help, restart the computer and try again. |
 | "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
 | "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |
