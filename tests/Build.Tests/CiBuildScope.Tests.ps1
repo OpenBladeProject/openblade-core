@@ -683,6 +683,36 @@ foreach ($invalidJob in @(
     try { Assert-QualityShard -JobText $invalidJob } catch { $rejected = $true }
     Assert-Equal $true $rejected 'A quality shard without steps, or steps without a shard, must fail the CI contract.'
 }
+
+# The Rust jobs split their lanes over the slices k/N of a part. A slice that is
+# not listed, or listed with another N, leaves lanes out while every job passes.
+function Assert-RustSlices {
+    param([string]$Workflow)
+    $entries = @([Regex]::Matches($Workflow, '(?m)^            part: (?<part>[\w-]+)\r?\n            slice: (?<slice>\S+)\r?$'))
+    $total = @([Regex]::Matches($Workflow, '(?m)^\s+slice: ')).Count
+    if ($entries.Count -eq 0 -or $entries.Count -ne $total) { throw 'Every Rust slice must follow its part.' }
+    foreach ($part in @($entries | Group-Object { $_.Groups['part'].Value })) {
+        $listed = @($part.Group | ForEach-Object { $_.Groups['slice'].Value }) -join ' '
+        $complete = @(0..($part.Count - 1) | ForEach-Object { "$_/$($part.Count)" }) -join ' '
+        if ($listed -cne $complete) { throw "The Rust $($part.Name) slices are $listed; $complete must run." }
+    }
+    foreach ($part in @('decoders', 'lint')) {
+        if ($entries.Where({ $_.Groups['part'].Value -ceq $part }).Count -eq 0) { throw "The Rust $part slices are missing." }
+    }
+}
+$rustWorkflow = Get-Content (Join-Path $repository '.github/workflows/rust.yml') -Raw
+Assert-RustSlices -Workflow $rustWorkflow
+foreach ($invalidSlices in @(
+        ($rustWorkflow -replace '            part: decoders\r?\n            slice: 8/9\r?\n', ''),
+        $rustWorkflow.Replace('slice: 8/9', 'slice: 7/9'),
+        $rustWorkflow.Replace('slice: 0/3', 'slice: 0/4'),
+        ($rustWorkflow -replace '            part: lint\r?\n            slice: \S+\r?\n', ''))) {
+    Assert-Equal $false ($invalidSlices -ceq $rustWorkflow) 'The changed Rust slices must differ from the workflow.'
+    $rejected = $false
+    try { Assert-RustSlices -Workflow $invalidSlices } catch { $rejected = $true }
+    Assert-Equal $true $rejected 'A Rust slice that no job runs must fail the CI contract.'
+}
+
 $affectedStep = [Regex]::Match($quality, '(?ms)^      - name: Run affected quality and tests\r?\n.*?(?=^      - name:)').Value
 if (-not $affectedStep.Contains('shell: pwsh')) {
     throw 'Affected native fixtures require the same PowerShell 7 runtime as full quality.'
