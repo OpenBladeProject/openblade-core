@@ -600,6 +600,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 await ClearLocalDimmingAsync(token);
             },
             _ => CanClearLocalDimming);
+        SetAsideFansToAutomaticCommand = CreateCommand(
+            (_, token) => SetAsideFansToAutomaticAsync(token),
+            _ => CanUseSetAsideActions);
+        ApplySettingsAfterSetAsideCommand = CreateCommand(
+            (_, token) => ApplySettingsAfterSetAsideAsync(token),
+            _ => CanUseSetAsideActions);
         commands =
         [
             (AsyncRelayCommand)SetPerformanceCommand,
@@ -630,6 +636,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             (AsyncRelayCommand)ResumeExperimentalWritesCommand,
             (AsyncRelayCommand)ApplyOneShotLaptopControlCommand,
             (AsyncRelayCommand)ClearLocalDimmingCommand,
+            (AsyncRelayCommand)SetAsideFansToAutomaticCommand,
+            (AsyncRelayCommand)ApplySettingsAfterSetAsideCommand,
         ];
     }
 
@@ -3936,6 +3944,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         {
             Notify(nameof(LiveReadings));
             NotifyDashboardTelemetryValuesChanged();
+            NotifyComputed(nameof(SetAsideFansText), SetAsideFansText);
         }
         NotifyTrayHoverLabel();
     }

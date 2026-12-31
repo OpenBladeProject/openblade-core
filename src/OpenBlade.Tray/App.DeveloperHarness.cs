@@ -1830,7 +1830,7 @@ public partial class App
             ApplyExperimentalLightingSnapshotState(window, state == "blade18-wave");
             return;
         }
-        if (state is not ("read-failure" or "controls-off" or "takeover-refused" or "takeover-unavailable" or "controller-blocked" or "battery" or "unsupported"
+        if (state is not ("read-failure" or "controls-off" or "set-aside" or "set-aside-hyperboost" or "set-aside-fans-unread" or "takeover-refused" or "takeover-unavailable" or "controller-blocked" or "battery" or "unsupported"
             or "direct-manual" or "battery-drift" or "keyboard" or "labs-lighting"
             or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"
             or "display-modes" or "display-modes-gpu-only" or "display-modes-unknown"))
@@ -1852,6 +1852,8 @@ public partial class App
         bool unsupported = state == "unsupported";
         bool controllerBlocked = state == "controller-blocked";
         bool controlsOff = state == "controls-off";
+        // A managed Service that waits for the user after damaged data was set aside.
+        bool setAside = state.StartsWith("set-aside", StringComparison.Ordinal);
         // What a managed Service that did not take over the laptop publishes.
         bool takeoverRefused = state is "takeover-refused" or "takeover-unavailable";
         bool blocked = state == "read-failure" || controllerBlocked || unsupported || takeoverRefused;
@@ -1867,7 +1869,7 @@ public partial class App
             };
         }
         ServiceStatusSnapshot status = new(
-            1, !unsupported && !controllerBlocked && !takeoverRefused, blocked || controlsOff,
+            1, !unsupported && !controllerBlocked && !takeoverRefused, blocked || controlsOff || setAside,
             controllerBlocked ? (string[])["RazerAppEngine", "razerwdl"] : [],
             null, [], "Control availability snapshot",
             unsupported || controllerBlocked
@@ -1896,19 +1898,20 @@ public partial class App
                     SupportsDirectManualFanTransitions = directManual,
                     ChargeLimits = driftedBattery
                         ? new HashSet<int> { 70, 80 }
-                        : directManual ? new HashSet<int> { 80 } : new HashSet<int>(),
+                        : directManual || setAside ? new HashSet<int> { 80 } : new HashSet<int>(),
                     SupportsBatteryProtectionOff = driftedBattery,
                     LocalDimming = controlsOff ? new LocalDimmingCapabilities(DeviceFeatureAccess.ReadOnly, SupportsClear: true) : null,
                     GpuModeAccess = displayModes ? DeviceFeatureAccess.ReadOnly : null,
                     NativePanelModeAccess = displayModes && state != "display-modes-gpu-only"
                         ? DeviceFeatureAccess.ReadOnly : null,
                 },
-            blocked ? null : new ConfirmedDeviceState(
+            blocked || state == "set-aside-fans-unread" ? null : new ConfirmedDeviceState(
                 fullPower ? PerformancePreset.Balanced : PerformancePreset.BatterySaver,
-                FanMode.Automatic,
+                state == "set-aside" ? FanMode.Fixed : FanMode.Automatic,
                 driftedBattery ? new ConfirmedBatteryState(true, 70, false) : null,
                 null)
             {
+                HyperBoostActive = state == "set-aside-hyperboost",
                 LocalDimmingActive = controlsOff ? true : null,
             },
             profiles,
@@ -1927,7 +1930,9 @@ public partial class App
             ExperimentalSupportSource = hostFunctionRow ? "SynapseSourceBacked" : null,
             ObservationReason = state == "one-shot-checking"
                 ? DeviceObservationReason.RefreshingControls : DeviceObservationReason.None,
+            LiveReadings = state == "set-aside" ? new LiveReadings(null, 3200, 3100) : null,
             ControlsOffReason = controlsOff ? ControlsOffReason.FansNotReturned
+                : setAside ? ControlsOffReason.RecordsSetAside
                 : state == "takeover-unavailable" ? ControlsOffReason.TakeoverRecordsUnavailable
                 : takeoverRefused ? ControlsOffReason.TakeoverRefused : ControlsOffReason.None,
             StartupAnimationEnabled = oneShotConfirmed ? true : null,

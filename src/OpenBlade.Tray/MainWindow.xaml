@@ -3134,6 +3134,45 @@
                                     <TextBlock Text="{CustomResource MainWindow_BlockedControlsCheckCurrentStateLabel.Text}" />
                                 </Button>
                             </InfoBar.ActionButton>
+                            <StackPanel x:Name="SetAsideActions"
+                                        Visibility="{x:Bind ViewModel.ShowSetAsideActions, Mode=OneWay}"
+                                        Spacing="8"
+                                        Margin="0,4,0,16">
+                                <TextBlock x:Name="SetAsideFansText"
+                                           Text="{x:Bind ViewModel.SetAsideFansText, Mode=OneWay}"
+                                           Style="{StaticResource AppBodyTextStyle}"
+                                           TextWrapping="Wrap" />
+                                <Button x:Name="SetAsideFansButton"
+                                        Content="{CustomResource MainWindow_SetAsideFansButton.Content}"
+                                        Style="{StaticResource AppCommandButtonStyle}"
+                                        Command="{x:Bind ViewModel.SetAsideFansToAutomaticCommand}"
+                                        Visibility="{x:Bind ViewModel.ShowSetAsideFansAction, Mode=OneWay}" />
+                                <TextBlock Text="{CustomResource MainWindow_SetAsideSettingsText.Text}"
+                                           Style="{StaticResource AppBodyTextStyle}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0" />
+                                <TextBlock Text="{x:Bind ViewModel.SetAsideSettingsText, Mode=OneWay}"
+                                           Style="{StaticResource AppBodyTextStyle}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Text="{x:Bind ViewModel.SetAsideHyperBoostText}"
+                                           Style="{StaticResource AppBodyTextStyle}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{x:Bind ViewModel.ShowSetAsideHyperBoost, Mode=OneWay}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="ApplySettingsAfterSetAsideButton"
+                                            Content="{CustomResource MainWindow_ApplySettingsAfterSetAsideButton.Content}"
+                                            Style="{StaticResource AppCommandButtonStyle}"
+                                            Command="{x:Bind ViewModel.ApplySettingsAfterSetAsideCommand}" />
+                                    <ProgressRing Grid.Column="1"
+                                                  Style="{StaticResource FirmwareProgressRingStyle}"
+                                                  IsActive="{x:Bind ViewModel.IsSetAsideActionInProgress, Mode=OneWay}"
+                                                  Visibility="{x:Bind ViewModel.IsSetAsideActionInProgress, Mode=OneWay}" />
+                                </Grid>
+                            </StackPanel>
                         </InfoBar>
 
                         <InfoBar x:Name="ExperimentalSupportInfoBar"

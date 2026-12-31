@@ -53,6 +53,16 @@ public sealed partial class MainViewModelTests
             ControlsOffPresentation.Message(ControlsOffReason.ChangesNotSupported));
     }
 
+    // The user ends this one, so the text leads to where the two actions are.
+    [Fact]
+    public void ControlsOffMessage_LeadsToTheActionsAfterDataWasSetAside()
+    {
+        using var culture = new CultureScope("en-US");
+        Assert.Equal(
+            "Laptop controls are off because OpenBlade moved damaged data aside and doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then apply your settings.",
+            ControlsOffPresentation.Message(ControlsOffReason.RecordsSetAside));
+    }
+
     // A newer version may read the records, so it comes first. Nothing promises
     // that it does.
     [Theory]
@@ -94,6 +104,7 @@ public sealed partial class MainViewModelTests
             Assert.Equal(reason is not (ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable), viewModel.CanExportProfiles);
         }
 
+        await PushAsync(client, dispatcher, status with { Revision = ++revision, ControlsOffReason = ControlsOffReason.TakeoverRefused });
         var changed = new List<string?>();
         viewModel.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
         await PushAsync(client, dispatcher, status with { Revision = ++revision });
@@ -116,7 +127,7 @@ public sealed partial class MainViewModelTests
         {
             string message = ControlsOffPresentation.Message(reason);
             bool repairs = reason == ControlsOffReason.InstallationUnverified;
-            bool reports = !repairs && reason != ControlsOffReason.ChangesNotSupported;
+            bool reports = !repairs && reason is not (ControlsOffReason.ChangesNotSupported or ControlsOffReason.RecordsSetAside);
             Assert.DoesNotContain("Laptop controls", message, StringComparison.Ordinal);
             Assert.Equal(reports, message.Contains(export, StringComparison.Ordinal));
             Assert.Equal(reports, message.Contains(report, StringComparison.Ordinal));
@@ -206,7 +217,7 @@ public sealed partial class MainViewModelTests
 
     // One status event per reason, recorded from the native Service
     // (`writes_blocked_reasons::recorded`), through the strict codec to the page text.
-    // Only the managed Service gives the last reason: the next test shows that one.
+    // Only a managed Service gives the last three reasons.
     [Fact]
     public async Task NativeControlsOffFrames_ShowTheirReason()
     {
@@ -214,7 +225,8 @@ public sealed partial class MainViewModelTests
         string path = Path.Combine(AppContext.BaseDirectory, "controls-off-native-frames.json");
         JsonArray frames = JsonNode.Parse(await File.ReadAllTextAsync(path))!["frames"]!.AsArray();
         Assert.Equal(
-            Enum.GetValues<ControlsOffReason>().Where(reason => reason is not (ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable)),
+            Enum.GetValues<ControlsOffReason>().Where(reason => reason is not (ControlsOffReason.TakeoverRefused
+                or ControlsOffReason.TakeoverRecordsUnavailable or ControlsOffReason.RecordsSetAside)),
             frames.Select(frame => (ControlsOffReason)(int)frame!["reason"]!));
 
         foreach (JsonNode? frame in frames)
@@ -286,6 +298,7 @@ public sealed partial class MainViewModelTests
     [Theory]
     [InlineData(ControlsOffReason.ChangeUnconfirmed, false)]
     [InlineData(ControlsOffReason.ChangesNotSupported, true)]
+    [InlineData(ControlsOffReason.RecordsSetAside, true)]
     [InlineData(ControlsOffReason.None, true)]
     public async Task BlockedControls_OfferCheckCurrentStateOnlyWhereItWorks(
         ControlsOffReason reason, bool offered)

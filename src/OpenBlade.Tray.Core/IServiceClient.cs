@@ -186,6 +186,12 @@ public interface IServiceClient : IServiceStatusWatcher
                 ControlOperationStatus.Blocked,
                 "Experimental writes cannot be resumed."));
 
+    Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
+        CancellationToken token) => Task.FromResult(
+            new ControlOperationResult(
+                ControlOperationStatus.Blocked,
+                "OpenBlade has no settings waiting to be applied."));
+
     Task<ControlOperationResult> ReapplyChangedSettingsAsync(CancellationToken token);
 
     Task<ControlOperationResult> RecoverHyperBoostRestoreAsync(CancellationToken token);

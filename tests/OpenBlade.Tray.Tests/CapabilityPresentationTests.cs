@@ -1249,10 +1249,12 @@ public sealed class CapabilityPresentationTests
             dashboardElements.IndexOf(batteryProtection)
             < dashboardElements.IndexOf(chargeLimit));
 
+        // The one after data was set aside is no control: it lets the controls work again.
         Assert.DoesNotContain(
             NamedElement(document, "ScrollViewer", "HomePage")
                 .Descendants()
-                .Where(element => element.Name.LocalName == "Button"),
+                .Where(element => element.Name.LocalName == "Button"
+                    && Attribute(element, "Name") != "ApplySettingsAfterSetAsideButton"),
             button =>
             Attribute(button, "Content")?.StartsWith("Apply", StringComparison.Ordinal) is true);
         Assert.DoesNotContain(xaml, "ViewModel.SetPerformanceCommand", StringComparison.Ordinal);

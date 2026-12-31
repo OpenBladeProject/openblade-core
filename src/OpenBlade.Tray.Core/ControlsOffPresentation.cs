@@ -33,6 +33,8 @@ internal static class ControlsOffPresentation
             "Laptop controls are off because OpenBlade couldn’t confirm the records that another version of OpenBlade left on this computer. Restarting won’t turn them back on. Install the newest version of OpenBlade. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
         ControlsOffReason.TakeoverRecordsUnavailable => TrayText.Get(
             "Laptop controls are off because OpenBlade couldn’t check its records on this computer. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.RecordsSetAside => TrayText.Get(
+            "Laptop controls are off because OpenBlade moved damaged data aside and doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then apply your settings."),
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null),
     };
 }
@@ -42,10 +44,12 @@ public sealed partial class MainViewModel
     public bool HasControlsOffMessage => ControlsOffMessage.Length > 0;
 
     // Check current state cannot turn the controls back on, so a reason hides it.
-    // A laptop the service only reads is the exception: there the check still reads
-    // the laptop again, and nothing is wrong.
+    // The exceptions are a laptop that the service only reads, where nothing is wrong,
+    // and data that was set aside, where the user has to see the fans: there the check
+    // still reads the laptop again.
     private bool ControlsOffHidesStateCheck => HasControlsOffMessage
-        && latestStatus?.ControlsOffReason != ControlsOffReason.ChangesNotSupported;
+        && latestStatus?.ControlsOffReason
+            is not (ControlsOffReason.ChangesNotSupported or ControlsOffReason.RecordsSetAside);
 
     // Every page that offers a laptop control shows this text, by itself or through
     // that page's own unavailable message. It stays while a reading is repeated.
@@ -72,5 +76,6 @@ public sealed partial class MainViewModel
         NotifyComputed(nameof(ControlsOffMessage), ControlsOffMessage);
         NotifyComputed(nameof(HasControlsOffMessage), HasControlsOffMessage);
         NotifyComputed(nameof(CanExportProfiles), CanExportProfiles);
+        NotifySetAsidePresentation();
     }
 }

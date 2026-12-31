@@ -1985,4 +1985,28 @@
   <data name="Laptop controls are off because OpenBlade couldn’t check its records on this computer. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
     <value>由于 OpenBlade 无法检查自己在这台电脑上的记录，笔记本控制功能已禁用。请重新启动电脑。如果控制功能仍未恢复，请在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade moved damaged data aside and doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then apply your settings." xml:space="preserve">
+    <value>由于 OpenBlade 移走了损坏的数据，并且不清楚风扇和其他设置当前处于什么状态，笔记本控制功能已禁用。请在仪表板上先检查风扇，然后应用您的设置。</value>
+  </data>
+  <data name="The fans are set to a manual speed. OpenBlade doesn’t know who set it." xml:space="preserve">
+    <value>风扇当前为手动转速。OpenBlade 不清楚是谁设置的。</value>
+  </data>
+  <data name="The fans are set to Automatic." xml:space="preserve">
+    <value>风扇已设为自动。</value>
+  </data>
+  <data name="OpenBlade can’t read the fans. Save your work and shut down if the laptop gets hot." xml:space="preserve">
+    <value>OpenBlade 无法读取风扇状态。如果笔记本过热，请保存您的工作并关机。</value>
+  </data>
+  <data name="HyperBoost is on. Applying your settings won’t change the performance mode or the fans. To turn HyperBoost off afterwards, choose another performance mode on the Laptop page." xml:space="preserve">
+    <value>HyperBoost 已开启。应用您的设置不会更改性能模式和风扇。之后如需关闭 HyperBoost，请在“笔记本电脑”页面选择其他性能模式。</value>
+  </data>
+  <data name="To turn HyperBoost off, choose another performance mode on the Laptop page." xml:space="preserve">
+    <value>如需关闭 HyperBoost，请在“笔记本电脑”页面选择其他性能模式。</value>
+  </data>
+  <data name="OpenBlade doesn’t know whether the fans were changed: {0} Check the fan status before you try again." xml:space="preserve">
+    <value>OpenBlade 不清楚风扇设置是否已更改：{0} 重试前请检查风扇状态。</value>
+  </data>
+  <data name="OpenBlade doesn’t know whether your settings were applied: {0} Check your settings before you try again." xml:space="preserve">
+    <value>OpenBlade 不清楚您的设置是否已应用：{0} 重试前请检查设置。</value>
+  </data>
 </root>

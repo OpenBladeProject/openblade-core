@@ -3184,4 +3184,13 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
     <value>[!! Pánél módé ~~~~ !!]</value>
   </data>
+  <data name="MainWindow_SetAsideFansButton.Content" xml:space="preserve">
+    <value>[!! Sét fáns tó Áútómátíc ~~~~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_SetAsideSettingsText.Text" xml:space="preserve">
+    <value>[!! Séléct Ápplý mý séttíngs tó chángé thís láptóp tó ýóúr sávéd séttíngs, ínclúdíng: ~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_ApplySettingsAfterSetAsideButton.Content" xml:space="preserve">
+    <value>[!! Ápplý mý séttíngs ~~~~~~ !!]</value>
+  </data>
 </root>

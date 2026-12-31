@@ -333,7 +333,7 @@ public sealed class ServiceClientTests
         string pipeName = NewPipeName();
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
         var observed = new List<ServiceRequest>();
-        TaskCompletionSource[] listeners = Enumerable.Range(0, 24)
+        TaskCompletionSource[] listeners = Enumerable.Range(0, 25)
             .Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
             .ToArray();
         Task server = RunMutationServersAsync(pipeName, observed, listeners, timeout.Token);
@@ -377,6 +377,7 @@ public sealed class ServiceClientTests
                 timeout.Token),
             () => client.SetFirmwareCompatibilityOverrideAsync(true, timeout.Token),
             () => client.ResumeExperimentalWritesAsync(timeout.Token),
+            () => client.ApplySettingsAfterSetAsideAsync(timeout.Token),
             () => client.ReapplyChangedSettingsAsync(timeout.Token),
             () => client.RecoverHyperBoostRestoreAsync(timeout.Token),
             () => client.SetLightingSuppressionAsync(
@@ -437,6 +438,7 @@ public sealed class ServiceClientTests
             request => Assert.True(
                 Assert.IsType<SetFirmwareCompatibilityOverrideRequest>(request).Enabled),
             request => Assert.IsType<ResumeExperimentalWritesRequest>(request),
+            request => Assert.IsType<ApplySettingsAfterSetAsideRequest>(request),
             request => Assert.IsType<ReapplyChangedSettingsRequest>(request),
             request => Assert.IsType<RecoverHyperBoostRestoreRequest>(request),
             request =>
@@ -462,7 +464,7 @@ public sealed class ServiceClientTests
             },
             request => Assert.IsType<ShutdownOpenBladeRequest>(request));
         Assert.All(observed, request => Assert.NotEqual(Guid.Empty, request.RequestId));
-        Assert.Equal(24, observed.Select(request => request.RequestId).Distinct().Count());
+        Assert.Equal(25, observed.Select(request => request.RequestId).Distinct().Count());
     }
 
     [Fact]

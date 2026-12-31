@@ -356,6 +356,13 @@ public sealed class ServiceClient : IServiceClient, IAsyncDisposable
                 Guid.NewGuid()),
             token);
 
+    public Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
+        CancellationToken token) => SendMutationAsync(
+            new ApplySettingsAfterSetAsideRequest(
+                OpenBladeIpc.ProtocolVersion,
+                Guid.NewGuid()),
+            token);
+
     public Task<ControlOperationResult> ReapplyChangedSettingsAsync(
         CancellationToken token) => SendMutationAsync(
             new ReapplyChangedSettingsRequest(

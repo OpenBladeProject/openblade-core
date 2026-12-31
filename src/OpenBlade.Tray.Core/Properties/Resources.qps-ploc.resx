@@ -2095,4 +2095,28 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="Laptop controls are off because OpenBlade couldn’t check its records on this computer. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
     <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t chéck íts récórds ón thís cómpútér. Réstárt thé láptóp. Íf cóntróls stáý óff, ópén Ábóút ánd séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="Laptop controls are off because OpenBlade moved damaged data aside and doesn’t know how the fans and other settings were left. On the Dashboard, check the fans first, then apply your settings." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade móvéd dámágéd dátá ásídé ánd dóésn’t knów hów thé fáns ánd óthér séttíngs wéré léft. Ón thé Dáshbóárd, chéck thé fáns fírst, thén ápplý ýóúr séttíngs. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The fans are set to a manual speed. OpenBlade doesn’t know who set it." xml:space="preserve">
+    <value>[!! Thé fáns áré sét tó á mánúál spééd. OpenBlade dóésn’t knów whó sét ít. ~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The fans are set to Automatic." xml:space="preserve">
+    <value>[!! Thé fáns áré sét tó Áútómátíc. ~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade can’t read the fans. Save your work and shut down if the laptop gets hot." xml:space="preserve">
+    <value>[!! OpenBlade cán’t réád thé fáns. Sávé ýóúr wórk ánd shút dówn íf thé láptóp géts hót. ~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="HyperBoost is on. Applying your settings won’t change the performance mode or the fans. To turn HyperBoost off afterwards, choose another performance mode on the Laptop page." xml:space="preserve">
+    <value>[!! HýpérBóóst ís ón. Ápplýíng ýóúr séttíngs wón’t chángé thé pérfórmáncé módé ór thé fáns. Tó túrn HýpérBóóst óff áftérwárds, chóósé ánóthér pérfórmáncé módé ón thé Láptóp págé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="To turn HyperBoost off, choose another performance mode on the Laptop page." xml:space="preserve">
+    <value>[!! Tó túrn HýpérBóóst óff, chóósé ánóthér pérfórmáncé módé ón thé Láptóp págé. ~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade doesn’t know whether the fans were changed: {0} Check the fan status before you try again." xml:space="preserve">
+    <value>[!! OpenBlade dóésn’t knów whéthér thé fáns wéré chángéd: {0} Chéck thé fán státús béfóré ýóú trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade doesn’t know whether your settings were applied: {0} Check your settings before you try again." xml:space="preserve">
+    <value>[!! OpenBlade dóésn’t knów whéthér ýóúr séttíngs wéré ápplíéd: {0} Chéck ýóúr séttíngs béfóré ýóú trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

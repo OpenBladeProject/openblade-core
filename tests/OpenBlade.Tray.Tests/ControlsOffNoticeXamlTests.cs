@@ -57,6 +57,45 @@ public sealed class ControlsOffNoticeXamlTests
             Attribute(element, "Name") == "QuickControlsOperationErrorInfoBar");
     }
 
+    // Check the fans first, then apply the settings. The two buttons exist once, inside
+    // the Dashboard's own notice.
+    [Fact]
+    public void DashboardNoticeHoldsTheTwoActionsAfterDataWasSetAside()
+    {
+        XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
+        XElement actions = Named(document, "SetAsideActions");
+        AssertNotice(
+            actions.Parent!,
+            "{x:Bind ViewModel.HasHardwareControlUnavailableMessage, Mode=OneWay}",
+            "{x:Bind ViewModel.HardwareControlUnavailableMessage, Mode=OneWay}");
+        Assert.Equal("{x:Bind ViewModel.ShowSetAsideActions, Mode=OneWay}", Attribute(actions, "Visibility"));
+
+        XElement[] buttons = [.. actions.Descendants().Where(element => element.Name.LocalName == "Button")];
+        Assert.Equal(
+            ["{x:Bind ViewModel.SetAsideFansToAutomaticCommand}", "{x:Bind ViewModel.ApplySettingsAfterSetAsideCommand}"],
+            buttons.Select(button => Attribute(button, "Command")));
+        Assert.All(buttons, button => Assert.Equal("{StaticResource AppCommandButtonStyle}", Attribute(button, "Style")));
+        Assert.Equal("{x:Bind ViewModel.ShowSetAsideFansAction, Mode=OneWay}", Attribute(buttons[0], "Visibility"));
+        Assert.Equal(2, new[] { "MainWindow.xaml", "TrayDashboardWindow.xaml" }.Sum(file => CanonicalLocalizedXaml.Load(file)
+            .Descendants().Count(element => Attribute(element, "Command")?.Contains("SetAside", StringComparison.Ordinal) == true)));
+
+        XElement[] texts = [.. actions.Descendants().Where(element => element.Name.LocalName == "TextBlock")];
+        Assert.Equal(
+            [
+                "{x:Bind ViewModel.SetAsideFansText, Mode=OneWay}",
+                "Select Apply my settings to change this laptop to your saved settings, including:",
+                "{x:Bind ViewModel.SetAsideSettingsText, Mode=OneWay}",
+                "{x:Bind ViewModel.SetAsideHyperBoostText}",
+            ],
+            texts.Select(text => Attribute(text, "Text")));
+        Assert.All(texts, text =>
+        {
+            Assert.Equal("{StaticResource AppBodyTextStyle}", Attribute(text, "Style"));
+            Assert.Equal("Wrap", Attribute(text, "TextWrapping"));
+        });
+        Assert.Equal("{x:Bind ViewModel.ShowSetAsideHyperBoost, Mode=OneWay}", Attribute(texts[^1], "Visibility"));
+    }
+
     private static void AssertNotice(XElement notice, string shown, string text)
     {
         Assert.Equal("InfoBar", notice.Name.LocalName);

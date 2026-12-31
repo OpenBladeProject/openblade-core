@@ -12776,6 +12776,12 @@ public sealed partial class MainViewModelTests
             return MutateAsync(token);
         }
 
+        public Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(CancellationToken token)
+        {
+            MutationOperations.Add("applySettingsAfterSetAside");
+            return MutateAsync(token);
+        }
+
         public int ClearLocalDimmingCalls { get; private set; }
 
         public Task<ControlOperationResult> ClearLocalDimmingAsync(CancellationToken token)

@@ -3152,4 +3152,13 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
     <value>Режим экрана</value>
   </data>
+  <data name="MainWindow_SetAsideFansButton.Content" xml:space="preserve">
+    <value>Включить автоматический режим вентиляторов</value>
+  </data>
+  <data name="MainWindow_SetAsideSettingsText.Text" xml:space="preserve">
+    <value>Выберите «Применить мои настройки», чтобы применить к этому ноутбуку ваши сохранённые настройки, в том числе:</value>
+  </data>
+  <data name="MainWindow_ApplySettingsAfterSetAsideButton.Content" xml:space="preserve">
+    <value>Применить мои настройки</value>
+  </data>
 </root>
