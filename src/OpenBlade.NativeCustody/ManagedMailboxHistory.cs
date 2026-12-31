@@ -38,6 +38,13 @@ internal static class ManagedMailboxHistory
         byte[] Required(string path) => read(path) ?? throw new IOException("Historical record is missing.");
         byte[]? RunHistory(string id) => ReadPair(read, Path.Combine(root, Prefix + "run-" + id + ".bin"),
             Path.Combine(root, "run-history-" + id + ".bin"));
+        NativeTrustDomain? domain = null;
+        void Validate(byte[] run, byte[] history)
+        {
+            var kept = NativeVerificationProjection.ReadKept(ValidateRun(root, read, run, history)).Domain;
+            if (kept != (domain ??= kept))
+            { throw new IOException($"The managed history holds records of the {domain} and {kept} trust domains. OpenBlade never mixes the two on one computer."); }
+        }
         foreach (string path in entries)
         {
             string name = Path.GetFileName(path);
@@ -51,14 +58,14 @@ internal static class ManagedMailboxHistory
             {
                 byte[] run = Required(Path.Combine(root, "run-" + id + ".bin"));
                 if (ManagedMailboxRun.Parse(run).Run != id) { throw new IOException("Historical run name differs."); }
-                ValidateRun(root, read, run, RunHistory(id) ?? throw new IOException("Historical run is missing."));
+                Validate(run, RunHistory(id) ?? throw new IOException("Historical run is missing."));
             }
             else if (parts[2] == "transfer" && selected.TryGetValue(id, out var transfer))
             {
                 byte[] bytes = ReadPair(read, Path.Combine(root, Prefix + "transfer-" + id + ".bin"),
                     Path.Combine(root, "handoff-" + id + "-history.bin")) ?? throw new IOException("Historical transfer is missing.");
                 byte[] history = ParseTransfer(transfer, bytes);
-                ValidateRun(root, read, transfer.Run, history);
+                Validate(transfer.Run, history);
                 byte[]? original = RunHistory(ManagedMailboxRun.Parse(transfer.Run).Run);
                 if (original is not null && !original.AsSpan().SequenceEqual(history))
                 { throw new IOException("Historical run and transfer disagree."); }
@@ -66,12 +73,12 @@ internal static class ManagedMailboxHistory
             else { throw new IOException("Unmatched additive mailbox history was preserved."); }
         }
     }
-    private static void ValidateRun(string root, Func<string, byte[]?> read, byte[] run, byte[] history)
+    private static byte[] ValidateRun(string root, Func<string, byte[]?> read, byte[] run, byte[] history)
     {
         string id = ManagedMailboxRun.Parse(run).Run;
         byte[] binding = read(Path.Combine(root, "run-binding-" + id + ".bin"))
             ?? throw new IOException("Historical run binding is missing.");
-        _ = ValidateRun(run, binding, history);
+        return ValidateRun(run, binding, history);
     }
     internal static byte[] ParseTransfer(ManagedMailboxSelection selected, byte[] bytes)
     {
@@ -92,7 +99,7 @@ internal static class ManagedMailboxHistory
             || NativeCanonical.Digest(projection) != value.Enrollment
             || !history.AsSpan().SequenceEqual(ManagedMailboxRecovery.RunHistory(run, binding, projection)))
         { throw new IOException("Historical run/build namespace binding differs."); }
-        if (NativeVerificationProjection.Parse(projection).Installation.ToString("N") != value.Installation)
+        if (NativeVerificationProjection.ReadKept(projection).Installation.ToString("N") != value.Installation)
         { throw new IOException("Historical projection installation differs from its build binding."); }
         return projection;
     }

@@ -405,7 +405,8 @@ impl Runtime {
         let lighting = &self.lighting;
         let deadline = Instant::now() + lighting.frame_budget();
         let _hold = Hold::new(&lighting.stream_hold, deadline);
-        let claim = lighting.claim();
+        let class = lighting.owner.borrow().as_ref().and_then(|o| o.class);
+        let claim = lighting.claim(self.doubt_at(class, false), None);
         // The lane opens the collection for a frame when it is not, as after
         // an open the request gave up on: the next retire must close it.
         lighting.stream_open.set(true);
@@ -459,7 +460,7 @@ impl Runtime {
         port.retire();
         let share = deadline.min(Instant::now() + STREAM_SETTLE_BUDGET);
         if !matches!(timeout_at(share, port.settle(share)).await, Ok(true)) {
-            self.lighting.latch();
+            self.lighting.latch(self.doubt_at(None, false));
         }
     }
 

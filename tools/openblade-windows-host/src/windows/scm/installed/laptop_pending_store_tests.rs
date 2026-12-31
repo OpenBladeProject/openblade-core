@@ -27,6 +27,44 @@ fn a_record_survives_the_process_that_wrote_it() {
     assert_eq!(later.laptop_pending_read().unwrap().unwrap(), b"second");
 }
 
+/// A record of one advisory entry that `nonce` asked for.
+fn asked_by(nonce: char) -> Vec<u8> {
+    let owner = nonce.to_string().repeat(64);
+    format!(
+        r#"{{"Version":2,"Machine":"HOST","Identity":"RZ09-0581|1532:02E0","Entries":[{{"Requested":{{"Control":2,"Enabled":true,"FunctionKeyMode":null}},"ReconciliationRequired":false,"Owner":"{owner}"}}]}}"#
+    )
+    .into_bytes()
+}
+
+/// Another native version's Service, a later generation, reads and replaces
+/// what an earlier owner of the same history asked for. An owner that the
+/// history never made Active is refused in both directions.
+#[test]
+fn a_later_generation_reads_a_known_owner_only() {
+    let root = OwnerRoot::new("laptop-generation");
+    let mut store = root.active(OWNER);
+    assert!(store.laptop_pending_replace(None, &asked_by('5')).is_err());
+    assert_eq!(on_disk(&root, RECORD), None);
+    store
+        .laptop_pending_replace(None, &asked_by(OWNER))
+        .unwrap();
+    store.retire_unhurried().unwrap();
+    drop(store);
+    let mut later = root.store().unwrap();
+    assert_eq!(
+        later.laptop_pending_read().unwrap().unwrap(),
+        asked_by(OWNER)
+    );
+    let mut next = reservation('5');
+    next.process = "18:1".into();
+    later.activate_injected(next).unwrap();
+    later
+        .laptop_pending_replace(Some(&asked_by(OWNER)), &asked_by('5'))
+        .unwrap();
+    std::fs::write(root.path(RECORD), asked_by('6')).unwrap();
+    assert!(later.laptop_pending_read().is_err());
+}
+
 #[test]
 fn a_replace_is_compare_and_swap_on_the_bytes_it_read() {
     let root = OwnerRoot::new("laptop-cas");
@@ -109,7 +147,7 @@ fn a_failed_publication_leaves_the_stage_refusing_reads() {
 #[test]
 fn a_later_start_removes_the_stage_of_a_replace_that_never_happened() {
     const READABLE: &[u8] =
-        br#"{"Version":1,"Machine":"HOST","Identity":"RZ09-0581|1532:02E0","Entries":[]}"#;
+        br#"{"Version":2,"Machine":"HOST","Identity":"RZ09-0581|1532:02E0","Entries":[]}"#;
     let link = std::env::temp_dir().join(format!("openblade-stage-{}", std::process::id()));
     for (tag, record, keeps) in [
         ("none", None, false),

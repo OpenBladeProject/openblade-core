@@ -16,7 +16,7 @@ fn the_record_is_the_one_a_handback_reads() {
     .unwrap();
     let case = &vector["afterCrash"];
     let written = Document {
-        version: 1,
+        version: 2,
         machine: "HOST".into(),
         identity: IDENTITY.into(),
         entries: vec![

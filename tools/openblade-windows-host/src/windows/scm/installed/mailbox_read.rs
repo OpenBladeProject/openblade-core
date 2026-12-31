@@ -4,15 +4,19 @@ use super::ownership::durable::continuity::{CleanEnd, Lasting, Unclean, fold_ear
 use super::{Observation, Snapshot, subscription::Publication};
 #[cfg(feature = "service-thermal-mutation-v1")]
 use crate::loaded_origin::{Trust, TrustedOrigin};
-#[cfg(feature = "service-thermal-mutation-v1")]
-use crate::service_status::observation::subsystem;
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
+    held_file::{is_held, while_held},
     loaded_origin::Origin,
     native_package::{create_attempt_record, digest, encode, encode64, lines},
-    sealed_files::record_end,
+    sealed_files::{START_TIME, record_end},
     service_status::observation::ControlsOff,
     windows_protected_path::{self as paths, Policy},
+};
+#[cfg(feature = "service-thermal-mutation-v1")]
+use crate::{
+    sealed_files::{HELD_RETRY, Unpublished},
+    service_status::observation::subsystem,
 };
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 use openblade_domain::driver_mode_history::Record as DriverModeRecord;
@@ -93,14 +97,20 @@ pub(super) mod fan_stop_supply;
 #[cfg(feature = "service-power-observation-v1")]
 #[path = "power_observation.rs"]
 pub(super) mod power_observation;
-#[cfg(any(
-    feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
 #[path = "query_backoff.rs"]
 mod query_backoff;
 #[path = "read_run.rs"]
 mod read_run;
+#[cfg(any(
+    feature = "service-fan-curve-v1",
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-restore-v1",
+    all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+))]
+#[path = "step_spacing.rs"]
+pub(super) mod step_spacing;
+#[path = "thermal_pause.rs"]
+mod thermal_pause;
 
 /// Managed `FanStopThermalPolicy.MaximumSampleAge`, the domain's
 /// `thermal::MAXIMUM_SAMPLE_AGE` in 100 ns ticks: how long after its start
@@ -151,17 +161,27 @@ struct ReadLease {
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Debug)]
 pub(super) enum ActivationFailure {
+    /// No owner record is in doubt, so a later try may open the run or go on
+    /// opening it.
     KnownUnpublished(io::Error),
+    /// An owner record may be in place or not.
     Uncertain(io::Error),
 }
 #[cfg(feature = "service-thermal-mutation-v1")]
-impl ActivationFailure {
-    fn error(self) -> io::Error {
-        match self {
-            Self::KnownUnpublished(e) | Self::Uncertain(e) => e,
+impl From<Unpublished> for ActivationFailure {
+    fn from(failure: Unpublished) -> Self {
+        if failure.in_doubt {
+            Self::Uncertain(failure.cause)
+        } else {
+            Self::KnownUnpublished(failure.cause)
         }
     }
 }
+/// How long a request waits for whoever holds a file of the owner run that it
+/// opens: as long as for one that holds the journal (`held_file`). The rest of
+/// its time is its recipe's.
+#[cfg(feature = "service-thermal-mutation-v1")]
+const ACTIVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Which owned cleanup an admission serves. Each admits only the cleanup
 /// that holds it (`thermal_mutation::Cleanup`), never a request.
@@ -383,14 +403,6 @@ pub(super) trait ReadCustody: Send + Sync {
     fn verify_integrity(&self) -> io::Result<()> {
         Ok(())
     }
-    /// `verify_integrity` for the first try of a reservation, which has written
-    /// nothing. An owner record that another program has open
-    /// (`held_elsewhere`) is only returned: the second try proves the custody
-    /// again, and there it is a failure like any other.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    fn verify_reservation(&self) -> io::Result<()> {
-        self.verify_integrity()
-    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         Err(ActivationFailure::KnownUnpublished(deny()))
@@ -481,6 +493,12 @@ pub(super) trait ReadCustody: Send + Sync {
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         Err(deny())
     }
+    /// The Active owner nonce of the run this process opens at its first
+    /// change (`activate_mutation`), which a request's entry names.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Err(deny())
+    }
     /// Replaces that record with `next` while it holds `expected`
     /// (`Store::laptop_pending_replace`). It is storage only, as managed's
     /// `LaptopControlPendingStore.TrySaveAsync` is: custody integrity, not a
@@ -506,17 +524,6 @@ impl ReadCustody for GuardedReadCustody {
         super::thermal_mutation::verify_retained_failure(&self.fatal)?;
         let result = self.original.verify_integrity();
         if let Err(error) = &result {
-            super::thermal_mutation::remember_failure(&self.fatal, error);
-        }
-        super::thermal_mutation::verify_retained_failure(&self.fatal)?;
-        result
-    }
-    fn verify_reservation(&self) -> io::Result<()> {
-        super::thermal_mutation::verify_retained_failure(&self.fatal)?;
-        let result = self.original.verify_reservation();
-        if let Err(error) = &result
-            && !super::ownership::durable::held_elsewhere(error)
-        {
             super::thermal_mutation::remember_failure(&self.fatal, error);
         }
         super::thermal_mutation::verify_retained_failure(&self.fatal)?;
@@ -600,7 +607,7 @@ impl ReadCustody for GuardedReadCustody {
         expected: Option<&[u8]>,
         needed: usize,
     ) -> io::Result<Option<Vec<u8>>> {
-        self.verify_reservation()?;
+        self.verify_integrity()?;
         self.original.journal_reserve(expected, needed)
     }
     fn journal_reserve_again(
@@ -650,6 +657,11 @@ impl ReadCustody for GuardedReadCustody {
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         self.verify_integrity()?;
         self.original.laptop_pending_read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        self.verify_integrity()?;
+        self.original.laptop_pending_owner()
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
@@ -963,44 +975,20 @@ fn record(root: &File, name: &str, held: &mut Vec<File>) -> io::Result<Vec<u8>> 
     held.push(file);
     Ok(bytes)
 }
-impl ReadLease {
-    /// Proves the original owner's custody. A failure that `ends` it revokes
-    /// this lease.
+/// The managed handoff and the owner history as a read run finds them, held
+/// open and authenticated. Opening them changes nothing.
+struct Handoff {
+    root: File,
     #[cfg(feature = "service-thermal-mutation-v1")]
-    fn verify_owner(&self, ends: impl FnOnce(&io::Error) -> bool) -> io::Result<()> {
-        let result = self
-            .resources
-            .lock()
-            .map_err(|_| {
-                super::thermal_mutation::fatal_admission("Thermal custody lock poisoned.")
-            })?
-            .as_ref()
-            .ok_or_else(|| {
-                super::thermal_mutation::fatal_admission(
-                    "Original thermal custody is no longer held.",
-                )
-            })?
-            ._owner
-            .verify_journal_custody();
-        if result.as_ref().is_err_and(ends) {
-            self.revoke();
-        }
-        result
-    }
-    /// What `run` does to the owner's journal, under a full authorization of
-    /// its own.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    fn admitted_owner<T>(
-        &self,
-        run: impl FnOnce(&super::ownership::durable::Store) -> io::Result<T>,
-    ) -> io::Result<T> {
-        self.authorize().ok_or_else(deny)?;
-        let resources = self.resources.lock().map_err(|_| deny())?;
-        run(&resources.as_ref().ok_or_else(deny)?._owner)
-    }
-    fn acquire(origin: Arc<Origin>) -> io::Result<Arc<Self>> {
-        origin.verify()?;
-        let mapping = origin.mailbox_mapping()?;
+    path: std::path::PathBuf,
+    ancestors: Vec<File>,
+    exclusion: File,
+    owner: super::ownership::durable::Store,
+    records: Vec<File>,
+    build: File,
+}
+impl Handoff {
+    fn open(installation: &str, mapping: &[u8]) -> io::Result<Self> {
         let path = crate::service_install_identity::known_folder(
             &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
         )?
@@ -1052,7 +1040,7 @@ impl ReadLease {
         {
             return Err(deny());
         }
-        let m = lines(&mapping, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
+        let m = lines(mapping, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
         let name = |part: &str| format!("handoff-{}-{}.bin", m[4], part);
         let actual_mapping = record(&root, &name("mapping"), &mut held)?;
         let request = record(&root, &name("request"), &mut held)?;
@@ -1061,7 +1049,7 @@ impl ReadLease {
         let selection = record(&root, &name("selection"), &mut held)?;
         let exited = record(&root, &name("original-exit"), &mut held)?;
         validate_selected_transfer(
-            &mapping,
+            mapping,
             &actual_mapping,
             &request,
             &receipt,
@@ -1086,11 +1074,11 @@ impl ReadLease {
         if record(&root, &format!("run-{}.bin", r[0]), &mut held)? != run {
             return Err(deny());
         }
-        validate_transfer(&mapping, &actual_mapping, &request, &receipt, &run)?;
+        validate_transfer(mapping, &actual_mapping, &request, &receipt, &run)?;
         let binding = record(&root, &format!("run-binding-{}.bin", r[0]), &mut held)?;
         let b = lines(&binding, "OpenBlade.ManagedMailboxBuildBinding.v1", 4)?;
         if b[0] != digest(&run)
-            || b[1] != origin.installation
+            || b[1] != installation
             || b[2].len() != 64
             || b[3].len() != 64
             || !b[2..].iter().all(|v| {
@@ -1141,6 +1129,55 @@ impl ReadLease {
             return Err(deny());
         }
         held.push(original);
+        Ok(Self {
+            root,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            path,
+            ancestors,
+            exclusion,
+            owner,
+            records: held,
+            build,
+        })
+    }
+}
+impl ReadLease {
+    /// The nonce of the one owner run that this process may open.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn owner_nonce(&self) -> String {
+        digest(&self.proof.generation)
+    }
+    /// What `run` does to the owner's journal, under a full authorization of
+    /// its own.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn admitted_owner<T>(
+        &self,
+        run: impl FnOnce(&super::ownership::durable::Store) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.authorize().ok_or_else(deny)?;
+        let resources = self.resources.lock().map_err(|_| deny())?;
+        run(&resources.as_ref().ok_or_else(deny)?._owner)
+    }
+    /// Nothing is recorded until the handoff and the history are open, and an
+    /// error here leaves the process without a reader for good. What somebody
+    /// has open for a moment is therefore opened again while the start has
+    /// time.
+    fn acquire(origin: Arc<Origin>) -> io::Result<Arc<Self>> {
+        origin.verify()?;
+        let mapping = origin.mailbox_mapping()?;
+        let until = std::time::Instant::now() + START_TIME;
+        let Handoff {
+            root,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            path,
+            ancestors,
+            exclusion,
+            owner,
+            records: held,
+            build,
+        } = while_held(until, is_held, || {
+            Handoff::open(&origin.installation, &mapping)
+        })?;
         // One read run per process, each create-new (`read_run`). The
         // exclusion and owner writer handles are already held, so with
         // mutation the run's beginning also decides, once, whether this
@@ -1151,7 +1188,7 @@ impl ReadLease {
             created: origin.created,
         };
         #[cfg(feature = "service-thermal-mutation-v1")]
-        let mut owner = owner;
+        let (mut owner, mut held) = (owner, held);
         #[cfg(feature = "service-thermal-mutation-v1")]
         let read_run::Begun {
             acquisition,
@@ -1161,7 +1198,7 @@ impl ReadLease {
             &mapping,
             &origin.undrained_launches()?,
             &mut owner,
-            |name| record(&root, name, &mut held),
+            |name| while_held(until, is_held, || record(&root, name, &mut held)),
             |name, bytes| create_attempt_record(&root, name, bytes, record_end()),
         )?;
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1277,7 +1314,7 @@ impl ReadCustody for ReadLease {
         crate::thermal_history::validate_prepared_retirement(
             expected.ok_or_else(deny)?,
             bytes,
-            &digest(&self.proof.generation),
+            &self.owner_nonce(),
         )?;
         let held = self.resources.lock().map_err(|_| deny())?;
         let owner = &held.as_ref().ok_or_else(deny)?._owner;
@@ -1323,11 +1360,24 @@ impl ReadCustody for ReadLease {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn verify_integrity(&self) -> io::Result<()> {
-        self.verify_owner(|_| true)
-    }
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    fn verify_reservation(&self) -> io::Result<()> {
-        self.verify_owner(|error| !super::ownership::durable::held_elsewhere(error))
+        let result = self
+            .resources
+            .lock()
+            .map_err(|_| {
+                super::thermal_mutation::fatal_admission("Thermal custody lock poisoned.")
+            })?
+            .as_ref()
+            .ok_or_else(|| {
+                super::thermal_mutation::fatal_admission(
+                    "Original thermal custody is no longer held.",
+                )
+            })?
+            ._owner
+            .verify_journal_custody();
+        if result.is_err() {
+            self.revoke();
+        }
+        result
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
@@ -1450,6 +1500,10 @@ impl ReadCustody for ReadLease {
             ._owner
             .laptop_pending_read()
     }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Ok(self.owner_nonce())
+    }
     // The owner Store refuses a custody this process never activated as
     // well; the recovery-only check names the reason here.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1477,17 +1531,10 @@ impl ReadCustody for ReadLease {
         self.authorize().ok_or_else(|| KnownUnpublished(deny()))?;
         let mut held = self.resources.lock().map_err(|_| Uncertain(deny()))?;
         let resources = held.as_mut().ok_or_else(|| Uncertain(deny()))?;
-        let nonce = digest(&self.proof.generation);
         resources
             ._owner
-            .activate_first(&self.origin, nonce, clean_end)
-            .map_err(|e| {
-                if resources._owner.activation_started() {
-                    Uncertain(e)
-                } else {
-                    KnownUnpublished(e)
-                }
-            })
+            .activate_first(&self.origin, self.owner_nonce(), clean_end)
+            .map_err(Into::into)
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         ReadLease::authorize(self)
@@ -1835,7 +1882,7 @@ pub(super) struct WriteFence {
     /// The subsystems (`observation::subsystem`) of a journaled write that may
     /// have been submitted and is not settled: a row, not a write in flight.
     pub(super) unconfirmed: u8,
-    /// The same for a write no journal row records: the latched lighting doubt
+    /// The same for a write no journal row records: the lighting doubt
     /// and an uncertain GPU clock submission.
     pub(super) in_doubt: u8,
     /// The journal's last row is not settled (`Storage::row_unsettled`), as it
@@ -1976,6 +2023,9 @@ pub(super) struct ReadSource {
     /// The device verification: the last confirmed read's admission, the
     /// presence probe's misses and the read owed (`device_verification`).
     verification: Rc<device_verification::Cadence>,
+    /// The pause after an unanswered thermal read, reported by the read and
+    /// mutation workers.
+    thermal_pause: thermal_pause::ThermalPause,
     /// The source-reviewed laptop the last stored reading is of, or none when
     /// it is the exact RZ09-0581's (`project_device`).
     reviewed: Rc<std::cell::Cell<Option<&'static ModelContract>>>,
@@ -2178,6 +2228,7 @@ impl ReadSource {
             battery_sink: Rc::default(),
             last: Rc::default(),
             verification: Rc::default(),
+            thermal_pause: Default::default(),
             reviewed: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: Arc::default(),
@@ -2563,10 +2614,15 @@ impl ReadSource {
         if self.fan_stop_startup.blocks() {
             return None;
         }
-        if !self.verification.due(admission, now) {
+        if !self.verification.due(admission, now) || self.read_paused(admission, now) {
             return None;
         }
         Some(self.own_read(publisher, now))
+    }
+    /// Whether an ordinary read under `admission` waits at `now` for the pause
+    /// after an unanswered one (`thermal_pause`).
+    fn read_paused(&self, admission: ReadAdmission, now: Instant) -> bool {
+        self.thermal_pause.holds(now) && !self.verification.unread(admission)
     }
     /// One read job the Service makes for itself at `now`, with its deadline.
     /// An ObserveState that finds it on the read lane waits for it
@@ -2586,10 +2642,14 @@ impl ReadSource {
     }
     /// The Windows power generation an adapter sample is owed under at `now`:
     /// only for a verified device whose reads are admitted, and not while the
-    /// Fan Stop guardian blocks them, as `verification_read`.
+    /// Fan Stop guardian blocks them or while thermal reads pause, as
+    /// `verification_read`.
     #[cfg(feature = "service-power-observation-v1")]
     pub(super) fn power_class_due(&self, now: Instant) -> Option<u64> {
         if self.fan_stop_startup.blocks() || !self.retained_verified() {
+            return None;
+        }
+        if self.read_paused(self.lease.authorize()?, now) {
             return None;
         }
         self.power_observer.due(now)
@@ -2759,6 +2819,8 @@ impl ReadSource {
         // Stop maintenance pass's read for it, which asks for no live
         // reading. The convergence loop's own read carries none.
         let observe_state = crate::service_status::serving_observe_state();
+        // An explicit check reads through the pause (`thermal_pause`).
+        let explicit = crate::service_status::serving_explicit_check();
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         let refreshing = fan_stop_supply::refreshing();
         // Set by `power_class_read` for the one job it creates.
@@ -2778,6 +2840,17 @@ impl ReadSource {
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             let refresh_due =
                 refreshing.then(|| source.fan_stop_supply.start_refresh(Instant::now()));
+            // Decided on the lane, so a read that just ended counts. A paused
+            // poll is answered as one whose read failed; a read of the
+            // Service's own is not made.
+            let paused = !explicit
+                && source
+                    .lease
+                    .authorize()
+                    .is_some_and(|admission| source.read_paused(admission, Instant::now()));
+            if paused && !observe_state {
+                return Ok(None);
+            }
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.drain_mutation(true).await?;
             let worker = source.worker.borrow().clone();
@@ -2838,7 +2911,7 @@ impl ReadSource {
             // Any caller's job under this admission settles the read the source
             // owes under it.
             let admitted = source.lease.authorize();
-            if let Some(admission) = admitted {
+            if let Some(admission) = admitted.filter(|_| !paused) {
                 source.verification.started(admission, started);
             }
             // The battery and laptop-control getters that are due ride this job
@@ -2857,39 +2930,45 @@ impl ReadSource {
             let asked = source
                 .lease
                 .authorize()
-                .filter(|admission| source.driver_mode.due(*admission, job));
+                .filter(|admission| !paused && source.driver_mode.due(*admission, job));
             let reviewed = crate::discovery::performance::ReviewedQuery::new(windows_on_battery);
-            let result = worker
-                .observe_with_queries(
-                    deadline,
-                    crate::discovery::performance::Queries {
-                        reviewed: Some(reviewed.clone()),
-                        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
-                        device_mode: asked.is_some(),
-                        #[cfg(feature = "service-live-readings-v1")]
-                        fan_rpm: fan_query,
-                        #[cfg(feature = "service-live-readings-v1")]
-                        mcu_version: mcu_query,
-                        #[cfg(all(
-                            feature = "service-fan-stop-guardian-client-v1",
-                            not(feature = "service-power-observation-v1")
-                        ))]
-                        fan_stop_supply: supply.as_ref().map(fan_stop_supply::Asked::query),
-                        // A classification's job serves no ObserveState and is
-                        // no maintenance read, so it carries no `supply`.
-                        #[cfg(feature = "service-power-observation-v1")]
-                        fan_stop_supply: supply
-                            .as_ref()
-                            .map(fan_stop_supply::Asked::query)
-                            .or(sample),
-                        #[cfg(any(
-                            feature = "service-battery-policy-v1",
-                            feature = "service-one-shot-laptop-controls-v1"
-                        ))]
-                        controls,
-                    },
-                )
-                .await;
+            let result = if paused {
+                Ok(None)
+            } else {
+                worker
+                    .observe_with_queries(
+                        deadline,
+                        crate::discovery::performance::Queries {
+                            reviewed: Some(reviewed.clone()),
+                            at_once: explicit,
+                            thermal_reads: Some(source.thermal_pause.reads(source.lease.clone())),
+                            #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+                            device_mode: asked.is_some(),
+                            #[cfg(feature = "service-live-readings-v1")]
+                            fan_rpm: fan_query,
+                            #[cfg(feature = "service-live-readings-v1")]
+                            mcu_version: mcu_query,
+                            #[cfg(all(
+                                feature = "service-fan-stop-guardian-client-v1",
+                                not(feature = "service-power-observation-v1")
+                            ))]
+                            fan_stop_supply: supply.as_ref().map(fan_stop_supply::Asked::query),
+                            // A classification's job serves no ObserveState and is
+                            // no maintenance read, so it carries no `supply`.
+                            #[cfg(feature = "service-power-observation-v1")]
+                            fan_stop_supply: supply
+                                .as_ref()
+                                .map(fan_stop_supply::Asked::query)
+                                .or(sample),
+                            #[cfg(any(
+                                feature = "service-battery-policy-v1",
+                                feature = "service-one-shot-laptop-controls-v1"
+                            ))]
+                            controls,
+                        },
+                    )
+                    .await
+            };
             #[cfg(any(
                 feature = "service-battery-policy-v1",
                 feature = "service-one-shot-laptop-controls-v1"
@@ -3010,7 +3089,9 @@ impl ReadSource {
                 if source.lease.authorize() != admitted || admitted.is_none() {
                     return Ok(None);
                 }
-                source.verification.failed();
+                if !paused {
+                    source.verification.failed();
+                }
                 source.decorate(&publisher, None)?;
                 // Managed keeps a partial read's reply and still reads its
                 // live sensors (`ReadObservedStateWithPartialAsync`, then
@@ -4065,13 +4146,16 @@ impl ReadSource {
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
         self.job_started();
-        let result = if permit.is_battery() {
-            worker
-                .observe_with_budget(deadline, None, std::time::Duration::from_secs(6))
-                .await
-        } else {
-            worker.observe(deadline, None).await
-        };
+        let budget = permit
+            .is_battery()
+            .then_some(std::time::Duration::from_secs(6));
+        let result = worker
+            .mutate(
+                deadline,
+                budget,
+                self.thermal_pause.reads(self.lease.clone()),
+            )
+            .await;
         if let Err(error) = &result {
             permit.failed(error);
         }
@@ -4154,6 +4238,44 @@ impl ReadSource {
         self.drain_mutation(false).await?;
         self.stop_reader().await
     }
+    /// Admits `permit` as a writer. The first one opens this process's owner
+    /// run, whose records somebody may hold for a moment. The wait for them
+    /// leaves the runtime thread free but keeps the operation lane, so every
+    /// other operation of this source waits as well. Each try needs the
+    /// admission afresh, so a Stop or a suspend, which take no lane, end it.
+    async fn activate(
+        &self,
+        permit: &dyn crate::discovery::performance::mutation::Permit,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        let until = deadline.min(Instant::now() + ACTIVATION_WAIT);
+        loop {
+            if permit.authorize() != self.lease.authorize() || permit.authorize().is_none() {
+                return Err(deny());
+            }
+            if self.activated.get() {
+                return Ok(());
+            }
+            self.phase.set(MutationPhase::Fenced);
+            match self.lease.activate_mutation() {
+                Ok(()) => {
+                    self.activated.set(true);
+                    return Ok(());
+                }
+                Err(ActivationFailure::Uncertain(error)) => {
+                    self.run_unrecorded.set(true);
+                    return Err(error);
+                }
+                Err(ActivationFailure::KnownUnpublished(error)) => {
+                    self.phase.set(MutationPhase::ReaderDrain);
+                    if !is_held(&error) || Instant::now() >= until {
+                        return Err(error);
+                    }
+                }
+            }
+            tokio::time::sleep(HELD_RETRY).await;
+        }
+    }
     pub(super) async fn mutate(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -4184,22 +4306,7 @@ impl ReadSource {
         // `stop_reader` retains its phase before the await. Cancellation or
         // suspend cannot lose the proof that no owner publication was attempted.
         self.stop_reader().await?;
-        if permit.authorize() != self.lease.authorize() || permit.authorize().is_none() {
-            return Err(deny());
-        }
-        if !self.activated.get() {
-            self.phase.set(MutationPhase::Fenced);
-            if let Err(failure) = self.lease.activate_mutation() {
-                match &failure {
-                    ActivationFailure::KnownUnpublished(_) => {
-                        self.phase.set(MutationPhase::ReaderDrain);
-                    }
-                    ActivationFailure::Uncertain(_) => self.run_unrecorded.set(true),
-                }
-                return Err(failure.error());
-            }
-            self.activated.set(true);
-        }
+        self.activate(&*permit, deadline).await?;
         permit.mutation_registered();
         let worker = (factory.write)(permit.clone());
         *self.mutation.borrow_mut() = Some((worker.clone(), permit.clone()));
@@ -4214,7 +4321,13 @@ impl ReadSource {
         let budget = permit.budget().unwrap_or(super::RECIPE_BUDGET);
         #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
         let budget = super::RECIPE_BUDGET;
-        let result = worker.observe_with_budget(deadline, None, budget).await;
+        let result = worker
+            .mutate(
+                deadline,
+                Some(budget),
+                self.thermal_pause.reads(self.lease.clone()),
+            )
+            .await;
         if let Err(error) = &result {
             permit.failed(error);
         }
@@ -4249,6 +4362,21 @@ mod tests {
         time::Duration,
     };
     use tokio::time::timeout;
+
+    /// Only a record in doubt fences the process that was opening its run.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn only_a_record_in_doubt_makes_an_activation_uncertain() {
+        let held = || io::Error::from_raw_os_error(32);
+        assert!(matches!(
+            Unpublished::certainly(held()).into(),
+            ActivationFailure::KnownUnpublished(error) if is_held(&error)
+        ));
+        assert!(matches!(
+            Unpublished::perhaps(held()).into(),
+            ActivationFailure::Uncertain(_)
+        ));
+    }
 
     /// The acquired source seeds the pool its native workers reserve from.
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -5186,14 +5314,13 @@ mod tests {
         assert!(again().is_err());
     }
 
-    /// Another program that has the owner record open when a reservation begins
-    /// does not end the custody: the caller gets that error for its second try,
-    /// and once the record is free everything works. If it is still held then,
-    /// or something else is wrong with the record, the custody is gone.
+    /// A program that opens the owner record does not end the custody, since
+    /// the process holds that record itself. What became of the record does,
+    /// in either try of a reservation and for good.
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[test]
-    fn a_held_owner_record_ends_the_custody_only_at_the_second_try() {
-        use super::super::ownership::durable::{fixture::OwnerRoot, held_elsewhere};
+    fn a_changed_owner_record_ends_the_custody_and_a_holder_does_not() {
+        use super::super::ownership::durable::fixture::OwnerRoot;
         use super::super::thermal_mutation::is_fatal_admission;
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
@@ -5225,47 +5352,28 @@ mod tests {
             segments: Default::default(),
             state: AtomicU8::new(0),
         });
-        let guarded = || GuardedReadCustody {
+        let guard = GuardedReadCustody {
             original: lease.clone(),
             fatal: Arc::default(),
         };
-        let guard = guarded();
         let kept = || {
             let latched = guard.fatal.lock().unwrap().is_some();
             !latched && lease.state.load(Ordering::Acquire) == 0
         };
         let record = root.path("owner-00000000000000000002.bin");
-        let hold = || {
-            let mut open = std::fs::OpenOptions::new();
-            open.read(true).share_mode(0).open(&record).unwrap()
-        };
-        let held = hold();
-        for _ in 0..2 {
-            let error = guard.journal_reserve(None, 1).unwrap_err();
-            assert!(is_fatal_admission(&error) && held_elsewhere(&error));
-            assert!(kept());
-        }
-        drop(held);
+        let reader = File::open(&record).unwrap();
         guard.verify_integrity().unwrap();
         assert!(kept());
+        drop(reader);
 
-        let held = hold();
+        std::fs::hard_link(&record, root.path("second name")).unwrap();
+        assert!(is_fatal_admission(
+            &guard.journal_reserve(None, 1).unwrap_err()
+        ));
+        assert!(!kept());
         let until = std::time::Instant::now() + HANG_GUARD;
         assert!(guard.journal_reserve_again(None, 1, until).is_err());
-        assert!(!kept());
-        drop(held);
         assert!(guard.verify_integrity().is_err());
-        let error = guard.journal_reserve(None, 1).unwrap_err();
-        assert!(is_fatal_admission(&error) && !held_elsewhere(&error));
-
-        // A changed record is no holder, in the first try either.
-        lease.state.store(0, Ordering::Release);
-        let guard = guarded();
-        std::fs::write(&record, b"changed").unwrap();
-        let error = guard.journal_reserve(None, 1).unwrap_err();
-        assert!(is_fatal_admission(&error) && !held_elsewhere(&error));
-        assert!(guard.fatal.lock().unwrap().is_some());
-        assert_ne!(lease.state.load(Ordering::Acquire), 0);
     }
 
     /// A stream frame's custody admission runs none of the origin tick's

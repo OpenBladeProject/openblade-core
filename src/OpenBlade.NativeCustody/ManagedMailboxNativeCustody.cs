@@ -22,6 +22,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     private readonly List<IDisposable> held = [];
     private readonly Dictionary<string, Generation> generations = new(StringComparer.Ordinal);
     private readonly HashSet<string> canceled = new(StringComparer.Ordinal);
+    private readonly NativeOwnerCustody.OwnerLease? owner;
     private readonly string ownerCommitment;
     private readonly byte[] namespaceProof;
     private sealed record Generation(NativeEpochRecord Record, byte[] Proof, byte[] Reservation, bool Preparation, bool RequiresMailboxHandoff, byte[] Projection, string Source, byte[]? PreparationBinding);
@@ -156,7 +157,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
                 throw new IOException("Unknown or unmatched native namespace evidence was preserved.");
             }
             // All original custody precedes the one global owner writer.
-            var owner = NativeOwnerCustody.AcquireRetiredOwner(files); held.Add(owner);
+            owner = NativeOwnerCustody.AcquireRetiredOwner(files); held.Add(owner);
             ownerCommitment = owner.Commitment;
             // A generation hands back only what this fresh read derives.
             if (owner.Handback is { } handback) { Handbacks = new Dictionary<string, string>(StringComparer.Ordinal) { [handback.Epoch] = handback.Commitment }; }
@@ -205,6 +206,8 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         }
         catch { Dispose(); throw; }
     }
+    // Whether an incoming native build may take over what this custody holds.
+    internal void RequireInheritableBy(NativeArtifact incoming) => NativeOwnerCustody.RequireInheritable(files!, owner!, incoming);
     internal void ReleaseWriter() { writer?.Dispose(); writer = null; }
     internal void RequireSafe()
     {

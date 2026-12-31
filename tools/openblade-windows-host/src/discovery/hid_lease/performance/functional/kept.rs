@@ -12,7 +12,10 @@
 //! other unconfirmed queries (`query_backoff`). An attempt that this host ended
 //! itself, by a lost admission or a stopped worker, is no failure of theirs. Nor
 //! is one that ran out of time with every getter it sent answered, unless the
-//! attempt before it did too: then this host is too slow for the read.
+//! attempt before it did too: then this host is too slow for the read. Only a
+//! job that asks at once (`Queries::at_once`), an explicit check or a
+//! mutation's, does not wait for the pause. Its failure counts all the same, and
+//! none ends a pause early.
 use super::*;
 use crate::discovery::hid_lease::performance::worker::Job;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -70,12 +73,13 @@ impl Kept {
     }
 
     /// The collection chosen among the same candidates. `None` asks for a
-    /// discovery.
-    fn recall(&self, candidates: &Candidates) -> Result<Option<Choice>, Refusal> {
+    /// discovery. A job that asks `at_once` does not wait for the pause.
+    fn recall(&self, candidates: &Candidates, at_once: bool) -> Result<Option<Choice>, Refusal> {
         let state = self.state();
-        if state
-            .failed(candidates)
-            .is_some_and(|failed| Instant::now() < failed.until)
+        if !at_once
+            && state
+                .failed(candidates)
+                .is_some_and(|failed| Instant::now() < failed.until)
         {
             return Err(Refusal::Paused);
         }
@@ -126,9 +130,11 @@ impl Kept {
             state.chosen = None;
             return;
         }
-        let (count, ran_out_before) = state
-            .failed(&candidates)
-            .map_or((0, false), |failed| (failed.count, failed.ran_out));
+        let now = Instant::now();
+        let (count, ran_out_before, until) =
+            state.failed(&candidates).map_or((0, false, now), |failed| {
+                (failed.count, failed.ran_out, failed.until)
+            });
         let (count, pause) = if ran_out && !ran_out_before {
             (count, Duration::ZERO)
         } else {
@@ -143,7 +149,8 @@ impl Kept {
             candidates,
             count,
             ran_out,
-            until: Instant::now() + pause,
+            // An attempt made at once may run out of time while they wait.
+            until: until.max(now + pause),
         });
     }
 }
@@ -161,7 +168,7 @@ pub(super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
 ) -> io::Result<Result<Found<'s, S, A>, Refusal>> {
     let candidates = Candidates::admitted(source, &mut *authorize, admission, job.limit());
     let recalled = candidates.and_then(|candidates| {
-        let chosen = kept.recall(&candidates)?;
+        let chosen = kept.recall(&candidates, job.queries.at_once)?;
         Ok((candidates, chosen))
     });
     let (candidates, chosen) = match recalled {
