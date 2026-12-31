@@ -423,8 +423,11 @@ public sealed partial class MainViewModelTests
         Assert.False(viewModel.HasGlobalBatteryPolicyDraft);
     }
 
-    [Fact]
-    public async Task LimitDiscardWithoutAClassifiedPowerSource_IgnoresTheRetainedProtectionDraft()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LimitDiscardWithoutAClassifiedPowerSource_IgnoresTheRetainedProtectionDraft(
+        bool dashboard)
     {
         var client = new FakeServiceClient();
         await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
@@ -445,11 +448,18 @@ public sealed partial class MainViewModelTests
         Assert.True(viewModel.HasBatteryProtectionProfileDraft);
         client.MutationOperations.Clear();
 
-        await Assert.IsType<AsyncRelayCommand>(viewModel.DiscardLaptopProfileDraftCommand)
-            .ExecuteAsync(null);
+        AsyncRelayCommand discard = Assert.IsType<AsyncRelayCommand>(dashboard
+            ? viewModel.DiscardProfileDraftCommand
+            : viewModel.DiscardLaptopProfileDraftCommand);
+        await discard.ExecuteAsync(null);
 
         Assert.Equal(["battery-policy:80"], client.MutationOperations);
         Assert.False(viewModel.HasGlobalBatteryPolicyDraft);
+        Assert.True(viewModel.HasBatteryProtectionProfileDraft);
+
+        // Without a limit to restore, the kept draft waits for its own source.
+        await discard.ExecuteAsync(null);
+        Assert.Equal(["battery-policy:80"], client.MutationOperations);
         Assert.True(viewModel.HasBatteryProtectionProfileDraft);
     }
 

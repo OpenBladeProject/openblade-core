@@ -8166,10 +8166,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private async Task DiscardProfileDraftAsync(object? parameter, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        PowerSource? source = activeProfileDraft.Source
-            ?? (HasDashboardProfileDifference && HasProfileSource
-                ? ProfilePowerSource
-                : null);
+        // The limit is shared by all profiles, so it can be restored while the
+        // power source is unclassified. Drafts kept for the last source must wait.
+        bool onlyBatteryPolicy = !HasProfileSource
+            && (HasGlobalBatteryPolicyDraft || HasGlobalBatteryPolicyDifference);
+        PowerSource? source = onlyBatteryPolicy
+            ? null
+            : activeProfileDraft.Source
+                ?? (HasDashboardProfileDifference && HasProfileSource
+                    ? ProfilePowerSource
+                    : null);
         if (source is null && pendingBatteryPolicy is null
             && !HasDashboardProfileDifference)
         {
