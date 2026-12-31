@@ -108,7 +108,9 @@ The user's status carries what the pad follows: the class and pad settings of
 the effective profile, the "If settings change outside OpenBlade" choice, whose
 upgrade notice must have been seen, and the lighting ownership choice. They are
 read from the user's store with the thermal policy, and never leave the
-Service.
+Service. The pad has a write admission of its own, so a status that shows the
+[saved settings while the laptop's writes are refused](windows-native-thermal-mutation.md#saved-settings-while-writes-are-refused)
+carries them too, from the first status on.
 
 As in managed, saved profiles that hold an entry managed
 `CoolingPadSettings.IsProfileEntry` refuses are refused as a whole, whether a
@@ -208,5 +210,6 @@ its two setters waits for it.
 | A lease names a process ID and start time, checked by lookup | The Service holds the process handle |
 | Ticks in low power and refuses each write | No tick in low power |
 
-Without a laptop the native reader admits, the requests work and the saved
-profile is not followed, because no user store is read there.
+Without a laptop the native reader admits, the requests work. The user's saved
+settings are read for the status, and the pad follows the profile once a status
+knows the power source.

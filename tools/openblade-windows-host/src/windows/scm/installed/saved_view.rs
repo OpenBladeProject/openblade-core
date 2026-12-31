@@ -184,6 +184,11 @@ impl Runtime {
             .showing_saved_settings();
         #[cfg(feature = "service-profile-triggers-v1")]
         let projected = projected.with_thermal_convergence(convergence);
+        // The pad has a write admission of its own, so it follows the profile
+        // while the laptop's writes are refused too.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let projected =
+            projected.with_cooling_pad_profile(super::super::cooling_pad::profile(&layer, query)?);
         #[cfg(feature = "service-fan-stop-v1")]
         let projected = self.project_fan_stop_read_only(projected, store, sid, session)?;
         #[cfg(feature = "service-lighting-v1")]

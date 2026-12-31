@@ -1686,6 +1686,14 @@ fn consoled(rig: &Rig) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
     (present, reads)
 }
 
+/// One origin tick, and whether it asked for the console user, as each
+/// reconciliation does. A status asks too, for the saved settings it shows.
+async fn tick_asks(rig: &Rig, reads: &AtomicUsize) -> bool {
+    let before = reads.load(Ordering::Acquire);
+    tick(rig).await;
+    reads.load(Ordering::Acquire) != before
+}
+
 /// The origin tick's pace between two reconciliations of a paused record.
 fn pace() -> std::time::Duration {
     crate::installed::readiness::thermal_mutation::Runtime::one_shot_tick_pace()
@@ -1723,7 +1731,9 @@ async fn the_first_origin_tick_reconciles_a_paused_record_at_startup() {
         "{:?}",
         entries(&restarted)
     );
-    assert_eq!(published_status(&restarted).await["message"], RECOVERED);
+    let shown = published_status(&restarted).await;
+    let message = shown["message"].as_str().unwrap();
+    assert!(message.starts_with(RECOVERED), "{message}");
     let thermal = restarted.set(2, value(1, 1)).await;
     assert_eq!(thermal["result"]["status"], 1, "{thermal}");
     tick(&restarted).await;
@@ -1936,8 +1946,7 @@ async fn a_pause_after_an_observation_cleared_one_is_read_at_the_next_tick() {
     let (present, reads) = consoled(&rig);
     present.store(false, Ordering::Release);
     pend(&rig).await;
-    tick(&rig).await;
-    assert_eq!(reads.load(Ordering::Acquire), 1);
+    assert!(tick_asks(&rig, &reads).await);
     status(&rig).await;
     assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
     present.store(true, Ordering::Release);
@@ -1969,16 +1978,13 @@ async fn an_in_flight_job_is_retried_at_the_pace_without_an_epoch_move() {
         (3, PENDING.into())
     );
     let epoch = rig.custody.lifecycle.active();
-    tick(&rig).await;
-    assert_eq!(reads.load(Ordering::Acquire), 1);
+    assert!(tick_asks(&rig, &reads).await);
     for _ in 0..5 {
-        tick(&rig).await;
+        assert!(!tick_asks(&rig, &reads).await, "within the pace");
     }
-    assert_eq!(reads.load(Ordering::Acquire), 1, "within the pace");
     rig.runtime.age_one_shot_tick(pace());
-    tick(&rig).await;
+    assert!(tick_asks(&rig, &reads).await, "retried past the pace");
     assert_eq!(rig.custody.lifecycle.active(), epoch);
-    assert_eq!(reads.load(Ordering::Acquire), 2, "retried past the pace");
     assert!(sent(&rig).is_empty());
 }
 

@@ -334,6 +334,34 @@ async fn the_active_profile_names_its_pad_settings() {
     rig.stop().await;
 }
 
+/// The pad writes under its own admission, so what refuses the laptop's writes
+/// leaves the pad the profile it follows.
+#[tokio::test]
+async fn a_status_without_a_write_capture_names_the_pad_settings() {
+    for refused in saved_view::EVERY {
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let mut document = files.document("profiles.json");
+        document["profiles"]["battery"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+        files.put("profiles.json", document);
+        files.commit_configuration();
+        let rig = Rig::new(files);
+        thermal_policy::on_battery(&rig, 3);
+        rig.request(request("setThermalControlPolicy", json!({"policy": 0})))
+            .await;
+        thermal_policy::observed(&rig, 2).await;
+        refused.enter(&rig);
+        let status = rig.get().await;
+        assert_eq!(status["status"]["writesBlocked"], true, "{refused:?}");
+        let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
+        let (source, settings) = policy.profile.expect("the class is known");
+        let battery = openblade_domain::profile_set::PowerSource::Battery;
+        assert_eq!(source, battery, "{refused:?}");
+        assert_eq!(settings.unwrap().fixed_rpm, 900, "{refused:?}");
+        rig.stop().await;
+    }
+}
+
 /// A fan request's own publication keeps the profile it resolved, so the pad
 /// does not fall back to its saved settings until the next status read.
 #[tokio::test]
