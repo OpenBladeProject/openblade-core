@@ -87,6 +87,9 @@ mod thermal_presets;
 mod unclassified_external;
 #[path = "unconfirmed_writes.rs"]
 mod unconfirmed_writes;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "user_switch.rs"]
+mod user_switch;
 #[path = "writes_blocked_reasons.rs"]
 mod writes_blocked_reasons;
 use crate::discovery::performance::{
@@ -207,6 +210,10 @@ struct MemoryFiles {
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
     /// The progress of the next journal row that takes this long, once.
     paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
+    /// The directory whose real writer lock an open store of these files
+    /// holds, as production's store holds its user's.
+    #[cfg(feature = "service-temporary-charge-v1")]
+    root: Option<Arc<user_switch::PrivateRoot>>,
 }
 const ROW_PUBLISHED: u8 = 100;
 impl MemoryFiles {
@@ -608,15 +615,25 @@ impl CustodialMemory {
         }
     }
 }
-/// The files of a second user's store as production's `CustodialFiles` has
-/// them: that user's own documents beside the journal every user shares.
-struct SecondUser {
+/// The files of one user's store as production's `CustodialFiles` has them:
+/// that user's own documents beside the journal every user shares.
+struct UserFiles {
     documents: MemoryFiles,
     shared: CustodialMemory,
+    #[cfg(feature = "service-temporary-charge-v1")]
+    _writer: Option<crate::installed::readiness::thermal_native::ProtectedFiles>,
 }
-/// The user of `SecondUser`, served once `Custody::second_user` holds files.
+/// The second user, served once `Custody::second_user` holds files.
 const SECOND_SID: &str = "S-1-5-21-111-222-333-1002";
-impl SecondUser {
+impl UserFiles {
+    fn open(documents: MemoryFiles, shared: CustodialMemory) -> io::Result<Self> {
+        Ok(Self {
+            #[cfg(feature = "service-temporary-charge-v1")]
+            _writer: documents.root.as_ref().map(|r| r.files()).transpose()?,
+            documents,
+            shared,
+        })
+    }
     fn holder(&self, name: &str) -> &dyn Files {
         if name.starts_with(CUSTODY_JOURNAL) {
             &self.shared
@@ -625,7 +642,7 @@ impl SecondUser {
         }
     }
 }
-impl Files for SecondUser {
+impl Files for UserFiles {
     fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         self.holder(name).read(name)
     }
@@ -634,6 +651,14 @@ impl Files for SecondUser {
     }
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         self.shared.reserve(expected, needed)
+    }
+    fn reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.shared.reserve_again(expected, needed, until)
     }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.holder(name).replace(name, expected, bytes)
@@ -1888,7 +1913,8 @@ impl Rig {
         let pool = port.clone();
         // Storage reaches the journal through custody, as `CustodialFiles` does.
         let custodial = CustodialMemory::new(files.clone(), custody.clone());
-        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
+        let own = UserFiles::open(files.clone(), custodial.clone()).unwrap();
+        let storage = Storage::open(Box::new(own), SID).unwrap();
         if stage {
             let stage = "thermal-mutation.journal.pending".into();
             files.bytes.lock().unwrap().insert(stage, b"{}".to_vec());
@@ -1918,6 +1944,7 @@ impl Rig {
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         let (guard_custody, guard_capture) = (fresh.clone(), capture.clone());
         let store_custody = custody.clone();
+        let own_files = files.clone();
         let open_store = move |sid: &str, _| {
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             if unrooted.load(Ordering::Acquire) {
@@ -1928,14 +1955,12 @@ impl Rig {
             }
             stores.select(sid, || {
                 store_custody.store_opens.lock().unwrap().push(sid.into());
-                if sid == SID {
-                    return Storage::open(Box::new(custodial.clone()), SID);
-                }
-                let documents = store_custody.second_user.lock().unwrap().clone();
-                let files = SecondUser {
-                    documents: documents.unwrap(),
-                    shared: custodial.clone(),
+                let documents = if sid == SID {
+                    own_files.clone()
+                } else {
+                    store_custody.second_user.lock().unwrap().clone().unwrap()
                 };
+                let files = UserFiles::open(documents, custodial.clone())?;
                 Storage::open(Box::new(files), sid)
             })
         };

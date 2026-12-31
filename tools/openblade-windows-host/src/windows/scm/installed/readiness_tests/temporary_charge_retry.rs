@@ -28,7 +28,7 @@ async fn message(r: &Rig) -> String {
 }
 /// Unplugs beside a competing controller: the cancel is refused before
 /// anything is sent.
-async fn refused_unplug(r: &Rig) {
+pub(super) async fn refused_unplug(r: &Rig) {
     r.custody.fresh_refuse.store(true, Ordering::Release);
     source_battery(r);
     origin_tick(r).await;
@@ -38,7 +38,7 @@ async fn paced_tick(r: &Rig) {
     r.runtime.end_cancel_pace_for_tests();
     origin_tick(r).await;
 }
-fn plug_in(r: &Rig) {
+pub(super) fn plug_in(r: &Rig) {
     r.port.state.lock().unwrap().actual = 15;
     r.metadata.store(0, Ordering::Release);
     notice(r, 10);
@@ -542,7 +542,7 @@ async fn a_stop_or_a_restart_leaves_the_charge_of_a_waiting_cancel_to_the_user()
 }
 
 /// Puts `sid` in `session` at the console, with a logon of its own.
-fn console(r: &Rig, session: u32, sid: &str) {
+pub(super) fn console(r: &Rig, session: u32, sid: &str) {
     r.custody
         .current_session
         .store(session as usize, Ordering::Release);
@@ -550,7 +550,7 @@ fn console(r: &Rig, session: u32, sid: &str) {
     r.custody.authentication.store(logon, Ordering::Release);
     *r.custody.current_sid.lock().unwrap() = sid.into();
 }
-fn caller(session: u32) -> Caller {
+pub(super) fn caller(session: u32) -> Caller {
     Caller {
         pid: Some(43),
         session,
@@ -559,7 +559,7 @@ fn caller(session: u32) -> Caller {
     }
 }
 /// A charge limit of `sid`, at the console in session 8 for the second user.
-async fn limit(r: &Rig, n: u32, sid: &str, percent: u8) -> Value {
+pub(super) async fn limit(r: &Rig, n: u32, sid: &str, percent: u8) -> Value {
     let session = if sid == SID { 7 } else { 8 };
     console(r, session, sid);
     let policy = battery_request(n, "setBatteryPolicy", json!({"chargeLimitPercent":percent}));
@@ -570,7 +570,7 @@ async fn own_off(r: &Rig, n: u32) -> Value {
     let off = battery_request(n, "setFullChargeOverride", json!(false));
     r.request(off).await["result"].clone()
 }
-fn opens(r: &Rig) -> Vec<String> {
+pub(super) fn opens(r: &Rig) -> Vec<String> {
     r.custody.store_opens.lock().unwrap().clone()
 }
 /// A rig that also serves `SECOND_SID` from the returned documents, whose
@@ -611,7 +611,8 @@ async fn another_users_store_that_does_not_open_leaves_the_first_users_in_use() 
     second.bytes.lock().unwrap().remove(RECOVERY);
     assert_eq!(limit(&r, 1050, SECOND_SID, 60).await["status"], 1);
     assert_eq!(limit(&r, 1052, SID, 75).await["status"], 1);
-    assert_eq!(opens(&r), [SECOND_SID, SECOND_SID, SID]);
+    // The test holds the first user's store, so they get that one back.
+    assert_eq!(opens(&r), [SECOND_SID, SECOND_SID]);
     origin_tick(&r).await;
     r.stop().await;
 }

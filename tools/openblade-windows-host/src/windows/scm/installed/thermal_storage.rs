@@ -961,6 +961,39 @@ impl Storage {
         {
             return Err(denied());
         }
+        let state = Self::read(files.as_ref(), user_sid, same_path)?;
+        Ok(Arc::new(Self {
+            #[cfg(test)]
+            battery_append_hook: Mutex::new(None),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            power_observer: std::sync::OnceLock::new(),
+            same_path,
+            user_sid: user_sid.into(),
+            files,
+            state: Mutex::new(state),
+        }))
+    }
+    /// Reads everything this store holds again, for its user's return after
+    /// another user: the other one's requests wrote the journal every user
+    /// shares, and managed too loads a returning user's configuration again
+    /// (`ActivateUserAsync`, ServiceControlRuntime.cs 1456-1487). What it then
+    /// holds is what a new store would, so whether something still held this
+    /// one makes no difference. A refused read changes nothing.
+    ///
+    /// Nothing still to settle is lost: an open row is in the journal, and an
+    /// owner of the fans or of a temporary charge keeps every other user out
+    /// (`Runtime::capture_scoped`), so it never waits through a return.
+    pub(super) fn reopen(&self) -> io::Result<()> {
+        let mut state = self.state.lock().map_err(|_| denied())?;
+        *state = Self::read(self.files.as_ref(), &self.user_sid, self.same_path)?;
+        Ok(())
+    }
+    /// What a store of `user_sid` holds once it has read its `files`.
+    fn read(
+        files: &dyn Files,
+        #[cfg_attr(not(feature = "service-profiles-v1"), allow(unused_variables))] user_sid: &str,
+        same_path: fn(&str, &str) -> bool,
+    ) -> io::Result<State> {
         for name in [
             "manual-overrides.json.pending",
             "thermal-mutation.journal.pending",
@@ -975,11 +1008,11 @@ impl Storage {
         // override document, then the journal. One that does admits those
         // two first, so a refused open does not rewrite the configuration.
         #[cfg(feature = "service-profiles-v1")]
-        let migration = profiles::plan_migration(files.as_ref(), user_sid, same_path)?;
+        let migration = profiles::plan_migration(files, user_sid, same_path)?;
         #[cfg(not(feature = "service-profiles-v1"))]
         let migration = None::<()>;
         if migration.is_none() {
-            aggregate(files.as_ref(), same_path)?;
+            aggregate(files, same_path)?;
         }
         let bytes = files.read(OVERRIDES)?;
         #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_mut))]
@@ -991,68 +1024,59 @@ impl Storage {
             crate::thermal_history::rows(journal.as_deref().unwrap_or_default(), |_, _| Ok(()))?.1;
         #[cfg(feature = "service-profiles-v1")]
         if let Some(migration) = migration {
-            migration.write(files.as_ref())?;
-            aggregate(files.as_ref(), same_path)?;
+            migration.write(files)?;
+            aggregate(files, same_path)?;
         }
         #[cfg(feature = "service-profiles-v1")]
         profiles::opened(user_sid);
         // Read last, and never a reason to refuse the open: a ledger that is
         // not authoritative closes convergence only.
         #[cfg(feature = "service-thermal-convergence-v1")]
-        let ledger = convergence::Ledger::load(files.as_ref(), user_sid);
-        Ok(Arc::new(Self {
-            #[cfg(test)]
-            battery_append_hook: Mutex::new(None),
-            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-            power_observer: std::sync::OnceLock::new(),
-            same_path,
-            user_sid: user_sid.into(),
-            files,
-            state: Mutex::new(State {
-                quarantined: false,
-                configuration_failed: false,
-                configuration_changed: false,
-                configuration_unread: false,
-                preparation_failed: false,
-                intent_append_failed: false,
-                // Only the store a fan change was written through looks at
-                // its open row (`fan_settlement`).
-                fan_reading: Some(SUBMITTED),
-                bytes,
-                document,
-                journal,
-                last,
-                appends: AppendTimes::default(),
-                temporary: None,
-                temporary_fan: None,
-                #[cfg(feature = "service-lighting-v1")]
-                lighting,
-                #[cfg(feature = "service-lighting-v1")]
-                temporary_lighting: None,
-                #[cfg(feature = "service-lighting-v1")]
-                temporary_lighting_generation: None,
-                generation: None,
-                #[cfg(any(
-                    feature = "service-profile-triggers-v1",
-                    feature = "service-lighting-policy-v1"
-                ))]
-                power: None,
-                #[cfg(feature = "service-power-observation-v1")]
-                classified: None,
-                #[cfg(feature = "service-power-observation-v1")]
-                classification: None,
-                temporary_generation: None,
-                temporary_fan_generation: None,
-                battery_limit: None,
-                battery_protection: None,
-                battery_temporary: None,
-                temporary_capacity: 0,
-                temporary_capacity_origin: None,
-                temporary_retry_capacity: 0,
-                #[cfg(feature = "service-thermal-convergence-v1")]
-                ledger,
-            }),
-        }))
+        let ledger = convergence::Ledger::load(files, user_sid);
+        Ok(State {
+            quarantined: false,
+            configuration_failed: false,
+            configuration_changed: false,
+            configuration_unread: false,
+            preparation_failed: false,
+            intent_append_failed: false,
+            // Only the store a fan change was written through looks at
+            // its open row (`fan_settlement`).
+            fan_reading: Some(SUBMITTED),
+            bytes,
+            document,
+            journal,
+            last,
+            appends: AppendTimes::default(),
+            temporary: None,
+            temporary_fan: None,
+            #[cfg(feature = "service-lighting-v1")]
+            lighting,
+            #[cfg(feature = "service-lighting-v1")]
+            temporary_lighting: None,
+            #[cfg(feature = "service-lighting-v1")]
+            temporary_lighting_generation: None,
+            generation: None,
+            #[cfg(any(
+                feature = "service-profile-triggers-v1",
+                feature = "service-lighting-policy-v1"
+            ))]
+            power: None,
+            #[cfg(feature = "service-power-observation-v1")]
+            classified: None,
+            #[cfg(feature = "service-power-observation-v1")]
+            classification: None,
+            temporary_generation: None,
+            temporary_fan_generation: None,
+            battery_limit: None,
+            battery_protection: None,
+            battery_temporary: None,
+            temporary_capacity: 0,
+            temporary_capacity_origin: None,
+            temporary_retry_capacity: 0,
+            #[cfg(feature = "service-thermal-convergence-v1")]
+            ledger,
+        })
     }
     pub(super) fn outstanding_fan(&self) -> bool {
         self.state

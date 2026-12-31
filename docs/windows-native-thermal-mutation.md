@@ -6445,6 +6445,18 @@ while the CustomPerformanceSettings remain unknown. The shared managed codec adm
 settings only for confirmed Custom observation; desired and requested Custom
 intent remains strict, and malformed present settings are rejected.
 
+Each user's store keeps that user's `configuration.writer-lock` for as long as
+anything holds the store, which can be long after another user took over: the
+view of the last battery change, a notice not published yet, the last fan change
+and the last capture each hold the store they were made with. The Service
+(`StoreCache`) therefore remembers the stores of earlier users without holding
+them. A returning user gets the one that is still held, read again as a new one
+is (`Storage::reopen`): the journal as the other user left it, and the saved
+settings without the temporary overrides, as managed's activation loads them. A
+refused read refuses the request and leaves the other user's store in use. A
+store that nothing holds any more is opened again. So no user ever has two
+stores, and the Service remembers no store that is gone.
+
 A machine-global thermal-mutation.journal lives under the SAME owner Store.
 Per-user configuration adapters route its I/O through retained ReadCustody, so a
 SID switch cannot bypass an earlier user's ambiguity. Each durable stage includes

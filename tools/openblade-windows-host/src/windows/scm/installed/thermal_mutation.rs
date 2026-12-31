@@ -46,7 +46,7 @@ use std::{
     io,
     rc::Rc,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -748,25 +748,51 @@ struct Factory {
     admit: Box<Admit>,
     store: Box<Select>,
 }
-/// The one open per-user store. Every user's store reads the same journal, so
-/// two of them would leave each other's copy stale.
+/// The one store in use, and those of earlier users that something still
+/// holds. Every user's store reads the same journal, so two in use would leave
+/// each other's copy stale; and a store keeps its user's writer lock while it
+/// lives, so a second one of that user could not open.
 #[derive(Default)]
-pub(super) struct StoreCache(RefCell<Option<(String, Arc<Storage>)>>);
+pub(super) struct StoreCache(RefCell<Stores>);
+#[derive(Default)]
+struct Stores {
+    current: Option<(String, Arc<Storage>)>,
+    /// One entry a user at most. A switch forgets the ones nothing holds.
+    earlier: Vec<(String, Weak<Storage>)>,
+}
 impl StoreCache {
-    /// The store of `sid`: the cached one, or what `open` gives, which
-    /// replaces the cached one only once it has opened.
+    /// The store of `sid`: the one in use, the one of its earlier turn while
+    /// something holds that, read again (`Storage::reopen`), or what `open`
+    /// gives. It replaces the one in use only once it has opened.
     pub(super) fn select(
         &self,
         sid: &str,
         open: impl FnOnce() -> io::Result<Arc<Storage>>,
     ) -> io::Result<Arc<Storage>> {
-        let mut cached = self.0.borrow_mut();
-        if let Some((_, store)) = cached.as_ref().filter(|(current, _)| current == sid) {
+        let mut stores = self.0.borrow_mut();
+        if let Some((_, store)) = stores.current.as_ref().filter(|(of, _)| of == sid) {
             return Ok(store.clone());
         }
-        let store = open()?;
-        *cached = Some((sid.to_owned(), store.clone()));
+        let held = stores.earlier.iter().find(|(of, _)| of == sid);
+        let store = match held.and_then(|(_, store)| store.upgrade()) {
+            Some(store) => {
+                store.reopen()?;
+                store
+            }
+            None => open()?,
+        };
+        let next = (sid.to_owned(), store.clone());
+        let last = stores.current.replace(next);
+        let last = last.map(|(of, store)| (of, Arc::downgrade(&store)));
+        stores.earlier.extend(last);
+        stores
+            .earlier
+            .retain(|(of, store)| of != sid && store.strong_count() > 0);
         Ok(store)
+    }
+    #[cfg(all(test, feature = "service-temporary-charge-v1"))]
+    pub(super) fn earlier_for_tests(&self) -> usize {
+        self.0.borrow().earlier.len()
     }
 }
 type ReleaseNotice = (
