@@ -488,17 +488,28 @@ mod battery {
 
     /// Request 2, a limit of 70 over 60, without an acknowledgement.
     async fn cut() -> (Rig, [u8; 2]) {
+        cut_after(false).await
+    }
+    /// The same, or `acknowledged` and then read as a third limit.
+    async fn cut_after(acknowledged: bool) -> (Rig, [u8; 2]) {
         let rig = fan_rig(BALANCED, 0);
         let limit = |n, limit: u8| {
             battery_request(n, "setBatteryPolicy", json!({"chargeLimitPercent":limit}))
         };
         assert_eq!(rig.request(limit(1, 60)).await["result"]["status"], 1);
         let old = rig.port.state.lock().unwrap().battery_raw;
-        rig.port.state.lock().unwrap().battery_bad_ack = true;
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            s.battery_bad_ack = !acknowledged;
+            if acknowledged {
+                s.battery_replies = [old, 0xc1].into();
+            }
+        }
         let out = rig.request(limit(2, 70)).await;
         assert_eq!(out["result"]["status"], 2, "{out}");
         rig.port.state.lock().unwrap().battery_bad_ack = false;
-        assert_eq!(chain(&rig, 2), [0, 60]);
+        let rows: &[u64] = if acknowledged { &[0, 60, 61] } else { &[0, 60] };
+        assert_eq!(chain(&rig, 2), rows);
         let new = request_rows(&rig, 2)[0]["battery"]["target"]
             .as_u64()
             .unwrap() as u8;
@@ -556,9 +567,9 @@ mod battery {
     /// next one comes when that time has passed, without the usual wait.
     #[tokio::test]
     async fn the_earlier_charge_limit_counts_only_after_the_confirmation_window() {
-        for landed in [true, false] {
+        for (acknowledged, landed) in [(true, true), (true, false), (false, true), (false, false)] {
             let before = Instant::now();
-            let (rig, [old, new]) = cut().await;
+            let (rig, [old, new]) = cut_after(acknowledged).await;
             let (rows, said) = (fan_rows(&rig), reason(&rig));
             rig.port.state.lock().unwrap().battery_raw = old;
             look(&rig).await;
@@ -577,7 +588,8 @@ mod battery {
             let read = if landed { new } else { old };
             rig.port.state.lock().unwrap().battery_raw = read;
             look(&rig).await;
-            assert_eq!(last(&rig)["reconciled"], reading(60, [[read, 0]; 2]));
+            let of = if acknowledged { 61 } else { 60 };
+            assert_eq!(last(&rig)["reconciled"], reading(of, [[read, 0]; 2]));
             assert!(!rig.storage.pending(), "{landed}");
             assert_eq!(saved(&rig).limit, if landed { 70 } else { 60 });
             rig.stop().await;

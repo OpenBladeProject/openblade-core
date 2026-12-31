@@ -228,7 +228,8 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
 
 /// An exit whose own last reading showed another mode than it wrote had left
 /// HyperBoost. One that is on afterwards is not OpenBlade's: a look closes the
-/// row as unchanged, and no boundary leaves it.
+/// row as unchanged, and no boundary leaves it. Balanced is no value to close an
+/// exit to another mode of the external profile on, since it never wrote it.
 #[tokio::test]
 async fn an_exit_read_as_out_ends_the_ownership() {
     for lifecycle in [false, true] {
@@ -246,11 +247,15 @@ async fn an_exit_read_as_out_ends_the_ownership() {
             assert_eq!(out["result"]["status"], 2, "{out}");
         }
         left_open(&rig, 4);
-        {
-            let mut state = rig.port.state.lock().unwrap();
-            (state.reads_after, state.selectors) = (None, [SELECTOR_HYPERBOOST; 2]);
+        rig.port.state.lock().unwrap().reads_after = None;
+        if !lifecycle {
+            assert_eq!(selectors(&rig), [SELECTOR_PERFORMANCE; 2]);
+            rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+            look(&rig).await;
+            left_open(&rig, 4);
         }
-        look(&rig).await;
+        rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
+        look_again(&rig).await;
         assert_eq!(journal(&rig).last().unwrap()["progress"], 90);
         assert!(!pending(&rig), "{lifecycle}");
         let from = sent(&rig);
@@ -322,6 +327,30 @@ async fn an_exit_cut_on_its_way_to_a_battery_mode_closes_at_its_balanced() {
             );
         }
     }
+}
+
+/// Balanced is that intermediate state only on the way out of HyperBoost: a
+/// change from another mode to a battery mode never wrote it.
+#[tokio::test]
+async fn balanced_closes_no_change_to_a_battery_mode_from_another_mode() {
+    let rig = applied_game().await;
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.fail_write = Some(state.writes + 2);
+    }
+    unplug(&rig);
+    tick(&rig).await;
+    left_open(&rig, 3);
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        (state.fail_write, state.selectors) = (None, [SELECTOR_BALANCED; 2]);
+    }
+    look(&rig).await;
+    left_open(&rig, 3);
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_PERFORMANCE; 2];
+    look_again(&rig).await;
+    assert!(!pending(&rig));
+    rig.stop().await;
 }
 
 /// A look at another request's row owes nothing for an earlier exit of the

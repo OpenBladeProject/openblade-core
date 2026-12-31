@@ -204,8 +204,8 @@ pub(super) struct BatteryPermit {
     drift: Arc<Mutex<thermal_drift::Tracker>>,
     prepared: AtomicBool,
     confirmed: AtomicBool,
-    // When the limit's setter was last known not to have ended: its journaled
-    // intent, its acknowledgement, or the worker's end without one.
+    // When the limit's setter ended at the latest: its acknowledgement, or the
+    // worker's end without one.
     #[cfg(feature = "service-fan-mutation-v2")]
     setter_at: Mutex<Option<Instant>>,
     joined: AtomicBool,
@@ -634,7 +634,7 @@ impl Permit for BatteryPermit {
             self.prepared.store(true, Ordering::Release);
         }
         #[cfg(feature = "service-fan-mutation-v2")]
-        if matches!(progress, 60 | 61) {
+        if progress == 61 {
             self.note_setter();
         }
         #[cfg(feature = "service-profile-triggers-v1")]
