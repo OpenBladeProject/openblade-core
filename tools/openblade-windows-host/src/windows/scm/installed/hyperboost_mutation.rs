@@ -347,6 +347,9 @@ pub(super) struct Step {
     /// it applies.
     #[cfg(feature = "service-profile-triggers-v1")]
     restored: Option<RestoredSlot>,
+    /// A lifecycle exit, which nobody asked for.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) lifecycle: bool,
 }
 /// The saved intent an explicit exit restores, as its fresh reading resolved
 /// it (managed `ResolveHyperBoostExitIntent`).
@@ -381,6 +384,8 @@ impl Step {
             path: Path::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             restored: None,
+            #[cfg(feature = "service-profile-triggers-v1")]
+            lifecycle: false,
         }
     }
     /// An explicit request's step. An exit keeps the slot from which the
@@ -415,7 +420,10 @@ impl Step {
     /// A lifecycle exit, with the `Exited` slot its caller keeps.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn lifecycle(probes: Probes) -> (Self, Exited) {
-        let step = Self::new(false, probes);
+        let step = Self {
+            lifecycle: true,
+            ..Self::new(false, probes)
+        };
         let exited = step.exited.clone();
         (step, exited)
     }
@@ -813,6 +821,29 @@ const EXIT_STEP: &str = "hyperboost";
 
 #[cfg(feature = "service-profile-triggers-v1")]
 impl Runtime {
+    /// `exit_owned_hyperboost_locked` for `caller` of `sid`, with no
+    /// reconciliation before it.
+    #[cfg(all(test, feature = "service-temporary-charge-v1"))]
+    pub(in super::super) async fn lifecycle_exit_for_tests(
+        &self,
+        mailbox: &MailboxSource,
+        (caller, sid): (Caller, &str),
+        storage: &Storage,
+        status: Snapshot,
+    ) -> Option<Outcome> {
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let exit = Exit {
+            caller,
+            sid,
+            request: "aaaaaaaa-bbbb-cccc-eeee-000000001300",
+            storage,
+            deadline,
+            bound: deadline,
+            status,
+        };
+        let done = self.exit_owned_hyperboost_locked(mailbox, exit).await;
+        done.unwrap().map(|exit| exit.stepped.outcome)
+    }
     /// Managed's exit of owned HyperBoost at the battery boundary of a
     /// reconciliation (`ExitOwnedHyperBoostForPowerSourceTransitionAsync`),
     /// under the held gate. `None`
