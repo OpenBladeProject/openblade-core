@@ -608,6 +608,57 @@ impl CustodialMemory {
         }
     }
 }
+/// The files of a second user's store as production's `CustodialFiles` has
+/// them: that user's own documents beside the journal every user shares.
+struct SecondUser {
+    documents: MemoryFiles,
+    shared: CustodialMemory,
+}
+/// The user of `SecondUser`, served once `Custody::second_user` holds files.
+const SECOND_SID: &str = "S-1-5-21-111-222-333-1002";
+impl SecondUser {
+    fn holder(&self, name: &str) -> &dyn Files {
+        if name.starts_with(CUSTODY_JOURNAL) {
+            &self.shared
+        } else {
+            &self.documents
+        }
+    }
+}
+impl Files for SecondUser {
+    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        self.holder(name).read(name)
+    }
+    fn read_release(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        self.holder(name).read_release(name)
+    }
+    fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
+        self.shared.reserve(expected, needed)
+    }
+    fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        self.holder(name).replace(name, expected, bytes)
+    }
+    fn replace_cleanup(
+        &self,
+        name: &str,
+        scope: CleanupScope,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.shared.replace_cleanup(name, scope, expected, bytes)
+    }
+    fn replace_retired(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        self.shared.replace_retired(name, expected, bytes)
+    }
+    #[cfg(feature = "service-profiles-v1")]
+    fn remove(&self, name: &str, expected: &[u8]) -> io::Result<()> {
+        self.holder(name).remove(name, expected)
+    }
+    #[cfg(feature = "service-profiles-v1")]
+    fn discard_stage(&self, name: &str) -> io::Result<()> {
+        self.holder(name).discard_stage(name)
+    }
+}
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
 /// The progress of the journal's last row.
 fn last_progress(journal: &[u8]) -> Option<u64> {
@@ -721,6 +772,11 @@ struct Custody {
     // The next captures open a second Storage over the same files, as a
     // per-user cache eviction would.
     other_storage: AtomicBool,
+    // The documents of `SECOND_SID`, whom the rig serves while it is the
+    // console's user (`current_sid`). None: only `SID` is served.
+    second_user: StdMutex<Option<MemoryFiles>>,
+    // Whose store the rig opened, in order, after `SID`'s first.
+    store_opens: StdMutex<Vec<String>>,
     generation: AtomicU8,
     authentication: AtomicUsize,
     live: AtomicBool,
@@ -818,6 +874,8 @@ impl Custody {
             scoped_fresh: AtomicBool::new(false),
             pinned_fresh: AtomicBool::new(false),
             other_storage: AtomicBool::new(false),
+            second_user: StdMutex::default(),
+            store_opens: StdMutex::default(),
             generation: AtomicU8::new(7),
             authentication: AtomicUsize::new(1),
             port: port.state.clone(),
@@ -1776,10 +1834,18 @@ impl Rig {
         if let Some(failures) = journal {
             *custody.journal_failures.lock().unwrap() = failures.into();
         }
-        let persisted = files.clone();
+        let first = files.clone();
+        let console = custody.me.clone();
         port.state.lock().unwrap().before_write = Some(Arc::new(move |_number| {
+            // The journal is every user's; the saved intent is the writer's.
+            let second = console
+                .upgrade()
+                .and_then(|c| c.second_user.lock().unwrap().clone())
+                .filter(|_| *console.upgrade().unwrap().current_sid.lock().unwrap() == SECOND_SID);
+            let writer = if second.is_some() { SECOND_SID } else { SID };
+            let persisted = second.unwrap_or_else(|| first.clone());
             // Battery overrides are memory-scoped, not manual-overrides fields.
-            let journal = persisted.read("thermal-mutation.journal").unwrap().unwrap();
+            let journal = first.read("thermal-mutation.journal").unwrap().unwrap();
             let mut rows = journal.split(|b| *b == b'\n').filter(|s| !s.is_empty());
             let last = rows.next_back().unwrap();
             let entry: Value = serde_json::from_slice(last).unwrap();
@@ -1815,7 +1881,7 @@ impl Rig {
                 });
                 assert!(follows, "{entry} after {prior}");
             }
-            assert_eq!(entry["user_sid"], SID);
+            assert_eq!(entry["user_sid"], writer);
         }));
         let read = port.clone();
         let write = port.clone();
@@ -1835,7 +1901,8 @@ impl Rig {
                 quarantine: Box::new(move |ids| pool.quarantine(ids)),
             },
         );
-        let other_files = custodial;
+        let stores = crate::installed::readiness::thermal_mutation::StoreCache::default();
+        stores.select(SID, || Ok(storage.clone())).unwrap();
         #[cfg(feature = "service-fan-mutation-v2")]
         let retained_storage = storage.clone();
         let fresh = custody.clone();
@@ -1850,12 +1917,34 @@ impl Rig {
         let unrooted = store_unavailable.clone();
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         let (guard_custody, guard_capture) = (fresh.clone(), capture.clone());
-        let runtime = Runtime::injected(&mailbox, move |sid, session, _, admission| {
-            calls.fetch_add(1, Ordering::AcqRel);
+        let store_custody = custody.clone();
+        let open_store = move |sid: &str, _| {
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             if unrooted.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
+            if store_custody.other_storage.load(Ordering::Acquire) {
+                return Storage::open(Box::new(custodial.clone()), SID);
+            }
+            stores.select(sid, || {
+                store_custody.store_opens.lock().unwrap().push(sid.into());
+                if sid == SID {
+                    return Storage::open(Box::new(custodial.clone()), SID);
+                }
+                let documents = store_custody.second_user.lock().unwrap().clone();
+                let files = SecondUser {
+                    documents: documents.unwrap(),
+                    shared: custodial.clone(),
+                };
+                Storage::open(Box::new(files), sid)
+            })
+        };
+        let admit = move |sid: &str,
+                          session: u32,
+                          _,
+                          admission: crate::installed::readiness::thermal_mutation::Capture|
+              -> io::Result<Arc<dyn Fresh>> {
+            calls.fetch_add(1, Ordering::AcqRel);
             if capture.load(Ordering::Acquire) {
                 return Err(
                     crate::installed::readiness::thermal_mutation::fatal_admission(
@@ -1863,7 +1952,12 @@ impl Rig {
                     ),
                 );
             }
-            if sid != SID || session as usize != fresh.current_session.load(Ordering::Acquire) {
+            let served = if fresh.second_user.lock().unwrap().is_some() {
+                *fresh.current_sid.lock().unwrap() == sid
+            } else {
+                sid == SID
+            };
+            if !served || session as usize != fresh.current_session.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             // Production's storage capture pins no epoch; its model is the
@@ -1878,7 +1972,7 @@ impl Rig {
                     );
                 }
                 let proof = tfc_corrections::CapturedStorage::new(fresh.clone(), session)?;
-                return Ok((storage.clone(), Arc::new(proof)));
+                return Ok(Arc::new(proof));
             }
             // Production's preferences capture checks the session identity
             // alone (`PreferencesGuard::capture`, the SID and session check
@@ -1888,7 +1982,7 @@ impl Rig {
                 feature = "service-lighting-policy-v1"
             ))]
             if admission == crate::installed::readiness::thermal_mutation::Capture::Preferences {
-                return Ok((storage.clone(), fresh.clone()));
+                return Ok(fresh.clone());
             }
             // A frame capture admits a locked console session (Q7,
             // `FrameGuard`), and so does the automatic lighting capture
@@ -1941,9 +2035,9 @@ impl Rig {
                     session,
                 };
                 proof.authorize().ok_or(io::ErrorKind::PermissionDenied)?;
-                return Ok((storage.clone(), Arc::new(proof)));
+                return Ok(Arc::new(proof));
             }
-            let proof: Arc<dyn Fresh> = if fresh.pinned_fresh.load(Ordering::Acquire) {
+            Ok(if fresh.pinned_fresh.load(Ordering::Acquire) {
                 Arc::new(PinnedFresh::new(fresh.clone())?)
             } else if fresh.scoped_fresh.load(Ordering::Acquire) {
                 if !locked_ok && fresh.console_locked.load(Ordering::Acquire) {
@@ -1955,12 +2049,9 @@ impl Rig {
                 Arc::new(tfc_corrections::CapturedFresh::new(fresh.clone(), session)?)
             } else {
                 fresh.clone()
-            };
-            if fresh.other_storage.load(Ordering::Acquire) {
-                return Ok((Storage::open(Box::new(other_files.clone()), SID)?, proof));
-            }
-            Ok((storage.clone(), proof))
-        });
+            })
+        };
+        let runtime = Runtime::injected(&mailbox, admit, open_store);
         #[cfg(feature = "service-battery-policy-v1")]
         let battery_clock = runtime.battery_clock_for_tests();
         let entered = runtime.entered.clone();

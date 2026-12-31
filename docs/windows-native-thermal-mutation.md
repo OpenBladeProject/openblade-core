@@ -293,14 +293,16 @@ another setting in the Power Mode Control byte. Battery evidence has already
 ended the user's wish, and the desired state stays that way. The enable keeps
 its ownership, its reserved cancel IDs and its journal room, so every other
 writer still leaves room for the cancel. The warning is published once and says
-what the user can do. The cancel is tried again
+what the user can do; it asks to close other control apps only when a competing
+controller refused the cancel. The cancel is tried again
 
 - at the next power, session or resume notice that finds the laptop on battery;
   and
-- while it stays on battery, 15 seconds after an attempt that sent nothing. An
-  attempt that sent doubles that pause: 15, 30, 60 and 120 seconds. An attempt
-  that is not admitted reads no firmware and uses no transaction ID, so it is
-  not counted.
+- while it stays on battery, after a pause: 15 seconds as long as at most one
+  attempt has sent anything, then 30, 60 and 120 seconds after the second,
+  third and fourth that did. An attempt that is not admitted waits the pause
+  the last one that sent has set. It reads no firmware and uses no transaction
+  ID, so it is not counted.
 
 Each attempt takes the full fresh admission. The wait ends as follows:
 
@@ -314,15 +316,34 @@ Each attempt takes the full fresh admission. The wait ends as follows:
 | External power | No attempt and no firmware read until the next unplug |
 | Suspend and low power | No attempt; the resume tries at once |
 | Another setting's write is in doubt | No attempt until the journal is reconciled; the status names that write |
-| Another session at the console | Waits; the return of the session that enabled the charge tries again |
-| Another user or session is admitted for a change | Given up, so that user is not refused behind it |
-| The enabling logon, its store or the Service's owner generation is gone | Given up |
+| Another session at the console | Waits; the return of the session that enabled the charge tries again. A status, an application report, a saved setting and OpenBlade's own reconciliation of that session end nothing |
+| Another user or session asks for a change that writes, and is admitted | Given up before that user's store is opened, so that user is not refused behind it |
+| The same while a write is in doubt | That request is refused, and the wait stays: no user can write until the journal is reconciled |
+| The enabling session is admitted again with another logon, store or owner generation | Given up |
+| The enabling user signed out | Waits, since the session is refused and not replaced; no firmware is read |
 | Stop, a crash or a restart | Nothing is written; the charge stays on until the user turns it off, since the reserved IDs are no authority for a new process |
 
 Managed ends the charge at its next transition on either power source. Native
 does not on external power, because its journal admits an automatic cancel
 only with a Battery reading. The warning therefore asks the user to turn the
 charge off if they plug in first.
+
+The requests that write are the performance, fan, HyperBoost, Fan Stop, GPU
+clock, battery, lighting and one-shot laptop controls, a profile save and
+`reapplyChangedSettings`. Until another user sends one of them, everything else
+of that user that needs their store is refused: their saved settings are not
+shown, and a request that only saves a setting fails.
+
+Two limits are known:
+
+- A cancel that succeeds after waiting does not run the profile's battery step
+  again. The cancel changes the full-charge flag alone, so the charge limit the
+  firmware already holds applies again, and the profile's battery settings are
+  written at the next trigger, such as plugging in.
+- An attempt that failed before its Prepared row leaves nothing in the journal,
+  so a restarted Service does not know the transaction IDs it sent. Those are
+  readings only, two for each attempt with fresh IDs and at most eight for one
+  enable. No setter's ID is ever unknown.
 
 The order of the intent row and the setter's checkpoint stays as it is:
 checkpoint, row 70, then the setter's own pre-send checkpoint, then the send.
