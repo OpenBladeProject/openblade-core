@@ -16,7 +16,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         + "Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.";
     private const string InUse = "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. "
         + "Run this installer again. If this happens again, restart the computer and try again.";
-    private const string Unfinished = "Setup has not finished setting damaged records of another OpenBlade version aside. Nothing was changed. Run this installer again.";
+    private const string Unfinished = "Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again.";
     private static readonly NativeSetAsideNote Note = new("0123456789abcdef0123456789abcdef", "2026-12-30T10:00:00Z", "damaged:current.bin");
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();

@@ -448,7 +448,7 @@ public sealed partial class ServiceControlRuntimeTests
     // promises them for later, but nothing follows an Apply that failed.
     [Theory]
     [InlineData(true, "HyperBoost is on, so the performance mode and the fans were not changed.")]
-    [InlineData(null, "OpenBlade could not read HyperBoost, so the performance mode and the fans were not changed.")]
+    [InlineData(null, "OpenBlade could not check whether HyperBoost is on, so the performance mode and the fans were not changed.")]
     public async Task SetAside_ApplyWithHyperBoostPromisesNothing(bool? active, string expected)
     {
         (TestContext context, _) = await StartHeldAsync(left: LeftBehind with { HyperBoostActive = active });

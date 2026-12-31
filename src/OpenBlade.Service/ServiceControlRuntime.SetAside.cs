@@ -225,7 +225,7 @@ public sealed partial class ServiceControlRuntime
         { return applied.Message; }
         return applied.Message.Replace(performance.Message, hyperBoost == true
                 ? "HyperBoost is on, so the performance mode and the fans were not changed."
-                : "OpenBlade could not read HyperBoost, so the performance mode and the fans were not changed.", StringComparison.Ordinal)
+                : "OpenBlade could not check whether HyperBoost is on, so the performance mode and the fans were not changed.", StringComparison.Ordinal)
             .Replace($" {fans.Message}", "", StringComparison.Ordinal);
     }
 
