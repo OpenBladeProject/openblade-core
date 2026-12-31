@@ -342,6 +342,22 @@ internal sealed class ActiveProfileDraftState
         OriginalLaptopBehavior = null;
     }
 
+    // Puts back a protection change that a finishing save or restore did not
+    // cover. Unlike Stage, this works while the power source is unclassified.
+    public bool RestageBatteryProtection(ProfileSet profiles, PowerSource source, bool enabled)
+    {
+        if (source is not (PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC)
+            || Source is { } draftSource && draftSource != source
+            || GetProfile(profiles, source).EffectiveBatteryProtectionEnabled == enabled)
+        {
+            return false;
+        }
+
+        Source = source;
+        BatteryProtectionEnabled = enabled;
+        return true;
+    }
+
     public void Clear(ProfileDraftGroup group)
     {
         switch (group)
