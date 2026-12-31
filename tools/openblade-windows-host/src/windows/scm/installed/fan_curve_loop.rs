@@ -46,7 +46,8 @@
 //! transaction IDs, which a step every second would use up in minutes. The
 //! runs keep sampling meanwhile, so the first step after the device answers
 //! again, at most 15 s later, carries the current target or the fail-safe
-//! maximum. A silent device could not have taken that write either.
+//! maximum. A silent device could not have taken that write either. A return of
+//! the fans does not wait for this: its own intervals end at 30 s, twice as long.
 //!
 //! # Deviations
 //!
