@@ -28,7 +28,7 @@ public sealed class SetupHistoryCompatibilityTests : IDisposable
         {
             PinnedPredecessorMailboxRecovery.Resolve(files, native, _ =>
             {
-                using var cached = WindowsManagedMailboxPackage.OpenCachedHistorical(files, original.Managed.PackageDigest, original.Managed.VerificationProjection);
+                using var cached = LocalDevNativePackages.OpenCachedManagedHistorical(files, original.Managed.PackageDigest, original.Managed.VerificationProjection);
                 Assert.Equal(original.Managed.EnrollmentDigest, cached.EnrollmentDigest);
             });
         }

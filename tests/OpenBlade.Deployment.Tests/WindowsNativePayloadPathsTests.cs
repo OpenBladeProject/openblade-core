@@ -74,12 +74,12 @@ public sealed class WindowsNativePayloadPathsTests : IDisposable
             file => [.. file == WindowsNativeRoleInventory.FileName(WindowsNativeRole.Service) ? service : agent])];
         byte[] bundle = WindowsNativeInventoryBurnExtractorTests.SeparateBundle(inventory, service, agent, Managed);
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bundle, build.SourceRevision);
-        var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+        var release = OpenBladeLocalDevRelease.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
         var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(files.Root, "package.exe");
         File.WriteAllBytes(path, bundle);
 
-        using var package = await WindowsNativePackage.OpenLocalDevAsync(files.OpenFile(path), files, signed.ManifestBytes,
+        using var package = await LocalDevNativePackages.OpenNativeAsync(files.OpenFile(path), files, signed.ManifestBytes,
             signed.SignatureBytes, NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy),
             CancellationToken.None);
 

@@ -164,8 +164,8 @@ pub(in crate::installed) struct Lasting {
     /// (`Storage::row_left_open`): what the next start calls
     /// `Unclean::ThermalUnsettled`.
     pub(in crate::installed) row_open: bool,
-    /// The saved settings were not stored, or changed outside this process
-    /// (`Storage::configuration_held`).
+    /// The saved settings were refused at open, were not stored, or changed
+    /// outside this process (`Storage::configuration_held`).
     pub(in crate::installed) settings_held: bool,
     /// A record of a change was not stored (`Storage::journal_held`) or not
     /// settled (`ReadSource::unsettled`, which no other store replaces),
@@ -236,6 +236,52 @@ pub(in crate::installed) fn clean_end(
     Ok(CleanEnd(()))
 }
 
+/// Whether the journal names a HyperBoost entry the process holding `owner`
+/// must not take over after a clean end: any, unless the process right before
+/// it in this generation `epoch`, whose launch is `latest`
+/// (`InstalledPackage::latest_launch`), held the write lease, retired it and
+/// is among the `undrained`.
+///
+/// Its Stop then failed, and a Stop that leaves OpenBlade's own HyperBoost on
+/// always does (`Runtime::stop_hyperboost`). A Stop that succeeded left none
+/// on. If the entry is still in the journal, a reading had shown firmware out
+/// of HyperBoost and the settlement was not recorded
+/// (`Runtime::settle_ownership`): a full segment, a store in doubt, a file
+/// somebody held. A process that never got the lease leaves the entry whatever
+/// it read, and nothing durable says what that was. In each of these a
+/// HyperBoost seen now may have been entered outside OpenBlade, so this process
+/// leaves it alone and settles the entry. Another generation's entry is left
+/// alone too, since that generation's launches are not read. A journal that
+/// cannot be read passes nothing on. After an end that was not clean this
+/// process writes nothing, and its Stop names the HyperBoost it cannot exit.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+pub(in crate::installed) fn hyperboost_disowned(
+    clean_end: &Result<CleanEnd, Unclean>,
+    (latest, undrained): (Option<&str>, &Undrained),
+    epoch: &str,
+    owner: &Store,
+) -> bool {
+    if clean_end.is_err() {
+        return false;
+    }
+    let entry = owner.journal_at_start(false).and_then(|tail| {
+        crate::thermal_history::hyperboost_owner(tail.as_deref().unwrap_or_default())
+    });
+    match entry {
+        Ok(None) => false,
+        Ok(Some(_)) => !owner.last.as_ref().is_some_and(|last| {
+            last.phase == Phase::Retired
+                && last.epoch == epoch
+                && Some(last.process.as_str()) == latest
+                && undrained.holds(&last.process)
+        }),
+        Err(_) => true,
+    }
+}
+
 /// A fold of earlier records, and what a failure of it is called.
 pub(in crate::installed) type Fold<'a> = (&'a str, &'a dyn Fn(&CleanEnd) -> io::Result<()>);
 
@@ -298,24 +344,26 @@ impl Store {
     /// What the thermal journal holds in doubt, as Setup's retirement reads
     /// it (`WindowsNativeThermalHistory.Read` and `Rows` with
     /// `requireSettled`). Every failed read is doubt.
-    ///
-    /// The process looks only once, so a file that somebody has open for a
-    /// moment is read again until the start's time is over.
     fn journal_in_doubt(&self) -> Option<Unclean> {
-        let until = Instant::now() + START_TIME;
-        let read = |pending| {
-            while_held(until, thermal_history_store::held_elsewhere, || {
-                self.journal_read_release(pending)
-            })
-        };
-        if !matches!(read(true), Ok(None)) {
+        if !matches!(self.journal_at_start(true), Ok(None)) {
             return Some(Unclean::ThermalStage);
         }
         // The whole history is authenticated and nothing is published.
-        let Ok(tail) = read(false) else {
+        let Ok(tail) = self.journal_at_start(false) else {
             return Some(Unclean::ThermalHistory);
         };
         rows_in_doubt(&tail.unwrap_or_default())
+    }
+
+    /// The journal, or its stage, for a decision the process makes only once:
+    /// a file that somebody has open for a moment is read again until the
+    /// start's time is over.
+    fn journal_at_start(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
+        while_held(
+            Instant::now() + START_TIME,
+            thermal_history_store::held_elsewhere,
+            || self.journal_read_release(pending),
+        )
     }
 }
 

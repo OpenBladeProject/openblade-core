@@ -846,6 +846,142 @@ fn every_reason_says_what_is_off_and_what_to_do() {
     }
 }
 
+/// An entry of HyperBoost stays OpenBlade's for the next process only when the
+/// one right before it held the write lease and retired it: that one would
+/// have settled the entry if it had read HyperBoost off. After any other start
+/// nothing says what was read, and the entry is not taken over.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[test]
+fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
+    let entered = |pid| {
+        let row = String::from_utf8(request(&nonce(EPOCH, pid), 1, CONFIRMED)).unwrap();
+        row.replace("\"destination\":1", "\"destination\":100")
+    };
+    /// The process whose run stays open.
+    const OPEN: u64 = 4;
+    /// The process whose Stop succeeded and left its drain record.
+    const DRAINED: (u64, bool) = (5, true);
+    /// The process that ended between the records of its activation.
+    const RESERVED: u64 = 6;
+    for (name, later, epoch, named, disowned) in [
+        (
+            "the entering process right before",
+            &[][..],
+            EPOCH,
+            true,
+            false,
+        ),
+        (
+            "one that ended with its Stop",
+            &[DRAINED],
+            EPOCH,
+            true,
+            true,
+        ),
+        (
+            "one that held the lease between",
+            &[(2, true)],
+            EPOCH,
+            true,
+            false,
+        ),
+        (
+            "one without the lease between",
+            &[(2, false)],
+            EPOCH,
+            true,
+            true,
+        ),
+        (
+            "the last of two without the lease",
+            &[(2, true), (3, false)],
+            EPOCH,
+            true,
+            true,
+        ),
+        (
+            "one that never retired",
+            &[(OPEN, true)],
+            EPOCH,
+            true,
+            false,
+        ),
+        (
+            "one that only reserved its run",
+            &[(RESERVED, true)],
+            EPOCH,
+            true,
+            true,
+        ),
+        ("another generation", &[], '5', true, true),
+        ("a clock that went back", &[], EPOCH, false, true),
+    ] {
+        let root = OwnerRoot::new("hyperboost-passes");
+        let entry = entered(1);
+        let run = |pid, journal: Option<&str>| {
+            let mut store = root.store().unwrap();
+            if pid == RESERVED {
+                let record = store.admit_reservation(reservation(EPOCH, pid)).unwrap();
+                store.publish(record, record_end(), Holder::Leave).unwrap();
+                return;
+            }
+            store.activate_injected(reservation(EPOCH, pid)).unwrap();
+            if let Some(journal) = journal {
+                store.journal_replace(None, journal.as_bytes()).unwrap();
+            }
+            if pid != OPEN {
+                store.retire_unhurried().unwrap();
+            }
+        };
+        run(1, Some(&entry));
+        let mut latest = 1;
+        for (pid, leased) in later {
+            if *leased {
+                run(*pid, None);
+            }
+            latest = *pid;
+        }
+        let latest = named.then(|| reservation(EPOCH, latest).process);
+        let mut store = root.store().unwrap();
+        let undrained: Vec<_> = (1..=RESERVED)
+            .filter(|pid| *pid != DRAINED.0)
+            .map(|pid| reservation(EPOCH, pid).process)
+            .collect();
+        let undrained: Vec<_> = undrained.iter().map(String::as_str).collect();
+        let undrained = Undrained::of(&undrained);
+        let clean = clean_end(&undrained, &mut store);
+        assert_eq!(clean.is_ok(), !later.contains(&(OPEN, true)), "{name}");
+        let epoch = epoch.to_string().repeat(32);
+        let found = || hyperboost_disowned(&clean, (latest.as_deref(), &undrained), &epoch, &store);
+        assert_eq!(found(), disowned, "{name}");
+        // One that somebody has open for a moment is read once they let go.
+        let holder = File::open(root.path("thermal-mutation.journal")).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(START_TIME.mul_f32(0.1));
+                drop(holder);
+            });
+            assert_eq!(found(), disowned, "{name}");
+        });
+        // An unread journal passes nothing on, whoever was there before.
+        std::fs::write(root.path("thermal-mutation.journal"), b"not a journal").unwrap();
+        assert_eq!(found(), clean.is_ok(), "{name}");
+    }
+    // Nothing entered, nothing to take over.
+    let root = OwnerRoot::new("hyperboost-none");
+    let mut store = root.store().unwrap();
+    let clean = clean_end(&Undrained::of(&[]), &mut store);
+    assert!(!hyperboost_disowned(
+        &clean,
+        (None, &Undrained::of(&[])),
+        &EPOCH.to_string().repeat(32),
+        &store
+    ));
+}
+
 /// Every unclean end has its reason, and with nothing lasting there is none.
 /// What went wrong in this process comes before what the last one left, and
 /// that before a row this one left open. The saved settings come next, then a

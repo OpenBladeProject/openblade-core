@@ -45,7 +45,9 @@ async fn not_entered(left: usize) -> Rig {
     rig
 }
 /// A Service restarted over an owned entry whose journal then grew until
-/// `left` bytes were left, with firmware at `selector`. The file can roll once.
+/// `left` bytes were left. Firmware went to `selector` since the Service read
+/// it: once a reading shows the end, the next boundary settles the entry
+/// (`Runtime::settle_ownership`). The file can roll once.
 async fn restarted_with(left: usize, selector: u8) -> Rig {
     let entered = owned().await;
     let files = entered.files.clone();
@@ -57,7 +59,8 @@ async fn restarted_with(left: usize, selector: u8) -> Rig {
         let more = settled_rows(SEGMENT - left - journal.len());
         journal.extend(more);
     }
-    let rig = restarted_at(files, selector).await;
+    let rig = restarted_at(files, SELECTOR_HYPERBOOST).await;
+    rig.port.state.lock().unwrap().selectors = [selector; 2];
     assert_eq!(SEGMENT - used(&rig), left);
     assert!(owns(&rig) && !rolled(&rig));
     rig
@@ -210,6 +213,47 @@ async fn the_reserve_lets_every_boundary_exit_after_a_restart() {
     stop(&rig).await.unwrap();
 }
 
+/// The space an exit asks for holds the row a later look closes it with, also
+/// when it stopped at its last step. One byte less refuses the exit before
+/// its first setter.
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+#[tokio::test]
+async fn an_exit_has_room_for_the_row_that_closes_it() {
+    /// The reservation counts two digits for the closed progress and three for
+    /// each selector, where this exit's row needs one.
+    const SLACK: usize = 5;
+    async fn stopped(left: usize) -> (Rig, usize) {
+        let rig = owned_with(left).await;
+        let (before, sent) = (used(&rig), writes(&rig));
+        rig.port.state.lock().unwrap().final_read_timeout = true;
+        suspend(&rig);
+        exit_for_suspend(&rig).await;
+        rig.port.state.lock().unwrap().final_read_timeout = false;
+        resume(&rig);
+        if writes(&rig) != sent {
+            assert_eq!(journal(&rig).last().unwrap()["progress"], 4);
+            assert!(pending(&rig));
+            fan_settlement::look(&rig).await;
+            assert_eq!(journal(&rig).last().unwrap()["progress"], 90);
+            assert!(!pending(&rig) && !owns(&rig));
+        }
+        let grown = used(&rig) - before;
+        (rig, grown)
+    }
+    let (roomy, needed) = stopped(RESERVE).await;
+    let (exact, grown) = stopped(needed + SLACK).await;
+    assert_eq!((grown, left(&exact)), (needed, SLACK));
+    let (short, grown) = stopped(needed + SLACK - 1).await;
+    assert_eq!(grown, 0);
+    assert!(owns(&short) && !rolled(&short) && !pending(&short));
+    for rig in [roomy, exact] {
+        stop(&rig).await.unwrap();
+    }
+}
+
 /// An explicit exit without its space, as in a journal an earlier version
 /// filled, may roll as any other request does: the reserve is not asked of it.
 #[tokio::test]
@@ -303,8 +347,11 @@ async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
     let entered = hyperboost(&measured, 1, true).await;
     assert!(confirmed(&entered), "{entered}");
     let entry = used(&measured) - before;
-    assert_eq!(reservation(&measured), entry + cancel + RESERVE);
-    let needed = charge + entry + cancel + RESERVE;
+    // Beside its own rows, the entry asks for what a Reconciled row that
+    // closes it takes more than its last one.
+    let wider = reservation(&measured) - (entry + cancel + RESERVE);
+    assert!((1..100).contains(&wider), "{wider}");
+    let needed = charge + entry + wider + cancel + RESERVE;
 
     let short = charged(needed - 1).await;
     let (rows, sent) = (used(&short), writes(&short));
@@ -338,7 +385,7 @@ async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
         let entered = hyperboost(&fits, 1, true).await;
         assert!(confirmed(&entered) && !rolled(&fits), "{entered}");
         assert_eq!(charge_reserve(&fits), cancel);
-        assert_eq!(left(&fits), RESERVE + cancel);
+        assert_eq!(left(&fits), RESERVE + cancel + wider);
         if unplugged {
             unplug(&fits);
             fits.process_power_source().await.unwrap();
@@ -357,13 +404,94 @@ async fn an_entry_beside_a_live_charge_needs_the_exits_room_too() {
 #[tokio::test]
 async fn settling_an_ended_ownership_rolls_nothing() {
     let rig = restarted_with(100_000, SELECTOR_BALANCED).await;
-    let rows = journal(&rig).len();
+    let (rows, asked) = (journal(&rig).len(), reservation(&rig));
     let off = hyperboost(&rig, 7, false).await;
     assert_eq!(off["result"]["message"], "HyperBoost is already off.");
     assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)]);
     assert!(!owns(&rig) && !rolled(&rig));
-    assert!(reservation(&rig) < 4096);
+    // It asks for no room beyond its own rows.
+    assert_eq!(reservation(&rig), asked);
     stop(&rig).await.unwrap();
+}
+
+/// A reading finds that firmware left the owned HyperBoost, after the largest
+/// change that is accepted beside the entry. It left the exit's space whole, so
+/// the Stop settles the entry in the same segment, once the fans that
+/// change took are returned. A settlement is two rows of at most 16 KiB.
+#[tokio::test]
+async fn a_settlement_always_fits_after_an_accepted_change() {
+    const { assert!(2 * crate::thermal_history::ROW <= RESERVE) };
+    async fn change(rig: &Rig, family: usize) {
+        let reply = match family {
+            0 => limit(rig, 901, 70).await,
+            1 => full_charge(rig, 901, true).await,
+            _ => rig.request(manual(180)).await,
+        };
+        assert!(confirmed(&reply), "{family}: {reply}");
+    }
+    for family in 0..3 {
+        let measured = restarted_with(RESERVE * 2, SELECTOR_BALANCED).await;
+        change(&measured, family).await;
+        let needed = reservation(&measured);
+        let rig = restarted_with(RESERVE + needed, SELECTOR_BALANCED).await;
+        change(&rig, family).await;
+        if family == 2 {
+            let back = rig.request(fan_request(190, None, 0)).await;
+            assert!(confirmed(&back), "{back}");
+        }
+        let rows = journal(&rig).len();
+        observed(&rig, 95).await;
+        assert!(owns(&rig), "{family}");
+        stop(&rig).await.unwrap();
+        // The charge's cancel is no performance row.
+        let settled = rows_after(&rig, rows)
+            .into_iter()
+            .filter(|row| row.0 == 100);
+        assert_eq!(
+            settled.collect::<Vec<_>>(),
+            [(100, 0), (100, 6)],
+            "{family}"
+        );
+        assert!(!owns(&rig) && !rolled(&rig) && !pending(&rig), "{family}");
+    }
+}
+
+/// The settlement takes the exit's place, so it may use the exit's space to
+/// the last byte that a live charge's reserved cancel leaves. One byte short
+/// it records nothing, rolls nothing and leaves the store usable.
+#[tokio::test]
+async fn a_settlement_uses_the_exits_space_to_the_last_byte() {
+    let id = "aaaaaaaa-bbbb-cccc-dddd-000000000096";
+    let entered = owned().await;
+    let files = entered.files.clone();
+    entered.stop_in_hyperboost().await;
+    files.roll_settled.store(true, Ordering::Release);
+    let journal = files.read(JOURNAL).unwrap().unwrap();
+    let with = |length: usize| {
+        let mut bytes = journal.clone();
+        bytes.extend(settled_rows(length - journal.len()));
+        files.bytes.lock().unwrap().insert(JOURNAL.into(), bytes);
+        Storage::open(Box::new(files.clone()), SID).unwrap()
+    };
+    let length = || files.read(JOURNAL).unwrap().unwrap().len();
+    let settle = |storage: &Storage| {
+        let entry = storage.hyperboost_entry().unwrap();
+        storage.settle_hyperboost(&entry, id).unwrap()
+    };
+    assert!(settle(&with(SEGMENT / 2)));
+    let rows = length() - SEGMENT / 2;
+    for reserved in [0, 1400] {
+        let limit = SEGMENT - reserved;
+        for (used, fits) in [(limit - rows, true), (limit - rows + 1, false)] {
+            let storage = with(used);
+            storage.reserve_for_tests(reserved);
+            assert_eq!(settle(&storage), fits, "{reserved}");
+            assert_eq!(length(), if fits { limit } else { used });
+            assert_eq!(storage.owns_hyperboost(), !fits);
+            assert!(!storage.pending());
+            assert!(!files.bytes.lock().unwrap().contains_key("retained-segment"));
+        }
+    }
 }
 
 /// Firmware left the owned HyperBoost outside OpenBlade, and the user takes

@@ -6,6 +6,9 @@ namespace OpenBlade.Setup;
 // failure keeps its reason. Logging is best effort and never changes the setup result.
 public sealed class SetupLog(string? path)
 {
+    // Whether this run has a log that a message may point the user to.
+    internal bool IsWritten { get; private set; }
+
     public void Write(string message)
     {
         if (path is null)
@@ -18,6 +21,7 @@ public sealed class SetupLog(string? path)
             File.AppendAllText(
                 path,
                 $"[{DateTimeOffset.UtcNow:O}] OpenBlade.Setup: {message}{Environment.NewLine}");
+            IsWritten = true;
         }
         catch (Exception exception) when (exception is IOException
             or UnauthorizedAccessException
@@ -49,6 +53,8 @@ public sealed class LoggingSetupProgressReporter(ISetupProgressReporter inner, S
     private string? lastArguments;
     private SetupProgressEvent? failureStep;
     private bool recovering;
+
+    public bool WritesLog => log.IsWritten;
 
     public void Report(SetupProgressEvent progress)
     {

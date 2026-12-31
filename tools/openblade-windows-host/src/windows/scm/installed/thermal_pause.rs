@@ -75,7 +75,7 @@ impl ThermalPause {
 
     /// Whether the last thermal read that counted was unanswered.
     #[cfg(any(
-        feature = "service-fan-curve-v1",
+        feature = "service-fan-mutation-v2",
         feature = "service-keyboard-driver-mode-v1",
         feature = "service-lighting-restore-v1",
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
@@ -85,7 +85,7 @@ impl ThermalPause {
     }
 
     #[cfg(any(
-        feature = "service-fan-curve-v1",
+        feature = "service-fan-mutation-v2",
         feature = "service-keyboard-driver-mode-v1",
         feature = "service-lighting-restore-v1",
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
@@ -97,7 +97,7 @@ impl ThermalPause {
 
     #[cfg(test)]
     #[cfg(any(
-        feature = "service-fan-curve-v1",
+        feature = "service-fan-mutation-v2",
         feature = "service-keyboard-driver-mode-v1",
         feature = "service-lighting-restore-v1",
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")

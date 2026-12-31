@@ -13,5 +13,6 @@
   <ItemGroup>
     <Compile Include="../../src/OpenBlade.Deployment/*.cs" />
     <ProjectReference Include="../OpenBlade.NativeCustody.AlgorithmTests/OpenBlade.NativeCustody.AlgorithmTests.csproj" />
+    <ProjectReference Include="../OpenBlade.NativePackages.AlgorithmTests/OpenBlade.NativePackages.AlgorithmTests.csproj" />
   </ItemGroup>
 </Project>

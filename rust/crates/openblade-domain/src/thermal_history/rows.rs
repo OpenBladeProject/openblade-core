@@ -197,27 +197,33 @@ pub struct Entry {
 }
 impl Entry {
     /// The progress this row leaves its request at: a Reconciled row stands
-    /// for the owned (30) or the Automatic (50) row its reading proves, and
-    /// every other row for its own. `None` for a Reconciled row that proves
-    /// neither, which no reader admits.
+    /// for the settled row its reading proves, and every other row for its
+    /// own. `None` for a Reconciled row that proves nothing, or of a
+    /// temporary-charge request, which no reader admits.
     pub fn stage(&self) -> Option<u8> {
         if self.progress != crate::fan_history::RECONCILED {
             return Some(self.progress);
         }
-        self.fan.as_ref()?.reconciles(self.reconciled.as_ref()?)
+        let reading = self.reconciled.as_ref()?;
+        match (&self.fan, &self.battery, &self.tfc) {
+            (Some(fan), _, _) => fan.reconciles(reading),
+            (_, Some(battery), _) => battery.reconciles(reading),
+            (_, _, Some(_)) => None,
+            _ => crate::thermal_mutation::reconciles(self.destination, reading),
+        }
     }
     /// Whether this row took manual fans that a later row must hand back.
     pub fn owns_fans(&self) -> bool {
         self.fan.is_some() && self.stage() == Some(30)
     }
-    /// The longest row this fan request may still write, for capacity
-    /// reservations: a Reconciled one, which may replace its 30 and its 50.
-    pub fn widest_fan_row(&self) -> Self {
+    /// The longest row this request may still write, for capacity
+    /// reservations: a Reconciled one, which may replace any settled row.
+    pub fn widest_row(&self) -> Self {
         Self {
             progress: crate::fan_history::RECONCILED,
             reconciled: Some(crate::fan_history::Reconciled {
-                of: 43,
-                observed: [[7, 1]; 2],
+                of: 83,
+                observed: [[208, 0]; 2],
             }),
             ..self.clone()
         }
@@ -400,7 +406,7 @@ pub(super) fn rows_from(
                 entry.fan.is_some()
                     || entry.requested.is_some()
                     || entry.destination != 0
-                    || !b.valid_progress(entry.progress)
+                    || !entry.stage().is_some_and(|p| b.valid_progress(p))
                     || b.hash()? != entry.intent
             } else if let Some(f) = &entry.fan {
                 entry.requested.is_some()
@@ -408,7 +414,9 @@ pub(super) fn rows_from(
                     || !entry.stage().is_some_and(|p| f.valid_progress(p))
                     || f.hash()? != entry.intent
             } else {
-                !valid_progress(entry.destination, entry.progress)
+                !entry
+                    .stage()
+                    .is_some_and(|p| valid_progress(entry.destination, p))
                     || hyperboost_requested(&entry)
                     || digest(&serde_json::to_vec(&entry.requested)?) != entry.intent
             }
@@ -500,31 +508,32 @@ pub(super) fn rows_from(
                     || p.tfc != entry.tfc
                     || p.battery != entry.battery
                     || p.fan != entry.fan
-                    || !entry.fan.as_ref().map_or_else(
-                        || {
-                            entry.battery.as_ref().map_or_else(
-                                || {
-                                    entry.tfc.as_ref().map_or_else(
-                                        || {
-                                            progress_follows(
-                                                entry.destination,
-                                                p.progress,
-                                                entry.progress,
-                                            )
-                                        },
-                                        |t| t.follows(p.progress, entry.progress),
-                                    )
-                                },
-                                |b| b.follows(p.progress, entry.progress),
-                            )
-                        },
-                        |f| match &entry.reconciled {
-                            Some(reading) => reading.of == p.progress,
-                            None => p
-                                .stage()
-                                .is_some_and(|prior| f.follows(prior, entry.progress)),
-                        },
-                    )
+                    || !match &entry.reconciled {
+                        Some(reading) => reading.of == p.progress,
+                        None => entry.fan.as_ref().map_or_else(
+                            || {
+                                entry.battery.as_ref().map_or_else(
+                                    || {
+                                        entry.tfc.as_ref().map_or_else(
+                                            || {
+                                                progress_follows(
+                                                    entry.destination,
+                                                    p.progress,
+                                                    entry.progress,
+                                                )
+                                            },
+                                            |t| t.follows(p.progress, entry.progress),
+                                        )
+                                    },
+                                    |b| b.follows(p.progress, entry.progress),
+                                )
+                            },
+                            |f| {
+                                p.stage()
+                                    .is_some_and(|prior| f.follows(prior, entry.progress))
+                            },
+                        ),
+                    }
                 {
                     return Err(deny());
                 }
@@ -592,9 +601,10 @@ fn own_hyperboost(owner: &mut Option<Entry>, e: &Entry) {
     #[cfg(feature = "hyperboost")]
     if e.tfc.is_none() && e.battery.is_none() && e.fan.is_none() {
         use crate::thermal_mutation::{HYPERBOOST, Progress};
-        if e.progress == Progress::Confirmed as u8 {
+        let stage = e.stage();
+        if stage == Some(Progress::Confirmed as u8) {
             *owner = (e.destination == HYPERBOOST).then(|| e.clone());
-        } else if e.progress == Progress::KnownNotSubmitted as u8 && e.destination == HYPERBOOST {
+        } else if stage == Some(Progress::KnownNotSubmitted as u8) && e.destination == HYPERBOOST {
             *owner = None;
         }
     }
@@ -617,6 +627,39 @@ pub fn validate_prepared_retirement(expected: &[u8], bytes: &[u8], owner: &str) 
         return Err(deny());
     }
     Ok(())
+}
+/// `bytes` with the read-only settlement of the HyperBoost its rows leave
+/// owned, after a reading found firmware out of it: the entering row again
+/// under `request` and `owner`, Prepared and KnownNotSubmitted, which
+/// `hyperboost_owned` reads as the end of ownership. Both rows come at once,
+/// so no point between them leaves an unsettled one. Refused where nothing is
+/// owned and wherever `rows` admits no new performance row: after an unsettled
+/// one, and beside an owned fan change. A journal longer than `limit` is a
+/// `capacity_refusal`.
+#[cfg(feature = "hyperboost")]
+pub fn settle_hyperboost(
+    bytes: &[u8],
+    request: &str,
+    owner: &str,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    use crate::thermal_mutation::Progress;
+    let mut row = hyperboost_owner(bytes)?.ok_or_else(deny)?;
+    row.request = request.into();
+    row.owner = owner.into();
+    // The reading of a look that proved the entry is not these rows'.
+    row.reconciled = None;
+    let mut settled = bytes.to_vec();
+    for progress in [Progress::Prepared, Progress::KnownNotSubmitted] {
+        row.progress = progress as u8;
+        settled.extend(serde_json::to_vec(&row)?);
+        settled.push(b'\n');
+    }
+    if settled.len() > limit {
+        return Err(capacity_refusal());
+    }
+    rows(&settled, |_, _| Ok(()))?;
+    Ok(settled)
 }
 /// Whether the rows leave HyperBoost owned by native (`service-hyperboost-v1`
 /// lifecycle exits): a performance row (no TFC, battery or fan member) that

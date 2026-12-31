@@ -775,9 +775,9 @@ async fn a_preserved_aggregate_blocks_both_requests_untouched() {
         );
 
         assert_eq!(*files.bytes.lock().unwrap(), prior);
-        // A preserved aggregate makes the private projection unavailable,
-        // where managed reports Strict with ConfigurationQuarantined.
-        assert!(convergence(&rig).await.is_null());
+        // As managed's quarantine, Strict with ConfigurationQuarantined.
+        assert_eq!(convergence(&rig).await["policy"], 1);
+        assert_eq!(convergence(&rig).await["reason"], 4);
         no_hardware(&rig);
         rig.stop().await;
     }
@@ -839,7 +839,7 @@ async fn fans_of_an_interrupted_change_are_not_the_exact_saved_setting() {
         let mut s = rig.port.state.lock().unwrap();
         (s.change_power_past_write, s.actual) = (None, actual);
     }
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
     observed(&rig, 1).await;
     assert!(rig.storage.outstanding_fan());

@@ -4,12 +4,18 @@ use super::super::mailbox_read::control_readings::{BATTERY_WINDOW, BatterySink};
 use super::*;
 use crate::discovery::performance::mutation::RecordPins;
 use crate::thermal_history::Entry;
-use openblade_domain::battery_history::{BatteryRecord, CONTRACT, Request};
+use openblade_domain::battery_history::{BatteryRecord, CONTRACT, Desired, Request};
 
+/// When an automatic cancel of a temporary full charge is tried again.
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "cancel_retry.rs"]
+mod cancel_retry;
 /// The battery step of an automatic reconciliation (`triggers`).
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "battery_step.rs"]
 pub(super) mod step;
+#[cfg(feature = "service-temporary-charge-v1")]
+use cancel_retry::CancelRetry;
 
 const DEADLINE: &str =
     "The remaining request time cannot cover the battery change; no setter was submitted.";
@@ -76,10 +82,6 @@ impl BatteryObservation {
     }
 }
 
-/// Retries of an automatic source cancel that sent nothing at an unmoved
-/// epoch (`Runtime::battery_source_event`), per enable.
-#[cfg(feature = "service-temporary-charge-v1")]
-const UNSENT_CANCEL_RETRIES: u8 = 2;
 /// How one automatic source cancel was admitted (`battery_source_event`).
 #[cfg(feature = "service-temporary-charge-v1")]
 enum SourceCancel {
@@ -90,8 +92,12 @@ enum SourceCancel {
         fresh: Arc<dyn Fresh>,
         proof: ReadAdmission,
     },
-    /// No cancel can be attempted at this epoch: claim once and pause.
+    /// No cancel can be attempted now, such as beside a competing controller
+    /// or in a locked session: claim nothing and wait (`cancel_retry`).
     Refused,
+    /// The enable's own authority is gone for good, so no later cancel can be
+    /// admitted for it: claim once and give the charge up.
+    Lost,
     /// A later notice, or low power, fenced the tick: claim nothing.
     Superseded,
 }
@@ -132,20 +138,14 @@ impl TemporaryClaim {
         })
     }
     /// Puts the owner and intent back for a retry with fresh IDs after
-    /// `attempt` sent some of the enable's reserved IDs, which may still be
-    /// answered, and submitted no setter (`Storage::restore_spent_claim`).
-    /// Every later automatic cancel of the enable draws fresh IDs. The caller
-    /// admits only an attempt that used the reserved IDs, so an enable is
-    /// retried this way once.
+    /// `attempt` sent some of its IDs, which may still be answered, and
+    /// submitted no setter (`Storage::restore_spent_claim`). Every later
+    /// automatic cancel of the enable draws fresh IDs (`CancelRetry::sent`),
+    /// until one journals its own Prepared row or their count is spent.
     fn roll_back_spent(self, runtime: &Runtime, attempt: &BatteryPermit) -> bool {
-        let owner = self.owner.clone();
-        let restored = self.put_back(runtime, |storage, taken| {
+        self.put_back(runtime, |storage, taken| {
             storage.restore_spent_claim(taken, &attempt.request)
-        });
-        if restored {
-            owner.cancel_spent.store(true, Ordering::Release);
-        }
-        restored
+        })
     }
     fn put_back(
         self,
@@ -175,14 +175,9 @@ pub(super) struct BatteryPermit {
     // An automatic cancel's enable's reserved IDs, which an earlier attempt
     // sent: this attempt draws fresh IDs and names these in its record.
     superseded: Option<[u8; 8]>,
-    // An enable whose reserved cancel IDs an attempt sent: every later
-    // automatic cancel of it draws fresh IDs (`TemporaryClaim::roll_back_spent`).
+    // This enable's automatic cancels that ended without a setter.
     #[cfg(feature = "service-temporary-charge-v1")]
-    cancel_spent: AtomicBool,
-    // Automatic cancels of this enable that sent nothing and were retried at
-    // an unmoved epoch (`UNSENT_CANCEL_RETRIES`).
-    #[cfg(feature = "service-temporary-charge-v1")]
-    unsent_retries: std::sync::atomic::AtomicU8,
+    cancel_retry: CancelRetry,
     origin: Option<openblade_domain::temporary_charge_history::Origin>,
     #[cfg(feature = "service-temporary-charge-v1")]
     authentication: Option<(u32, i32)>,
@@ -209,6 +204,10 @@ pub(super) struct BatteryPermit {
     drift: Arc<Mutex<thermal_drift::Tracker>>,
     prepared: AtomicBool,
     confirmed: AtomicBool,
+    // When the limit's setter ended at the latest: its acknowledgement, or the
+    // worker's end without one.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    setter_at: Mutex<Option<Instant>>,
     joined: AtomicBool,
     registered: AtomicBool,
     // Whether every ID of this attempt is still unsent: until the worker
@@ -239,6 +238,56 @@ impl Drop for BatteryAwaitGuard {
     }
 }
 impl BatteryPermit {
+    /// A look at this request's open row read its new limit
+    /// (`fan::settlement`), which is confirmed as by its own readback.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn landed(&self) -> io::Result<()> {
+        let record = self.record.lock().map_err(|_| io::ErrorKind::Other)?;
+        let (source, desired) = record
+            .as_ref()
+            .map(|r| (r.source, r.desired))
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        drop(record);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        self.record_drift(62);
+        self.adopt(source, desired, true)
+    }
+    /// Until when a look may still read the limit from before the setter: as
+    /// long as the setter's own confirmation waits for the new one
+    /// (`apply_battery`), after its last possible submission.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn stale_until(&self) -> Option<Instant> {
+        const WINDOW: std::time::Duration = std::time::Duration::from_millis(
+            openblade_protocol::battery::CONFIRMATION_INTERVAL_MS
+                * openblade_protocol::battery::CONFIRMATION_READS as u64,
+        );
+        Some((*self.setter_at.lock().ok()?)? + WINDOW)
+    }
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn note_setter(&self) {
+        if let Ok(mut at) = self.setter_at.lock() {
+            *at = Some(Instant::now());
+        }
+    }
+    #[cfg(all(test, feature = "service-fan-mutation-v2"))]
+    pub(super) fn age_setter(&self, by: std::time::Duration) {
+        let mut at = self.setter_at.lock().unwrap();
+        *at = at.map(|at| at.checked_sub(by).expect("an aged setter"));
+    }
+    /// What the Service keeps of a change whose confirmed row is stored:
+    /// `desired`, and for a `policy` the end of the user's battery startup.
+    fn adopt(&self, source: u8, desired: Desired, policy: bool) -> io::Result<()> {
+        // It only reads the saved settings.
+        if let Err(error) = self.storage.commit_battery(source, desired) {
+            self.storage.hold_unread_settings()?;
+            return Err(error);
+        }
+        if policy {
+            let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
+            observation.started.mark(&self.sid);
+        }
+        Ok(())
+    }
     fn write(&self, progress: u8) -> io::Result<()> {
         let tfc = self.tfc.lock().map_err(|_| io::ErrorKind::Other)?.clone();
         let record = self
@@ -301,6 +350,13 @@ impl BatteryPermit {
     #[cfg(feature = "service-temporary-charge-v1")]
     fn known_unsubmitted(&self) -> bool {
         self.joined.load(Ordering::Acquire) && self.unsent.load(Ordering::Acquire)
+    }
+    /// Whether this enable's automatic cancel waits (`CancelRetry::waiting`).
+    fn waiting_cancel(&self) -> bool {
+        #[cfg(feature = "service-temporary-charge-v1")]
+        return self.cancel_retry.waiting();
+        #[cfg(not(feature = "service-temporary-charge-v1"))]
+        false
     }
     /// Queues an enable's source-cancel pins for whichever Reader next takes
     /// the queue (`Permit::settled_pins`), possibly one already running, to
@@ -577,6 +633,10 @@ impl Permit for BatteryPermit {
         if progress == 0 {
             self.prepared.store(true, Ordering::Release);
         }
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if progress == 61 {
+            self.note_setter();
+        }
         #[cfg(feature = "service-profile-triggers-v1")]
         self.record_drift(progress);
         if matches!(progress, 62 | 63 | 72 | 73) {
@@ -592,17 +652,9 @@ impl Permit for BatteryPermit {
                 (None, Some(r)) => (r.source, r.desired),
                 _ => return Err(io::ErrorKind::PermissionDenied.into()),
             };
-            // It only reads the saved settings: the row above is stored.
-            if let Err(e) = self.storage.commit_battery(source, desired) {
-                self.storage.hold_unread_settings()?;
-                return Err(e);
-            }
+            self.adopt(source, desired, policy)?;
             if matches!(progress, 72 | 73) && desired.temporary {
                 *self.positive_at.lock().map_err(|_| io::ErrorKind::Other)? = Some(Instant::now());
-            }
-            if policy {
-                let mut observation = self.observation.lock().map_err(|_| io::ErrorKind::Other)?;
-                observation.started.mark(&self.sid);
             }
             self.confirmed.store(true, Ordering::Release);
         }
@@ -653,6 +705,11 @@ impl Permit for BatteryPermit {
         });
     }
     fn retired(&self) -> io::Result<Settlement> {
+        // An unacknowledged setter may have reached the device until now.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if self.storage.progress() == Some(60) {
+            self.note_setter();
+        }
         self.joined.store(true, Ordering::Release);
         verify_retained_failure(&self.fatal)?;
         self.fresh.verify_health()?;
@@ -747,13 +804,14 @@ impl Runtime {
     }
 }
 #[cfg(feature = "service-temporary-charge-v1")]
-fn source_request_id(creator: &str, epoch: u64) -> String {
+fn source_request_id(creator: &str, epoch: u64, sent: u8) -> String {
     // Domain-separated service event identity; creator PID/request remain
     // original provenance, never fabricated as a new authenticated pipe caller.
+    // `sent` earlier attempts may have journaled rows under this same epoch.
     let h = format!(
         "{:x}",
         Sha256::digest(
-            format!("OpenBlade.TemporaryChargeSource.v1\n{creator}\n{epoch}\n").as_bytes()
+            format!("OpenBlade.TemporaryChargeSource.v1\n{creator}\n{epoch}\n{sent}\n").as_bytes()
         )
     );
     format!(
@@ -842,7 +900,16 @@ impl Runtime {
         if ended {
             let old = self.temporary_owner.borrow_mut().take();
             if let Some(old) = old {
-                old.abandoned.store(true, Ordering::Release);
+                let given_up = old.abandoned.swap(true, Ordering::AcqRel);
+                if old.waiting_cancel() && !given_up {
+                    // The charge a cancel was waiting for is off: its warning
+                    // no longer holds (`take_release_notice`).
+                    *self
+                        .battery_warning
+                        .lock()
+                        .map_err(|_| io::ErrorKind::Other)? = None;
+                    *self.release_notice.borrow_mut() = Some((old.clone(), None));
+                }
                 self.finish_temporary_release(old)?;
             }
         }
@@ -960,6 +1027,11 @@ impl Runtime {
             .map_err(|_| fatal_admission("Battery warning state is poisoned."))?
             .clone();
         let mut message = warning.unwrap_or_else(|| {
+            // Only an owner whose charge was read off leaves no warning.
+            #[cfg(feature = "service-temporary-charge-v1")]
+            if original.waiting_cancel() {
+                return cancel_retry::OFF.into();
+            }
             if observation.is_some() {
                 "Independent battery observation retained; new writes require fresh admission."
                     .into()
@@ -1020,16 +1092,59 @@ impl Runtime {
         }
         // A current-epoch prospective request cannot hide an older confirmed
         // obligation. Selection is deferred until the real Reader has drained.
-        Ok(self
-            .temporary_pending
-            .borrow()
+        let pending = self.temporary_pending.borrow();
+        let owner = self.temporary_owner.borrow();
+        Ok(pending
             .iter()
-            .chain(self.temporary_owner.borrow().iter())
-            .any(|p| p.proof.lifecycle != epoch && self.temporary_event.get() != Some(epoch)))
+            .chain(owner.iter())
+            .any(|p| p.proof.lifecycle != epoch && self.temporary_event.get() != Some(epoch))
+            // A waiting cancel at its pace.
+            || pending.is_none()
+                && owner.as_ref().is_some_and(|p| {
+                    p.cancel_retry.due(Instant::now())
+                }))
     }
+    /// Windows classified the power source at `epoch`.
     #[cfg(feature = "service-temporary-charge-v1")]
-    pub(in super::super) fn temporary_event_observed(&self, epoch: u64) {
+    pub(in super::super) fn temporary_event_observed(&self, epoch: u64, battery: bool) {
         self.temporary_event.set(Some(epoch));
+        if !battery && let Some(owner) = self.temporary_owner.borrow().as_ref() {
+            owner.cancel_retry.external();
+        }
+    }
+    /// Ends the pause of a waiting cancel.
+    #[cfg(all(test, feature = "service-temporary-charge-v1"))]
+    pub(in super::super) fn end_cancel_pace_for_tests(&self) {
+        if let Some(owner) = self.temporary_owner.borrow().as_ref() {
+            owner.cancel_retry.end_pace();
+        }
+    }
+    /// Whether the only temporary-charge obligation is a cancel that waits.
+    pub(super) fn cancel_waits(&self) -> bool {
+        self.temporary_pending.borrow().is_none()
+            && self
+                .temporary_owner
+                .borrow()
+                .as_ref()
+                .is_some_and(|p| p.waiting_cancel())
+    }
+    /// Gives up the charge whose cancel waits (`cancel_waits`), once another
+    /// user or session is admitted: the cancel is only ever admitted for the
+    /// session that enabled the charge, and its owner would refuse the other.
+    /// Its reservation is released as any ended owner's.
+    pub(super) fn give_up_waiting_cancel(&self) -> io::Result<()> {
+        if let Some(owner) = self.temporary_owner.borrow().as_ref() {
+            #[cfg(feature = "service-temporary-charge-v1")]
+            {
+                *self
+                    .battery_warning
+                    .lock()
+                    .map_err(|_| io::ErrorKind::Other)? = Some(cancel_retry::warning(None, false));
+            }
+            *self.release_notice.borrow_mut() = Some((owner.clone(), None));
+            owner.abandoned.store(true, Ordering::Release);
+        }
+        self.reconcile_temporary_owner()
     }
     pub(super) fn temporary_cross_user(&self, sid: &str, session: u32) -> bool {
         self.temporary_pending
@@ -1109,10 +1224,12 @@ impl Runtime {
             return Ok(None);
         }
         // Genuine current Battery evidence always ends desired intent, even if
-        // configuration admission fails. The obligation is claimed once, and
-        // stays claimed even if later bookkeeping fails; only an attempt
-        // proven to have sent nothing gives it back for the next tick.
-        let mut claim = if unresolved.is_none() {
+        // configuration admission fails. The obligation waits while no cancel
+        // is admitted. An attempt claims it once, and it stays claimed even if
+        // later bookkeeping fails; only an attempt proven to have submitted no
+        // setter gives it back.
+        let mut waits = unresolved.is_none() && matches!(admission, SourceCancel::Refused);
+        let mut claim = if unresolved.is_none() && !waits {
             // The gate has been held and the Reader drained since the peek, so
             // the capture's own reconcile saw the same owner. Fail closed if
             // it did not: take nothing and write nothing.
@@ -1124,7 +1241,8 @@ impl Runtime {
             original.storage.clear_battery_temporary();
             None
         };
-        let mut message = "Temporary charge intent cleared on Battery; cancellation is paused because original authority or independent confirmation is unavailable.".to_owned();
+        // How the charge ended, or what named setting kept it on.
+        let (mut ended, mut cause) = (None, None);
         let mut attempted = None;
         if let SourceCancel::Admitted {
             record,
@@ -1135,7 +1253,8 @@ impl Runtime {
         {
             // Once an attempt sent the reserved IDs, which may still be
             // answered, every later attempt draws fresh ones instead.
-            let spent = original.cancel_spent.load(Ordering::Acquire);
+            let sent = original.cancel_retry.sent();
+            let spent = sent > 0;
             let deadline = Instant::now() + std::time::Duration::from_secs(4);
             let permit = Arc::new(BatteryPermit {
                 tfc: Mutex::new(None),
@@ -1144,8 +1263,7 @@ impl Runtime {
                 // so no other path may send them.
                 reserved_ids: record.cancel_ids.filter(|_| !spent),
                 superseded: record.cancel_ids.filter(|_| spent),
-                cancel_spent: AtomicBool::new(false),
-                unsent_retries: std::sync::atomic::AtomicU8::new(0),
+                cancel_retry: CancelRetry::default(),
                 origin: Some(openblade_domain::temporary_charge_history::Origin {
                     request: original.request.clone(),
                     intent: record.hash()?,
@@ -1155,7 +1273,7 @@ impl Runtime {
                 sid: original.sid.clone(),
                 storage,
                 fresh,
-                request: source_request_id(&original.request, epoch),
+                request: source_request_id(&original.request, epoch, sent),
                 requested: Request::SetFullChargeOverride { enabled: false },
                 owner: original.owner.clone(),
                 caller_pid: original.caller_pid,
@@ -1170,13 +1288,15 @@ impl Runtime {
                 drift: self.drift.clone(),
                 prepared: AtomicBool::new(false),
                 confirmed: AtomicBool::new(false),
+                #[cfg(feature = "service-fan-mutation-v2")]
+                setter_at: Mutex::new(None),
                 joined: AtomicBool::new(false),
                 registered: AtomicBool::new(false),
                 unsent: AtomicBool::new(true),
                 abandoned: AtomicBool::new(false),
                 positive_at: Mutex::new(None),
                 source: self.battery_source.clone(),
-                cause: Mutex::new(Outcome::blocked(message.clone())),
+                cause: Mutex::new(Outcome::blocked("")),
                 fatal: self.fatal.clone(),
                 #[cfg(feature = "service-profile-triggers-v1")]
                 follow: None,
@@ -1197,58 +1317,77 @@ impl Runtime {
             if permit.joined.load(Ordering::Acquire) {
                 permit.settle_pins();
             }
-            // An attempt that sent nothing at this tick's own epoch while its
+            let confirmed = permit.confirmed.load(Ordering::Acquire);
+            // An attempt fenced by a later notice is repeated at the next
+            // tick, which reads the source again: managed writes this cancel
+            // in the same transition. So is one that sent nothing while its
             // admission still holds, such as one whose write port failed to
-            // open, gives the claim back too, a bounded number of times:
-            // nothing it did can be answered, and the next tick reads the
-            // source again and retries. A refused admission still pauses
-            // once, and so does the cancel once the retries are spent.
+            // open, a bounded number of times; nothing it did can be answered.
+            // Any other attempt that submitted no setter waits.
             let fence = fenced();
-            let unsent = !fence
-                && permit.known_unsubmitted()
-                && permit.fresh.authorize() == Some(permit.proof)
-                && original.unsent_retries.fetch_add(1, Ordering::AcqRel) < UNSENT_CANCEL_RETRIES;
-            if (fence || unsent)
-                && let Some(claim) = claim.take()
-                && if permit.known_unsubmitted() {
+            let unsent = permit.known_unsubmitted();
+            let at_once = fence
+                || unsent
+                    && permit.fresh.authorize() == Some(permit.proof)
+                    && original.cancel_retry.at_once();
+            if !confirmed && let Some(claim) = claim.take() {
+                let given_back = if unsent {
                     claim.roll_back(self)
                 } else {
-                    // It sent IDs that may still be answered. Retry once with
-                    // fresh ones if it used the reserved IDs, joined and
-                    // submitted no setter; a fresh-ID attempt that sent
-                    // pauses.
-                    permit.reserved_ids.is_some()
-                        && permit.joined.load(Ordering::Acquire)
-                        && !permit.confirmed.load(Ordering::Acquire)
+                    // It sent IDs that may still be answered. Repeat it with
+                    // fresh ones if it joined and submitted no setter.
+                    permit.joined.load(Ordering::Acquire)
+                        && original.cancel_retry.record_sent()
                         && claim.roll_back_spent(self, &permit)
+                };
+                if given_back && at_once {
+                    // At an unmoved epoch the tick's coalescing mark would
+                    // hold the repeat back.
+                    if !fence {
+                        self.temporary_event.set(None);
+                    }
+                    return Ok(None);
                 }
-            {
-                // Managed writes this cancel in the same transition; here the
-                // newer epoch makes the next tick read the source and retry. At
-                // an unmoved epoch, the tick's coalescing mark is cleared.
-                if unsent {
-                    self.temporary_event.set(None);
+                waits = given_back;
+                if waits {
+                    // The owner and its reservation wait, not the wish.
+                    original.storage.clear_battery_temporary();
                 }
-                return Ok(None);
             }
-            if permit.confirmed.load(Ordering::Acquire) && !permit.storage.pending() {
-                message = "Temporary full charge canceled on Battery by independent readback; configured charge policy is retained.".into();
-            } else {
-                // A blocked attempt keeps the pause text.
-                let cause = permit.cause()?;
-                if cause.status != 2 {
-                    message = cause.message;
-                }
+            // A blocked attempt names no cause.
+            let outcome = permit.cause()?;
+            if confirmed && !permit.storage.pending() {
+                ended = Some("Temporary full charge canceled on Battery by independent readback; configured charge policy is retained.".into());
+            } else if outcome.status == 1 {
+                ended = Some(outcome.message);
+            } else if outcome.status != 2 {
+                cause = Some(outcome.message);
             }
         }
-        if original.storage.pending() {
-            message = original.storage.pending_reason()?.into();
+        let message: String = if original.storage.pending() {
+            original.storage.pending_reason()?.into()
+        } else if let Some(ended) = ended {
+            ended
+        } else {
+            cancel_retry::warning(cause.as_deref(), waits)
+        };
+        if waits {
+            original.cancel_retry.wait(Instant::now());
+            let warning = self
+                .battery_warning
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?;
+            if warning.as_deref() == Some(message.as_str()) {
+                // The repeat changed nothing: its warning is already out.
+                return Ok(None);
+            }
         }
         *self
             .battery_warning
             .lock()
             .map_err(|_| io::ErrorKind::Other)? = Some(message.clone());
         if unresolved.is_none()
+            && !waits
             && attempted
                 .as_ref()
                 .is_none_or(|p| p.joined.load(Ordering::Acquire))
@@ -1276,7 +1415,8 @@ impl Runtime {
     }
     /// The single capture and authorization of an automatic source cancel,
     /// taken before the caller claims the obligation. It claims nothing: on
-    /// `Superseded` the caller returns, and the owner stays for the next tick.
+    /// `Superseded` the caller returns, and the owner stays for the next tick;
+    /// on `Refused` it stays and waits. A refusal reads no firmware.
     #[cfg(feature = "service-temporary-charge-v1")]
     fn admit_source_cancel(
         &self,
@@ -1291,7 +1431,7 @@ impl Runtime {
             .map_err(|_| io::ErrorKind::Other)?
             .clone();
         let Some(record) = record.filter(|r| r.desired.temporary) else {
-            return Ok(SourceCancel::Refused);
+            return Ok(SourceCancel::Lost);
         };
         let (storage, fresh) = match self.capture(&original.sid, original.session, custody.clone())
         {
@@ -1318,7 +1458,7 @@ impl Runtime {
             || original.authentication.is_none()
             || fresh.authentication() != original.authentication
         {
-            return Ok(SourceCancel::Refused);
+            return Ok(SourceCancel::Lost);
         }
         Ok(SourceCancel::Admitted {
             record,
@@ -1354,9 +1494,7 @@ impl Runtime {
             reserved_ids: None,
             superseded: None,
             #[cfg(feature = "service-temporary-charge-v1")]
-            cancel_spent: AtomicBool::new(false),
-            #[cfg(feature = "service-temporary-charge-v1")]
-            unsent_retries: std::sync::atomic::AtomicU8::new(0),
+            cancel_retry: CancelRetry::default(),
             origin: None,
             #[cfg(feature = "service-temporary-charge-v1")]
             authentication,
@@ -1379,6 +1517,8 @@ impl Runtime {
             drift: self.drift.clone(),
             prepared: AtomicBool::new(false),
             confirmed: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            setter_at: Mutex::new(None),
             joined: AtomicBool::new(false),
             registered: AtomicBool::new(false),
             unsent: AtomicBool::new(true),
@@ -1392,6 +1532,22 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             follow,
         })
+    }
+    /// Keeps a change for a look at the row it may leave open. No look is taken
+    /// at a temporary charge's (`Storage::open_row`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn register_battery_row(&self, permit: &Arc<BatteryPermit>) {
+        self.register_row(super::fan::settlement::RowRequest {
+            request: permit.request.clone(),
+            sid: permit.sid.clone(),
+            session: permit.session,
+            storage: permit.storage.clone(),
+            custody: permit.custody.clone(),
+            authentication: Some(permit.fresh.authentication()),
+            generation: permit.proof.generation,
+            change: super::fan::settlement::Change::Battery(permit.clone()),
+            contested: AtomicBool::new(false),
+        });
     }
     pub(in super::super) async fn apply_battery(
         &self,
@@ -1442,7 +1598,12 @@ impl Runtime {
             Err(e) if is_fatal_admission(&e) => return Err(e),
             Err(e) => {
                 return Ok((
-                    Outcome::blocked(format!("Battery configuration admission failed: {e}")),
+                    self.refused_capture(
+                        &reader,
+                        (&sid, caller.session),
+                        "Battery configuration admission failed",
+                        &e,
+                    ),
                     None,
                 ));
             }
@@ -1487,6 +1648,8 @@ impl Runtime {
             // Register prospectively; the worker may commit after the request is dropped.
             *self.temporary_pending.borrow_mut() = Some(permit.clone());
         }
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.register_battery_row(&permit);
         let awaiting = BatteryAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
         drop(awaiting);

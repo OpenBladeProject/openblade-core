@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // The original signed managed upgrade, retained before broker staging cleanup.
 // Hashes reported by a running Service are never their own trust anchor.
@@ -29,11 +29,6 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
     private WindowsManagedMailboxPackage(FileStream package, IDisposable leases, byte[] manifest, byte[] signature,
         NativeVerifiedRelease release, ImmutableArray<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> declarations)
     { this.package = package; this.leases = leases; this.manifest = manifest; this.signature = signature; this.release = release; this.declarations = declarations; }
-
-    internal static Task<WindowsManagedMailboxPackage> OpenLocalDevAsync(FileStream package, IDisposable leases,
-        byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, CancellationToken token) =>
-        OpenAsync(package, new HeldPackageResources(enrollment, leases), manifest, signature,
-            () => WindowsNativePackage.VerifyLocalDev(manifest, signature, enrollment), token);
 
     // Takes ownership of the package and the leases. `verify` is the trust
     // domain's own check of the signed manifest, before any other byte is read.
@@ -183,16 +178,6 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
     private byte[] CacheBinding() => NativeCanonical.Lines("OpenBlade.ManagedMailboxPackage.v1", Installation, PackageDigest,
         NativeCanonical.Digest(manifest), NativeCanonical.Digest(signature), EnrollmentDigest);
 
-    internal static WindowsManagedMailboxPackage OpenCachedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
-        OpenCached(files, digest, () => NativeLocalDevEnrollment.FromProtectedProjection(projection));
-
-    internal static WindowsManagedMailboxPackage OpenCached(WindowsNativeEpochFiles files, string digest, Func<NativeLocalDevEnrollment>? acquire = null)
-    {
-        var enrollment = acquire is null ? AcquireDefaultEnrollment(files) : acquire();
-        return OpenCached(files, digest, new HeldPackageResources(enrollment),
-            (manifest, signature) => WindowsNativePackage.VerifyLocalDev(manifest, signature, enrollment));
-    }
-
     // Opens the cached package under `verify`, the trust domain's own check of
     // its signed manifest, and takes ownership of the leases.
     internal static WindowsManagedMailboxPackage OpenCached(WindowsNativeEpochFiles files, string digest, HeldPackageResources leases,
@@ -215,14 +200,6 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
             return value;
         }
         catch { package?.Dispose(); leases.Dispose(); throw; }
-    }
-    // A retained private owner positively identifies fixtures. Check it before
-    // selecting the product resolver; explicit private and historical readers remain valid.
-    internal static NativeLocalDevEnrollment AcquireDefaultEnrollment(WindowsNativeEpochFiles files,
-        Func<NativeLocalDevEnrollment>? productResolver = null)
-    {
-        if (files.IsPrivateFixture) { throw new InvalidOperationException("Private mailbox fixtures require explicit enrollment."); }
-        return (productResolver ?? NativeLocalDevEnrollment.Acquire)();
     }
 
     public void Dispose()

@@ -139,19 +139,26 @@ internal static class WindowsNativeFanHistory
         }
         return stream.ToArray();
     }
-    // fan_history.rs RECONCILED: a fan request that stopped with its row open, closed by a
-    // read-only look at the fans. Readers before it refuse the row and fence custody.
+    // fan_history.rs RECONCILED: a fan, performance or battery request that stopped with its
+    // row open, closed by a read-only look. Readers before it refuse the row and fence custody.
     internal const byte Reconciled = 90;
+    // What the look read: the progress of the open row, and the selector and manual flag both
+    // fans agree on, or a battery request's policy register with 0. A pair that differs is refused.
+    internal static (int Of, int Value, int Flag) Look(JsonElement reading)
+    {
+        Members(reading, "of", "observed");
+        var observed = reading.GetProperty("observed");
+        if (observed.ValueKind != JsonValueKind.Array || observed.GetArrayLength() != 2 || observed.EnumerateArray().Any(fan => fan.ValueKind != JsonValueKind.Array || fan.GetArrayLength() != 2)) { throw Denied(); }
+        var look = (Number(reading.GetProperty("of")), Number(observed[0][0]), Number(observed[0][1]));
+        if (Number(observed[1][0]) != look.Item2 || Number(observed[1][1]) != look.Item3) { throw Denied(); }
+        return look;
+    }
     // fan_history.rs FanRecord::reconciles: the progress a Reconciled row stands for, 30
     // (manual fans this request owns) or 50 (fans in firmware's hands), from the open row
     // it closes and both fans' selector and manual flag. A reading that proves neither is refused.
     internal static byte Reconciles(JsonElement f, JsonElement reading)
     {
-        Members(reading, "of", "observed");
-        int of = Number(reading.GetProperty("of")); var observed = reading.GetProperty("observed");
-        if (observed.ValueKind != JsonValueKind.Array || observed.GetArrayLength() != 2 || observed.EnumerateArray().Any(fan => fan.ValueKind != JsonValueKind.Array || fan.GetArrayLength() != 2)) { throw Denied(); }
-        int selector = Number(observed[0][0]), flag = Number(observed[0][1]);
-        if (Number(observed[1][0]) != selector || Number(observed[1][1]) != flag) { throw Denied(); }
+        var (of, selector, flag) = Look(reading);
         bool manual = f.GetProperty("intent").GetProperty("mode").GetInt32() != 0;
         bool entering = of >= 10 && of <= 9 + Setters(f) * 2;
         if (!entering && !(manual && of is 31 or >= 40 and <= 43)) { throw Denied(); }

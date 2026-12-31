@@ -122,6 +122,26 @@ foreach ($suite in @(
 Assert-Equal $true $custody.RunInstaller `
     'Native custody changes affect Setup and require complete installer validation.'
 
+$readers = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
+    'src/OpenBlade.NativePackages/WindowsNativePackage.cs')
+foreach ($consumer in @(
+        'src/OpenBlade.Deployment/OpenBlade.Deployment.csproj',
+        'src/OpenBlade.Service/OpenBlade.Service.csproj')) {
+    Assert-Contains $readers.AffectedProjects $consumer `
+        'Package reader changes must reach the LocalDev trust domain and the Service.'
+}
+foreach ($suite in @(
+        'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj',
+        'tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj',
+        'tests/OpenBlade.LocalDevDeployment.Tool.Tests/OpenBlade.LocalDevDeployment.Tool.Tests.csproj',
+        'tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj',
+        'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj')) {
+    Assert-Contains $readers.TestProjects $suite `
+        'Package reader changes must run the reader, border and package tests.'
+}
+Assert-Contains $readers.ContractTests 'tests/Build.Tests/LocalDevDeploymentReleaseBoundary.Tests.ps1' `
+    'Package reader changes must select the LocalDev release-boundary contract.'
+
 $handoffBoundary = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
     'src/OpenBlade.Service/ServiceMailboxHandoff.cs')
 Assert-Contains $handoffBoundary.ContractTests 'tests/Build.Tests/LocalDevDeploymentReleaseBoundary.Tests.ps1' `
@@ -129,7 +149,8 @@ Assert-Contains $handoffBoundary.ContractTests 'tests/Build.Tests/LocalDevDeploy
 # The contract also reads these project files; project metadata runs every contract.
 foreach ($boundaryProject in @(
         'src/OpenBlade.Service/OpenBlade.Service.csproj',
-        'src/OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj')) {
+        'src/OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj',
+        'src/OpenBlade.NativePackages/OpenBlade.NativePackages.csproj')) {
     Assert-Equal 'full' (Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($boundaryProject)).Mode `
         "$boundaryProject must run every contract, including the release boundary."
 }

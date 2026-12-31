@@ -4884,6 +4884,9 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
     private async void OnExportProfiles(object sender, RoutedEventArgs args)
     {
+        // The ones that were offered: the service can change while the picker is open.
+        if (!ViewModel.CanExportProfiles) { return; }
+        ProfileSet profiles = ViewModel.Profiles;
         try
         {
             var picker = new FileSavePicker(AppWindow.Id)
@@ -4906,7 +4909,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             string applicationVersion = OpenBladeProductVersion.Read(
                 typeof(MainWindow).Assembly);
             string json = ProfileExportSerializer.Serialize(
-                ViewModel.Profiles,
+                profiles,
                 applicationVersion,
                 DateTimeOffset.UtcNow);
             await File.WriteAllTextAsync(result.Path, json);

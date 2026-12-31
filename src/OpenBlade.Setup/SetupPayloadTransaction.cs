@@ -79,6 +79,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         "OpenBlade.Service.dll",
         "OpenBlade.Service.deps.json",
         "OpenBlade.Service.runtimeconfig.json",
+        "OpenBlade.NativePackages.dll",
         "OpenBlade.FanStop.Core.dll",
         "OpenBlade.FanStop.Guardian.exe",
         "OpenBlade.FanStop.Guardian.dll",

@@ -107,7 +107,7 @@ async fn battery_profile_fans_enter_on_unplug_and_return_on_replug() {
 /// The look at an interrupted fan change that a serving tick takes before its
 /// reconciliation.
 async fn look(rig: &Rig) {
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
 }
 
@@ -146,7 +146,7 @@ async fn a_replug_during_the_unplugs_fan_entry_is_reconciled_in_the_next_tick() 
     assert_eq!(device(&rig), ([0; 2], [0; 2]));
     assert!(!rig.storage.outstanding_fan());
     // Nothing more is owed, and no later look finds anything.
-    rig.runtime.age_fan_look(std::time::Duration::ZERO);
+    rig.runtime.age_row_look(std::time::Duration::ZERO);
     let from = sent(&rig);
     look(&rig).await;
     tick(&rig).await;
@@ -274,6 +274,38 @@ async fn an_unplug_from_an_ac_preset_enters_no_battery_fans() {
         );
         rig.stop().await;
     }
+}
+
+/// Beside saved profiles another writer damaged, the status gives no such
+/// advice: both requests it names are refused then.
+#[tokio::test]
+async fn a_refused_configuration_advises_no_request_it_refuses() {
+    let [(preset, selector), ..] = ordinary();
+    let rig = unplugged_under(preset, selector).await;
+    // An override, which the status shows beside the default profiles.
+    let reply = rig.request(fan_request(8, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert!(message(&observe(&rig, 1).await).contains(UNAPPLIED));
+    rig.files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    let status = observe(&rig, 2).await;
+    let shown = message(&status);
+    assert!(
+        shown.starts_with("OpenBlade preserved an unsupported or invalid"),
+        "{shown}"
+    );
+    assert!(!shown.contains(UNAPPLIED), "{shown}");
+    assert_eq!(status["status"]["fanOverride"]["value"], 1, "{status}");
+    // Neither do clients see it while a refresh is late.
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = rig.get().await;
+    assert_eq!(late["status"]["activePowerSource"], 1, "{late}");
+    assert_eq!(late["status"]["fanOverride"]["value"], 1, "{late}");
+    assert!(!message(&late).contains(UNAPPLIED), "{late}");
+    rig.metadata.fetch_and(!OBSERVER_EXPIRES, Ordering::AcqRel);
+    rig.stop().await;
 }
 
 /// The next application switch counts what such an unplug left as changed

@@ -106,6 +106,20 @@ impl BatteryRecord {
     pub fn valid_progress(&self, p: u8) -> bool {
         matches!(p, 0 | 6 | 60 | 61 | 62 | 63)
     }
+    /// The settled progress a Reconciled row (`fan_history::RECONCILED`)
+    /// stands for: 62 where the charge policy read as the target, 6 where it
+    /// read as the baseline, and `None` for any other value. It is one
+    /// register, read twice, so `observed` holds `[policy, 0]` both times.
+    pub fn reconciles(&self, reading: &crate::fan_history::Reconciled) -> Option<u8> {
+        let [[policy, zero], other] = reading.observed;
+        if !matches!(reading.of, 60 | 61) || zero != 0 || other != [policy, zero] {
+            None
+        } else if policy == self.target {
+            Some(62)
+        } else {
+            (policy == self.baseline).then_some(6)
+        }
+    }
     // 63 is an independently observed unchanged destination; it has no setter ACK.
     pub fn follows(&self, p: u8, n: u8) -> bool {
         matches!((p, n), (0, 6) | (0, 60) | (60, 61) | (61, 62))
@@ -170,6 +184,29 @@ mod tests {
                 .replace("\"target\":198", "\"target\":-0"),
         ] {
             assert!(crate::thermal_history::rows(text.as_bytes(), |_, _| Ok(())).is_err());
+        }
+    }
+    /// Which row a reading stands for, at every progress and policy.
+    #[test]
+    fn a_reading_confirms_the_new_policy_and_ends_on_the_old_one() {
+        let v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/battery-history-v1.json"
+        ))
+        .unwrap();
+        let record: BatteryRecord = serde_json::from_value(v["battery"].clone()).unwrap();
+        assert_ne!(record.target, record.baseline);
+        for of in 0..=u8::MAX {
+            for policy in 0..=u8::MAX {
+                let observed = [[policy, 0]; 2];
+                let stage = match policy {
+                    _ if !matches!(of, 60 | 61) => None,
+                    p if p == record.target => Some(62),
+                    p if p == record.baseline => Some(6),
+                    _ => None,
+                };
+                let reading = crate::fan_history::Reconciled { of, observed };
+                assert_eq!(record.reconciles(&reading), stage, "{of} {policy}");
+            }
         }
     }
 }

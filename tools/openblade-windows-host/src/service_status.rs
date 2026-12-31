@@ -1829,7 +1829,20 @@ struct Diagnostics {
     battery: Option<BatteryDiagnostic>,
     caller_denied: bool,
     private_unavailable: [bool; 2],
+    /// The user's saved configuration is one managed quarantines
+    /// (`Snapshot::with_configuration_refused`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    configuration_refused: bool,
 }
+
+/// Managed `ConfigurationQuarantineBlockedMessage`: the status advisory, and
+/// the reply to every request a refused saved configuration blocks.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(crate) const CONFIGURATION_REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+/// Follows it in the status message.
+#[cfg(feature = "service-thermal-mutation-v1")]
+const DEFAULTS_SHOWN: &str =
+    "The saved profiles can't be read, so the profiles shown are OpenBlade's defaults.";
 
 #[derive(Deserialize, Serialize)]
 #[cfg_attr(feature = "installed-service-candidate", derive(Clone))]
@@ -2440,9 +2453,15 @@ impl Snapshot {
 
     fn render_message(&mut self) {
         let d = &self.diagnostics;
-        // A curve that does not run comes first, and a completed read is not
+        let mut parts = Vec::new();
+        // Managed `ApplyConfigurationQuarantineAdvisory` puts it first.
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        if d.configuration_refused {
+            parts.extend([CONFIGURATION_REFUSED, DEFAULTS_SHOWN]);
+        }
+        // A curve that does not run comes next, and a completed read is not
         // named beside it: that reads as if the fans were in order.
-        let mut parts = match &d.curve {
+        parts.extend(match &d.curve {
             Some(note) => vec![
                 note.as_str(),
                 d.public
@@ -2451,7 +2470,7 @@ impl Snapshot {
                     .trim_start(),
             ],
             None => vec![d.public.as_str()],
-        };
+        });
         if let Some(reason) = d.recovery_only {
             parts.push(reason);
         }
@@ -3279,6 +3298,10 @@ impl Snapshot {
         result.drop_retained_private();
         result.diagnostics.private = None;
         result.diagnostics.curve = None;
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        {
+            result.diagnostics.configuration_refused = false;
+        }
         if let Some(battery) = &mut result.diagnostics.battery {
             battery.request = None;
         }
@@ -3426,11 +3449,6 @@ impl Snapshot {
         }
         self
     }
-    pub(crate) fn validate_thermal_profiles(profiles: &Value) -> io::Result<()> {
-        serde_json::from_value::<Profiles>(profiles.clone())
-            .map(|_| ())
-            .map_err(io::Error::other)
-    }
     pub(crate) fn thermal_profiles(mut self, profiles: Option<Value>) -> io::Result<Self> {
         if let Some(profiles) = profiles {
             self.profiles = serde_json::from_value(profiles).map_err(io::Error::other)?;
@@ -3465,8 +3483,8 @@ impl Snapshot {
     ///   reports no AC (18513, `PublishCompletedUnresolvedPowerClassification`),
     ///   or native owns HyperBoost on that power (18513-18515,
     ///   UnclassifiedExternalPower.cs 180-183);
-    /// - the status is redacted for another caller or a private family is
-    ///   unavailable;
+    /// - the status is redacted for another caller, the saved configuration is
+    ///   refused or a private family is unavailable;
     /// - the process is recovery-only (`with_recovery_only`).
     ///
     /// A pending one-shot and Fan Stop recovery add their own blocks after it.
@@ -3485,6 +3503,7 @@ impl Snapshot {
             || self.hyperboost_journal_blocked
             || (external && (self.hyperboost_owned || !self.external_power_present))
             || self.diagnostics.caller_denied
+            || self.diagnostics.configuration_refused
             || self
                 .diagnostics
                 .private_unavailable
@@ -3515,8 +3534,24 @@ impl Snapshot {
         // Clear only this attempt\'s previous degradation before invoking it.
         // A nested recoverable error can then install its current contribution.
         self.diagnostics.private_unavailable[family as usize] = false;
+        // The thermal family is projected first, so each pass decides the
+        // refusal again.
+        if matches!(family, PrivatePolicyFamily::Thermal) {
+            self.diagnostics.configuration_refused = false;
+        }
         self.render_message();
         self
+    }
+    /// `sid`'s status while that user's saved configuration is one managed
+    /// quarantines: managed's advisory, that the profiles are defaults, and
+    /// (`with_derived_writes_blocked`) writes blocked, since every native write
+    /// needs the saved configuration. Another user's view is redacted as every private status is.
+    pub(crate) fn with_configuration_refused(mut self, sid: &str) -> Self {
+        self.diagnostics.configuration_refused = true;
+        self.bind_private_user(sid)
+    }
+    pub(crate) fn configuration_refused(&self) -> bool {
+        self.diagnostics.configuration_refused
     }
     pub(crate) fn private_policy_unavailable(&self, family: PrivatePolicyFamily) -> Self {
         let mut value = self.without_private_policy();

@@ -124,6 +124,31 @@ public sealed class RepositoryArchitectureTests
         Assert.DoesNotContain("SetProcessDefaultCpuSets", policy, StringComparison.Ordinal);
     }
 
+    // A signed package is checked against keys that the caller passes. Every product assembly that sees the internals
+    // of the readers could pass its own, so this names the only ones that may:
+    // OpenBlade.Deployment and the broker hold the key of a developer's computer, which their enrollment protects. Both
+    // go through OpenBladeLocalDevRelease, which refuses a release package under any key.
+    // OpenBlade.NativePackages has its own check of the compiled readers, in NativePackagesBoundaryTests.
+    [Fact]
+    public void OnlyTheDeveloperDeploymentBringsItsOwnPackageKeys()
+    {
+        string source = Path.Combine(GetRepositoryPath(), "src");
+        const string readers = "OpenBlade.NativePackages";
+        const string verifier = "OpenBladeSignedReleaseVerifier";
+        string[] FilesWith(string pattern) => [.. Directory.GetFiles(source, "*.cs", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(source, path).Replace('\\', '/'))
+            .Where(path => !path.Contains("/obj/", StringComparison.Ordinal) && !path.Contains("/bin/", StringComparison.Ordinal)
+                && Regex.IsMatch(File.ReadAllText(Path.Combine(source, path)), pattern, RegexOptions.CultureInvariant))
+            .Order(StringComparer.Ordinal)];
+
+        Assert.Equal(["OpenBlade.Deployment", "OpenBlade.DeploymentBroker", readers],
+            FilesWith(@"\bOpenBladeReleaseTrust(Policy|Key)\b").Select(path => path.Split('/')[0]).Distinct());
+        Assert.Equal(["OpenBlade.Deployment/OpenBladeLocalDevRelease.cs"], FilesWith($@"\b{verifier}\s*\.\s*Verify\b"));
+
+        // Another name for the class would hide such a call.
+        Assert.Empty(FilesWith($@"using\s[^;(]*\b{verifier}\s*;"));
+    }
+
     private static string[] ReadAllowlist(string path, string fieldName)
     {
         string source = File.ReadAllText(path);

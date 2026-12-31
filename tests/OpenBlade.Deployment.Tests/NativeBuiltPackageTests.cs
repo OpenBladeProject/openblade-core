@@ -143,7 +143,7 @@ public sealed class NativeBuiltPackageTests : IDisposable
     private static (byte[] Manifest, byte[] Signature, byte[] Projection) Sign(byte[] installer)
     {
         using var release = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(installer, Source, ProductVersion);
-        var verified = OpenBladeSignedReleaseVerifier.Verify(release.ManifestBytes, release.SignatureBytes, release.Policy);
+        var verified = OpenBladeLocalDevRelease.Verify(release.ManifestBytes, release.SignatureBytes, release.Policy);
         using var enrollment = NativeLocalDevEnrollment.ForAlgorithmTests(verified.Manifest.InstallationId, release.Policy);
         return (release.ManifestBytes, release.SignatureBytes, enrollment.Projection);
     }

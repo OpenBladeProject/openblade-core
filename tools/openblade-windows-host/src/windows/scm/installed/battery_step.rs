@@ -17,7 +17,8 @@
 //! - A temporary full charge nothing here owns is left on and stops the step.
 //!   Managed cancels it. The charge this Service enabled is cancelled on
 //!   Battery by its own event (`Runtime::battery_source_event`), which runs
-//!   before the reconciliation on the same tick.
+//!   before the reconciliation on the same tick. While that cancel waits
+//!   (`cancel_retry`), this step stops at the charge as well.
 //! - A present competing controller refuses the step, as it refuses every
 //!   native write. Managed writes the battery policy beside one.
 use super::*;
@@ -245,6 +246,8 @@ impl Runtime {
             }),
         );
         self.retain_battery_view(reader, permit.clone());
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.register_battery_row(&permit);
         let awaiting = BatteryAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
         drop(awaiting);
@@ -288,7 +291,7 @@ impl Runtime {
                 ..blocked(&Exclusion::External.message("Battery"))
             },
             // The charge this Service enabled ends at its own cancel, which
-            // may still be due (`battery_source_event`).
+            // may still be due or wait (`battery_source_event`).
             Some(Decision::Charge) => Stepped {
                 transient: self.temporary_owner.borrow().is_some()
                     || self.temporary_pending.borrow().is_some(),

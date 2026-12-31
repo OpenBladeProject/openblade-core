@@ -3,7 +3,7 @@
 //! closes, what it leaves open and says, when it runs, and that no look ever
 //! sends a setter.
 use super::*;
-use crate::installed::readiness::thermal_mutation::FAN_LOOK_PACE as PACE;
+use crate::installed::readiness::thermal_mutation::ROW_LOOK_PACE as PACE;
 use crate::service_status::observation::ControlsOff;
 
 const BALANCED: u8 = 0;
@@ -12,23 +12,23 @@ const HELD: &str =
     "Until both fans read Automatic, OpenBlade sends no performance, fan or battery commands.";
 const DEFAULT: &str = "Read-only reconciliation is required and no mutation will be replayed.";
 
-fn sent(rig: &Rig) -> usize {
+pub(super) fn sent(rig: &Rig) -> usize {
     rig.port.state.lock().unwrap().sent.len()
 }
-fn writes(rig: &Rig) -> usize {
+pub(super) fn writes(rig: &Rig) -> usize {
     rig.port.state.lock().unwrap().writes
 }
-fn fans(rig: &Rig, selectors: [u8; 2], fans: [u8; 2]) {
+pub(super) fn fans(rig: &Rig, selectors: [u8; 2], fans: [u8; 2]) {
     let mut s = rig.port.state.lock().unwrap();
     (s.selectors, s.fans) = (selectors, fans);
 }
-fn chain(rig: &Rig, n: u32) -> Vec<u64> {
+pub(super) fn chain(rig: &Rig, n: u32) -> Vec<u64> {
     request_rows(rig, n)
         .iter()
         .map(|row| row["progress"].as_u64().unwrap())
         .collect()
 }
-fn reason(rig: &Rig) -> &'static str {
+pub(super) fn reason(rig: &Rig) -> &'static str {
     rig.storage.pending_reason().unwrap()
 }
 /// The IDs that a later job may not be given.
@@ -37,8 +37,8 @@ fn pinned(rig: &Rig) -> Vec<u8> {
         .pinned_transactions(&(1..=254).collect::<Vec<u8>>())
 }
 /// The origin tick's look.
-async fn look(rig: &Rig) {
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+pub(super) async fn look(rig: &Rig) {
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     rig.held(HeldClock::Keep, settle).await.unwrap();
 }
 /// The latest publication.
@@ -48,16 +48,16 @@ async fn published(rig: &Rig) -> Arc<super::super::super::Publication> {
 }
 /// `controlsOffReason` as the latest publication gives it, always beside
 /// `writesBlocked`.
-async fn controls_off(rig: &Rig) -> Value {
+pub(super) async fn controls_off(rig: &Rig) -> Value {
     let status = serde_json::to_value(&published(rig).await.active).unwrap();
     let reason = &status["controlsOffReason"];
     assert!(*reason == 0 || status["writesBlocked"] == true, "{reason}");
     reason.clone()
 }
-const UNCONFIRMED: i32 = ControlsOff::ChangeUnconfirmed as i32;
+pub(super) const UNCONFIRMED: i32 = ControlsOff::ChangeUnconfirmed as i32;
 /// A look past the pace of the last one.
-async fn look_again(rig: &Rig) {
-    rig.runtime.age_fan_look(PACE);
+pub(super) async fn look_again(rig: &Rig) {
+    rig.runtime.age_row_look(PACE);
     look(rig).await;
 }
 /// Request 1, Fixed at 3700, cut before setter `cut + 1`: the adapter reads
@@ -99,12 +99,12 @@ async fn unacknowledged(n: usize) -> Rig {
     assert_eq!(*chain(&rig, 1).last().unwrap(), 8 + 2 * n as u64);
     rig
 }
-fn cleanup(rig: &Rig) {
+pub(super) fn cleanup(rig: &Rig) {
     let custody = rig.custody.clone();
     rig.runtime
         .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
-fn reading(of: u8, observed: [[u8; 2]; 2]) -> Value {
+pub(super) fn reading(of: u8, observed: [[u8; 2]; 2]) -> Value {
     json!({"of": of, "observed": observed})
 }
 
@@ -366,7 +366,7 @@ async fn a_change_a_competing_controller_met_closes_only_as_automatic() {
         if during {
             // The controller appears at the look's fourth admission check.
             rig.custody.refuse_at.store(4, Ordering::Release);
-            let settle = rig.source.lock().await.settle_fans().unwrap();
+            let settle = rig.source.lock().await.settle_open_row().unwrap();
             let appear = std::future::poll_fn(|_| {
                 if rig.custody.fresh_refuse.load(Ordering::Acquire) {
                     rig.custody.controller.store(true, Ordering::Release);
@@ -506,7 +506,7 @@ async fn a_look_dropped_after_its_row_still_makes_the_owner() {
         let desired = saved_fan(&rig.storage, 0).unwrap();
         rig.runtime.owns_exact_fans(SID, 7, 0, desired.as_ref())
     };
-    let settle = rig.source.lock().await.settle_fans().unwrap();
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
     let closed = std::future::poll_fn(|_| {
         if rig.storage.pending() {
             std::task::Poll::Pending

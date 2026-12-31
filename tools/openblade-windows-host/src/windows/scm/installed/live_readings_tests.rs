@@ -1284,8 +1284,9 @@ impl Permit for RefusedFanPermit {
     fn is_fan(&self) -> bool {
         true
     }
-    fn settles_fans(&self) -> bool {
+    fn settles(&self) -> Option<crate::discovery::performance::mutation::Settles> {
         self.looks
+            .then_some(crate::discovery::performance::mutation::Settles::Fans)
     }
     fn cleanup(&self) -> bool {
         true

@@ -1,6 +1,6 @@
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // Where one bundle keeps its native inventory and role images.
 //

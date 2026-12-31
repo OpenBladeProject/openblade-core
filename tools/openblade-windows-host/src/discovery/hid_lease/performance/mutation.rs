@@ -11,6 +11,15 @@ use openblade_domain::{
 use openblade_protocol::{custom_performance::CustomLevelPair, thermal_preset::PresetPair};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
+/// What a look at an open row reads (`Permit::settles`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Settles {
+    /// Both fans (0D/82), with the levels under Custom (0D/87).
+    Fans,
+    /// The charge policy (07/92).
+    #[cfg_attr(not(feature = "service-battery-policy-v1"), allow(dead_code))]
+    Battery,
+}
 /// Internal host evidence. Clients cannot construct a permit or journal progress.
 /// The implementation retains the actual owner, original request, loaded epoch,
 /// user configuration and durable journal through callback retirement.
@@ -69,6 +78,9 @@ pub(crate) trait Permit: Send + Sync {
         Err(io::ErrorKind::PermissionDenied.into())
     }
     fn observe_battery_policy(&self, _raw: u8) {}
+    /// A whole reading after this recipe's setters, or one of a look's two
+    /// different ones, that settles nothing.
+    fn unconfirmed(&self, _observed: ObservedPerformance) {}
     fn observe_battery_temporary(&self, _temporary: bool) {}
     /// Called with `false` before a temporary-charge operation may send its
     /// IDs, and again once it stops, with whether the transaction pool proves
@@ -117,15 +129,20 @@ pub(crate) trait Permit: Send + Sync {
     fn is_fan(&self) -> bool {
         false
     }
-    /// Whether this job only reads the fans, to close a fan row that an
-    /// interrupted recipe left open (`Reader::settle_fans`). It sends no
-    /// setter.
-    fn settles_fans(&self) -> bool {
-        false
+    /// What this job only reads, to close a row that an interrupted recipe
+    /// left open (`Reader::settle`). It sends no setter.
+    fn settles(&self) -> Option<Settles> {
+        None
     }
-    /// What both fans reported, twice alike: the selector and the manual flag
-    /// of each. The permit closes its row where that proves the state.
-    fn fans_read(&self, _observed: [[u8; 2]; 2]) -> io::Result<()> {
+    /// What two readings alike reported: the selector and the manual flag of
+    /// each fan, with the mode they make where they make one, or the charge
+    /// policy twice, each with 0. The permit closes its row where that proves
+    /// the state.
+    fn looked(
+        &self,
+        _observed: [[u8; 2]; 2],
+        _performance: Option<ObservedPerformance>,
+    ) -> io::Result<()> {
         Err(io::ErrorKind::PermissionDenied.into())
     }
     /// The fan intent, plus the saved destination a return to Automatic applies.
@@ -522,6 +539,12 @@ impl<P: Port> Reader<P, ReadAdmission> {
         permit: &dyn Permit,
         limit: Limit<'_>,
     ) -> Option<ObservedPerformance> {
+        // A look at an open row reads what its request wrote and sends no
+        // setter.
+        if let Some(settles) = permit.settles() {
+            self.settle(permit, settles, limit).await;
+            return None;
+        }
         // A 00/04 write runs its own recipe and reads no thermal state.
         #[cfg(feature = "service-keyboard-driver-mode-v1")]
         if let Some(job) = permit.device_mode() {
@@ -554,10 +577,6 @@ impl<P: Port> Reader<P, ReadAdmission> {
         if permit.is_battery() {
             self.apply_battery(permit, limit).await;
             // Battery results travel through their typed permit, never a fabricated thermal value.
-            return None;
-        }
-        if permit.settles_fans() {
-            self.settle_fans(permit, limit).await;
             return None;
         }
         if permit.is_fan() {
@@ -743,6 +762,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 .read_reserved_pair(&mut authorize, admission, limit, restore.read, false)
                 .await?;
             if !restored(observed) {
+                permit.unconfirmed(observed);
                 return None;
             }
         }
@@ -780,6 +800,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             }
         };
         if !confirms(observed, destination) {
+            permit.unconfirmed(observed);
             return None;
         }
         attempt.checkpoint(&mut authorize, admission, limit).ok()?;

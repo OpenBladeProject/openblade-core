@@ -12,7 +12,7 @@ public sealed class CpuVoltageDeploymentTests
     public void CpuManifestBindsFullSourceProfileAndClosureWithoutChangingOrdinaryBytes()
     {
         var ordinary = DeploymentPolicyTests.CreateManifest("65535.1.2.3");
-        byte[] original = OpenBladeReleaseManifestCodec.SerializeCanonical(ordinary);
+        byte[] original = OpenBladeLocalDevRelease.SerializeCanonical(ordinary);
         Assert.DoesNotContain("validationProfile", Encoding.UTF8.GetString(original));
         var cpu = ordinary with
         {
@@ -24,13 +24,13 @@ public sealed class CpuVoltageDeploymentTests
         using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         byte[] publicKey = key.ExportSubjectPublicKeyInfo();
         cpu = cpu with { SigningKeyId = OpenBladeSignedReleaseVerifier.ComputeSigningKeyId(publicKey) };
-        byte[] bytes = OpenBladeReleaseManifestCodec.SerializeCanonical(cpu);
-        byte[] signature = key.SignHash(OpenBladeSignedReleaseVerifier.ComputeSigningDigest(bytes), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        Assert.Equal(cpu, OpenBladeSignedReleaseVerifier.Verify(bytes, signature,
+        byte[] bytes = OpenBladeLocalDevRelease.SerializeCanonical(cpu);
+        byte[] signature = key.SignHash(OpenBladeLocalDevRelease.ComputeSigningDigest(bytes), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        Assert.Equal(cpu, OpenBladeLocalDevRelease.Verify(bytes, signature,
             new(true, [new(cpu.SigningKeyId, Convert.ToBase64String(publicKey))])).Manifest);
-        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeReleaseManifestCodec.SerializeCanonical(cpu with { SourceRevision = new string('a', 40) }));
-        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeReleaseManifestCodec.SerializeCanonical(cpu with { SchemaVersion = 1 }));
-        Assert.Equal(original, OpenBladeReleaseManifestCodec.SerializeCanonical(ordinary));
+        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeLocalDevRelease.SerializeCanonical(cpu with { SourceRevision = new string('a', 40) }));
+        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeLocalDevRelease.SerializeCanonical(cpu with { SchemaVersion = 1 }));
+        Assert.Equal(original, OpenBladeLocalDevRelease.SerializeCanonical(ordinary));
     }
 
     [Theory]

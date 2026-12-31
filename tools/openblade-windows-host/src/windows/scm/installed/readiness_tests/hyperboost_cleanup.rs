@@ -66,6 +66,8 @@ fn cleanup(rig: &Rig) {
     rig.runtime
         .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
+/// What a table of cases does to its rig.
+type Change = fn(&Rig);
 /// SCM STOP as production delivers it: the origin is revoked, then the
 /// source drains within its own bound.
 async fn stop(rig: &Rig) -> io::Result<()> {
@@ -266,9 +268,8 @@ async fn stop_leaves_an_external_hyperboost_without_a_read_or_a_write() {
 /// A reading since the entry that showed firmware out of HyperBoost ends the
 /// ownership for the Stop exit too (`Tracker::left_hyperboost`). A
 /// HyperBoost that appeared afterwards was entered outside OpenBlade: the
-/// Stop reads and exits nothing and succeeds. Under its cleanup admission it
-/// settles the journal, which still named the entry; without one it writes
-/// nothing at all.
+/// Stop reads and exits nothing, settles the journal, which still named the
+/// entry, and succeeds, with a cleanup admission or without one.
 #[tokio::test]
 async fn stop_leaves_a_hyperboost_entered_after_an_observed_exit() {
     for composed in [true, false] {
@@ -285,10 +286,8 @@ async fn stop_leaves_a_hyperboost_entered_after_an_observed_exit() {
         // Beside the keyboard owner the Stop still queries the keyboard.
         assert_eq!(thermal_sent(&rig, from), 0, "{composed}");
         assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{composed}");
-        let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
-        assert_eq!(rows_after(&rig, rows), settled, "{composed}");
-        assert_eq!(owns(&rig), !composed, "{composed}");
-        assert!(!pending(&rig), "{composed}");
+        assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{composed}");
+        assert!(!owns(&rig) && !pending(&rig), "{composed}");
     }
 }
 
@@ -465,8 +464,8 @@ async fn seen_out(rig: &Rig) {
 /// (6909) or an unconfirmed one-shot write (6932) can block the exit. A
 /// reading that ended the ownership therefore leaves the Stop nothing to
 /// report, whether firmware stayed out or a HyperBoost was entered outside
-/// OpenBlade since. Nothing is read or sent. The journal is settled under
-/// the cleanup admission and left as it was without one. The same refusals
+/// OpenBlade since. Nothing is read or sent, and the journal is settled with
+/// or without a cleanup admission, as managed retires its own. The same refusals
 /// still hold an owned HyperBoost
 /// (`a_fenced_startup_exits_nothing_at_stop`,
 /// `a_pending_one_shot_record_exits_nothing_at_stop`).
@@ -494,10 +493,8 @@ async fn an_ended_ownership_precedes_the_exits_refusals_at_stop() {
             stop(&rig).await.unwrap();
             assert_eq!(thermal_sent(&rig, from), 0, "{case}");
             assert_eq!(selectors(&rig), [selector; 2], "{case}");
-            let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
-            assert_eq!(rows_after(&rig, rows), settled, "{case}");
-            assert_eq!(owns(&rig), !composed, "{case}");
-            assert!(!pending(&rig), "{case}");
+            assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{case}");
+            assert!(!owns(&rig) && !pending(&rig), "{case}");
         }
     }
 }
@@ -717,7 +714,21 @@ const NO_EXIT_CLASS: [(&str, Arrange); 2] = [
 /// A Service restarted over `files`, wired as `owned_with_cleanup` wires its
 /// rig, with firmware at `selector` and Automatic fans.
 async fn restarted_at(files: MemoryFiles, selector: u8) -> Rig {
+    restarted_as(files, selector, 8).await
+}
+/// `restarted_at` as the process `generation`, whose rows carry that owner: a
+/// `Rig` starts as 7, so 8 is another process than the one that entered. The
+/// lease binds the owner when it activates, so it is set before anything runs.
+async fn restarted_as(files: MemoryFiles, selector: u8, generation: u8) -> Rig {
+    started(files, selector, |rig| {
+        rig.custody.generation.store(generation, Ordering::Release);
+    })
+    .await
+}
+/// `restarted_at` as the process `arrange` made of it before anything ran.
+async fn started(files: MemoryFiles, selector: u8, arrange: impl FnOnce(&Rig)) -> Rig {
     let rig = Rig::restarted(files);
+    arrange(&rig);
     *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
     {
         let mut state = rig.port.state.lock().unwrap();
@@ -1620,12 +1631,93 @@ mod under_a_stalled_observer {
     }
 }
 
+/// The exit a suspend's preparation makes, whatever comes of it.
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+async fn exit_for_suspend(rig: &Rig) {
+    use crate::installed::readiness::mailbox_read::MailboxSource;
+    let scope = CleanupScope::LowPower {
+        generation: rig.custody.lifecycle.low_power().unwrap().generation,
+    };
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    rig.runtime
+        .exit_owned_hyperboost_for(&mailbox, scope, Instant::now() + HANG_GUARD)
+        .await
+        .unwrap();
+}
+/// A suspend's exit that stopped between its setters is looked at after the
+/// resume, for the session that entered, though no user asked for it. Balanced
+/// ends the ownership and owes that session its saved settings, as a confirmed
+/// exit does; HyperBoost still on stays owned. No look sends a setter.
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+#[tokio::test]
+async fn a_look_closes_a_suspend_exit_that_stopped() {
+    for landed in [true, false] {
+        let rig = owned_with_cleanup().await;
+        let (rows, before) = (journal(&rig).len(), writes(&rig));
+        assert_eq!(owed(&rig), None);
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            if landed {
+                state.corrupt_ack = Some(before + 2);
+            } else {
+                state.fail_write = Some(before + 1);
+            }
+        }
+        suspend(&rig);
+        exit_for_suspend(&rig).await;
+        if !landed {
+            let mut state = rig.port.state.lock().unwrap();
+            (state.fail_write, state.selectors) = (None, [SELECTOR_HYPERBOOST; 2]);
+        }
+        assert!(pending(&rig) && owns(&rig), "{landed}");
+        let (open, written) = (journal(&rig).len(), writes(&rig));
+        assert_eq!(written, before + if landed { 2 } else { 1 });
+        let look = || async {
+            let settle = rig.source.lock().await.settle_open_row().unwrap();
+            rig.held(HeldClock::Keep, settle).await.unwrap();
+        };
+        look().await;
+        assert!(pending(&rig), "nothing is read in low power");
+        resume(&rig);
+        look().await;
+        let last = journal(&rig).pop().unwrap();
+        assert_eq!(journal(&rig).len(), open + 1, "{landed}");
+        assert_eq!(last["progress"], 90);
+        assert_eq!(last["request"], journal(&rig)[rows]["request"]);
+        assert_eq!(writes(&rig), written, "{landed}");
+        assert!(!pending(&rig));
+        assert_eq!(owns(&rig), !landed);
+        assert_eq!(owed(&rig).is_some(), landed);
+    }
+}
+
 #[path = "hyperboost_exit_reserve.rs"]
 mod exit_reserve;
+
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+#[path = "hyperboost_look.rs"]
+mod look;
 
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
+
+#[path = "hyperboost_dropped.rs"]
+mod dropped;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "hyperboost_refused.rs"]
+mod refused;
+#[path = "hyperboost_settlement.rs"]
+mod settlement;
 
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "hyperboost_pad.rs"]

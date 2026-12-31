@@ -407,9 +407,9 @@ async fn requests_refused_at_capture_in_low_power_read_again_after_resume() {
     rig.stop().await;
 }
 
-/// A Battery source event whose temporary-charge cancellation is paused
-/// (`battery_source_event` returns after its drain without a mutation) leaves
-/// reads running.
+/// A Battery source event whose temporary-charge cancellation is given up or
+/// waits (`battery_source_event` returns after its drain without a mutation)
+/// leaves reads running.
 #[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
 async fn a_paused_battery_source_event_leaves_the_next_read_running() {

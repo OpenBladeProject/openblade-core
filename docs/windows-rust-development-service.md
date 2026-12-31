@@ -525,8 +525,14 @@ replace returned `Ok`, so memory never runs ahead of the file.
   not fail. After a clean end, the stage of an interrupted replace is removed
   before the load, because its setter was never sent. A closed owner runs no
   acquire, maintain or release write, and the status projects confirmed reads
-  only. A settle whose custody admission is refused before anything is written
-  leaves the record, and its doubt, as they are without closing it.
+  only. Stop still has to know whether the keyboard was left in Driver mode.
+  Beside a record that could not be read it makes one `00/84` read under its
+  ordinary cleanup admission, and no setter (`DriverModePermit::check`). Normal
+  means nothing was left on: Stop succeeds and the record stays as it is.
+  Driver, or a read that failed or was refused, fails the Stop, which names the
+  unread record. Setup refuses that record either way. A settle whose custody
+  admission is refused before anything is written leaves the record, and its
+  doubt, as they are without closing it.
 - An intent is resolved read-only, never replayed. An intent a later process
   loads is resolved by that process's first due step with one `00/84` read
   and no `00/04` (`resolve_indeterminate`), and that job also activates the
@@ -723,11 +729,15 @@ The listener retirement takes up to 2 s, so the Stop drain takes at most
 (`scm_host.rs`). The keyboard gets what the fans leave. These figures are
 estimates; a real release on RZ09-0581 still needs an attended timing. A
 keyboard outcome (`Release`) is a diagnostic: a refusal, a
-skip or an unconfirmed write never skips the fan step or fails the Stop, and
-only fatal admission evidence does. An authorization only refuses, so a
-refused owned-Stop authorization is checked again for that evidence, such as
-lost custody integrity, before it is reported as `Unadmitted`. The Service
-has no diagnostics sink yet, so the outcome is dropped at process exit, as an
+skip or an unconfirmed write never skips the fan step. It fails the Stop in
+three cases (`Runtime::driver_mode_left`): fatal admission evidence, a record
+that could not be read at load, and a Driver mode this process only had to hand
+back. The last is a claim the record holds in a process that never took its
+write lease, or whose saved configuration is refused. The error says that the
+mode was not released, and when HyperBoost was left on too it says both. An
+authorization only refuses, so a refused owned-Stop authorization is checked
+again for that evidence, such as lost custody integrity, before it is
+reported as `Unadmitted`. The Service has no diagnostics sink yet, so the outcome is dropped at process exit, as an
 unregistration failure is.
 
 The record's claim names the job's baseline, setter, readback and spare IDs
@@ -875,13 +885,15 @@ where no Agent runs.
 
 Known limits, pinned by tests and left for the attended checks below:
 
-- G3, an unactivated write lease. Only a console-captured mutation
-  activates this process's write lease (`ReadSource::mutate`), and the record
-  custody writes nothing before it. A process in which nobody has signed in
-  since it started, such as a shutdown from the logon screen after a cold
+- G3, an unactivated write lease. Only a console-captured mutation, or
+  the first console activation of a process that finds a claim to hand back
+  (`Runtime::take_owed_lease`, with `service-profile-triggers-v1`), activates
+  this process's write lease, and the record custody writes nothing before
+  it. A process in which nobody has signed in since it started, such as a shutdown from the logon screen after a cold
   boot, therefore refuses the shutdown release over a loaded `Owned` record
   or a keyboard left in Driver mode: `Unadmitted`, nothing sent, and the
-  record stays `Owned` and open, which Setup admits
+  record stays `Owned` and open, which Setup admits. The Stop over that record
+  fails and says that the mode was not released
   (`an_unactivated_process_refuses_the_shutdown_release`). Managed releases a
   fresh Driver read there, whoever set it. A Service-scoped activation bound
   to the loaded record would widen owner custody at the shutdown boundary;
@@ -2174,9 +2186,11 @@ laptop has been cool for its set time, 30 s by default and 1 s at the least,
 and only while the last adapter reading is under 15 s old, so a device that
 stops answering costs it one try, or up to 15 at the 1 s setting.
 
-The look at an [interrupted fan change](windows-rust-native-fans.md#interrupted-fan-changes) keeps
-its fixed 15 s while the change is open, because every other write waits for it.
-On a device that answers nothing it uses up the 254 IDs in about an hour.
+The look at an [interrupted change](windows-rust-native-fans.md#interrupted-fan-changes)
+waits while thermal reads pause, a notice included, so the first read under it
+goes first. Its own unanswered request neither starts nor lengthens that pause.
+The next look then waits 15, 30, 60, 120, 240 and then 300 s, because a laptop
+can answer thermal reads and leave the charge policy unanswered.
 
 - These read at once, and count when they are not answered: an ObserveState
   that asks for no live reading (the tray's "Check current state", and the
@@ -3132,8 +3146,9 @@ and drains on STOP even if an application lease is active.
 ### Protocol 95
 
 Protocol 95 adds one status member, `controlsOffReason`: why every laptop
-control stays off until the Service process ends. The managed Service always
-sends `None`. [How the native Service maps it](windows-native-package-epochs.md)
+control stays off until the Service process ends. A managed Service sends `None`,
+or `TakeoverRefused` or `TakeoverRecordsUnavailable` when it did not take over the
+laptop. [How the native Service maps it](windows-native-package-epochs.md)
 lists the values. The protocol-51 projection leaves the member out. The branch
 v94 `service.json` and `service-runtime.json` are frozen under
 `tests/data/ipc94`, and the development host closes every request in them

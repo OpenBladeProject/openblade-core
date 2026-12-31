@@ -971,7 +971,7 @@ struct LifecycleSource {
 #[cfg(feature = "service-profile-triggers-v1")]
 impl StatusSource for LifecycleSource {
     #[cfg(feature = "service-fan-mutation-v2")]
-    fn settle_fans(&mut self) -> Option<Reconciling> {
+    fn settle_open_row(&mut self) -> Option<Reconciling> {
         let power = self.inner.power_checks.get();
         let source = self.source.borrow().clone();
         let (settled, reconciled) = (self.settled.clone(), self.reconciled.clone());
@@ -1100,10 +1100,10 @@ impl StatusSource for DriverModeSource {
         self.inner.drain()
     }
     #[cfg(feature = "service-fan-mutation-v2")]
-    fn settle_fans(&mut self) -> Option<Reconciling> {
+    fn settle_open_row(&mut self) -> Option<Reconciling> {
         // This tick's keyboard step already ran.
         assert_eq!(self.maintained.get(), self.inner.reconciled.get() + 1);
-        self.inner.settle_fans()
+        self.inner.settle_open_row()
     }
     fn reconcile_lifecycle(&mut self) -> Option<Reconciling> {
         // This tick's keyboard step already ran.

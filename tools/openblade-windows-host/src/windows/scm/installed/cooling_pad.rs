@@ -38,7 +38,6 @@ use super::{
     ExchangeError, Logon, Publication, RECIPE_BUDGET, StatusSource,
     mailbox_read::MailboxSource,
     project_private_status, refresh_caller,
-    thermal_mutation::Runtime as Laptop,
     thermal_storage::ProfileLayer,
     windows::{Caller, MAX_CONNECTIONS, Stream},
 };
@@ -90,9 +89,6 @@ const SAMPLE_POLL: Duration = Duration::from_millis(20);
 const INACTIVE: &str = "Cooling pad control requires the active local interactive Windows session.";
 const UNAVAILABLE: &str = "Cooling pad control is unavailable in this Service.";
 const NO_CLIENT: &str = "The cooling pad client process identity is unavailable.";
-/// Recorded once for a saved profile whose pad settings are not valid.
-#[cfg(feature = "service-diagnostics-export-v1")]
-pub(super) const PROFILE_REFUSED: &str = "The cooling pad settings of a saved profile are invalid. The pad uses the settings of its own page.";
 
 /// A user's SID and Windows session.
 pub(super) type User = (String, u32);
@@ -241,24 +237,16 @@ fn temperature_source(gate: Arc<Gate>, requests: mpsc::Sender<Reading>) -> Tempe
 
 /// Managed `ActiveCoolingPadProfile` for the class `power` resolves: the
 /// active application's settings, else that class's, and None while the source
-/// is not classified. An entry that managed would refuse is none, so an
-/// accessory's saved entry never fails a laptop request; `laptop` records the
-/// first.
-pub(super) fn profile(
-    layer: &ProfileLayer,
-    power: i32,
-    laptop: &Laptop,
-) -> io::Result<Option<PadProfile>> {
+/// is not classified. The store admits only entries a profile may save, as
+/// managed's does (`configuration_reader`).
+pub(super) fn profile(layer: &ProfileLayer, power: i32) -> io::Result<Option<PadProfile>> {
     let Some(source) = super::thermal_storage::power_source(power) else {
         return Ok(None);
     };
     let entries = layer.cooling_pad_entries(power)?;
     let settings = entries.into_iter().flatten().find_map(|entry| match entry {
-        CoolingPad::Typed(settings) if settings.is_profile_entry() => Some((**settings).clone()),
-        _ => {
-            laptop.refuse_pad_profile();
-            None
-        }
+        CoolingPad::Typed(settings) => Some((**settings).clone()),
+        CoolingPad::NotWellFormed => None,
     });
     Ok(Some((source, settings)))
 }
@@ -282,8 +270,6 @@ pub(super) struct Pad {
     incoming: RefCell<Option<User>>,
     /// A place for each request that may wait (`REQUESTS`).
     requests: Semaphore,
-    /// Whether an invalid profile entry was recorded.
-    profile_refused: Cell<bool>,
 }
 
 impl Pad {
@@ -339,13 +325,7 @@ impl Pad {
             suspended: Cell::new(0),
             incoming: RefCell::default(),
             requests: Semaphore::new(REQUESTS),
-            profile_refused: Cell::new(false),
         })
-    }
-
-    /// Whether this is the first refusal of a saved profile's pad settings.
-    pub(super) fn refuse_profile(&self) -> bool {
-        !self.profile_refused.replace(true)
     }
 
     pub(super) fn shared(&self) -> &Arc<Shared> {

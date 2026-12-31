@@ -9,7 +9,7 @@ on:
       - 'tools/openblade-discovery/**'
       - 'tools/openblade-windows-host/**'
       - 'src/OpenBlade.NativeCustody/**'
-      - 'build/development-deployment/*.cs'
+      - 'src/OpenBlade.NativePackages/**'
       - 'src/OpenBlade.SessionAgent/ThxBaseAudioPackage.json'
       - 'evidence/legacy-captures/decoded/rz09-0581-pid-02e0-bios-3.01-*.json'
       - 'src/OpenBlade.Tray.Core/ServiceClient.cs'
@@ -71,7 +71,7 @@ on:
       - 'tools/openblade-discovery/**'
       - 'tools/openblade-windows-host/**'
       - 'src/OpenBlade.NativeCustody/**'
-      - 'build/development-deployment/*.cs'
+      - 'src/OpenBlade.NativePackages/**'
       - 'src/OpenBlade.SessionAgent/ThxBaseAudioPackage.json'
       - 'evidence/legacy-captures/decoded/rz09-0581-pid-02e0-bios-3.01-*.json'
       - 'src/OpenBlade.Tray.Core/ServiceClient.cs'
@@ -1554,8 +1554,8 @@ jobs:
               ($fanCurve + 'mutation::fan_'),
               ($fanCurve + 'a_fan_request'),
               ($fanCurve + 'thermal_drift'),
-              # Settling an interrupted fan change without the lifecycle's epoch.
-              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_settlement'),
+              # Settling an interrupted change without the lifecycle's epoch.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', '_settlement'),
               # The one read that settles an unclear press.
               ($agentPerformanceShortcut + 'service_client::tests::observation'),
               ($agentPerformanceShortcut + 'session_native::scm_peer'),
@@ -1595,7 +1595,12 @@ jobs:
               ($driverModeOwner + 'step_spacing'),
               ($fanCurve + 'step_spacing'),
               # The early Driver-mode refresh runs beside the special keys only.
-              ($specialKeys + 'driver_mode'))) {
+              ($specialKeys + 'driver_mode'),
+              # A temporary full charge's automatic cancel that sent no setter:
+              # its wait, its pace and its bound.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'cancel_retry'),
+              # Settling an interrupted mode, HyperBoost or charge limit change.
+              ($complete + '_settlement'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

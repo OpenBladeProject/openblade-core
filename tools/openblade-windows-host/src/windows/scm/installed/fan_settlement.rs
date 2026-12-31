@@ -1,11 +1,44 @@
-//! Settling a fan request that stopped between its setters: a suspend, a
-//! lock, a power change, a stopped request or a timeout left its row open, so
-//! the fans may be manual with no owner and every later write is refused.
+//! Settling a fan, performance, HyperBoost or battery limit request that
+//! stopped between its setters: a suspend, a lock, a power change, a stopped
+//! request or a timeout left its row open, so every later write is refused,
+//! and the fans may be manual with no owner.
 //!
-//! The Service looks at the fans (`Reader::settle_fans`: getters only, on
-//! every power source) and closes the row where the look proves the state
-//! (`FanRecord::reconciles`), with a Reconciled row (`RECONCILED`) that says
-//! what it read. It never sends or repeats a setter to find out:
+//! The Service reads what that request wrote (`Reader::settle`: getters only,
+//! on every power source) and closes the row where the look proves the state
+//! (`Entry::stage`), with a Reconciled row (`RECONCILED`) that says what it
+//! read. It never sends or repeats a setter to find out.
+//!
+//! A performance or battery row closes on the new or the old value, as managed
+//! releases an unconfirmed write (`PendingWriteConfirmationTracker`). Managed
+//! releases it on any other value too, as an external change; here that value
+//! may be the change half made, so the row stays open. The one other value that
+//! closes a row is the Balanced an exit from HyperBoost writes before a battery
+//! mode (`written`). A mode read as OpenBlade's own is handled as after
+//! a confirmed change (`Tracker::own_performance_read`).
+//!
+//! HyperBoost read after an entry makes this process its owner only where every
+//! setter was acknowledged, no controller ran, and no reading since the entry's
+//! first setter showed the laptop out of HyperBoost (`Tracker::left_since_submission`):
+//! what appears after such a reading, or beside a controller, somebody else may
+//! have turned on. The laptop's state is known then and only its owner is not, so
+//! the row closes with the settlement that ends the ownership it would name, in
+//! one append (`Storage::reconcile_unowned`): OpenBlade leaves that HyperBoost
+//! alone, and the user can still end it. The readings before the entry do not
+//! count, and two fans that differ say nothing. After a setter without an
+//! acknowledgement no reader admits a row for HyperBoost, so that one stays open
+//! until HyperBoost is off.
+//!
+//! A charge limit can read as the earlier one for a while after its setter, so
+//! a look closes its row as unchanged only when the time the change's own
+//! confirmation allows has passed (`BatteryPermit::stale_until`). The modes
+//! and the fans have no such time: their confirmation believes its first
+//! reading, and a look's two readings are as far apart as a fan state's setter
+//! and readback.
+//!
+//! A temporary full charge is not looked at: an enable read as On would need an
+//! owner for its automatic cancel.
+//!
+//! A fan row:
 //!
 //! - both fans Automatic: the request and any earlier ownership end, as
 //!   managed `ExactFanControlOwnership.ObserveTopology` ends ownership on any
@@ -24,17 +57,26 @@
 //! names no controller only delays the look. A controller that comes and goes
 //! between two looks is not seen.
 //!
+//! While the laptop answers no thermal reads, a look waits with them
+//! (`thermal_pause`). Its own reads never start or prolong that pause; after
+//! one that got no reply the next look waits longer (`step_spacing`).
+//!
 //! The look runs under one fresh admission, checked before every exchange
 //! and again before the row. A lifecycle notice in between ends it with
 //! nothing written and nothing said; the next look starts over.
 //!
-//! Only the process that wrote the open row settles it: the permit of that
-//! request holds its record, its pins and the acknowledgements of its
-//! setters. A later process stays with the pending row (`owner_continuity`),
-//! so it needs no record of a controller this one met: it never makes an owner
-//! of the open row.
+//! Only the process that wrote the open row settles it: that request's permit
+//! (`FanPermit`) or what is kept of it (`RowRequest`) holds the user, the store
+//! and the custody it ran under, and the state it started from. A later process
+//! stays with the pending row (`owner_continuity`), so it needs no record of a
+//! controller this one met: it never makes an owner of the open row.
+use super::super::super::mailbox_read::step_spacing;
 use super::*;
-use openblade_domain::fan_history::{RECONCILED, Reconciled};
+use crate::discovery::performance::mutation::Settles;
+use openblade_domain::{
+    fan_history::{RECONCILED, Reconciled},
+    thermal_history::Entry,
+};
 
 /// The least time between two looks at the same open row at one lifecycle
 /// epoch: managed's periodic observation interval
@@ -65,6 +107,50 @@ const CONTESTED: &str = open!(
 const UNCONFIRMED: &str =
     open!("The fans are manual, but the laptop did not confirm the last fan command.");
 
+macro_rules! unsettled {
+    ($what:literal, $found:literal) => {
+        concat!(
+            "OpenBlade's last ",
+            $what,
+            " change was interrupted. ",
+            $found,
+            " OpenBlade sends no performance, fan or battery commands until it reports one of them."
+        )
+    };
+}
+const MODE_UNREAD: &str = "OpenBlade's last performance change was interrupted, and the performance mode could not be read reliably. Until it can, OpenBlade sends no performance, fan or battery commands.";
+const MODE_DIFFERENT: &str = unsettled!(
+    "performance",
+    "The laptop reports neither the new mode nor the earlier one with automatic fans."
+);
+const HYPERBOOST_UNOWNED: &str = "OpenBlade's last performance change was interrupted. HyperBoost is on, but OpenBlade cannot tell that its own change turned it on. OpenBlade sends no performance, fan or battery commands until HyperBoost is off.";
+/// Whether this build can close a row on HyperBoost that is not OpenBlade's.
+const SETTLES_UNOWNED: bool = cfg!(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+));
+const LIMIT_UNREAD: &str = "OpenBlade's last charge limit change was interrupted, and the limit could not be read reliably. Until it can, OpenBlade sends no performance, fan or battery commands.";
+const LIMIT_DIFFERENT: &str = unsettled!(
+    "charge limit",
+    "The laptop reports neither the new limit nor the earlier one."
+);
+
+/// Whether `observed` is the state `from` that a change to `destination`
+/// started at. Its levels matter only where the change writes them.
+fn unchanged(
+    observed: ObservedPerformance,
+    from: ObservedPerformance,
+    destination: Destination,
+) -> bool {
+    match (observed, from) {
+        (
+            ObservedPerformance::Custom { manual: one, .. },
+            ObservedPerformance::Custom { manual: other, .. },
+        ) if !matches!(destination, Destination::Custom(_)) => one == other,
+        _ => observed == from,
+    }
+}
+
 /// Why a look left the row of `record` open.
 fn left_open(record: &FanRecord, reading: &Reconciled) -> &'static str {
     match reading.observed {
@@ -79,12 +165,136 @@ fn left_open(record: &FanRecord, reading: &Reconciled) -> &'static str {
 /// A look's fresh capture: the store and the admission.
 type LookCapture = (Arc<Storage>, Arc<dyn Fresh>);
 
+/// What a performance or battery limit request of this process leaves for a
+/// look at its row (`Runtime::register_row`). A fan request keeps the same
+/// itself (`FanPermit`).
+pub(in super::super) struct RowRequest {
+    pub(in super::super) request: String,
+    pub(in super::super) sid: String,
+    pub(in super::super) session: u32,
+    pub(in super::super) storage: Arc<Storage>,
+    pub(in super::super) custody: Arc<dyn ReadCustody>,
+    /// The logon a look must run under, or `None` for the Service's own exit of
+    /// HyperBoost, which no user asked for.
+    pub(in super::super) authentication: Option<Option<(u32, i32)>>,
+    pub(in super::super) generation: [u8; 32],
+    pub(in super::super) change: Change,
+    /// `FanPermit::contested`.
+    pub(in super::super) contested: AtomicBool,
+}
+/// What a `RowRequest` changes, beside its row.
+pub(in super::super) enum Change {
+    /// The state its own reading found, and the destination it resolved.
+    Performance {
+        from: Arc<Mutex<Option<ObservedPerformance>>>,
+        destination: Arc<Mutex<Option<Destination>>>,
+    },
+    Battery(Arc<super::battery::BatteryPermit>),
+}
+/// The destination that `seen` shows a performance change wrote: its own, or
+/// the Balanced with Automatic fans that leaves HyperBoost before a battery
+/// mode, once both of its setters may have been submitted. `of` is the row's
+/// progress.
+fn written(
+    seen: ObservedPerformance,
+    from: Option<ObservedPerformance>,
+    destination: Destination,
+    of: u8,
+) -> Option<Destination> {
+    let base = Destination::Preset(Preset::Balanced);
+    if confirms(seen, destination) {
+        return Some(destination);
+    }
+    // 80 and 81 are the first of the two (`Progress::RestoreFirstIntent`).
+    (from == Some(ObservedPerformance::HyperBoostObserved)
+        && destination.is_battery()
+        && !matches!(of, 80 | 81)
+        && confirms(seen, base))
+    .then_some(base)
+}
+
+/// The request whose open row a look may close.
+#[derive(Clone)]
+enum Target {
+    Fan(Arc<FanPermit>),
+    Row(Arc<RowRequest>),
+}
+/// What every `Target` ran under.
+struct Bound<'a> {
+    request: &'a str,
+    sid: &'a str,
+    session: u32,
+    storage: &'a Arc<Storage>,
+    custody: &'a Arc<dyn ReadCustody>,
+    authentication: Option<Option<(u32, i32)>>,
+    generation: [u8; 32],
+    contested: &'a AtomicBool,
+}
+impl Target {
+    fn bound(&self) -> Bound<'_> {
+        match self {
+            Self::Fan(p) => Bound {
+                request: &p.request,
+                sid: &p.sid,
+                session: p.session,
+                storage: &p.storage,
+                custody: &p.custody,
+                authentication: Some(p.authentication),
+                generation: p.proof.generation,
+                contested: &p.contested,
+            },
+            Self::Row(p) => Bound {
+                request: &p.request,
+                sid: &p.sid,
+                session: p.session,
+                storage: &p.storage,
+                custody: &p.custody,
+                authentication: p.authentication,
+                generation: p.generation,
+                contested: &p.contested,
+            },
+        }
+    }
+    /// This request's row while it is the journal's last one and open.
+    fn open_row(&self) -> Option<Entry> {
+        let bound = self.bound();
+        let row = bound.storage.open_row()?;
+        (row.request == bound.request).then_some(row)
+    }
+    fn settles(&self) -> Settles {
+        match self {
+            Self::Row(row) if matches!(row.change, Change::Battery(_)) => Settles::Battery,
+            _ => Settles::Fans,
+        }
+    }
+    /// When a reading of the earlier value counts (`BatteryPermit::stale_until`).
+    fn stale_until(&self) -> Option<Instant> {
+        match self {
+            Self::Row(row) => match &row.change {
+                Change::Battery(limit) => limit.stale_until(),
+                Change::Performance { .. } => None,
+            },
+            Self::Fan(_) => None,
+        }
+    }
+    /// What the refusals say when a look got no answer.
+    fn unread(&self) -> &'static str {
+        match self {
+            Self::Fan(_) => UNREAD,
+            Self::Row(row) => match row.change {
+                Change::Performance { .. } => MODE_UNREAD,
+                Change::Battery(_) => LIMIT_UNREAD,
+            },
+        }
+    }
+}
+
 /// The last look of the origin tick at an open row: its lifecycle epoch, and
-/// when.
+/// when the next one at that epoch is due.
 #[derive(Clone, Copy)]
 pub(in super::super) struct Look {
     epoch: Option<u64>,
-    at: Instant,
+    next: Instant,
 }
 
 /// The fresh admission one look runs under.
@@ -115,61 +325,213 @@ impl Admission {
     }
 }
 
-/// One look at the fans for the open row of `target`. It can append only
-/// that row's Reconciled one: it prepares, resolves and stores nothing, and
-/// has no setter stage.
-struct FanReconcilePermit {
-    target: Arc<FanPermit>,
+/// One look for the open row of `target`. It can append only that row's
+/// Reconciled one: it prepares and resolves nothing, and has no setter stage.
+struct LookPermit {
+    target: Target,
+    fatal: Arc<Mutex<Option<&'static str>>>,
+    pins: Arc<SettledPins>,
+    #[cfg(feature = "service-profile-triggers-v1")]
+    drift: Arc<Mutex<thermal_drift::Tracker>>,
     admission: Admission,
     proof: ReadAdmission,
     /// The progress of the open row.
     of: u8,
+    /// A charge limit it reads may be the earlier one, not yet replaced.
+    stale: bool,
     /// The reader handed over a reading, whatever it proved.
     looked: AtomicBool,
 }
-impl FanReconcilePermit {
-    fn capture(target: &Arc<FanPermit>, admission: Admission) -> Option<Arc<Self>> {
-        verify_retained_failure(&target.fatal).ok()?;
-        // The interrupted job has retired: none of its setters is in flight.
-        if !target.joined.load(Ordering::Acquire) {
+impl LookPermit {
+    /// The caller has joined the interrupted job (`ReadSource::drain_active`),
+    /// so none of its setters is in flight.
+    fn capture(runtime: &Runtime, target: &Target, admission: Admission) -> Option<Arc<Self>> {
+        verify_retained_failure(&runtime.fatal).ok()?;
+        if let Target::Fan(fan) = target
+            && !fan.joined.load(Ordering::Acquire)
+        {
             return None;
         }
-        let of = target.open_progress()?;
+        let of = target.open_row()?.progress;
         admission
             .verify_health()
-            .inspect_err(|e| remember_failure(&target.fatal, e))
+            .inspect_err(|e| remember_failure(&runtime.fatal, e))
             .ok()?;
         let proof = admission.authorize()?;
         // The same custody generation the row was written under.
-        if proof.generation != target.proof.generation {
-            target.storage.fan_row_kept();
+        let bound = target.bound();
+        if proof.generation != bound.generation {
+            bound.storage.row_kept();
             return None;
         }
         Some(Arc::new(Self {
             target: target.clone(),
+            fatal: runtime.fatal.clone(),
+            pins: runtime.settled_pins.clone(),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            drift: runtime.drift.clone(),
             admission,
             proof,
             of,
+            stale: target
+                .stale_until()
+                .is_some_and(|until| Instant::now() < until),
             looked: AtomicBool::new(false),
         }))
     }
     /// Closes or explains the row for a reading that the reader hands over
-    /// right after its last admission check (`Reader::settle_fans`).
-    fn settle(&self, observed: [[u8; 2]; 2]) -> io::Result<()> {
-        let target = &self.target;
-        if target.open_progress() != Some(self.of) {
-            return Err(io::ErrorKind::PermissionDenied.into());
+    /// right after its last admission check (`Reader::settle`).
+    fn settle(
+        &self,
+        observed: [[u8; 2]; 2],
+        performance: Option<ObservedPerformance>,
+    ) -> io::Result<()> {
+        // One that moved on since the look began is refused with the row that
+        // names its old progress (`Storage::reconcile_row`).
+        let row = self
+            .target
+            .open_row()
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        self.looked.store(true, Ordering::Release);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if let Some(seen) = performance {
+            self.drift()?.observe(seen);
         }
         let reading = Reconciled {
             of: self.of,
             observed,
         };
+        match &self.target {
+            Target::Fan(target) => self.settle_fans(target, reading),
+            Target::Row(target) => self.settle_row(target, row, reading, performance),
+        }
+    }
+    /// A performance or battery limit row.
+    fn settle_row(
+        &self,
+        target: &RowRequest,
+        row: Entry,
+        reading: Reconciled,
+        performance: Option<ObservedPerformance>,
+    ) -> io::Result<()> {
+        let policy = reading.observed[0][0];
+        let closed = Entry {
+            progress: RECONCILED,
+            reconciled: Some(reading),
+            ..row
+        };
+        let stage = closed.stage();
+        let mut own = None;
+        let mut unowned = false;
+        let open = match &target.change {
+            Change::Performance { from, destination } => {
+                let from = *from.lock().map_err(|_| io::ErrorKind::Other)?;
+                let destination = destination
+                    .lock()
+                    .map_err(|_| io::ErrorKind::Other)?
+                    .ok_or(io::ErrorKind::PermissionDenied)?;
+                let entered = confirms(ObservedPerformance::HyperBoostObserved, destination)
+                    && performance == Some(ObservedPerformance::HyperBoostObserved);
+                own = performance
+                    .and_then(|seen| Some((seen, written(seen, from, destination, self.of)?)));
+                unowned = entered
+                    && (target.contested.load(Ordering::Acquire)
+                        || self.left_since_submission(&closed.request));
+                let known = own.is_some()
+                    || performance
+                        .zip(from)
+                        .is_some_and(|(seen, from)| unchanged(seen, from, destination));
+                if entered && (stage.is_none() || unowned && !SETTLES_UNOWNED) {
+                    Some(HYPERBOOST_UNOWNED)
+                } else {
+                    (!known || stage.is_none()).then_some(MODE_DIFFERENT)
+                }
+            }
+            Change::Battery(limit) => {
+                limit.observe_battery_policy(policy);
+                if stage == Some(6) && self.stale {
+                    return Ok(());
+                }
+                stage.is_none().then_some(LIMIT_DIFFERENT)
+            }
+        };
+        if let Some(reason) = open {
+            target.storage.row_says(reason);
+            return Ok(());
+        }
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if unowned {
+            let closed = target.storage.reconcile_unowned(
+                closed,
+                &hyperboost::settlement_request(),
+                self.admission.scope(),
+            );
+            return match closed {
+                // The entry reserved more than these rows need.
+                Err(error) if crate::thermal_history::known_capacity_refusal(&error) => {
+                    target.storage.row_says(HYPERBOOST_UNOWNED);
+                    Ok(())
+                }
+                closed => closed,
+            };
+        }
+        #[cfg(not(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )))]
+        let _ = unowned;
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if matches!(own, Some((_, Destination::HyperBoost))) {
+            self.drift()?.confirm_entry(&closed.request);
+        }
+        target
+            .storage
+            .reconcile_row(closed, self.admission.scope())?;
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if let Some((seen, destination)) = own {
+            self.drift()?.own_performance_read(seen, destination);
+        }
+        #[cfg(not(feature = "service-profile-triggers-v1"))]
+        let _ = own;
+        match (&target.change, stage) {
+            (Change::Battery(limit), Some(62)) => limit.landed(),
+            _ => Ok(()),
+        }
+    }
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn drift(&self) -> io::Result<std::sync::MutexGuard<'_, thermal_drift::Tracker>> {
+        self.drift.lock().map_err(|_| io::ErrorKind::Other.into())
+    }
+    /// `Tracker::left_since_submission`.
+    fn left_since_submission(&self, request: &str) -> bool {
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        return self
+            .drift()
+            .map_or(true, |drift| drift.left_since_submission(request));
+        #[cfg(not(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )))]
+        {
+            let _ = request;
+            false
+        }
+    }
+    fn settle_fans(&self, target: &Arc<FanPermit>, reading: Reconciled) -> io::Result<()> {
         let record = self.fan_record().ok_or(io::ErrorKind::PermissionDenied)?;
-        self.looked.store(true, Ordering::Release);
         let stage = record.reconciles(&reading);
         let contested = stage == Some(30) && target.contested.load(Ordering::Acquire);
         let Some(stage) = stage.filter(|_| !contested) else {
-            target.storage.fan_row_open(if contested {
+            target.storage.row_says(if contested {
                 CONTESTED
             } else {
                 left_open(&record, &reading)
@@ -187,49 +549,59 @@ impl FanReconcilePermit {
         Ok(())
     }
 }
-impl FanPermit {
-    /// The progress of this request's row while it is the journal's last one
-    /// and open.
-    fn open_progress(&self) -> Option<u8> {
-        self.storage
-            .open_fan_row()
-            .filter(|(request, _)| *request == self.request)
-            .map(|(_, progress)| progress)
-    }
-}
-impl Permit for FanReconcilePermit {
+impl Permit for LookPermit {
     fn authorize(&self) -> Option<ReadAdmission> {
-        verify_retained_failure(&self.target.fatal).ok()?;
+        verify_retained_failure(&self.fatal).ok()?;
         self.admission
             .verify_health()
-            .inspect_err(|e| remember_failure(&self.target.fatal, e))
+            .inspect_err(|e| remember_failure(&self.fatal, e))
             .ok()?;
         if self.admission.authorize() != Some(self.proof) {
             return None;
         }
         // Integrity of the store, not equality of the saved setting: a look
         // applies none.
-        self.target.storage.verify_fan_configuration().ok()?;
+        self.target
+            .bound()
+            .storage
+            .verify_fan_configuration()
+            .ok()?;
         Some(self.proof)
     }
     fn is_fan(&self) -> bool {
-        true
+        matches!(self.target, Target::Fan(_))
     }
-    fn settles_fans(&self) -> bool {
-        true
+    fn settles(&self) -> Option<Settles> {
+        Some(self.target.settles())
     }
-    fn fans_read(&self, observed: [[u8; 2]; 2]) -> io::Result<()> {
-        self.settle(observed)
-            .inspect_err(|e| remember_failure(&self.target.fatal, e))
+    fn looked(
+        &self,
+        observed: [[u8; 2]; 2],
+        performance: Option<ObservedPerformance>,
+    ) -> io::Result<()> {
+        self.settle(observed, performance)
+            .inspect_err(|e| remember_failure(&self.fatal, e))
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn unconfirmed(&self, observed: ObservedPerformance) {
+        if let Ok(mut drift) = self.drift() {
+            drift.contradict_hyperboost(observed);
+        }
     }
     fn cleanup(&self) -> bool {
         self.admission.scope().is_some()
     }
     fn fan_record(&self) -> Option<FanRecord> {
-        self.target.record.lock().ok()?.clone()
+        let Target::Fan(fan) = &self.target else {
+            return None;
+        };
+        fan.record.lock().ok()?.clone()
     }
     fn settled_pins(&self) -> Vec<u8> {
-        self.target.settled.take()
+        self.pins.take()
     }
     fn resolve(
         &self,
@@ -243,29 +615,39 @@ impl Permit for FanReconcilePermit {
         Err(io::ErrorKind::PermissionDenied.into())
     }
     fn failed(&self, e: &io::Error) {
-        remember_failure(&self.target.fatal, e)
+        remember_failure(&self.fatal, e)
     }
     fn retired(&self) -> io::Result<Settlement> {
-        verify_retained_failure(&self.target.fatal)?;
+        verify_retained_failure(&self.fatal)?;
         self.admission.verify_health()?;
         Ok(Settlement::Complete)
     }
 }
 impl Runtime {
-    /// The request of this process whose fan row is open, if one is.
-    fn open_fan_request(&self) -> Option<Arc<FanPermit>> {
-        let open = |p: &Arc<FanPermit>| p.open_progress().is_some();
-        let pending = self.fan_pending.borrow().clone().filter(open);
-        pending.or_else(|| self.fan_owner.borrow().clone().filter(open))
+    /// Keeps `request` for a look at the row it may leave open, before its job
+    /// starts.
+    pub(in super::super) fn register_row(&self, request: RowRequest) {
+        *self.row_request.borrow_mut() = Some(Arc::new(request));
+    }
+    /// The request of this process whose row is open, if one is.
+    fn open_request(&self) -> Option<Target> {
+        let pending = self.fan_pending.borrow().clone().map(Target::Fan);
+        let owner = self.fan_owner.borrow().clone().map(Target::Fan);
+        let row = self.row_request.borrow().clone().map(Target::Row);
+        [pending, owner, row]
+            .into_iter()
+            .flatten()
+            .find(|target| target.open_row().is_some())
     }
 
-    /// The origin tick's look at an interrupted fan change: at once, then
+    /// The origin tick's look at an interrupted change: at once, then
     /// when the lifecycle's write epoch has moved, as a resume, a power
-    /// change or an unlock moves it, or after `PACE`. In low power, with the
+    /// change or an unlock moves it, or after `PACE`, or as soon as an earlier
+    /// charge limit counts (`Target::stale_until`). In low power, with the
     /// operation gate held, or without an open row it reads nothing. True
     /// when it closed the row or found another state, which is published.
     /// Only fatal admission evidence is an error.
-    pub(in super::super::super) async fn settle_fans(
+    pub(in super::super::super) async fn settle_open_row(
         &self,
         mailbox: &MailboxSource,
     ) -> io::Result<bool> {
@@ -273,9 +655,9 @@ impl Runtime {
             return Ok(false);
         };
         // Without an open row, a look on record was dropped before it answered,
-        // and its job closed the row since (`settled_fans`).
-        let open = self.open_fan_request().is_some();
-        if !open && self.fan_look.get().is_none() {
+        // and its job closed the row since (`settled_row`).
+        let open = self.open_request().is_some();
+        if !open && self.row_look.get().is_none() {
             return Ok(false);
         }
         #[cfg(any(
@@ -295,10 +677,14 @@ impl Runtime {
         )))]
         let epoch = None;
         let now = Instant::now();
+        let before = reader.answers();
         if open
-            && self.fan_look.get().is_some_and(|look| {
-                look.epoch == epoch && now.saturating_duration_since(look.at) < PACE
-            })
+            && (reader.thermal_reads_paused()
+                || self.row_spacing.waits(before, now)
+                || self
+                    .row_look
+                    .get()
+                    .is_some_and(|look| look.epoch == epoch && now < look.next))
         {
             return Ok(false);
         }
@@ -306,7 +692,8 @@ impl Runtime {
             return Ok(false);
         };
         let deadline = now + crate::service_frame::FRAME_TIMEOUT;
-        self.fan_look.set(Some(Look { epoch, at: now }));
+        let next = now + PACE;
+        self.row_look.set(Some(Look { epoch, next }));
         // A look dropped at its bound leaves its job in flight; the next
         // drain retires it, and its row, if it wrote one, stands.
         let Ok(looked) = tokio::time::timeout_at(deadline, self.look(reader, deadline)).await
@@ -314,8 +701,17 @@ impl Runtime {
             return Ok(false);
         };
         let at = Instant::now();
-        let open = self.open_fan_request().is_some();
-        self.fan_look.set(open.then_some(Look { epoch, at }));
+        self.row_look.set(self.open_request().map(|open| {
+            Look {
+                epoch,
+                next: open
+                    .stale_until()
+                    .filter(|until| at < *until)
+                    .unwrap_or(at + PACE),
+            }
+        }));
+        self.row_spacing
+            .failed(step_spacing::PERIODIC, before, reader.answers(), at);
         looked
     }
 
@@ -331,23 +727,26 @@ impl Runtime {
             Ok(()) => {}
         }
         // Read again: the drained job may have closed its own row.
-        let Some(target) = self.open_fan_request() else {
-            self.settled_fans();
+        let Some(target) = self.open_request() else {
+            self.settled_row();
             return Ok(true);
         };
+        let bound = target.bound();
         let custody = reader.custody();
         custody.verify_integrity()?;
-        let Some((storage, fresh)) = self.capture_look(&target, &custody)? else {
+        let Some((storage, fresh)) = self.capture_look(&bound, &custody)? else {
             return Ok(false);
         };
         // The user, the store and the device custody the row was written
         // under, as a later write over an owned fan change needs them
         // (`holds_fan_continuity`).
-        if !Arc::ptr_eq(&storage, &target.storage)
-            || !Arc::ptr_eq(&custody, &target.custody)
-            || fresh.authentication() != target.authentication
+        if !Arc::ptr_eq(&storage, bound.storage)
+            || !Arc::ptr_eq(&custody, bound.custody)
+            || bound
+                .authentication
+                .is_some_and(|logon| logon != fresh.authentication())
         {
-            return Ok(target.storage.fan_row_kept());
+            return Ok(bound.storage.row_kept());
         }
         let looked = self
             .settle_with(
@@ -359,8 +758,8 @@ impl Runtime {
             .await?;
         // A controller that appeared during the look is remembered as one that
         // was there before it.
-        if target.storage.pending() {
-            self.capture_look(&target, &custody)?;
+        if bound.storage.pending() {
+            self.capture_look(&bound, &custody)?;
         }
         Ok(looked)
     }
@@ -369,10 +768,10 @@ impl Runtime {
     /// A refusal that names a competing controller marks the row.
     fn capture_look(
         &self,
-        target: &FanPermit,
+        target: &Bound<'_>,
         custody: &Arc<dyn ReadCustody>,
     ) -> io::Result<Option<LookCapture>> {
-        match self.capture(&target.sid, target.session, custody.clone()) {
+        match self.capture(target.sid, target.session, custody.clone()) {
             Ok(captured) => Ok(Some(captured)),
             Err(error) if is_fatal_admission(&error) => Err(error),
             Err(error) => {
@@ -385,12 +784,12 @@ impl Runtime {
     }
 
     /// Owned Stop's look, under the Service's cleanup admission.
-    pub(super) async fn settle_fans_at_stop(
+    pub(super) async fn settle_row_at_stop(
         &self,
         reader: &super::super::super::mailbox_read::ReadSource,
         deadline: Instant,
     ) -> io::Result<()> {
-        let Some(target) = self.open_fan_request() else {
+        let Some(target) = self.open_request() else {
             return Ok(());
         };
         let Some(cleanup) = self.capture_cleanup(reader, CleanupScope::OwnedStop)? else {
@@ -406,16 +805,14 @@ impl Runtime {
     async fn settle_with(
         &self,
         reader: &super::super::super::mailbox_read::ReadSource,
-        target: &Arc<FanPermit>,
+        target: &Target,
         admission: Admission,
         deadline: Instant,
     ) -> io::Result<bool> {
-        let said = || -> io::Result<_> {
-            let storage = &target.storage;
-            Ok((storage.pending_reason()?, storage.row_left_open()))
-        };
+        let storage = target.bound().storage;
+        let said = || -> io::Result<_> { Ok((storage.pending_reason()?, storage.row_left_open())) };
         let before = said()?;
-        let Some(permit) = FanReconcilePermit::capture(target, admission) else {
+        let Some(permit) = LookPermit::capture(self, target, admission) else {
             verify_retained_failure(&self.fatal)?;
             return Ok(said()? != before);
         };
@@ -430,36 +827,61 @@ impl Runtime {
         {
             return Err(error);
         }
-        if target.storage.pending() {
-            // The fans did not answer, or answered twice differently. A
-            // changed admission says nothing about them.
-            if !permit.looked.load(Ordering::Acquire) && permit.authorize().is_some() {
-                target.storage.fan_row_open(UNREAD);
+        let answered = permit.looked.load(Ordering::Acquire);
+        if answered {
+            self.row_spacing.answered();
+        }
+        if storage.pending() {
+            if !answered && permit.authorize().is_some() {
+                // The laptop did not answer, or answered twice differently. A
+                // changed admission says nothing about it.
+                storage.row_says(target.unread());
             }
             return Ok(said()? != before);
         }
-        self.settled_fans();
+        self.settled_row();
         Ok(true)
     }
 
-    /// What a row that a look closed changes for the Service: the owner it
+    /// What a row that a look closed changes for the Service: the fan owner it
     /// proved, or none, and the lifecycle cause that the open row refused,
     /// which can run now though no epoch moves with it.
-    fn settled_fans(&self) {
+    fn settled_row(&self) {
         let owner = self.owned_fan_permit();
         *self.fan_owner.borrow_mut() = owner;
+        // The Service's own exit that turned out done leaves its session the
+        // saved settings to apply, as a confirmed one does
+        // (`Runtime::exit_recorded_hyperboost`).
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if let Some(row) = self.row_request.borrow().as_ref()
+            && row.authentication.is_none()
+            && row.storage.last_request().as_deref() == Some(&*row.request)
+            && !row.storage.owns_hyperboost()
+        {
+            self.owe_stored_intent((&row.sid, row.session));
+        }
         #[cfg(feature = "service-profile-triggers-v1")]
         self.retry_lifecycle();
     }
 
-    /// Moves the origin tick's last look `by` into the past.
+    /// Moves the origin tick's last look, and a charge limit's setter, `by`
+    /// into the past.
     #[cfg(test)]
-    pub(in super::super::super) fn age_fan_look(&self, by: std::time::Duration) {
-        if let Some(look) = self.fan_look.get() {
-            self.fan_look.set(Some(Look {
-                at: look.at.checked_sub(by).expect("an aged look"),
+    pub(in super::super::super) fn age_row_look(&self, by: std::time::Duration) {
+        self.row_spacing.age_for_tests(by);
+        if let Some(look) = self.row_look.get() {
+            self.row_look.set(Some(Look {
+                next: look.next.checked_sub(by).expect("an aged look"),
                 ..look
             }));
+        }
+        if let Some(row) = self.row_request.borrow().as_ref()
+            && let Change::Battery(limit) = &row.change
+        {
+            limit.age_setter(by);
         }
     }
 }

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using OpenBlade.NativeCustody;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 public sealed record OpenBladeReleaseTrustKey(string KeyId, string SubjectPublicKeyInfoBase64);
 
@@ -59,9 +59,6 @@ public static class OpenBladeSignedReleaseVerifier
         _ => throw new ArgumentOutOfRangeException(nameof(domain)),
     };
 
-    public static byte[] ComputeSigningDigest(ReadOnlySpan<byte> canonicalManifestBytes) =>
-        ComputeSigningDigest(canonicalManifestBytes, NativeTrustDomain.LocalDev);
-
     internal static byte[] ComputeSigningDigest(ReadOnlySpan<byte> canonicalManifestBytes, NativeTrustDomain domain)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -74,13 +71,6 @@ public static class OpenBladeSignedReleaseVerifier
     {
         return Convert.ToHexString(SHA256.HashData(subjectPublicKeyInfo)).ToLowerInvariant();
     }
-
-    // LocalDev only: a Release package is refused whatever keys the policy holds.
-    public static OpenBladeVerifiedRelease Verify(
-        ReadOnlySpan<byte> manifestBytes,
-        ReadOnlySpan<byte> signatureBytes,
-        OpenBladeReleaseTrustPolicy trustPolicy) =>
-        Verify(manifestBytes, signatureBytes, trustPolicy, NativeTrustDomain.LocalDev);
 
     // Release only, and new to this computer, so a key for records only does not
     // count. A product build has only NativeReleaseTrust.BuiltIn to pass, whose
@@ -122,7 +112,11 @@ public static class OpenBladeSignedReleaseVerifier
                 [.. keys.Select(key => new OpenBladeReleaseTrustKey(key.Id, key.Spki))]),
             NativeTrustDomain.Release);
 
-    private static OpenBladeVerifiedRelease Verify(
+    // The one check behind every domain. A Release caller goes through VerifyRelease, and only
+    // OpenBladeLocalDevRelease calls this from outside with keys of its own. The compiler does not
+    // stop another assembly that sees internals; NativePackagesBoundaryTests and
+    // RepositoryArchitectureTests check it.
+    internal static OpenBladeVerifiedRelease Verify(
         ReadOnlySpan<byte> manifestBytes,
         ReadOnlySpan<byte> signatureBytes,
         OpenBladeReleaseTrustPolicy trustPolicy,

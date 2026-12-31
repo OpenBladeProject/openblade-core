@@ -196,6 +196,15 @@ impl Origin {
             .map_err(|_| deny())?
             .undrained_launches()
     }
+    /// The process this generation launched last before this one
+    /// (`InstalledPackage::latest_launch`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn latest_launch(&self) -> io::Result<Option<String>> {
+        self.package.lock().map_err(|_| deny())?.latest_launch()
+    }
     /// Seals the launches of earlier processes that drained
     /// (`InstalledPackage::seal_drained_launches`).
     #[cfg(feature = "service-thermal-mutation-v1")]

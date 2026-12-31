@@ -1222,6 +1222,29 @@ async fn a_worker_error_fences_later_keyboard_writes() {
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
 }
 
+/// A store opened later whose saved configuration is refused is the one the
+/// release checks. Its journal holds no doubt, and Normal is still restored.
+#[tokio::test]
+async fn a_refused_configuration_does_not_block_the_release() {
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!(mode(&rig), DRIVER);
+    rig.files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    rig.custody.other_storage.store(true, Ordering::Release);
+    let refused = rig.set(1, value(0, 1)).await;
+    assert!(
+        refused["result"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("invalid configuration")),
+        "{refused}"
+    );
+    assert_eq!(release(&rig).await, Some(Release::Restored));
+    assert_eq!(mode(&rig), NORMAL);
+}
+
 /// Shutdown restores Normal before the fan handback (managed
 /// `ReleaseDriverModeCoreAsync("shutdown")`, then `StopFans`), confirmed by
 /// an independent readback.
@@ -2271,7 +2294,9 @@ async fn release_skips_leave_the_mode_unchanged() {
     // Origin loss cannot authorize owned cleanup.
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
-    rig.runtime.refuse_release_driver_mode();
+    rig.runtime
+        .refuse_release_driver_mode(&mailbox(&rig))
+        .unwrap();
     assert_eq!(rig.runtime.driver_mode_release(), Some(Release::OriginLost));
     assert_eq!(mode(&rig), DRIVER);
 }
@@ -2798,6 +2823,10 @@ fn the_compiled_identity_carries_the_refused_owner_marker() {
 #[path = "driver_mode_record_tests.rs"]
 mod record;
 
+#[cfg(feature = "service-profile-triggers-v1")]
+#[path = "driver_mode_refused.rs"]
+mod refused;
+
 /// A held display-brightness usage at a confirmed suspend and on the
 /// maintenance step (`service-brightness-hid-usage-v1`), over the rig's
 /// scripted lane.
@@ -3020,7 +3049,7 @@ mod display_brightness {
             .driver_mode_age_for_tests(Duration::from_secs(1));
         tick(&rig).await;
         assert_eq!(usages(&rig), [Usage::Released, Usage::Released]);
-        rig.stop().await;
+        rig.stop_in_driver_mode().await;
     }
 
     /// Managed `MaintainDriverModeAsync`: a started Service neutralizes on

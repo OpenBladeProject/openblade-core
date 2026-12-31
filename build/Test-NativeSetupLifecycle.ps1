@@ -10,10 +10,10 @@ param(
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
-# The fewest tests each suite may run. The selected Service classes hold 16
-# tests and all but two also compile without the fixtures, so only the whole
-# count shows that those two ran.
-$minimumTests = @{ Setup = 170; Service = 16 }
+# The fewest tests each suite may run. The selected Service classes hold 33
+# tests and all but five also compile without the fixtures, so only the whole
+# count shows that those five ran. Setup's classes hold 552.
+$minimumTests = @{ Setup = 550; Service = 33 }
 
 # These properties select an output folder of their own. A build without the
 # first one succeeds and leaves these tests out, so every command takes both.

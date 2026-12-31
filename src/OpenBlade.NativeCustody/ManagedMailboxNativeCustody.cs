@@ -14,7 +14,10 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     internal IReadOnlyDictionary<string, string> Handbacks { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
     // The binding the Service adopts records with. Its view reopens the namespace
     // custody authenticated; custody itself ends with startup admission.
-    internal NativeHandbackBinding HandbackBinding => files is null || Handbacks.Count == 0 ? NativeHandbackBinding.None : new(Handbacks, files.ReopenLater());
+    internal NativeHandbackBinding HandbackBinding => setAside is not null ? NativeHandbackBinding.None with { SetAside = setAside }
+        : files is null || Handbacks.Count == 0 ? NativeHandbackBinding.None : new(Handbacks, files.ReopenLater());
+    // The records were set aside: there is no history to hold, only this note.
+    private readonly NativeSetAsideNote? setAside;
     private FileStream? writer;
     private readonly List<IDisposable> held = [];
     private readonly Dictionary<string, Generation> generations = new(StringComparer.Ordinal);
@@ -26,9 +29,10 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     // Authenticates every retained native package and managed upgrade this
     // custody admits. Recovery, history and installed-selection checks use it.
     internal INativePackageAuthenticator PackageTrust { get; }
-    private ManagedMailboxNativeCustody(INativePackageAuthenticator trust)
+    private ManagedMailboxNativeCustody(INativePackageAuthenticator trust, NativeSetAsideNote? setAside = null)
     {
         PackageTrust = trust;
+        this.setAside = setAside;
         ownerCommitment = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerAbsent.v2", "verified-native-namespace-absent"));
         namespaceProof = NativeCanonical.Lines("OpenBlade.ManagedNativeNamespace.v2", "native-namespace-absent", ownerCommitment);
     }
@@ -50,21 +54,42 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
             // Startup fails, and SCM tries again until the entry is gone.
             NativeStorePresence.DeletePending => throw new IOException("The native store is being deleted: " + productRoot,
                 new System.ComponentModel.Win32Exception(NativeCustodyAdmission.DeletePending)),
-            NativeStorePresence.Present or NativeStorePresence.Unreadable => new(WindowsNativeEpochFiles.OpenProduct(productRoot), trust),
+            NativeStorePresence.Present or NativeStorePresence.Unreadable => AcquireStore(trust, WindowsNativeEpochFiles.OpenProduct(productRoot)),
             _ => throw new UnreachableException(),
         };
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
-    internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => new(files, trust);
+    internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => AcquireStore(trust, files);
 #endif
+    private static ManagedMailboxNativeCustody AcquireStore(INativePackageAuthenticator trust, WindowsNativeEpochFiles files)
+    {
+        NativeSetAsideNote? note;
+        try { note = NativeSetAsideNote.Read(files); }
+        catch { files.Dispose(); throw; }
+        if (note is null) { return new(files, trust); }
+        files.Dispose();
+        return new(trust, note);
+    }
     // Caller already retains the SAME native writer; this view never releases it.
-    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => new(files, trust, acquireWriter: false);
-    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, bool acquireWriter = true)
+    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => new(files, trust, static _ => null);
+    // For Setup, which asks before any change what its own Service will find.
+    // It is the Service's reader and takes the same locks for that moment, but
+    // it creates no missing one.
+    internal static ManagedMailboxNativeCustody AcquireForReading(WindowsNativeEpochFiles files, INativePackageAuthenticator trust)
+    {
+        bool empty;
+        try { empty = files.MissesOnlyOwnerLock(); }
+        catch { files.Dispose(); throw; }
+        if (!empty) { return new(files, trust, static store => store.AcquireExistingWriter()); }
+        files.Dispose();
+        return new(trust);
+    }
+    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, Func<WindowsNativeEpochFiles, FileStream?>? acquireWriter = null)
     {
         this.files = files;
         PackageTrust = trust;
         try
         {
-            if (acquireWriter) { writer = files.AcquireWriter(); }
+            writer = acquireWriter is null ? files.AcquireWriter() : acquireWriter(files);
             var inspection = WindowsNativeRecoveryState.Inspect(files);
             bool firstPreparation = inspection.State == NativeInstallationState.UnresolvedHistory
                 && inspection.Selection is null && WindowsNativeEpochTransaction.ReadFrontier(files) is null;
@@ -339,12 +364,18 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
             || !ManagedMailboxRecovery.Read(files!, Path.Combine(files!.Root, epoch.Epoch, "managed-handoff.bin")).AsSpan().SequenceEqual(mapping))
         { throw new IOException("Historical native mapping is missing or differs."); }
     }
-    internal void PublishMapping(NativeEpochRecord epoch, byte[] mapping)
+    // readOnly only checks that nothing different is there.
+    internal void PublishMapping(NativeEpochRecord epoch, byte[] mapping, bool readOnly = false)
     {
+        void Publish(string name, byte[] bytes)
+        {
+            string path = Path.Combine(files!.Root, epoch.Epoch, name);
+            if (readOnly) { _ = ManagedMailboxRecovery.IsPublished(files, path, bytes); }
+            else { ManagedMailboxRecovery.ExactOrPublish(files, path, bytes); }
+        }
         RequireBinding(epoch, mapping);
-        ManagedMailboxRecovery.ExactOrPublish(files!, Path.Combine(files!.Root, epoch.Epoch, "managed-handoff.bin"), mapping);
-        if (generations[epoch.Epoch].PreparationBinding is not null)
-        { ManagedMailboxRecovery.ExactOrPublish(files!, Path.Combine(files!.Root, epoch.Epoch, "origin.bin"), epoch.Encode()); }
+        Publish("managed-handoff.bin", mapping);
+        if (generations[epoch.Epoch].PreparationBinding is not null) { Publish("origin.bin", epoch.Encode()); }
     }
     internal (string Disposition, byte[] Proof) Resolve(ManagedMailboxSelection transfer, NativeEpochRecord? epoch)
     {

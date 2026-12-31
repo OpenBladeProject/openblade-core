@@ -611,11 +611,11 @@ public sealed class NativeThermalHistoryTests : IDisposable
         }
     }
 
-    // Rows that close an interrupted fan change after reading the fans; the Rust reader
-    // (fan_history.rs) consumes the same vector. Manual fans it proves are an obligation
-    // to hand back exactly as a row at 30, and every other history here retires.
+    // Rows that close an interrupted fan, performance or battery change after a read-only
+    // look; the Rust reader (fan_history.rs) consumes the same vector. Manual fans it proves
+    // are an obligation to hand back exactly as a row at 30, and every other history retires.
     [Fact]
-    public void ReconciledFanRowsReadAndClassifyAsTheRustReaderReadsThem()
+    public void ReconciledRowsReadAndClassifyAsTheRustReaderReadsThem()
     {
         using var vector = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "thermal-reconcile-v1.json")));
         var v = vector.RootElement;
@@ -625,15 +625,19 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] active = Owner(files, record, new string('7', 64));
         var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         var accepted = v.GetProperty("accepted").EnumerateArray().ToArray();
-        Assert.True(accepted.Length >= 15);
+        Assert.True(accepted.Length >= 39);
         foreach (var c in accepted)
         {
             string name = c.GetProperty("name").GetString()!;
             Thermal(files, Bytes(Journal(c)));
             Exception? failure = Record.Exception(() => WindowsNativeThermalHistory.Read(files, [original], original));
             Assert.True(failure is null, $"{name}: {failure}");
-            var handback = WindowsNativeThermalHistory.Read(files, [original], original).Handback!;
+            var history = WindowsNativeThermalHistory.Read(files, [original], original);
+            var handback = history.Handback!;
             Assert.True(handback.Pending is null && handback.AbandonedPrepared is null, name);
+            // Schema 2 hands back HyperBoost that a look proved OpenBlade's own.
+            bool entered = c.TryGetProperty("hyperBoost", out var hyperBoost) && hyperBoost.GetBoolean();
+            Assert.True(history.OwnedHyperBoost is null != entered && history.OwnedHyperBoost is null or { Family: "hyperBoost", Progress: 5 }, name);
             if (c.GetProperty("owned").GetBoolean())
             {
                 Assert.True(handback.OwnedFan is { Family: "fan", Progress: 30, FanMode: "Fixed" }, name);
@@ -647,8 +651,22 @@ public sealed class NativeThermalHistoryTests : IDisposable
                 using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
             }
         }
+        // The three rows that close an entry on HyperBoost of nobody known come in one append. A cut of its
+        // stage at any byte leaves the open row, and never an owner.
+        byte[] unowned = Bytes(Journal(accepted.Single(c => c.GetProperty("name").GetString() == "HyperBoost that may be somebody else's after an entry")));
+        int open = unowned.Length;
+        for (int row = 0; row < 3; row++) { open = unowned.AsSpan(0, open - 1).LastIndexOf((byte)'\n') + 1; }
+        Thermal(files, unowned[..open]);
+        string stage = Path.Combine(files.Root, "owner", "thermal-mutation.journal.pending");
+        for (int cut = 0; cut <= unowned.Length; cut++)
+        {
+            File.WriteAllBytes(stage, unowned[..cut]);
+            var history = WindowsNativeThermalHistory.Read(files, [original], original);
+            Assert.True(history.OwnedHyperBoost is null && history.Handback is { Pending: { Family: "hyperBoost", Progress: 4 }, AbandonedPrepared: null }, $"{cut}");
+        }
+        File.Delete(stage);
         var refused = v.GetProperty("refused").EnumerateArray().ToArray();
-        Assert.True(refused.Length >= 32);
+        Assert.True(refused.Length >= 55);
         foreach (var c in refused)
         {
             string name = c.GetProperty("name").GetString()!;

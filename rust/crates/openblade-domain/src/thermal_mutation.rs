@@ -13,10 +13,8 @@ pub const CUSTOM_SELECTOR: u8 = 4;
 /// PerformancePreset for HyperBoost (it is `HyperBoostActive` beside the
 /// preset), so the value lies outside every managed preset (0-9) and is read
 /// only by readers bound to the HyperBoost capability.
-#[cfg(feature = "hyperboost")]
 pub const HYPERBOOST: i32 = 100;
 /// The 0D/02 HyperBoost selector (fixture `hyperboost-enable-channel-1/2`).
-#[cfg(feature = "hyperboost")]
 pub const HYPERBOOST_SELECTOR: u8 = 7;
 /// One native destination on exact RZ09-0581, after managed
 /// `ProductionBatteryPort`: a preset is its own 0D/02 pair
@@ -422,6 +420,41 @@ pub fn valid_progress(destination: i32, progress: u8) -> bool {
     chains.peek().is_some()
         && (progress == Progress::KnownNotSubmitted as u8
             || chains.any(|chain| chain.iter().any(|step| *step as u8 == progress)))
+}
+/// The settled progress a Reconciled row (`fan_history::RECONCILED`) of wire
+/// destination `destination` stands for, from the open row it closes and what
+/// both fans read: one selector with Automatic fans, or `None`, and the row
+/// stays open. It says only who owns HyperBoost afterwards, the one thing a
+/// later row takes from it. That the pair is the change's new or old value, or
+/// the Balanced an exit from HyperBoost wrote on its way, is checked where the
+/// row is written (the Service's look, `fan::settlement`), which knows them.
+///
+/// - Any other mode: Confirmed. HyperBoost is not on, so an owner of it ends.
+///   For a HyperBoost entry, KnownNotSubmitted: the entry left nothing.
+/// - HyperBoost: an entry whose every setter was acknowledged is Confirmed
+///   and owns it. A reading alone never makes an owner. For any other
+///   destination, KnownNotSubmitted: an earlier owner still owns it.
+#[cfg(feature = "thermal-history")]
+pub fn reconciles(destination: i32, reading: &crate::fan_history::Reconciled) -> Option<u8> {
+    let of = reading.of;
+    let [[selector, manual], other] = reading.observed;
+    if of == 0
+        || settled(of)
+        || !valid_progress(destination, of)
+        || manual != 0
+        || other != [selector, manual]
+    {
+        return None;
+    }
+    let entry = destination == HYPERBOOST;
+    let progress = match selector {
+        0 | 2..=6 if entry => Progress::KnownNotSubmitted,
+        0 | 2..=6 => Progress::Confirmed,
+        HYPERBOOST_SELECTOR if !entry => Progress::KnownNotSubmitted,
+        HYPERBOOST_SELECTOR if of == Progress::SecondAcknowledged as u8 => Progress::Confirmed,
+        _ => return None,
+    };
+    Some(progress as u8)
 }
 /// What a performance step applies saved or requested intent for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1001,5 +1034,18 @@ mod tests {
             assert!(!progress_follows(100, 0, progress));
         }
         assert_eq!(Progress::chain(100), None);
+    }
+    /// A reading closes only a stop between a destination's own setters.
+    #[cfg(feature = "thermal-history")]
+    #[test]
+    fn a_reading_closes_only_a_stop_of_its_own_destination() {
+        for (destination, stops) in [(1, &[1, 2, 3, 4][..]), (5, &[1, 2, 3, 4, 7, 8, 9, 10])] {
+            for of in 0..=u8::MAX {
+                let observed = [[0, 0]; 2];
+                let reading = crate::fan_history::Reconciled { of, observed };
+                let stage = stops.contains(&of).then_some(5);
+                assert_eq!(reconciles(destination, &reading), stage, "{of}");
+            }
+        }
     }
 }

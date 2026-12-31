@@ -1325,12 +1325,12 @@ impl StatusSource for GuardedStatus {
         Ok(status.with_one_shot_message(&message))
     }
     #[cfg(feature = "service-fan-mutation-v2")]
-    fn settle_fans(&mut self) -> Option<super::Reconciling> {
+    fn settle_open_row(&mut self) -> Option<super::Reconciling> {
         let runtime = self.mutation.clone()?;
         let publisher = self.inner.publisher.clone()?;
         let mailbox = self.mailbox.clone();
         Some(Box::pin(async move {
-            if runtime.settle_fans(&mailbox).await? {
+            if runtime.settle_open_row(&mailbox).await? {
                 let latest = publisher.borrow().active.clone();
                 publish_reconciled(&publisher, &mailbox, latest)?;
             }
@@ -1548,7 +1548,7 @@ impl StatusSource for GuardedStatus {
                         // The SCM ingress already advanced the fence. Coalesce
                         // hints by epoch; metadata never authorizes a HID write.
                         if known_source {
-                            runtime.temporary_event_observed(epoch);
+                            runtime.temporary_event_observed(epoch, battery);
                         }
                         if battery {
                             // The cancel rereads the epoch to tell a refusal
@@ -2482,8 +2482,10 @@ impl StatusSource for GuardedStatus {
                 // Managed shutdown order: the keyboard Driver-mode release,
                 // then the fan handback. The keyboard's outcome is a diagnostic
                 // (`Runtime::driver_mode_release`): only fatal admission
-                // evidence fails the Stop, and nothing it does skips the fan
-                // step. The first error is kept. The fan handback is paced to
+                // evidence and an earlier process's Driver mode left on
+                // (`Runtime::driver_mode_left`) fail the Stop, and nothing it
+                // does skips the fan step. The first error is kept, and names
+                // a HyperBoost left on as well. The fan handback is paced to
                 // what is left of the drain (`deadline`), whose end cancels it.
                 //
                 // One limit is the mutation worker's (`Worker::stop`): the
@@ -2527,8 +2529,7 @@ impl StatusSource for GuardedStatus {
                     let keyboard = if self.origin.admit_owned_stop().is_ok() {
                         runtime.release_driver_mode(&self.mailbox).await
                     } else {
-                        runtime.refuse_release_driver_mode();
-                        Ok(())
+                        runtime.refuse_release_driver_mode(&self.mailbox)
                     };
                     if result.is_ok() {
                         result = keyboard;
@@ -2567,11 +2568,19 @@ impl StatusSource for GuardedStatus {
                     let hyperboost = if self.origin.admit_owned_stop().is_ok() {
                         runtime.stop_hyperboost(&self.mailbox, deadline).await
                     } else {
-                        runtime.refuse_stop_hyperboost()
+                        runtime.refuse_stop_hyperboost(&self.mailbox)
                     };
-                    if result.is_ok() {
-                        result = hyperboost;
-                    }
+                    result = match (result, hyperboost) {
+                        (Ok(()), hyperboost) => hyperboost,
+                        // Both name what the Stop left on.
+                        (Err(first), Err(second))
+                            if first.kind() == io::ErrorKind::Other
+                                && !super::thermal_mutation::is_fatal_admission(&first) =>
+                        {
+                            Err(io::Error::other(format!("{first} {second}")))
+                        }
+                        (first, _) => first,
+                    };
                 }
             }
             #[cfg(feature = "service-mailbox-observation-v1")]

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Security.Principal;
 using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
@@ -90,9 +91,34 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // running process.
     internal Func<CancellationToken, Task<SetupCandidateServiceObservation>> ReadPredecessorService { get; set; } = WindowsSetupCandidateService.ReadAsync;
     internal Func<SetupCandidateServiceObservation, string, string, ISetupOriginalManagedProcess> RetainPredecessorProcess { get; set; } = WindowsSetupRetainedNativeLaunch.Capture;
+    internal Func<int, bool> IsBlockedServiceProcess { get; set; } = BlockedServiceSign.IsShownBy;
     // Tests substitute private fixtures for the machine native and handoff stores.
     internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
-    internal Func<string, WindowsNativeEpochFiles> ReadNativeStore { get; set; } = WindowsNativeEpochFiles.OpenProductForReading;
+    internal Func<string, NativeStorePresence> ObserveNativeStore { get; set; } = root => WindowsNativeEpochFiles.ObserveStore(root, NativeStoreDeniedOwner.Setup);
+    // The managed Service's own order: the older store location is asked first.
+    internal Func<string, WindowsNativeEpochFiles> ReadNativeStore { get; set; } = root =>
+    {
+        WindowsNativeEpochFiles.RequireLegacyStoreAbsent();
+        return WindowsNativeEpochFiles.OpenProductForReading(root);
+    };
+    internal ManagedMailboxStorage ReadManagedHandoff { get; set; } = ManagedMailboxStorage.ProductForReading;
+    // The trust of the managed Service that this Setup installs.
+    internal INativePackageAuthenticator ManagedServiceTrust { get; set; } =
+#if OPENBLADE_NATIVE_STATUS_INTEGRATION
+        OpenBlade.Deployment.LocalDevNativePackageTrust.Default;
+#else
+        RefusingNativePackageAuthenticator.Instance;
+#endif
+    // A LocalDev Service has the LocalDev trust domain, and an ordinary LocalDev
+    // Setup does not. There a refused signature says nothing about the Service.
+    internal bool ManagedServiceTrustsMore { get; set; } =
+#if OPENBLADE_LOCAL_DEV_DEPLOYMENT && !OPENBLADE_NATIVE_STATUS_INTEGRATION
+        true;
+#else
+        false;
+#endif
+    internal Action<TimeSpan>? NativeRecordsWait { get; set; }
+    private NativeStorePresence nativeStore = NativeStorePresence.Absent;
     internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
         () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
@@ -275,18 +301,17 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
         }
         // Without a store there is nothing native, and nothing more is read.
-        NativeStorePresence store = priorNativeSelection is null
-            ? WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) : NativeStorePresence.Absent;
-        bool nativeService = store != NativeStorePresence.Absent && state is not null && await IsNativeServiceAsync(cancellationToken);
+        nativeStore = priorNativeSelection is null ? ObserveNativeStore(paths.NativeStoreDirectory) : NativeStorePresence.Absent;
+        bool nativeService = nativeStore != NativeStorePresence.Absent && state is not null && await IsNativeServiceAsync(cancellationToken);
         return new(
             new(state is not null, state == SetupServiceState.Running)
             {
+                WasBlocked = state == SetupServiceState.Running && await IsServiceBlockedAsync(cancellationToken),
                 Kind = priorNativeSelection is not null ? SetupServicePredecessorKind.Native
                     : state is null ? SetupServicePredecessorKind.Absent
                     : nativeService ? SetupServicePredecessorKind.UnopenedNative
                     : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
-                ManagedStartRefusal = DescribeManagedStartRefusal(store),
                 // Only a switch from managed. No managed Service ran since a
                 // native one took over, so an upgrade of that one skips this.
                 NativeSwitchRefusal = incomingMailbox is not null && priorNativeSelection is null && state is not null
@@ -307,6 +332,34 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         };
     }
 
+    // Whether the Service runs only to say that it did not take over the laptop.
+    // Its process shows that to a Setup of every version, and nothing is asked of
+    // the Service. What cannot be read does not say so, and Setup goes on as with
+    // any other Service.
+    private async Task<bool> IsServiceBlockedAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await serviceControl.GetStatusAsync(ServiceName, cancellationToken) is { State: SetupServiceState.Running, ProcessId: { } process }
+                && IsBlockedServiceProcess(process);
+        }
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(IsServiceBlockedAsync), failure);
+            return false;
+        }
+    }
+
+    // Beside an open epoch the managed Service runs only to say that it may not
+    // take over. It never had the laptop, so there is no stop to prove and no
+    // handoff to ask it for. Stopped here, this run goes on as it does when that
+    // Service is not running.
+    private async Task StopBlockedServiceAsync(CancellationToken cancellationToken)
+    {
+        if (priorNativeSelection is null or { Record.Phase: NativeEpochPhase.Retired } || !await IsServiceBlockedAsync(cancellationToken)) { return; }
+        await StopServiceAndWaitForExitAsync(cancellationToken);
+    }
+
     // Recognizes a native Service by where its image is, and nothing else, so
     // a managed one that was reconfigured by hand is still replaced.
     private async Task<bool> IsNativeServiceAsync(CancellationToken cancellationToken) =>
@@ -324,18 +377,62 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
     }
 
-    private string? DescribeManagedStartRefusal(NativeStorePresence store) => store switch
+    // The managed Service reads the native records before it takes control, and
+    // only says so when it cannot accept them. Setup asks the same reader
+    // first (ManagedMailboxStartup.RequireAdmissible), so that it does not
+    // replace a version only to put it back. It stays out of three cases:
+    // without a store there is nothing to read; a store that Setup did not
+    // create, or whose owner nobody can read, says nothing about OpenBlade; and
+    // a Setup that installs a native version, or opened the store to retire
+    // one, has its own checks.
+    public async Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken)
     {
-        NativeStorePresence.Absent => null,
-        NativeStorePresence.DeletePending => WindowsNativeEpochFiles.StoreIsBeingDeleted(paths.NativeStoreDirectory).Message,
-        _ when HoldsFencingSelection() => "This installer cannot start OpenBlade on this computer. "
-            + "A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again.",
-        _ => null,
-    };
+        if (nativeStore is NativeStorePresence.Absent or NativeStorePresence.Foreign or NativeStorePresence.Unreadable) { return; }
+        if (nativeStore == NativeStorePresence.DeletePending)
+        { throw new InvalidOperationException(SetupStrings.Format(WindowsNativeEpochFiles.StoreIsBeingDeletedText, paths.NativeStoreDirectory)); }
+        if (selectedNativePackage is not null || selectedNativeTransaction is not null) { return; }
+        if (await Task.Run(() => DescribeUnreadNativeRecords(cancellationToken), cancellationToken) is { } refusal)
+        { throw new SetupNativeRecordsRefusedException(refusal); }
+    }
 
-    // A released Setup can replace or remove a native Service without retiring
-    // its epoch. Every managed Service then refuses to start. Only a selection
-    // that was read and checked says so; whatever cannot be read does not.
+    private string? DescribeUnreadNativeRecords(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Admit waits for a lock as long as the Service does.
+            return NativeCustodyAdmission.Admit<string?>(() =>
+            {
+                ManagedMailboxStartup.RequireAdmissible(
+                    () => ManagedMailboxNativeCustody.AcquireForReading(ReadNativeStore(paths.NativeStoreDirectory), ManagedServiceTrust), ReadManagedHandoff);
+                return null;
+            }, ManagedServiceTrust, NativeRecordsWait ?? (time =>
+            {
+                cancellationToken.WaitHandle.WaitOne(time);
+                cancellationToken.ThrowIfCancellationRequested();
+            }));
+        }
+        catch (NativeCustodyContentionException held)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), held);
+            return SetupStrings.Get("Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.");
+        }
+        catch (Exception refused) when (refused is NativeCustodyFenceException or Win32Exception)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), refused);
+            if (HoldsFencingSelection())
+            { return SetupStrings.Get("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again."); }
+            if (ManagedServiceTrustsMore && refused.InnerException is NativePackageTrustRefusedException) { return null; }
+            // Setup writes a log for the graphical installer, not when it is
+            // started on its own from a command line.
+            return progressReporter.WritesLog
+                ? SetupStrings.Get("This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.")
+                : SetupStrings.Get("This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.");
+        }
+    }
+
+    // Only chooses the text. A released Setup can replace or remove a native
+    // Service without retiring its epoch, and then that version's own installer
+    // is the way out.
     private bool HoldsFencingSelection()
     {
         try
@@ -343,7 +440,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             using var store = ReadNativeStore(paths.NativeStoreDirectory);
             return store.ReadCurrent() is { } selected && NativeEpochRecord.FencesManagedService(selected);
         }
-        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(HoldsFencingSelection), failure);
             return false;
@@ -367,6 +464,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
     {
+        await StopBlockedServiceAsync(cancellationToken);
         long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
         SetupServiceState? state = await serviceControl.GetStateAsync(ServiceName, cancellationToken);
@@ -447,6 +545,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         if (priorNativeSelection is { Record.Phase: not NativeEpochPhase.Retired })
         { throw new IOException("Native mailbox observation requires a running handoff-capable managed upgrade first."); }
+        // It has no run that it could hand over.
+        if (await IsServiceBlockedAsync(token)) { throw new SetupServiceBlockedException(); }
         if (state != SetupServiceState.Running)
         {
             throw new InvalidOperationException("This installer takes over from a running version of OpenBlade, and OpenBlade is not running. "
@@ -523,7 +623,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         { throw new NativeRecoveryException(NativeRecoveryReason.PreStartTransitionInterrupted, "Native predecessor retirement requires explicit recovery; a retired or unprepared service path cannot be restored."); }
         if (priorState.Kind == SetupServicePredecessorKind.Native)
         {
-            await RestoreNativeServiceAsync(priorNativeSelection!, priorState.WasRunning, cancellationToken);
+            await RestoreNativeServiceAsync(priorNativeSelection!, priorState, cancellationToken);
             return;
         }
         if (!priorState.Existed)
@@ -542,7 +642,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             }
             if (stopped) { await StartInstalledServiceAgainAsync(paths.InstallDirectory, cancellationToken); }
 
-            await VerifyServiceHealthAsync("rollback", cancellationToken);
+            await VerifyRestoredManagedServiceAsync(priorState, cancellationToken);
             return;
         }
 
@@ -556,18 +656,37 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
     }
 
-    // For an epoch that Setup did not change. Windows still names its Service.
-    private async Task RestoreNativeServiceAsync(WindowsNativeInstalledSelection selection, bool wasRunning, CancellationToken cancellationToken)
+    // One that did not control the laptop before is back when it says so again. It
+    // can be of a version whose answer this Setup does not understand, so its sign
+    // is enough. It shows the sign before it answers anything.
+    private async Task VerifyRestoredManagedServiceAsync(SetupServiceInstallState priorState, CancellationToken cancellationToken)
+    {
+        ExceptionDispatchInfo? unhealthy = null;
+        try { await VerifyServiceHealthAsync("rollback", cancellationToken); }
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested) { unhealthy = ExceptionDispatchInfo.Capture(failure); }
+        bool saysSo = unhealthy?.SourceException is SetupServiceBlockedException;
+        if (saysSo || await IsServiceBlockedAsync(cancellationToken))
+        {
+            if (priorState.WasBlocked) { return; }
+            if (!saysSo) { throw new SetupServiceBlockedException(); }
+        }
+        unhealthy?.Throw();
+    }
+
+    // For an epoch that Setup did not change. Windows still names its Service, or
+    // the managed one that the epoch blocks.
+    private async Task RestoreNativeServiceAsync(WindowsNativeInstalledSelection selection, SetupServiceInstallState priorState, CancellationToken cancellationToken)
     {
         selection.RequireCurrent();
-        if (!wasRunning) { return; }
+        if (!priorState.WasRunning) { return; }
         bool running = await ReadSettledServiceStateAsync(cancellationToken) == SetupServiceState.Running;
-        var (image, digest) = (selection.ServicePath, selection.ServiceSha256);
+        var (image, digest) = (priorState.WasBlocked ? ManagedServicePath : selection.ServicePath, selection.ServiceSha256);
         if ((await ReadPredecessorService(cancellationToken)).CommandLine != $"\"{image}\"")
         { throw new InvalidDataException("Windows names another file for the OpenBlade service, so Setup did not start it."); }
         // The Service starts as it does with Windows, when no Setup holds its files.
         selection.Dispose();
         if (!running) { await StartInstalledServiceAgainAsync(Path.GetDirectoryName(image)!, cancellationToken); }
+        if (priorState.WasBlocked) { await VerifyRestoredManagedServiceAsync(priorState, cancellationToken); return; }
         await VerifyServiceHealthAsync("rollback", cancellationToken,
             (token, _) => NativeReadiness.VerifyRunningAsync(image, digest, token), ServiceHealthTimeout);
     }
@@ -993,6 +1112,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     public async Task RemoveServiceAsync(CancellationToken cancellationToken)
     {
+        await StopBlockedServiceAsync(cancellationToken);
         long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
         await StopPredecessorServiceAsync(nativeStop, [ServiceDoesNotExist, ServiceNotActive], cancellationToken);

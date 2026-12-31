@@ -1457,6 +1457,8 @@ public sealed class SetupCommandRunnerTests
         public bool ReplacedVersionHeld { get; init; }
         public bool HoldsReplacedVersion() => ReplacedVersionHeld;
         public string? ManagedStartRefusal { get; init; }
+        public Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken) =>
+            ManagedStartRefusal is { } refusal ? Task.FromException(new InvalidOperationException(refusal)) : Task.CompletedTask;
         public string? NativeSwitchRefusal { get; init; }
         public bool BundleOwnershipMatchesCurrentBuild { get; init; } = true;
         public BundleOwnershipIdentity? InitialBundleOwnership { get; init; }
@@ -1539,7 +1541,7 @@ public sealed class SetupCommandRunnerTests
             BundleOwnershipIdentity? capturedOwnership =
                 OmitBundleOwnershipSnapshot ? null : bundleOwnership;
             return Task.FromResult(new SetupInstallLifecycleState(
-                new(serviceRegistered, serviceRunning) { Kind = PredecessorKind ?? (serviceRegistered ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent), ManagedStartRefusal = ManagedStartRefusal, NativeSwitchRefusal = NativeSwitchRefusal },
+                new(serviceRegistered, serviceRunning) { Kind = PredecessorKind ?? (serviceRegistered ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent), NativeSwitchRefusal = NativeSwitchRefusal },
                 new(
                     trayStartup,
                     sessionAgentStartup,

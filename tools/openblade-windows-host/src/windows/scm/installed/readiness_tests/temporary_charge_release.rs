@@ -2,7 +2,7 @@
 use super::*;
 use crate::installed::readiness::thermal_storage::{RELEASE_PAUSED, is_release_deferred};
 
-fn source_battery(r: &Rig) {
+pub(super) fn source_battery(r: &Rig) {
     r.port.state.lock().unwrap().actual = 0;
     r.metadata.store(1, Ordering::Release);
     r.custody.lifecycle.ingress(
@@ -80,7 +80,7 @@ async fn tfc_release_actual_loop_defers_read_and_serves_blocked_requests_then_re
         assert_eq!(response["result"]["status"], 1, "{response}");
         let quota = r.storage.temporary_capacity_for_tests();
         assert!(quota.0 > 0);
-        r.custody.fresh_refuse.store(true, Ordering::Release);
+        r.custody.authentication.store(2, Ordering::Release);
         r.files.release_fault.store(1, Ordering::Release);
         source_battery(&r);
         wait_release_view(&r, true).await;
@@ -88,7 +88,7 @@ async fn tfc_release_actual_loop_defers_read_and_serves_blocked_requests_then_re
         assert!(r.runtime.release_only_for_tests());
         assert!(!r.storage.pending());
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
-        r.custody.fresh_refuse.store(false, Ordering::Release);
+        r.custody.authentication.store(1, Ordering::Release);
         let status = outer_request(&tx, get_request()).await;
         assert!(status["success"].as_bool().unwrap());
         assert!(
@@ -167,7 +167,7 @@ async fn tfc_release_actual_loop_preserves_trust_mismatch_unclassified_and_custo
             )
             .await;
             assert_eq!(response["result"]["status"], 1, "{response}");
-            r.custody.fresh_refuse.store(true, Ordering::Release);
+            r.custody.authentication.store(2, Ordering::Release);
             if fault == 6 {
                 r.custody.integrity_lost.store(true, Ordering::Release);
             } else {
@@ -467,7 +467,7 @@ async fn prepared_race(quarantine_after_read_pause: bool) {
     result.unwrap();
 }
 
-async fn immediate_battery_view(r: &Rig, sid: Option<&str>) -> Value {
+pub(super) async fn immediate_battery_view(r: &Rig, sid: Option<&str>) -> Value {
     let publications = r.source.lock().await.publications().unwrap();
     let snapshot = publications.borrow().active.clone().project_private(sid);
     let bytes = crate::service_status::encode_status_event(&snapshot).unwrap();
@@ -479,7 +479,7 @@ async fn immediate_battery_view(r: &Rig, sid: Option<&str>) -> Value {
     );
     serde_json::from_slice::<Value>(&bytes).unwrap()["status"].clone()
 }
-async fn policy_and_enable(r: &Rig, n: u32) {
+pub(super) async fn policy_and_enable(r: &Rig, n: u32) {
     r.get().await;
     let response = r
         .request(battery_request(
@@ -711,7 +711,7 @@ async fn tfc_release_outcome_refused_automatic_cancel_retains_full_intent_withou
         owned["message"]
             .as_str()
             .unwrap()
-            .contains("cancellation is paused")
+            .contains("OpenBlade will not try again")
     );
     assert!(owned["message"].as_str().unwrap().contains(RELEASE_PAUSED));
     let foreign = immediate_battery_view(&r, Some("S-1-5-21-111-222-333-1002")).await;
@@ -738,7 +738,7 @@ async fn tfc_release_outcome_refused_automatic_cancel_retains_full_intent_withou
         recovered["message"]
             .as_str()
             .unwrap()
-            .contains("cancellation is paused")
+            .contains("OpenBlade will not try again")
     );
     assert!(
         !recovered["message"]
@@ -820,13 +820,13 @@ const SESSION: Notice = (
     8, // WTS_SESSION_UNLOCK
     None,
 );
-fn writes(r: &Rig) -> usize {
+pub(super) fn writes(r: &Rig) -> usize {
     r.port.state.lock().unwrap().writes
 }
-fn scoped_rig() -> Rig {
+pub(super) fn scoped_rig() -> Rig {
     scoped_rig_with(MemoryFiles::default())
 }
-fn scoped_rig_with(files: MemoryFiles) -> Rig {
+pub(super) fn scoped_rig_with(files: MemoryFiles) -> Rig {
     let r = Rig::new(files);
     r.custody.scoped_fresh.store(true, Ordering::Release);
     r
@@ -847,7 +847,7 @@ async fn notice_tick(r: &Rig, notice: Notice, position: usize) -> bool {
     r.custody.notice_skip.store(0, Ordering::Release);
     landed
 }
-async fn assert_canceled_once(r: &Rig, before: usize) {
+pub(super) async fn assert_canceled_once(r: &Rig, before: usize) {
     for _ in 0..4 {
         origin_tick(r).await;
     }
@@ -863,14 +863,14 @@ async fn assert_canceled_once(r: &Rig, before: usize) {
         "{view}"
     );
 }
-/// A refusal at the tick's own epoch claims the cancel once and pauses it.
-async fn assert_paused_once(r: &Rig, before: usize) {
+/// A cancel that no later admission can write is claimed once and given up.
+async fn assert_given_up(r: &Rig, before: usize) {
     let view = immediate_battery_view(r, Some(SID)).await;
     assert!(
         view["message"]
             .as_str()
             .unwrap()
-            .contains("cancellation is paused"),
+            .contains("OpenBlade will not try again"),
         "{view}"
     );
     for _ in 0..3 {
@@ -880,7 +880,7 @@ async fn assert_paused_once(r: &Rig, before: usize) {
     assert_eq!(writes(r), before, "a claimed obligation is never retried");
 }
 
-fn requests(r: &Rig) -> usize {
+pub(super) fn requests(r: &Rig) -> usize {
     r.port.state.lock().unwrap().sent.len()
 }
 /// Where a notice landed relative to the cancel's requests.
@@ -1129,25 +1129,23 @@ async fn tfc_release_a_proof_from_the_epoch_of_a_session_notice_defers_the_cance
 }
 
 #[tokio::test]
-async fn tfc_release_a_refused_authorization_at_the_tick_epoch_pauses_once() {
+async fn tfc_release_a_refused_authorization_at_the_tick_epoch_waits_for_the_next_one() {
     let r = scoped_rig();
     policy_and_enable(&r, 986).await;
     let before = writes(&r);
-    // Hold the release so the claimed, abandoned owner stays observable.
-    r.files.release_fault.store(1, Ordering::Release);
     r.custody.fresh_refuse.store(true, Ordering::Release);
     source_battery(&r);
     origin_tick(&r).await;
-    assert!(r.runtime.release_only_for_tests(), "claimed by the refusal");
+    assert!(r.runtime.temporary_owned_for_tests(), "nothing is claimed");
+    assert!(!r.runtime.release_only_for_tests());
     let view = immediate_battery_view(&r, Some(SID)).await;
     assert_eq!(
         view["confirmedState"]["battery"]["temporaryFullCharge"],
         true
     );
     r.custody.fresh_refuse.store(false, Ordering::Release);
-    r.files.release_fault.store(0, Ordering::Release);
-    assert_paused_once(&r, before).await;
-    assert!(!r.runtime.release_only_for_tests(), "its release settled");
+    source_battery(&r);
+    assert_canceled_once(&r, before).await;
     r.stop().await;
 }
 /// One Battery tick whose `position`th authorization meets a competing
@@ -1171,8 +1169,9 @@ async fn refusal_row(position: usize) -> Option<(usize, bool)> {
     let sent = writes(&r) - before;
     let unsubmitted = sent == 0 && !r.storage.pending();
     if unsubmitted {
-        // Nothing fenced the tick, so the claim stands.
-        assert_paused_once(&r, before).await;
+        // The refusal is over: the next notice finds the cancel owed.
+        source_battery(&r);
+        assert_canceled_once(&r, before).await;
     } else {
         for _ in 0..3 {
             source_battery(&r);
@@ -1184,7 +1183,7 @@ async fn refusal_row(position: usize) -> Option<(usize, bool)> {
     Some((sent, unsubmitted))
 }
 #[tokio::test]
-async fn tfc_release_a_refusal_at_each_authorization_of_the_tick_epoch_is_never_retried() {
+async fn tfc_release_a_refusal_at_each_authorization_of_the_tick_epoch_cancels_at_most_once() {
     let mut rows = Vec::new();
     while let Some(row) = refusal_row(rows.len()).await {
         rows.push(row);
@@ -1194,83 +1193,63 @@ async fn tfc_release_a_refusal_at_each_authorization_of_the_tick_epoch_is_never_
         );
     }
     assert!(rows.iter().all(|row| row.0 <= 1), "{rows:?}");
-    // One letter per position: p paused unsubmitted, i intent journaled,
+    // One letter per position: w waited unsubmitted, i intent journaled,
     // s submitted.
     let map: String = rows
         .iter()
         .map(|row| match row {
-            (_, true) => 'p',
+            (_, true) => 'w',
             (0, false) => 'i',
             _ => 's',
         })
         .collect();
     println!("refusal at the tick epoch: {map}; {} positions", rows.len());
-    // Before and after the claim, an unsubmitted cancel pauses.
+    // Before and after the claim, an unsubmitted cancel waits.
     assert!(rows[..3].iter().all(|row| row.1), "{rows:?}");
 }
 #[tokio::test]
-async fn tfc_release_a_refusal_raced_by_a_notice_defers_once_then_pauses_at_the_new_epoch() {
+async fn tfc_release_a_refusal_raced_by_a_notice_defers_once_then_waits_at_the_new_epoch() {
     // The refusal outlives the notice, so the retry meets it at an unchanged
-    // epoch: one deferral per notice, then the usual pause.
+    // epoch: one deferral per notice, then the usual wait.
     let r = scoped_rig();
     policy_and_enable(&r, 987).await;
     let before = writes(&r);
     r.custody.fresh_refuse.store(true, Ordering::Release);
     source_battery(&r);
     assert!(notice_tick(&r, SECOND_UNPLUG, 0).await);
-    assert!(!r.runtime.release_only_for_tests(), "deferred, not claimed");
-    r.files.release_fault.store(1, Ordering::Release);
+    assert!(r.storage.temporary_desired(), "deferred");
     origin_tick(&r).await;
-    assert!(
-        r.runtime.release_only_for_tests(),
-        "claimed at the new epoch"
-    );
-    r.files.release_fault.store(0, Ordering::Release);
+    assert!(!r.storage.temporary_desired(), "decided at the new epoch");
+    assert!(r.runtime.temporary_owned_for_tests());
     r.custody.fresh_refuse.store(false, Ordering::Release);
-    assert_paused_once(&r, before).await;
-    r.stop().await;
-}
-#[tokio::test]
-async fn tfc_release_a_refused_capture_after_a_session_switch_pauses_once() {
-    // Another session holds the console at the tick's own epoch.
-    let r = scoped_rig();
-    policy_and_enable(&r, 990).await;
-    let before = writes(&r);
-    r.files.release_fault.store(1, Ordering::Release);
-    r.custody.current_session.store(8, Ordering::Release);
     source_battery(&r);
-    origin_tick(&r).await;
-    assert!(r.runtime.release_only_for_tests(), "claimed by the refusal");
-    r.files.release_fault.store(0, Ordering::Release);
-    r.custody.current_session.store(7, Ordering::Release);
-    assert_paused_once(&r, before).await;
-    assert!(!r.runtime.release_only_for_tests(), "its release settled");
+    assert_canceled_once(&r, before).await;
     r.stop().await;
 }
 #[tokio::test]
-async fn tfc_release_a_changed_owner_generation_pauses_the_cancel_once() {
+async fn tfc_release_a_changed_owner_generation_gives_the_cancel_up() {
     let r = Rig::new(MemoryFiles::default());
     policy_and_enable(&r, 991).await;
     let before = writes(&r);
     r.custody.generation.store(8, Ordering::Release);
     source_battery(&r);
     origin_tick(&r).await;
-    assert_paused_once(&r, before).await;
+    assert_given_up(&r, before).await;
     r.stop().await;
 }
 #[tokio::test]
-async fn tfc_release_a_replaced_user_storage_pauses_the_cancel_once() {
+async fn tfc_release_a_replaced_user_storage_gives_the_cancel_up() {
     let r = Rig::new(MemoryFiles::default());
     policy_and_enable(&r, 992).await;
     let before = writes(&r);
     r.custody.other_storage.store(true, Ordering::Release);
     source_battery(&r);
     origin_tick(&r).await;
-    assert_paused_once(&r, before).await;
+    assert_given_up(&r, before).await;
     r.stop().await;
 }
 #[tokio::test]
-async fn tfc_release_an_owner_without_a_logon_identity_pauses_the_cancel_once() {
+async fn tfc_release_an_owner_without_a_logon_identity_gives_the_cancel_up() {
     let r = Rig::new(MemoryFiles::default());
     r.custody
         .authentication
@@ -1279,11 +1258,11 @@ async fn tfc_release_an_owner_without_a_logon_identity_pauses_the_cancel_once() 
     let before = writes(&r);
     source_battery(&r);
     origin_tick(&r).await;
-    assert_paused_once(&r, before).await;
+    assert_given_up(&r, before).await;
     r.stop().await;
 }
 #[tokio::test]
-async fn tfc_release_pending_storage_pauses_the_cancel_without_a_getter() {
+async fn tfc_release_pending_storage_holds_the_cancel_without_a_getter() {
     let r = Rig::new(MemoryFiles::default());
     policy_and_enable(&r, 994).await;
     let before = writes(&r);
@@ -1840,9 +1819,9 @@ async fn tfc_release_a_cancel_whose_port_failed_to_open_is_retried_at_the_next_t
     r.stop().await;
 }
 /// The retries of a cancel that sent nothing are bounded: after two, the
-/// next one pauses the cancel visibly and it is not retried again.
+/// next one makes the cancel wait visibly, at its pace and for the next notice.
 #[tokio::test]
-async fn tfc_release_a_cancel_whose_port_keeps_failing_to_open_pauses_after_two_retries() {
+async fn tfc_release_a_cancel_whose_port_keeps_failing_to_open_waits_after_two_retries() {
     let r = scoped_rig();
     policy_and_enable(&r, 996).await;
     let before = writes(&r);
@@ -1852,7 +1831,14 @@ async fn tfc_release_a_cancel_whose_port_keeps_failing_to_open_pauses_after_two_
         origin_tick(&r).await;
     }
     assert_eq!(r.port.state.lock().unwrap().mutation_open_fails, 0);
-    assert_paused_once(&r, before).await;
+    let sent = requests(&r);
+    for _ in 0..3 {
+        origin_tick(&r).await;
+    }
+    assert_eq!(requests(&r), sent, "the next tick no longer repeats it");
+    assert!(r.runtime.temporary_owned_for_tests());
+    source_battery(&r);
+    assert_canceled_once(&r, before).await;
     r.stop().await;
 }
 

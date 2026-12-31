@@ -159,6 +159,47 @@ async fn changed_settings_are_named_until_the_next_start() {
     restarted.stop().await;
 }
 
+/// A configuration refused when it was opened holds every write of this
+/// process, and a repaired one is read by the next start only.
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    any(
+        all(feature = "service-hyperboost-v1", feature = "service-fan-mutation-v2"),
+        feature = "service-keyboard-driver-mode-v1"
+    )
+))]
+#[tokio::test]
+async fn refused_settings_are_named_until_the_next_start() {
+    for (name, refused, damage) in super::refused_stores::STORES {
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let repaired = files.bytes.lock().unwrap().clone();
+        damage(&files);
+        let rig = Rig::restarted(files);
+        let expected = if refused {
+            ControlsOff::SavedSettingsUnreadable as i32
+        } else {
+            0
+        };
+        // The first request opens the store, as the user's activation does.
+        let set = rig.set(91, value(1, 1)).await;
+        let status = if refused { 2 } else { 1 };
+        assert_eq!(set["result"]["status"], status, "{name}");
+        assert_eq!(reason(&answered(&rig).await), expected, "{name}");
+        if !refused {
+            continue;
+        }
+        *rig.files.bytes.lock().unwrap() = repaired;
+        let still = answered(&rig).await;
+        assert_eq!(reason(&still), expected, "{name}");
+        assert!(blocked(&still), "{name}");
+        assert_eq!(reason(&still.redact_private()), 0, "{name}");
+        assert_eq!(rig.port.state.lock().unwrap().writes, 0, "{name}");
+        let restarted = Rig::restarted(rig.files.clone());
+        assert_eq!(reason(&answered(&restarted).await), 0, "{name}");
+    }
+}
+
 /// A refusal a later request can end blocks writes and gives no reason: a
 /// store that refuses this session.
 #[tokio::test]
@@ -407,6 +448,15 @@ async fn an_unfinished_change_is_named_as_the_next_start_names_it() {
             &files.fail_row,
         ] {
             fault.store(0, Ordering::Release);
+        }
+        // A look at this row comes first and may still close it
+        // (`Storage::row_left_open`). This one finds neither mode.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if let Ends::Doubted = ends {
+            let held = answered(&rig).await;
+            assert_eq!(reason(&held), 0);
+            assert!(blocked(&held));
+            fan_settlement::look(&rig).await;
         }
         for _ in 0..2 {
             let held = answered(&rig).await;

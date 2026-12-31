@@ -3,6 +3,11 @@
 //! started Service publishes them before any request, a reading settles no
 //! pending write, and a battery value another program changed is reported.
 use super::one_shot::RECORD;
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    feature = "service-temporary-charge-v1"
+))]
+use super::tfc_release::{immediate_battery_view, source_battery};
 use super::*;
 use crate::discovery::performance::mutation_fixture::OneShotFault;
 use crate::installed::readiness::mailbox_read::control_readings::{BATTERY_WINDOW, INTERVAL};
@@ -385,6 +390,53 @@ async fn a_finished_full_charge_ends_its_intent_and_is_not_external() {
     rig.stop().await;
 }
 
+/// The periodic reading and the look at an interrupted limit change judge it
+/// alike, whichever comes first: the new and the earlier limit are no change
+/// outside OpenBlade and close the row, another one is and keeps it open. The
+/// reading alone settles no row, and neither sends a setter.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn an_interrupted_limit_is_judged_alike_by_the_reading_and_the_look() {
+    for (limit, external) in [(70, json!([])), (65, json!([])), (60, json!([2]))] {
+        for looks_first in [true, false] {
+            let rig = Rig::new(MemoryFiles::default());
+            answering(&rig);
+            rig.port.state.lock().unwrap().temporary_raw = 0;
+            started(&rig).await;
+            rig.port.state.lock().unwrap().battery_bad_ack = true;
+            let change = battery_request(671, "setBatteryPolicy", json!({"chargeLimitPercent":70}));
+            assert_eq!(rig.request(change).await["result"]["status"], 2);
+            {
+                let mut s = rig.port.state.lock().unwrap();
+                (s.battery_bad_ack, s.battery_raw) = (false, 0x80 | limit);
+            }
+            let written = rig.port.state.lock().unwrap().writes;
+            if !looks_first {
+                let status = observed(&rig, INTERVAL).await;
+                assert_eq!(status["externalChanges"], external, "{limit}");
+                assert!(rig.storage.pending(), "{limit}");
+            }
+            let read_at = rig.runtime.battery_clock_for_tests();
+            let [policy, temporary] = read_at();
+            // The earlier limit counts for a look once the laptop cannot
+            // report it over a setter that landed.
+            let window = std::time::Duration::from_millis(2250);
+            rig.runtime.age_row_look(window);
+            fan_settlement::look(&rig).await;
+            assert_eq!(rig.storage.pending(), limit == 60, "{limit}");
+            // What the look read counts as a reading of the limit alone.
+            assert_ne!(read_at()[0], policy, "{limit}");
+            assert_eq!(read_at()[1], temporary, "{limit}");
+            let status = observed(&rig, INTERVAL).await;
+            assert_eq!(battery(&status)["chargeLimitPercent"], limit);
+            assert_eq!(status["externalChanges"], external, "{limit}");
+            assert_eq!(rig.storage.pending(), limit == 60, "{limit}");
+            assert_eq!(rig.port.state.lock().unwrap().writes, written);
+            rig.stop().await;
+        }
+    }
+}
+
 /// The charge OpenBlade wanted ends while a write of another family is in
 /// doubt: that row keeps the stored intent, but the end is still no change
 /// outside OpenBlade, at this reading and every later one.
@@ -418,6 +470,35 @@ async fn a_full_charge_that_ends_under_a_doubtful_write_is_not_external() {
         assert_eq!(status["externalChanges"], json!([]), "{status}");
         assert!(rig.storage.pending() && rig.storage.temporary_desired());
     }
+    rig.stop().await;
+}
+
+/// A charge the Service's own reading finds off while its cancel waits: the
+/// user who was told of the wait is no longer told so.
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    feature = "service-temporary-charge-v1"
+))]
+#[tokio::test]
+async fn a_waiting_cancel_whose_charge_is_read_off_is_no_longer_announced() {
+    const WAITS: &str = "OpenBlade tries again while the laptop runs on battery.";
+    let rig = Rig::new(MemoryFiles::default());
+    rig.port.state.lock().unwrap().control_readings = true;
+    started(&rig).await;
+    let on = battery_request(651, "setFullChargeOverride", json!(true));
+    assert_eq!(rig.request(on).await["result"]["status"], 1);
+    rig.custody.fresh_refuse.store(true, Ordering::Release);
+    source_battery(&rig);
+    origin_tick(&rig).await;
+    rig.custody.fresh_refuse.store(false, Ordering::Release);
+    let told = immediate_battery_view(&rig, Some(SID)).await;
+    assert!(told["message"].as_str().unwrap().contains(WAITS), "{told}");
+    rig.port.state.lock().unwrap().temporary_raw = 0;
+    observed(&rig, INTERVAL).await;
+    origin_tick(&rig).await;
+    let told = immediate_battery_view(&rig, Some(SID)).await;
+    assert!(!told["message"].as_str().unwrap().contains(WAITS), "{told}");
+    assert!(!rig.runtime.temporary_owned_for_tests());
     rig.stop().await;
 }
 

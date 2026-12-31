@@ -64,6 +64,17 @@ mod profile_layer_lighting;
 mod read_lane;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "refused_configuration.rs"]
+mod refused_configuration;
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    any(
+        all(feature = "service-hyperboost-v1", feature = "service-fan-mutation-v2"),
+        feature = "service-keyboard-driver-mode-v1"
+    )
+))]
+#[path = "refused_stores.rs"]
+mod refused_stores;
 #[path = "reserve_again.rs"]
 mod reserve_again;
 #[path = "saved_automation.rs"]
@@ -71,6 +82,9 @@ mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_blockers.rs"]
 mod temporary_charge_blockers;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "temporary_charge_retry.rs"]
+mod tfc_cancel_retry;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -151,6 +165,8 @@ const USER: Caller = Caller {
 };
 /// What a test runs inside a reservation.
 type ReserveHook = dyn FnOnce() + Send;
+/// What a test runs once a journal row is in place.
+type AfterRow = Box<dyn FnOnce() + Send>;
 #[derive(Clone, Default)]
 struct MemoryFiles {
     bytes: Arc<StdMutex<BTreeMap<String, Vec<u8>>>>,
@@ -191,6 +207,13 @@ struct MemoryFiles {
     prepared_attempts: Arc<AtomicUsize>,
     submission_intent_attempts: Arc<AtomicUsize>,
     prepared_bytes: Arc<StdMutex<Option<Vec<u8>>>>,
+    // What the next start over these files finds
+    // (`ReadCustody::hyperboost_disowned`), which its reader asks as it is made.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    disowned: Arc<AtomicBool>,
     fatal_terminal: Arc<AtomicBool>,
     fatal_first_intent: Arc<AtomicBool>,
     first_intent_attempts: Arc<AtomicUsize>,
@@ -204,6 +227,9 @@ struct MemoryFiles {
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
     /// The progress of the next journal row that takes this long, once.
     paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
+    /// Runs once the journal holds a row of this progress, on the job's thread
+    /// and before the job learns of it, once.
+    after_row: Arc<StdMutex<Option<(u64, AfterRow)>>>,
 }
 const ROW_PUBLISHED: u8 = 100;
 impl MemoryFiles {
@@ -301,6 +327,24 @@ impl Files for MemoryFiles {
             return Ok(Some(b"mismatched journal".to_vec()));
         }
         self.read(name)
+    }
+    /// Under the owner of the last row: a store opened over these files alone
+    /// has no custody.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        let last = crate::thermal_history::rows(expected, |_, _| Ok(()))?.1;
+        let owner = last.unwrap().owner;
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, &owner, limit)?;
+        self.replace(CUSTODY_JOURNAL, Some(expected), &settled)?;
+        Ok(settled)
     }
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         self.last_reservation.store(needed, Ordering::Release);
@@ -575,6 +619,18 @@ impl Files for MemoryFiles {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         files.insert(name.into(), bytes.into());
+        drop(files);
+        let journaled = (name == "thermal-mutation.journal")
+            .then(|| last_progress(bytes))
+            .flatten();
+        let then = self
+            .after_row
+            .lock()
+            .unwrap()
+            .take_if(|(row, _)| journaled == Some(*row));
+        if let Some((_, then)) = then {
+            then();
+        }
         Ok(())
     }
 }
@@ -584,34 +640,35 @@ impl Files for MemoryFiles {
 /// while the low-power gate is set; a cleanup append needs the owned-stop
 /// authorization; a Prepared retirement needs only intact custody, no pending
 /// stage and exactly the Prepared row settled as 6 under the lease's own
-/// owner. Production binds that owner when the lease opens, so a later
-/// change of `Custody::generation`, which models a fresh-proof owner change,
-/// does not change it. Other files pass through.
+/// owner. Every append is refused for good unless the rows it adds name the
+/// owner this process activated (`Custody::bind`), as the owner store refuses
+/// a row of an owner that is not Active (`Store::validate_journal_owners`).
+/// The rows already there are not checked again. Other files pass through.
 #[derive(Clone)]
 struct CustodialMemory {
     files: MemoryFiles,
     custody: Arc<Custody>,
-    owner: String,
-}
-impl CustodialMemory {
-    fn new(files: MemoryFiles, custody: Arc<Custody>) -> Self {
-        use sha2::Digest;
-        let generation = [custody.generation.load(Ordering::Acquire); 32];
-        let owner = format!("{:x}", sha2::Sha256::digest(generation));
-        Self {
-            files,
-            custody,
-            owner,
-        }
-    }
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
-/// The progress of the journal's last row.
+/// The owner run of the process `generation` in an owner store on files.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+fn run_of(generation: &[u8]) -> crate::native_owner_record::Record {
+    use sha2::Digest;
+    crate::native_owner_record::Record {
+        process: format!("{}:1", generation[0]),
+        nonce: format!("{:x}", sha2::Sha256::digest(generation)),
+        ..crate::installed::readiness::ownership::durable::fixture::reservation('2')
+    }
+}
+/// The progress of the journal's last row, or none for one that is no row.
 fn last_progress(journal: &[u8]) -> Option<u64> {
     let line = journal
         .split(|byte| *byte == b'\n')
         .rfind(|line| !line.is_empty())?;
-    serde_json::from_slice::<Value>(line).unwrap()["progress"].as_u64()
+    serde_json::from_slice::<Value>(line).ok()?["progress"].as_u64()
 }
 fn custody_admits(admitted: bool) -> io::Result<()> {
     admitted
@@ -642,6 +699,7 @@ impl Files for CustodialMemory {
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         if name == CUSTODY_JOURNAL {
             custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+            self.custody.bind(expected, bytes)?;
         }
         self.files.replace(name, expected, bytes)
     }
@@ -665,6 +723,7 @@ impl Files for CustodialMemory {
             name == CUSTODY_JOURNAL
                 && ReadCustody::authorize_cleanup(&*self.custody, scope).is_some(),
         )?;
+        self.custody.bind(expected, bytes)?;
         self.files.replace(name, expected, bytes)
     }
     fn replace_retired(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
@@ -673,14 +732,53 @@ impl Files for CustodialMemory {
         crate::thermal_history::validate_prepared_retirement(
             expected.ok_or(io::ErrorKind::PermissionDenied)?,
             bytes,
-            &self.owner,
+            &self.custody.active_owner(),
         )?;
         custody_admits(
             self.files
                 .read("thermal-mutation.journal.pending")?
                 .is_none(),
         )?;
+        self.custody.bind(expected, bytes)?;
         self.files.replace(name, expected, bytes)
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        ReadCustody::verify_integrity(&*self.custody)?;
+        let owner = self.custody.active_owner();
+        custody_admits(
+            !owner.is_empty()
+                && self
+                    .files
+                    .read("thermal-mutation.journal.pending")?
+                    .is_none(),
+        )?;
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, &owner, limit)?;
+        // The files' owner store makes the settlement itself.
+        let stored = match &*self.custody.store.lock().unwrap() {
+            Some(store) => {
+                assert_eq!(
+                    store.journal_settle_hyperboost(expected, request, limit)?,
+                    settled
+                );
+                true
+            }
+            None => false,
+        };
+        if !stored {
+            self.custody.bind(Some(expected), &settled)?;
+        }
+        self.files
+            .replace(CUSTODY_JOURNAL, Some(expected), &settled)?;
+        Ok(settled)
     }
     #[cfg(feature = "service-profiles-v1")]
     fn remove(&self, name: &str, expected: &[u8]) -> io::Result<()> {
@@ -762,6 +860,16 @@ struct Custody {
     activation_tries: AtomicUsize,
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
+    // The owner the activation published: its generation then. A later change
+    // of `generation`, which models a fresh-proof owner change, leaves it.
+    active: StdMutex<Option<String>>,
+    // The owner store on files that takes this process's run and, before the
+    // model does, every journal append.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    store: StdMutex<Option<crate::installed::readiness::ownership::durable::Store>>,
     retired: AtomicBool,
     // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
     origin_revoked: AtomicBool,
@@ -840,6 +948,12 @@ impl Custody {
             activation_tries: AtomicUsize::new(0),
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
+            active: StdMutex::default(),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            store: StdMutex::default(),
             retired: AtomicBool::new(false),
             origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
@@ -853,6 +967,36 @@ impl Custody {
         Fresh::power_generation(self);
         let in_flight = self.lifecycle.in_flight();
         Ok(in_flight.ok_or(io::ErrorKind::PermissionDenied)?)
+    }
+    /// The owner this process activated, empty before.
+    fn active_owner(&self) -> String {
+        self.active.lock().unwrap().clone().unwrap_or_default()
+    }
+    /// Refuses rows of `bytes` after `expected` that name another owner than
+    /// the activated one, as fatal evidence. The files' owner store, where the
+    /// test composed one, takes them first.
+    fn bind(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        let owner = self.active_owner();
+        let added = &bytes[expected.map_or(0, <[u8]>::len)..];
+        let bound = added
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .all(|line| serde_json::from_slice::<Value>(line).unwrap()["owner"] == owner);
+        if bound {
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            if let Some(store) = &*self.store.lock().unwrap() {
+                store.journal_replace(expected, bytes)?;
+            }
+            return Ok(());
+        }
+        Err(
+            crate::installed::readiness::thermal_mutation::fatal_admission(
+                "Thermal settlement original owner binding is invalid.",
+            ),
+        )
     }
     /// Whether this lease may write the Driver-mode record: it activated
     /// mutation and is not recovery-only, as the owner Store requires.
@@ -1104,10 +1248,39 @@ impl ReadCustody for Custody {
                     ),
                 );
             }
+            4 => {
+                return Err(
+                    crate::installed::readiness::mailbox_read::ActivationFailure::KnownUnpublished(
+                        crate::installed::readiness::thermal_mutation::fatal_admission(
+                            "injected fatal activation",
+                        ),
+                    ),
+                );
+            }
             _ => {}
         }
         assert_eq!(self.activations.fetch_add(1, Ordering::AcqRel), 0);
+        use sha2::Digest;
+        let generation = [self.generation.load(Ordering::Acquire); 32];
+        let owner = format!("{:x}", sha2::Sha256::digest(generation));
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if let Some(store) = &mut *self.store.lock().unwrap() {
+            store.activate_injected(run_of(&generation)).unwrap();
+        }
+        *self.active.lock().unwrap() = Some(owner);
         Ok(())
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn hyperboost_disowned(&self) -> bool {
+        let files = self.journal.lock().unwrap();
+        let files = files.as_ref().unwrap();
+        files.disowned.load(Ordering::Acquire)
     }
     fn unclean_end(&self) -> Option<Unclean> {
         let refused = self.activation_refusal.load(Ordering::Acquire) == 3;
@@ -1818,8 +1991,14 @@ impl Rig {
         let write = port.clone();
         let pool = port.clone();
         // Storage reaches the journal through custody, as `CustodialFiles` does.
-        let custodial = CustodialMemory::new(files.clone(), custody.clone());
-        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
+        let custodial = CustodialMemory {
+            files: files.clone(),
+            custody: custody.clone(),
+        };
+        // A refused configuration opens too, as production's store does.
+        let storage =
+            Storage::open_with(Box::new(custodial.clone()), SID, str::eq_ignore_ascii_case)
+                .unwrap();
         if stage {
             let stage = "thermal-mutation.journal.pending".into();
             files.bytes.lock().unwrap().insert(stage, b"{}".to_vec());
@@ -1954,7 +2133,11 @@ impl Rig {
                 fresh.clone()
             };
             if fresh.other_storage.load(Ordering::Acquire) {
-                return Ok((Storage::open(Box::new(other_files.clone()), SID)?, proof));
+                let files = Box::new(other_files.clone());
+                return Ok((
+                    Storage::open_with(files, SID, str::eq_ignore_ascii_case)?,
+                    proof,
+                ));
             }
             Ok((storage.clone(), proof))
         });
@@ -2299,6 +2482,14 @@ impl Rig {
     }
     async fn stop(&self) {
         self.drain().await.unwrap();
+        self.source.lock().await.confirm_drained().unwrap();
+    }
+    /// `stop` of a process whose record says, or may say, that an earlier one
+    /// claimed Driver mode, which this one can't release: the Stop says so.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    async fn stop_in_driver_mode(&self) {
+        let error = self.drain().await.unwrap_err().to_string();
+        assert!(error.contains("Driver mode was not released"), "{error}");
         self.source.lock().await.confirm_drained().unwrap();
     }
     /// The source's drain (`StatusSource::drain`) on a test clock held as a
@@ -4337,7 +4528,15 @@ async fn edge_original_owner_integrity_loss_after_retirement_never_reopens_reads
     assert_eq!(rig.port.state.lock().unwrap().writes, 0);
     assert_eq!(rig.files.terminal_attempts.load(Ordering::Acquire), 0);
     let journal = rig.files.read("thermal-mutation.journal").unwrap();
-    rig.stop().await;
+    // The lost owner also holds the record that says whether an earlier process
+    // turned on the keyboard's Driver mode, so a Stop that asks it reports the
+    // loss.
+    let stopped = rig.drain().await;
+    assert_eq!(
+        stopped.is_err_and(|error| error.to_string().contains("integrity lost")),
+        cfg!(feature = "service-keyboard-driver-mode-v1")
+    );
+    rig.source.lock().await.confirm_drained().unwrap();
     assert_eq!(rig.files.read("thermal-mutation.journal").unwrap(), journal);
 }
 
@@ -4516,7 +4715,7 @@ fn installed_storage_reads_cooling_pad_entries_as_managed_does() {
         profile["schemaVersion"] = json!(schema);
         profile["profiles"]["usbC"][member] = value.clone();
         profile["profiles"]["applicationProfiles"][0]["overrides"]["battery"] =
-            json!({ member: value });
+            json!({ "performance": 3, member: value });
         let files = managed_application_files(&serde_json::to_vec(&profile).unwrap());
         Storage::open(Box::new(files), SID).and_then(|storage| storage.profiles())
     };
@@ -5382,15 +5581,15 @@ async fn correction_present_malformed_app_fans_refuse_committed_dispatch_without
             "case={case}"
         );
         if cfg!(feature = "service-profile-triggers-v1") {
-            // The report selects from the saved profiles, so a store that
-            // cannot open records the sequence but selects nothing, and says why.
+            // The report selects from the saved profiles, so a refused store
+            // records the sequence but selects nothing, and says why.
             let report = rig.request(json!({"operation":"reportApplicationContext","version":95,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
             assert_eq!(report["result"]["status"], 2, "case={case}");
             assert!(
                 report["result"]["message"]
                     .as_str()
                     .unwrap()
-                    .starts_with("Saved configuration or the current session is unavailable: "),
+                    .starts_with("OpenBlade preserved an unsupported or invalid"),
                 "case={case}"
             );
         } else {
@@ -11000,7 +11199,7 @@ async fn tfc_v1_real_service_loop_battery_event_needs_no_subscriber_and_uses_res
 
 #[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
-async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_once() {
+async fn tfc_v1_battery_event_lost_logon_gives_the_cancel_up_and_a_controller_makes_it_wait() {
     for lose_logon in [true, false] {
         let r = Rig::new(MemoryFiles::default());
         r.get().await;
@@ -11021,6 +11220,7 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         );
         r.source.lock().await.process_power_source().await.unwrap();
         assert!(!r.storage.temporary_desired());
+        assert_eq!(r.runtime.temporary_owned_for_tests(), !lose_logon);
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         r.custody.lifecycle.ingress(
             windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
@@ -11029,11 +11229,16 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         r.source.lock().await.process_power_source().await.unwrap();
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         let status = r.get().await;
+        let expected = if lose_logon {
+            "OpenBlade will not try again"
+        } else {
+            "OpenBlade tries again"
+        };
         assert!(
             status["status"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("cancellation is paused"),
+                .contains(expected),
             "{status}"
         );
         r.stop().await;
@@ -11740,6 +11945,9 @@ mod fan_silent;
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override.rs"]
 mod firmware_override;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "row_settlement.rs"]
+mod row_settlement;
 
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness.rs"]

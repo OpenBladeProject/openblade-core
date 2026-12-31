@@ -79,7 +79,7 @@
 //! is replayed.
 use super::{
     Caller, Fresh, Logon, MailboxSource, Outcome, Runtime, Storage, UNCLASSIFIED_BLOCKED,
-    is_fatal_admission, remember_failure, verify_retained_failure,
+    is_fatal_admission, remember_failure, unavailable_reply, verify_retained_failure,
 };
 #[cfg(all(
     feature = "service-lighting-restore-v1",
@@ -1428,7 +1428,12 @@ impl Runtime {
                 // refuses it before the store.
                 #[cfg(feature = "service-lighting-restore-v1")]
                 self.yield_on_refusal(&reader, (&sid, caller.session), &error)?;
-                return Ok(Lit::refused(unavailable(&error)));
+                return Ok(Lit::refused(self.refused_capture(
+                    &reader,
+                    (&sid, caller.session),
+                    UNAVAILABLE,
+                    &error,
+                )));
             }
         };
         fresh.verify_health()?;
@@ -2362,11 +2367,10 @@ impl Runtime {
     }
 }
 
+const UNAVAILABLE: &str = "Saved configuration or fresh admission is unavailable";
 /// A capture or saved configuration that cannot be read.
 fn unavailable(error: &io::Error) -> Outcome {
-    Outcome::blocked(format!(
-        "Saved configuration or fresh admission is unavailable: {error}"
-    ))
+    unavailable_reply(UNAVAILABLE, error)
 }
 
 /// Managed's store while the low-power gate is set, before any other gate,

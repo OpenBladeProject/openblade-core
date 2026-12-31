@@ -41,7 +41,7 @@ public sealed class NativeReleasePackageTests : IDisposable
     }
 
     // A key made for one test. Real release signing never uses this class.
-    private sealed class TestReleaseKey : IDisposable
+    internal sealed class TestReleaseKey : IDisposable
     {
         private readonly ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         public void Dispose() => key.Dispose();
@@ -52,6 +52,9 @@ public sealed class NativeReleasePackageTests : IDisposable
     }
 
     private static byte[] Manifest(string keyId, byte[] installer, string version, long sequence, char revision = 'a') =>
+        Manifest(keyId, installer.Length, NativeCanonical.Digest(installer), version, sequence, revision);
+
+    internal static byte[] Manifest(string keyId, long installerSize, string installerSha256, string version, long sequence, char revision = 'a') =>
         OpenBladeReleaseManifestCodec.SerializeCanonical(new OpenBladeReleaseManifest
         {
             SchemaVersion = OpenBladeReleaseManifestCodec.CurrentSchemaVersion,
@@ -70,8 +73,8 @@ public sealed class NativeReleasePackageTests : IDisposable
             BundleId = OpenBladeReleaseManifestCodec.BundleId,
             ProviderKey = OpenBladeReleaseManifestCodec.ProviderKey,
             UpgradeCode = OpenBladeReleaseManifestCodec.UpgradeCode,
-            InstallerSize = installer.Length,
-            InstallerSha256 = NativeCanonical.Digest(installer),
+            InstallerSize = installerSize,
+            InstallerSha256 = installerSha256,
         }, NativeTrustDomain.Release);
 
     // The key that signs, and its spare.
@@ -245,8 +248,8 @@ public sealed class NativeReleasePackageTests : IDisposable
             var known = new ReleaseNativePackageTrust(NativeReleaseTrust.ForTests(localDev.Policy.TrustedKeys.Single().SubjectPublicKeyInfoBase64));
             await Refused("ManifestInvalid", stable, localDev.ManifestBytes, localDev.SignatureBytes, known);
             var enrollment = NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), new(true, [new(signing.Id, signing.Spki)]));
-            await RefusedAsync("ManifestInvalid", stable, (package, lease) => WindowsNativePackage.OpenLocalDevAsync(package, lease, good, signature, enrollment, default));
-            await RefusedAsync("ManifestInvalid", stable, (package, lease) => WindowsManagedMailboxPackage.OpenLocalDevAsync(package, lease, good, signature, enrollment, default));
+            await RefusedAsync("ManifestInvalid", stable, (package, lease) => LocalDevNativePackages.OpenNativeAsync(package, lease, good, signature, enrollment, default));
+            await RefusedAsync("ManifestInvalid", stable, (package, lease) => LocalDevNativePackages.OpenManagedAsync(package, lease, good, signature, enrollment, default));
         }
 
         // Digest: another byte, or another length.
@@ -397,8 +400,8 @@ public sealed class NativeReleasePackageTests : IDisposable
         using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(files, packages, run, '6');
         var selected = ManagedMailboxRecovery.Selected(files)!;
         epochs.PublishedForTests = path => { if (Path.GetFileName(path) == "preparation.bin") { throw new IOException("private cut"); } };
-        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"),
-            managedTransfer: transfer, storage: new(() => false, () => throw new NotSupportedException(), files.RetainFixtureView)));
+        Assert.Equal("private cut", Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"),
+            managedTransfer: transfer, storage: new(() => false, () => throw new NotSupportedException(), files.RetainFixtureView))).Message);
         epochs.PublishedForTests = null;
 
         void Resolve(ReleaseNativePackageTrust trust)

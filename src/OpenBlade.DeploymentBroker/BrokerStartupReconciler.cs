@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -318,7 +319,7 @@ public sealed class BrokerStartupReconciler(
         paths.VerifyDirectory(staging); paths.VerifyFile(manifestPath); paths.VerifyFile(signaturePath);
         byte[] manifest = ReadBounded(manifestPath, OpenBladeReleaseManifestCodec.MaximumManifestBytes);
         byte[] signature = ReadBounded(signaturePath, OpenBladeSignedReleaseVerifier.P1363SignatureBytes);
-        var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, new(true,
+        var release = OpenBladeLocalDevRelease.Verify(manifest, signature, new(true,
             [new(enrollment.DevelopmentSigningKeyId, enrollment.DevelopmentSigningSubjectPublicKeyInfoBase64)]));
         if (release.Manifest.SchemaVersion != 2 || release.Manifest.InstallationId != enrollment.InstallationId
             || release.Manifest.CpuVoltageServiceVersion != state.CpuVoltageServiceVersion

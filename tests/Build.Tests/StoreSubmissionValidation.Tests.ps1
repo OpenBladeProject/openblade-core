@@ -124,6 +124,13 @@ try {
             -ReportPath $reportPath | Out-Null
     } 'Store submission contains local-development deployment artifact'
     Remove-Item -LiteralPath $localDevelopmentArtifact
+    # The package readers are a release file. Their LocalDev neighbour is not.
+    [IO.File]::WriteAllText((Join-Path $payload 'OpenBlade.NativePackages.dll'), 'fixture')
+    Assert-NoOpenBladeLocalDevelopmentArtifacts -Bundle $bundle -Installer $installer
+    [IO.File]::WriteAllText((Join-Path $payload 'OpenBlade.Deployment.dll'), 'fixture')
+    Assert-Throws { Assert-NoOpenBladeLocalDevelopmentArtifacts -Bundle $bundle -Installer $installer } `
+        'Store submission contains local-development deployment artifact'
+    foreach ($name in @('OpenBlade.NativePackages.dll', 'OpenBlade.Deployment.dll')) { Remove-Item -LiteralPath (Join-Path $payload $name) }
 
     Assert-Throws {
         Assert-OpenBladePrivacyPolicyResponse `

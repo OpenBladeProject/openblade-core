@@ -902,7 +902,7 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
     gpu.profiles_gpu(2);
     let curve = MemoryFiles::default();
     curve.profiles(2);
-    let custom = files_with_profile(CUSTOM_PRESET, 1, json!({}));
+    let custom = files_with_profile(CUSTOM_PRESET, 1, json!({"battery":{"performance":3}}));
     let unclassified = files_with_game(json!({"pluggedIn":{"performance":2}}));
     // (case, files, selector, adapter level, reconciliations that read
     // firmware, then the adapter level and explicit request that apply)
@@ -952,22 +952,24 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
 
 /// Thermal steps that saved intent alone refuses at every class Windows power
 /// admits read no firmware and reserve no transaction pair: GPU tuning has no
-/// native writer and a curve has no plan on battery. The refusal settles the
-/// debt, and the battery and lighting steps still read their own values.
+/// native writer and a saved curve no fan recipe. The refusal settles the
+/// debt, and the battery and lighting steps still read their own values. A
+/// build that runs curves has a recipe for every fan setting managed lets a
+/// profile save, so there the fan step reads.
+#[cfg(not(feature = "service-fan-curve-v1"))]
 #[tokio::test]
 async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
     let files = MemoryFiles::default();
     files.profiles(2);
     let mut document = files.document("profiles.json");
-    document["profiles"]["battery"]["performance"] = json!(3);
-    document["profiles"]["battery"]["fans"] = json!(2);
-    document["profiles"]["battery"]["gpuClockTuning"] =
-        json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
+    for class in ["pluggedIn", "usbC"] {
+        document["profiles"][class]["fans"] = json!(2);
+        document["profiles"][class]["gpuClockTuning"] =
+            json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
+    }
     files.put("profiles.json", document);
     files.commit_configuration();
-    let rig = rig_at(files, 3);
-    rig.port.state.lock().unwrap().actual = 0;
-    rig.metadata.store(1, Ordering::Release);
+    let rig = rig_at(files, 2);
     let before = {
         let s = rig.port.state.lock().unwrap();
         (s.opened, s.sent.len(), s.power_reads)

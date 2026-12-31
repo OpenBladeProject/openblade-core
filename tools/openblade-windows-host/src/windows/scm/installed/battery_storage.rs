@@ -183,13 +183,14 @@ impl Storage {
         s.battery_temporary = taken.intent;
         true
     }
-    /// Puts back the intent a claim took, for a retry with fresh IDs after
-    /// `attempt` sent some of the reserved ones and submitted no setter, and
+    /// Puts back what a claim took, for a retry with fresh IDs after
+    /// `attempt` sent some of its IDs and submitted no setter, and
     /// reserves the retry's own rows (`retry_capacity`). Like
     /// `restore_temporary_claim`, it refuses over quarantined or unsettled
     /// storage or a newer intent, and unless the attempt left the reservation
     /// as the claim saw it, or journaled only Prepared and known not
-    /// submitted, whose Prepared spent it. The room the retry reserves is what
+    /// submitted, whose Prepared spent it: a fresh-ID attempt's leaves no room,
+    /// so it is the last. The room the retry reserves is what
     /// that Prepared checked it left (`record_battery`), and nothing else
     /// writes while the claim is decided.
     #[cfg(feature = "service-temporary-charge-v1")]
@@ -235,6 +236,21 @@ impl Storage {
         s.battery_temporary = taken.intent;
         true
     }
+    /// The saved charge limit and the protection saved for `source`, or
+    /// OpenBlade's defaults where nothing is stored.
+    fn configured_battery(&self, source: u8) -> io::Result<Desired> {
+        let set = self.typed_set()?.unwrap_or_else(ProfileSet::safe_defaults);
+        let profile = set.for_source(power_source(source.into()).ok_or_else(denied)?);
+        let limit = set
+            .battery_policy
+            .and_then(|policy| u8::try_from(policy.charge_limit_percent).ok())
+            .ok_or_else(denied)?;
+        Ok(Desired {
+            limit,
+            protection: profile.battery_protection_enabled.unwrap_or(true),
+            temporary: false,
+        })
+    }
     pub(in super::super) fn desired_battery(&self, source: u8) -> io::Result<Desired> {
         Ok(self.battery_intent(source)?.0)
     }
@@ -242,7 +258,7 @@ impl Storage {
     /// that belongs to another class (`battery_intent`).
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn battery_terms(&self, source: u8) -> io::Result<Desired> {
-        let configured = self.saved_battery(source)?;
+        let configured = self.configured_battery(source)?;
         let s = self.state.lock().map_err(|_| denied())?;
         Ok(battery_over(&s, configured, source))
     }
@@ -258,7 +274,7 @@ impl Storage {
             .map_err(|_| denied())?
             .battery_protection
             .map_or(0, |(_, class)| class);
-        let saved = self.saved_battery(class)?;
+        let saved = self.configured_battery(class)?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.battery_limit == Some(saved.limit) {
             s.battery_limit = None;
@@ -275,7 +291,7 @@ impl Storage {
         &self,
         source: u8,
     ) -> io::Result<(Desired, Option<u8>, Option<bool>)> {
-        let configured = self.saved_battery(source)?;
+        let configured = self.configured_battery(source)?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.battery_protection.is_some_and(|(_, old)| old != source) {
             s.battery_protection = None;
@@ -290,49 +306,10 @@ impl Storage {
             (desired.protection != configured.protection).then_some(desired.protection),
         ))
     }
-    /// The saved limit and protection at `source`; managed's defaults without
-    /// a saved profile set.
-    fn saved_battery(&self, source: u8) -> io::Result<Desired> {
-        let doc = aggregate(self.files.as_ref(), self.same_path)?;
-        let profiles = doc.as_ref().map(|v| &v["profiles"]);
-        let key = match source {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Err(denied()),
-        };
-        Ok(if let Some(p) = profiles {
-            Desired {
-                limit: p["batteryPolicy"]["chargeLimitPercent"]
-                    .as_u64()
-                    .filter(|v| (50..=99).contains(v))
-                    .ok_or_else(denied)? as u8,
-                protection: p[key]["batteryProtectionEnabled"].as_bool().unwrap_or(true),
-                temporary: false,
-            }
-        } else {
-            Desired {
-                limit: 80,
-                protection: true,
-                temporary: false,
-            }
-        })
-    }
     pub(in super::super) fn commit_battery(&self, source: u8, desired: Desired) -> io::Result<()> {
-        let doc = aggregate(self.files.as_ref(), self.same_path)?;
-        let key = match source {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Err(denied()),
-        };
-        let baseline = doc.as_ref().map(|v| &v["profiles"]);
-        let limit = baseline
-            .and_then(|p| p["batteryPolicy"]["chargeLimitPercent"].as_u64())
-            .unwrap_or(80) as u8;
-        let protection = baseline
-            .and_then(|p| p[key]["batteryProtectionEnabled"].as_bool())
-            .unwrap_or(true);
+        let Desired {
+            limit, protection, ..
+        } = self.configured_battery(source)?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         s.battery_limit = (desired.limit != limit).then_some(desired.limit);
         s.battery_protection =
@@ -362,7 +339,7 @@ impl Storage {
         }
         let started = tokio::time::Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.closed() {
             return Err(denied());
         }
         match (&entry.battery, &entry.tfc) {
@@ -384,8 +361,16 @@ impl Storage {
             if s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
                 return Err(denied());
             }
-            let mut largest = entry.clone();
-            largest.progress = if largest.tfc.is_some() { 72 } else { 62 };
+            // A temporary charge has no Reconciled row, and none of its rows is
+            // wider than its 72.
+            let largest = if entry.tfc.is_some() {
+                Entry {
+                    progress: 72,
+                    ..entry.clone()
+                }
+            } else {
+                entry.widest_row()
+            };
             let row = serde_json::to_vec(&largest)?.len() + 1;
             // Preserve exact original fan handback rows as well as its transaction IDs.
             let held = held_fans(s.journal.as_deref())?;
@@ -445,6 +430,7 @@ impl Storage {
             s.intent_append_failed = matches!(entry.progress, 60 | 70);
             return Err(e);
         }
+        s.look = None;
         s.journal = Some(bytes);
         s.appends.record(started.elapsed());
         if entry.progress == 0
@@ -454,8 +440,9 @@ impl Storage {
         {
             s.temporary_capacity = 0;
             s.temporary_capacity_origin = None;
-            // A fresh-ID retry is the last attempt; a reserved cancel keeps
-            // what its retry would need.
+            // The journal admits one fresh-ID cancel of an enable, so one that
+            // reached its Prepared row is the last attempt; a reserved cancel
+            // keeps what its retry would need.
             if entry
                 .tfc
                 .as_ref()
