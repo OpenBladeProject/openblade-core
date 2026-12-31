@@ -3,8 +3,10 @@
 //! (`NativeWriteBlockFrames_TurnTheControlsOnAndOff`). The rows the installed
 //! source reaches here are its own publications; a block another test drives
 //! through its owner is set on the healthy one.
+use super::gpu_clock_tuning::{doubted_submission, rig_at};
 use super::late_refresh::{observed, stall, windows};
 use super::*;
+use crate::installed::readiness::gpu_clock_offsets::fake::Fake;
 use crate::service_status::{Snapshot, WriteBlocks};
 
 const FRAMES: &str = "write-block-native-frames.json";
@@ -21,6 +23,54 @@ async fn refreshed(rig: &Rig, active: bool) -> Snapshot {
     } else {
         publication.inactive.project_private(None)
     }
+}
+
+/// The blocks that a change or its worker leaves, and the third reading in a
+/// row that the laptop leaves unanswered.
+async fn left_behind() -> Vec<(&'static str, bool, Snapshot)> {
+    let read = async || {
+        let rig = Rig::new(MemoryFiles::default());
+        fresh_observe(&rig).await;
+        rig
+    };
+    let mut rows = Vec::new();
+    let rig = read().await;
+    rig.port.state.lock().unwrap().fail_write = Some(1);
+    assert_eq!(rig.set(1, value(1, 1)).await["result"]["status"], 2);
+    let status = refreshed(&rig, true).await;
+    rows.push(("a change that was not confirmed", false, status));
+
+    let rig = read().await;
+    let release = write_doubts::cut(&rig, 1, rig.set(1, value(1, 1))).await;
+    let status = refreshed(&rig, true).await;
+    rows.push(("a change nobody waits for any more", false, status));
+    release.store(true, Ordering::Release);
+    let _ = rig.drain().await;
+
+    let rig = read().await;
+    rig.port.state.lock().unwrap().mutation_worker_error =
+        Some(Arc::new(|| io::Error::other("injected")));
+    rig.set(1, value(1, 1)).await;
+    let status = refreshed(&rig, true).await;
+    rows.push(("a change worker that did not stop", false, status));
+
+    let fake = Fake::new(0, 0);
+    let (rig, _, _) = rig_at(0, &fake);
+    fresh_observe(&rig).await;
+    doubted_submission(&rig, &fake).await;
+    let status = refreshed(&rig, true).await;
+    rows.push(("a GPU clock change in doubt", false, status));
+    rig.stop().await;
+
+    let rig = read().await;
+    rig.port.state.lock().unwrap().silent = vec![write_doubts::THERMAL];
+    for n in 1..=3 {
+        rig.set(n, value(1, 1)).await;
+    }
+    let status = refreshed(&rig, true).await;
+    rows.push(("a third failed reading", false, status));
+    rig.stop().await;
+    rows
 }
 
 /// The status a minute after the last reading, whose confirmed state has gone.
@@ -56,16 +106,10 @@ async fn native_write_block_frames_match_the_recorded_tray_input() {
     let rig = Rig::new(MemoryFiles::default());
     let unread = refreshed(&rig, true).await;
     rows.push(("a laptop not read yet", false, unread));
-    // Verified, so that only the change in doubt blocks.
-    fresh_observe(&rig).await;
-    rig.port.state.lock().unwrap().fail_write = Some(1);
-    assert_eq!(rig.set(1, value(1, 1)).await["result"]["status"], 2);
-    let in_doubt = refreshed(&rig, true).await;
-    rows.push(("a change that was not confirmed", false, in_doubt));
+    rows.extend(left_behind().await);
 
     type Block = fn(&mut WriteBlocks);
-    let owned: [(&str, Block); 4] = [
-        ("a third failed reading", |b| b.reads_failed = true),
+    let owned: [(&str, Block); 3] = [
         ("a paused laptop control", |b| b.one_shot_paused = true),
         ("a Fan Stop recovery", |b| b.fan_stop_recovery = true),
         ("HyperBoost on an unnamed charger", |b| {
