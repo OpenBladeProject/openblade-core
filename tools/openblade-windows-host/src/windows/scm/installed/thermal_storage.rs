@@ -1144,11 +1144,8 @@ impl Storage {
         // Beside a refused configuration, which admits no write, overrides
         // that cannot be used show as none, as managed's own quarantine of
         // them does.
-        #[cfg_attr(
-            not(all(feature = "service-lighting-v1", feature = "service-profiles-v1")),
-            allow(unused_mut, unused_variables)
-        )]
-        let (mut document, mut lighting) = match current {
+        #[cfg_attr(not(feature = "service-profiles-v1"), allow(unused_mut))]
+        let mut shown_overrides = match current {
             Err(_) if refused => saved_overrides(None)?,
             current => current?,
         };
@@ -1193,9 +1190,9 @@ impl Storage {
                 Ok(stored) => bytes = Some(stored),
                 // Neither does one whose migration failed keep a refused
                 // configuration's store from opening.
-                Err(_) if refused => {
+                Err(error) if refused && !super::thermal_mutation::is_fatal_admission(&error) => {
                     bytes = files.read(OVERRIDES)?;
-                    (document, lighting) = saved_overrides(None)?;
+                    shown_overrides = saved_overrides(None)?;
                 }
                 Err(error) => return Err(error),
             }
@@ -1204,6 +1201,8 @@ impl Storage {
         // not authoritative closes convergence only.
         #[cfg(feature = "service-thermal-convergence-v1")]
         let ledger = convergence::Ledger::load(files.as_ref(), user_sid);
+        #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_variables))]
+        let (document, lighting) = shown_overrides;
         Ok(Arc::new(Self {
             #[cfg(test)]
             battery_append_hook: Mutex::new(None),
