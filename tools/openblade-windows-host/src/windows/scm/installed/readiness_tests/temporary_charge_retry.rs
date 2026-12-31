@@ -165,7 +165,8 @@ async fn a_waiting_cancel_names_a_controller_only_where_one_refused_it() {
     assert_canceled_once(&r, before).await;
     r.stop().await;
 }
-/// A cancel without journal space says so, and what makes space.
+/// A cancel without journal space says so, and what makes space: a restart
+/// (`fan_journal_room::a_restart_makes_room_beside_a_live_charge`).
 #[tokio::test]
 async fn a_cancel_without_journal_space_names_the_full_record() {
     let r = scoped_rig();
@@ -176,7 +177,7 @@ async fn a_cancel_without_journal_space_names_the_full_record() {
     origin_tick(&r).await;
     let text = message(&r).await;
     assert!(
-        text.contains("does not have enough room to record the change. Set the fans to Automatic"),
+        text.contains("does not have enough room to record the change. Restart the laptop, then turn off temporary full charge."),
         "{text}"
     );
     assert!(

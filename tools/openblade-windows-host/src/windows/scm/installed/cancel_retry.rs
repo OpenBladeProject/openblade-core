@@ -37,7 +37,7 @@ const AT_ONCE: u8 = 2;
 const FAILED: &str = "Temporary full charge could not be turned off on battery.";
 const WAITING: &str = "OpenBlade will try again while the laptop stays on battery.";
 const CONTROLLER: &str = "Close other laptop control apps, such as Razer Synapse.";
-const RECORD_FULL: &str = "Temporary full charge could not be turned off on battery, because OpenBlade does not have enough room to record the change. Set the fans to Automatic to make room.";
+const RECORD_FULL: &str = "Temporary full charge could not be turned off on battery, because OpenBlade does not have enough room to record the change. Restart the laptop, then turn off temporary full charge.";
 const PLUGGED: &str =
     "If you connect the charger before then, turn off temporary full charge yourself.";
 const GIVEN_UP: &str = "OpenBlade will not try again. Turn off temporary full charge yourself to return to your saved charge limit.";
@@ -50,7 +50,9 @@ pub(super) enum Cause {
     /// The setting beside the charge that kept it on.
     Named(String),
     /// The journal had no space for its rows. Every other change leaves the
-    /// cancel's, so what can take it is the return that held fans keep.
+    /// cancel's, a return of held fans too, so nothing known leads here.
+    /// Automatic fans would free none: the journal cannot roll beside the
+    /// charge. A restarted Service holds no room for the cancel, so it can roll.
     RecordFull,
     /// A competing controller refused the capture.
     Controller,
