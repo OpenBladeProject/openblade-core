@@ -12811,6 +12811,7 @@ public sealed partial class MainViewModelTests
             CancellationToken token)
         {
             BatteryPolicy = value;
+            MutationOperations.Add("battery-policy");
             if (CurrentStatus is not null)
             {
                 CurrentStatus = CurrentStatus with
@@ -12828,6 +12829,7 @@ public sealed partial class MainViewModelTests
             CancellationToken token)
         {
             BatteryProtectionEnabled = enabled;
+            MutationOperations.Add("battery-protection");
             if (CurrentStatus is not null)
             {
                 PowerProfile active = CurrentStatus.ActivePowerSource switch

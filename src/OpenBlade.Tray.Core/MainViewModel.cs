@@ -362,6 +362,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private bool lightingPowerPolicyEditorDirty;
     private readonly ActiveProfileDraftState activeProfileDraft = new();
     private BatteryPolicy? pendingBatteryPolicy;
+    private bool batteryPolicyDraftRecovered;
     private ThemePreference theme = ThemePreference.FollowWindows;
     private UiLanguagePreference languagePreference = UiLanguagePreference.FollowSystem;
     private LiveReadingsCadence liveReadingsRefreshCadence =
@@ -4226,7 +4227,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     public bool HasGlobalBatteryPolicyDraft => pendingBatteryPolicy is not null;
 
-    public bool HasLaptopPageProfileDraft => HasThermalProfileDraft || HasLaptopProfileDraft;
+    public bool HasLaptopPageProfileDraft =>
+        HasThermalProfileDraft
+        || HasLaptopProfileDraft
+        || HasBatteryProtectionProfileDraft
+        || HasGlobalBatteryPolicyDraft;
 
     public bool HasLaptopPageProfileSaveOpportunity =>
         HasLaptopPageProfileDraft || HasSaveableUnsetLaptopProfileField;
@@ -4238,7 +4243,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         HasProfileSource && HasLaptopBehaviorProfileDifferenceCore;
 
     public bool HasLaptopPageProfileDifference =>
-        HasThermalProfileDifference || HasLaptopBehaviorProfileDifference;
+        HasThermalProfileDifference
+        || HasLaptopBehaviorProfileDifference
+        || HasBatteryProtectionProfileDifference
+        || HasGlobalBatteryPolicyDifference;
 
     public bool HasLaptopPageProfileActionOpportunity =>
         HasLaptopPageProfileSaveOpportunity || HasLaptopPageProfileDifference;
@@ -5783,9 +5791,28 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             checkingLaptopConnection);
         ApplySourcePresentation(status, confirmed, externalChanges);
         ApplyCapabilityOptions(capabilities);
+        RecoverBatteryPolicyDraft(status);
         NotifyCommands();
         NotifyPresentationState();
         return true;
+    }
+
+    // The service keeps an unsaved charge limit while the tray restarts. Offer
+    // to save it again, but never adopt one that belongs to another session.
+    private void RecoverBatteryPolicyDraft(ServiceStatusSnapshot status)
+    {
+        if (batteryPolicyDraftRecovered
+            || status.ControlAccess != SessionControlAccess.Active)
+        {
+            return;
+        }
+
+        batteryPolicyDraftRecovered = true;
+        if (pendingBatteryPolicy is null && status.BatteryPolicyOverride is { } policy)
+        {
+            pendingBatteryPolicy = policy;
+            NotifyBatteryProfileDraft();
+        }
     }
 
     private void ApplyLightingPresentation(
@@ -7922,7 +7949,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         CanMutate && HasProfileSource
         && (group != ProfileDraftGroup.Lighting || CanControlLighting)
         && (HasActiveProfileDraftFor(group)
-            && activeProfileDraft.Source == ProfilePowerSource
+            && (activeProfileDraft.Source ?? ProfilePowerSource) == ProfilePowerSource
             && TryGetSupportedProfileDraft(CreateProfileSetWithActiveDraft(group), out _)
             || HasSaveableUnsetProfileField(group));
 
@@ -7968,6 +7995,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 // The profile update is durable even when clearing an equivalent
                 // temporary hardware override fails afterward.
                 ClearActiveProfileDraft(group);
+                if (group == ProfileDraftGroup.Laptop)
+                {
+                    ClearPendingBatteryPolicy();
+                }
             }
         }
         finally
@@ -8032,7 +8063,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     source,
                     behaviorToRestore,
                     token);
-            restored = controlsRestored && behaviorRestored;
+            bool batteryRestored = await RestoreSavedBatterySettingsAsync(source, token);
+            restored = controlsRestored && behaviorRestored && batteryRestored;
         }
         else if (group == ProfileDraftGroup.Lighting)
         {
@@ -8053,6 +8085,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         if (restored && ProfilePowerSource == source)
         {
             ClearActiveProfileDraft(group);
+            if (group == ProfileDraftGroup.Laptop)
+            {
+                ClearPendingBatteryPolicy();
+            }
             if (group == ProfileDraftGroup.Lighting)
             {
                 LightingSettings savedLighting = GetProfile(source).Lighting;
@@ -8089,25 +8125,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             return;
         }
 
-        bool batteryProtectionRestored = source is null
-            || activeProfileDraft.BatteryProtectionEnabled is null
-                && !HasBatteryProtectionProfileDifference
-            || await RunOperationAsync(
-                cancellationToken => serviceClient.SetBatteryProtectionAsync(
-                    GetProfile(source.Value).EffectiveBatteryProtectionEnabled,
-                    cancellationToken),
-                token);
-        bool batteryPolicyRestored = pendingBatteryPolicy is null
-                && !HasGlobalBatteryPolicyDifference
-            || await RunOperationAsync(
-                cancellationToken => serviceClient.SetBatteryPolicyAsync(
-                    Profiles.BatteryPolicy,
-                    cancellationToken),
-                token);
+        bool batteryRestored = await RestoreSavedBatterySettingsAsync(source, token);
 
         if (source is null)
         {
-            if (batteryPolicyRestored)
+            if (batteryRestored)
             {
                 ClearPendingBatteryPolicy();
             }
@@ -8155,8 +8177,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 },
                 token);
         if (controlsRestored
-            && batteryProtectionRestored
-            && batteryPolicyRestored
+            && batteryRestored
             && displayRestored
             && laptopRestored
             && ProfilePowerSource == source.Value)
@@ -8170,6 +8191,45 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         {
             await ReportProfileRestoreSourceChangedAsync(token);
         }
+    }
+
+    private async Task<bool> RestoreSavedBatterySettingsAsync(
+        PowerSource? source,
+        CancellationToken token)
+    {
+        bool restorePolicy = pendingBatteryPolicy is not null || HasGlobalBatteryPolicyDifference;
+        bool restoreProtection = source is not null
+            && (activeProfileDraft.BatteryProtectionEnabled is not null
+                || HasBatteryProtectionProfileDifference);
+        bool savedProtection = source is null
+            || GetProfile(source.Value).EffectiveBatteryProtectionEnabled;
+
+        // Some models accept a limit only while protection is on, and setting a
+        // limit on whole-percent models turns protection on. Turn protection on
+        // before the limit, or off after it, so both saved values survive. Stop
+        // at the first failure instead of writing over an unconfirmed result.
+        if (savedProtection && restoreProtection && !await SetProtectionAsync(true))
+        {
+            return false;
+        }
+        if (restorePolicy
+            && !await RunOperationAsync(
+                cancellationToken => serviceClient.SetBatteryPolicyAsync(
+                    Profiles.BatteryPolicy,
+                    cancellationToken),
+                token))
+        {
+            return false;
+        }
+        return savedProtection
+            || !(restoreProtection || restorePolicy)
+            || await SetProtectionAsync(false);
+
+        Task<bool> SetProtectionAsync(bool enabled) => RunOperationAsync(
+            cancellationToken => serviceClient.SetBatteryProtectionAsync(
+                enabled,
+                cancellationToken),
+            token);
     }
 
     private async Task<ControlOperationResult> ClearPerformanceOverrideAsync(CancellationToken token)
@@ -8655,8 +8715,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private ProfileSet CreateProfileSetWithActiveDraft() =>
         activeProfileDraft.CreateProfileSet(Profiles, Capabilities.HostManagedLaptopControls);
 
-    private ProfileSet CreateProfileSetWithActiveDraft(ProfileDraftGroup group) =>
-        activeProfileDraft.CreateProfileSet(Profiles, group, Capabilities.HostManagedLaptopControls);
+    private ProfileSet CreateProfileSetWithActiveDraft(ProfileDraftGroup group)
+    {
+        ProfileSet draft = HasActiveProfileDraft
+            ? activeProfileDraft.CreateProfileSet(Profiles, group, Capabilities.HostManagedLaptopControls)
+            : Profiles;
+        return group == ProfileDraftGroup.Laptop && pendingBatteryPolicy is { } policy
+            ? draft with { BatteryPolicy = policy }
+            : draft;
+    }
 
     private ProfileSet CreateLegacyProfileEditorDraft() => new(
         Profiles.PluggedIn with
@@ -8956,6 +9023,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private void NotifyBatteryProfileDraft()
     {
         NotifyComputed(nameof(HasGlobalBatteryPolicyDraft), HasGlobalBatteryPolicyDraft);
+        NotifyComputed(nameof(HasLaptopPageProfileDraft), HasLaptopPageProfileDraft);
+        NotifyComputed(nameof(HasLaptopPageProfileSaveOpportunity), HasLaptopPageProfileSaveOpportunity);
+        NotifyComputed(nameof(HasLaptopPageProfileActionOpportunity), HasLaptopPageProfileActionOpportunity);
         NotifyComputed(nameof(HasDashboardProfileDraft), HasDashboardProfileDraft);
         NotifyComputed(nameof(HasDashboardProfileSaveOpportunity), HasDashboardProfileSaveOpportunity);
         NotifyComputed(nameof(HasDashboardProfileActionOpportunity), HasDashboardProfileActionOpportunity);

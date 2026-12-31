@@ -140,6 +140,8 @@ internal sealed class ActiveProfileDraftState
                 Fans = Fans ?? saved.Fans,
                 FanControl = FanControl ?? saved.FanControl,
                 LaptopBehavior = MergeLaptopBehavior(saved, hostManagedControls),
+                BatteryProtectionEnabled = BatteryProtectionEnabled
+                    ?? saved.BatteryProtectionEnabled,
             },
             _ => throw new ArgumentOutOfRangeException(nameof(group)),
         };
@@ -369,6 +371,7 @@ internal sealed class ActiveProfileDraftState
                 WindowsPowerModes = null;
                 LaptopBehavior = null;
                 OriginalLaptopBehavior = null;
+                BatteryProtectionEnabled = null;
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(group));
