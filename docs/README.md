@@ -44,6 +44,7 @@ instead of moving the slider to 100%, which turns protection off. Temporary full
 
 **Want longer battery life?** Turn on **Keep apps off the NVIDIA GPU on battery** in the same place.
 It is experimental. [How to allow a game](gpu-battery-block.md)
+On Blade 16 (2026, RZ09-0581), you can also [turn the GPU fully off](gpu-park.md).
 
 <a id="lighting"></a>
 

@@ -4,6 +4,9 @@ On battery, some apps wake the NVIDIA GPU even when the built-in graphics would 
 **Laptop → Battery → Keep apps off the NVIDIA GPU on battery** stops new apps from
 using it, so it can stay asleep and use less power.
 
+On Blade 16 (2026, RZ09-0581), you can [park the GPU](gpu-park.md) instead. Blocking apps
+is the default there too.
+
 The setting is off by default and experimental. It works on any laptop with a single
 NVIDIA GPU, and applies to everyone who uses the laptop.
 
