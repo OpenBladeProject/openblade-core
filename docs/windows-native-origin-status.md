@@ -121,10 +121,12 @@ list of release keys is empty.
 Every other Service build uses `RefusingNativePackageAuthenticator`. It never
 enrolls a managed run, so a preserved build selection alone does not stop it,
 but it still resolves every retained native epoch, managed transfer and legacy
-history. History that needs authentication refuses, and the Service stops
-cleanly instead of crash-looping: it reports `SERVICE_STOPPED` with exit code
-0, which Setup's restart actions ignore. Besides the host's own startup-fault
-entry, it logs one critical entry with the reason and the refusal's detail.
+history. History that needs authentication refuses. The Service then does not
+take over the laptop: it runs only to
+[say why](windows-native-package-epochs.md#a-managed-service-that-may-not-take-over).
+When it is stopped it reports `SERVICE_STOPPED` with exit code 0, which Setup's
+restart actions ignore. Besides the host's own startup-fault entry, it logs one
+critical entry with the reason and the refusal's detail.
 Apart from lock contention, below, exactly these admission failures fence the
 same way: an `IOException` (including `NativeRecoveryException`), an
 `InvalidDataException` (including a malformed base64 record field and, in a
@@ -132,7 +134,8 @@ LocalDev build, a malformed enrollment), an `UnauthorizedAccessException`, and,
 in a LocalDev build, its own signature or manifest verification failure. Any
 other exception fails startup without a fence, and SCM restarts the Service. A
 release build installed on a PC with retained LocalDev native or transfer
-history therefore stays stopped until a LocalDev build resolves that history.
+history therefore keeps the laptop controls off until a LocalDev build resolves
+that history.
 
 A sharing (Win32 error 32) or lock (33) violation, or an oplock break whose
 holder did not acknowledge it within the open's short wait (742, below), is

@@ -19,7 +19,34 @@ public sealed record ServiceStopCleanupResult(
     ControlOperationResult Result,
     ControlOperationStatus LaptopStatus);
 
-public interface IServiceControlRuntime
+// What a diagnostics export asks the Service for. A Service that did not take
+// over the laptop answers this without a runtime, and has only a status.
+public interface IServiceDiagnosticState
+{
+    ServiceStatusSnapshot GetStatus();
+
+    Rz090581CapabilityDiagnostics? GetCachedRz090581CapabilityDiagnostics() => null;
+
+    DiagnosticDeviceVerification GetCachedDeviceVerificationDiagnostics() =>
+        DiagnosticDeviceVerification.NotObserved;
+
+    Task<DiagnosticHyperBoostOwnershipJournal>
+        GetHyperBoostOwnershipJournalDiagnosticsAsync(
+            CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(DiagnosticHyperBoostOwnershipJournal.Missing);
+    }
+
+    DiagnosticExperimentalSupport GetCachedExperimentalSupportDiagnostics() =>
+        DiagnosticExperimentalSupport.NotDetected;
+
+    // The USB product of the selected model, such as "0233". Null until one is selected.
+    // Diagnostics only: every read and write keeps its own exact-device admission.
+    string? SelectedUsbProductId => null;
+}
+
+public interface IServiceControlRuntime : IServiceDiagnosticState
 {
     void Initialize(BatteryConfiguration configuration, PowerSource powerSource) =>
         throw new NotSupportedException();
@@ -52,8 +79,6 @@ public interface IServiceControlRuntime
     // then follows unexpected-exit recovery instead of applying profiles.
     bool NativeHandbackRecoveryPending => false;
 
-    ServiceStatusSnapshot GetStatus();
-
     Task<ControlOperationResult> SetCoolingPadSettingsAsync(CoolingPadSettings settings, SecurityIdentifier userSid,
         Func<bool> stillControlsSession, CancellationToken token) => Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked, "Cooling pad control is unavailable."));
     Task<ControlOperationResult> ReadCoolingPadStatusAsync(SecurityIdentifier userSid, CancellationToken token) => Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked, "Cooling pad control is unavailable."));
@@ -73,19 +98,6 @@ public interface IServiceControlRuntime
     Task<ControlOperationResult> RestoreCpuTuningAsync(CpuTuningTarget target,
         Func<bool> stillControlsSession, CancellationToken token) => Task.FromResult(
             new ControlOperationResult(ControlOperationStatus.Blocked, "CPU restoration is unavailable."));
-
-    Rz090581CapabilityDiagnostics? GetCachedRz090581CapabilityDiagnostics() => null;
-
-    DiagnosticDeviceVerification GetCachedDeviceVerificationDiagnostics() =>
-        DiagnosticDeviceVerification.NotObserved;
-
-    Task<DiagnosticHyperBoostOwnershipJournal>
-        GetHyperBoostOwnershipJournalDiagnosticsAsync(
-            CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(DiagnosticHyperBoostOwnershipJournal.Missing);
-    }
 
     Task ActivateUserAsync(
         SecurityIdentifier userSid,
@@ -316,13 +328,6 @@ public interface IServiceControlRuntime
             new ControlOperationResult(
                 ControlOperationStatus.Blocked,
                 "Experimental laptop controls are unavailable."));
-
-    DiagnosticExperimentalSupport GetCachedExperimentalSupportDiagnostics() =>
-        DiagnosticExperimentalSupport.NotDetected;
-
-    // The USB product of the selected model, such as "0233". Null until one is selected.
-    // Diagnostics only: every read and write keeps its own exact-device admission.
-    string? SelectedUsbProductId => null;
 
     Task<ControlOperationResult> ResumeExperimentalWritesAsync(
         Func<bool> stillControlsSession, CancellationToken token) => Task.FromResult(

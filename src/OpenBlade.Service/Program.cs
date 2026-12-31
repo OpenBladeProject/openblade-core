@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Hosting.WindowsServices;
-using OpenBlade.Contracts;
 using OpenBlade.Core.Native;
-using OpenBlade.Protocol;
 using OpenBlade.Service;
 
 using var startupTiming = new ServiceStartupTiming(Stopwatch.GetTimestamp(), WriteStartupTiming);
@@ -26,45 +24,7 @@ catch (NativeComponentException exception)
     Environment.ExitCode = 1;
     return;
 }
-string machineDataDirectory = Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-    "OpenBlade");
-builder.Services.AddSingleton(provider => new BatteryConfigurationStore(
-    Path.Combine(machineDataDirectory, "profiles.json"),
-    Path.Combine(machineDataDirectory, "battery-preferences.json"),
-    Path.Combine(machineDataDirectory, "battery-configuration.commit.json"),
-    provider.GetRequiredService<ProfileSetValidator>()));
-builder.Services.AddSingleton(new PersistentOverrideStore(
-    Path.Combine(machineDataDirectory, "manual-overrides.json")));
-builder.Services.AddSingleton(new ServiceRunMarkerStore(
-    Path.Combine(machineDataDirectory, "service-running.json")));
-builder.Services.AddSingleton<IUserConfigurationRepository>(provider =>
-    new UserConfigurationRepository(
-        machineDataDirectory,
-        provider.GetRequiredService<ProfileSetValidator>()));
-builder.Services.AddSingleton<MachineProfileBootstrapper>();
-builder.Services.AddSingleton<IRunningProcessSource, RunningProcessSource>();
-builder.Services.AddSingleton<IWindowsServiceSource, WindowsServiceSource>();
-builder.Services.AddSingleton<IControllerPresenceMonitor, WindowsControllerPresenceMonitor>();
-builder.Services.AddSingleton<IHardwareAccessGuard>(provider =>
-    new WindowsHardwareAccessGuard(
-        provider.GetRequiredService<IControllerPresenceMonitor>()));
-builder.Services.AddWindowsPowerState();
-builder.Services.AddMultiUserSessionSupport();
-builder.Services.AddVerifiedBladeDeviceProvider();
-builder.Services.AddDiagnostics();
-builder.Services.AddSingleton<IStatusSubscriptionHub>(
-    _ => new StatusSubscriptionHub(TimeProvider.System));
-builder.Services.AddSingleton<LowPowerGate>();
-builder.Services.AddSingleton<IServiceLifecycleEventSource, WindowsServiceLifecycleEventSource>();
-builder.Services.AddSingleton<IDisplayBrightnessHidController, DisplayBrightnessHidController>();
-builder.Services.AddServiceControlRuntime(machineDataDirectory);
-builder.Services.AddSingleton<IServiceShutdownSignal, HostServiceShutdownSignal>();
-builder.Services.AddSingleton<ControlRequestHandler>();
-builder.Services.AddSingleton(startupTiming);
-// Registered first: the host constructs it before Worker and so before the production factories.
-builder.Services.AddHostedService<ServiceMailboxCustodyStartup>();
-builder.Services.AddHostedService<Worker>();
+builder.Services.AddOpenBladeService(startupTiming);
 
 startupTiming.HostBuildStartQpc = Stopwatch.GetTimestamp();
 using IHost host = builder.Build();
@@ -76,8 +36,11 @@ try
 {
     startupTiming.HostRunStartQpc = Stopwatch.GetTimestamp();
     bool started = ServiceHostRun.Run(host, fence =>
+    {
         host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBlade.NativeCustody")
-            .LogCritical("{NativeCustodyFence}", fence.Message));
+            .LogCritical("{NativeCustodyFence}", fence.Message);
+        startupTiming.QueueReport("custody-fenced");
+    }, BlockedService.RunAsync);
     startupTiming.HostTerminal = started ? "host-exited" : "custody-fenced";
 }
 catch (NativeComponentException exception)
