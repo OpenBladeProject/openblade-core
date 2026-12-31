@@ -562,31 +562,39 @@ mod battery {
         }
     }
 
+    /// `cut_after`, once two looks within the window read the earlier limit: the
+    /// first concludes and says nothing, and the second has to wait.
+    async fn looked_early(acknowledged: bool) -> (Rig, [u8; 2]) {
+        // A host too slow to look in time starts over.
+        for _ in 0..20 {
+            let before = Instant::now();
+            let (rig, values) = cut_after(acknowledged).await;
+            let (rows, said) = (fan_rows(&rig), reason(&rig));
+            rig.port.state.lock().unwrap().battery_raw = values[0];
+            look(&rig).await;
+            let from = sent(&rig);
+            look(&rig).await;
+            if before.elapsed() < WINDOW {
+                assert_eq!((fan_rows(&rig), reason(&rig)), (rows, said));
+                assert_eq!(sent(&rig), from, "looked again at once");
+                assert_eq!(controls_off(&rig).await, 0);
+                assert_eq!(saved(&rig).limit, 60);
+                return (rig, values);
+            }
+            let _ = rig.drain().await;
+        }
+        panic!("no look came within {WINDOW:?} of its change");
+    }
     /// The laptop can report the earlier limit for up to two seconds after a
-    /// setter that landed. A look then concludes and says nothing, and the
-    /// next one comes when that time has passed, without the usual wait.
+    /// setter that landed. A look counts it only when that time has passed, and
+    /// then comes without the usual wait.
     #[tokio::test]
     async fn the_earlier_charge_limit_counts_only_after_the_confirmation_window() {
         for (acknowledged, landed) in [(true, true), (true, false), (false, true), (false, false)] {
-            let before = Instant::now();
-            let (rig, [old, new]) = cut_after(acknowledged).await;
-            let (rows, said) = (fan_rows(&rig), reason(&rig));
-            rig.port.state.lock().unwrap().battery_raw = old;
-            look(&rig).await;
-            // A host too slow to look in time has nothing to show here.
-            if before.elapsed() < WINDOW {
-                assert_eq!((fan_rows(&rig), reason(&rig)), (rows, said), "{landed}");
-                assert_eq!(controls_off(&rig).await, 0);
-                assert_eq!(saved(&rig).limit, 60);
-                let from = sent(&rig);
-                look(&rig).await;
-                if before.elapsed() < WINDOW {
-                    assert_eq!(sent(&rig), from, "looked again at once");
-                }
-                rig.runtime.age_row_look(WINDOW);
-            }
-            let read = if landed { new } else { old };
+            let (rig, values) = looked_early(acknowledged).await;
+            let read = values[usize::from(landed)];
             rig.port.state.lock().unwrap().battery_raw = read;
+            rig.runtime.age_row_look(WINDOW);
             look(&rig).await;
             let of = if acknowledged { 61 } else { 60 };
             assert_eq!(last(&rig)["reconciled"], reading(of, [[read, 0]; 2]));
