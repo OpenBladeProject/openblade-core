@@ -219,18 +219,24 @@ and `Publish.ps1` do not add them, and no installer reads them yet.
 | --- | --- |
 | `null` | A whole installer and nothing behind it, or only the Authenticode signature of the file |
 | A trailer | The bundle, the manifest and the signature. Nothing is trusted yet |
-| `InvalidDataException` | Anything else: a cut, changed, second or foreign trailer, or a file that is no whole installer |
+| `InvalidDataException` | A cut or second trailer, a wrong footer, other data behind the bundle, or a file that is no whole installer |
 
 The last answer never means "no trailer". The reader can tell the two apart because
-WiX records where the bundle ends. Whoever removes the whole trailer leaves an
-installer without one, so `null` is not proof that the release had none.
+WiX records where the bundle ends, and both cabinets must have the sizes that WiX
+recorded. Whoever removes the whole trailer leaves an installer without one, so
+`null` is not proof that the release had none.
+
+The reader checks the form only. These changes come back as a trailer, and only
+`OpenBladeSignedReleaseVerifier` refuses them:
+
+- changed bytes in the manifest, in its signature or inside the bundle
+- the trailer of another installer with the same length
 
 The caller has two duties:
 
 - Copy the file into protected staging first, and open only that copy, so that nobody
   can change it. The user can change the folder of the file that was started.
 - Give the three parts to `OpenBladeSignedReleaseVerifier`, as a package opening does.
-  A trailer of another installer with the same length is refused there.
 
 The bundle is a view of the open copy. It is not read into memory and there is no
 second copy of about 100 MB. The verifier and the extractor read the view as they read a file.
@@ -239,7 +245,8 @@ second copy of about 100 MB. The verifier and the extractor read the view as the
 
 The inventory tool writes the trailer and reads it back. It refuses a manifest of another
 installer, an installer with anything behind it, and an existing output file. It holds
-no key and does not check the signature.
+no key and does not check the signature. The output gets its name when it is complete.
+If the tool is stopped before that, a `.tmp` file next to it can remain. Delete that file.
 
 ```powershell
 OpenBlade.NativeInventory.Tool.exe trailer <installer> <manifest> <signature> <output>

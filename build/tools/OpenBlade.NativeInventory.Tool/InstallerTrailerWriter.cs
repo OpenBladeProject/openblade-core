@@ -15,6 +15,11 @@ internal static class InstallerTrailerWriter
     {
         byte[] manifest = ReadSmall(manifestFile, OpenBladeReleaseManifestCodec.MaximumManifestBytes);
         byte[] signature = ReadSmall(signatureFile, OpenBladeSignedReleaseVerifier.P1363SignatureBytes);
+        if (signature.Length != OpenBladeSignedReleaseVerifier.P1363SignatureBytes)
+        {
+            throw new InvalidDataException($"{Path.GetFileName(signatureFile)} must have exactly {OpenBladeSignedReleaseVerifier.P1363SignatureBytes} bytes.");
+        }
+
         var release = OpenBladeReleaseManifestCodec.ParseCanonical(manifest, NativeTrustDomain.Release);
         using FileStream bundle = new(installer, FileMode.Open, FileAccess.Read, FileShare.Read);
         RequireBareBundle(bundle);
@@ -29,7 +34,10 @@ internal static class InstallerTrailerWriter
         BinaryPrimitives.WriteInt32LittleEndian(footer.AsSpan(12), InstallerTrailer.FormatVersion);
         InstallerTrailer.Magic.CopyTo(footer.AsSpan(16));
 
-        using FileStream result = new(output, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        // Only a complete file that reads back gets the name of the output. A process that is stopped halfway leaves
+        // the temporary name. Until the move nobody else can write to the file.
+        string temporary = $"{output}.{Guid.NewGuid():N}.tmp";
+        using FileStream result = new(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete);
         try
         {
             bundle.Position = 0;
@@ -39,12 +47,14 @@ internal static class InstallerTrailerWriter
             result.Write(footer);
             result.Flush(flushToDisk: true);
             RequireReadBack(result, release.InstallerSha256, manifest, signature);
-            return new(Path.GetFileName(output), result.Length, Digest(result));
+            NativeFile written = new(Path.GetFileName(output), result.Length, Digest(result));
+            File.Move(temporary, output, overwrite: false);
+            return written;
         }
         catch
         {
             result.Dispose();
-            File.Delete(output);
+            File.Delete(temporary);
             throw;
         }
     }
