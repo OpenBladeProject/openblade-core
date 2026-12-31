@@ -100,6 +100,11 @@ public sealed partial class NativeHandbackTests
         AssertAnswer("NotProven   Ended", Examine(ended.Epochs));
         Assert.Equal(before, StoreSnapshot(ended.Epochs));
         Assert.Null(ReaderRefuses(ended));
+        // A drain that an interrupted deletion left: its launch is in a sealed file.
+        string drained = Directory.GetFiles(ended.Epochs.Root, "drain-32-104.bin", SearchOption.AllDirectories).Single(), left = drained.Replace("32-104", "31-103", StringComparison.Ordinal);
+        File.WriteAllBytes(left, Encoding.ASCII.GetBytes(File.ReadAllText(drained).Replace("\n32\n104\n", "\n31\n103\n", StringComparison.Ordinal)));
+        AssertAnswer("NotProven   Ended", Examine(ended.Epochs));
+        File.Delete(left);
         // What a power loss leaves of a file that never got its name.
         foreach (string folder in new[] { "", "owner", ended.Record.Epoch, Path.Combine(ended.Record.Epoch, "attempts") })
         {
@@ -126,6 +131,12 @@ public sealed partial class NativeHandbackTests
             var (sight, read) = NativeRecordFormat.Look(NativeCanonical.Lines("OpenBlade." + to, other), to[..to.LastIndexOf('.')]);
             Assert.True(sight is null && read.SequenceEqual(other), $"{to}: {sight}");
         }
+        // A word that this version does not know outweighs a field before it that is broken.
+        string[] both = [.. records["OpenBlade.NativeDriverMode.v1"]];
+        both[1] = "x";
+        Assert.Equal(NativeSight.Broken, NativeRecordFormat.Look(NativeCanonical.Lines("OpenBlade.NativeDriverMode.v1", both), "NativeDriverMode").Sight);
+        both[3] = "Later";
+        Assert.Equal(NativeSight.UnknownFormat, NativeRecordFormat.Look(NativeCanonical.Lines("OpenBlade.NativeDriverMode.v1", both), "NativeDriverMode").Sight);
         // No build admits a guardian yet, so its two records are another version's.
         foreach (string guardian in new[] { "NativeEpoch.v2", "NativePackage.v3" })
         {
@@ -278,6 +289,33 @@ public sealed partial class NativeHandbackTests
             other[at] = other[at] == (byte)'1' ? (byte)'2' : (byte)'1';
             entry.Changed.Add(About(file, With(path, other, () => Examine(ended.Epochs))));
         }
+        // A launch without a drain beside it still names the version it started.
+        string attempts = Path.Combine(root, Directory.GetFiles(root, "drain-32-104.bin", SearchOption.AllDirectories).Single()), started = attempts.Replace("drain-", "launch-", StringComparison.Ordinal);
+        byte[] drain = File.ReadAllBytes(attempts);
+        string[] launch = Encoding.ASCII.GetString(File.ReadAllBytes(started)).Split('\n');
+        launch[2] = new string('0', 64);
+        File.Delete(attempts);
+        AssertAnswer($@"Damaged {Path.GetRelativePath(root, Path.GetDirectoryName(Path.GetDirectoryName(attempts))!)}\origin.bin Differs Ended", With(started, Encoding.ASCII.GetBytes(string.Join('\n', launch)), () => Examine(ended.Epochs)));
+        File.WriteAllBytes(attempts, drain);
+        // A row that ends as it should and is no JSON.
+        string rows = Path.Combine(root, @"owner\thermal-mutation.journal");
+        AssertAnswer(@"Damaged owner\thermal-mutation.journal Broken Ended", With(rows, Encoding.ASCII.GetBytes(File.ReadAllText(rows).Replace("{\"request\"", "{#request\"", StringComparison.Ordinal)), () => Examine(ended.Epochs)));
+        // The record of a roll names the checkpoint of that roll.
+        string history = @"owner\thermal-history", roll = Path.Combine(root, history, "roll-00000000000000000001.bin"), next = Path.Combine(root, history, "checkpoint-00000000000000000002.bin");
+        string[] rolled = File.ReadAllText(roll).Split('\n');
+        rolled[3] = new string('0', 64);
+        AssertAnswer($@"Damaged {history}\roll-00000000000000000001.bin Differs Ended", With(roll, Encoding.ASCII.GetBytes(string.Join('\n', rolled)), () => Examine(ended.Epochs)));
+        // What a cut roll left is no damage, unless a later version began it.
+        File.WriteAllText(next, "OpenBlade.Therm");
+        AssertAnswer("NotProven   Ended", Examine(ended.Epochs));
+        File.WriteAllText(next, "OpenBlade.ThermalCheckpoint.v9\n");
+        AssertAnswer($@"AnotherVersion {history}\checkpoint-00000000000000000002.bin UnknownFormat Ended", Examine(ended.Epochs));
+        File.Delete(next);
+        // The whole folder of a version that was selected.
+        string generation = Path.Combine(root, ended.Record.Epoch), elsewhere = root + ".elsewhere";
+        Directory.Move(generation, elsewhere);
+        try { AssertAnswer($@"Damaged {ended.Record.Epoch}\package.bin Gone Ended", Examine(ended.Epochs)); }
+        finally { Directory.Move(elsewhere, generation); }
         Assert.Equal(ChangedOrGone.ReplaceLineEndings("\n"), string.Join('\n', seen.Select(pair => $"{pair.Key} | {string.Join(", ", pair.Value.Changed.Reverse())} | {string.Join(", ", pair.Value.Gone.Reverse())}".Replace("|  |", "| |", StringComparison.Ordinal))));
     }
 

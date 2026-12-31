@@ -288,7 +288,7 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
         _ = Matches(At("package.exe"), f[2], f[3]);
         foreach (var image in NativePackageRecipe.ReadPackageRecord(package.Bytes).Recipe.Images)
         {
-            string[] artifact = NativeArtifact.RecordFields(Convert.FromBase64String(f[image.RecordField]));
+            string[] artifact = NativeArtifact.RecordFields(NativeCanonical.Base64(f[image.RecordField], package.File));
             _ = Matches(At(image.Entry), artifact[8], artifact[7]);
         }
         var verification = Find(At("verification.bin"), [f[11]], "NativeVerification");
