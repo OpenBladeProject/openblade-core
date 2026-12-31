@@ -34,6 +34,16 @@ async fn look_again(rig: &Rig) {
         .age_row_look(crate::installed::readiness::thermal_mutation::ROW_LOOK_PACE);
     look(rig).await;
 }
+/// Looks until one closes the row: one that a slow host leaves too little time
+/// concludes nothing.
+async fn look_until_closed(rig: &Rig) {
+    for _ in 0..5 {
+        look_again(rig).await;
+        if !pending(rig) {
+            return;
+        }
+    }
+}
 /// Owned HyperBoost, by a look or by the entry's own final read.
 pub(super) async fn entered(looked: bool) -> Rig {
     if !looked {
@@ -206,7 +216,7 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
             left_open(&rig, 4);
             show(SELECTOR_HYPERBOOST);
             let rows = journal(&rig).len();
-            look_again(&rig).await;
+            look_until_closed(&rig).await;
             assert_eq!(rows_after(&rig, rows), UNOWNED, "{seen:?}");
             assert!(!pending(&rig) && !owns(&rig), "{seen:?}");
             assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
@@ -254,12 +264,63 @@ async fn contradicted() -> Rig {
     rig
 }
 
+/// The journal takes a request once another change came after it, so an entry
+/// may have the request of one that ended. It is another entry: only a reading
+/// since its own first setter is held against it, whether its own last read or a
+/// look proves it.
+#[tokio::test]
+async fn an_entry_with_the_request_of_an_ended_one_is_its_own() {
+    let unplugged = async |rig: &Rig| {
+        let from = sent(rig);
+        unplug(rig);
+        tick(rig).await;
+        (mode_setters(rig, from), selectors(rig))
+    };
+    let confirmed = unplugged(&entered(false).await).await;
+    assert!(confirmed.0.len() >= 2);
+    for (looked, contradicted) in [(false, false), (true, false), (true, true)] {
+        let rig = owned_with_cleanup().await;
+        rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+        observed(&rig, 1).await;
+        let out = hyperboost(&rig, 2, false).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        assert!(!owns(&rig));
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            state.writes = 0;
+            state.final_read_timeout = looked && !contradicted;
+            state.reads_after = contradicted.then_some((2, SELECTOR_BALANCED, 0));
+        }
+        let out = hyperboost(&rig, 1, true).await;
+        let expected = if looked { 2 } else { 1 };
+        assert_eq!(out["result"]["status"], expected, "{out}");
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            (state.final_read_timeout, state.reads_after) = (false, None);
+        }
+        if looked {
+            left_open(&rig, 4);
+            look_until_closed(&rig).await;
+        }
+        assert!(!pending(&rig), "{looked} {contradicted}");
+        assert_eq!(owns(&rig), !contradicted, "{looked}");
+        let left = unplugged(&rig).await;
+        if contradicted {
+            assert_eq!(left, (Vec::new(), [SELECTOR_HYPERBOOST; 2]));
+        } else {
+            assert_eq!(left, confirmed, "{looked}");
+        }
+        assert!(!owns(&rig) && !pending(&rig), "{looked} {contradicted}");
+    }
+}
+
 /// Two fans that differ are no state of the laptop's: an entry in the middle of
 /// its work reads like that, and nobody left it. The final read, a status
 /// reading and either reading of a look do not count then.
 #[tokio::test]
 async fn fans_that_differ_are_no_reading_out_of_hyperboost() {
-    const MIXED: [[u8; 2]; 2] = [[SELECTOR_HYPERBOOST, 0], [SELECTOR_BALANCED, 0]];
+    const HYPERBOOST: [u8; 2] = [SELECTOR_HYPERBOOST, 0];
+    const OTHER: [u8; 2] = [SELECTOR_BALANCED, 0];
     // The channels an entry reads before its final read.
     let before = {
         let rig = applied_game().await;
@@ -271,12 +332,17 @@ async fn fans_that_differ_are_no_reading_out_of_hyperboost() {
             .filter(|s| (s.0, s.1) == (13, 0x82));
         read.count() - 2
     };
-    for seen in [
+    let readings = [
         Seen::FinalRead,
         Seen::Status,
         Seen::Look,
         Seen::FirstOfALook,
-    ] {
+    ];
+    let mixed = [[HYPERBOOST, OTHER], [OTHER, HYPERBOOST]];
+    for (seen, mixed) in readings
+        .into_iter()
+        .flat_map(|seen| mixed.map(|m| (seen, m)))
+    {
         let rig = if let Seen::FinalRead = seen {
             let rig = applied_game().await;
             cleanup(&rig);
@@ -284,7 +350,7 @@ async fn fans_that_differ_are_no_reading_out_of_hyperboost() {
                 let mut state = rig.port.state.lock().unwrap();
                 let selector = state.selectors[0];
                 state.zone_replies = vec![[selector, 0]; before].into();
-                state.zone_replies.extend(MIXED);
+                state.zone_replies.extend(mixed);
             }
             let out = hyperboost(&rig, 1, true).await;
             assert_eq!(out["result"]["status"], 2, "{out}");
@@ -296,22 +362,22 @@ async fn fans_that_differ_are_no_reading_out_of_hyperboost() {
         match seen {
             Seen::FinalRead => {}
             Seen::Status => {
-                rig.port.state.lock().unwrap().zone_replies = MIXED.into();
+                rig.port.state.lock().unwrap().zone_replies = mixed.into();
                 rig.request(json!({"operation":"observeState","version":95,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
                     .await;
             }
             Seen::Look => {
-                rig.port.state.lock().unwrap().zone_replies = [MIXED, MIXED].concat().into();
+                rig.port.state.lock().unwrap().zone_replies = [mixed, mixed].concat().into();
                 look(&rig).await;
             }
             Seen::FirstOfALook => {
-                rig.port.state.lock().unwrap().zone_replies = MIXED.into();
+                rig.port.state.lock().unwrap().zone_replies = mixed.into();
                 look(&rig).await;
             }
         }
         assert!(rig.port.state.lock().unwrap().zone_replies.is_empty());
         left_open(&rig, 4);
-        look_again(&rig).await;
+        look_until_closed(&rig).await;
         assert_eq!(journal(&rig).last().unwrap()["progress"], 90, "{seen:?}");
         assert!(owns(&rig) && !pending(&rig), "{seen:?}");
         stop(&rig).await.unwrap();
@@ -337,7 +403,7 @@ async fn an_unowned_entry_closes_in_one_append() {
     assert!(rig.storage.pending() && pending(&rig) && !owns(&rig));
     let rig = contradicted().await;
     let open = read(&rig);
-    look_again(&rig).await;
+    look_until_closed(&rig).await;
     let closed = read(&rig);
     let reserved = rig.files.last_reservation.load(Ordering::Acquire);
     assert!(reserved >= closed.len(), "{reserved}");
@@ -384,7 +450,7 @@ async fn an_unowned_entry_without_room_stays_open() {
         "{reason}"
     );
     rig.storage.reserve_for_tests(0);
-    look_again(&rig).await;
+    look_until_closed(&rig).await;
     assert_eq!(rows_after(&rig, rows), UNOWNED);
 }
 

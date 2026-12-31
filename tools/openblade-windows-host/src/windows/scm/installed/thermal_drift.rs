@@ -456,11 +456,14 @@ impl Tracker {
     /// (`fan::settlement`). The job says so itself, on its worker and before
     /// the row: its caller may be gone by then, and whoever finds the row must
     /// find no reading from before the entry held against it, the entry's own
-    /// baseline included. One since its first setter stays held against it.
+    /// baseline included. One since its first setter stays held against it. An
+    /// earlier entry may have had the same `request`, and its end is not this
+    /// one's.
     #[cfg(feature = "service-hyperboost-v1")]
     pub(super) fn confirm_entry(&mut self, request: &str) {
         let left = self.left_since_submission(request);
         self.entry = Some(request.to_owned());
+        self.left = None;
         if left {
             self.leave_hyperboost();
         }
@@ -1273,6 +1276,16 @@ mod tests {
         tracker.confirm_entry("third");
         tracker.own_performance_read(O::HyperBoostObserved, Destination::HyperBoost);
         assert!(tracker.left_entry("third") && tracker.left_hyperboost());
+        // Its request once more is another entry.
+        for contradicted in [false, true] {
+            tracker.submit_entry("third");
+            assert!(!tracker.left_since_submission("third"));
+            if contradicted {
+                tracker.contradict_hyperboost(O::BalancedAutomatic);
+            }
+            tracker.confirm_entry("third");
+            assert_eq!(tracker.left_entry("third"), contradicted);
+        }
     }
 
     /// An exit that finds firmware on a Custom pair RZ09-0581 does not offer
