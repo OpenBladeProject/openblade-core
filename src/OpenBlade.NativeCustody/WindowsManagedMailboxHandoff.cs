@@ -195,6 +195,8 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
         try
         {
             exclusion = AcquireRunExclusion(files, native);
+            // The custody's trust domain opens every package that a run is recorded with, also the incoming one.
+            ManagedMailboxHistory.RequireDomain(files, native.PackageTrust.Domain);
             if (incoming is not null)
             {
                 _ = authenticate(incoming);

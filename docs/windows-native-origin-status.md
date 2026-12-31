@@ -137,7 +137,8 @@ in a LocalDev build, its own signature or manifest verification failure. Any
 other exception fails startup without a fence, and SCM restarts the Service. A
 release build installed on a PC with retained LocalDev native or transfer
 history therefore keeps the laptop controls off until a LocalDev build resolves
-that history.
+that history. A history of LocalDev runs alone does not stop it, as described under
+[Two trust domains on one computer](#two-trust-domains-on-one-computer).
 
 A sharing (Win32 error 32) or lock (33) violation, or an oplock break whose
 holder did not acknowledge it within the open's short wait (742, below), is
@@ -268,12 +269,16 @@ starts the new Service, it keeps the signed package (`SetupReleasePackage`):
    the package.
 3. It writes the package to `build-<sha256>` and selects it in `build-current.bin`. A
    release is known by its manifest, because one manifest can have several valid
-   signatures. A folder that is incomplete or damaged is written again.
+   signatures. A folder that is incomplete or damaged is written again, also when its
+   marker (`verified.bin`) cannot be read. A folder whose marker names another manifest
+   is never replaced. A damaged `build-current.bin` selects nothing and is replaced.
 4. It removes kept packages that nothing names: not the new or the previous selection,
    not the last run, and no transfer. Each package is about 100 MB.
 
 The managed Service then enrolls with the selected package. If Setup puts the previous
-version back, it selects the previous package again first.
+version back, it selects the previous package again first. When there was none, or the
+selection was damaged, it removes the selection, and that version runs without an
+enrollment as it did before.
 
 Nothing here is needed to run OpenBlade. No trailer, a damaged one, an unknown key, a
 full disk or a locked store only leaves a line in the setup log. The Service then runs
@@ -284,6 +289,22 @@ trailer. Repair therefore finds nothing to keep and leaves the selection as it i
 kept package still matches the repaired files. If the first install could not keep the
 package, run the downloaded installer again. Uninstall does not get the path and leaves
 the kept package with the other machine data.
+
+### Two trust domains on one computer
+
+A developer's computer can run LocalDev builds and releases in turn. They share the
+handoff store, and a history with runs of both trust domains stops every Service. So
+before a Service preserves a package or records a run, it compares its own domain with
+the one of the kept history (`ManagedMailboxHistory.RequireDomain`). When they differ,
+it writes nothing, logs both names and runs without an enrollment, at every start. Setup
+asks the same before it copies its package, and then keeps none.
+
+The build of the first domain finds its records unchanged and enrolls again. A native
+version cannot take over from a build of the second one. That needs a computer without
+the other history: uninstall and remove the saved settings.
+
+A history that cannot be read is not taken for an empty one. The Service does not take
+over the laptop then, as before.
 
 ### Reading past a user's lock
 

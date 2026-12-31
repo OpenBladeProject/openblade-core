@@ -176,17 +176,25 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
         ManagedMailboxKeptPackages.Select(files, PackageDigest);
     }
 
-    // The marker is written last. Without it, or with a file that does not match it, the folder is written again: a power
-    // loss or a full disk left it, or the disk damaged it. A release is known by its manifest, so the kept signature may
-    // have other bytes: one manifest has more than one valid signature, and OpenCached checks the kept one. A folder of
-    // another manifest or enrollment is never replaced, because a kept record may need it.
+    // The marker is written last. Without a marker that can be read, or with a file that does not match it, the folder is
+    // written again: a power loss or a full disk left it, or the disk damaged it. A release is known by its manifest, so
+    // the kept signature may have other bytes: one manifest has more than one valid signature, and OpenCached checks the
+    // kept one. A folder of another manifest or enrollment is never replaced, because a kept record may need it.
     private bool IsKeptWhole(WindowsNativeEpochFiles files, string directory)
     {
         string marker = Path.Combine(directory, ManagedMailboxKeptPackages.Marker);
         if (!WindowsNativeEpochFiles.Present(marker)) { return false; }
         byte[] kept;
-        using (var file = files.OpenFile(marker)) { kept = WindowsNativeEpochFiles.ReadBounded(file); }
-        string keptSignature = NativeCanonical.ParseLines(kept, MarkerHeader, 6)[3];
+        string[] fields;
+        try
+        {
+            using var file = files.OpenFile(marker);
+            kept = WindowsNativeEpochFiles.ReadBounded(file);
+            fields = NativeCanonical.ParseLines(kept, MarkerHeader, 6);
+        }
+        catch (InvalidDataException) { return false; }
+        if (!NativeCanonical.IsHex(fields[0], 32) || !fields[1..].All(field => NativeCanonical.IsHex(field, 64))) { return false; }
+        string keptSignature = fields[3];
         if (!kept.AsSpan().SequenceEqual(CacheBinding(keptSignature)))
         { throw new IOException("The kept managed package belongs to another release."); }
         return Matches(ManifestFile, NativeCanonical.Digest(manifest)) && Matches(SignatureFile, keptSignature) && Matches(PackageFile, PackageDigest);

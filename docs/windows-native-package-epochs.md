@@ -79,13 +79,19 @@ A Release `verification.bin` has no free field. A reader accepts it only when it
 is byte for byte the record of a key in its own list, so a file on the computer
 can never add a key.
 
-The domains never mix. The channel and the hashed text separate the signatures,
+One computer never records both domains. The channel and the hashed text separate the signatures,
 also when both domains know the same key. LocalDev refuses the product
 installation ID and Release takes no other, so the existing installation check
 between epochs keeps their histories apart. A LocalDev computer with the product
 installation ID cannot be enrolled. C# refuses a record of the other domain with a
 message that names both. Rust reads either domain, so it does the same when the
 manifest is of another domain than its record.
+
+The history of managed runs is in one folder for both domains, and records of both
+there would stop every Service. So the domain that recorded a run first keeps that
+folder. A build of the other one records nothing, runs without an enrollment and says
+so in its log. See [Two trust domains on one
+computer](windows-native-origin-status.md#two-trust-domains-on-one-computer).
 
 The key list can hold a spare next to the signing key. Keys may only be added:
 the records of a removed key could never be read again. A key that must sign nothing

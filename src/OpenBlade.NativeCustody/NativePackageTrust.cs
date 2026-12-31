@@ -77,6 +77,8 @@ internal interface IAuthenticatedManagedPackage : IDisposable
 [SupportedOSPlatform("windows")]
 internal interface INativePackageAuthenticator
 {
+    // The one domain whose packages and records this authenticates.
+    NativeTrustDomain Domain { get; }
     // Takes ownership of package: it is disposed on failure, and on success the
     // returned package holds it.
     Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature,
@@ -108,6 +110,8 @@ internal sealed class RefusingNativePackageAuthenticator : INativePackageAuthent
     internal const string Message = "This build has no native package trust domain; retained native or managed-mailbox history cannot be authenticated, so native custody remains fenced.";
     internal static RefusingNativePackageAuthenticator Instance { get; } = new();
     private RefusingNativePackageAuthenticator() { }
+
+    public NativeTrustDomain Domain => throw new NativePackageTrustRefusedException(Message);
 
     public Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature,
         byte[] projection, CancellationToken token)

@@ -45,18 +45,125 @@ public sealed class ManagedMailboxKeptPackagesTests : IDisposable
     }
 
     // The managed Service's start, with its installed files read from a folder instead of the running process.
-    private ManagedMailboxStartup.Admission Start(TestManagedRelease installed)
+    private ManagedMailboxStartup.Admission Start(TestManagedRelease installed) => Start(Trust, null,
+        package => ((WindowsManagedMailboxPackage)package).AuthenticateInstalled(installed.Installed()));
+
+    // Without `authenticate` the build does not enroll, as one without a trust domain.
+    private ManagedMailboxStartup.Admission Start(INativePackageAuthenticator trust, IAuthenticatedManagedPackage? incoming,
+        Func<IAuthenticatedManagedPackage, ManagedServiceBuildIdentity>? authenticate) =>
+        NativeCustodyAdmission.Admit(() => ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()),
+            native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, Storage),
+            native => authenticate is null ? null : WindowsManagedMailboxRun.Start(files.RetainFixtureView(), native, incoming, authenticate),
+            native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, Storage)), trust, _ => { });
+
+    private ManagedMailboxStorage Storage => new(() => false, () => throw new NotSupportedException(), files.RetainFixtureView);
+
+    // The builds that take turns on one computer. LocalDev gets its package from the broker at every start.
+    private sealed record Build(INativePackageAuthenticator Trust, IAuthenticatedManagedPackage? Incoming, Func<IAuthenticatedManagedPackage, ManagedServiceBuildIdentity>? Authenticate);
+
+    private Build Keyed(TestManagedRelease release) => new(Trust, null, package => ((WindowsManagedMailboxPackage)package).AuthenticateInstalled(release.Installed()));
+    private static Build LocalDev(IAuthenticatedManagedPackage upgrade) =>
+        new(new LocalDevNativePackageTrust(() => NativeLocalDevEnrollment.FromProtectedProjection(upgrade.VerificationProjection)), upgrade,
+            _ => new(new string('2', 64), new string('3', 64), new string('4', 32)));
+    private static readonly Build Keyless = new(RefusingNativePackageAuthenticator.Instance, null, null);
+
+    private bool Enrolls(Build build)
     {
-        var storage = new ManagedMailboxStorage(() => false, () => throw new NotSupportedException(), files.RetainFixtureView);
-        return NativeCustodyAdmission.Admit(() => ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(Trust, epochs.RetainFixtureView()),
-            native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, storage),
-            native => WindowsManagedMailboxRun.Start(files.RetainFixtureView(), native, incoming: null,
-                package => ((WindowsManagedMailboxPackage)package).AuthenticateInstalled(installed.Installed())),
-            native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, storage)), Trust, _ => { });
+        using var admission = Start(build.Trust, build.Incoming, build.Authenticate);
+        return admission.Run is not null;
+    }
+
+    private string[] Everything() => [.. Directory.EnumerateFiles(files.Root, "*", SearchOption.AllDirectories).Where(path => !path.EndsWith(".lock", StringComparison.Ordinal))
+        .Order(StringComparer.Ordinal).Select(path => Path.GetRelativePath(files.Root, path) + " " + NativeCanonical.Digest(File.ReadAllBytes(path)))];
+
+    private void RequireAdmissible(INativePackageAuthenticator trust) => ManagedMailboxStartup.RequireAdmissible(
+        () => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()), Storage);
+
+    // A test build and a release take turns on a developer's computer. A history of two domains would stop every Service, so
+    // the one that comes second adds nothing. It runs without an enrollment at every start, and the first one enrolls again.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ABuildOfTheOtherTrustDomainRunsUnenrolledAndRecordsNothing(bool releaseFirst, bool secondIsSelected)
+    {
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        var release = Release(1);
+        var (first, second) = releaseFirst ? (Keyed(release), LocalDev(packages.Managed)) : (LocalDev(packages.Managed), Keyed(release));
+        if (releaseFirst) { await KeepAsync(release); }
+        Assert.True(Enrolls(first));
+        Assert.True(Enrolls(first));
+        string? selection = ManagedMailboxKeptPackages.Selected(files);
+        // An earlier Setup, or none, did not ask before it kept the second build's package.
+        if (secondIsSelected) { if (releaseFirst) { packages.Managed.Preserve(files); } else { await KeepAsync(release); } }
+        string[] before = Everything();
+
+        for (int start = 1; start <= 4; start++)
+        {
+            var log = new List<string>();
+            using (LogTo(log)) { Assert.False(Enrolls(second)); }
+            string line = Assert.Single(log, line => line.Contains("Optional managed mailbox enrollment unavailable", StringComparison.Ordinal));
+            string kept = releaseFirst ? "Release" : "LocalDev", own = releaseFirst ? "LocalDev" : "Release";
+            Assert.Contains($"history of the {kept} trust domain, and this version is of the {own} trust domain", line, StringComparison.Ordinal);
+            Assert.Equal(before, Everything());
+            if (start == 2) { Assert.False(Enrolls(Keyless)); }
+            RequireAdmissible(second.Trust);
+            RequireAdmissible(first.Trust);
+            RequireAdmissible(Keyless.Trust);
+            Assert.Equal(before, Everything());
+        }
+
+        ManagedMailboxKeptPackages.Select(files, selection);
+        Assert.True(Enrolls(first));
+        Assert.False(Enrolls(second));
+        Assert.True(Enrolls(first));
+    }
+
+    // A history that cannot be read is not "no history", and it says nothing about its domain.
+    [Theory]
+    [InlineData("the record is damaged")]
+    [InlineData("the run is missing")]
+    [InlineData("an unknown name")]
+    public async Task AHistoryThatCannotBeReadStillStopsTheService(string wrong)
+    {
+        var release = Release(1);
+        await KeepAsync(release);
+        Assert.True(Enrolls(Keyed(release)));
+        string history = Assert.Single(Directory.GetFiles(files.Root, "mailbox-history-run-*.bin"));
+        switch (wrong)
+        {
+            case "the record is damaged": File.WriteAllBytes(history, "?"u8.ToArray()); break;
+            case "the run is missing": File.Delete(history.Replace("mailbox-history-run-", "run-", StringComparison.Ordinal)); break;
+            default: File.Move(history, history.Replace("run-", "run-x", StringComparison.Ordinal)); break;
+        }
+        string[] before = Everything();
+
+        Assert.ThrowsAny<Exception>(() => ManagedMailboxHistory.RequireDomain(files, NativeTrustDomain.Release));
+        Assert.ThrowsAny<Exception>(() => ManagedMailboxHistory.RequireDomain(files, NativeTrustDomain.LocalDev));
+        Assert.Throws<NativeCustodyFenceException>(() => Enrolls(Keyed(release)));
+        Assert.Throws<NativeCustodyFenceException>(() => Enrolls(Keyless));
+        Assert.Equal(before, Everything());
+    }
+
+    private static LogListener LogTo(List<string> log)
+    {
+        var listener = new LogListener(log);
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        return listener;
+    }
+
+    // Other tests log at the same time, so only this one's own flow counts.
+    private sealed class LogListener(List<string> log) : System.Diagnostics.TraceListener
+    {
+        private readonly int thread = Environment.CurrentManagedThreadId;
+        public override void Write(string? message) => WriteLine(message);
+        public override void WriteLine(string? message) { if (Environment.CurrentManagedThreadId == thread) { log.Add(message ?? string.Empty); } }
+        protected override void Dispose(bool disposing) { System.Diagnostics.Trace.Listeners.Remove(this); base.Dispose(disposing); }
     }
 
     public static TheoryData<string> Leftovers() => new("folder reserved", "folder made", "package half written", "manifest unpublished", "no signature", "no marker",
-        "package damaged", "package missing", "manifest damaged", "signature damaged");
+        "package damaged", "package missing", "manifest damaged", "signature damaged", "marker empty", "marker garbled", "marker cut off", "marker too large", "marker field damaged");
 
     [Theory]
     [MemberData(nameof(Leftovers))]
@@ -87,6 +194,15 @@ public sealed class ManagedMailboxKeptPackagesTests : IDisposable
             case "no signature": File.Delete(Path.Combine(folder, "verified.bin")); File.Delete(Path.Combine(folder, "release.sig")); break;
             case "no marker": File.Delete(Path.Combine(folder, "verified.bin")); break;
             case "package missing": File.Delete(Path.Combine(folder, "package.exe")); break;
+            case "marker empty": File.WriteAllBytes(Path.Combine(folder, "verified.bin"), []); break;
+            case "marker garbled": File.WriteAllBytes(Path.Combine(folder, "verified.bin"), "?"u8.ToArray()); break;
+            case "marker cut off": File.WriteAllBytes(Path.Combine(folder, "verified.bin"), File.ReadAllBytes(Path.Combine(folder, "verified.bin"))[..200]); break;
+            case "marker too large": File.WriteAllBytes(Path.Combine(folder, "verified.bin"), new byte[100_000]); break;
+            case "marker field damaged":
+                string[] fields = NativeCanonical.ParseLines(File.ReadAllBytes(Path.Combine(folder, "verified.bin")), "OpenBlade.ManagedMailboxPackage.v1", 6);
+                fields[4] = "x" + fields[4][1..];
+                File.WriteAllBytes(Path.Combine(folder, "verified.bin"), NativeCanonical.Lines("OpenBlade.ManagedMailboxPackage.v1", fields));
+                break;
             default: Damage(leftover[..leftover.IndexOf(' ')] switch { "package" => "package.exe", "manifest" => "release.json", _ => "release.sig" }); break;
         }
 
@@ -138,6 +254,10 @@ public sealed class ManagedMailboxKeptPackagesTests : IDisposable
     [InlineData("package damaged")]
     [InlineData("signature damaged")]
     [InlineData("selection damaged")]
+    [InlineData("selection names no digest")]
+    [InlineData("selection empty")]
+    [InlineData("marker empty")]
+    [InlineData("marker garbled")]
     [InlineData("another version installed")]
     public async Task AServiceWithoutAUsablePackageStartsWithoutAnEnrollment(string wrong)
     {
@@ -151,6 +271,13 @@ public sealed class ManagedMailboxKeptPackagesTests : IDisposable
             case "package missing": File.Delete(Path.Combine(Folder(release), "package.exe")); break;
             case "package damaged": File.WriteAllBytes(Path.Combine(Folder(release), "package.exe"), release.Bundle[1..]); break;
             case "signature damaged": File.WriteAllBytes(Path.Combine(Folder(release), "release.sig"), new byte[64]); break;
+            case "marker empty": File.WriteAllBytes(Path.Combine(Folder(release), "verified.bin"), []); break;
+            case "marker garbled": File.WriteAllBytes(Path.Combine(Folder(release), "verified.bin"), "?"u8.ToArray()); break;
+            case "selection empty": File.WriteAllBytes(Path.Combine(files.Root, "build-current.bin"), []); break;
+            case "selection names no digest":
+                File.WriteAllBytes(Path.Combine(files.Root, "build-current.bin"), NativeCanonical.Lines("OpenBlade.ManagedMailboxBuildSelection.v1", "nothing"));
+                Assert.Throws<InvalidDataException>(() => ManagedMailboxKeptPackages.Selected(files));
+                break;
             case "selection damaged": File.WriteAllBytes(Path.Combine(files.Root, "build-current.bin"), "?"u8.ToArray()); break;
         }
         using var started = Start(wrong == "another version installed" ? Release(2) : release);

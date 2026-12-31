@@ -16,9 +16,14 @@ internal static class ManagedMailboxKeptPackages
     internal static string DirectoryOf(WindowsNativeEpochFiles files, string digest) => Path.Combine(files.Root, FolderPrefix + digest);
     private static string SelectionOf(WindowsNativeEpochFiles files) => Path.Combine(files.Root, "build-current.bin");
 
-    internal static string? Selected(WindowsNativeEpochFiles files) =>
-        ManagedMailboxRecovery.ReadOptional(files, SelectionOf(files)) is { } selection
-            ? NativeCanonical.ParseLines(selection, SelectionHeader, 2)[0] : null;
+    // A damaged selection is InvalidDataException, and it names nothing. A Service then does not enroll, and Setup writes a
+    // new one.
+    internal static string? Selected(WindowsNativeEpochFiles files)
+    {
+        if (ManagedMailboxRecovery.ReadOptional(files, SelectionOf(files)) is not { } selection) { return null; }
+        string digest = NativeCanonical.ParseLines(selection, SelectionHeader, 2)[0];
+        return NativeCanonical.IsHex(digest, 64) ? digest : throw new InvalidDataException("The selection of a kept managed package differs.");
+    }
 
     // Without a digest nothing is selected, and the Service does not enroll.
     internal static void Select(WindowsNativeEpochFiles files, string? digest)

@@ -14,6 +14,8 @@ internal sealed class ReleaseNativePackageTrust(NativeReleaseTrust releaseTrust)
 {
     private readonly NativeReleaseTrust trust = releaseTrust;
 
+    public NativeTrustDomain Domain => NativeTrustDomain.Release;
+
     // The trust of every build that is not LocalDev, in its Service and in its Setup.
     internal static INativePackageAuthenticator Product => For(NativeReleaseTrust.BuiltIn);
 

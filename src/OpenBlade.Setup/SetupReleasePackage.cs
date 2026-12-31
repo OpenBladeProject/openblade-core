@@ -24,6 +24,8 @@ internal sealed class SetupReleasePackage(ReleaseNativePackageTrust trust, Func<
         {
             using var files = openStore();
             using var exclusion = Lock(files);
+            // The Service that this Setup starts asks the same, and would not enroll.
+            ManagedMailboxHistory.RequireDomain(files, trust.Domain);
             using var copy = await CopyAsync(bundlePath, files, token);
             if (InstallerTrailer.Read(copy, token) is not { } release)
             {
@@ -32,8 +34,9 @@ internal sealed class SetupReleasePackage(ReleaseNativePackageTrust trust, Func<
             }
             using var package = await trust.OpenIncomingManagedAsync(release.Bundle, copy, release.Manifest, release.Signature, token);
             _ = package.AuthenticateInstalled(openInstallation());
-            string? selected = ManagedMailboxKeptPackages.Selected(files);
+            string? selected = SelectedOrNone(files);
             package.Preserve(files);
+            // Set before the removal, which can fail: the new package is selected from here on.
             previous = (selected, Replaced: true);
             ManagedMailboxKeptPackages.RemoveUnneeded(files, selected);
         }
@@ -43,7 +46,19 @@ internal sealed class SetupReleasePackage(ReleaseNativePackageTrust trust, Func<
         }
     }
 
-    // For a Setup that failed. The Service that is put back enrolls with its own package again.
+    // A damaged selection selects nothing, for the Service too. Without this, no later install could replace it.
+    private static string? SelectedOrNone(WindowsNativeEpochFiles files)
+    {
+        try { return ManagedMailboxKeptPackages.Selected(files); }
+        catch (InvalidDataException damaged)
+        {
+            DiagnosticTrace.TraceException(nameof(SetupReleasePackage), nameof(SelectedOrNone), damaged);
+            return null;
+        }
+    }
+
+    // For a Setup that failed. The Service that is put back enrolls with its own package again. Where nothing was selected
+    // before, or the selection was damaged, it runs without an enrollment, as it did before.
     internal void Restore()
     {
         if (!previous.Replaced) { return; }

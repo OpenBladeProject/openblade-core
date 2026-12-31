@@ -253,6 +253,7 @@ public sealed partial class SetupNativePackageTransactionTests
     // the run's own identity. Everything else is the signed package's.
     private sealed class Trust(IAuthenticatedManagedPackage managed, ManagedMailboxRun run) : INativePackageAuthenticator
     {
+        public NativeTrustDomain Domain => NativeTrustDomain.LocalDev;
         public Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature, byte[] projection, CancellationToken token) =>
             throw new NotSupportedException();
         public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) => throw new NotSupportedException();
