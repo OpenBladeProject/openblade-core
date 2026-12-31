@@ -41,14 +41,21 @@
 //! 2, 5, 10 and then every 30 s, whenever the curve would be admitted; one that
 //! may have been submitted never is.
 //!
+//! On battery that saved change is the unplug's own: the battery profile's
+//! fixed speed or Maximum over the held curve. Nothing else would then change
+//! the fans for the whole battery session, so the loop hands them back there
+//! too and owes the unplug's reconciliation again. With no fans held the record
+//! rolls, and the battery setting applies. The Automatic fans in between are
+//! there for that roll alone; with room the change is direct.
+//!
 //! # Deviations
 //!
 //! - Battery runs no curve (`Plan::curve`), and there this loop writes
-//!   nothing. Managed's loop hands owned curve fans back itself when the
-//!   curve stops being admitted; native leaves that to the power-source
-//!   trigger's reconciliation, which applies the battery profile's fans
-//!   (`thermal_storage::curve_waits`), and to an explicit Automatic request
-//!   or Stop. Until the reconciliation has written, the fans keep their last
+//!   nothing but the hand-back of a curve without room. Managed's loop hands
+//!   owned curve fans back itself when the curve stops being admitted; native
+//!   leaves that to the power-source trigger's reconciliation, which applies
+//!   the battery profile's fans (`thermal_storage::curve_waits`), and to an
+//!   explicit Automatic request or Stop. Until the reconciliation has written, the fans keep their last
 //!   curve targets. External power enters the curve again at its maximum.
 //! - A run that gets no sample within [`SAMPLE_BUDGET`] writes nothing; once
 //!   no sample has arrived for [`STALE_SAMPLE`] the run treats the CPU
@@ -76,9 +83,11 @@
 //!   room and it hands a curve back only once the curve itself is unavailable
 //!   (`NeedsUnavailableOwnedFanHandback`, ServiceControlRuntime.cs 14085): by
 //!   capability, power source or performance mode. The hand-back is its own
-//!   (`RestoreOwnedAutomaticFansCoreAsync`, 14123): Automatic fans under the
-//!   selector they run, with no saved mode carried and the saved fan settings
-//!   kept. Managed tries again on every run where nothing was sent; native
+//!   (`RestoreOwnedAutomaticFansCoreAsync`, 14123), with the saved fan settings
+//!   kept. Managed keeps the selector the fans run and applies the saved mode
+//!   later; native's carries it, as every other return does, because a mode
+//!   chosen over held fans is promised for this moment and nothing later would
+//!   apply it. Managed tries again on every run where nothing was sent; native
 //!   waits longer each time, and stops while the change record still has room
 //!   for the user's own return.
 use super::super::fan::{CurveOwner, CurveSample, FanStep, curve_targets};
@@ -106,6 +115,10 @@ const DECISION_WAIT: Duration = Duration::from_millis(500);
 /// How long after an attempt to hand the fans back that sent nothing the next
 /// one starts, in seconds; the last holds from then on.
 const HAND_BACK_AGAIN: [u64; 5] = [1, 2, 5, 10, 30];
+/// The attempts over a change made outside OpenBlade. Each is refused before
+/// its first row, so the space for the user's own return never ends them. This
+/// many take some 18 minutes, as long as attempts that leave rows.
+const HAND_BACK_OVER_CHANGE: usize = 40;
 /// A step's deadline, a reconciliation step's.
 const STEP_BUDGET: Duration = crate::service_frame::RECONCILE_BUDGET;
 /// The domain of the trigger id each step's journal id derives from.
@@ -122,14 +135,17 @@ pub(in super::super::super) const HALTED: &str = "Automatic fan-curve maintenanc
 
 /// The status while the fans of a curve without room for its next step are back
 /// on Automatic (`Halt::Room`).
-pub(in super::super::super) const HANDED_BACK: &str = "The fan curve stopped, and the fans are back on Automatic, because OpenBlade's change record had no space left for its next step. Choose your fan setting again to restart it.";
+pub(in super::super::super) const HANDED_BACK: &str = "The fan curve stopped, and the fans are back on Automatic, because OpenBlade's change record had no space left for the next fan change. Choose your fan setting again to restart it.";
 /// The same while the fans are not back and the loop tries again
 /// (`Halt::Returning`).
-pub(in super::super::super) const HANDING_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for its next step. The fans are not back on Automatic yet and keep a fixed speed. OpenBlade will try again.";
+pub(in super::super::super) const HANDING_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for the next fan change. The fans are not back on Automatic yet and keep a fixed speed. OpenBlade will try again.";
+/// The same over a mode or fans changed outside OpenBlade, which the loop
+/// leaves alone: the attempts wait for that change to be undone, and end.
+pub(in super::super::super) const HAND_BACK_OVER_CHANGE_TEXT: &str = "The fan curve stopped, because OpenBlade's change record has no space left for the next fan change. The performance mode or the fans were changed outside OpenBlade, so OpenBlade leaves the fans as they are. Set the fans to Automatic, then choose your fan setting again. If the fans do not return, restart the laptop.";
 /// The same once the loop has given up.
-pub(in super::super::super) const NOT_HANDED_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for its next step. The fans could not be returned to Automatic, so they keep a fixed speed. Set the fans to Automatic, then choose your fan setting again.";
+pub(in super::super::super) const NOT_HANDED_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for the next fan change. The fans could not be returned to Automatic, so they keep a fixed speed. Set the fans to Automatic, then choose your fan setting again. If the fans do not return, restart the laptop.";
 /// The same while the hand-back's outcome is open.
-pub(in super::super::super) const UNCONFIRMED_HAND_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for its next step. The return of the fans to Automatic is not confirmed, so they may keep a fixed speed. OpenBlade will not send it again. If this message stays, restart the laptop.";
+pub(in super::super::super) const UNCONFIRMED_HAND_BACK: &str = "The fan curve stopped, because OpenBlade's change record has no space left for the next fan change. The return of the fans to Automatic is not confirmed, so they may keep a fixed speed. OpenBlade will not send it again. If this message stays, restart the laptop.";
 /// The status after a refused step, before the reason.
 pub(in super::super::super) const REFUSED: &str = "The fan curve could not set the fans, so they keep their last speed. OpenBlade will try again.";
 
@@ -179,6 +195,8 @@ struct HandBack {
     due: Option<Instant>,
     /// The journal id of the last one.
     last: Option<String>,
+    /// The last one met a mode or fans changed outside OpenBlade and left them.
+    changed: bool,
 }
 
 /// The loop's state on one runtime.
@@ -380,10 +398,15 @@ impl Runtime {
 
         if let Some((why, made)) = loop_.halted.borrow().as_ref() {
             let made = owner.as_ref().map(|owner| made.contains(owner));
+            let tried = loop_.hand_back.borrow();
             let note = match (why, made) {
                 (_, Some(false)) => None,
                 (Halt::Uncertain, made) => made.map(|_| HALTED),
-                (Halt::Room, _) if store.pending() => Some(UNCONFIRMED_HAND_BACK),
+                (Halt::Room, _) if store.return_pending() => Some(UNCONFIRMED_HAND_BACK),
+                // Fans changed outside OpenBlade admit no attempt either.
+                (_, Some(true)) if tried.changed || self.owned_curve().is_none() => {
+                    Some(HAND_BACK_OVER_CHANGE_TEXT)
+                }
                 (Halt::Room, Some(true)) => Some(NOT_HANDED_BACK),
                 (Halt::Returning, Some(true)) => Some(HANDING_BACK),
                 // No profile applies while the power source is not known.
@@ -437,8 +460,8 @@ impl Runtime {
     /// a live curve owner whose pair has settled its startup and debts, its
     /// store unfenced, its manual fans exactly owned (`Runtime::owned_curve`,
     /// the rule a reconciliation's running-curve match shares) and confirmed, HyperBoost
-    /// confirmed inactive, no potential competing controller and no battery.
-    /// `None` resets the loop.
+    /// confirmed inactive, no potential competing controller and no battery,
+    /// where only a hand-back may run. `None` resets the loop.
     ///
     /// The confirmed fans and HyperBoost come from the reader's retained last
     /// thermal observation, as managed's retained confirmed state does: the
@@ -469,7 +492,7 @@ impl Runtime {
             && reader.confirmed_manual_fans()
             && reader.confirmed_hyper_boost() == Some(false)
             && !status.names_potential_controllers()
-            && status.thermal_power_source() != BATTERY;
+            && (status.thermal_power_source() != BATTERY || loop_.returning(&owner.request));
         admitted.then_some(owner)
     }
 
@@ -525,9 +548,10 @@ impl Runtime {
         Ok((sample, targets.fail_safe))
     }
 
-    /// One fan step of the loop under the held gate, for `pair` at the external
-    /// classes: battery runs no curve, and an unclassified reading applies no
-    /// saved intent. `sample` is a curve step's.
+    /// One fan step of the loop under the held gate, for `pair`: a curve step
+    /// with its `sample` at the external classes, since battery runs no curve,
+    /// or without one the hand-back, on battery too. An unclassified reading
+    /// applies neither.
     async fn write_curve(
         &self,
         loop_: &Loop,
@@ -594,7 +618,14 @@ impl Runtime {
     /// `HAND_BACK_AGAIN`, as managed does on its next run: the fans keep a fixed
     /// speed until then, whatever the temperature. One that may have been
     /// submitted is not, and neither is one whose rows could take the space
-    /// the user's own return needs (`Storage::another_return_fits`).
+    /// the user's own return needs (`Storage::another_return_fits`), the first
+    /// included. Attempts that a change outside OpenBlade refuses end after
+    /// `HAND_BACK_OVER_CHANGE`.
+    ///
+    /// On battery the return stands between the curve and the battery profile's
+    /// own fan setting, which had no room over the held fans. A confirmed one
+    /// therefore owes the battery reconciliation again: nothing is held then, so
+    /// the record rolls and the setting applies.
     async fn hand_back_curve(
         &self,
         loop_: &Loop,
@@ -604,32 +635,43 @@ impl Runtime {
         held: CurveOwner,
     ) -> io::Result<Curved> {
         loop_.reset();
-        let over = |last: &str| -> io::Result<bool> {
-            Ok(held.storage.pending()
-                || submission_possible(&held.storage, last)
-                || !held.storage.another_return_fits().unwrap_or(false))
+        let fits = |first| held.storage.another_return_fits(first).unwrap_or(false);
+        let over = |last: &str| {
+            held.storage.pending() || submission_possible(&held.storage, last) || !fits(false)
         };
         // An attempt dropped at its bound may have settled since, and other
         // requests may have written rows.
         let last = loop_.hand_back.borrow().last.clone();
         let mut snapshot = None;
-        let ended = match last {
-            Some(last) if over(&last)? => true,
-            _ => {
-                let Written { request, stepped } = self
-                    .write_curve(loop_, mailbox, status(), pair, None)
-                    .await?;
-                snapshot = stepped.and_then(|stepped| stepped.snapshot);
-                let ended = over(&request)?;
-                let mut tried = loop_.hand_back.borrow_mut();
-                let wait = HAND_BACK_AGAIN[tried.made.min(HAND_BACK_AGAIN.len() - 1)];
-                *tried = HandBack {
-                    made: tried.made + 1,
-                    due: Some(Instant::now() + Duration::from_secs(wait)),
-                    last: Some(request),
-                };
-                ended
+        let ended = if last.as_deref().map_or_else(|| !fits(true), over) {
+            true
+        } else {
+            let Written { request, stepped } = self
+                .write_curve(loop_, mailbox, status(), pair, None)
+                .await?;
+            let changed = stepped.as_ref().is_some_and(|stepped| stepped.excluded);
+            if stepped
+                .as_ref()
+                .is_some_and(|s| s.outcome.status == 1 && s.class == Some(BATTERY))
+            {
+                self.owe(
+                    (held.sid.clone(), held.session),
+                    Debt::owed(Classes::of([BATTERY])),
+                );
+                self.lifecycle_owes();
             }
+            snapshot = stepped.and_then(|stepped| stepped.snapshot);
+            let mut tried = loop_.hand_back.borrow_mut();
+            let wait = HAND_BACK_AGAIN[tried.made.min(HAND_BACK_AGAIN.len() - 1)];
+            let made = tried.made + 1;
+            let ended = over(&request) || changed && made >= HAND_BACK_OVER_CHANGE;
+            *tried = HandBack {
+                made,
+                due: Some(Instant::now() + Duration::from_secs(wait)),
+                last: Some(request),
+                changed,
+            };
+            ended
         };
         if ended {
             loop_.halt(Halt::Room, held.request.clone(), held.request);

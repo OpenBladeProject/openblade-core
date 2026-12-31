@@ -6,8 +6,8 @@
 //! rather than moving with it.
 use super::*;
 use crate::installed::readiness::thermal_mutation::{
-    FAN_CURVE_HANDED_BACK, FAN_CURVE_HANDING_BACK, FAN_CURVE_NOT_HANDED_BACK, FAN_CURVE_REFUSED,
-    FAN_CURVE_UNCONFIRMED,
+    FAN_CURVE_CHANGED, FAN_CURVE_HANDED_BACK, FAN_CURVE_HANDING_BACK, FAN_CURVE_NOT_HANDED_BACK,
+    FAN_CURVE_REFUSED, FAN_CURVE_UNCONFIRMED,
 };
 use crate::thermal_history::SEGMENT;
 use journal_space::{at_power_read, left, reservation, rolled, settled_rows, stopped_return, used};
@@ -24,11 +24,32 @@ const THERMAL_READ: &str = "Thermal settings read";
 #[derive(Clone, Copy)]
 enum Saved {
     Override,
+    /// `Override` with ten points for each fan, the widest rows.
+    Wide,
     /// In the plugged-in profile, under a Game rule of 4,500 RPM.
     Profile,
+    /// `Profile` with these fan settings in the battery profile.
+    Battery(u8, u16),
+}
+impl Saved {
+    fn by_request(self) -> bool {
+        matches!(self, Self::Override | Self::Wide)
+    }
+}
+/// `curve` with eight more points for each fan below the first.
+fn wide_curve() -> Value {
+    let mut settings = curve();
+    for fan in ["cpu", "gpu"] {
+        let points = settings["manualCurve"][fan].as_array_mut().unwrap();
+        points.splice(
+            0..0,
+            (20..28).map(|at| json!({"temperatureCelsius":at,"speedRpm":2000})),
+        );
+    }
+    settings
 }
 fn files(saved: Saved) -> MemoryFiles {
-    if matches!(saved, Saved::Override) {
+    if saved.by_request() {
         let files = MemoryFiles::default();
         files.profiles(1);
         return files;
@@ -37,9 +58,18 @@ fn files(saved: Saved) -> MemoryFiles {
     let mut document = files.document("profiles.json");
     document["profiles"]["pluggedIn"]["fans"] = json!(2);
     document["profiles"]["pluggedIn"]["fanControl"] = curve();
+    if let Saved::Battery(mode, rpm) = saved {
+        document["profiles"]["battery"]["fans"] = json!(mode);
+        document["profiles"]["battery"]["fanControl"] = battery_fans(mode, rpm);
+    }
     files.put("profiles.json", document);
     files.commit_configuration();
     files
+}
+fn battery_fans(mode: u8, rpm: u16) -> Value {
+    let mut settings = fixed(rpm);
+    settings["mode"] = json!(mode);
+    settings
 }
 /// A Balanced rig on AC whose journal starts with `filled` settled bytes and
 /// can roll once, with the loop and Stop's cleanup admission wired.
@@ -66,8 +96,12 @@ async fn entered_by(saved: Saved, left: usize) -> (Rig, Script) {
     async fn over(saved: Saved, filled: usize) -> (Rig, Script) {
         let (rig, script) = started(saved, filled).await;
         // A profile's curve is entered by the first report.
-        if matches!(saved, Saved::Override) {
-            let reply = rig.request(fan_override(101, Some(2), curve())).await;
+        if saved.by_request() {
+            let settings = match saved {
+                Saved::Wide => wide_curve(),
+                _ => curve(),
+            };
+            let reply = rig.request(fan_override(101, Some(2), settings)).await;
             assert!(confirmed(&reply), "{reply}");
         }
         assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some([54; 2])));
@@ -86,12 +120,40 @@ async fn entered_by(saved: Saved, left: usize) -> (Rig, Script) {
 async fn full() -> (Rig, Script) {
     full_by(Saved::Override).await
 }
+/// The first step repeats the entry's rows, which are wider than a step's own
+/// for a long curve, so the space it needs may still fit a second step. The
+/// steps here are as many as leave no room, by what each wrote and reserved.
 async fn full_by(saved: Saved) -> (Rig, Script) {
-    let (rig, script) = entered_by(saved, step_needs(saved).await).await;
-    step(&rig, &script, Some(45), Some(45)).await;
+    const MOST: usize = 4;
+    let turn = |at: usize| Some(if at.is_multiple_of(2) { 45 } else { 55 });
+    let (measured, script) = entered_by(saved, PLENTY).await;
+    let mut took = Vec::new();
+    for at in 0..=MOST {
+        let before = left(&measured);
+        step(&measured, &script, turn(at), turn(at)).await;
+        assert!(left(&measured) < before);
+        took.push((before - left(&measured), reservation(&measured)));
+        // The next step has its own time to wait for.
+        skip(60).await;
+    }
+    measured.stop().await;
+    let wrote = |steps: usize| took[..steps].iter().map(|took| took.0).sum::<usize>();
+    // Two steps' rows differ by a few digits.
+    let (steps, room) = (1..=MOST)
+        .map(|steps| {
+            let fits = (0..steps).map(|at| wrote(at) + took[at].1).max();
+            (steps, fits.unwrap())
+        })
+        .find(|(steps, room)| room - wrote(*steps) + 256 < took[*steps].1)
+        .unwrap();
+    let (rig, script) = entered_by(saved, room).await;
+    for at in 0..steps {
+        let turn = turn(steps - 1 - at);
+        step(&rig, &script, turn, turn).await;
+        skip(60).await;
+    }
     assert_eq!(last_pair(&rig), Some(COOL));
     assert!(left(&rig) >= RESERVE && !rolled(&rig));
-    skip(60).await;
     (rig, script)
 }
 /// The targets at 45 C.
@@ -195,19 +257,34 @@ async fn a_hot_laptop_without_room_for_a_step_gets_automatic_fans() {
     assert_eq!(fans(&rig), [0; 2]);
 }
 
+/// The same with the widest rows, of a curve with ten points for each fan.
+#[tokio::test]
+async fn a_long_curve_without_room_for_a_step_gets_automatic_fans() {
+    let (rig, script) = full_by(Saved::Wide).await;
+    let written = writes(&rig);
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_eq!((fans(&rig), writes(&rig)), ([0; 2], written + 2));
+    assert_handed_back(&rig, &script).await;
+    rig.stop().await;
+}
+
 /// A step is written while 64 KiB stay left after all it reserves, and is
 /// refused, and the fans handed back, one byte short of that.
 #[tokio::test]
 async fn a_step_leaves_the_return_64_kib() {
     let needed = step_needs(Saved::Override).await;
     let (fits, script) = entered_with(needed).await;
+    let held = serde_json::to_vec(fan_rows(&fits).last().unwrap()).unwrap();
     step(&fits, &script, Some(45), Some(45)).await;
     assert_eq!((last_pair(&fits), fans(&fits)), (Some(COOL), [1; 2]));
     // Its rows and Stop's, of which it wrote six; the rest is the reserve.
     let wrote = needed - left(&fits);
     let row = wrote / 6;
     assert!(needed - RESERVE >= 18 * row, "{needed} {row}");
-    assert!(needed - RESERVE < 24 * row, "{needed} {row}");
+    assert!(
+        needed - RESERVE < 18 * row + 6 * held.len(),
+        "{needed} {row}"
+    );
     fits.stop().await;
 
     let (short, script) = entered_with(needed - 1).await;
@@ -381,7 +458,14 @@ async fn refused_hand_backs_leave_the_user_s_own_return_its_space() {
             skip(30).await;
         }
         assert!(tried > 5, "{end}: {tried}");
-        assert!(left(&rig) >= RESERVE / 2, "{end}: {}", left(&rig));
+        // The charge's reserved cancel is kept beside the half.
+        let charge = rig.storage.temporary_capacity_for_tests().0;
+        assert_eq!(charge > 0, charging, "{end}");
+        assert!(
+            left(&rig) >= RESERVE / 2 + charge,
+            "{end}: {} {charge}",
+            left(&rig)
+        );
         skip(60).await;
         assert_idle(&rig, &script).await;
         match end {
@@ -524,6 +608,11 @@ async fn the_attempts_wait_while_the_curve_is_not_admitted() {
         skip(60).await;
         assert_idle(&rig, &script).await;
         assert_eq!(fans(&rig), [1; 2], "{asleep}");
+        if !asleep {
+            // The status is the controller's then and promises no attempt.
+            let said = text(&rig).await;
+            assert!(!said.contains("try again"), "{said}");
+        }
         if asleep {
             resume(&rig);
             tick(&rig).await;
@@ -808,6 +897,308 @@ async fn a_saved_change_without_room_hands_the_curve_back() {
     let again = rig.request(fan_override(103, Some(1), fixed(4500))).await;
     assert!(confirmed(&again) && rolled(&rig), "{again}");
     observe(&rig, 2).await;
+    let said = text(&rig).await;
+    assert!(!said.contains("fan curve stopped"), "{said}");
+    rig.stop().await;
+}
+
+/// The battery profile's fans in the unplug cases, and the speed they run.
+const BATTERY_FANS: [(Saved, [u8; 2]); 2] = [
+    (Saved::Battery(1, 3000), [30; 2]),
+    (Saved::Battery(3, 3700), [54; 2]),
+];
+/// The unplug and all it starts at once.
+async fn unplugged(rig: &Rig) {
+    unplug(rig);
+    rig.process_power_source().await.unwrap();
+    tick(rig).await;
+    observe(rig, 2).await;
+}
+/// The curve keeps the fans at `COOL` on battery, whose own setting found no
+/// room, and nothing was sent for it.
+async fn unplugged_without_room(saved: Saved) -> (Rig, Script) {
+    let (rig, script) = full_by(saved).await;
+    let at = (used(&rig), writes(&rig));
+    unplugged(&rig).await;
+    assert_eq!((used(&rig), writes(&rig)), at);
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some(COOL)));
+    let said = text(&rig).await;
+    assert!(said.starts_with(FAN_CURVE_HANDING_BACK), "{said}");
+    (rig, script)
+}
+/// The fans returned by the loop's run on battery, in the battery profile's
+/// Battery Saver, and then follow that profile in a new segment.
+async fn assert_battery_applies(rig: &Rig, script: &Script, speed: [u8; 2]) {
+    assert_eq!(device(rig), ([3; 2], [0; 2]));
+    assert!(!rig.storage.outstanding_fan() && !rolled(rig));
+    tick(rig).await;
+    assert_eq!((fans(rig), last_pair(rig)), ([1; 2], Some(speed)));
+    assert!(rolled(rig) && rig.storage.outstanding_fan() && !rig.storage.pending());
+    observe(rig, 40).await;
+    let said = text(rig).await;
+    assert!(!said.contains("fan curve stopped"), "{said}");
+    skip(60).await;
+    assert_idle(rig, script).await;
+    let sent = writes(rig);
+    tick(rig).await;
+    assert_eq!((writes(rig), last_pair(rig)), (sent, Some(speed)));
+}
+
+/// The battery profile's fixed speed or Maximum finds no room over the held
+/// curve, and on battery nothing else would change the fans. They go back to
+/// Automatic first, for one reason: held fans keep the record from rolling.
+/// Then it rolls and the battery setting applies. With room the change is
+/// direct, with no Automatic fans in between.
+#[tokio::test]
+async fn an_unplug_without_room_still_applies_the_battery_fans() {
+    for (saved, speed) in BATTERY_FANS {
+        let (rig, script) = unplugged_without_room(saved).await;
+        let written = writes(&rig);
+        step(&rig, &script, Some(96), Some(80)).await;
+        assert_eq!(writes(&rig), written + 2);
+        assert_battery_applies(&rig, &script, speed).await;
+        rig.stop().await;
+        assert_eq!(fans(&rig), [0; 2]);
+
+        let (rig, script) = entered_by(saved, PLENTY).await;
+        let (written, pairs) = (writes(&rig), state_pairs(&rig));
+        unplugged(&rig).await;
+        assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some(speed)));
+        assert_eq!((writes(&rig), state_pairs(&rig)), (written + 2, pairs));
+        assert!(!rolled(&rig));
+        assert_idle(&rig, &script).await;
+        rig.stop().await;
+        assert_eq!(fans(&rig), [0; 2]);
+    }
+}
+
+/// The same with less left than the 64 KiB, which only returns that were
+/// refused bring about. The loop tries once while the user's own return still
+/// fits after two rows of a refused attempt, and again while half of the
+/// 64 KiB does. Below that it leaves the space to the user and says so.
+#[tokio::test]
+async fn an_unplug_with_part_of_the_return_s_space_used_up() {
+    for (room, refuse) in [
+        (50_000, false),
+        (24_000, false),
+        (24_000, true),
+        (15_000, false),
+    ] {
+        let (rig, script) = full_by(Saved::Battery(1, 3000)).await;
+        let mut n = 200;
+        while left(&rig) >= room {
+            // Until the unplug: the battery profile's fans apply on battery.
+            let mut back = fan_override(n, Some(0), Value::Null);
+            back["value"]["lifetime"] = json!(0);
+            assert!(stopped_return(&rig, back).await);
+            n += 1;
+            assert!(n < 300);
+        }
+        unplugged(&rig).await;
+        let at = (used(&rig), writes(&rig));
+        if refuse {
+            assert!(self::refused(&rig, &script, true).await > 0);
+        } else {
+            step(&rig, &script, Some(96), Some(80)).await;
+        }
+        if room > 20_000 && !refuse {
+            assert_battery_applies(&rig, &script, [30; 2]).await;
+        } else {
+            assert_eq!((fans(&rig), writes(&rig)), ([1; 2], at.1));
+            assert_eq!(used(&rig) > at.0, refuse);
+            observe(&rig, 3).await;
+            let said = text(&rig).await;
+            assert!(said.starts_with(FAN_CURVE_NOT_HANDED_BACK), "{said}");
+            skip(60).await;
+            assert_idle(&rig, &script).await;
+            let back = rig.request(fan_override(902, Some(0), Value::Null)).await;
+            assert!(confirmed(&back), "{room} {refuse}: {back}");
+            assert_eq!(fans(&rig), [0; 2]);
+        }
+        rig.stop().await;
+        assert_eq!(fans(&rig), [0; 2]);
+    }
+}
+
+/// On battery too a hand-back that sent nothing is made again, one that may
+/// have sent is not, and Stop returns the fans itself.
+#[tokio::test]
+async fn a_hand_back_on_battery_is_refused_uncertain_or_stopped() {
+    let saved = Saved::Battery(1, 3000);
+    let (rig, script) = unplugged_without_room(saved).await;
+    assert!(refused(&rig, &script, true).await > 0);
+    tick(&rig).await;
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some(COOL)));
+    assert_eq!(wait(&rig), 1);
+    skip(1).await;
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_battery_applies(&rig, &script, [30; 2]).await;
+    rig.stop().await;
+
+    let (rig, script) = unplugged_without_room(saved).await;
+    let written = writes(&rig);
+    rig.port.state.lock().unwrap().fail_write = Some(written + 1);
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert!(rig.storage.pending());
+    for _ in 0..3 {
+        skip(60).await;
+        assert_idle(&rig, &script).await;
+        tick(&rig).await;
+    }
+    assert_eq!(writes(&rig), written + 1);
+    let said = text(&rig).await;
+    assert!(said.starts_with(FAN_CURVE_UNCONFIRMED), "{said}");
+
+    let (rig, script) = unplugged_without_room(saved).await;
+    assert!(refused(&rig, &script, true).await > 0);
+    rig.stop().await;
+    assert_eq!(fans(&rig), [0; 2]);
+    assert!(!rig.storage.outstanding_fan() && !rig.storage.pending());
+}
+
+/// External power returns before the hand-back, or between it and the battery
+/// setting. The first leaves the curve held, and the loop returns its fans. The
+/// second finds nothing held and enters the saved curve again.
+#[tokio::test]
+async fn a_replug_in_the_middle_of_a_hand_back() {
+    let saved = Saved::Battery(1, 3000);
+    let (rig, script) = full_by(saved).await;
+    let ac = rig.port.state.lock().unwrap().actual;
+    unplugged(&rig).await;
+    assert!(refused(&rig, &script, true).await > 0);
+    replug(&rig, ac);
+    tick(&rig).await;
+    observe(&rig, 3).await;
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some(COOL)));
+    skip(1).await;
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_handed_back(&rig, &script).await;
+    rig.stop().await;
+
+    let (rig, script) = full_by(saved).await;
+    unplugged(&rig).await;
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_eq!(fans(&rig), [0; 2]);
+    replug(&rig, ac);
+    tick(&rig).await;
+    observe(&rig, 3).await;
+    assert_eq!((fans(&rig), last_pair(&rig)), ([1; 2], Some([54; 2])));
+    assert!(rolled(&rig));
+    skip(60).await;
+    step(&rig, &script, Some(45), Some(45)).await;
+    assert_eq!(last_pair(&rig), Some(COOL));
+    let said = text(&rig).await;
+    assert!(!said.contains("fan curve stopped"), "{said}");
+    rig.stop().await;
+    assert_eq!(fans(&rig), [0; 2]);
+}
+
+/// A mode chosen over held fans is stored for their return to Automatic. The
+/// loop's return is one, whether the mode was chosen before it or during it.
+#[tokio::test]
+async fn a_mode_chosen_over_the_curve_applies_with_the_loop_s_return() {
+    let custom =
+        json!({"value":5,"lifetime":1,"customPerformance":{"cpu":2,"gpu":0},"gpuClockTuning":null});
+    for (during, mode, selector) in [
+        (false, value(2, 1), 2),
+        (true, value(2, 1), 2),
+        (true, custom, 4),
+    ] {
+        let (rig, script) = if during {
+            let (rig, script) = returning().await;
+            assert_eq!(refused(&rig, &script, false).await, 0);
+            skip(1).await;
+            (rig, script)
+        } else {
+            full().await
+        };
+        let written = writes(&rig);
+        let reply = rig.set(94, mode).await;
+        let said = reply["result"]["message"].as_str().unwrap();
+        assert!(
+            said.contains("will be applied when fans return to Automatic"),
+            "{said}"
+        );
+        assert_eq!(writes(&rig), written);
+        step(&rig, &script, Some(96), Some(80)).await;
+        assert_eq!(device(&rig), ([selector; 2], [0; 2]));
+        assert_handed_back(&rig, &script).await;
+        rig.stop().await;
+    }
+}
+
+/// A mode changed outside OpenBlade is not written over by the hand-back. Its
+/// attempts read and send nothing, end as others do, and the status names the
+/// reason instead of another try. The user's own Automatic still works.
+#[tokio::test]
+async fn a_mode_changed_outside_ends_the_attempts() {
+    let (rig, script) = returning().await;
+    moved(&rig, 2, 1);
+    observe(&rig, 3).await;
+    let at = (used(&rig), writes(&rig));
+    let mut tried = 0;
+    loop {
+        let exchanged = exchanges(&rig);
+        step(&rig, &script, Some(96), Some(80)).await;
+        if exchanges(&rig) == exchanged {
+            break;
+        }
+        tried += 1;
+        assert!(tried <= 40, "the attempts never ended");
+        let said = text(&rig).await;
+        assert!(said.starts_with(FAN_CURVE_CHANGED), "{said}");
+        assert!(!said.contains("try again"), "{said}");
+        skip(30).await;
+    }
+    assert_eq!(tried, 40);
+    assert_eq!((used(&rig), writes(&rig)), at);
+    assert_eq!(device(&rig), ([2; 2], [1; 2]));
+    skip(60).await;
+    assert_idle(&rig, &script).await;
+    observe(&rig, 4).await;
+    let said = text(&rig).await;
+    assert!(said.starts_with(FAN_CURVE_CHANGED), "{said}");
+    let back = rig.request(fan_override(902, Some(0), Value::Null)).await;
+    assert!(confirmed(&back) && fans(&rig) == [0; 2], "{back}");
+    rig.stop().await;
+}
+
+/// Fans something else returned to Automatic are not OpenBlade's any more: the
+/// loop reads and sends nothing, and the status does not promise another try.
+#[tokio::test]
+async fn fans_changed_outside_are_left_alone() {
+    let (rig, script) = returning().await;
+    let selector = device(&rig).0[0];
+    let written = writes(&rig);
+    moved(&rig, selector, 0);
+    observe(&rig, 3).await;
+    skip(30).await;
+    assert_idle(&rig, &script).await;
+    assert_eq!(writes(&rig), written);
+    let said = text(&rig).await;
+    assert!(said.starts_with(FAN_CURVE_CHANGED), "{said}");
+    rig.stop().await;
+}
+
+/// The user's own Automatic after a hand-back ends its message for good: a
+/// later curve that is refused for another reason does not bring it back.
+#[tokio::test]
+async fn a_later_choice_ends_the_hand_back_s_message() {
+    let (rig, script) = full_by(Saved::Profile).await;
+    step(&rig, &script, Some(96), Some(80)).await;
+    assert_handed_back(&rig, &script).await;
+    let back = rig.request(fan_override(902, Some(0), Value::Null)).await;
+    assert!(confirmed(&back), "{back}");
+    // Clearing that override leaves the profile's curve, which is not entered.
+    at_power_read(&rig, 2, |custody| {
+        custody.controller.store(true, Ordering::Release);
+    });
+    let cleared = automatic(&rig, 903).await;
+    assert!(!confirmed(&cleared), "{cleared}");
+    rig.custody.controller.store(false, Ordering::Release);
+    rig.port.state.lock().unwrap().on_power = None;
+    assert_eq!(fans(&rig), [0; 2]);
+    observe(&rig, 5).await;
     let said = text(&rig).await;
     assert!(!said.contains("fan curve stopped"), "{said}");
     rig.stop().await;
