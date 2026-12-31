@@ -268,7 +268,7 @@ function Invoke-OpenBladeLocalDevManifestSigner {
 
     # Signs the manifest with the TPM key and stages it, with the installer, in the
     # fixed inbox. It does not call the broker, which is what installs a package.
-    $arguments = Get-OpenBladeBuildArguments
+    $arguments = Get-OpenBladeToolBuildArguments
     & dotnet run --project (Join-Path $Repository 'build\tools\OpenBlade.LocalDevDeployment.Tool\OpenBlade.LocalDevDeployment.Tool.csproj') `
         @arguments '--' stage --installer $Installer --version $BuildIdentity.Version `
         --source-revision $BuildIdentity.SourceRevision --key-name $TpmKeyName | Out-Host
