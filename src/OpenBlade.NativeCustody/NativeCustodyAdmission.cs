@@ -28,6 +28,7 @@ internal static class NativeCustodyAdmission
     // DeletePending is only the native store's own report: it was deleted and is
     // gone once its last handle closes.
     internal const int SharingViolation = 32, LockViolation = 33, DeletePending = 303, OplockBreakInProgress = 742;
+    private const int FileNotFound = 2, PathNotFound = 3;
     private const int SharingViolationHResult = unchecked((int)0x80070020), LockViolationHResult = unchecked((int)0x80070021);
 
     // Six attempts over about six seconds: long enough for a stopping Service
@@ -72,12 +73,20 @@ internal static class NativeCustodyAdmission
     // Windows did not let this process read the records, or their folders do not
     // have the permissions that they need. The refusal then says nothing about
     // the records themselves, and it can end with a restart. Runtime I/O errors
-    // carry a Win32 code as HRESULT; custody's own have none.
+    // carry a Win32 code as HRESULT; custody's own have none. A missing entry
+    // was read as missing, so it is about the records, and alone it is no access
+    // failure at any depth. Another failure in the chain still is one.
     internal static bool IsAccessFailure(Exception error)
     {
         for (Exception? current = error; current is not null; current = current.InnerException)
         {
-            if (current is UnauthorizedAccessException or Win32Exception || current is IOException && current.HResult >>> 16 == 0x8007) { return true; }
+            int? code = current switch
+            {
+                Win32Exception win32 => win32.NativeErrorCode,
+                IOException when current.HResult >>> 16 == 0x8007 => current.HResult & 0xFFFF,
+                _ => null,
+            };
+            if (current is UnauthorizedAccessException || code is not (null or FileNotFound or PathNotFound)) { return true; }
         }
         return false;
     }

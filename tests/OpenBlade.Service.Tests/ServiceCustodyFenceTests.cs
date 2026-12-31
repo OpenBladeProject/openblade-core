@@ -1,4 +1,8 @@
 using System.ComponentModel;
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+using System.Security.AccessControl;
+using System.Security.Principal;
+#endif
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -53,6 +57,10 @@ public sealed class ServiceCustodyFenceTests : IDisposable
     [InlineData("structural", ControlsOffReason.TakeoverRefused)]
     [InlineData("record", ControlsOffReason.TakeoverRefused)]
     [InlineData("missing", ControlsOffReason.TakeoverRefused)]
+    [InlineData("no file", ControlsOffReason.TakeoverRefused)]
+    [InlineData("no folder", ControlsOffReason.TakeoverRefused)]
+    [InlineData("denied beside a missing one", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("read error", ControlsOffReason.TakeoverRecordsUnavailable)]
     [InlineData("permissions", ControlsOffReason.TakeoverRecordsUnavailable)]
     [InlineData("denied", ControlsOffReason.TakeoverRecordsUnavailable)]
     [InlineData("denied record", ControlsOffReason.TakeoverRecordsUnavailable)]
@@ -65,6 +73,10 @@ public sealed class ServiceCustodyFenceTests : IDisposable
             "structural" => new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "Native startup custody is unresolved."),
             "record" => new InvalidDataException("Native epoch differs from the issued record."),
             "missing" => new IOException("Required immutable transfer evidence is missing."),
+            "no file" => new IOException("Native epoch evidence could not be read.", new FileNotFoundException()),
+            "no folder" => new DirectoryNotFoundException(),
+            "denied beside a missing one" => new FileNotFoundException("The record is missing.", new UnauthorizedAccessException()),
+            "read error" => new IOException("The native epoch path could not be retained: C:\\custody", new Win32Exception(1117)),
             "permissions" => new UnauthorizedAccessException("Native epoch owner or DACL is untrusted."),
             "denied" => new IOException("The native epoch path could not be retained: C:\\custody", new Win32Exception(5)),
             "denied record" => new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "Native startup custody is unresolved.", new UnauthorizedAccessException()),
@@ -156,6 +168,46 @@ public sealed class ServiceCustodyFenceTests : IDisposable
     }
 
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
+    // The same with the store and custody that the Service reads. Windows reports
+    // a missing record by its code, which says nothing about access to it.
+    [Theory]
+    [InlineData("root.bin", 2)]
+    [InlineData("owner", 2)]
+    [InlineData("permissions", null)]
+    public void AMissingRecordInTheStoreIsAboutTheRecords(string damage, int? code)
+    {
+        using var epochs = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = Path.Combine(epochs.Root, "root.bin");
+        epochs.Publish(root, NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
+        epochs.EnsureOwnerStore();
+        switch (damage)
+        {
+            case "root.bin": File.Delete(root); break;
+            case "owner": Directory.Delete(Path.Combine(epochs.Root, "owner"), recursive: true); break;
+            default:
+                var file = new FileInfo(root);
+                FileSecurity security = file.GetAccessControl();
+                security.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.Modify, AccessControlType.Allow));
+                file.SetAccessControl(security);
+                break;
+        }
+        var events = new List<string>();
+        using IHost host = Build(events, () =>
+        {
+            ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()).Dispose();
+            throw new InvalidOperationException("admitted");
+        });
+        var reports = new List<ServiceCustodyFencedException>();
+
+        ServiceHostRun.Run(host, reports.Add, Explain(events));
+
+        ServiceCustodyFencedException fence = Assert.Single(reports);
+        Exception? cause = fence;
+        while (cause is not (null or Win32Exception)) { cause = cause.InnerException; }
+        Assert.Equal(code, (cause as Win32Exception)?.NativeErrorCode);
+        Assert.Equal(code is null ? ControlsOffReason.TakeoverRecordsUnavailable : ControlsOffReason.TakeoverRefused, fence.Reason);
+    }
+
     // Optional mailbox storage that another process holds, here by its anchor's
     // writer lock, is the same contention: retried, then startup fails with
     // one critical reason. It is never adopted as absent storage.

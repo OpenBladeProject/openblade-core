@@ -1282,7 +1282,8 @@ them.
 
 Reason 11 tells the user to install the newest version, because another version
 may have written the records. Reason 12 says to restart the computer and names no
-version: a failure of Windows (`UnauthorizedAccessException`, `Win32Exception` or
+version. A missing record or folder is reason 11, because reading it did not
+fail. Any other failure of Windows (`UnauthorizedAccessException`, `Win32Exception` or
 an `IOException` with a Win32 code, anywhere in the chain) says nothing about the
 records (`NativeCustodyAdmission.IsAccessFailure`).
 
