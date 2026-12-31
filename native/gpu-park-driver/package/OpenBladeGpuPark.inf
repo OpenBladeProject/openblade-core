@@ -1,0 +1,67 @@
+;
+; OpenBladeGpuPark.inf - "parked GPU" driver for a laptop with an NVIDIA GPU, adapted from BladeEco.
+; Copyright (c) 2026 BladeEco Contributors (tech-braxton). MIT License: see LICENSE.txt.
+; Only OpenBlade.GpuPark.exe installs and removes it.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %Provider%
+CatalogFile = OpenBladeGpuPark.cat
+DriverVer = 12/31/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+OpenBladeGpuPark.dll = 1
+
+[Manufacturer]
+%Provider% = Parked, NTamd64.10.0...22000
+
+; Generic on purpose: a GPU, its audio, and anything else on an NVIDIA card. NVIDIA's own GPU driver matches more
+; exactly, so Windows prefers that. For the audio it would prefer this package over its own class driver, so the package
+; must not stay on the PC: OpenBlade adds it when parking, by force, and deletes it when the NVIDIA driver goes back.
+[Parked.NTamd64.10.0...22000]
+%GpuDesc%   = Park, PCI\VEN_10DE&CC_0300
+%GpuDesc%   = Park, PCI\VEN_10DE&CC_0302
+%AudioDesc% = Park, PCI\VEN_10DE&CC_0403
+%OtherDesc% = Park, PCI\VEN_10DE
+
+[Park.NT]
+Include   = WUDFRD.inf
+Needs     = WUDFRD.NT
+CopyFiles = Park.Copy
+
+[Park.Copy]
+OpenBladeGpuPark.dll
+
+[Park.NT.HW]
+Include = machine.inf, WUDFRD.inf
+Needs   = PciD3ColdSupported.HW, WUDFRD.NT.HW
+
+[Park.NT.Services]
+Include = WUDFRD.inf
+Needs   = WUDFRD.NT.Services
+
+[Park.NT.Wdf]
+UmdfService            = OpenBladeGpuPark, Park.Umdf
+UmdfServiceOrder       = OpenBladeGpuPark
+UmdfHostProcessSharing = ProcessSharingDisabled
+
+[Park.Umdf]
+UmdfLibraryVersion = 2.33.0
+ServiceBinary      = %13%\OpenBladeGpuPark.dll
+
+[Strings]
+Provider  = "OpenBlade"
+DiskName  = "OpenBlade parked GPU driver"
+GpuDesc   = "NVIDIA GPU (parked by OpenBlade)"
+AudioDesc = "NVIDIA GPU audio (parked by OpenBlade)"
+OtherDesc = "NVIDIA GPU extra device (parked by OpenBlade)"
+

@@ -180,6 +180,10 @@
       "patterns": ["build/PublishPayloadValidation.ps1", "build/Publish.ps1", "src/OpenBlade.FanStop.Guardian/OpenBlade.FanStop.Guardian.csproj"]
     },
     {
+      "test": "tests/Build.Tests/GpuParkDriver.Tests.ps1",
+      "patterns": ["build/GpuParkDriver.ps1", "build/Publish.ps1", "native/gpu-park-driver/*"]
+    },
+    {
       "test": "tests/Build.Tests/PawnIoPrerequisite.Tests.ps1",
       "patterns": ["build/PawnIoPrerequisite.ps1", "build/Publish.ps1", "build/third-party/PawnIO-NOTICE.txt", "src/OpenBlade.CpuTemperature/OpenBlade.CpuTemperature.csproj", "third_party/LibreHardwareMonitor/*"]
     },

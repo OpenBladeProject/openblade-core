@@ -85,6 +85,8 @@ public interface ISetupPlatform
     Task RemoveBundleOwnershipAsync(CancellationToken cancellationToken);
     Task RestoreDynamicLightingIdentityAsync(CancellationToken cancellationToken);
     Task RemoveDynamicLightingIdentityAsync(CancellationToken cancellationToken);
+    void EnsureParkedGpuIdle();
+    Task RestoreParkedGpuAsync(CancellationToken cancellationToken);
     Task RemoveServiceAsync(CancellationToken cancellationToken);
     Task StopTrayAsync(CancellationToken cancellationToken);
     Task StopSessionAgentAsync(CancellationToken cancellationToken);
@@ -135,6 +137,8 @@ public sealed class SetupCommandRunner(
                         + "Setup stopped before making changes; perform a manual repair or uninstall first.");
                 }
 
+                // The files being replaced include the program that finishes that change.
+                platform.EnsureParkedGpuIdle();
                 progress.Report(SetupProgressCode.EnsureCpuTemperaturePrerequisite);
                 bool rebootRequired = await platform.EnsureCpuTemperaturePrerequisiteAsync(
                     transaction.StagedPayloadDirectory, cancellationToken);
@@ -351,6 +355,8 @@ public sealed class SetupCommandRunner(
                 "This OpenBlade installation is managed by the graphical installer. "
                 + "Use Windows Installed apps or OpenBlade-Setup.exe to remove it.");
         }
+        // First, while everything that can bring the NVIDIA driver back is still installed.
+        await platform.RestoreParkedGpuAsync(cancellationToken);
         progress.Report(SetupProgressCode.RemoveShortcuts);
         await platform.RemoveTrayStartupAsync(cancellationToken);
         await platform.RemoveSessionAgentStartupAsync(cancellationToken);

@@ -33,6 +33,7 @@ $artifacts = [IO.Path]::GetFullPath((Join-Path $repository 'artifacts'))
 . (Join-Path $PSScriptRoot 'InstallerValidation.ps1')
 . (Join-Path $PSScriptRoot 'InstallerPrerequisites.ps1')
 . (Join-Path $PSScriptRoot 'PawnIoPrerequisite.ps1')
+. (Join-Path $PSScriptRoot 'GpuParkDriver.ps1')
 . (Join-Path $PSScriptRoot 'StoreSubmissionValidation.ps1')
 . (Join-Path $PSScriptRoot 'WindowsAppRuntimeNotificationResource.ps1')
 . (Join-Path $PSScriptRoot 'BuildIdentity.ps1')
@@ -58,6 +59,7 @@ $stagingBundle = Join-Path $stagingRoot 'OpenBlade'
 $stagingDeveloperTools = Join-Path $stagingRoot 'OpenBlade.DeveloperTools'
 $stagingGuardian = Join-Path $stagingRoot 'OpenBlade.FanStop.Guardian'
 $stagingCpuTemperature = Join-Path $stagingRoot 'OpenBlade.CpuTemperature'
+$stagingGpuPark = Join-Path $stagingRoot 'OpenBlade.GpuPark'
 $stagingInstallerOutput = Join-Path $stagingRoot 'installer'
 $stagingInstallerUi = Join-Path $stagingRoot 'installer-ui'
 $stagingUpgradeProbeOutput = Join-Path $stagingRoot 'installer-upgrade-probe'
@@ -262,6 +264,10 @@ try {
         $payload $installedPublishArguments
     Invoke-CheckedPublish (Join-Path $repository 'src\OpenBlade.CpuTemperature\OpenBlade.CpuTemperature.csproj') `
         $stagingCpuTemperature $installedPublishArguments
+    Invoke-CheckedPublish (Join-Path $repository 'src\OpenBlade.GpuPark\OpenBlade.GpuPark.csproj') `
+        $stagingGpuPark $installedPublishArguments
+    Add-GuardianPublishPayload -Name 'OpenBlade.GpuPark' -Guardian $stagingGpuPark -Payload $payload
+    Add-GpuParkDriverPayload -Repository $repository -Payload $payload
     Add-CpuTemperaturePublishPayload -Helper $stagingCpuTemperature -Payload $payload
     [void](Copy-OpenBladePawnIoPrerequisite -SourcePath $PawnIoInstallerPath -DestinationDirectory $payload)
     Add-CpuTemperatureLicensePayload -Repository $repository -Payload $payload

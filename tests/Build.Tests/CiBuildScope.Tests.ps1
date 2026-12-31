@@ -376,6 +376,8 @@ foreach ($contractInput in @(
         @{ Path = 'build/Publish.ps1'; Test = 'PawnIoPrerequisite' },
         @{ Path = 'build/third-party/PawnIO-NOTICE.txt'; Test = 'PawnIoPrerequisite' },
         @{ Path = 'src/OpenBlade.CpuTemperature/OpenBlade.CpuTemperature.csproj'; Test = 'PawnIoPrerequisite' },
+        @{ Path = 'build/GpuParkDriver.ps1'; Test = 'GpuParkDriver' },
+        @{ Path = 'native/gpu-park-driver/package/OpenBladeGpuPark.dll'; Test = 'GpuParkDriver' },
         @{ Path = 'third_party/LibreHardwareMonitor/LICENSE'; Test = 'PawnIoPrerequisite' },
         @{ Path = 'build/So6120CompletedAttemptArchive.ps1'; Test = 'So6120CompletedAttemptArchive' },
         @{ Path = 'build/Archive-So6120CompletedDeveloperAttempt.ps1'; Test = 'So6120CompletedAttemptArchive' })) {

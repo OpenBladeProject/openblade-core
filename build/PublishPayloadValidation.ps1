@@ -174,13 +174,14 @@ function Assert-DynamicLightingIdentityAuthoringArtifacts {
 function Add-GuardianPublishPayload {
     param(
         [Parameter(Mandatory)][string]$Guardian,
-        [Parameter(Mandatory)][string]$Payload
+        [Parameter(Mandatory)][string]$Payload,
+        # Other helpers that add only their own program files follow the same rule.
+        [string]$Name = 'OpenBlade.FanStop.Guardian'
     )
 
     # The helper references shared service types, but must never overwrite the
     # independently published service apphost, dependencies or configuration.
-    $owned = @('OpenBlade.FanStop.Guardian.exe', 'OpenBlade.FanStop.Guardian.dll',
-        'OpenBlade.FanStop.Guardian.deps.json', 'OpenBlade.FanStop.Guardian.runtimeconfig.json')
+    $owned = @("$Name.exe", "$Name.dll", "$Name.deps.json", "$Name.runtimeconfig.json")
     $root = [IO.Path]::GetFullPath($Guardian).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $prefix = $root + [IO.Path]::DirectorySeparatorChar
     foreach ($name in $owned) {
@@ -229,6 +230,14 @@ function Assert-ServicePublishPayload {
         'OpenBlade.FanStop.Guardian.dll',
         'OpenBlade.FanStop.Guardian.deps.json',
         'OpenBlade.FanStop.Guardian.runtimeconfig.json',
+        'OpenBlade.GpuPark.exe',
+        'OpenBlade.GpuPark.dll',
+        'OpenBlade.GpuPark.deps.json',
+        'OpenBlade.GpuPark.runtimeconfig.json',
+        'gpu-park-driver\OpenBladeGpuPark.cat',
+        'gpu-park-driver\OpenBladeGpuPark.dll',
+        'gpu-park-driver\OpenBladeGpuPark.inf',
+        'gpu-park-driver\LICENSE.txt',
         'OpenBlade.SessionAgent.exe',
         'OpenBlade.SessionAgent.dll',
         'OpenBlade.SessionAgent.deps.json',
@@ -404,7 +413,7 @@ function Assert-FrameworkDependentProductPayload {
 
     [xml]$properties = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Directory.Build.props')
     $minimumVersion = [string]$properties.Project.PropertyGroup.OpenBladeMinimumDotNetRuntimeVersion
-    foreach ($application in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian', 'OpenBlade.CpuTemperature', 'OpenBlade.SessionAgent', 'OpenBlade.Tray')) {
+    foreach ($application in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian', 'OpenBlade.CpuTemperature', 'OpenBlade.GpuPark', 'OpenBlade.SessionAgent', 'OpenBlade.Tray')) {
         $configurationPath = Join-Path $Payload ($application + '.runtimeconfig.json')
         $configuration = Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
         $options = $configuration.runtimeOptions

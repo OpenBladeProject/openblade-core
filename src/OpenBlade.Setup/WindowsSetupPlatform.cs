@@ -39,7 +39,8 @@ public sealed record WindowsSetupPlatformOptions(
     string? BundleOwnerId = null,
     string? CurrentUserSid = null,
     ISetupGuardianQuiescenceGuard? GuardianQuiescenceGuard = null,
-    IPawnIoPrerequisite? PawnIoPrerequisite = null);
+    IPawnIoPrerequisite? PawnIoPrerequisite = null,
+    ISetupParkedGpu? ParkedGpu = null);
 
 public sealed class WindowsSetupPlatform : ISetupPlatform
 {
@@ -65,6 +66,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private readonly ISetupProgressReporter progressReporter;
     private readonly IDotNetRuntimeAdmission dotNetRuntimeAdmission;
     private readonly IPawnIoPrerequisite pawnIoPrerequisite;
+    private readonly ISetupParkedGpu parkedGpu;
     private readonly string setupExecutablePath;
     private readonly string currentUserSid;
 
@@ -96,6 +98,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         dotNetRuntimeAdmission = options.DotNetRuntimeAdmission
             ?? InstalledDotNetRuntimeAdmission.CreateForCurrentBuild();
         pawnIoPrerequisite = options.PawnIoPrerequisite ?? new PawnIoPrerequisite(new WindowsPawnIoSetupOperations(paths));
+        parkedGpu = options.ParkedGpu ?? new SetupParkedGpu(paths, processOperations);
         setupExecutablePath = options.SetupExecutablePath
             ?? Environment.ProcessPath
             ?? throw new InvalidOperationException("The OpenBlade setup executable path is unavailable.");
@@ -106,6 +109,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     public Task<bool> EnsureCpuTemperaturePrerequisiteAsync(string stagedPayloadDirectory, CancellationToken cancellationToken) =>
         pawnIoPrerequisite.EnsureAsync(stagedPayloadDirectory, cancellationToken);
+
+    public void EnsureParkedGpuIdle() => parkedGpu.EnsureIdle();
+
+    public Task RestoreParkedGpuAsync(CancellationToken cancellationToken) => parkedGpu.RestoreAsync(cancellationToken);
 
     internal static string ResolveCurrentUserSid(string? enrolledUserSid)
     {
