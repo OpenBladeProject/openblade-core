@@ -227,7 +227,7 @@ public sealed class SetupReleasePackageTests : IDisposable
             "changed manifest" => null,
             "changed bundle" => "does not match the signed manifest",
             "another version" => "differs from the original signed upgrade",
-            "too large" => "larger than a release can be",
+            "too large" => "The started file is larger than a release can be",
             _ => null,
         };
         if (reason is not null) { Assert.Contains(reason, line, StringComparison.Ordinal); }
