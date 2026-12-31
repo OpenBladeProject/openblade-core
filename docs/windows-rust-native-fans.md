@@ -726,20 +726,38 @@ A curve step without room is not retried. The temperature may still rise, so the
 loop runs no further step and returns the fans to Automatic, for the first time in
 the same run, under a step's admission. It does the same when a reconciliation's
 change of the saved fans has no room, since nothing follows the curve then. The
-saved fan settings stay.
+saved fan settings stay, and the return carries the saved performance mode, as
+every return does: a mode chosen over held fans waits for it.
+
+An unplug near the end of the segment is such a change where the battery profile
+saves a fixed speed or Maximum. The loop then returns the fans on battery too, and
+a confirmed return owes the unplug's reconciliation again. Nothing is held any
+more, so the record rolls and the battery setting applies a moment later. The
+Automatic fans in between have that one reason; with room the change is direct.
+Below the loop's own limit (see the last point) it does not try, and the status
+says to set the fans to Automatic.
 
 - An attempt that is known to have sent nothing is made again 1, 2, 5, 10 and then
   every 30 seconds after it ended, for as long as the same owner holds the fans.
   Each one has an admission of its own. A run that finds the gate busy is no
   attempt, and the next second tries again.
-- Where the curve is not admitted, the loop waits: beside a controller, in sleep,
-  or at an unknown power source. It goes on when the curve would be admitted again.
+- Beside a controller, in sleep or while another change is still owed, the loop
+  waits, and goes on when the curve would be admitted again. At an unknown or
+  unclassified power source it does try; such an attempt reads the adapter, sends
+  nothing and leaves no row, so it is made again every 30 seconds.
+- A performance mode changed outside OpenBlade is not written over. Those attempts
+  leave no row either, so they end after 40, some 18 minutes. Fans changed outside
+  OpenBlade admit no attempt at all. The status names the reason in both cases
+  and promises no other try.
 - An attempt that may have been submitted is not made again. A look at the fans
   settles it.
 - An attempt refused after its first row leaves two rows. The loop stops while half
-  of the 64 KiB is left, some 25 attempts and ten minutes later. One more return and
-  Stop's handback fit in that half at the largest row, so Automatic, an unplug and
-  Stop still return the fans.
+  of the 64 KiB is left, 35 to 41 attempts and 17 to 20 minutes later in the tests.
+  One more return and Stop's handback fit in that half: 16 rows of at most 2 KB.
+  So Automatic, an unplug and Stop still return the fans.
+- The first attempt may start below that half, where only a user's own refused
+  returns lead. It needs two rows for itself and 16 of the held row's size for the
+  return and Stop after it, some 22 KB with a short curve. With less it is not made.
 
 Until the first attempt that succeeds the fans keep the speed of the last step,
 whatever the temperature. Attempts start about 0, 1, 3, 8, 18, 48 and 78 seconds
@@ -747,8 +765,11 @@ after the refused step, later by what each attempt took (12 seconds at most) and
 up to 1.5 seconds for the loop's own run and the gate.
 
 The status leads with what happened: the fans are back on Automatic, they are not
-back yet and OpenBlade tries again, they could not be returned and keep a fixed
-speed, or the return is not confirmed. The halt ends at the next fan change, which
+back yet and OpenBlade tries again, something outside OpenBlade was changed so it
+leaves them, they could not be returned and keep a fixed speed, or the return is not
+confirmed. The next step it names is the same each time: set the fans to Automatic,
+and restart the laptop if that does not return them. An unconfirmed return names the
+restart alone, since no other command is sent then. The halt ends at the next fan change, which
 rolls the journal first once the fans are back.
 
 A status never says "Thermal settings read." to the curve's user beside a refused
@@ -762,13 +783,12 @@ Deviations from managed:
   power source or performance mode (`NeedsUnavailableOwnedFanHandback`), and
   tries again on every later run, without an end. Native's attempts leave rows, so
   they wait longer each time and end. Native's hand-back is the same write
-  (`RestoreOwnedAutomaticFansCoreAsync`): Automatic under the selector the fans
-  run, with no saved mode carried.
+  (`RestoreOwnedAutomaticFansCoreAsync`), but with the saved performance mode
+  where managed keeps the selector the fans run and applies the mode later.
 - Managed's loop hands curve fans back to Automatic itself when the curve
-  stops being admitted, on battery included. Native's loop writes nothing on
-  battery and leaves the hand-back to the power-source reconciliation, an
-  explicit Automatic request or Stop
-  ([Fans on battery](#fans-on-battery)). Until that reconciliation has
+  stops being admitted, on battery included. Native's loop leaves that to the
+  power-source reconciliation, an explicit Automatic request or Stop
+  ([Fans on battery](#fans-on-battery)), except for a curve without room. Until that reconciliation has
   written, the fans keep their last curve targets.
 - A run that gets no sample within 2 s writes nothing. Once no sample has
   arrived for 10 s, the run treats the CPU as unavailable and writes the

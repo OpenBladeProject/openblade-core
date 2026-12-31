@@ -274,6 +274,9 @@ const ENTRY_BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBla
 /// its first setter leaves two rows, so about thirty of those still leave room
 /// for the next one.
 const RETURN_RESERVE: usize = 64 * 1024;
+/// What a request's own record adds to a held row of the same request: a
+/// curve's targets, Custom's levels and IDs of three digits.
+const ROW_MARGIN: usize = 256;
 /// The rows of Stop's handback: 31, 40 to 43 and 50.
 const HANDBACK_ROWS: usize = 6;
 /// Why `keep_reserves` refuses a change over held fans.
@@ -1201,6 +1204,16 @@ impl Storage {
             s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress))
         })
     }
+    /// Whether the row still open is one of a return to Automatic, the curve
+    /// loop's or a request's.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn return_pending(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.last.as_ref().is_some_and(|e| {
+                !settled(e.progress) && e.fan.as_ref().is_some_and(|fan| !fan.intent.manual())
+            })
+        })
+    }
     /// Whether the journal's last row is not settled and nothing in this
     /// process will settle it, so the controls stay off and the next start
     /// finds the same doubt (`continuity::rows_in_doubt`). Such a row refuses
@@ -2048,21 +2061,35 @@ impl Storage {
         }
         Ok(())
     }
-    /// Whether the curve loop may try the return of the held fans again
-    /// (`curve_loop::Runtime::hand_back_curve`): the two rows of an attempt
-    /// refused before its first setter leave half of `RETURN_RESERVE`, beside
-    /// a live charge's cancel and an owned HyperBoost's exit. That half holds
-    /// one return of ten rows and Stop's six at the largest row, so a request,
-    /// an unplug and Stop still return the fans once the loop has given up.
+    /// Whether the curve loop may try the return of the held fans
+    /// (`curve_loop::Runtime::hand_back_curve`), beside a live charge's cancel
+    /// and an owned HyperBoost's exit. An attempt refused before its first
+    /// setter leaves two rows, and the user's own return must still fit then.
+    ///
+    /// - Another try leaves half of `RETURN_RESERVE`. That half holds one return
+    ///   of ten rows and Stop's six at the largest row (16 x 2 KB), so a request,
+    ///   an unplug and Stop still return the fans once the loop has given up.
+    /// - The `first` try leaves those 16 rows at the size of the held one, some
+    ///   20 KB with a short curve. Only returns that were themselves refused
+    ///   bring the journal below the half before it, and the fans then follow no
+    ///   temperature, so it may go that far. It is not free: two more rows below
+    ///   that line could leave the user's return no room.
     #[cfg(feature = "service-fan-curve-v1")]
-    pub(super) fn another_return_fits(&self) -> io::Result<bool> {
+    pub(super) fn another_return_fits(&self, first: bool) -> io::Result<bool> {
         const REFUSED_ROWS: usize = 2;
+        const RETURN_ROWS: usize = 10;
         let s = self.state.lock().map_err(|_| denied())?;
         let journal = s.journal.as_deref();
         let Some(held) = held_fans(journal)? else {
             return Ok(true);
         };
-        let needed = fan_row(&held)? * REFUSED_ROWS + s.temporary_capacity + RETURN_RESERVE / 2;
+        let row = fan_row(&held)?;
+        let kept = if first {
+            (row + ROW_MARGIN) * (RETURN_ROWS + HANDBACK_ROWS)
+        } else {
+            RETURN_RESERVE / 2
+        };
+        let needed = row * REFUSED_ROWS + s.temporary_capacity + kept;
         Ok(keep_exit_reserve(journal, needed).is_ok() && fits(journal, needed))
     }
     /// Why the journal has no room for an explicit fan request of `requested`
@@ -2078,9 +2105,6 @@ impl Storage {
         manual: bool,
         custom: bool,
     ) -> io::Result<Option<&'static str>> {
-        /// What the request's own record adds to the held row: a curve's
-        /// targets, Custom's levels and IDs of three digits.
-        const MARGIN: usize = 256;
         let s = self.state.lock().map_err(|_| denied())?;
         let journal = s.journal.as_deref();
         let Some(mut held) = held_fans(journal)? else {
@@ -2090,7 +2114,7 @@ impl Storage {
         if let Some(record) = held.fan.as_mut() {
             record.requested = requested.clone();
         }
-        let row = fan_row(&held)? + MARGIN;
+        let row = fan_row(&held)? + ROW_MARGIN;
         // As `FanRecord::setters`: four enter manual fans, which held ones may
         // need once firmware left them, or carry Custom, and two do otherwise.
         let setters = if manual || custom { 4 } else { 2 };
