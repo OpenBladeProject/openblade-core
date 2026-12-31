@@ -1320,16 +1320,26 @@ async fn profile_custom_uses_the_application_levels_when_it_names_them() {
     }
 }
 
+/// The journal of a completed chain, with its last row as wide as the one a
+/// look may close it with instead (`thermal_history::Entry::widest_row`).
+fn settled_chain(rig: &Rig) -> usize {
+    let journal = rig.files.read("thermal-mutation.journal").unwrap().unwrap();
+    let last = rows(rig).pop().unwrap();
+    let mut widest = last.clone();
+    widest["progress"] = json!(90);
+    widest["reconciled"] = json!({"of": 83, "observed": [[208, 0], [208, 0]]});
+    journal.len() + widest.to_string().len() - last.to_string().len()
+}
+
 #[tokio::test]
 async fn custom_reserves_exactly_its_complete_chain_before_prepared() {
     // The reservation covers all ten rows, the two-digit level steps included.
     for request in [custom(1, 0, false), value(SILENT.0, 1)] {
         let rig = rig_at(2, 0, FULL, MemoryFiles::default());
         assert_eq!(rig.set(1, request.clone()).await["result"]["status"], 1);
-        let journal = rig.files.read("thermal-mutation.journal").unwrap().unwrap();
         assert_eq!(
             rig.files.last_reservation.load(Ordering::Acquire),
-            journal.len(),
+            settled_chain(&rig),
             "{request}"
         );
         rig.stop().await;

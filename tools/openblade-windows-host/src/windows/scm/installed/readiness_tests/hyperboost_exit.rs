@@ -122,10 +122,9 @@ async fn each_battery_preset_is_the_restore_pair_a_balanced_read_then_its_own_pa
             );
             // The reservation covers the whole restore chain, two-digit
             // restore steps included.
-            let journal = rig.files.read("thermal-mutation.journal").unwrap().unwrap();
             assert_eq!(
                 rig.files.last_reservation.load(Ordering::Acquire),
-                journal.len(),
+                settled_chain(&rig),
                 "{case}"
             );
             rig.stop().await;
