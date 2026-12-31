@@ -405,6 +405,49 @@ async fn refused_hand_backs_leave_the_user_s_own_return_its_space() {
     }
 }
 
+/// Entering the game again finds no room either and moves no attempt. The
+/// space is judged again before each one: here the user's own refused returns
+/// used up the attempts' half of it.
+#[tokio::test]
+async fn a_user_s_refused_returns_end_the_attempts() {
+    let (rig, script) = returning().await;
+    for seconds in [1, 2, 5, 10, 30] {
+        assert!(refused(&rig, &script, true).await > 0);
+        assert_eq!(wait(&rig), seconds);
+        if seconds < 30 {
+            skip(seconds).await;
+        }
+    }
+    observe(&rig, 3).await;
+    let before = (used(&rig), writes(&rig));
+    report(&rig, 4, Some(r"C:\Tools\Other.exe")).await;
+    report(&rig, 5, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!((used(&rig), writes(&rig)), before);
+    assert!(wait(&rig) > 20);
+    let mut n = 910;
+    while left(&rig) >= RESERVE / 2 {
+        let before = left(&rig);
+        at_power_read(&rig, 2, |custody| {
+            custody.controller.store(true, Ordering::Release);
+        });
+        let back = rig.request(fan_override(n, Some(0), Value::Null)).await;
+        rig.custody.controller.store(false, Ordering::Release);
+        rig.port.state.lock().unwrap().on_power = None;
+        assert!(!confirmed(&back) && left(&rig) < before, "{back}");
+        observe(&rig, u8::try_from(n - 890).unwrap()).await;
+        n += 1;
+    }
+    let said = text(&rig).await;
+    assert!(said.starts_with(FAN_CURVE_HANDING_BACK), "{said}");
+    skip(60).await;
+    assert_idle(&rig, &script).await;
+    let said = text(&rig).await;
+    assert!(said.starts_with(FAN_CURVE_NOT_HANDED_BACK), "{said}");
+    let back = rig.request(fan_override(n, Some(0), Value::Null)).await;
+    assert!(confirmed(&back) && fans(&rig) == [0; 2], "{back}");
+    rig.stop().await;
+}
+
 /// A hand-back whose first setter was not acknowledged is not sent again,
 /// neither by the loop nor for a request, and the status says that the fans
 /// may keep their speed. So is one that was refused before.

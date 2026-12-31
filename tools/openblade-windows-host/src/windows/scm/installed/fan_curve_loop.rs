@@ -620,7 +620,7 @@ impl Runtime {
                     .write_curve(loop_, mailbox, status(), pair, None)
                     .await?;
                 snapshot = stepped.and_then(|stepped| stepped.snapshot);
-                let ended = self.curve_owner().is_none() || over(&request)?;
+                let ended = over(&request)?;
                 let mut tried = loop_.hand_back.borrow_mut();
                 let wait = HAND_BACK_AGAIN[tried.made.min(HAND_BACK_AGAIN.len() - 1)];
                 *tried = HandBack {
