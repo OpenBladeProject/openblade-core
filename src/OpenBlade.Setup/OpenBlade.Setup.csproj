@@ -73,6 +73,11 @@
     <Compile Include="..\OpenBlade.Service\SingleUserSettings.cs" Link="Shared\SingleUserSettings.cs" />
   </ItemGroup>
 
+  <!-- The order of versions, as the app's update check has it. -->
+  <ItemGroup>
+    <Compile Include="..\OpenBlade.Tray.Core\ReleaseVersion.cs" Link="Shared\ReleaseVersion.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <AssemblyMetadata Include="OpenBladeMinimumDotNetRuntimeVersion"
                       Value="$(OpenBladeMinimumDotNetRuntimeVersion)" />

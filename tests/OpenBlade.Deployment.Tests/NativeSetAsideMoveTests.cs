@@ -114,6 +114,20 @@ public sealed class NativeSetAsideMoveTests : IDisposable
         Assert.Equal([Done, First], Names(PrivateMachineData.Store));
     }
 
+    // A Setup with native support looks for an installed native version first.
+    // That must not put the lock back, or the notes are no longer alone.
+    [Fact]
+    public async Task ASetupWithNativeSupportFindsNoVersionAndInstallsNoneBesideTheNotes()
+    {
+        string kept = Begin();
+        Assert.Null(await WindowsNativeInstalledSelection.OpenProductAsync(Trust, CancellationToken.None));
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await WindowsNativeEpochTests.Package(source, nonce: 'b', schema: 2);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WindowsNativeInstalledSelection.OpenProductAsync(LocalDevNativePackageTrust.Default, CancellationToken.None, package));
+        Assert.Contains("damaged records were set aside", refused.Message, StringComparison.Ordinal);
+        AssertMoved(kept);
+    }
+
     // Every place where a crash can stop it. "moved" stops right after the
     // named entry was moved.
     public static TheoryData<string> Stops => ["note written", "note published", "moved " + Epoch, "moved " + Epoch + ".reserved", "moved owner", "moved root.bin",

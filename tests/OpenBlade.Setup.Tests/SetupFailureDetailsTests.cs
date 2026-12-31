@@ -135,6 +135,9 @@ public sealed class SetupFailureDetailsTests
         foreach (string english in (string[])[
             "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.",
             "Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again.",
+            "Setup could not set the records aside now, because a program is using them. Restart Windows and try again.",
+            "OpenBlade is still running, so Setup did not move the records. Restart Windows and try again.",
+            "The records were moved, but Setup could not finish. Restart Windows and try again.",
             "This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again.",
             "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.",
             "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub."])
@@ -143,6 +146,8 @@ public sealed class SetupFailureDetailsTests
             Assert.Equal(cultureName == "en-US", text == english);
             Assert.Equal(text, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), new SetupNativeRecordsRefusedException(text)).Arguments[2]);
         }
+        string moved = SetupStrings.Format("Setup could not move this record: {0}. The records that were moved already are safe. Restart Windows and try again.", @"C:\ProgramData\OpenBlade.NativeEpochs\managed-handoff-bootstrap-v2.bin");
+        Assert.Equal(moved, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), new SetupNativeRecordsRefusedException(moved)).Arguments[2]);
         string deleted = SetupStrings.Format(WindowsNativeEpochFiles.StoreIsBeingDeletedText, @"C:\ProgramData\OpenBlade.NativeEpochs");
         Assert.Equal(cultureName == "en-US", deleted == WindowsNativeEpochFiles.StoreIsBeingDeleted(@"C:\ProgramData\OpenBlade.NativeEpochs").Message);
         Assert.Equal(deleted, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), new InvalidOperationException(deleted)).Arguments[2]);

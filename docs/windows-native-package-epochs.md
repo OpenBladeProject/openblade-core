@@ -1165,8 +1165,9 @@ Service. A native Setup recovers from both.
 A reader that refuses the store says only that it cannot accept it.
 `WindowsNativeStoreExamination` then reads every record once more, changes
 nothing, and notes what it saw in each. One place, `NativeStoreAnswer.Judge`,
-turns those notes into an answer. Nothing acts on that answer yet: Setup, the
-Service and their messages are the same as without it.
+turns those notes into an answer. Only the step that
+[sets records aside](#records-set-aside) acts on it. The Service and every
+message about the refusal are the same as without it.
 
 A record is damaged only when no version can read it. There are three proofs:
 
@@ -1194,7 +1195,7 @@ An error that is none of these is not turned into an answer; it stays an error.
 What a crash can leave of a version that was never selected is no damage, because
 Setup clears it. `set-aside.bin` alone is a move that Setup has not finished; that
 is no damage either. The answer also says whether a run may still be open and whether
-a Fan Stop reservation exists, for the step that will offer to set records aside.
+a Fan Stop reservation exists, for that step.
 
 Some damage cannot be proven, and the answer is then `NotProven`: a journal that
 ends exactly after a row, the last record of a chain that is gone or has another
@@ -1415,12 +1416,68 @@ An install that stopped while it created the store itself leaves only
 
 #### Records set aside
 
-Damaged records can stop every version. The plan is that Setup moves them to a
-kept folder, after a restart and with the user's consent. That Setup step does
-not exist yet. This section describes what it leaves and what the managed
-Service then does.
+Damaged records can stop every version. Setup can then move them to a kept
+folder, after a restart and with the user's yes. The user starts it with
+`OpenBlade.Setup.exe set-records-aside`, which asks in windows. It takes no other
+argument, so a command line cannot answer for the user. Without a window it
+changes nothing and ends with exit code 4.
 
-The store folder stays and holds exactly two files (`NativeSetAsideNote`):
+**No released Setup offers this yet.** It needs the keys of released packages,
+and the product has none, so it says that this installer cannot do it. A released
+managed version trusts no key either and answers `UnknownRelease` for every
+native version it finds. That is right: it cannot prove damage there.
+
+##### When Setup offers it
+
+Every one of these must hold, and Setup asks them again after the restart:
+
+- The answer about the store is `Damaged`. Every other answer refuses.
+- There is no Fan Stop reservation and no guardian.
+- No version that Windows has registered, or that a readable `release.json` in
+  the store names, is newer than this Setup or has a version that it cannot read.
+
+##### The steps
+
+| | Step | If Setup stops after it |
+|---|---|---|
+| | The user says yes to the warning | Nothing has changed |
+| 1a | `set-aside-request.bin` in `%ProgramData%\OpenBlade`: ID, start of Windows, the Service's start type, the damaged file | The next run goes on from here. An install takes the request back |
+| 1b | A registry key that Windows keeps only in memory, with the ID | Same |
+| 1c | The Service is set to Disabled, and that is read back | Same. OpenBlade stays off until then |
+| 1d | The Service is asked to stop. The restart ends one that does not | Same |
+| | The user restarts Windows, runs the command again and says yes to the move | Same |
+| 2a | No program of OpenBlade runs, the locks of the store are free, and the same file is still damaged | Same |
+| 2b | A new folder `%ProgramData%\OpenBlade.NativeSetAside-<id>`, private from its creation | An empty folder may stay. It means nothing |
+| 2c | `set-aside.bin` in the store, under its locks | No version starts. The next run of any kind finishes the move without a question |
+| 2d | Every other entry of the store moves, then `ManagedHandoff` and its files, and `writer.lock` last. Each is one rename on the same volume | Same. Each entry is in exactly one of the two places |
+| 2e | `set-aside-done.bin` | The managed Service may start, with the hold below |
+| 2f | A Service whose program was in the store is removed. Its configuration goes to `removed-service.txt` in the kept folder | The next run repeats this |
+| 2g | The key and the request are deleted | Done. OpenBlade stays off until an installer runs |
+
+**A restart** is proven by two signs together: the key is gone, and Windows
+gives another time for its start (`WindowsBootIdentity`). **Shut down** with
+Fast Startup keeps the key. A changed clock changes only the time. Without both
+signs Setup asks for the restart again.
+
+**The request is taken back** when the user cancels, when a check fails for good,
+when the Service is no longer Disabled after the restart, and by every install.
+Setup then gives the Service its start type back and reads it. If Windows refuses that, the
+message says to set **OpenBlade Service** to Automatic in Windows Services. When
+something only is in the way, such as a program that still runs, the request
+stays, OpenBlade stays off, and the message says so.
+
+An entry that cannot be moved stops the move there, and the message names it.
+Setup never copies, overwrites or deletes a record. **Remove saved data** leaves
+the kept folder and says where it is, in the console and in the setup log.
+
+After the move, do not install an older OpenBlade version. Versions from this one on
+refuse an unfinished move and start with the hold after a finished one. An older
+one can start without looking at the notes.
+
+##### What it leaves
+
+The store folder stays and holds exactly two files (`NativeSetAsideNote`). A Setup
+with native support installs no native version beside them yet:
 
 - `set-aside.bin`: `OpenBlade.NativeSetAside.v1`, a random ID, the UTC time and
   the reason. Setup writes it before it moves anything.
@@ -1428,8 +1485,8 @@ The store folder stays and holds exactly two files (`NativeSetAsideNote`):
   digest of the first file. Setup writes it after the last move.
 
 One file alone, a damaged one or anything beside them keeps the managed Service
-stopped, and the message asks for another run of Setup. Older versions do not
-know the names and refuse the store.
+stopped, and the message asks for another run of Setup. Older versions with a
+reader for the store do not know the names and refuse it.
 
 With both files the managed Service starts, but it does not know how native left
 the laptop. It holds everything (`SetAsideHold`): it reads and shows the real

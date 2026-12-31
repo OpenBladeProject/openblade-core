@@ -1,0 +1,41 @@
+using System.Runtime.InteropServices;
+
+namespace OpenBlade.Setup;
+
+// The questions of SetupRecordsAside.
+internal interface IRecordsAsideWindow
+{
+    // Whether a person can see and answer a window here.
+    bool CanAsk { get; }
+    bool AskToRequest(string damagedFile);
+    // False takes the request back.
+    bool AskToRestart();
+    bool AskToMove();
+    void ShowMoved(string folder);
+    void ShowCancelled();
+}
+
+internal sealed class RecordsAsideWindow : IRecordsAsideWindow
+{
+    private const uint Ok = 0x0, OkCancel = 0x1, YesNo = 0x4, IconError = 0x10, IconWarning = 0x30, IconInformation = 0x40, SecondIsDefault = 0x100, TaskModal = 0x2000;
+    private const int OkAnswer = 1, YesAnswer = 6;
+
+    public bool CanAsk => Environment.UserInteractive;
+
+    public bool AskToRequest(string damagedFile) => Show(SetupStrings.Format("OpenBlade cannot read its records of what it last changed on this laptop. The file {0} is damaged.\n\nIf a newer OpenBlade version exists, install that first.\n\nIf you continue, OpenBlade stops until you restart Windows and start this step again. It then moves the records to a separate folder and keeps them. Your profiles stay.\n\nAfterwards OpenBlade does not know how the fans, charge limit and other settings were left. It changes nothing until you do. Check the fans first. Do not install an older OpenBlade version afterwards.\n\nDo you want to continue?", damagedFile), YesNo | SecondIsDefault | IconWarning) == YesAnswer;
+
+    public bool AskToRestart() => Show(SetupStrings.Get("OpenBlade is off. Restart Windows now. Choose Restart, not Shut down. Then start this step again.\n\nTo leave the records where they are and turn OpenBlade on again, choose Cancel."), OkCancel | IconInformation) == OkAnswer;
+
+    public bool AskToMove() => Show(SetupStrings.Get("Windows has restarted. Setup can now move the damaged records to a separate folder and keep them.\n\nAfterwards OpenBlade changes nothing on this laptop until you do. Check the fans first.\n\nDo you want to move the records?"), YesNo | SecondIsDefault | IconWarning) == YesAnswer;
+
+    public void ShowMoved(string folder) => _ = Show(SetupStrings.Format("The damaged records are now in this folder:\n{0}\n\nNothing was deleted.\n\nOpenBlade is still off. To use it again, run the newest OpenBlade installer. Do not install an older version.", folder), Ok | IconInformation);
+
+    public void ShowCancelled() => _ = Show(SetupStrings.Get("The records were not moved. OpenBlade starts with Windows as before."), Ok | IconInformation);
+
+    internal static void ShowFailure(string message) => _ = Show(message, Ok | IconError);
+
+    private static int Show(string text, uint type) => MessageBox(0, text, SetupStrings.Get("Set damaged records aside"), type | TaskModal);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBox(nint windowHandle, string text, string caption, uint type);
+}

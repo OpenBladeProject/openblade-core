@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using OpenBlade.Contracts;
+using OpenBlade.Platform;
 using OpenBlade.Tray;
 
 namespace OpenBlade.SessionAgent;
@@ -61,7 +62,7 @@ internal static class SnapTapWindowsHookLoop
             }
             if (shouldStop()) { return 0; }
             if (!SnapTapWindowsOwnershipJournal.TryAcquire(SnapTapWindowsOwnershipJournal.DefaultPath,
-                    SnapTapDriverSupervisor.ReadBootIdentity, out var ownership, out DiagnosticFailure? ownershipFailure))
+                    WindowsBootIdentity.Read, out var ownership, out DiagnosticFailure? ownershipFailure))
             {
                 publisher.Publish(SnapTapRuntimeState.RecoveryRequired, ownershipFailure);
                 return 4;

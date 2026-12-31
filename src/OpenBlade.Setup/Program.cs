@@ -82,8 +82,11 @@ try
     platform = new WindowsSetupPlatform(platformOptions);
 #endif
 #if OPENBLADE_NATIVE_STATUS_INTEGRATION
-    using var existingNative = await OpenBlade.NativeCustody.WindowsNativeInstalledSelection.OpenProductAsync(
-        OpenBlade.Deployment.LocalDevNativePackageTrust.Default, CancellationToken.None, incomingNative);
+    // Damaged records have no selection to open, and a move of them is finished first.
+    if (invocation.Command is SetupCommand.Install) { await platform.PrepareRecordsAsideAsync(CancellationToken.None); }
+    using var existingNative = invocation.Command is SetupCommand.SetRecordsAside ? null
+        : await OpenBlade.NativeCustody.WindowsNativeInstalledSelection.OpenProductAsync(
+            OpenBlade.Deployment.LocalDevNativePackageTrust.Default, CancellationToken.None, incomingNative);
     platform.BindExistingNativeSelection(existingNative);
 #endif
     int exitCode = await new SetupCommandRunner(platform,
@@ -104,6 +107,10 @@ catch (Exception exception)
     if (interactiveRequested || interactiveRelay)
     {
         UninstallUserInterface.ShowFailure(exception.Message);
+    }
+    else if (invocation.Command is SetupCommand.SetRecordsAside && Environment.UserInteractive)
+    {
+        RecordsAsideWindow.ShowFailure(exception.Message);
     }
     else
     {

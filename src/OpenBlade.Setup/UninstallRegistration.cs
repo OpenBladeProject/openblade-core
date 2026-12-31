@@ -11,6 +11,8 @@ public sealed record UninstallRegistrationRequest(
 public interface IUninstallRegistration
 {
     bool Exists();
+    // The version in the entry, or null without one.
+    string? ReadVersion() => null;
     void Install(UninstallRegistrationRequest request);
     void Remove();
 }
@@ -25,6 +27,13 @@ internal sealed class WindowsUninstallRegistration : IUninstallRegistration
         using RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using RegistryKey? key = baseKey.OpenSubKey(RegistryPath, writable: false);
         return key is not null;
+    }
+
+    public string? ReadVersion()
+    {
+        using RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using RegistryKey? key = baseKey.OpenSubKey(RegistryPath, writable: false);
+        return key?.GetValue("DisplayVersion") as string;
     }
 
     public void Install(UninstallRegistrationRequest request)

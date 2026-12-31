@@ -24,7 +24,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
     public static TheoryData<string, string, bool> Installs()
     {
         var data = new TheoryData<string, string, bool>();
-        foreach (string records in (string[])["readable", "unreadable", "unknown key", "torn", "an interrupted native install", "an unknown entry", "set aside", "an unfinished move"])
+        foreach (string records in (string[])["readable", "unreadable", "unknown key", "torn", "an interrupted native install", "an unknown entry", "set aside", "a damaged note of a move"])
         {
             foreach (string install in (string[])["first install", "update", "repair"])
             { data.Add(records, install, false); data.Add(records, install, true); }
@@ -57,7 +57,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
             return;
         }
 
-        Assert.Equal(records == "an unfinished move" ? Unfinished : Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
+        Assert.Equal(records == "a damaged note of a move" ? Unfinished : Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
         Assert.Empty(steps);
         Assert.Equal(before, computer.State());
         // The graphical installer then rolls its package back.
@@ -92,7 +92,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
     // An uninstall starts no Service, so it does not read the records.
     [Theory]
     [InlineData("set aside", false)]
-    [InlineData("an unfinished move", true)]
+    [InlineData("a damaged note of a move", true)]
     [InlineData("readable", false)]
     [InlineData("unreadable", false)]
     [InlineData("unreadable", true)]
@@ -242,9 +242,9 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
                     File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.FileName), Note.Encode());
                     File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.DoneFileName), Note.EncodeDone());
                     break;
-                case "an unfinished move":
+                case "a damaged note of a move":
                     File.Delete(current);
-                    File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.FileName), Note.Encode());
+                    File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.FileName), Note.Encode()[..^1]);
                     break;
                 case "unknown key": computer.ManagedTrust = RefusingNativePackageAuthenticator.Instance; break;
             }

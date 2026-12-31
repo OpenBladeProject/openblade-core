@@ -118,6 +118,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         false;
 #endif
     internal Action<TimeSpan>? NativeRecordsWait { get; set; }
+    // The keys that may set damaged records aside. No product Setup has any yet.
+    internal INativePackageAuthenticator? ReleaseTrust { get; set; }
+    internal IRecordsAsideWindow RecordsAsideWindow { get; set; } = new RecordsAsideWindow();
+    internal ISetupRestartSigns RestartSigns { get; set; } = new WindowsSetupRestartSigns();
+    internal string OwnVersion { get; set; } = OpenBladeProductVersion.Read(typeof(WindowsSetupPlatform).Assembly);
     private NativeStorePresence nativeStore = NativeStorePresence.Absent;
     internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
@@ -395,6 +400,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         { throw new SetupNativeRecordsRefusedException(refusal); }
     }
 
+    internal static string SetAsideUnfinishedText =>
+        SetupStrings.Get("Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again.");
+
     private string? DescribeUnreadNativeRecords(CancellationToken cancellationToken)
     {
         try
@@ -421,7 +429,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), refused);
             // First, because the records that are still there may name a version.
             if (refused.InnerException is NativeSetAsideUnfinishedException)
-            { return SetupStrings.Get("Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again."); }
+            { return SetAsideUnfinishedText; }
             if (HoldsFencingSelection())
             { return SetupStrings.Get("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again."); }
             if (ManagedServiceTrustsMore && refused.InnerException is NativePackageTrustRefusedException) { return null; }
@@ -454,6 +462,24 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private bool IsManagedService(SetupCandidateServiceObservation observed) =>
         observed.ServiceType == 0x10 && observed.StartType == 2 && observed.Account == "LocalSystem"
         && observed.CommandLine == $"\"{ManagedServicePath}\"";
+
+    // Before anything opens the native store or changes the installation.
+    public Task PrepareRecordsAsideAsync(CancellationToken cancellationToken) => RecordsAside.PrepareInstallAsync(cancellationToken);
+
+    public Task<int> SetRecordsAsideAsync(CancellationToken cancellationToken) => RecordsAside.RunAsync(RecordsAsideWindow, cancellationToken);
+
+    private SetupRecordsAside RecordsAside => new(new(
+        paths, new SetAsideServiceSwitch(serviceControl, ReadInstalledServiceAsync), serviceControl, processOperations, guardianQuiescenceGuard, RestartSigns,
+        OpenStore: () => ReadNativeStore(paths.NativeStoreDirectory),
+        OpenFolder: folder => OpenProtectedFolder(folder),
+        ProtectMachineData: token => ProtectMachineDataAsync(token, includeDescendants: false),
+        EndTrayAndAgent: async token =>
+        {
+            await StopTrayAsync(token);
+            await StopSessionAgentAsync(token);
+        },
+        RegisteredVersions: () => ((string?[])[bundleOwnershipRegistration.Capture()?.InstalledVersion, uninstallRegistration.ReadVersion()]).OfType<string>(),
+        ReleaseTrust, OwnVersion, TimeProvider.System));
 
     // A guardian ends by itself when its Service stops. While the Service runs,
     // only the checks after its stop can tell whether one stayed, but a
@@ -1279,6 +1305,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         guardianQuiescenceGuard.EnsureClear();
         DeleteOwnedDirectoryIfPresent(paths.MachineDataDirectory, paths.MachineDataRoot);
         DeleteOwnedDirectoryIfPresent(paths.UserDataDirectory, paths.UserDataRoot);
+        SetupRecordsAside.ReportKept(paths);
         return Task.CompletedTask;
     }
 

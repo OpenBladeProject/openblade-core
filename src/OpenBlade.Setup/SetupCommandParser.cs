@@ -5,6 +5,9 @@ public enum SetupCommand
     Install,
     Uninstall,
     UninstallAndPurge,
+    // Asks the user in windows. It takes no other argument, so that no command
+    // line can say yes for the user.
+    SetRecordsAside,
 }
 
 public readonly record struct SetupInvocation(
@@ -17,6 +20,8 @@ public readonly record struct SetupInvocation(
 
 public static class SetupCommandParser
 {
+    internal const string SetRecordsAsideCommand = "set-records-aside";
+
     public static bool TryParseInvocation(
         IReadOnlyList<string> arguments,
         out SetupInvocation invocation)
@@ -43,6 +48,13 @@ public static class SetupCommandParser
                 ProgressPipeName: installProgressPipe,
                 BundleOwnerId: installBundleOwnerId,
                 LogPath: installLogPath);
+            return true;
+        }
+
+        if (arguments.Count == 1
+            && string.Equals(arguments[0], SetRecordsAsideCommand, StringComparison.OrdinalIgnoreCase))
+        {
+            invocation = new(SetupCommand.SetRecordsAside, BundleManaged: false);
             return true;
         }
 

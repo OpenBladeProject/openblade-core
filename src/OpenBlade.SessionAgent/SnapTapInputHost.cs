@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using OpenBlade.Contracts;
+using OpenBlade.Platform;
 using OpenBlade.ProcessArguments;
 using OpenBlade.Tray;
 
@@ -176,7 +177,7 @@ internal static class SnapTapInputHost
                     if (backend == KeyboardInputBackend.WindowsHook)
                     {
                         DiagnosticFailure? driverOwnershipFailure = InspectWindowsDriverOwnership(
-                            Path.GetDirectoryName(preferencesPath)!, SnapTapDriverSupervisor.ReadBootIdentity);
+                            Path.GetDirectoryName(preferencesPath)!, WindowsBootIdentity.Read);
                         if (driverOwnershipFailure is not null)
                         {
                             using var publisher = new SnapTapStatusPublisher(backend: backend);
@@ -187,7 +188,7 @@ internal static class SnapTapInputHost
                     }
                     if ((features & KeyboardDriverFeatures.SnapTap) != 0
                         && !SnapTapWindowsOwnershipJournal.ReconcilePrior(SnapTapWindowsOwnershipJournal.DefaultPath,
-                            SnapTapDriverSupervisor.ReadBootIdentity, out DiagnosticFailure? ownershipFailure))
+                            WindowsBootIdentity.Read, out DiagnosticFailure? ownershipFailure))
                     {
                         using var publisher = new SnapTapStatusPublisher(backend: backend);
                         publisher.Publish(SnapTapRuntimeState.RecoveryRequired, ownershipFailure);

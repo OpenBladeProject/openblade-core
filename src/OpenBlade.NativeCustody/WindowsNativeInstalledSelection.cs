@@ -38,6 +38,13 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             case NativeStorePresence.Present or NativeStorePresence.Unreadable: break;
             default: throw new UnreachableException();
         }
+        // Opening the store for Setup would put its lock back beside the notes,
+        // and then they are not alone. A native version that starts with the
+        // hold does not exist yet.
+        if (WindowsNativeEpochFiles.Present(Path.Combine(productRoot, NativeSetAsideNote.FileName)))
+        {
+            return incoming is null ? null : throw new InvalidOperationException("This version of OpenBlade cannot be installed on this computer, because damaged records were set aside here. Nothing was changed.");
+        }
         var files = WindowsNativeEpochFiles.OpenProductForSetup(productRoot);
         try { return await RecoverAndOpenForSetupAsync(trust, files, token, incoming); }
         catch { files.Dispose(); throw; }

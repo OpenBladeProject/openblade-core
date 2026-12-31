@@ -1,7 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -9,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 using OpenBlade.Contracts;
+using OpenBlade.Platform;
 using OpenBlade.Tray;
 
 namespace OpenBlade.SessionAgent;
@@ -145,24 +144,7 @@ internal sealed class WindowsThxAudioProvisioningPlatform : IThxAudioProvisionin
         return Snapshot(true, false);
     }
 
-    public string ReadBootIdentity()
-    {
-        using var query = new ManagementObjectSearcher("SELECT LastBootUpTime FROM Win32_OperatingSystem");
-        query.Options.Timeout = TimeSpan.FromSeconds(2);
-        using ManagementObjectCollection results = query.Get();
-        foreach (ManagementBaseObject result in results)
-        {
-            using (result)
-            {
-                if (result["LastBootUpTime"] is string value && !string.IsNullOrWhiteSpace(value))
-                {
-                    return ManagementDateTimeConverter.ToDateTime(value).ToUniversalTime()
-                        .ToString("O", CultureInfo.InvariantCulture);
-                }
-            }
-        }
-        throw new InvalidOperationException("Windows boot identity is unavailable.");
-    }
+    public string ReadBootIdentity() => WindowsBootIdentity.Read();
 
     public IThxAudioProvisioningJournal OpenJournal()
     {

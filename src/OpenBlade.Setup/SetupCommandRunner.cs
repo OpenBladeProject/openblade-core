@@ -79,6 +79,12 @@ public interface ISetupPlatform
 {
     string CurrentUserSid { get; }
     SetupServiceTransition ServiceTransition => SetupServiceTransition.Unchanged;
+    // The first step of an install. It finishes a move of damaged records that
+    // was begun, or refuses while it cannot, and takes back one that was only
+    // requested.
+    Task PrepareRecordsAsideAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    // Asks the user and sets damaged records aside. Returns the exit code.
+    Task<int> SetRecordsAsideAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     // Runs before the first change. Refuses a Fan Stop guardian or reservation
     // that nothing in this run can end, so the computer stays as it was.
     Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -155,7 +161,7 @@ public sealed class SetupNativeRecordsClosedException(string? nextStep = null, E
 
 // Setup stopped before its first change, because its managed Service would not
 // start beside the native records. Its message is a complete next step.
-internal sealed class SetupNativeRecordsRefusedException(string message) : InvalidOperationException(message);
+internal sealed class SetupNativeRecordsRefusedException(string message, Exception? cause = null) : InvalidOperationException(message, cause);
 
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
@@ -183,14 +189,16 @@ public sealed class SetupCommandRunner(
         {
             Console.Error.WriteLine(
                 "Usage: OpenBlade.Setup.exe install | OpenBlade.Setup.exe uninstall "
-                + "[--purge | --recover-orphaned-bundle]");
+                + "[--purge | --recover-orphaned-bundle] | OpenBlade.Setup.exe " + SetupCommandParser.SetRecordsAsideCommand);
             return 2;
         }
 
         SetupCommand command = invocation.Command;
+        if (command == SetupCommand.SetRecordsAside) { return await platform.SetRecordsAsideAsync(cancellationToken); }
         if (command == SetupCommand.Install)
         {
             progress.Report(SetupProgressCode.InspectPayload);
+            await platform.PrepareRecordsAsideAsync(cancellationToken);
             await platform.RequireNoStrandedGuardianAsync(cancellationToken);
             await using ISetupPayloadTransaction transaction =
                 await platform.StagePayloadAsync(cancellationToken);

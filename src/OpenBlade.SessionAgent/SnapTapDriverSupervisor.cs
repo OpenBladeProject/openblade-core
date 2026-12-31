@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Management;
 using System.Text.Json;
 using OpenBlade.Contracts;
+using OpenBlade.Platform;
 using OpenBlade.Tray;
 
 namespace OpenBlade.SessionAgent;
@@ -80,7 +80,7 @@ internal static class SnapTapDriverSupervisor
             string journal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "OpenBlade", features.HasFlag(KeyboardDriverFeatures.SnapTap)
                     ? "snaptap-driver-ownership.json" : "function-row-driver-ownership.json");
-            string boot = ReadBootIdentity();
+            string boot = WindowsBootIdentity.Read();
             // An interrupted supervisor cannot establish ownership from coincidentally
             // matching global records. Only its own durable journal and worker evidence
             // can release that case automatically; otherwise it waits for explicit recovery.
@@ -942,24 +942,6 @@ internal static class SnapTapDriverSupervisor
         RazerSnapTapAdmissionFailure.ManualDriverSetupRequired => 7,
         _ => 3,
     };
-
-    internal static string ReadBootIdentity()
-    {
-        using var query = new ManagementObjectSearcher("SELECT LastBootUpTime FROM Win32_OperatingSystem");
-        query.Options.Timeout = TimeSpan.FromSeconds(2);
-        using ManagementObjectCollection results = query.Get();
-        foreach (ManagementBaseObject result in results)
-        {
-            using (result)
-            {
-                if (result["LastBootUpTime"] is string value && !string.IsNullOrWhiteSpace(value))
-                {
-                    return ManagementDateTimeConverter.ToDateTime(value).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-                }
-            }
-        }
-        throw new InvalidOperationException("Windows boot identity is unavailable.");
-    }
 
     // SupervisorProcessId and CreatedAt identify the writer; journals from earlier
     // builds lack them and keep the explicit-retry-only behavior. Latched records a

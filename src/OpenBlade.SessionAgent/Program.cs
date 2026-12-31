@@ -279,7 +279,7 @@ internal static class Program
                 using var driverDemand = new RazerKeyboardDriverPreferenceSource(specialKeyBindings);
                 SnapTapProcessCoordinator? keyboardDriver = null;
                 DiagnosticFailure? functionRowStartupFailure = WindowsFunctionRowOwnershipGuard.InspectStartup(
-                    Path.GetDirectoryName(preferencesPath)!, SnapTapDriverSupervisor.ReadBootIdentity);
+                    Path.GetDirectoryName(preferencesPath)!, WindowsBootIdentity.Read);
                 object functionRowGuardSync = new();
                 KeyboardInputBackend ReadEffectiveFunctionRowBackend() => WindowsFunctionRowOwnershipGuard.SelectBackend(
                     specialKeyBindings.FunctionRowBackend, keyboardDriver?.CanTransferFunctionRowOwnership != false,
@@ -291,7 +291,7 @@ internal static class Program
                     lock (functionRowGuardSync)
                     {
                         Volatile.Write(ref functionRowStartupFailure, WindowsFunctionRowOwnershipGuard.InspectStartup(
-                            Path.GetDirectoryName(preferencesPath)!, SnapTapDriverSupervisor.ReadBootIdentity));
+                            Path.GetDirectoryName(preferencesPath)!, WindowsBootIdentity.Read));
                     }
                 }
                 KeyboardDriverFeatures driverPublicationFeatures = driverDemand.RequestedFeatures;

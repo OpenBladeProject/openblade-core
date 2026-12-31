@@ -257,7 +257,7 @@ public sealed class SetupCommandRunnerTests
     }
 
     // Other tests run at the same time and write to the same trace.
-    private sealed class TraceOfThisTest : TraceListener
+    internal sealed class TraceOfThisTest : TraceListener
     {
         private readonly AsyncLocal<bool> here = new() { Value = true };
         internal List<string> Lines { get; } = [];
