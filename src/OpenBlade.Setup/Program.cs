@@ -82,6 +82,7 @@ try
     platform = new WindowsSetupPlatform(platformOptions);
 #endif
 #if OPENBLADE_NATIVE_STATUS_INTEGRATION
+    using var run = platform.EnterRun();
     // Damaged records have no selection to open, and a move of them is finished first.
     if (invocation.Command is SetupCommand.Install) { await platform.PrepareRecordsAsideAsync(CancellationToken.None); }
     OpenBlade.NativeCustody.WindowsNativeInstalledSelection? opened = null;

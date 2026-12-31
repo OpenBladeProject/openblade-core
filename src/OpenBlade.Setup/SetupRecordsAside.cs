@@ -18,7 +18,8 @@ internal sealed record SetupRecordsAsideParts(
     Func<string, WindowsNativeEpochFiles> OpenFolder,
     // Creates OpenBlade's own folder, or gives it its rights again.
     Func<CancellationToken, Task> ProtectMachineData,
-    // Asks the installed Tray and Session Agent to end, and waits for that.
+    // Asks every Tray and Session Agent of this installation to end, also those
+    // of a native version, and waits for that.
     Func<CancellationToken, Task> EndTrayAndAgent,
     // Every version that Windows has registered for OpenBlade.
     Func<IEnumerable<string>> RegisteredVersions,
@@ -60,6 +61,9 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         .Append("OpenBlade.Tray").Append(SetupGuardianQuiescenceGuard.ProcessName).Distinct(StringComparer.OrdinalIgnoreCase)];
     private readonly SetAsideRequestFile requests = new(parts.Paths.MachineDataDirectory, parts.OpenFolder);
     private readonly SetAsideServiceSwitch service = parts.Service;
+    // The kept folder, once this install or uninstall has finished a begun move.
+    // No later failure may say that nothing was changed.
+    private string? movedHere;
 
     // The user asked for it. Every change waits for an answer in a window.
     internal async Task<int> RunAsync(IRecordsAsideWindow window, CancellationToken token)
@@ -71,7 +75,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         }
         if (await FinishBegunAsync(token) is { } finished)
         {
-            return ShowMoved(finished, window);
+            return await ShowMovedAsync(finished, window, token);
         }
         if (requests.Exists)
         {
@@ -100,6 +104,20 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         }
     }
 
+    // For an uninstall, before its first change: it removes folders that a begun
+    // move still needs. True when the move is over, which can have removed the
+    // Service.
+    internal async Task<bool> FinishBeforeUninstallAsync(CancellationToken token)
+    {
+        try { return await FinishBegunAsync(token) is not null; }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            DiagnosticTrace.TraceException(nameof(SetupRecordsAside), nameof(FinishBeforeUninstallAsync), failure);
+            throw new SetupNativeRecordsRefusedException(SetupStrings.Format("OpenBlade was not removed, because Setup has not finished moving its damaged records. {0}",
+                failure is SetupRecordsAsideException ? failure.Message : SetupStrings.Get("Restart Windows and try again.")), failure);
+        }
+    }
+
     internal async Task TakeBackRequestAsync(CancellationToken token)
     {
         if (requests.Exists) { await TakeBackAsync(requests.Read(), token); }
@@ -110,6 +128,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
     // refusedRecords: this Setup stopped because of the native records.
     internal async Task<Exception> ExplainAsync(Exception failure, bool refusedRecords, CancellationToken token)
     {
+        if (movedHere is { } moved) { return ExplainMoved(moved, failure); }
         try
         {
             // The next install finishes a move that was begun, and says so itself.
@@ -131,13 +150,24 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         return failure;
     }
 
+    // The refusals about the records were written for a Setup that changed nothing.
+    private static SetupNativeRecordsRefusedException ExplainMoved(string kept, Exception failure)
+    {
+        if (failure is NativeVersionAfterSetAsideException)
+        { return new(SetupStrings.Format("Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now. This version of OpenBlade cannot be installed after such a move. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.", kept), failure); }
+        string moved = SetupStrings.Format("Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now, because Setup could not finish after that. Try again.", kept);
+        return new(failure is SetupNativeRecordsRefusedException ? moved : SetupStrings.Format("{0} Reason: {1}", moved, failure.Message), failure);
+    }
+
     // Only a Setup with Release trust can go on, so only that one offers it.
     private SetupNativeRecordsRefusedException Refused(string message, SetupRecordsState state, Exception? cause = null) =>
         new(message, cause) { Records = parts.ReleaseTrust is null ? null : state };
 
     // A Service that somebody turned on again ends the request.
-    private async Task<bool> IsWaitingAsync(CancellationToken token) =>
-        requests.Exists && await service.ReadAsync(token) is null or { StartType: SetAsideServiceSwitch.Disabled };
+    private async Task<bool> IsWaitingAsync(CancellationToken token) => requests.Exists && await IsOffAsync(token);
+
+    private async Task<bool> IsOffAsync(CancellationToken token) =>
+        await service.ReadAsync(token) is null or { StartType: SetAsideServiceSwitch.Disabled };
 
     private async Task<int> RequestAsync(IRecordsAsideWindow window, CancellationToken token)
     {
@@ -192,7 +222,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         }
         if (kept is null) { return await CancelAsync(request, window, token); }
         await CompleteAsync(kept, token);
-        return ShowMoved(kept, window);
+        return await ShowMovedAsync(kept, window, token);
     }
 
     // The kept folder, or null when the user says no.
@@ -211,10 +241,12 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         return Cancelled;
     }
 
-    private int ShowMoved(string kept, IRecordsAsideWindow window)
+    // A later run finds the move over, and OpenBlade may be on again.
+    private async Task<int> ShowMovedAsync(string kept, IRecordsAsideWindow window, CancellationToken token)
     {
+        bool off = await IsOffAsync(token);
         parts.Progress.Report(SetupProgressCode.RecordsMoved, kept);
-        window.ShowMoved(kept);
+        window.ShowMoved(kept, off);
         return 0;
     }
 
@@ -224,13 +256,19 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
     {
         var (begun, kept) = ReadNotes();
         if (kept is null) { return null; }
+        // The request goes last. While it is there, OpenBlade is still off.
+        bool finishes = begun || requests.Exists;
         if (begun)
         {
             await RequireNothingRunsAsync(token);
+            // An uninstall by an older Setup can have removed it, with the records in
+            // it. One that is there but cannot be opened stops the move.
+            if (!WindowsNativeEpochFiles.IsPresentDirectory(parts.Paths.MachineDataDirectory)) { await parts.ProtectMachineData(token); }
             kept = Move(WindowsNativeSetAside.Finish, null);
-            Report(SetupStrings.Format("The damaged records of OpenBlade are now in this folder: {0}. Nothing was deleted.", kept));
         }
+        if (finishes) { Report(SetupStrings.Format("The damaged records of OpenBlade are now in this folder: {0}. Nothing was deleted.", kept)); }
         await CompleteAsync(kept, token);
+        if (finishes) { movedHere = kept; }
         return kept;
     }
 
@@ -333,6 +371,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         { Verdict: NativeStoreVerdict.AnotherVersion } => new(SetupStrings.Get("These records belong to another OpenBlade version, which may still read them. Setup did not move them. Install the newest OpenBlade version.")),
         { Verdict: NativeStoreVerdict.UnknownRelease } => new(SetupStrings.Get("These records belong to an OpenBlade version that this installer does not know. Setup did not move them. Install the newest OpenBlade version. A development version needs its own tools.")),
         { Verdict: NativeStoreVerdict.Held } => Later(answer.Error),
+        { Verdict: NativeStoreVerdict.DamagedNote } => new(WindowsSetupPlatform.SetAsideNoteDamagedText),
         { Verdict: NativeStoreVerdict.Unreadable } => new(SetupStrings.Get("Windows could not read the records, so Setup cannot tell whether they are damaged. Setup did not move them. Restart Windows. If this message returns, check the disk for errors."), cause: answer.Error),
         { Verdict: not NativeStoreVerdict.Damaged } => new(SetupStrings.Get("Setup found no damaged records and did not move anything.")),
         { FanStop: not NativeFanStopReservation.None } => new(SetupStrings.Get("The Stop fans feature has not finished, so Setup did not move the records. Restart Windows. If this message returns, report it on GitHub.")),
@@ -359,8 +398,8 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         }
     }
 
-    // The Service is off, so nothing starts again meanwhile. A native program is
-    // never asked to end.
+    // The Service is off, so nothing starts again meanwhile. A Service or a
+    // guardian is never asked to end here: the restart ended them.
     private async Task RequireNothingRunsAsync(CancellationToken token)
     {
         await service.DisableAsync(token);

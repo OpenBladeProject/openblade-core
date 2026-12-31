@@ -57,7 +57,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
             return;
         }
 
-        Assert.Equal(records == "a damaged note of a move" ? Unfinished : Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
+        Assert.Equal(records == "a damaged note of a move" ? WindowsSetupPlatform.SetAsideNoteDamagedText : Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
         Assert.Empty(steps);
         Assert.Equal(before, computer.State());
         // The graphical installer then rolls its package back.
@@ -89,7 +89,8 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         Assert.Equal(before, computer.State());
     }
 
-    // An uninstall starts no Service, so it does not read the records.
+    // An uninstall starts no Service, so it does not read the records. It reads
+    // Setup's own notes, because it finishes a move that was begun.
     [Theory]
     [InlineData("set aside", false)]
     [InlineData("a damaged note of a move", true)]
@@ -111,7 +112,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         Assert.Null(computer.Windows.ServicePath);
         Assert.Empty(computer.ProgramFilesEntries());
         Assert.Equal(native, computer.NativeRecords());
-        Assert.Equal(reads, computer.RecordReads);
+        Assert.Equal(reads + (records is "set aside" or "a damaged note of a move" ? 1 : 0), computer.RecordReads);
         computer.RequireSavedDataUntouched();
     }
 

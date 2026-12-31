@@ -79,9 +79,14 @@ public interface ISetupPlatform
 {
     string CurrentUserSid { get; }
     SetupServiceTransition ServiceTransition => SetupServiceTransition.Unchanged;
+    // Until this is disposed, no other Setup runs. Refuses while one does.
+    IDisposable? EnterRun() => null;
     // The first step of an install. It finishes a move of damaged records that
     // was begun, or refuses while it cannot.
     Task PrepareRecordsAsideAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    // The same for an uninstall. True when what Setup read of the installation
+    // before may have changed.
+    Task<bool> FinishRecordsAsideAsync(CancellationToken cancellationToken) => Task.FromResult(false);
     // Takes back a move that was only requested. OpenBlade is on again.
     Task TakeBackRecordsRequestAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     // The failure to report for an install or uninstall that failed. It says why
@@ -201,6 +206,7 @@ public sealed class SetupCommandRunner(
             return 2;
         }
 
+        using var run = platform.EnterRun();
         if (invocation.Command == SetupCommand.SetRecordsAside) { return await platform.SetRecordsAsideAsync(cancellationToken); }
         try { return await RunAsync(invocation, cancellationToken); }
         catch (Exception failure) when (failure is not OperationCanceledException)
@@ -513,6 +519,10 @@ public sealed class SetupCommandRunner(
                 "This OpenBlade installation is managed by the graphical installer. "
                 + "Use Windows Installed apps or OpenBlade-Setup.exe to remove it.");
         }
+        // The user agreed to this move, and the removal would take away what it
+        // still needs. It also removes a native Service.
+        if (await platform.FinishRecordsAsideAsync(cancellationToken))
+        { uninstallLifecycle = await platform.CaptureInstallLifecycleStateAsync(cancellationToken); }
         // After the superseded bundle above, which a newer native bundle runs
         // to remove the managed one it replaced.
         if (uninstallLifecycle.Service.Kind == SetupServicePredecessorKind.UnopenedNative)

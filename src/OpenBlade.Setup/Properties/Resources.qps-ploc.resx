@@ -101,10 +101,10 @@ Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value
 
 Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
+  <data name="OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;.&#xA;&#xA;To leave the records where they are, choose Cancel. OpenBlade then starts as before when you restart Windows." xml:space="preserve">
     <value>[!! OpenBlade ís óff. Chóósé ÓK, thén réstárt Windows. Úsé Réstárt, nót Shút dówn. Thén rún thís ínstállér ágáín. Whén ít stóps, chóósé "Móvé dámágéd récórds".
 
-Tó léávé thé récórds whéré théý áré ánd túrn OpenBlade ón ágáín, chóósé Cáncél. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+Tó léávé thé récórds whéré théý áré, chóósé Cáncél. OpenBlade thén stárts ás béfóré whén ýóú réstárt Windows. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="Windows has restarted. Setup can now move the damaged records to a separate folder and keep them. Nothing is deleted.&#xA;&#xA;Afterwards OpenBlade changes nothing on this laptop until you tell it to. When it is on again, check the fans first.&#xA;&#xA;Do you want to move the records?" xml:space="preserve">
     <value>[!! Windows hás réstártéd. Sétúp cán nów móvé thé dámágéd récórds tó á sépáráté fóldér ánd kéép thém. Nóthíng ís délétéd.
@@ -121,8 +121,8 @@ Nóthíng wás délétéd.
 
 OpenBlade ís stíll óff. Tó úsé ít ágáín, rún thé néwést OpenBlade ínstállér. Dó nót ínstáll án óldér vérsíón. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="The records were not moved. OpenBlade starts with Windows as before." xml:space="preserve">
-    <value>[!! Thé récórds wéré nót móvéd. OpenBlade stárts wíth Windows ás béfóré. ~~~~~~~~~~~~~~ !!]</value>
+  <data name="The records were not moved. OpenBlade starts as before when you restart Windows." xml:space="preserve">
+    <value>[!! Thé récórds wéré nót móvéd. OpenBlade stárts ás béfóré whén ýóú réstárt Windows. ~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="{0} OpenBlade starts with Windows as before." xml:space="preserve">
     <value>[!! {0} OpenBlade stárts wíth Windows ás béfóré. ~~~~~~~ !!]</value>
@@ -181,10 +181,10 @@ OpenBlade ís stíll óff. Tó úsé ít ágáín, rún thé néwést OpenBlade 
   <data name="OpenBlade {0} was installed on this computer, and this installer is older. Setup did not move the records. Use the newest OpenBlade installer." xml:space="preserve">
     <value>[!! OpenBlade {0} wás ínstálléd ón thís cómpútér, ánd thís ínstállér ís óldér. Sétúp díd nót móvé thé récórds. Úsé thé néwést OpenBlade ínstállér. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="{0} OpenBlade stays off until then.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
+  <data name="{0} OpenBlade stays off until then.&#xA;&#xA;To leave the records where they are, choose Cancel. OpenBlade then starts as before when you restart Windows." xml:space="preserve">
     <value>[!! {0} OpenBlade stáýs óff úntíl thén.
 
-Tó léávé thé récórds whéré théý áré ánd túrn OpenBlade ón ágáín, chóósé Cáncél. ~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+Tó léávé thé récórds whéré théý áré, chóósé Cáncél. OpenBlade thén stárts ás béfóré whén ýóú réstárt Windows. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="OpenBlade is off, because its damaged records are waiting to be moved. To continue, restart Windows. Use Restart, not Shut down. Then choose &quot;Move damaged records&quot; in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose &quot;Move damaged records&quot; now, then Cancel." xml:space="preserve">
     <value>[!! OpenBlade ís óff, bécáúsé íts dámágéd récórds áré wáítíng tó bé móvéd. Tó cóntínúé, réstárt Windows. Úsé Réstárt, nót Shút dówn. Thén chóósé "Móvé dámágéd récórds" ín thé néwést OpenBlade ínstállér. Tó léávé thé récórds whéré théý áré ánd túrn OpenBlade ón ágáín, chóósé "Móvé dámágéd récórds" nów, thén Cáncél. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
@@ -197,5 +197,26 @@ Tó léávé thé récórds whéré théý áré ánd túrn OpenBlade ón ágá�
   </data>
   <data name="{0} Reason: {1}" xml:space="preserve">
     <value>[!! {0} Réásón: {1} ~~~ !!]</value>
+  </data>
+  <data name="The damaged records are already in this folder:&#xA;{0}&#xA;&#xA;Nothing was deleted, and there is nothing left to do." xml:space="preserve">
+    <value>[!! Thé dámágéd récórds áré álréádý ín thís fóldér:
+{0}
+
+Nóthíng wás délétéd, ánd théré ís nóthíng léft tó dó. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade was not removed, because Setup has not finished moving its damaged records. {0}" xml:space="preserve">
+    <value>[!! OpenBlade wás nót rémóvéd, bécáúsé Sétúp hás nót fíníshéd móvíng íts dámágéd récórds. {0} ~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Restart Windows and try again." xml:space="preserve">
+    <value>[!! Réstárt Windows ánd trý ágáín. ~~~~~~~ !!]</value>
+  </data>
+  <data name="Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now. This version of OpenBlade cannot be installed after such a move. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>[!! Sétúp móvéd thé dámágéd récórds óf OpenBlade tó thís fóldér: {0}. Nóthíng wás délétéd. OpenBlade ís óff nów. Thís vérsíón óf OpenBlade cánnót bé ínstálléd áftér súch á móvé. Ínstáll thé néwést OpenBlade vérsíón. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ón GitHub. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now, because Setup could not finish after that. Try again." xml:space="preserve">
+    <value>[!! Sétúp móvéd thé dámágéd récórds óf OpenBlade tó thís fóldér: {0}. Nóthíng wás délétéd. OpenBlade ís óff nów, bécáúsé Sétúp cóúld nót fínísh áftér thát. Trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade cannot start on this computer, because Setup's own note about damaged records that it moved earlier is damaged. Nothing was changed. Report a problem on GitHub." xml:space="preserve">
+    <value>[!! OpenBlade cánnót stárt ón thís cómpútér, bécáúsé Sétúp's ówn nóté ábóút dámágéd récórds thát ít móvéd éárlíér ís dámágéd. Nóthíng wás chángéd. Répórt á próblém ón GitHub. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
 </root>

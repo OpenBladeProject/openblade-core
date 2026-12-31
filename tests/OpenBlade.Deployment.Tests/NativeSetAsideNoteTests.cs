@@ -127,9 +127,11 @@ public sealed class NativeSetAsideNoteTests : IDisposable
         // Setup's question has the Service's answer and changes nothing.
         string[] Entries() => [.. Directory.EnumerateFileSystemEntries(files.Root).Order(StringComparer.Ordinal)];
         string[] before = Entries();
-        Assert.Throws<NativeSetAsideUnfinishedException>(() => ManagedMailboxNativeCustody.AcquireForReading(files.RetainFixtureView(), RefusingNativePackageAuthenticator.Instance));
+        // Setup only finishes a move whose first note is whole and alone.
+        Type expected = found == "first only" ? typeof(NativeSetAsideUnfinishedException) : typeof(NativeSetAsideNoteException);
+        Assert.Throws(expected, () => { ManagedMailboxNativeCustody.AcquireForReading(files.RetainFixtureView(), RefusingNativePackageAuthenticator.Instance); });
         Assert.Equal(before, Entries());
         var fence = Assert.Throws<NativeCustodyFenceException>(() => Admit());
-        Assert.Contains("Run Setup again", Assert.IsType<NativeSetAsideUnfinishedException>(fence.InnerException).Message, StringComparison.Ordinal);
+        Assert.IsType(expected, fence.InnerException);
     }
 }

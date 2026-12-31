@@ -91,8 +91,8 @@
   <data name="OpenBlade cannot read its records of what it last changed on this laptop. The file {0} is damaged.&#xA;&#xA;If a newer OpenBlade version exists, install that first.&#xA;&#xA;If you continue, OpenBlade stops until you restart Windows and run this installer again. Setup then moves the records to a separate folder and keeps them. Nothing is deleted, and your profiles stay. To turn OpenBlade on again after that, run the newest OpenBlade installer.&#xA;&#xA;Afterwards OpenBlade does not know how the fans, charge limit and other settings were left. It changes nothing until you tell it to. When it is on again, check the fans first. Do not install an older OpenBlade version afterwards.&#xA;&#xA;Do you want to continue?" xml:space="preserve">
     <value>OpenBlade 无法读取它上次在这台笔记本上所做更改的记录。文件 {0} 已损坏。&#xA;&#xA;如果有更新版本的 OpenBlade，请先安装该版本。&#xA;&#xA;如果继续，OpenBlade 将停止运行，直到您重启 Windows 并再次运行此安装程序。安装程序随后会将记录移到单独的文件夹中并保留。不会删除任何内容，您的配置方案不受影响。之后如需重新启用 OpenBlade，请运行最新的 OpenBlade 安装程序。&#xA;&#xA;移动记录后，OpenBlade 不知道风扇、充电上限和其他设置处于什么状态。在您明确操作之前，它不会更改任何内容。OpenBlade 重新启用后，请首先检查风扇。之后请勿安装更旧的 OpenBlade 版本。&#xA;&#xA;是否继续？</value>
   </data>
-  <data name="OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
-    <value>OpenBlade 已关闭。请选择“确定”，然后重启 Windows。请选择“重启”，不要选择“关机”。然后再次运行此安装程序。当它停止时，请选择“移动损坏的记录”。&#xA;&#xA;如果要将记录留在原处并重新启用 OpenBlade，请选择“取消”。</value>
+  <data name="OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;.&#xA;&#xA;To leave the records where they are, choose Cancel. OpenBlade then starts as before when you restart Windows." xml:space="preserve">
+    <value>OpenBlade 已关闭。请选择“确定”，然后重启 Windows。请选择“重启”，不要选择“关机”。然后再次运行此安装程序。当它停止时，请选择“移动损坏的记录”。&#xA;&#xA;如果要将记录留在原处，请选择“取消”。重启 Windows 后，OpenBlade 会像以前一样启动。</value>
   </data>
   <data name="Windows has restarted. Setup can now move the damaged records to a separate folder and keep them. Nothing is deleted.&#xA;&#xA;Afterwards OpenBlade changes nothing on this laptop until you tell it to. When it is on again, check the fans first.&#xA;&#xA;Do you want to move the records?" xml:space="preserve">
     <value>Windows 已重启。安装程序现在可以将损坏的记录移到单独的文件夹中并保留。不会删除任何内容。&#xA;&#xA;之后，在您明确操作之前，OpenBlade 不会更改这台笔记本上的任何内容。OpenBlade 重新启用后，请首先检查风扇。&#xA;&#xA;是否移动这些记录？</value>
@@ -100,8 +100,8 @@
   <data name="The damaged records are now in this folder:&#xA;{0}&#xA;&#xA;Nothing was deleted.&#xA;&#xA;OpenBlade is still off. To use it again, run the newest OpenBlade installer. Do not install an older version." xml:space="preserve">
     <value>损坏的记录现在位于此文件夹：&#xA;{0}&#xA;&#xA;未删除任何内容。&#xA;&#xA;OpenBlade 仍处于关闭状态。如需再次使用，请运行最新的 OpenBlade 安装程序。请勿安装更旧的版本。</value>
   </data>
-  <data name="The records were not moved. OpenBlade starts with Windows as before." xml:space="preserve">
-    <value>记录未移动。OpenBlade 会像以前一样随 Windows 启动。</value>
+  <data name="The records were not moved. OpenBlade starts as before when you restart Windows." xml:space="preserve">
+    <value>记录未移动。重启 Windows 后，OpenBlade 会像以前一样启动。</value>
   </data>
   <data name="{0} OpenBlade starts with Windows as before." xml:space="preserve">
     <value>{0}OpenBlade 会像以前一样随 Windows 启动。</value>
@@ -160,8 +160,8 @@
   <data name="OpenBlade {0} was installed on this computer, and this installer is older. Setup did not move the records. Use the newest OpenBlade installer." xml:space="preserve">
     <value>这台电脑上安装过 OpenBlade {0}，而此安装程序版本较旧。安装程序未移动记录。请使用最新的 OpenBlade 安装程序。</value>
   </data>
-  <data name="{0} OpenBlade stays off until then.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
-    <value>{0}在此之前，OpenBlade 将保持关闭。&#xA;&#xA;如果要将记录留在原处并重新启用 OpenBlade，请选择“取消”。</value>
+  <data name="{0} OpenBlade stays off until then.&#xA;&#xA;To leave the records where they are, choose Cancel. OpenBlade then starts as before when you restart Windows." xml:space="preserve">
+    <value>{0}在此之前，OpenBlade 将保持关闭。&#xA;&#xA;如果要将记录留在原处，请选择“取消”。重启 Windows 后，OpenBlade 会像以前一样启动。</value>
   </data>
   <data name="OpenBlade is off, because its damaged records are waiting to be moved. To continue, restart Windows. Use Restart, not Shut down. Then choose &quot;Move damaged records&quot; in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose &quot;Move damaged records&quot; now, then Cancel." xml:space="preserve">
     <value>OpenBlade 已关闭，因为其损坏的记录正等待移动。要继续，请重启 Windows。请选择“重启”，不要选择“关机”。然后在最新的 OpenBlade 安装程序中选择“移动损坏的记录”。如果要将记录留在原处并重新启用 OpenBlade，请现在选择“移动损坏的记录”，再选择“取消”。</value>
@@ -174,5 +174,23 @@
   </data>
   <data name="{0} Reason: {1}" xml:space="preserve">
     <value>{0}原因：{1}</value>
+  </data>
+  <data name="The damaged records are already in this folder:&#xA;{0}&#xA;&#xA;Nothing was deleted, and there is nothing left to do." xml:space="preserve">
+    <value>损坏的记录已位于此文件夹：&#xA;{0}&#xA;&#xA;未删除任何内容，也无需再执行任何操作。</value>
+  </data>
+  <data name="OpenBlade was not removed, because Setup has not finished moving its damaged records. {0}" xml:space="preserve">
+    <value>OpenBlade 未被移除，因为安装程序尚未完成对其损坏记录的移动。{0}</value>
+  </data>
+  <data name="Restart Windows and try again." xml:space="preserve">
+    <value>请重启 Windows 后重试。</value>
+  </data>
+  <data name="Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now. This version of OpenBlade cannot be installed after such a move. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>安装程序已将 OpenBlade 的损坏记录移到此文件夹：{0}。未删除任何内容。OpenBlade 现在处于关闭状态。进行此类移动后，无法安装此版本的 OpenBlade。请安装最新版本的 OpenBlade。如果这已经是最新版本，请在 GitHub 上报告问题。</value>
+  </data>
+  <data name="Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now, because Setup could not finish after that. Try again." xml:space="preserve">
+    <value>安装程序已将 OpenBlade 的损坏记录移到此文件夹：{0}。未删除任何内容。由于安装程序随后未能完成，OpenBlade 现在处于关闭状态。请重试。</value>
+  </data>
+  <data name="OpenBlade cannot start on this computer, because Setup's own note about damaged records that it moved earlier is damaged. Nothing was changed. Report a problem on GitHub." xml:space="preserve">
+    <value>OpenBlade 无法在这台电脑上启动，因为安装程序此前移动损坏记录时留下的说明文件也已损坏。未进行任何更改。请在 GitHub 上报告问题。</value>
   </data>
 </root>

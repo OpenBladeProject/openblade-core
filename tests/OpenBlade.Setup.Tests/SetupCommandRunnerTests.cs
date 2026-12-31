@@ -1264,7 +1264,7 @@ public sealed class SetupCommandRunnerTests
             Transaction = new(hadExistingInstall: programFolder),
         };
 
-        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(platform)
+        InvalidOperationException failure = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => new SetupCommandRunner(platform)
             .RunAsync(bundleManaged ? BundleManaged("install") : ["install"], CancellationToken.None));
 
         Assert.Equal("This installer cannot replace the installed version of OpenBlade, and did not change it. "

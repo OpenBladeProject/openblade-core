@@ -32,8 +32,7 @@ internal static class WindowsNativeSetAside
         {
             var answer = examination.Answer;
             if (answer is not { Verdict: NativeStoreVerdict.Damaged, FanStop: NativeFanStopReservation.None } || answer.File != agreed
-                || WindowsNativeEpochFiles.Present(Path.Combine(files.Root, NativeSetAsideNote.FileName))
-                || WindowsNativeEpochFiles.Present(Path.Combine(files.Root, NativeSetAsideNote.DoneFileName)))
+                || NativeSetAsideNote.IsPresent(files.Root))
             { throw new NativeSetAsideRefusedException(answer); }
             var note = NativeSetAsideNote.Create(Guid.NewGuid().ToString("N"), now, "damaged:" + agreed);
             Publish(files, note);
@@ -140,6 +139,7 @@ internal static class WindowsNativeSetAside
 
 // Nothing was changed: under the locks the store no longer shows the damage the
 // user agreed to, or something else stands beside it.
+[SupportedOSPlatform("windows")]
 internal sealed class NativeSetAsideRefusedException(NativeStoreAnswer answer)
     : IOException($"The native records were not set aside: {answer.Verdict} {answer.File}, Fan Stop {answer.FanStop}.", answer.Error)
 {

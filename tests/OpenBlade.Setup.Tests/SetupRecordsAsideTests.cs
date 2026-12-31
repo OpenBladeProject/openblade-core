@@ -18,14 +18,22 @@ public sealed class SetupRecordsAsideTests : IDisposable
     private async Task<string> RefusedAsync() => (await Assert.ThrowsAsync<SetupRecordsAsideException>(() => computer.RunAsync())).Message;
     // The move cannot be done now, and the user wants to try it again later.
     private async Task<string> ObstacleAsync() { await RequestAsync(); return computer.Obstacle!; }
-    private static void AssertPassed(Exception end) => Assert.True(end is RecordsAsideComputer.FirstChange, end.ToString());
+    private static void AssertPassed(Exception end) => Assert.True((end as SetupNativeRecordsRefusedException)?.InnerException is RecordsAsideComputer.FirstChange, end.ToString());
+    private async Task RequestAndCrashAsync(string step)
+    {
+        await RequestAndRestartAsync();
+        computer.CrashAfter = step;
+        await Assert.ThrowsAnyAsync<Exception>(() => computer.RunAsync());
+        Assert.Equal(step, computer.Steps[^1]);
+        computer.Restart();
+    }
     private async Task<SetupNativeRecordsRefusedException> InstallRefusedAsync() => Assert.IsType<SetupNativeRecordsRefusedException>(await computer.InstallAsync());
 
     [Fact]
     public async Task TwoAnswersAndARestartMoveTheRecords()
     {
         await RequestAsync();
-        Assert.Equal([Yes, "wrote set-aside-request.bin", "marked", "start disabled", "stopped", Restart], computer.Steps);
+        Assert.Equal([Yes, "protected its folder", "wrote set-aside-request.bin", "marked", "start disabled", "stopped", Restart], computer.Steps);
         computer.AssertRecordsInPlace();
 
         computer.Restart();
@@ -35,10 +43,11 @@ public sealed class SetupRecordsAsideTests : IDisposable
         Assert.Equal((Move, "wrote set-aside.bin"), (computer.Steps[0], computer.Steps[1]));
         Assert.Equal(["wrote set-aside-done.bin", "cleared the mark", "said where"], computer.Steps[^3..]);
         string kept = computer.AssertMoved();
-        Assert.Equal(kept, computer.ShownFolder);
+        Assert.Equal((kept, true), (computer.ShownFolder, computer.SaidStillOff));
+        Assert.Equal([computer.Installed("OpenBlade.Tray"), computer.Installed("OpenBlade.SessionAgent")], computer.Ended);
         Assert.Equal([$"RecordsMoved {kept}"], computer.Reports.Select(report => $"{report.Code} {report.Arguments[0]}"));
         // OpenBlade stays off until an installer turns it on.
-        Assert.Equal((4u, RecordsAsideComputer.ManagedCommand), (computer.StartType, computer.Command));
+        Assert.Equal((4u, computer.ManagedCommand), (computer.StartType, computer.Command));
 
         // The next run and the next install only say or do nothing more.
         Assert.Equal(0, await computer.RunAsync());
@@ -46,6 +55,10 @@ public sealed class SetupRecordsAsideTests : IDisposable
         Assert.IsType<RecordsAsideComputer.FirstChange>(await computer.InstallAsync());
         Assert.Equal(["first change"], computer.Steps);
         computer.AssertMoved();
+        // An installer turned it on.
+        computer.StartType = 2;
+        Assert.Equal(0, await computer.RunAsync());
+        Assert.False(computer.SaidStillOff);
     }
 
     // --- The user's answers ---
@@ -261,12 +274,42 @@ public sealed class SetupRecordsAsideTests : IDisposable
     public async Task AProgramThatStillRunsStopsTheMoveBeforeItsFirstChange(string program)
     {
         await RequestAndRestartAsync();
-        computer.Programs.Add(program);
+        computer.Programs.Add(RecordsAsideComputer.Elsewhere(program));
         Assert.StartsWith("OpenBlade is still running", await ObstacleAsync(), StringComparison.Ordinal);
+        Assert.DoesNotContain(RecordsAsideComputer.Elsewhere(program), computer.Ended);
         computer.AssertRecordsInPlace();
         Assert.Equal((4u, true), (computer.StartType, File.Exists(RecordsAsideComputer.RequestPath)));
         computer.Programs.Clear();
         Assert.Equal(0, await computer.RunAsync());
+        computer.AssertMoved();
+    }
+
+    // The sign-in task of a native version starts its Session Agent from the store.
+    [Fact]
+    public async Task TheProgramsOfANativeVersionAreAskedToEnd()
+    {
+        computer.InstallNative();
+        await RequestAndRestartAsync();
+        computer.Programs.Add(RecordsAsideComputer.InStore("OpenBlade.Tray"));
+        Assert.Contains(RecordsAsideComputer.InStore("OpenBlade.SessionAgent"), computer.Programs);
+        Assert.Equal(0, await computer.RunAsync());
+        Assert.Equal([RecordsAsideComputer.InStore("OpenBlade.SessionAgent"), RecordsAsideComputer.InStore("OpenBlade.Tray"), computer.Installed("OpenBlade.Tray")], computer.Ended.Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Null(computer.Command);
+        computer.AssertMoved();
+        // The task is still there, and its program is gone.
+        computer.Restart();
+        Assert.Equal([computer.Installed("OpenBlade.Tray")], computer.Programs);
+        Assert.IsType<RecordsAsideComputer.FirstChange>(await computer.InstallAsync());
+    }
+
+    // Something turned the Service on again while the question was open.
+    [Fact]
+    public async Task TheServiceIsTurnedOffBeforeAnythingIsAskedToEnd()
+    {
+        await RequestAndRestartAsync();
+        computer.Reached = step => { if (step == Move) { computer.StartType = 2; } };
+        Assert.Equal(0, await computer.RunAsync());
+        Assert.Equal((4u, "start disabled"), (computer.StartType, computer.Steps[1]));
         computer.AssertMoved();
     }
 
@@ -342,6 +385,22 @@ public sealed class SetupRecordsAsideTests : IDisposable
         string text = File.ReadAllText(Path.Combine(computer.AssertMoved(), SetupRecordsAside.ServiceConfigurationName));
         Assert.Contains("Command: " + command, text, StringComparison.Ordinal);
         Assert.Contains("Start type: 2", text, StringComparison.Ordinal);
+    }
+
+    // The entry of a Service that runs is never removed.
+    [Fact]
+    public async Task AServiceThatStartedDuringTheMoveIsNotRemoved()
+    {
+        computer.InstallNative();
+        await RequestAndRestartAsync();
+        computer.Reached = step => computer.Running |= step == "wrote set-aside-done.bin";
+        Assert.StartsWith("OpenBlade is still running", await RefusedAsync(), StringComparison.Ordinal);
+        Assert.NotNull(computer.Command);
+        computer.Reached = null;
+        computer.Restart();
+        Assert.Equal(0, await computer.RunAsync());
+        Assert.Null(computer.Command);
+        computer.AssertMoved();
     }
 
     [Fact]
@@ -430,16 +489,13 @@ public sealed class SetupRecordsAsideTests : IDisposable
     [Fact]
     public async Task AnInstallThatCannotFinishAMoveChangesNothingAndSaysSo()
     {
-        await RequestAndRestartAsync();
-        computer.CrashAfter = "moved owner";
-        await Assert.ThrowsAnyAsync<Exception>(() => computer.RunAsync());
-        computer.Restart();
-        computer.Programs.Add("OpenBlade.Tray");
+        await RequestAndCrashAsync("moved owner");
+        computer.Programs.Add(RecordsAsideComputer.Elsewhere("OpenBlade.Tray"));
         var refused = await InstallRefusedAsync();
         Assert.Equal(("OpenBlade is still running, so Setup did not move the records. Restart Windows and try again.", null), (refused.Message, refused.Records));
         Assert.Empty(computer.Steps);
         computer.Programs.Clear();
-        Assert.IsType<RecordsAsideComputer.FirstChange>(await computer.InstallAsync());
+        AssertPassed(await computer.InstallAsync());
         computer.AssertMoved();
     }
 
@@ -565,7 +621,144 @@ public sealed class SetupRecordsAsideTests : IDisposable
         computer.AssertRecordsInPlace();
     }
 
+    // The user learns where the records are, also from an install without a window.
+    [Fact]
+    public async Task AnInstallThatFinishesTheMoveSaysWhere()
+    {
+        await RequestAndCrashAsync("moved owner");
+        var (end, lines) = await ListenAsync(computer.InstallAsync);
+        AssertPassed(end);
+        string kept = computer.AssertMoved();
+        Assert.Contains($"The damaged records of OpenBlade are now in this folder: {kept}. Nothing was deleted.", lines);
+        // What failed after that is not the whole story.
+        Assert.StartsWith($"Setup moved the damaged records of OpenBlade to this folder: {kept}. Nothing was deleted. OpenBlade is off now, ", end.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Reason: " + end.InnerException!.Message, end.Message, StringComparison.Ordinal);
+    }
+
+    // The refusals about the records say that nothing was changed.
+    [Theory]
+    [InlineData("a native version", true, "This version of OpenBlade cannot be installed after such a move.")]
+    [InlineData("a native version", false, null)]
+    [InlineData("another refusal", true, "because Setup could not finish after that. Try again.")]
+    [InlineData("another refusal", false, null)]
+    public async Task NoRefusalSaysThatNothingWasChangedAfterAMove(string refusal, bool movedHere, string? expected)
+    {
+        await RequestAndCrashAsync("moved owner");
+        if (!movedHere) { Assert.Equal(0, await computer.RunAsync()); }
+        var platform = computer.CreatePlatform();
+        await platform.PrepareRecordsAsideAsync(CancellationToken.None);
+        Exception failure = refusal == "a native version" ? new NativeVersionAfterSetAsideException() : new SetupNativeRecordsRefusedException("Nothing was changed.");
+        Exception explained = await platform.ExplainRecordsAsync(failure, refusedRecords: true, CancellationToken.None);
+        string kept = computer.AssertMoved();
+        if (expected is null) { Assert.Same(failure, explained); return; }
+        Assert.Null(Assert.IsType<SetupNativeRecordsRefusedException>(explained).Records);
+        Assert.StartsWith($"Setup moved the damaged records of OpenBlade to this folder: {kept}.", explained.Message, StringComparison.Ordinal);
+        Assert.Contains(expected, explained.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nothing was changed", explained.Message, StringComparison.Ordinal);
+    }
+
+    // Nothing can be moved any more, and no OpenBlade can start beside such a note.
+    [Theory]
+    [InlineData(NativeSetAsideNote.FileName)]
+    [InlineData(NativeSetAsideNote.DoneFileName)]
+    [InlineData("no first note")]
+    [InlineData("an entry beside them")]
+    public async Task ADamagedNoteOfAnEarlierMoveIsNotDamagedRecords(string damage)
+    {
+        await RequestAndRestartAsync();
+        Assert.Equal(0, await computer.RunAsync());
+        string first = Path.Combine(RecordsAsideComputer.Store, NativeSetAsideNote.FileName);
+        if (damage == "no first note") { File.Delete(first); }
+        else if (damage == "an entry beside them") { File.WriteAllText(Path.Combine(RecordsAsideComputer.Store, "writer.lock"), ""); }
+        else { File.WriteAllBytes(Path.Combine(RecordsAsideComputer.Store, damage), [1]); }
+        computer.StartType = 2;
+        const string text = "OpenBlade cannot start on this computer, because Setup's own note about damaged records that it moved earlier is damaged. Nothing was changed. Report a problem on GitHub.";
+        if (damage != "an entry beside them") { Assert.Equal(text, await RefusedAsync()); Assert.Empty(computer.Steps); }
+        var refused = await InstallRefusedAsync();
+        Assert.Equal((text, null), (refused.Message, refused.Records));
+        Assert.Empty(computer.Steps);
+        Assert.Equal(2u, computer.StartType);
+    }
+
+    // --- Uninstall ---
+
+    // It would remove records that the move did not reach yet, and the folder
+    // that the move needs.
+    [Theory]
+    [InlineData("wrote set-aside.bin", false)]
+    [InlineData("moved owner", false)]
+    [InlineData("moved writer.lock", false)]
+    [InlineData("moved owner", true)]
+    public async Task AnUninstallFinishesABegunMoveFirst(string step, bool native)
+    {
+        if (native) { computer.InstallNative(); }
+        await RequestAndCrashAsync(step);
+        computer.Programs.Add(RecordsAsideComputer.Elsewhere("OpenBlade.Tray"));
+        foreach (string[] purge in (string[][])[[], ["--purge"]])
+        {
+            var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.RunAsync(["uninstall", .. RecordsAsideComputer.Bundle, .. purge]));
+            Assert.StartsWith("OpenBlade was not removed, because Setup has not finished moving its damaged records. OpenBlade is still running, ", refused.Message, StringComparison.Ordinal);
+            Assert.Empty(computer.Steps);
+            Assert.NotNull(computer.BundleVersion);
+            Assert.Equal(computer.Records, computer.ReadRecords());
+        }
+        computer.Programs.Remove(RecordsAsideComputer.Elsewhere("OpenBlade.Tray"));
+
+        Assert.Equal(0, await computer.RunAsync(["uninstall", .. RecordsAsideComputer.Bundle, "--purge"]));
+        Assert.Equal((null, null), (computer.Command, computer.BundleVersion));
+        Assert.False(Directory.Exists(PrivateMachineData.Anchor));
+        Assert.Equal(computer.Records, computer.ReadRecords());
+        // And the next install is free to go on.
+        Assert.IsType<RecordsAsideComputer.FirstChange>(await computer.InstallAsync());
+    }
+
+    // An older Setup removed the folder in the middle of the move.
+    [Fact]
+    public async Task AMissingFolderOfTheSettingsHoldsNoRecords()
+    {
+        await RequestAndCrashAsync("moved owner");
+        Directory.Delete(PrivateMachineData.Anchor, recursive: true);
+        File.WriteAllText(PrivateMachineData.Anchor, "not a folder");
+        _ = await InstallRefusedAsync();
+        File.Delete(PrivateMachineData.Anchor);
+        AssertPassed(await computer.InstallAsync());
+        Assert.Equal([NativeSetAsideNote.DoneFileName, NativeSetAsideNote.FileName], Directory.EnumerateFileSystemEntries(RecordsAsideComputer.Store).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal));
+    }
+
+    // --- Two Setups ---
+
+    [Theory]
+    [InlineData(Yes)]
+    [InlineData(Restart)]
+    [InlineData(Move)]
+    public async Task WhileAWindowIsOpenNoOtherSetupRuns(string question)
+    {
+        if (question == Move) { await RequestAndRestartAsync(); }
+        List<string> refusals = [];
+        computer.Reached = step =>
+        {
+            if (step != question) { return; }
+            foreach (string[] command in (string[][])[["set-records-aside"], ["install"], ["uninstall"]])
+            { refusals.Add(Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(computer.CreatePlatform(), computer).RunAsync(command, CancellationToken.None)).GetAwaiter().GetResult().Message); }
+        };
+        Assert.Equal(question == Move ? 0 : SetupRecordsAside.RestartNeeded, await computer.RunAsync());
+        Assert.Equal(3, refusals.Count);
+        Assert.All(refusals, refusal => Assert.StartsWith("Another OpenBlade Setup is running.", refusal, StringComparison.Ordinal));
+        // It is over with the run that held it.
+        computer.Reached = null;
+        Assert.IsNotType<InvalidOperationException>(await computer.InstallAsync());
+    }
+
     // --- Remove settings ---
+
+    private static async Task<(T Result, List<string> Lines)> ListenAsync<T>(Func<Task<T>> run)
+    {
+        using var log = new SetupCommandRunnerTests.TraceOfThisTest();
+        Trace.Listeners.Add(log);
+        try { return (await run(), log.Lines); }
+        finally { Trace.Listeners.Remove(log); }
+    }
+
 
     [Fact]
     public async Task RemovingTheSettingsKeepsTheRecordsAndSaysWhere()
@@ -573,11 +766,9 @@ public sealed class SetupRecordsAsideTests : IDisposable
         await RequestAndRestartAsync();
         Assert.Equal(0, await computer.RunAsync());
         string kept = computer.AssertMoved();
-        using var log = new SetupCommandRunnerTests.TraceOfThisTest();
-        Trace.Listeners.Add(log);
-        try { await computer.CreatePlatform().RemoveDataAsync(CancellationToken.None); }
-        finally { Trace.Listeners.Remove(log); }
-        Assert.Contains($"The damaged records of OpenBlade were kept in this folder: {kept}.", log.Lines);
+        var (end, lines) = await ListenAsync(() => computer.RunAsync(["uninstall", .. RecordsAsideComputer.Bundle, "--purge"]));
+        Assert.Equal(0, end);
+        Assert.Contains($"The damaged records of OpenBlade were kept in this folder: {kept}.", lines);
         Assert.False(Directory.Exists(PrivateMachineData.Anchor));
         Assert.True(Directory.EnumerateFiles(kept, "*", SearchOption.AllDirectories).Any());
     }

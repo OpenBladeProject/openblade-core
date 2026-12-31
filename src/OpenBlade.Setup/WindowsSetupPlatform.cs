@@ -123,6 +123,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal IRecordsAsideWindow RecordsAsideWindow { get; set; } = new RecordsAsideWindow();
     internal ISetupRestartSigns RestartSigns { get; set; } = new WindowsSetupRestartSigns();
     internal string OwnVersion { get; set; } = OpenBladeProductVersion.Read(typeof(WindowsSetupPlatform).Assembly);
+    private SetupRecordsAside? recordsAside;
+    private bool runEntered;
     private NativeStorePresence nativeStore = NativeStorePresence.Absent;
     internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
@@ -403,6 +405,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal static string SetAsideUnfinishedText =>
         SetupStrings.Get("Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again.");
 
+    internal static string SetAsideNoteDamagedText =>
+        SetupStrings.Get("OpenBlade cannot start on this computer, because Setup's own note about damaged records that it moved earlier is damaged. Nothing was changed. Report a problem on GitHub.");
+
     private string? DescribeUnreadNativeRecords(CancellationToken cancellationToken)
     {
         try
@@ -430,6 +435,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             // First, because the records that are still there may name a version.
             if (refused.InnerException is NativeSetAsideUnfinishedException)
             { return SetAsideUnfinishedText; }
+            if (refused.InnerException is NativeSetAsideNoteException)
+            { return SetAsideNoteDamagedText; }
             if (HoldsFencingSelection())
             { return SetupStrings.Get("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again."); }
             if (ManagedServiceTrustsMore && refused.InnerException is NativePackageTrustRefusedException) { return null; }
@@ -463,8 +470,20 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         observed.ServiceType == 0x10 && observed.StartType == 2 && observed.Account == "LocalSystem"
         && observed.CommandLine == $"\"{ManagedServicePath}\"";
 
+    // The native build takes it before it opens the native store, and the runner
+    // of that Setup finds it taken.
+    public IDisposable? EnterRun()
+    {
+        if (runEntered) { return null; }
+        var run = SetupRunLock.Take(paths);
+        runEntered = true;
+        return run;
+    }
+
     // Before anything opens the native store or changes the installation.
     public Task PrepareRecordsAsideAsync(CancellationToken cancellationToken) => RecordsAside.PrepareInstallAsync(cancellationToken);
+
+    public Task<bool> FinishRecordsAsideAsync(CancellationToken cancellationToken) => RecordsAside.FinishBeforeUninstallAsync(cancellationToken);
 
     public Task TakeBackRecordsRequestAsync(CancellationToken cancellationToken) => RecordsAside.TakeBackRequestAsync(cancellationToken);
 
@@ -473,15 +492,16 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     public Task<int> SetRecordsAsideAsync(CancellationToken cancellationToken) => RecordsAside.RunAsync(RecordsAsideWindow, cancellationToken);
 
-    private SetupRecordsAside RecordsAside => new(new(
+    // One for the whole run: it remembers what this run moved.
+    private SetupRecordsAside RecordsAside => recordsAside ??= new(new(
         paths, new SetAsideServiceSwitch(serviceControl, ReadInstalledServiceAsync), serviceControl, processOperations, guardianQuiescenceGuard, RestartSigns,
         OpenStore: () => ReadNativeStore(paths.NativeStoreDirectory),
         OpenFolder: folder => OpenProtectedFolder(folder),
         ProtectMachineData: token => ProtectMachineDataAsync(token, includeDescendants: false),
         EndTrayAndAgent: async token =>
         {
-            await StopTrayAsync(token);
-            await StopSessionAgentAsync(token);
+            await StopProgramsOfAnyVersionAsync("OpenBlade.Tray", TrayShutdownEndpoint.ForExecutablePath, "tray", token);
+            await StopProgramsOfAnyVersionAsync("OpenBlade.SessionAgent", SessionAgentShutdownEndpoint.ForExecutablePath, "session agent", token);
         },
         RegisteredVersions: () => ((string?[])[bundleOwnershipRegistration.Capture()?.InstalledVersion, uninstallRegistration.ReadVersion()]).OfType<string>(),
         ReleaseTrust, progressReporter, OwnVersion, TimeProvider.System));
@@ -1208,10 +1228,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     public Task StopTrayAsync(CancellationToken cancellationToken)
     {
         string installedTray = Path.Combine(paths.InstallDirectory, "OpenBlade.Tray.exe");
-        return StopInstalledProcessAsync(
+        return StopProcessesAsync(
             "OpenBlade.Tray",
-            installedTray,
-            TrayShutdownEndpoint.ForExecutablePath(installedTray),
+            path => TrayProcessIdentity.IsExactInstalledExecutable(path, installedTray),
+            TrayShutdownEndpoint.ForExecutablePath,
             "tray",
             cancellationToken);
     }
@@ -1219,32 +1239,45 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     public async Task StopSessionAgentAsync(CancellationToken cancellationToken)
     {
         string installedAgent = InstalledAgentPath;
-        await StopInstalledProcessAsync(
+        await StopProcessesAsync(
             "OpenBlade.SessionAgent",
-            installedAgent,
-            SessionAgentShutdownEndpoint.ForExecutablePath(installedAgent),
+            path => TrayProcessIdentity.IsExactInstalledExecutable(path, installedAgent),
+            SessionAgentShutdownEndpoint.ForExecutablePath,
             "session agent",
             cancellationToken);
         priorNativeSelection?.Dispose();
         priorNativeSelection = null;
     }
 
-    private async Task StopInstalledProcessAsync(
+    // A native version runs its Session Agent from the store. While its records
+    // are damaged no selection names that file, so every version in the store
+    // counts. Programs of that name anywhere else are left alone.
+    private Task StopProgramsOfAnyVersionAsync(string processName, Func<string, string> shutdownEventName, string componentName, CancellationToken cancellationToken)
+    {
+        string file = processName + ".exe", installed = Path.Combine(paths.InstallDirectory, file);
+        return StopProcessesAsync(processName,
+            path => TrayProcessIdentity.IsExactInstalledExecutable(path, installed) || TrayProcessIdentity.IsInFolder(path, paths.NativeStoreDirectory, file),
+            shutdownEventName, componentName, cancellationToken);
+    }
+
+    // Each program has a shutdown event that is named after its own path.
+    private async Task StopProcessesAsync(
         string processName,
-        string installedExecutable,
-        string shutdownEventName,
+        Func<string?, bool> isInstalled,
+        Func<string, string> shutdownEventName,
         string componentName,
         CancellationToken cancellationToken)
     {
         List<ISetupProcess> installedProcesses = [];
+        SortedSet<string> shutdownEvents = new(StringComparer.Ordinal);
         foreach (ISetupProcess process in processOperations.GetProcessesByName(processName))
         {
             try
             {
-                if (TrayProcessIdentity.IsExactInstalledExecutable(
-                    process.ExecutablePath,
-                    installedExecutable))
+                string? path = process.ExecutablePath;
+                if (isInstalled(path))
                 {
+                    shutdownEvents.Add(shutdownEventName(path!));
                     installedProcesses.Add(process);
                 }
                 else
@@ -1254,7 +1287,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             }
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(StopInstalledProcessAsync), exception,
+                DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(StopProcessesAsync), exception,
                     $"component={componentName}");
                 process.Dispose();
             }
@@ -1265,7 +1298,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             return;
         }
 
-        if (!processOperations.TrySignalEvent(shutdownEventName))
+        if (!shutdownEvents.All(processOperations.TrySignalEvent))
         {
             installedProcesses.ForEach(process => process.Dispose());
             throw new InvalidOperationException(

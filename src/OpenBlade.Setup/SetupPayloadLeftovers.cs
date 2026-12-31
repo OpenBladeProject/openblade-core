@@ -21,7 +21,7 @@ internal enum SetupPayloadLeftoverAction
 internal sealed class SetupPayloadLeftovers : IDisposable
 {
     private const int MoveAttempts = 25;
-    private const int SharingViolation = unchecked((int)0x80070020);
+    internal const int SharingViolation = unchecked((int)0x80070020);
     private static readonly TimeSpan MoveRetryDelay = TimeSpan.FromMilliseconds(100);
     private readonly SetupPaths paths;
     private readonly ISetupPayloadFileSystem files;
@@ -168,11 +168,11 @@ internal sealed class SetupPayloadLeftovers : IDisposable
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { throw CannotWrite(failure); }
     }
 
-    private static InvalidOperationException AnotherSetup(string journal, Exception failure) => new(
+    internal static InvalidOperationException AnotherSetup(string journal, Exception failure) => new(
         "Another OpenBlade Setup is running. Wait until it has finished, then run Setup again. "
         + $"If none is running, restart the computer first. (In use: '{journal}')", failure);
 
-    private static InvalidOperationException CannotWrite(Exception failure) => new(
+    internal static InvalidOperationException CannotWrite(Exception failure) => new(
         "Setup could not write to Program Files. The installed version was not changed. " + failure.Message, failure);
 
     // Every folder of a transaction that has no journal, because older versions

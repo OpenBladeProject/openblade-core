@@ -1188,6 +1188,7 @@ order:
 | `UnknownRelease` | A key or signature that this version does not trust. A released managed version trusts none, so it says this for every version that it finds. |
 | `Held` | Another program has a lock or a file open. |
 | `Unreadable` | Windows refused the read, or the disk failed. |
+| `DamagedNote` | One of the three proofs, in a note that Setup left after it moved damaged records. There is nothing left to move. |
 | `Damaged` | One of the three proofs, and none of the above. |
 | `NotProven` | Nothing above. It is no promise that the store is whole. |
 
@@ -1451,7 +1452,7 @@ Every one of these must hold, and Setup asks them again after the restart:
 | 1c | The Service is set to Disabled, and that is read back | Same. OpenBlade stays off until then |
 | 1d | The Service is asked to stop. The restart ends one that does not | Same |
 | | The user restarts Windows, chooses **Move damaged records** again and says yes to the move | Same |
-| 2a | No program of OpenBlade runs, the locks of the store are free, and the same file is still damaged | Same |
+| 2a | The Tray and the Session Agent end. No program of OpenBlade runs, the locks of the store are free, and the same file is still damaged | Same |
 | 2b | A new folder `%ProgramData%\OpenBlade.NativeSetAside-<id>`, private from its creation | An empty folder may stay. It means nothing |
 | 2c | `set-aside.bin` in the store, under its locks | No version starts. The next run of any kind finishes the move without a question |
 | 2d | Every other entry of the store moves, then `ManagedHandoff` and its files, and `writer.lock` last. Each is one rename on the same volume | Same. Each entry is in exactly one of the two places |
@@ -1464,20 +1465,56 @@ gives another time for its start (`WindowsBootIdentity`). **Shut down** with
 Fast Startup keeps the key. A changed clock changes only the time. Without both
 signs Setup asks for the restart again.
 
+**The Tray and the Session Agent** start again at sign-in, also while the
+Service is off. Setup asks each to end through the shutdown event of its own path,
+and only when that path is in the installation folder or in the store, where a
+native version keeps its Session Agent. A program of that name anywhere else is
+left alone and stops the move, as does a Service or a guardian that runs. Setup never ends a
+process by force. After the move, the sign-in task of a native version names a
+program that is gone: Windows then starts nothing and shows nothing. The next
+install registers the task again with its own program.
+
+**One Setup at a time.** Every run holds `OpenBlade.setup.lock` in Program Files
+from before its first check to its end, also while a window waits for an answer.
+Another run stops with "Another OpenBlade Setup is running". Windows removes the
+file with the process. Setups that were released before it do not know it.
+
 **The request is taken back** when the user cancels, when a check fails for good,
 and when the Service is no longer Disabled after the restart. Setup then gives the Service its start type back and reads it. If Windows refuses that, the
-message says to set **OpenBlade Service** to Automatic in Windows Services. When
+message says to set **OpenBlade Service** to Automatic in Windows Services. Setup
+does not start OpenBlade itself, so it is back after the next restart. When
 something only is in the way, such as a program that still runs, a window asks:
 **OK** keeps the request, and OpenBlade stays off until the next try. **Cancel** takes
 the request back.
 
 An entry that cannot be moved stops the move there, and the message names it.
-Setup never copies, overwrites or deletes a record. **Remove saved data** leaves
+Setup never copies, overwrites or deletes a record. An uninstall finishes a move
+that has begun before it removes anything, and refuses while it cannot. When an
+older Setup removed `%ProgramData%\OpenBlade` in the middle of a move, Setup makes that
+folder again and moves what is left. **Remove saved data** leaves
 the kept folder and says where it is, in the console and in the setup log.
 
 After the move, do not install an older OpenBlade version. Versions from this one on
 refuse an unfinished move and start with the hold after a finished one. An older
 one can start without looking at the notes.
+
+##### What every run does
+
+`SetupRecordsAsideMatrixTests` holds this table for each command and each entry
+where a move can stop:
+
+| State | Install, repair, update | Uninstall | `set-records-aside` |
+|---|---|---|---|
+| Damaged, no request | Refuses, offers the move | Removes OpenBlade, leaves the store | Asks, then waits for the restart |
+| Request | Refuses, says why OpenBlade is off | The same, and takes the request back | Asks for the restart again, or asks for the move after it |
+| Begun | Finishes the move, then goes on | Finishes the move, then removes OpenBlade | Finishes the move |
+| Done | Goes on | Removes OpenBlade | Says where the records are |
+| Done, a note is damaged | Refuses with its own text | Removes OpenBlade | Refuses with the same text |
+
+Without a window, `set-records-aside` changes nothing in every state. When a run
+finished the move and fails later, its message says where the records are, that
+OpenBlade is off and what stopped it. No such message says that nothing was changed
+(`SetupRecordsAside.ExplainAsync`).
 
 ##### An open request
 
@@ -1527,8 +1564,9 @@ with native support installs no native version beside them yet:
 - `set-aside-done.bin`: `OpenBlade.NativeSetAsideDone.v1`, the same ID and the
   digest of the first file. Setup writes it after the last move.
 
-One file alone, a damaged one or anything beside them keeps the managed Service
-stopped, and the message asks for another run of Setup. Older versions with a
+The first file alone keeps the managed Service stopped until another run of Setup
+finishes the move. When the first file is gone, one of them is damaged or anything
+is beside them, the Service stays stopped as well. Setup cannot repair that, and its message says so. Older versions with a
 reader for the store do not know the names and refuse it.
 
 With both files the managed Service starts, but it does not know how native left
@@ -1658,11 +1696,14 @@ What Setup reports:
 | "the OpenBlade files on this computer were kept" | In the package log of the graphical installer. Burn's rollback found a version of the command-line Setup, or a rollback folder of an interrupted run, and removed nothing. If OpenBlade does not start, run an OpenBlade installer again. |
 | "Another version of OpenBlade is installed" | In the package log. The bundle marker belongs to another bundle, for example one that replaced this one. Nothing was removed. |
 | "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
-| "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
+| "Another OpenBlade Setup is running" | Another run holds its lock or its journal. It may wait for an answer in a window. Finish or close it. |
 | "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
 | "This installer's version of OpenBlade cannot start on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
 | "This version of OpenBlade cannot start on this computer" | The managed Service could not accept the native records: they are damaged, unfinished, from a later version, or signed with a key that this version does not have. Nothing was changed. Install the newest version. If it says the same, keep the store and read the reason in the setup log. |
 | "This version of OpenBlade cannot start on this computer, because the records that another version left here are damaged" | Setup can move them ([Records set aside](#records-set-aside)). Nothing was changed. Install a newer version if there is one, or choose **Move damaged records**. |
+| "Setup moved the damaged records of OpenBlade to this folder" | This run finished a move and then failed, for the reason that follows. OpenBlade is off. Run Setup again. A native version cannot be installed after a move yet; install the newest version. |
+| "OpenBlade was not removed, because Setup has not finished moving its damaged records" | A move has begun and something is in its way. Nothing was removed. Restart the computer, then remove OpenBlade again. |
+| "Setup's own note about damaged records that it moved earlier is damaged" | The two notes in the native store are not whole or not alone. The records are in `%ProgramData%\OpenBlade.NativeSetAside-<id>`. Setup changes nothing. Keep both folders and report the message. |
 | "OpenBlade is off, because its damaged records are waiting to be moved" | A request is open ([An open request](#an-open-request)). Choose **Move damaged records** to continue or to cancel. When a reason follows, this run failed for that reason. |
 | "Setup could not check the records of another OpenBlade version" | Another program held the native records for about six seconds. Nothing was changed. Run the installer again. If that does not help, restart the computer and try again. |
 | "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |

@@ -91,8 +91,8 @@
   <data name="OpenBlade cannot read its records of what it last changed on this laptop. The file {0} is damaged.&#xA;&#xA;If a newer OpenBlade version exists, install that first.&#xA;&#xA;If you continue, OpenBlade stops until you restart Windows and run this installer again. Setup then moves the records to a separate folder and keeps them. Nothing is deleted, and your profiles stay. To turn OpenBlade on again after that, run the newest OpenBlade installer.&#xA;&#xA;Afterwards OpenBlade does not know how the fans, charge limit and other settings were left. It changes nothing until you tell it to. When it is on again, check the fans first. Do not install an older OpenBlade version afterwards.&#xA;&#xA;Do you want to continue?" xml:space="preserve">
     <value>OpenBlade не может прочитать свои записи о последних изменениях на этом ноутбуке. Файл {0} повреждён.&#xA;&#xA;Если есть более новая версия OpenBlade, сначала установите её.&#xA;&#xA;Если продолжить, OpenBlade не будет работать, пока вы не перезагрузите Windows и не запустите этот установщик снова. Затем установщик перенесёт записи в отдельную папку и сохранит их. Ничего не удаляется, ваши профили останутся. Чтобы после этого снова включить OpenBlade, запустите установщик самой новой версии OpenBlade.&#xA;&#xA;После переноса OpenBlade не будет знать, в каком состоянии остались вентиляторы, предел заряда и другие настройки. Он ничего не будет менять без вашей команды. Когда OpenBlade снова заработает, прежде всего проверьте вентиляторы. Не устанавливайте после этого более старую версию OpenBlade.&#xA;&#xA;Продолжить?</value>
   </data>
-  <data name="OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
-    <value>OpenBlade отключён. Нажмите «ОК», затем перезагрузите Windows: выберите «Перезагрузка», а не «Завершение работы». Затем снова запустите этот установщик. Когда он остановится, нажмите «Перенести повреждённые записи».&#xA;&#xA;Чтобы оставить записи на месте и снова включить OpenBlade, нажмите «Отмена».</value>
+  <data name="OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. Then run this installer again. When it stops, choose &quot;Move damaged records&quot;.&#xA;&#xA;To leave the records where they are, choose Cancel. OpenBlade then starts as before when you restart Windows." xml:space="preserve">
+    <value>OpenBlade отключён. Нажмите «ОК», затем перезагрузите Windows: выберите «Перезагрузка», а не «Завершение работы». Затем снова запустите этот установщик. Когда он остановится, нажмите «Перенести повреждённые записи».&#xA;&#xA;Чтобы оставить записи на месте, нажмите «Отмена». После перезагрузки Windows OpenBlade запустится, как и раньше.</value>
   </data>
   <data name="Windows has restarted. Setup can now move the damaged records to a separate folder and keep them. Nothing is deleted.&#xA;&#xA;Afterwards OpenBlade changes nothing on this laptop until you tell it to. When it is on again, check the fans first.&#xA;&#xA;Do you want to move the records?" xml:space="preserve">
     <value>Windows перезагружена. Теперь установщик может перенести повреждённые записи в отдельную папку и сохранить их. Ничего не удаляется.&#xA;&#xA;После этого OpenBlade ничего не будет менять на ноутбуке без вашей команды. Когда OpenBlade снова заработает, прежде всего проверьте вентиляторы.&#xA;&#xA;Перенести записи?</value>
@@ -100,8 +100,8 @@
   <data name="The damaged records are now in this folder:&#xA;{0}&#xA;&#xA;Nothing was deleted.&#xA;&#xA;OpenBlade is still off. To use it again, run the newest OpenBlade installer. Do not install an older version." xml:space="preserve">
     <value>Повреждённые записи теперь находятся в этой папке:&#xA;{0}&#xA;&#xA;Ничего не удалено.&#xA;&#xA;OpenBlade всё ещё отключён. Чтобы снова им пользоваться, запустите установщик самой новой версии OpenBlade. Не устанавливайте более старую версию.</value>
   </data>
-  <data name="The records were not moved. OpenBlade starts with Windows as before." xml:space="preserve">
-    <value>Записи не перенесены. OpenBlade запускается вместе с Windows, как и раньше.</value>
+  <data name="The records were not moved. OpenBlade starts as before when you restart Windows." xml:space="preserve">
+    <value>Записи не перенесены. После перезагрузки Windows OpenBlade запустится, как и раньше.</value>
   </data>
   <data name="{0} OpenBlade starts with Windows as before." xml:space="preserve">
     <value>{0} OpenBlade запускается вместе с Windows, как и раньше.</value>
@@ -160,8 +160,8 @@
   <data name="OpenBlade {0} was installed on this computer, and this installer is older. Setup did not move the records. Use the newest OpenBlade installer." xml:space="preserve">
     <value>На этом компьютере был установлен OpenBlade {0}, а этот установщик старее. Установщик не перенёс записи. Используйте установщик самой новой версии OpenBlade.</value>
   </data>
-  <data name="{0} OpenBlade stays off until then.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
-    <value>{0} До этого OpenBlade останется отключённым.&#xA;&#xA;Чтобы оставить записи на месте и снова включить OpenBlade, нажмите «Отмена».</value>
+  <data name="{0} OpenBlade stays off until then.&#xA;&#xA;To leave the records where they are, choose Cancel. OpenBlade then starts as before when you restart Windows." xml:space="preserve">
+    <value>{0} До этого OpenBlade останется отключённым.&#xA;&#xA;Чтобы оставить записи на месте, нажмите «Отмена». После перезагрузки Windows OpenBlade запустится, как и раньше.</value>
   </data>
   <data name="OpenBlade is off, because its damaged records are waiting to be moved. To continue, restart Windows. Use Restart, not Shut down. Then choose &quot;Move damaged records&quot; in the newest OpenBlade installer. To leave the records where they are and turn OpenBlade on again, choose &quot;Move damaged records&quot; now, then Cancel." xml:space="preserve">
     <value>OpenBlade отключён, потому что его повреждённые записи ожидают переноса. Чтобы продолжить, перезагрузите Windows: выберите «Перезагрузка», а не «Завершение работы». Затем нажмите «Перенести повреждённые записи» в установщике самой новой версии OpenBlade. Чтобы оставить записи на месте и снова включить OpenBlade, нажмите «Перенести повреждённые записи» сейчас, затем «Отмена».</value>
@@ -174,5 +174,23 @@
   </data>
   <data name="{0} Reason: {1}" xml:space="preserve">
     <value>{0} Причина: {1}</value>
+  </data>
+  <data name="The damaged records are already in this folder:&#xA;{0}&#xA;&#xA;Nothing was deleted, and there is nothing left to do." xml:space="preserve">
+    <value>Повреждённые записи уже находятся в этой папке:&#xA;{0}&#xA;&#xA;Ничего не удалено, и больше ничего делать не нужно.</value>
+  </data>
+  <data name="OpenBlade was not removed, because Setup has not finished moving its damaged records. {0}" xml:space="preserve">
+    <value>OpenBlade не удалён, потому что установщик ещё не закончил перенос его повреждённых записей. {0}</value>
+  </data>
+  <data name="Restart Windows and try again." xml:space="preserve">
+    <value>Перезагрузите Windows и повторите попытку.</value>
+  </data>
+  <data name="Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now. This version of OpenBlade cannot be installed after such a move. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>Установщик перенёс повреждённые записи OpenBlade в эту папку: {0}. Ничего не удалено. Сейчас OpenBlade отключён. Эту версию OpenBlade нельзя установить после такого переноса. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме на GitHub.</value>
+  </data>
+  <data name="Setup moved the damaged records of OpenBlade to this folder: {0}. Nothing was deleted. OpenBlade is off now, because Setup could not finish after that. Try again." xml:space="preserve">
+    <value>Установщик перенёс повреждённые записи OpenBlade в эту папку: {0}. Ничего не удалено. Сейчас OpenBlade отключён, потому что после этого установщик не смог завершить работу. Повторите попытку.</value>
+  </data>
+  <data name="OpenBlade cannot start on this computer, because Setup's own note about damaged records that it moved earlier is damaged. Nothing was changed. Report a problem on GitHub." xml:space="preserve">
+    <value>OpenBlade не запустится на этом компьютере: повреждена собственная заметка установщика о повреждённых записях, которые он перенёс раньше. Изменения не вносились. Сообщите о проблеме на GitHub.</value>
   </data>
 </root>

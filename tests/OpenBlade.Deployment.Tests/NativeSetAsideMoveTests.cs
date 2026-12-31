@@ -123,9 +123,13 @@ public sealed class NativeSetAsideMoveTests : IDisposable
         Assert.Null(await WindowsNativeInstalledSelection.OpenProductAsync(Trust, CancellationToken.None));
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await WindowsNativeEpochTests.Package(source, nonce: 'b', schema: 2);
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WindowsNativeInstalledSelection.OpenProductAsync(LocalDevNativePackageTrust.Default, CancellationToken.None, package));
+        var refused = await Assert.ThrowsAsync<NativeVersionAfterSetAsideException>(() => WindowsNativeInstalledSelection.OpenProductAsync(LocalDevNativePackageTrust.Default, CancellationToken.None, package));
         Assert.Contains("damaged records were set aside", refused.Message, StringComparison.Ordinal);
         AssertMoved(kept);
+        // The second note is enough.
+        File.Delete(Of(First));
+        Assert.Null(await WindowsNativeInstalledSelection.OpenProductAsync(Trust, CancellationToken.None));
+        Assert.Equal([Done], Names(PrivateMachineData.Store));
     }
 
     // Every place where a crash can stop it. "moved" stops right after the
@@ -308,7 +312,7 @@ public sealed class NativeSetAsideMoveTests : IDisposable
     {
         Assert.Throws<Crash>(() => Begin(files => files.PublishedForTests = _ => throw new Crash()));
         File.WriteAllText(Of(First), "OpenBlade.NativeSetAside.v1\n");
-        Assert.Throws<NativeSetAsideUnfinishedException>(() => Finish());
+        Assert.Throws<NativeSetAsideNoteException>(() => Finish());
         Assert.Throws<NativeSetAsideRefusedException>(() => Begin());
         Assert.Empty(Names(Assert.Single(KeptFolders)));
     }

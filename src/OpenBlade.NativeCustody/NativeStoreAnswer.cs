@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace OpenBlade.NativeCustody;
 
 // What a reader saw in one place of the native store. It says nothing yet about
@@ -38,6 +40,8 @@ internal enum NativeStoreVerdict
     UnknownRelease,
     Held,
     Unreadable,
+    // Setup's own note about records that it moved. There is nothing to move.
+    DamagedNote,
     Damaged,
 }
 
@@ -51,6 +55,7 @@ internal enum NativeFanStopReservation { None, Open, Unknown }
 // Why the shared reader could not accept the native store. File is the first
 // one that decided the verdict, and Sight what was seen there. Run and FanStop
 // decide nothing here: whoever offers to set damaged records aside asks them.
+[SupportedOSPlatform("windows")]
 internal sealed record NativeStoreAnswer(NativeStoreVerdict Verdict, string? File, NativeSight? Sight, Exception? Error,
     NativeRunState Run, NativeFanStopReservation FanStop)
 {
@@ -62,18 +67,27 @@ internal sealed record NativeStoreAnswer(NativeStoreVerdict Verdict, string? Fil
     {
         foreach (var (verdict, kinds) in Order)
         {
-            if (sights.FirstOrDefault(sight => kinds.Contains(sight.Sight) && !(sight.Unfinished && verdict == NativeStoreVerdict.Damaged)) is { } first)
+            if (sights.FirstOrDefault(sight => kinds.Contains(sight.Sight) && Counts(sight, verdict)) is { } first)
             { return new(verdict, first.File, first.Sight, first.Error, run, fanStop); }
         }
         return new(NativeStoreVerdict.NotProven, null, null, null, run, fanStop);
     }
 
+    private static bool Counts(NativeStoreSight sight, NativeStoreVerdict verdict) => verdict switch
+    {
+        NativeStoreVerdict.DamagedNote => sight.File is NativeSetAsideNote.FileName or NativeSetAsideNote.DoneFileName,
+        NativeStoreVerdict.Damaged => !sight.Unfinished,
+        _ => true,
+    };
+
+    private static readonly NativeSight[] Damage = [NativeSight.NoFirstLine, NativeSight.Broken, NativeSight.Differs, NativeSight.Gone];
     private static readonly (NativeStoreVerdict Verdict, NativeSight[] Kinds)[] Order =
     [
         (NativeStoreVerdict.AnotherVersion, [NativeSight.UnknownFormat, NativeSight.UnknownName]),
         (NativeStoreVerdict.UnknownRelease, [NativeSight.UnknownRelease]),
         (NativeStoreVerdict.Held, [NativeSight.Held]),
         (NativeStoreVerdict.Unreadable, [NativeSight.Unreadable]),
-        (NativeStoreVerdict.Damaged, [NativeSight.NoFirstLine, NativeSight.Broken, NativeSight.Differs, NativeSight.Gone]),
+        (NativeStoreVerdict.DamagedNote, Damage),
+        (NativeStoreVerdict.Damaged, Damage),
     ];
 }

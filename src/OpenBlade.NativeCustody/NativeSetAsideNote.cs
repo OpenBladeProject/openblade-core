@@ -19,17 +19,23 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
     internal byte[] Encode() => NativeCanonical.Lines(Header, Id, Time, Reason);
     internal byte[] EncodeDone() => NativeCanonical.Lines(DoneHeader, Id, NativeCanonical.Digest(Encode()));
 
-    // Null when neither note exists: the store is judged as it always was. A
-    // note that is alone, damaged or beside any other entry refuses.
+    // Either note, whatever it holds.
+    internal static bool IsPresent(string root) =>
+        WindowsNativeEpochFiles.Present(Path.Combine(root, FileName)) || WindowsNativeEpochFiles.Present(Path.Combine(root, DoneFileName));
+
+    // Null when neither note exists: the store is judged as it always was. The
+    // first note alone is a move that Setup finishes. Setup cannot repair any
+    // other state: a note that is gone or damaged, or an entry beside both.
     internal static NativeSetAsideNote? Read(WindowsNativeEpochFiles files)
     {
         byte[]? begun = ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, FileName));
         byte[]? done = ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, DoneFileName));
         if (begun is null && done is null) { return null; }
-        if (begun is null || done is null || Directory.EnumerateFileSystemEntries(files.Root).Take(3).Count() != 2)
-        { throw new NativeSetAsideUnfinishedException(); }
+        if (begun is null) { throw new NativeSetAsideNoteException(); }
         var note = Decode(begun);
-        return done.AsSpan().SequenceEqual(note.EncodeDone()) ? note : throw new NativeSetAsideUnfinishedException();
+        if (done is null) { throw new NativeSetAsideUnfinishedException(); }
+        return done.AsSpan().SequenceEqual(note.EncodeDone()) && Directory.EnumerateFileSystemEntries(files.Root).Take(3).Count() == 2
+            ? note : throw new NativeSetAsideNoteException();
     }
 
     // The first note of a move that Setup began and did not finish. Null when
@@ -48,12 +54,19 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
             string[] fields = NativeCanonical.ParseLines(begun, Header, 4);
             note = new(fields[0], fields[1], fields[2]);
         }
-        catch (InvalidDataException error) { throw new NativeSetAsideUnfinishedException(error); }
+        catch (InvalidDataException error) { throw new NativeSetAsideNoteException(error); }
         return NativeCanonical.IsHex(note.Id, 32) && !string.IsNullOrWhiteSpace(note.Reason) && IsTime(note.Time)
-            ? note : throw new NativeSetAsideUnfinishedException();
+            ? note : throw new NativeSetAsideNoteException();
     }
 }
 
-// The two notes are not both there and whole, or not alone. Setup has its own text for it.
-internal sealed class NativeSetAsideUnfinishedException(Exception? cause = null)
-    : IOException("Setup has not finished setting the damaged native records aside. Run Setup again.", cause);
+// Setup has its own texts for both.
+internal sealed class NativeSetAsideUnfinishedException()
+    : IOException("Setup has not finished setting the damaged native records aside. Run Setup again.");
+
+internal sealed class NativeSetAsideNoteException(Exception? cause = null)
+    : IOException("Setup's notes about the damaged native records that it set aside are damaged or not alone in their folder.", cause);
+
+// A native version cannot start with the hold that follows a move yet.
+internal sealed class NativeVersionAfterSetAsideException()
+    : InvalidOperationException("This version of OpenBlade cannot be installed on this computer, because damaged records were set aside here. Nothing was changed.");

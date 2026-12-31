@@ -148,9 +148,10 @@ public sealed partial class NativeHandbackTests
         Assert.Equal(NativeRecordFormat.KnownForTests.Order(StringComparer.Ordinal), records.Keys.Order(StringComparer.Ordinal));
     }
 
-    // Setup's two notes about records that it set aside are records as well.
+    // Setup's two notes about records that it set aside are read like the records,
+    // but where one is damaged there is nothing to move.
     [Fact]
-    public void ANoteOfAMoveIsDamagedLikeAnyOtherRecord()
+    public void ADamagedNoteOfAMoveIsNoDamagedRecord()
     {
         using var roots = new NativeFixtureRoots();
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
@@ -168,17 +169,21 @@ public sealed partial class NativeHandbackTests
         byte[] one = note.Encode(), two = note.EncodeDone();
         AssertAnswer("NotProven   None", With(one, two));
         AssertAnswer("NotProven   None", With(one, null));
-        AssertAnswer($"Damaged {first} Gone None", With(null, two));
-        AssertAnswer($"Damaged {first} Differs None", With((note with { Reason = "other" }).Encode(), two));
-        AssertAnswer($"Damaged {second} Broken None", With(one, NativeCanonical.Lines("OpenBlade.NativeSetAsideDone.v1", new string('b', 32), NativeCanonical.Digest(one))));
+        AssertAnswer($"DamagedNote {first} Gone None", With(null, two));
+        AssertAnswer($"DamagedNote {first} Differs None", With((note with { Reason = "other" }).Encode(), two));
+        AssertAnswer($"DamagedNote {second} Broken None", With(one, NativeCanonical.Lines("OpenBlade.NativeSetAsideDone.v1", new string('b', 32), NativeCanonical.Digest(one))));
         foreach (var bad in new[] { note with { Id = "0123" }, note with { Time = "yesterday" }, note with { Reason = " " } })
-        { AssertAnswer($"Damaged {first} Broken None", With(bad.Encode(), null), bad.ToString()); }
+        { AssertAnswer($"DamagedNote {first} Broken None", With(bad.Encode(), null), bad.ToString()); }
         AssertAnswer($"AnotherVersion {first} UnknownFormat None", With(NativeCanonical.Lines("OpenBlade.NativeSetAside.v2", note.Id, note.Time, note.Reason), two[..20]));
         AssertAnswer($"AnotherVersion {second} UnknownFormat None", With(one[..20], NativeCanonical.Lines("OpenBlade.NativeSetAsideDone.v2", note.Id)));
-        for (int length = 0; length < one.Length; length++) { Assert.Equal((NativeStoreVerdict.Damaged, first), Of(With(one[..length], two))); Assert.Equal((NativeStoreVerdict.Damaged, first), Of(With(one[..length], null))); }
-        for (int length = 0; length < two.Length; length++) { Assert.Equal((NativeStoreVerdict.Damaged, second), Of(With(one, two[..length]))); }
-        Assert.Equal((NativeStoreVerdict.Damaged, first), Of(With(new byte[one.Length], two)));
-        Assert.Equal((NativeStoreVerdict.Damaged, second), Of(With(one, new byte[two.Length])));
+        for (int length = 0; length < one.Length; length++) { Assert.Equal((NativeStoreVerdict.DamagedNote, first), Of(With(one[..length], two))); Assert.Equal((NativeStoreVerdict.DamagedNote, first), Of(With(one[..length], null))); }
+        for (int length = 0; length < two.Length; length++) { Assert.Equal((NativeStoreVerdict.DamagedNote, second), Of(With(one, two[..length]))); }
+        Assert.Equal((NativeStoreVerdict.DamagedNote, first), Of(With(new byte[one.Length], two)));
+        Assert.Equal((NativeStoreVerdict.DamagedNote, second), Of(With(one, new byte[two.Length])));
+        // Also beside records that are damaged.
+        File.WriteAllBytes(Path.Combine(files.Root, "root.bin"), []);
+        Assert.Equal((NativeStoreVerdict.DamagedNote, first), Of(With(one[..^1], null)));
+        Assert.Equal((NativeStoreVerdict.Damaged, "root.bin"), Of(With(one, null)));
         static (NativeStoreVerdict, string?) Of(NativeStoreAnswer answer) => (answer.Verdict, answer.File);
     }
 
