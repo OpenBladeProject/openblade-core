@@ -21,7 +21,11 @@ public sealed class NativeEarlyRefusalDefaultsTests
     [InlineData("a store in the older location", false)]
     [InlineData("an unreadable selection", false)]
     [InlineData("an unreadable handoff", false)]
-    public async Task TheCheckOfAnInstalledSetupMatchesTheServiceAndChangesNothing(string records, bool admitted)
+    [InlineData("a missing record", false)]
+    [InlineData("a record that others may change", false, true)]
+    // The Service starts without a handoff folder that it cannot trust.
+    [InlineData("a handoff folder that others may change", true)]
+    public async Task TheCheckOfAnInstalledSetupMatchesTheServiceAndChangesNothing(string records, bool admitted, bool access = false)
     {
         using var tree = new SetupPayloadTransactionTests.TestTree();
         using var data = new PrivateMachineData(interrupted: records == "an interrupted creation");
@@ -34,6 +38,20 @@ public sealed class NativeEarlyRefusalDefaultsTests
                 PrivateMachineData.CreateHandoff();
                 File.WriteAllBytes(Path.Combine(PrivateMachineData.Handoff, "transfer-current.bin"), [1]);
                 break;
+            case "a missing record": File.Delete(Path.Combine(PrivateMachineData.Store, "root.bin")); break;
+            case "a record that others may change":
+                var record = new FileInfo(Path.Combine(PrivateMachineData.Store, "root.bin"));
+                FileSecurity opened = record.GetAccessControl();
+                opened.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.Modify, AccessControlType.Allow));
+                record.SetAccessControl(opened);
+                break;
+            case "a handoff folder that others may change":
+                PrivateMachineData.CreateHandoff();
+                var folder = new DirectoryInfo(PrivateMachineData.Handoff);
+                DirectorySecurity shared = folder.GetAccessControl();
+                shared.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.Modify, AccessControlType.Allow));
+                folder.SetAccessControl(shared);
+                break;
         }
         string[] before = Entries(data.Root);
 
@@ -42,7 +60,13 @@ public sealed class NativeEarlyRefusalDefaultsTests
         Assert.Equal(before, Entries(data.Root));
         Assert.Equal(admitted ? null : typeof(SetupNativeRecordsRefusedException), refused?.GetType());
         var trust = RefusingNativePackageAuthenticator.Instance;
-        Assert.Equal(admitted, Record.Exception(() => PrivateMachineData.StartService(trust).Dispose()) is null);
+        Exception? blocked = Record.Exception(() => PrivateMachineData.StartService(trust).Dispose());
+        Assert.Equal(admitted, blocked is null);
+        if (blocked is null) { return; }
+        // The Service takes its reason from the same rule.
+        Assert.Equal(access, NativeCustodyAdmission.IsAccessFailure(blocked));
+        Assert.StartsWith(access ? "Setup could not check OpenBlade's records on this computer." : "This version of OpenBlade cannot start on this computer",
+            refused!.Message, StringComparison.Ordinal);
     }
 
     // Whoever owns an entry can keep others from reading that. Setup, as an
@@ -66,7 +90,12 @@ public sealed class NativeEarlyRefusalDefaultsTests
         new DirectoryInfo(PrivateMachineData.Store).Create(hidden);
         SecurityIdentifier? found = owner == "setup" ? identity.User : owner == "unknown" ? null : new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
         NativeStoreDeniedOwner.SetupForTests.Value = new(() => true, NativeStoreDeniedOwner.DuplicateOwnToken, _ => found);
-        try { Assert.Equal(refuses, await CheckAsync(tree, data) is SetupNativeRecordsRefusedException); }
+        try
+        {
+            Exception? refused = await CheckAsync(tree, data);
+            Assert.Equal(refuses, refused is SetupNativeRecordsRefusedException);
+            if (refuses) { Assert.StartsWith("Setup could not check OpenBlade's records on this computer.", refused!.Message, StringComparison.Ordinal); }
+        }
         finally
         {
             NativeStoreDeniedOwner.SetupForTests.Value = null;

@@ -1,4 +1,6 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
@@ -14,6 +16,8 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
 {
     private const string Unreadable = "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. "
         + "Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.";
+    private const string Unchecked = "Setup could not check OpenBlade's records on this computer. Nothing was changed. "
+        + "Restart the computer, then run this installer again. If this happens again, report a problem on GitHub.";
     private const string InUse = "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. "
         + "Run this installer again. If this happens again, restart the computer and try again.";
     private readonly NativeFixtureRoots fixtures = new();
@@ -22,7 +26,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
     public static TheoryData<string, string, bool> Installs()
     {
         var data = new TheoryData<string, string, bool>();
-        foreach (string records in (string[])["readable", "unreadable", "unknown key", "torn", "an interrupted native install", "an unknown entry"])
+        foreach (string records in (string[])["readable", "unreadable", "unknown key", "torn", "an interrupted native install", "an unknown entry", "a missing record", "others may change them"])
         {
             foreach (string install in (string[])["first install", "update", "repair"])
             { data.Add(records, install, false); data.Add(records, install, true); }
@@ -50,7 +54,7 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
             return;
         }
 
-        Assert.Equal(Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
+        Assert.Equal(records == "others may change them" ? Unchecked : Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
         Assert.Empty(steps);
         Assert.Equal(before, computer.State());
         // The graphical installer then rolls its package back.
@@ -60,7 +64,9 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
             Assert.Equal(0, await computer.UninstallBundleAsync(bundle));
             Assert.Equal(before, computer.State());
         }
-        Assert.Equal(process, computer.Windows.RunningProcessId);
+        // The installed Service started before the damage and keeps the laptop.
+        Assert.Equal((process, false), (computer.Windows.RunningProcessId, computer.Windows.RunsBlocked));
+        Assert.Equal(install != "first install", process is not null);
         // The Service that Setup would have installed says the same.
         Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged());
         Assert.Empty(computer.RecordWaits);
@@ -212,6 +218,13 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
                 case "unreadable": File.WriteAllBytes(current, [1]); break;
                 case "torn": File.WriteAllBytes(current, File.ReadAllBytes(current)[..^20]); break;
                 case "an unknown entry": File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "later-version.bin"), [1]); break;
+                case "a missing record": File.Delete(Path.Combine(computer.Epochs.Root, "root.bin")); break;
+                case "others may change them":
+                    var record = new FileInfo(current);
+                    FileSecurity security = record.GetAccessControl();
+                    security.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.Modify, AccessControlType.Allow));
+                    record.SetAccessControl(security);
+                    break;
                 case "unknown key": computer.ManagedTrust = RefusingNativePackageAuthenticator.Instance; break;
             }
             return computer;

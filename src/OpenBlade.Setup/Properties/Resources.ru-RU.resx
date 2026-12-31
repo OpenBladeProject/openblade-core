@@ -70,6 +70,12 @@
   <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
     <value>Установщику не удалось проверить записи другой версии OpenBlade: их использует какая-то программа. Изменения не вносились. Снова запустите этот установщик. Если это повторится, перезагрузите компьютер и повторите попытку.</value>
   </data>
+  <data name="Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>Установщику не удалось проверить записи OpenBlade на этом компьютере. Изменения не вносились. Перезагрузите компьютер, затем снова запустите этот установщик. Если это повторится, сообщите о проблеме на GitHub и приложите журнал установки.</value>
+  </data>
+  <data name="Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub." xml:space="preserve">
+    <value>Установщику не удалось проверить записи OpenBlade на этом компьютере. Изменения не вносились. Перезагрузите компьютер, затем снова запустите этот установщик. Если это повторится, сообщите о проблеме на GitHub.</value>
+  </data>
   <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
     <value>Версия OpenBlade из этого установщика не запустится на этом компьютере: более поздняя версия удалена не полностью. Изменения не вносились. Снова запустите установщик более поздней версии.</value>
   </data>

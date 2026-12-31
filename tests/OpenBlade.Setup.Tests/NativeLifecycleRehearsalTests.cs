@@ -1,4 +1,5 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
+using System.ComponentModel;
 using OpenBlade.Deployment.Tests;
 using OpenBlade.NativeCustody;
 using OpenBlade.Testing;
@@ -288,6 +289,25 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
         var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 2"));
 
         Assert.Contains("Install the newest OpenBlade version.", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(before, computer.State());
+    }
+
+    // Windows refused the first read. That may end with a restart, so Setup does
+    // not send the user to the later version, although its selection is there.
+    [Fact]
+    public async Task ARefusedReadNamesNoLaterVersion()
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallNativeAsync('b');
+        computer.Windows.Stop();
+        Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released));
+        var before = computer.State();
+        computer.ReadingRecords = () => { computer.ReadingRecords = null; throw new Win32Exception(5); };
+
+        var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 2"));
+
+        Assert.StartsWith("Setup could not check OpenBlade's records on this computer.", refused.Message, StringComparison.Ordinal);
+        Assert.Null(computer.ReadingRecords);
         Assert.Equal(before, computer.State());
     }
 

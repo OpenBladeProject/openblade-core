@@ -70,6 +70,12 @@
   <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
     <value>安装程序无法检查另一个 OpenBlade 版本的记录，因为有程序正在使用这些记录。未进行任何更改。请重新运行此安装程序。如果问题再次出现，请重启电脑后重试。</value>
   </data>
+  <data name="Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>安装程序无法检查 OpenBlade 在这台电脑上的记录。未进行任何更改。请重新启动电脑，然后重新运行此安装程序。如果问题再次出现，请在 GitHub 上报告问题并附上安装日志。</value>
+  </data>
+  <data name="Setup could not check OpenBlade's records on this computer. Nothing was changed. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub." xml:space="preserve">
+    <value>安装程序无法检查 OpenBlade 在这台电脑上的记录。未进行任何更改。请重新启动电脑，然后重新运行此安装程序。如果问题再次出现，请在 GitHub 上报告问题。</value>
+  </data>
   <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
     <value>此安装程序中的 OpenBlade 版本无法在这台电脑上启动，因为某个较新的版本未完全卸载。未进行任何更改。请重新运行该较新版本的安装程序。</value>
   </data>
