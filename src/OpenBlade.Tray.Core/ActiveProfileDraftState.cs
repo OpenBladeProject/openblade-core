@@ -140,6 +140,8 @@ internal sealed class ActiveProfileDraftState
                 Fans = Fans ?? saved.Fans,
                 FanControl = FanControl ?? saved.FanControl,
                 LaptopBehavior = MergeLaptopBehavior(saved, hostManagedControls),
+                BatteryProtectionEnabled = BatteryProtectionEnabled
+                    ?? saved.BatteryProtectionEnabled,
             },
             _ => throw new ArgumentOutOfRangeException(nameof(group)),
         };
@@ -340,6 +342,27 @@ internal sealed class ActiveProfileDraftState
         OriginalLaptopBehavior = null;
     }
 
+    // Puts back a protection change that a finishing save or restore did not
+    // cover. Unlike Stage, this works while the power source is unclassified.
+    public void RestageBatteryProtection(ProfileSet profiles, PowerSource source, bool enabled)
+    {
+        if (source is not (PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC)
+            || Source is { } draftSource && draftSource != source
+            || GetProfile(profiles, source).EffectiveBatteryProtectionEnabled == enabled)
+        {
+            return;
+        }
+
+        Source = source;
+        BatteryProtectionEnabled = enabled;
+    }
+
+    public void ClearBatteryProtection()
+    {
+        BatteryProtectionEnabled = null;
+        ClearSourceWithoutDrafts();
+    }
+
     public void Clear(ProfileDraftGroup group)
     {
         switch (group)
@@ -369,11 +392,17 @@ internal sealed class ActiveProfileDraftState
                 WindowsPowerModes = null;
                 LaptopBehavior = null;
                 OriginalLaptopBehavior = null;
+                BatteryProtectionEnabled = null;
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(group));
         }
 
+        ClearSourceWithoutDrafts();
+    }
+
+    private void ClearSourceWithoutDrafts()
+    {
         if (!HasThermalProfileDraft
             && !HasLightingProfileDraft
             && !HasDisplayProfileDraft

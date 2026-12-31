@@ -1239,7 +1239,7 @@ public sealed class WinUiShellContractTests
         Assert.Equal(4, CountOccurrences(xaml, "Content=\"Use profile settings\""));
         Assert.Equal(1, CountOccurrences(
             xaml,
-            "Visibility=\"{x:Bind ViewModel.HasLaptopPageProfileDifference, Mode=OneWay}\""));
+            "Visibility=\"{x:Bind ViewModel.HasLaptopPageProfileRestoreOpportunity, Mode=OneWay}\""));
         Assert.Contains(
             "Visibility=\"{x:Bind ViewModel.HasDashboardProfileRestoreOpportunity, Mode=OneWay}\"",
             xaml,
