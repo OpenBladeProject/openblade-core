@@ -19,52 +19,67 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();
 
-    public static TheoryData<string, string, bool> Installs()
+    [Theory]
+    [InlineData("first install", false)]
+    [InlineData("first install", true)]
+    [InlineData("update", false)]
+    [InlineData("update", true)]
+    [InlineData("repair", false)]
+    [InlineData("repair", true)]
+    public async Task AnInstallBesideReadableRecordsStartsItsService(string install, bool graphical)
     {
-        var data = new TheoryData<string, string, bool>();
-        foreach (string records in (string[])["readable", "unreadable", "unknown key", "torn", "an interrupted native install", "an unknown entry"])
-        {
-            foreach (string install in (string[])["first install", "update", "repair"])
-            { data.Add(records, install, false); data.Add(records, install, true); }
-        }
-        return data;
+        using var computer = await WithRecordsAsync("readable", managed: install != "first install");
+        Assert.Equal(0, await InstallAsync(computer, install, graphical, Guid.NewGuid().ToString("D")));
+        computer.RequireOwner(LaptopOwner.Managed);
     }
 
+    // A refusal leaves the computer as it was, so the next install finds the
+    // same one: each kind of installer and of install is refused in turn.
     [Theory]
-    [MemberData(nameof(Installs))]
-    public async Task AnInstallRefusesBeforeAnyChangeOrStartsItsService(string records, string install, bool graphical)
+    [InlineData("unreadable", false)]
+    [InlineData("unreadable", true)]
+    [InlineData("unknown key", false)]
+    [InlineData("unknown key", true)]
+    [InlineData("torn", false)]
+    [InlineData("torn", true)]
+    [InlineData("an interrupted native install", false)]
+    [InlineData("an interrupted native install", true)]
+    [InlineData("an unknown entry", false)]
+    [InlineData("an unknown entry", true)]
+    public async Task EveryInstallIsRefusedBeforeAnyChange(string records, bool managed)
     {
-        using var computer = await WithRecordsAsync(records, managed: install != "first install");
-        string bundle = Guid.NewGuid().ToString("D");
-        string release = install == "repair" ? "managed 1" : "managed 2";
-        Task<int> InstallAsync() => graphical ? computer.InstallBundleAsync(release, bundle) : computer.InstallManagedAsync(release);
+        using var computer = await WithRecordsAsync(records, managed);
         var (before, process) = (computer.State(), computer.Windows.RunningProcessId);
-        List<string> steps = [];
-        computer.Windows.Reaching = steps.Add;
-
-        if (records == "readable")
+        foreach (string install in managed ? (string[])["update", "repair"] : ["first install"])
         {
-            Assert.Equal(0, await InstallAsync());
-            computer.Windows.Reaching = null;
-            computer.RequireOwner(LaptopOwner.Managed);
-            return;
+            foreach (bool graphical in (bool[])[false, true])
+            {
+                string bundle = Guid.NewGuid().ToString("D");
+                List<string> steps = [];
+                computer.Windows.Reaching = steps.Add;
+                Assert.Equal(Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => InstallAsync(computer, install, graphical, bundle))).Message);
+                Assert.Empty(steps);
+                Assert.Equal(before, computer.State());
+                // The graphical installer then rolls its package back.
+                computer.Windows.Reaching = null;
+                if (graphical)
+                {
+                    Assert.Equal(0, await computer.UninstallBundleAsync(bundle));
+                    Assert.Equal(before, computer.State());
+                }
+                Assert.Equal(process, computer.Windows.RunningProcessId);
+            }
         }
-
-        Assert.Equal(Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
-        Assert.Empty(steps);
-        Assert.Equal(before, computer.State());
-        // The graphical installer then rolls its package back.
-        computer.Windows.Reaching = null;
-        if (graphical)
-        {
-            Assert.Equal(0, await computer.UninstallBundleAsync(bundle));
-            Assert.Equal(before, computer.State());
-        }
-        Assert.Equal(process, computer.Windows.RunningProcessId);
         // The Service that Setup would have installed says the same.
         Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged());
         Assert.Empty(computer.RecordWaits);
         computer.RequireSavedDataUntouched();
+    }
+
+    private static Task<int> InstallAsync(RehearsedComputer computer, string install, bool graphical, string bundle)
+    {
+        string release = install == "repair" ? "managed 1" : "managed 2";
+        return graphical ? computer.InstallBundleAsync(release, bundle) : computer.InstallManagedAsync(release);
     }
 
     // An uninstall starts no Service, so it does not read the records.
