@@ -903,7 +903,7 @@ Native differs from managed here in these ways:
     an unplug ends the charge.
   - An entry finds 256 KiB of the active journal (`HYPERBOOST_ROOM`) or rolls
     first, so that the battery changes of a session fit before the reserve.
-    Beside a live temporary full charge the journal cannot roll. The entry
+    Beside a live temporary full charge the journal cannot roll whole. The entry
     then needs its own rows, the charge's reserved cancel and the exit's
     64 KiB, and is refused before its first row without them. The reply says
     to unplug, because the cancel an unplug owes always fits and an off by hand

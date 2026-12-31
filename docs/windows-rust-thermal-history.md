@@ -84,8 +84,9 @@ operation or unavailable reservation fails before Prepared and before firmware i
 ### Records of format 2
 
 Both readers also take two changes that make room while something is still live:
-held manual fans, a temporary full charge or owned HyperBoost. Nothing writes them
-yet. Every byte follows from the active journal and the segments before it.
+held manual fans, a temporary full charge or owned HyperBoost. Every byte follows
+from the active journal and the segments before it. When the Service writes them is
+in [Making room beside something live](#making-room-beside-something-live).
 
 **Split roll.** The segment ends at the last row that settled with nothing live
 after it. The rows behind it are carried into the new journal byte for byte, so
@@ -126,7 +127,8 @@ the same owners. The journal then begins with
 and a blank line. The digest starts from 64 zeroes and takes one request at a time,
 in the order of their first rows: the SHA-256 of the LF-separated lines
 OpenBlade.ThermalDroppedRequest.v1, the digest before it and the SHA-256 of the
-request's rows. It says what was taken out and cannot be computed again. The next
+request's rows. It says how much was taken out and stands for those exact rows, but the rows are
+gone: nobody can compute it again from what is left. The next
 checkpoint keeps the count and the digest as OpenBlade.ThermalCheckpoint.v2, between
 the row count and the contract. A v2 active journal or checkpoint names at least one
 request; without one the v1 record is written.
@@ -231,6 +233,70 @@ reports RUNNING. Before the seed, such a Service started and failed at its
 first capture. A journal that still cannot be read or validated adds none,
 which is the window before this seed, and an absent one does not delay
 startup.
+
+## Making room beside something live
+
+Every row writes the whole journal again, and a held curve writes six rows a step
+for as long as a game runs. A Service with `service-fan-curve-v1` therefore keeps
+the journal small with the two changes of format 2 (`thermal_history::make_room`).
+One without that feature reads them and never writes them.
+
+- **After an applied curve step** (`Storage::tidy`), once 32 KiB of replaced steps are
+  in the journal, it takes them out. That is about every ninth step. Once 128 KiB of
+  rows stand before the first live one, it seals those. The step is over by then, so
+  this uses none of its time, and the loop still holds the write gate, so no other
+  change is under way.
+- **When a request's rows do not fit** (`Storage::make_room`), before its first row:
+  a fan, battery, temporary-charge or performance change beside held fans, a live
+  charge or owned HyperBoost. It takes the replaced steps out if that is enough,
+  seals the earlier rows if that is enough, and otherwise does both. While a curve
+  runs, the change after each step has already kept that room free.
+
+Nothing live, open or uncertain is ever taken out or sealed: a journal whose last
+request is not settled is not changed, and Stop, an unplug's handback and Setup find
+the same owners in the same rows as before. The 64 KiB kept for the fans' return and
+for the HyperBoost exit are not this change's to use. It counts them as needed, and
+where it cannot make enough room, the request is refused as before.
+
+A split roll writes its files in the order of any roll. A compaction writes only the
+new journal beside the old one and then gives it the name, so it seals nothing and
+leaves no file. A cut in either is finished as a cut roll is
+([below](#publication-and-metadata-recovery)).
+
+A change after a step is no part of a request. If one fails, the Service reads the
+journal again for up to half a second, which finishes what was begun. A journal
+that is still the old one costs nothing: the next step tries again. Only if it
+cannot be read does the process take no other change until it ends, as after a
+failed row.
+
+### Why no older version meets these records
+
+An older reader refuses a format 2 record by its header, so three rules keep one
+from having to read it:
+
+1. A release with both readers comes before the first package with
+   `service-fan-curve-v1`. So the version that an update replaces can read them.
+2. Setup refuses to install a native package without `thermal-history-record-v2` over
+   a history that has such a record, before it changes anything. The installed
+   version keeps running.
+3. A native Service writes only after Setup has retired the version before it, and a
+   retired version never starts again. If an update fails before the new Service
+   first starts, the old files come back, and the new Service has written no row. If
+   it fails later, nothing is put back: the next step is to repair or to install a
+   version that can read the history
+   ([package epochs](windows-native-package-epochs.md)).
+
+### What Setup can and cannot check afterwards
+
+- After a cut change, Setup commits to the rows that stay once the change is
+  finished, not to the ones that it was taking out. Both are read from the same
+  files, and whoever finishes the change later finds the same commitment.
+- A split roll repeats the live rows at the start of the new journal and writes down
+  their length and digest. That can be compared until a compaction takes some of them
+  out. From then on the digest in the roll file only says what they once were. The
+  sealed segment, its checkpoint and the chain are checked as before.
+- The count and digest of rows that were taken out are a record of the Service about
+  its own finished steps. They prove no fan state and settle nothing.
 
 ## Publication and metadata recovery
 
@@ -420,6 +486,26 @@ The measurement now runs over an owner history whose first 64 runs are sealed.
 That changes no row: with 0 and 16 segments a start costs 2 / 2 and 188 / 194, a
 row 3 / 14 and 5 / 13, and a preset request 18 / 86 and 21 / 79.
 
+### What a long curve costs
+
+Measured the same way with `the_cost_of_a_thousand_steps` and
+`the_cost_of_small_segments` (feature `service-fan-curve-v1`), on a laptop busy
+with other builds: 1,000 steps of one held curve, entered over 900 KB of older rows.
+
+| What | How often | Median, longest | Written |
+| --- | ---: | ---: | ---: |
+| A step, its six rows | 1,000 | 92 ms | 0.16 MB, with its share of the changes |
+| Taking replaced steps out | 111 | 20 ms, 0.8 s | 10 KB |
+| Sealing the older rows | 1 | 73 ms | 0.94 MB |
+
+The journal never grew past 43 KB, and the run sealed one segment. The changes run
+after a step, so their time is not part of any step's.
+
+The same 16 MiB of rows cost a process start 285 ms in 16 segments of 1 MiB,
+360 ms in 64 of 256 KiB, 468 ms in 128 of 128 KiB and 623 ms in 256 of 64 KiB. So a
+segment costs some 1.5 ms besides its rows, which is why a running curve waits
+for 128 KiB before it seals.
+
 ### Whether segments ever need folding
 
 Not for the features that ship today. A segment holds about 550 preset changes
@@ -434,14 +520,11 @@ segments cost one second, which is where to look at it again. Folding would
 need a record that both readers accept in place of the original rows, and none
 exists: no segment is folded or deleted.
 
-Fan curves (`service-fan-curve-v1`, not packaged) meet another limit first. An
-applied step journals six rows, some 3.95 KB, and a segment is only sealed while
-the journal owns no fans. A held curve therefore seals nothing: it fills its own
-segment, which holds about 245 steps before the space kept for the fans' return
-([Room for the fans' return](windows-rust-native-fans.md#room-for-the-fans-return)).
-In a game that is one session, not days. The loop then hands the fans back and
-stops. Bound those rows before the feature is packaged: a held owner needs a
-segment that can roll around it, and settled steps that can be dropped.
+Fan curves (`service-fan-curve-v1`, not packaged) write six rows for an applied
+step, some 3.95 KB. Kept whole, a segment would hold about 245 steps before the
+space for the fans' return, one session of a game. The replaced steps are therefore
+taken out ([Making room beside something live](#making-room-beside-something-live)),
+and a curve seals no segment of its own: only what stood before it, once.
 
 ## Positive managed admission and proof compatibility
 

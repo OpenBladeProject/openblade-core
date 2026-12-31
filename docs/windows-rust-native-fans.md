@@ -697,8 +697,12 @@ they are and reports nothing.
 
 ### Room for the fans' return
 
-While the active journal owns manual fans it cannot roll, so 64 KiB of it
-(`RETURN_RESERVE`) is for a return to Automatic and Stop's handback alone. A
+While the active journal owns manual fans it cannot roll whole, so 64 KiB of it
+(`RETURN_RESERVE`) is for a return to Automatic and Stop's handback alone. A Service
+with the fan curve first makes room beside the held fans
+([Making room beside something live](windows-rust-thermal-history.md#making-room-beside-something-live)),
+so the refusals below are for a journal in which nothing can be taken out or sealed,
+such as one full of rows newer than the fans' own. A
 return writes at most ten rows and Stop's handback six; a curve's take some 12 KB
 together. The rule reads the journal, so it holds for every writer and after a
 restart:
@@ -708,8 +712,8 @@ restart:
   themselves. One that would use it is refused before its first row, and the
   reply says to set the fans to Automatic first.
 - Manual fans taken from Automatic find that space or roll the journal first.
-  Beside a live temporary full charge the journal cannot roll, so they are
-  refused without it, and the reply says to unplug.
+  Beside a live temporary full charge the journal cannot roll whole, so without
+  that space they are refused, and the reply says to unplug.
 - Beside an owned HyperBoost entry its own 64 KiB (`EXIT_RESERVE`) come on top.
 - A return and the cancel an unplug owes are not held to it. The cancel uses only
   what its enable reserved.
