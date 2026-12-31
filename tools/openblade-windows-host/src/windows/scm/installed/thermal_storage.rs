@@ -1218,10 +1218,18 @@ impl Storage {
         feature = "service-profile-triggers-v1"
     ))]
     pub(super) fn owns_hyperboost(&self) -> bool {
-        self.state.lock().is_ok_and(|s| {
-            crate::thermal_history::hyperboost_owned(s.journal.as_deref().unwrap_or_default())
-                .unwrap_or(false)
-        })
+        self.hyperboost_entry().is_some()
+    }
+    /// The request of the entry that `owns_hyperboost` finds, whoever's it is.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn hyperboost_entry(&self) -> Option<String> {
+        let s = self.state.lock().ok()?;
+        crate::thermal_history::hyperboost_owner(s.journal.as_deref().unwrap_or_default())
+            .ok()?
+            .map(|entry| entry.request)
     }
     /// The session whose entry left HyperBoost owned, as its Confirmed row
     /// names it (`thermal_history::hyperboost_owner`), when that row is this
@@ -1246,8 +1254,9 @@ impl Storage {
             request: owner.request,
         })
     }
-    /// Settles native HyperBoost ownership with no firmware write, after a
-    /// reading found firmware out of HyperBoost
+    /// Settles native ownership of the HyperBoost `entry`, which the journal
+    /// must still name, with no firmware write, after a reading found firmware
+    /// out of it
     /// (`thermal_history::settle_hyperboost`). Says whether it was recorded.
     ///
     /// Managed retires its ownership journal at such an observation whatever
@@ -1263,11 +1272,12 @@ impl Storage {
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
     ))]
-    pub(super) fn settle_hyperboost(&self, request: &str) -> io::Result<bool> {
+    pub(super) fn settle_hyperboost(&self, entry: &str, request: &str) -> io::Result<bool> {
         let mut s = self.state.lock().map_err(|_| denied())?;
         let journal = s.journal.as_deref().unwrap_or_default();
         if s.quarantined
-            || !crate::thermal_history::hyperboost_owned(journal)?
+            || crate::thermal_history::hyperboost_owner(journal)?
+                .is_none_or(|named| named.request != entry)
             || s.last.as_ref().is_some_and(|e| !settled(e.progress))
             || fan_owner_outstanding(Some(journal))
         {

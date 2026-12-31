@@ -180,11 +180,12 @@ impl RequestPermit {
     /// history says so and no reading since the entry contradicted it.
     fn owns_active_hyperboost(&self) -> bool {
         #[cfg(feature = "service-hyperboost-v1")]
-        return self.storage.owns_hyperboost()
-            && !self
+        return self.storage.hyperboost_entry().is_some_and(|entry| {
+            !self
                 .drift
                 .lock()
-                .map_or(true, |drift| drift.left_hyperboost());
+                .map_or(true, |drift| drift.left_entry(&entry))
+        });
         #[cfg(not(feature = "service-hyperboost-v1"))]
         false
     }

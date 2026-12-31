@@ -233,11 +233,16 @@ pub(super) struct Tracker {
     /// The battery preset a reconciliation left for the return to Automatic
     /// (`leave_waiting`), until a preset is OpenBlade's own again.
     waiting: Option<Destination>,
-    /// A reading since the last entry OpenBlade confirmed showed firmware out
-    /// of HyperBoost, so no HyperBoost seen from then on is that entry's
-    /// (`Tracker::left_hyperboost`).
+    /// The HyperBoost entry the journal names, by its request: `None` is the
+    /// one this process found at its start, if any, and `confirm_entry` names
+    /// each one it confirms.
     #[cfg(feature = "service-hyperboost-v1")]
-    left_hyperboost: bool,
+    entry: Option<String>,
+    /// The `entry` of the last reading that showed firmware out of
+    /// HyperBoost, so no HyperBoost seen from then on is that entry's
+    /// (`Tracker::left_hyperboost`). It says nothing about a later entry.
+    #[cfg(feature = "service-hyperboost-v1")]
+    left: Option<Option<String>>,
     /// Lighting changed outside OpenBlade (`lighting_drift`): its own flag,
     /// which only the lighting job's evidence sets and only the lighting
     /// ownership's three events clear, so no thermal reading touches it.
@@ -319,7 +324,7 @@ impl Tracker {
         }
         #[cfg(feature = "service-hyperboost-v1")]
         if reading != ObservedPerformance::HyperBoostObserved {
-            self.left_hyperboost = true;
+            self.leave_hyperboost();
         }
         // The first reading after a possible submission shows whether it
         // landed: OpenBlade's own write if it shows what was written, else
@@ -414,12 +419,15 @@ impl Tracker {
         self.waiting = None;
         self.hold = None;
         self.submitted.performance = None;
-        // An entry OpenBlade just confirmed starts a session nothing has
-        // contradicted yet.
-        #[cfg(feature = "service-hyperboost-v1")]
-        if destination == Destination::HyperBoost {
-            self.left_hyperboost = false;
-        }
+    }
+
+    /// The entry of `request` is about to be journaled as Confirmed. The job
+    /// says so itself, on its worker and before the row: its caller may be gone
+    /// by then, and whoever finds the row must find no reading from before the
+    /// entry held against it, the entry's own baseline included.
+    #[cfg(feature = "service-hyperboost-v1")]
+    pub(super) fn confirm_entry(&mut self, request: &str) {
+        self.entry = Some(request.to_owned());
     }
 
     /// A reconciliation left `destination` for the return to Automatic at
@@ -443,7 +451,7 @@ impl Tracker {
         }
     }
 
-    /// Whether a reading since the last entry OpenBlade confirmed showed
+    /// Whether a reading taken while the journal named its current entry showed
     /// firmware out of HyperBoost. Managed clears `ownsHyperBoost` at any
     /// published observation with HyperBoost inactive
     /// (`ServiceControlRuntime.cs` 18394-18405), so the history's ownership
@@ -457,7 +465,14 @@ impl Tracker {
     /// have reached the journal.
     #[cfg(feature = "service-hyperboost-v1")]
     pub(super) fn left_hyperboost(&self) -> bool {
-        self.left_hyperboost
+        self.left.as_ref() == Some(&self.entry)
+    }
+
+    /// Whether that reading was held against the entry of `request`, which the
+    /// caller read from the journal before it asks.
+    #[cfg(feature = "service-hyperboost-v1")]
+    pub(super) fn left_entry(&self, request: &str) -> bool {
+        self.left_hyperboost() && self.entry.as_deref().is_none_or(|entry| entry == request)
     }
 
     /// Firmware left HyperBoost by evidence no `observe` carried: an explicit
@@ -465,7 +480,7 @@ impl Tracker {
     /// take the journal's entry over (`ReadCustody::hyperboost_disowned`).
     #[cfg(feature = "service-hyperboost-v1")]
     pub(super) fn leave_hyperboost(&mut self) {
-        self.left_hyperboost = true;
+        self.left = Some(self.entry.clone());
     }
 
     /// Managed `ConfirmIntentional(Fans, matched: true)`: a reading confirmed
@@ -1205,6 +1220,32 @@ mod tests {
             });
             assert_eq!(tracker.external(), [PERFORMANCE], "{cpu:?} {gpu:?}");
             assert!(tracker.left_hyperboost());
+        }
+    }
+
+    /// A reading ends the entry the journal named when it was taken, and no
+    /// other: neither one confirmed later, its baseline included, nor one the
+    /// journal names while a later one is being confirmed.
+    #[cfg(feature = "service-hyperboost-v1")]
+    #[test]
+    fn a_reading_ends_only_the_entry_it_was_taken_under() {
+        let mut tracker = Tracker::default();
+        assert!(!tracker.left_hyperboost() && !tracker.left_entry("found"));
+        // The entry found at the start, whichever it is.
+        tracker.observe(O::BalancedAutomatic);
+        assert!(tracker.left_hyperboost() && tracker.left_entry("found"));
+        for (entry, earlier) in [("first", "found"), ("second", "first")] {
+            tracker.confirm_entry(entry);
+            assert!(!tracker.left_hyperboost(), "{entry}");
+            assert!(!tracker.left_entry(entry) && !tracker.left_entry(earlier));
+            tracker.observe(O::HyperBoostObserved);
+            assert!(!tracker.left_entry(entry), "{entry}");
+            tracker.observe(O::PerformanceAutomatic);
+            assert!(tracker.left_hyperboost() && tracker.left_entry(entry));
+            assert!(!tracker.left_entry(earlier), "{entry}");
+            // Its own caller hears of the entry later, and it stays ended.
+            tracker.own_performance(Destination::HyperBoost);
+            assert!(tracker.left_entry(entry), "{entry}");
         }
     }
 

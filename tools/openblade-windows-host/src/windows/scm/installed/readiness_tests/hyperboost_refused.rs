@@ -428,7 +428,8 @@ async fn a_refused_store_journals_only_the_exit() {
 
     // The settlement passes, and once nothing is owned not even Balanced does.
     let settlement = "aaaaaaaa-bbbb-cccc-dddd-000000000098";
-    assert!(refused.settle_hyperboost(settlement).unwrap());
+    let entry = refused.hyperboost_entry().unwrap();
+    assert!(refused.settle_hyperboost(&entry, settlement).unwrap());
     assert!(!refused.owns_hyperboost());
     assert!(record(&refused, balanced, Progress::Prepared).is_err());
     // The same row in the repaired store a restart reads.

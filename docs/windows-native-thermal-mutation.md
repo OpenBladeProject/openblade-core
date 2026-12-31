@@ -3027,6 +3027,11 @@ it can't, because it is recovery-only, Fan Stop holds the reader, or activation
 is refused, the settlement is skipped without an error and the Service goes on.
 Stop then succeeds, because nothing was left on.
 
+A reading ends only the entry the journal named, as confirmed, when the reading
+was taken (`Tracker::left_hyperboost`). The job that confirms an entry says so on
+its own thread, before it writes the row. So a request whose caller is gone by
+then, at its deadline or at Stop, still leaves an entry that every boundary exits.
+
 A skipped settlement leaves an entry in the journal for a HyperBoost that is no
 longer on, and somebody else may turn HyperBoost on before the next start. The
 next process therefore takes an entry over only when the process right before it

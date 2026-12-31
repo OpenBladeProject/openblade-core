@@ -59,7 +59,7 @@ const BOUNDARIES: [(&str, Cross); 5] = [
     }),
 ];
 /// Every step of the serving loop that may exit or settle.
-async fn ticks(rig: &Rig) {
+pub(super) async fn ticks(rig: &Rig) {
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     super::beside_the_keyboard::keyboard_tick(rig).await;
     #[cfg(feature = "service-lighting-policy-v1")]
@@ -233,10 +233,13 @@ async fn a_settlement_without_room_or_over_a_doubt_changes_nothing() {
     let bytes = files.read(JOURNAL).unwrap().unwrap();
     let storage = Storage::open(Box::new(files.clone()), SID).unwrap();
     let owner = storage.hyperboost_owner().unwrap();
+    let settle = |entry: &str| storage.settle_hyperboost(entry, id).unwrap();
+    // Another entry's end is not this one's.
+    assert!(!settle(id));
     // The room a live temporary charge reserved is not the settlement's.
     for reserved in [SEGMENT - bytes.len(), SEGMENT] {
         storage.reserve_for_tests(reserved);
-        assert!(!storage.settle_hyperboost(id).unwrap(), "{reserved}");
+        assert!(!settle(&owner.request), "{reserved}");
         assert_eq!(files.read(JOURNAL).unwrap().unwrap(), bytes);
         assert!(storage.owns_hyperboost() && !storage.pending());
     }
@@ -255,7 +258,7 @@ async fn a_settlement_without_room_or_over_a_doubt_changes_nothing() {
         )
         .unwrap();
     let doubt = files.read(JOURNAL).unwrap().unwrap();
-    assert!(!storage.settle_hyperboost(id).unwrap());
+    assert!(!settle(&owner.request));
     assert_eq!(files.read(JOURNAL).unwrap().unwrap(), doubt);
 }
 

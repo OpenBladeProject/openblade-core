@@ -1636,6 +1636,8 @@ mod exit_reserve;
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
 
+#[path = "hyperboost_dropped.rs"]
+mod dropped;
 #[cfg(feature = "service-fan-mutation-v2")]
 #[path = "hyperboost_refused.rs"]
 mod refused;

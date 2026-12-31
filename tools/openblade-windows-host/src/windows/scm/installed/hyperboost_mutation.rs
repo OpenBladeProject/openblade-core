@@ -880,15 +880,15 @@ impl Runtime {
         let Some(probes) = self.hyperboost.get().cloned() else {
             return Ok(None);
         };
-        if !storage.owns_hyperboost() {
+        let Some(entry) = storage.hyperboost_entry() else {
             return Ok(None);
-        }
+        };
         let id = triggers::step_id(request, EXIT_STEP);
         // An observation since the entry showed firmware out of HyperBoost,
         // so nothing here is OpenBlade's: whatever firmware shows now stays
         // external and is neither exited nor adopted. Only the journal is
         // settled.
-        if self.left_hyperboost() {
+        if self.left_entry(&entry) {
             self.settle_ownership(mailbox)?;
             return Ok(None);
         }
@@ -974,8 +974,8 @@ impl Runtime {
         self.settle_ownership(mailbox)
     }
 
-    /// Whether a reading since the last confirmed entry showed firmware out
-    /// of HyperBoost (`Tracker::left_hyperboost`). A poisoned tracker reads
+    /// Whether a reading since the current entry showed firmware out of
+    /// HyperBoost (`Tracker::left_hyperboost`). A poisoned tracker reads
     /// as left: a missed exit is recoverable, and exiting a HyperBoost that
     /// is not OpenBlade's is not.
     pub(super) fn left_hyperboost(&self) -> bool {
@@ -983,12 +983,20 @@ impl Runtime {
             .lock()
             .map_or(true, |drift| drift.left_hyperboost())
     }
+    /// The same for the `entry` a journal names (`Tracker::left_entry`).
+    pub(super) fn left_entry(&self, entry: &str) -> bool {
+        self.drift
+            .lock()
+            .map_or(true, |drift| drift.left_entry(entry))
+    }
 
     /// Whether native owns the HyperBoost a lifecycle exit may leave: the
     /// history says so (`Storage::owns_hyperboost`) and no reading since
     /// the entry contradicted it.
     pub(super) fn owns_hyperboost(&self, storage: &Storage) -> bool {
-        storage.owns_hyperboost() && !self.left_hyperboost()
+        storage
+            .hyperboost_entry()
+            .is_some_and(|entry| !self.left_entry(&entry))
     }
 
     /// Settles an ownership the journal still shows after a reading found
@@ -1012,11 +1020,14 @@ impl Runtime {
         let Some(storage) = captured.filter(|_| reader.mutation_activated()) else {
             return Ok(false);
         };
-        if !self.left_hyperboost() {
+        let Some(entry) = storage.hyperboost_entry() else {
+            return Ok(false);
+        };
+        if !self.left_entry(&entry) {
             return Ok(false);
         }
         let id = triggers::step_id(&triggers::lifecycle::lifecycle_request(), EXIT_STEP);
-        match storage.settle_hyperboost(&id) {
+        match storage.settle_hyperboost(&entry, &id) {
             Err(error) if !is_fatal_admission(&error) => Ok(false),
             result => result,
         }

@@ -271,11 +271,13 @@ impl Permit for ExitPermit {
         // Ownership is read again under the job: only HyperBoost the journal
         // still says native owns is exited, and no row follows an unsettled
         // one.
-        let left = self
-            .drift
-            .lock()
-            .map_or(true, |drift| drift.left_hyperboost());
-        if left || self.storage.pending() || !self.storage.owns_hyperboost() {
+        let owned = self.storage.hyperboost_entry().is_some_and(|entry| {
+            !self
+                .drift
+                .lock()
+                .map_or(true, |drift| drift.left_entry(&entry))
+        });
+        if !owned || self.storage.pending() {
             return Ok(None);
         }
         // Firmware already out of HyperBoost ends the ownership on this
@@ -436,15 +438,15 @@ impl Runtime {
         if self.hyperboost_unknown(&storage) {
             return Ok(CleanupExit::Unknown);
         }
-        if !storage.owns_hyperboost() {
+        let Some(entry) = storage.hyperboost_entry() else {
             return Ok(CleanupExit::NotOwned);
-        }
+        };
         // A reading since the entry showed firmware out of HyperBoost
         // (`Tracker::left_hyperboost`), so nothing is owned whatever
         // firmware shows now: nothing is read or exited, and only the journal
         // is settled. As managed does (ServiceControlRuntime.cs 13257-13290),
         // this is decided before the refusals below, which stop only an exit.
-        if self.left_hyperboost() {
+        if self.left_entry(&entry) {
             return self.settle_exited_cleanup(mailbox, deadline);
         }
         // Managed exits through `SetHyperBoostCoreAsync(enabled: false)`,

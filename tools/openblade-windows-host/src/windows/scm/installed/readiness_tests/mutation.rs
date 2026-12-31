@@ -162,6 +162,8 @@ const USER: Caller = Caller {
 };
 /// What a test runs inside a reservation.
 type ReserveHook = dyn FnOnce() + Send;
+/// What a test runs once a journal row is in place.
+type AfterRow = Box<dyn FnOnce() + Send>;
 #[derive(Clone, Default)]
 struct MemoryFiles {
     bytes: Arc<StdMutex<BTreeMap<String, Vec<u8>>>>,
@@ -222,6 +224,9 @@ struct MemoryFiles {
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
     /// The progress of the next journal row that takes this long, once.
     paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
+    /// Runs once the journal holds a row of this progress, on the job's thread
+    /// and before the job learns of it, once.
+    after_row: Arc<StdMutex<Option<(u64, AfterRow)>>>,
 }
 const ROW_PUBLISHED: u8 = 100;
 impl MemoryFiles {
@@ -611,6 +616,18 @@ impl Files for MemoryFiles {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         files.insert(name.into(), bytes.into());
+        drop(files);
+        let journaled = (name == "thermal-mutation.journal")
+            .then(|| last_progress(bytes))
+            .flatten();
+        let then = self
+            .after_row
+            .lock()
+            .unwrap()
+            .take_if(|(row, _)| journaled == Some(*row));
+        if let Some((_, then)) = then {
+            then();
+        }
         Ok(())
     }
 }

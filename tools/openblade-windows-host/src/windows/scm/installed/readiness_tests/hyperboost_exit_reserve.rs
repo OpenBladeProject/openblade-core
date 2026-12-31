@@ -460,14 +460,18 @@ async fn a_settlement_uses_the_exits_space_to_the_last_byte() {
         Storage::open(Box::new(files.clone()), SID).unwrap()
     };
     let length = || files.read(JOURNAL).unwrap().unwrap().len();
-    assert!(with(SEGMENT / 2).settle_hyperboost(id).unwrap());
+    let settle = |storage: &Storage| {
+        let entry = storage.hyperboost_entry().unwrap();
+        storage.settle_hyperboost(&entry, id).unwrap()
+    };
+    assert!(settle(&with(SEGMENT / 2)));
     let rows = length() - SEGMENT / 2;
     for reserved in [0, 1400] {
         let limit = SEGMENT - reserved;
         for (used, fits) in [(limit - rows, true), (limit - rows + 1, false)] {
             let storage = with(used);
             storage.reserve_for_tests(reserved);
-            assert_eq!(storage.settle_hyperboost(id).unwrap(), fits, "{reserved}");
+            assert_eq!(settle(&storage), fits, "{reserved}");
             assert_eq!(length(), if fits { limit } else { used });
             assert_eq!(storage.owns_hyperboost(), !fits);
             assert!(!storage.pending());

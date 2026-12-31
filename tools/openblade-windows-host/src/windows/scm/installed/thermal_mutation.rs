@@ -4289,6 +4289,19 @@ impl Permit for RequestPermit {
             self.set_cause(Cause::CurrentAdmission);
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if progress == Progress::Confirmed
+            && *self.destination.lock().map_err(|_| io::ErrorKind::Other)?
+                == Some(Destination::HyperBoost)
+        {
+            self.drift
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .confirm_entry(&self.request);
+        }
         self.record_progress(progress)
             .inspect_err(|e| self.set_cause(Cause::unrecorded(e)))?;
         if progress.is_intent() {
