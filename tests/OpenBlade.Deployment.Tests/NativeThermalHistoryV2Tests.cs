@@ -150,10 +150,12 @@ public sealed class NativeThermalHistoryV2Tests : IDisposable
                     var history = Read(state);
                     Assert.Equal(before.Handback, history.Handback);
                     Assert.Equal(before.OwnedHyperBoost, history.OwnedHyperBoost);
-                    // The next native start finishes the operation. The proof of the run that ended must hold after it.
+                    // The proof of the run that ended must still hold once somebody finishes the operation.
                     Assert.Equal(Generations(after), Generations(history));
                     Assert.True(commitments.Add(history.Commitment), $"{name}: {names.Length} {cut.Length}");
-                    AssertReaders(history, records[0], second, name);
+                    // A segment alone may be a full roll's, whose records every build reads, unless fans are held.
+                    bool either = !compaction && names.Length == 1 && before.Handback!.OwnedFan is null;
+                    AssertReaders(history, records[0], either ? SecondFormat(state) : second, name);
                 }
                 state[last] = whole;
                 Assert.True(Record.Exception(() => Read(state, exited: false)) is IOException, name);
@@ -174,7 +176,8 @@ public sealed class NativeThermalHistoryV2Tests : IDisposable
         }
     }
 
-    // A full roll over something live is a v1 one, also where a split roll could start. Its segment tells them apart.
+    // A full roll over something live is a v1 one, also where a split roll could start. No cut of it asks for a
+    // build that reads the v2 records, not even one whose segment is so short that a split roll leaves it too.
     [Fact]
     public void AFullRollOverSomethingLiveIsReadAsOne()
     {
@@ -192,7 +195,7 @@ public sealed class NativeThermalHistoryV2Tests : IDisposable
                     var history = Read(state);
                     Assert.Equal(before.Handback, history.Handback);
                     Assert.Equal(Generations(before), Generations(history));
-                    if (names.Length > 1) { AssertReaders(history, records[0], second: false, name); }
+                    AssertReaders(history, records[0], second: false, name);
                 }
             }
         }

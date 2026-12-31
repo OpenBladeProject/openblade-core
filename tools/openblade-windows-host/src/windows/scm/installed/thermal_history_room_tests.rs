@@ -146,7 +146,7 @@ fn a_change_cut_at_every_step_keeps_every_owner_and_is_finished() {
         let want = Room::Beside(SEGMENT - new.len());
         let (root, store) = holding(&before);
         let room = store.journal_room(Some(&old), want, None).unwrap();
-        assert_eq!((room.as_ref(), store.rolling.get()), (Some(&new), false));
+        assert_eq!((room.as_ref(), store.rolling.get()), (Some(&new), None));
         // It is the head the next row goes on from, and there is no more to do.
         assert_eq!(store.journal_room(Some(&new), want, None).unwrap(), room);
         assert_eq!(store.journal_reserve(Some(&new), 1).unwrap(), room);
@@ -164,7 +164,7 @@ fn a_change_cut_at_every_step_keeps_every_owner_and_is_finished() {
                 let hits = cut(&mut store, boundary, 1);
                 assert!(store.journal_room(Some(&old), want, None).is_err());
                 assert_eq!(hits.load(Ordering::Relaxed), 1, "{what}");
-                assert!(store.rolling.get());
+                assert!(store.rolling.get().is_some());
                 (root, store)
             };
             let (root, store) = interrupted();
@@ -185,6 +185,15 @@ fn a_change_cut_at_every_step_keeps_every_owner_and_is_finished() {
             assert_eq!(on_disk(&root), left, "{what}");
             drop(root);
 
+            // So does the second try of a request that rolls the whole journal.
+            if case["kind"] == "roll" {
+                let (root, store) = interrupted();
+                let made = store.journal_reserve_again(Some(&old), 1, later().unwrap());
+                assert_eq!(made.unwrap().as_ref(), Some(&new), "{what}");
+                drop(store);
+                assert_eq!(on_disk(&root), after, "{what}");
+            }
+
             let (root, store) = interrupted();
             // The second try of other rows finishes nothing.
             let other = [&old[..], b"{}\n"].concat();
@@ -196,7 +205,7 @@ fn a_change_cut_at_every_step_keeps_every_owner_and_is_finished() {
             );
             let made = store.journal_room(Some(&old), want, later()).unwrap();
             assert_eq!(made.as_ref(), Some(&new), "{what}");
-            assert!(!store.rolling.get());
+            assert!(store.rolling.get().is_none());
             drop(store);
             assert_eq!(on_disk(&root), after, "{what}");
             drop(root);

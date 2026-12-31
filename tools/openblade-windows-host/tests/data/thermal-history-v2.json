@@ -1,5 +1,5 @@
 {
- "note": "Histories with ThermalActive.v2, ThermalCheckpoint.v2 and ThermalRoll.v2 records, derived from docs/windows-rust-thermal-history.md and not from either reader. A file is its text and then the named rows, each with a line feed. operations: what makes room in the journal of before, which leaves the files of after; every cut of it is judged from before alone. full: a v1 roll of the whole journal while something is live, which its segment tells from a split one. idle: journals beside which no such file can be. histories: what both readers accept or refuse. hyperBoost marks what only a reader with owned HyperBoost admits.",
+ "note": "Histories with ThermalActive.v2, ThermalCheckpoint.v2 and ThermalRoll.v2 records, derived from docs/windows-rust-thermal-history.md and not from either reader. A file is its text and then the named rows, each with a line feed. operations: what makes room in the journal of before, which leaves the files of after; every cut of it is judged from before alone. full: a v1 roll of the whole journal while something is live. idle: journals beside which no such file can be. histories: what both readers accept or refuse. hyperBoost marks what only a reader with owned HyperBoost admits.",
  "owners": [
   "7777777777777777777777777777777777777777777777777777777777777777",
   "8888888888888888888888888888888888888888888888888888888888888888"
@@ -4871,6 +4871,206 @@
     ],
     "thermal-history/roll-00000000000000000001.bin": [
      "OpenBlade.ThermalRoll.v2\nae77c64753686b0e23772da456ea5285b1f30b2ff75ca3cc9a2777a81ced4802\n3fb86c85afe42859fd584dafad2770bf4a242e80720ca9002b86e4ff7dc20d36\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "name": "a carry of 0 bytes before a compacted journal",
+   "files": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v2\n1\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n1\n7bd89128c17cb927e560d8ad954267057bc0f58493c9a2668deee4b56bddc6d1\nservice-thermal-mutation-v1/rows-v1\n\n",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "step-2:0",
+     "step-2:10",
+     "step-2:11",
+     "step-2:12",
+     "step-2:13",
+     "step-2:30"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\nae77c64753686b0e23772da456ea5285b1f30b2ff75ca3cc9a2777a81ced4802\n1890\n6\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v2\n7fa5cb76015506d0cade30237f55d3fccb89d23da699af8bad53f8afd1bfc1a5\nbdff45a1d6de7ac7b8dd4c063db3e76212169bf8706d01b732d0fad63a5cac50\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n0\nc490f3f392d1f7a2e8a910e5221c407777ce08cea825bd73d2d5c80662793e03\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "name": "a carry of 1046687 bytes before a compacted journal",
+   "files": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v2\n1\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n1\n7bd89128c17cb927e560d8ad954267057bc0f58493c9a2668deee4b56bddc6d1\nservice-thermal-mutation-v1/rows-v1\n\n",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "step-2:0",
+     "step-2:10",
+     "step-2:11",
+     "step-2:12",
+     "step-2:13",
+     "step-2:30"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\nae77c64753686b0e23772da456ea5285b1f30b2ff75ca3cc9a2777a81ced4802\n1890\n6\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v2\n7fa5cb76015506d0cade30237f55d3fccb89d23da699af8bad53f8afd1bfc1a5\nbdff45a1d6de7ac7b8dd4c063db3e76212169bf8706d01b732d0fad63a5cac50\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n1046687\nc490f3f392d1f7a2e8a910e5221c407777ce08cea825bd73d2d5c80662793e03\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "name": "a carry of 1048576 bytes before a compacted journal",
+   "files": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v2\n1\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n1\n7bd89128c17cb927e560d8ad954267057bc0f58493c9a2668deee4b56bddc6d1\nservice-thermal-mutation-v1/rows-v1\n\n",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "step-2:0",
+     "step-2:10",
+     "step-2:11",
+     "step-2:12",
+     "step-2:13",
+     "step-2:30"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\nae77c64753686b0e23772da456ea5285b1f30b2ff75ca3cc9a2777a81ced4802\n1890\n6\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v2\n7fa5cb76015506d0cade30237f55d3fccb89d23da699af8bad53f8afd1bfc1a5\nbdff45a1d6de7ac7b8dd4c063db3e76212169bf8706d01b732d0fad63a5cac50\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n1048576\nc490f3f392d1f7a2e8a910e5221c407777ce08cea825bd73d2d5c80662793e03\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "name": "a carry of 4294967296 bytes before a compacted journal",
+   "files": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v2\n1\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n1\n7bd89128c17cb927e560d8ad954267057bc0f58493c9a2668deee4b56bddc6d1\nservice-thermal-mutation-v1/rows-v1\n\n",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "step-2:0",
+     "step-2:10",
+     "step-2:11",
+     "step-2:12",
+     "step-2:13",
+     "step-2:30"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\nae77c64753686b0e23772da456ea5285b1f30b2ff75ca3cc9a2777a81ced4802\n1890\n6\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v2\n7fa5cb76015506d0cade30237f55d3fccb89d23da699af8bad53f8afd1bfc1a5\nbdff45a1d6de7ac7b8dd4c063db3e76212169bf8706d01b732d0fad63a5cac50\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n4294967296\nc490f3f392d1f7a2e8a910e5221c407777ce08cea825bd73d2d5c80662793e03\nservice-thermal-mutation-v1/rows-v1\n"
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "name": "a carry of 18446744073709551615 bytes before a compacted journal",
+   "files": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v2\n1\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n1\n7bd89128c17cb927e560d8ad954267057bc0f58493c9a2668deee4b56bddc6d1\nservice-thermal-mutation-v1/rows-v1\n\n",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "step-2:0",
+     "step-2:10",
+     "step-2:11",
+     "step-2:12",
+     "step-2:13",
+     "step-2:30"
+    ],
+    "thermal-history/segment-00000000000000000001.bin": [
+     "",
+     "performance:0",
+     "performance:1",
+     "performance:2",
+     "performance:3",
+     "performance:4",
+     "performance:5"
+    ],
+    "thermal-history/checkpoint-00000000000000000001.bin": [
+     "OpenBlade.ThermalCheckpoint.v1\n1\n0000000000000000000000000000000000000000000000000000000000000000\nae77c64753686b0e23772da456ea5285b1f30b2ff75ca3cc9a2777a81ced4802\n1890\n6\nservice-thermal-mutation-v1/rows-v1\n"
+    ],
+    "thermal-history/roll-00000000000000000001.bin": [
+     "OpenBlade.ThermalRoll.v2\n7fa5cb76015506d0cade30237f55d3fccb89d23da699af8bad53f8afd1bfc1a5\nbdff45a1d6de7ac7b8dd4c063db3e76212169bf8706d01b732d0fad63a5cac50\nd1486dad342495f005cfd424e8e87d5331fd2e3587be7a5ee27183bd6225a2c8\n18446744073709551615\nc490f3f392d1f7a2e8a910e5221c407777ce08cea825bd73d2d5c80662793e03\nservice-thermal-mutation-v1/rows-v1\n"
     ]
    },
    "accepted": false
