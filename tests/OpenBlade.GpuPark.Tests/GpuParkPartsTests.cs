@@ -191,6 +191,29 @@ public sealed class GpuParkPartsTests
     }
 
     [Fact]
+    public void Records_AreClearedEvenWhileSomeoneReadsTheLog()
+    {
+        string folder = Directory.CreateTempSubdirectory("openblade-gpu-park-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "journal.json"), "{}");
+            File.WriteAllText(Path.Combine(folder, "trial.json"), "{}");
+            Directory.CreateDirectory(Path.Combine(folder, "signed"));
+            using (new FileStream(Path.Combine(folder, "park.log"), FileMode.Create, FileAccess.ReadWrite, FileShare.Read))
+            {
+                WindowsGpuParkPlatform.ClearRecords(folder);
+                Assert.Equal(["park.log"], Directory.GetFileSystemEntries(folder).Select(Path.GetFileName));
+            }
+            // A record that stays could be trusted later, so that is an error.
+            using (new FileStream(Path.Combine(folder, "trial.json"), FileMode.Create, FileAccess.ReadWrite, FileShare.Read))
+            {
+                Assert.Throws<IOException>(() => WindowsGpuParkPlatform.ClearRecords(folder));
+            }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public void Measurement_StopsWhenTheLaptopSlept()
     {
         var measurement = new GpuParkMeasurement(requireGpuAsleep: false);

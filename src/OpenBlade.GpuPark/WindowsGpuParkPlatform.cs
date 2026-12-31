@@ -182,15 +182,28 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         }
         if (!kept)
         {
-            // Whoever could write here may have written the records.
-            foreach (FileSystemInfo entry in new DirectoryInfo(locations.RecordsDirectory).EnumerateFileSystemInfos())
-            {
-                if (entry is DirectoryInfo directory) { directory.Delete(recursive: true); }
-                else { entry.Delete(); }
-            }
+            GpuParkLog.Stop();
+            ClearRecords(locations.RecordsDirectory);
         }
         GpuParkLog.Start(locations.RecordsDirectory);
         return kept;
+    }
+
+    /// <summary>Whoever could write here may have written the records.</summary>
+    internal static void ClearRecords(string directory)
+    {
+        foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+        {
+            try
+            {
+                if (entry is DirectoryInfo folder) { folder.Delete(recursive: true); }
+                else { entry.Delete(); }
+            }
+            catch (IOException) when (entry.Name.StartsWith(GpuParkLog.FileName, StringComparison.OrdinalIgnoreCase))
+            {
+                // Someone has the log open. Nothing trusts what it says.
+            }
+        }
     }
 
     /// <summary>Whether the folder can be written to as it is. Changes nothing.</summary>
