@@ -358,6 +358,11 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
                 || service.Equals(device.OriginalService, StringComparison.OrdinalIgnoreCase));
     }
 
+    public string Describe(string instanceId) =>
+        $"{DeviceNodes.ReadStatus(instanceId)}, driver {DeviceNodes.ReadString(instanceId, DeviceNodes.DriverInf)}, "
+        + $"service {DeviceNodes.ReadString(instanceId, DeviceNodes.Service)}, "
+        + $"stack {string.Join(' ', DeviceNodes.ReadStrings(instanceId, DeviceNodes.Stack))}";
+
     public void RegisterRestoreTask(bool whileChanging)
     {
         GpuParkRestoreTask.Register(GpuParkRestoreTask.Name, GpuParkRestoreTask.BuildXml(

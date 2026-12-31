@@ -65,7 +65,11 @@ jobs:
         run: |
           dotnet test tests/OpenBlade.GpuPark.Tests/OpenBlade.GpuPark.Tests.csproj -p:NuGetAudit=false --logger "console;verbosity=normal"
           if ($LASTEXITCODE) { throw 'The parked GPU driver tests failed.' }
+      - name: Helper log
+        if: always()
+        shell: pwsh
+        run: Get-Content "$env:RUNNER_TEMP\gpu-park.log"
       - name: Device installer log
         if: failure()
         shell: pwsh
-        run: Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 250
+        run: Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 1500

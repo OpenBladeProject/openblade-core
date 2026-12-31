@@ -43,6 +43,14 @@ internal static class DeviceNodes
         && CM_Get_DevNode_Status(out uint status, out _, node, 0) == 0
         && (status & 0x408) == 0x008; // DN_STARTED without DN_HAS_PROBLEM
 
+    internal static string ReadStatus(string instanceId)
+    {
+        uint status = 0, problem = 0;
+        uint error = CM_Locate_DevNodeW(out uint node, instanceId, 0);
+        if (error == 0) { error = CM_Get_DevNode_Status(out status, out problem, node, 0); }
+        return error == 0 ? $"{instanceId}: status 0x{status:X8}, problem {problem}" : $"{instanceId}: not found ({error})";
+    }
+
     internal static string ReadString(string instanceId, Property property) =>
         Read(instanceId, property, out uint type) is { } data && type == 0x12
             ? Encoding.Unicode.GetString(data).TrimEnd('\0') : string.Empty;

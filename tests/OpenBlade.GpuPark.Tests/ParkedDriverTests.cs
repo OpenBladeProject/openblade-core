@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Text;
@@ -30,6 +31,14 @@ public sealed class ParkedDriverTests
     [ThrowAwayMachineFact]
     public void TrialAndParking_ReplaceTheDriverAndPutEverythingBack()
     {
+        // The workflow prints it.
+        using var log = new TextWriterTraceListener(
+            Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, "gpu-park.log"))
+        {
+            TraceOutputOptions = TraceOptions.DateTime,
+        };
+        Trace.Listeners.Add(log);
+        Trace.AutoFlush = true;
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade");
         var security = new DirectorySecurity();
         security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
@@ -48,6 +57,7 @@ public sealed class ParkedDriverTests
         Assert.Equal(GpuParkInstallResult.Failed, DeviceNodes.Install(@"ROOT\OpenBladeParkGpu",
             Path.Combine(Environment.GetEnvironmentVariable(PackageVariable)!, "OpenBladeGpuPark.inf"), TimeSpan.FromMinutes(1)));
         Assert.Empty(platform.FindParkedPackages());
+        Trace.TraceInformation("Before: {0} | {1}", platform.Describe(audio), platform.Describe(gpu));
 
         // The driver keeps a GPU on for a while after Windows starts.
         while (Environment.TickCount64 < GpuParkOperation.MinimumUptime.TotalMilliseconds) { Thread.Sleep(1000); }

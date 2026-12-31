@@ -381,6 +381,8 @@ public sealed class GpuParkOperationTests : IDisposable
             return GpuParkInstallResult.Done;
         }
 
+        public string Describe(string instanceId) => instanceId;
+
         public bool HasOriginalDriver(GpuParkDevice device) =>
             Devices[device.InstanceId] is { Parked: false, Broken: false };
 

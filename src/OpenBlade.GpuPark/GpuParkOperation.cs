@@ -58,6 +58,8 @@ internal interface IGpuParkPlatform
     void ScanForDevices();
     GpuParkInstallResult RemoveDevice(string instanceId);
     bool HasOriginalDriver(GpuParkDevice device);
+    /// <summary>What Windows says about the device, for the log.</summary>
+    string Describe(string instanceId);
 
     void RemoveCertificates();
     bool HasCertificates();
@@ -273,7 +275,8 @@ internal sealed class GpuParkOperation(
             if (restart) { return Leave(GpuParkPhase.RestartRequired, devices, GpuParkOutcome.RestartRequired); }
             if (!back || !gone || platform.HasCertificates())
             {
-                Trace.TraceError("GPU park restore is incomplete: back={0}, packagesGone={1}.", back, gone);
+                Trace.TraceError("GPU park restore is incomplete: back={0}, packagesGone={1}. {2}", back, gone,
+                    string.Join(" | ", devices.Select(device => platform.Describe(device.InstanceId))));
                 return Leave(GpuParkPhase.RecoveryRequired, devices, GpuParkOutcome.RecoveryRequired);
             }
             platform.DeleteRestoreTask();
@@ -334,14 +337,16 @@ internal sealed class GpuParkOperation(
             switch (Accept(platform.InstallParkedDriver(device)))
             {
                 case GpuParkInstallResult.RestartNeeded:
-                    Trace.TraceWarning("Something still holds the GPU: Windows wants a restart to change its driver.");
+                    Trace.TraceWarning("Something still holds the GPU: Windows wants a restart to change its driver. {0}",
+                        platform.Describe(device.InstanceId));
                     return false;
                 case GpuParkInstallResult.Failed:
                     throw new InvalidOperationException("Windows refused the parked driver.");
                 default:
                     if (!platform.RunsParkedDriver(device.InstanceId))
                     {
-                        throw new InvalidOperationException("A device did not take the parked driver.");
+                        throw new InvalidOperationException(
+                            "A device did not take the parked driver: " + platform.Describe(device.InstanceId));
                     }
                     break;
             }
