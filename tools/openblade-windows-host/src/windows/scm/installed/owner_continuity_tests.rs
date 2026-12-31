@@ -922,6 +922,15 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
         let epoch = epoch.to_string().repeat(32);
         let found = || hyperboost_disowned(latest.as_deref(), &epoch, &store);
         assert_eq!(found(), disowned, "{name}");
+        // One that somebody has open for a moment is read once they let go.
+        let holder = File::open(root.path("thermal-mutation.journal")).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(START_TIME.mul_f32(0.1));
+                drop(holder);
+            });
+            assert_eq!(found(), disowned, "{name}");
+        });
         // An unread journal passes nothing on, whoever was there before.
         std::fs::write(root.path("thermal-mutation.journal"), b"not a journal").unwrap();
         assert!(found(), "{name}");

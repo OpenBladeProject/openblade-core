@@ -187,6 +187,41 @@ async fn a_controller_does_not_refuse_the_settlement() {
     assert!(!owns(&rig));
 }
 
+/// The settlement reads no thermal state, so the pause after unanswered
+/// thermal reads (`thermal_pause`) does not hold it back once a reading showed
+/// the end, and it ends no pause.
+#[tokio::test]
+async fn a_pause_of_thermal_reads_holds_no_settlement() {
+    let rig = started(left_owned(false).await, SELECTOR_HYPERBOOST, |rig| {
+        rig.custody.generation.store(8, Ordering::Release);
+    })
+    .await;
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+    observed(&rig, 95).await;
+    rig.reader.pause_thermal_reads_for_tests();
+    let (rows, asked) = (journal(&rig).len(), sent(&rig));
+    suspend(&rig);
+    ticks(&rig).await;
+    assert_eq!(rows_after(&rig, rows), SETTLED);
+    assert_eq!(thermal_sent(&rig, asked), 0);
+    assert!(rig.reader.thermal_pause_holds_for_tests());
+    stop(&rig).await.unwrap();
+}
+
+/// The lease a handback takes early waits for whoever holds a file of the owner
+/// run, as a request's does (`ReadSource::activate`).
+#[tokio::test]
+async fn the_owed_lease_waits_for_a_record_held_for_a_moment() {
+    let rig = started(left_owned(true).await, SELECTOR_HYPERBOOST, |rig| {
+        rig.custody.generation.store(8, Ordering::Release);
+        rig.custody.activation_held.store(2, Ordering::Release);
+    })
+    .await;
+    assert_eq!(rig.custody.activation_tries.load(Ordering::Acquire), 3);
+    assert_eq!(rig.custody.activations.load(Ordering::Acquire), 1);
+    stop(&rig).await.unwrap();
+}
+
 /// The journal keeps the entry, and the store stays usable, where the rows
 /// have no place: past the room of the active segment and beside a row in
 /// doubt. A store in doubt itself records nothing.
@@ -245,6 +280,34 @@ async fn a_fatal_activation_or_append_is_returned() {
         unlock(&rig);
         let attempt = rig.source.lock().await.reconcile_lifecycle().unwrap();
         assert_eq!(attempt.await.unwrap_err().to_string(), fatal);
+    }
+}
+
+/// A journal that somebody has open for a moment is settled once they let go,
+/// as a request's rows are recorded then. One that stays open keeps its bytes.
+#[tokio::test]
+async fn a_settlement_waits_for_a_journal_held_for_a_moment() {
+    use crate::installed::readiness::thermal_storage::RESERVE_AGAIN;
+    let id = "aaaaaaaa-bbbb-cccc-dddd-000000000096";
+    let bytes = left_owned(false).await.read(JOURNAL).unwrap().unwrap();
+    let root = OwnerRoot::new("hyperboost-settlement-held");
+    let mut store = root.store().unwrap();
+    let run = crate::installed::readiness::tests::mutation::run_of(&[7; 32]);
+    store.activate_injected(run).unwrap();
+    store.journal_replace(None, &bytes).unwrap();
+    for (held, settles) in [(4.0, false), (0.2, true)] {
+        let holder = std::fs::File::open(root.path(JOURNAL)).unwrap();
+        let settled = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(RESERVE_AGAIN.mul_f32(held));
+                drop(holder);
+            });
+            store.journal_settle_hyperboost(&bytes, id, SEGMENT)
+        });
+        assert_eq!(settled.is_ok(), settles, "{settled:?}");
+        let journal = store.journal_read(false).unwrap().unwrap();
+        assert_eq!(journal, settled.unwrap_or_else(|_| bytes.clone()));
+        assert_eq!(journal == bytes, !settles);
     }
 }
 

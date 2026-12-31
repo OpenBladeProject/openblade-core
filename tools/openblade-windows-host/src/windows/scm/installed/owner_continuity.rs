@@ -259,7 +259,7 @@ pub(in crate::installed) fn hyperboost_disowned(
     epoch: &str,
     owner: &Store,
 ) -> bool {
-    let entry = owner.journal_read_release(false).and_then(|tail| {
+    let entry = owner.journal_at_start(false).and_then(|tail| {
         crate::thermal_history::hyperboost_owner(tail.as_deref().unwrap_or_default())
     });
     match entry {
@@ -335,24 +335,26 @@ impl Store {
     /// What the thermal journal holds in doubt, as Setup's retirement reads
     /// it (`WindowsNativeThermalHistory.Read` and `Rows` with
     /// `requireSettled`). Every failed read is doubt.
-    ///
-    /// The process looks only once, so a file that somebody has open for a
-    /// moment is read again until the start's time is over.
     fn journal_in_doubt(&self) -> Option<Unclean> {
-        let until = Instant::now() + START_TIME;
-        let read = |pending| {
-            while_held(until, thermal_history_store::held_elsewhere, || {
-                self.journal_read_release(pending)
-            })
-        };
-        if !matches!(read(true), Ok(None)) {
+        if !matches!(self.journal_at_start(true), Ok(None)) {
             return Some(Unclean::ThermalStage);
         }
         // The whole history is authenticated and nothing is published.
-        let Ok(tail) = read(false) else {
+        let Ok(tail) = self.journal_at_start(false) else {
             return Some(Unclean::ThermalHistory);
         };
         rows_in_doubt(&tail.unwrap_or_default())
+    }
+
+    /// The journal, or its stage, for a decision the process makes only once:
+    /// a file that somebody has open for a moment is read again until the
+    /// start's time is over.
+    fn journal_at_start(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
+        while_held(
+            Instant::now() + START_TIME,
+            thermal_history_store::held_elsewhere,
+            || self.journal_read_release(pending),
+        )
     }
 }
 

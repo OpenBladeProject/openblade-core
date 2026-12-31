@@ -816,8 +816,9 @@ impl ProfileLayer {
 use crate::thermal_history::Entry;
 /// The most that the second try of a reservation may take
 /// (`Storage::reserve_rows`), which holds the journal meanwhile: a Stop that
-/// arrives then has 2 s for its whole drain.
-const RESERVE_AGAIN: Duration = Duration::from_millis(500);
+/// arrives then has 2 s for its whole drain. A settlement waits as long for a
+/// journal somebody has open (`Store::journal_settle_hyperboost`).
+pub(super) const RESERVE_AGAIN: Duration = Duration::from_millis(500);
 /// What the store's last journaled rows took, of any family, each from its
 /// request to its confirmed publication.
 #[derive(Default)]
@@ -1256,7 +1257,8 @@ impl Storage {
     /// does not refuse them. They need this process's activated lease
     /// (`ReadCustody::journal_settle_hyperboost`), a settled journal without an
     /// owned fan change, and room in the active segment, which they never
-    /// roll. The room a live temporary charge reserved stays its own.
+    /// roll. They take the exit's place, so `EXIT_RESERVE` is theirs too. The
+    /// room a live temporary charge reserved stays its own.
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
