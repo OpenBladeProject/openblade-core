@@ -144,6 +144,39 @@ async fn a_claim_that_cannot_be_written_sends_no_setter_and_closes_the_record() 
     }
 }
 
+/// A claim that was certainly not stored sends no setter and closes nothing:
+/// the step's one recovery reads again and claims anew.
+#[tokio::test]
+async fn a_claim_that_was_certainly_not_stored_is_made_again() {
+    let (rig, _) = owner_rig(NORMAL).await;
+    rig.custody.driver_mode.fail(1, Fault::NotStored);
+    tick(&rig).await;
+    assert!(!closed(&rig));
+    assert_eq!(sent_from(&rig, 0), [0x84, 0x84, 0x04, 0x84]);
+    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
+    assert_eq!(held(&rig).unwrap().0, State::Owned);
+    rig.stop().await;
+}
+
+/// A settle that was certainly not stored leaves the claim's intent, and with
+/// it the doubt: a later step reads the mode and records it, with no setter.
+#[tokio::test]
+async fn a_settle_that_was_certainly_not_stored_is_resolved_by_a_read() {
+    let (rig, _) = owner_rig(NORMAL).await;
+    rig.custody.driver_mode.fail(2, Fault::NotStored);
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
+    assert_eq!(held(&rig).unwrap().0, State::AcquireIntent);
+    assert!(!closed(&rig));
+    let sent = keyboard(&rig).len();
+    later(&rig).await;
+    later(&rig).await;
+    assert_eq!(held(&rig).unwrap().0, State::Owned);
+    assert_eq!(sets(&rig), 1);
+    assert!(sent_from(&rig, sent).iter().all(|command| *command == 0x84));
+    rig.stop().await;
+}
+
 /// A settle that fails after a confirmed acquire closes the record, which
 /// still holds the intent: memory never moves past it, so a later Normal
 /// is neither resolved nor acquired again in this process.
@@ -694,7 +727,7 @@ async fn a_release_without_a_written_claim_sends_no_setter() {
     corrupt.stop().await;
     assert_eq!(files.read(RECORD).unwrap(), Some(b"not a record".to_vec()));
     // A claim that cannot be written.
-    for fault in [Fault::Refused, Fault::Written] {
+    for fault in [Fault::Refused, Fault::Written, Fault::NotStored] {
         let (rig, _) = owner_rig(NORMAL).await;
         tick(&rig).await;
         let sent = keyboard(&rig).len();
@@ -702,7 +735,7 @@ async fn a_release_without_a_written_claim_sends_no_setter() {
         assert_eq!(release(&rig).await, Some(Release::Unrecorded), "{fault:?}");
         assert_eq!(sent_from(&rig, sent), [0x84], "{fault:?}");
         assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER), "{fault:?}");
-        assert!(closed(&rig), "{fault:?}");
+        assert_eq!(closed(&rig), fault != Fault::NotStored, "{fault:?}");
     }
 }
 

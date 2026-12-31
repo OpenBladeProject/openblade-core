@@ -440,9 +440,7 @@ impl Storage {
             self.files.replace(JOURNAL, s.journal.as_deref(), &bytes)
         };
         if let Err(e) = result {
-            s.quarantined = true;
-            s.preparation_failed = entry.progress == 0;
-            s.intent_append_failed = matches!(entry.progress, 60 | 70);
+            s.row_not_stored(&e, entry.progress == 0, matches!(entry.progress, 60 | 70));
             return Err(e);
         }
         s.journal = Some(bytes);

@@ -51,7 +51,66 @@ impl Drop for OwnerRoot {
     }
 }
 
+/// A program that has a file open and lets go of it when the test says so.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[derive(Clone, Default)]
+pub(in crate::installed) struct Program(Arc<std::sync::Mutex<Option<Has>>>);
+#[cfg(feature = "service-thermal-mutation-v1")]
+enum Has {
+    Open(#[allow(dead_code)] File),
+    Oplock(std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>),
+}
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl Program {
+    pub(in crate::installed) fn opens(&self, path: &std::path::Path) {
+        *self.0.lock().unwrap() = Some(Has::Open(File::open(path).unwrap()));
+    }
+    /// Opens the file so that nobody else can.
+    pub(in crate::installed) fn opens_alone(&self, path: &std::path::Path) {
+        let mut open = std::fs::OpenOptions::new();
+        let file = open.read(true).share_mode(0).open(path).unwrap();
+        *self.0.lock().unwrap() = Some(Has::Open(file));
+    }
+    /// Takes an oplock on the file and does not answer for it.
+    pub(in crate::installed) fn holds(&self, path: &std::path::Path) {
+        use std::sync::mpsc::channel;
+        let (path, (taken, wait), (end, ended)) = (path.to_owned(), channel(), channel());
+        let thread = std::thread::spawn(move || {
+            let held = crate::windows_protected_path::oplock_tests::Oplock::attributes(&path);
+            taken.send(()).unwrap();
+            // A wait without a bound ends too, and fails its test.
+            let _ = ended.recv_timeout(std::time::Duration::from_secs(30));
+            drop(held);
+        });
+        wait.recv().unwrap();
+        *self.0.lock().unwrap() = Some(Has::Oplock(end, thread));
+    }
+    pub(in crate::installed) fn closes(&self) {
+        if let Some(Has::Oplock(end, thread)) = self.0.lock().unwrap().take() {
+            drop(end);
+            thread.join().unwrap();
+        }
+    }
+}
+
 impl Store {
+    /// Runs `step` before every try of a replace to put its file in place, with
+    /// the number of the try, from 1. Returns how many there were.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(in crate::installed) fn before_each_try(
+        &mut self,
+        step: impl Fn(usize) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
+        let tries = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let seen = tries.clone();
+        self.history_boundary = Some(Arc::new(move |point| {
+            if point.ends_with(":replacing") {
+                return step(seen.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1);
+            }
+            Ok(())
+        }));
+        tries
+    }
     /// `retire_active` for a test that is not about its time. The
     /// whole Stop shares it, and a loaded computer can use up a few seconds.
     pub(in crate::installed) fn retire_unhurried(&mut self) -> io::Result<()> {

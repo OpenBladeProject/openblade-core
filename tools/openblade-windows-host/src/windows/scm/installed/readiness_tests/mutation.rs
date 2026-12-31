@@ -187,6 +187,8 @@ struct MemoryFiles {
     /// The progress of a journal row whose publication fails, 0 for none. It
     /// leaves nothing, or the whole row with `ROW_PUBLISHED` added.
     fail_row: Arc<AtomicU8>,
+    /// The progress of a journal row that is certainly not stored.
+    row_not_stored: Arc<StdMutex<Option<u64>>>,
     first_intent_bytes: Arc<StdMutex<Option<Vec<u8>>>>,
     prepared_attempts: Arc<AtomicUsize>,
     submission_intent_attempts: Arc<AtomicUsize>,
@@ -207,6 +209,9 @@ struct MemoryFiles {
 }
 const ROW_PUBLISHED: u8 = 100;
 impl MemoryFiles {
+    fn stores_all_rows_but(&self, progress: Option<u64>) {
+        *self.row_not_stored.lock().unwrap() = progress;
+    }
     fn put(&self, name: &str, value: Value) {
         self.bytes
             .lock()
@@ -422,6 +427,11 @@ impl Files for MemoryFiles {
                 .take_if(|(row, _)| progress == Some(*row));
             if let Some((_, time)) = paced {
                 spend_replace(time);
+            }
+            if progress.is_some() && progress == *self.row_not_stored.lock().unwrap() {
+                return Err(
+                    crate::installed::readiness::ownership::durable::not_stored_for_tests(),
+                );
             }
             let cut = self.fail_row.load(Ordering::Acquire);
             if cut != 0 && progress == Some((cut % ROW_PUBLISHED).into()) {

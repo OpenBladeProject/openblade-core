@@ -909,7 +909,10 @@ pub(super) fn cleanup_admission(
 /// revocation or a lost trust latched, the loaded origin's lifetime, which a
 /// revocation, a lost trust and Stop end at once, and the active lifecycle
 /// epoch. It latches nothing: a refusal here is seen by the next tick.
-#[cfg(feature = "service-lighting-v1")]
+#[cfg(any(
+    feature = "service-lighting-v1",
+    feature = "service-thermal-mutation-v1"
+))]
 pub(super) fn authorize_original_frame(
     state: &AtomicU8,
     lifetime: &crate::origin_lifetime::Lifetime,
@@ -1268,6 +1271,19 @@ impl ReadLease {
             },
         )
     }
+    /// Whether a record may wait for a program that has its file open: until a
+    /// Stop or a suspend begins, whose own steps then wait for that record. It
+    /// admits nothing.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn may_wait(&self) -> bool {
+        authorize_original_frame(
+            &self.state,
+            self.origin.lifetime(),
+            self.origin.lifecycle.active(),
+            self.proof,
+        )
+        .is_some()
+    }
     // `authorize` without its origin and package verification.
     #[cfg(feature = "service-lighting-v1")]
     fn authorize_frame(&self) -> Option<ReadAdmission> {
@@ -1321,7 +1337,7 @@ impl ReadCustody for ReadLease {
         if owner.journal_read(true)?.is_some() {
             return Err(deny());
         }
-        owner.journal_replace(expected, bytes)
+        owner.journal_replace_while(&|| self.may_wait(), expected, bytes)
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
@@ -1356,7 +1372,7 @@ impl ReadCustody for ReadLease {
             .as_ref()
             .ok_or_else(deny)?
             ._owner
-            .journal_replace(expected, bytes)
+            .journal_replace_while(&|| false, expected, bytes)
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn verify_integrity(&self) -> io::Result<()> {
@@ -1418,7 +1434,9 @@ impl ReadCustody for ReadLease {
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
-        self.admitted_owner(|owner| owner.journal_replace(expected, bytes))
+        self.admitted_owner(|owner| {
+            owner.journal_replace_while(&|| self.may_wait(), expected, bytes)
+        })
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn unclean_end(&self) -> Option<Unclean> {
@@ -1469,7 +1487,7 @@ impl ReadCustody for ReadLease {
             .as_ref()
             .ok_or_else(deny)?
             ._owner
-            .driver_mode_record_replace(expected, next)
+            .driver_mode_record_replace_while(&|| self.may_wait(), expected, next)
     }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn driver_mode_record_replace_cleanup(
@@ -1488,7 +1506,7 @@ impl ReadCustody for ReadLease {
             .as_ref()
             .ok_or_else(deny)?
             ._owner
-            .driver_mode_record_replace(expected, next)
+            .driver_mode_record_replace_while(&|| false, expected, next)
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
@@ -1518,7 +1536,7 @@ impl ReadCustody for ReadLease {
             .as_ref()
             .ok_or_else(deny)?
             ._owner
-            .laptop_pending_replace(expected, next)
+            .laptop_pending_replace_while(&|| self.may_wait(), expected, next)
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
@@ -4524,38 +4542,10 @@ mod tests {
     #[test]
     fn a_lease_ends_its_runs_within_the_end_its_origin_was_given() {
         use super::super::{ownership::durable::fixture::OwnerRoot, status_source::StatusOrigin};
-        use std::{os::windows::fs::OpenOptionsExt, time::Instant};
+        use std::time::Instant;
         let root = OwnerRoot::new("lease-end");
-        let directory = || {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS)
-                .open(root.path(""))
-                .unwrap()
-        };
-        let package = crate::native_package::InstalledPackage::unproven(directory());
-        let origin = Origin::unproven(package).unwrap();
-        let lease = ReadLease {
-            origin: origin.clone(),
-            resources: Mutex::new(Some(Resources {
-                root: directory(),
-                _ancestors: vec![],
-                _exclusion: directory(),
-                _owner: root.active('4'),
-                _records: vec![],
-                _build: directory(),
-            })),
-            proof: ReadAdmission {
-                lifecycle: 1,
-                generation: [0; 32],
-            },
-            retirement_name: "read-retired-test.bin".into(),
-            clean_end: Err(Unclean::ThermalHistory),
-            fold_failures: vec![],
-            #[cfg(feature = "service-diagnostics-export-v1")]
-            segments: Default::default(),
-            state: AtomicU8::new(0),
-        };
+        let lease = lease_over(&root);
+        let origin = lease.origin.clone();
         let recorded = |sequence| root.path(&format!("owner-{sequence:020}.bin")).exists();
         let stop: &dyn StatusOrigin = &*origin;
         stop.end_records_by(Instant::now());
@@ -5314,24 +5304,19 @@ mod tests {
         assert!(again().is_err());
     }
 
-    /// A program that opens the owner record does not end the custody, since
-    /// the process holds that record itself. What became of the record does,
-    /// in either try of a reservation and for good.
+    /// The lease of a process that opened its run in `root`, over an origin that
+    /// proves nothing.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    #[test]
-    fn a_changed_owner_record_ends_the_custody_and_a_holder_does_not() {
-        use super::super::ownership::durable::fixture::OwnerRoot;
-        use super::super::thermal_mutation::is_fatal_admission;
+    fn lease_over(root: &super::super::ownership::durable::fixture::OwnerRoot) -> ReadLease {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
-        let root = OwnerRoot::new("lease-owner-held");
         let directory = || {
             let mut open = std::fs::OpenOptions::new();
             open.read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
             open.open(root.path("")).unwrap()
         };
         let package = crate::native_package::InstalledPackage::unproven(directory());
-        let lease = Arc::new(ReadLease {
+        ReadLease {
             origin: Origin::unproven(package).unwrap(),
             resources: Mutex::new(Some(Resources {
                 root: directory(),
@@ -5351,7 +5336,43 @@ mod tests {
             #[cfg(feature = "service-diagnostics-export-v1")]
             segments: Default::default(),
             state: AtomicU8::new(0),
-        });
+        }
+    }
+
+    /// A record waits for a program that has its file open only while no Stop
+    /// and no suspend waits for the record.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_record_waits_only_until_a_stop_or_a_suspend_begins() {
+        use super::super::ownership::durable::fixture::OwnerRoot;
+        use windows_sys::Win32::{
+            System::Services::SERVICE_CONTROL_POWEREVENT, UI::WindowsAndMessaging::PBT_APMSUSPEND,
+        };
+        let root = OwnerRoot::new("lease-waits");
+        let suspended = lease_over(&root);
+        assert!(suspended.may_wait());
+        suspended
+            .origin
+            .lifecycle
+            .ingress(SERVICE_CONTROL_POWEREVENT, PBT_APMSUSPEND);
+        assert!(!suspended.may_wait());
+        drop(suspended);
+        let root = OwnerRoot::new("lease-waits-stop");
+        let stopping = lease_over(&root);
+        stopping.origin.lifetime().stop();
+        assert!(!stopping.may_wait());
+    }
+
+    /// A program that opens the owner record does not end the custody, since
+    /// the process holds that record itself. What became of the record does,
+    /// in either try of a reservation and for good.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_changed_owner_record_ends_the_custody_and_a_holder_does_not() {
+        use super::super::ownership::durable::fixture::OwnerRoot;
+        use super::super::thermal_mutation::is_fatal_admission;
+        let root = OwnerRoot::new("lease-owner-held");
+        let lease = Arc::new(lease_over(&root));
         let guard = GuardedReadCustody {
             original: lease.clone(),
             fatal: Arc::default(),

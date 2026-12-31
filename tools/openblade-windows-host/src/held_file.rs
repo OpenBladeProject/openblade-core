@@ -38,7 +38,8 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_OPERATION_ABORTED, ERROR_OPLOCK_BREAK_IN_PROGRESS, ERROR_SHARING_VIOLATION,
+        ERROR_ACCESS_DENIED, ERROR_OPERATION_ABORTED, ERROR_OPLOCK_BREAK_IN_PROGRESS,
+        ERROR_SHARING_VIOLATION,
     },
     Storage::FileSystem::{
         FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
@@ -108,6 +109,15 @@ fn rename(
         paths::rename_same_directory(file, &name, replace)
     })?;
     let cancelled = match ended {
+        // What Windows says of a target that anyone has open, however they
+        // share it. The call ended, and the file is where it was.
+        Ended::Returned(Err(error))
+            if replace
+                && error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
+                && final_path(file)? == before =>
+        {
+            return Err(io::Error::new(error.kind(), NotReplaced(error)));
+        }
         Ended::Returned(result) => {
             result?;
             false
@@ -178,11 +188,25 @@ impl std::fmt::Display for TimeOver {
 }
 impl std::error::Error for TimeOver {}
 
+/// Windows refused to replace a file, which somebody may have open.
+#[derive(Debug)]
+struct NotReplaced(io::Error);
+impl std::fmt::Display for NotReplaced {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the record cannot be replaced now: {}", self.0)
+    }
+}
+impl std::error::Error for NotReplaced {}
+
 /// Whether `error` says that a rename certainly gave no file its name:
-/// somebody held the file, or the time was over before it began. Any other
-/// error leaves that open.
+/// somebody held a file, Windows refused to replace the one that has the
+/// name, or the time was over before it began. Any other error leaves that
+/// open.
 pub(crate) fn changed_nothing(error: &io::Error) -> bool {
-    is_held(error) || error.get_ref().is_some_and(|cause| cause.is::<TimeOver>())
+    is_held(error)
+        || error
+            .get_ref()
+            .is_some_and(|cause| cause.is::<TimeOver>() || cause.is::<NotReplaced>())
 }
 
 /// Whether `error` says that a holder outlasted a bound of this module or of
@@ -286,7 +310,7 @@ fn within(
 fn unknown() -> io::Error {
     io::Error::new(
         io::ErrorKind::TimedOut,
-        "a record is held, and whether it was changed is unknown",
+        "a change of a record did not end in time, and whether it was made is unknown",
     )
 }
 

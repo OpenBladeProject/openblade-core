@@ -22,6 +22,8 @@ pub(super) enum Fault {
     Written = 2,
     /// Fatal admission evidence, before anything was written.
     Fatal = 3,
+    /// Certainly not stored: the earlier record is in place with no stage.
+    NotStored = 4,
 }
 
 #[derive(Default)]
@@ -126,6 +128,9 @@ impl RecordModel {
                     "injected Driver-mode record custody lost",
                 ),
             );
+        }
+        if fault == Some(Fault::NotStored as u8) {
+            return Err(crate::installed::readiness::ownership::durable::not_stored_for_tests());
         }
         if fault == Some(Fault::Refused as u8)
             || !writable

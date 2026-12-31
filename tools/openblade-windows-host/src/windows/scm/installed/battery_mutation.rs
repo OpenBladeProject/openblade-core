@@ -271,7 +271,7 @@ impl BatteryPermit {
                 self.deadline,
             )
             .inspect_err(|e| {
-                if let Some(reason) = crate::thermal_history::capacity_reason(e) {
+                if let Some(reason) = unstored_reason(e) {
                     self.reason(reason);
                 }
                 remember_failure(&self.fatal, e);

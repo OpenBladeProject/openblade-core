@@ -12,6 +12,8 @@ struct Custody {
     refused: AtomicBool,
     record: StdMutex<Option<Record>>,
     fail: AtomicBool,
+    /// Every replace leaves the record as it was, for certain.
+    not_stored: AtomicBool,
     delay: StdMutex<Option<Duration>>,
     /// Every replace: the cleanup scope it held, `None` for the ordinary.
     writers: StdMutex<Vec<Option<CleanupScope>>>,
@@ -26,6 +28,9 @@ impl Custody {
         self.writers.lock().unwrap().push(scope);
         if let Some(delay) = *self.delay.lock().unwrap() {
             std::thread::sleep(delay);
+        }
+        if self.not_stored.load(Ordering::Acquire) {
+            return Err(crate::installed::readiness::ownership::durable::not_stored_for_tests());
         }
         let mut record = self.record.lock().unwrap();
         if self.fail.load(Ordering::Acquire) || record.as_ref() != expected {
@@ -127,6 +132,29 @@ fn a_failed_write_closes_the_ledger_for_good() {
     assert_eq!(custody.writers.lock().unwrap().len(), 2);
     let held = custody.record.lock().unwrap().clone().unwrap();
     assert_eq!(held.state(), State::AcquireIntent);
+}
+
+/// The held record is still the one of the file, so each write may be made
+/// again: a claim that failed, a settle and a revert that left their intent.
+#[test]
+fn a_record_that_was_certainly_not_stored_keeps_the_ledger_open() {
+    let custody = Arc::new(Custody::default());
+    let ledger = ledger(&custody);
+    let stored = |stores: bool| custody.not_stored.store(!stores, Ordering::Release);
+    let claim = || ledger.claim(Writer::Ordinary, Intent::Acquire, IDS_A);
+    stored(false);
+    assert!(claim().is_err());
+    assert_eq!((ledger.standing(), ledger.claims()), (Standing::Clear, 0));
+    stored(true);
+    claim().unwrap();
+    stored(false);
+    assert!(!ledger.revert(Writer::Ordinary).unwrap());
+    assert_eq!(ledger.standing(), Standing::AcquireIntent);
+    assert!(!ledger.settle(Writer::Ordinary, Settled::Owned).unwrap());
+    assert_eq!(ledger.standing(), Standing::AcquireIntent);
+    stored(true);
+    assert!(ledger.settle(Writer::Ordinary, Settled::Owned).unwrap());
+    assert_eq!(ledger.standing(), Standing::Owned);
 }
 
 #[test]

@@ -95,6 +95,43 @@ enum Holder {
     Leave,
 }
 
+/// A record that was certainly not stored: the one that it replaces is in place
+/// with its bytes, and no stage is left beside it.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[derive(Debug)]
+struct NotStored(io::Error);
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl std::fmt::Display for NotStored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a file could not be replaced in time, and its earlier content is unchanged")
+    }
+}
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl std::error::Error for NotStored {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+/// Whether `error` says that a record was certainly not stored. After any
+/// other error of a replace the file may hold either record, or a stage of it
+/// may be left. It says nothing about a setter of an earlier record.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(in crate::installed) fn certainly_not_stored(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|cause| cause.is::<NotStored>())
+}
+
+/// The error of a record that was certainly not stored.
+#[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+pub(in crate::installed) fn not_stored_for_tests() -> io::Error {
+    io::Error::other(NotStored(io::ErrorKind::TimedOut.into()))
+}
+
+/// Whether a replace that certainly changed nothing may be tried again: while
+/// nothing else waits for the laptop. A cleanup is never held up, because the
+/// next step of a Stop or a suspend, such as the fan handback, waits for it.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(in crate::installed) type Again<'a> = &'a dyn Fn() -> bool;
+
 /// Where `Store::replace_staged` publishes.
 #[cfg(feature = "service-thermal-mutation-v1")]
 struct Staged {
@@ -469,24 +506,35 @@ impl Store {
     /// Its reads are the active journal three times, the sealed names once
     /// (`journal_head`) and the stage it wrote. The first proves that the rows
     /// extend what is on disk, after the segments this process authenticated;
-    /// the second, right before the rename, that this is still what the rename
-    /// replaces; the third, through a new open, that the name now holds the
-    /// rows. Each first proves the owner custody (`History::read`).
+    /// the second, right before the rename and each repeat of it, that this is
+    /// still what the rename replaces; the third, through a new open, that the
+    /// name now holds the rows. The last two go on beside a program that only
+    /// reads the journal (`History::look`). Each first proves the owner custody.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(in crate::installed) fn journal_replace(
+    pub(in crate::installed) fn journal_replace_while(
         &self,
+        again: Again<'_>,
         expected: Option<&[u8]>,
         bytes: &[u8],
     ) -> io::Result<()> {
-        use crate::thermal_history::{ACTIVE, Backend, PENDING, SEGMENT};
+        use crate::thermal_history::{ACTIVE, PENDING, SEGMENT};
         self.verify_journal_custody()?;
         self.validate_journal_owners(bytes).map_err(|_| {
             crate::installed::readiness::thermal_mutation::fatal_admission(
                 "Thermal settlement original owner binding is invalid.",
             )
         })?;
-        let files = thermal_history_store::History::new(self);
-        let (view, kept) = self.journal_head(&files)?;
+        let head = || {
+            let files = thermal_history_store::History::new(self);
+            let head = self.journal_head(&files)?;
+            Ok((files, head))
+        };
+        // A roll that this read would finish has rules of its own.
+        let (files, (view, kept)) = if self.rolling.get().is_none() {
+            self.before_a_stage(again, head)?
+        } else {
+            head()?
+        };
         // The rows on disk are validated as the head of the ones that replace
         // them, so a replacement that is not an append is refused, and so is
         // one that would complete a torn last row.
@@ -508,24 +556,38 @@ impl Store {
                 protection: "Thermal settlement staging protection is invalid.",
             },
             &physical,
-            &|| Ok(files.read(ACTIVE, SEGMENT + 2048)? == view.physical),
-            &|| Ok(files.read(ACTIVE, SEGMENT + 2048)?.as_ref() == Some(&physical)),
+            again,
+            &|| Ok(files.look()? == view.physical),
+            &|| Ok(files.look()?.as_ref() == Some(&physical)),
         )?;
         self.keep(kept, files);
         Ok(())
     }
+    /// `journal_replace_while` for a caller that nothing hurries.
+    #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+    pub(in crate::installed) fn journal_replace(
+        &self,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.journal_replace_while(&|| true, expected, bytes)
+    }
     /// Publishes `physical` as `names.target` through its same-directory
     /// stage: created new (a stage left behind refuses), its identity and
     /// protection checked, written, flushed and read back, then renamed over
-    /// the target only while `unchanged` still holds, waiting for a holder no
-    /// longer than `held_file` allows, and flushed again. It succeeds only when
-    /// `published` then confirms the result. A failure at any point leaves the
-    /// stage, or the renamed target, as evidence: nothing is cleaned up.
+    /// the target only while `unchanged` still holds (`put_in_place`), and
+    /// flushed again. It succeeds only when `published` then confirms the
+    /// result.
+    ///
+    /// A rename that certainly changed nothing until its time was over takes
+    /// its stage back (`withdrawn`). Any other failure leaves the stage, or
+    /// the renamed target, as evidence: nothing is repeated or cleaned up.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn replace_staged(
         &self,
         names: Staged,
         physical: &[u8],
+        again: Again<'_>,
         unchanged: &dyn Fn() -> io::Result<bool>,
         published: &dyn Fn() -> io::Result<bool>,
     ) -> io::Result<()> {
@@ -552,18 +614,105 @@ impl Store {
         file.rewind()?;
         let mut check = vec![];
         file.read_to_end(&mut check)?;
-        if check != physical || !unchanged()? {
+        if check != physical {
             return Err(deny());
         }
         self.boundary(names.boundary, "readback")?;
-        crate::held_file::rename_over(&self.root, &file, names.target, record_end())?;
+        let until = record_end();
+        if let Err(error) = self.put_in_place(&names, &file, until, again, unchanged) {
+            return Err(if crate::held_file::changed_nothing(&error) {
+                self.withdrawn(&names, file, again, unchanged, error)
+            } else {
+                error
+            });
+        }
         self.boundary(names.boundary, "renamed")?;
         file.sync_all()?;
         drop(file);
-        if !published()? {
+        // The look changes nothing, so it may wait for a program that opens the
+        // new file at once.
+        let held = |error: &io::Error| crate::held_file::is_held(error) && again();
+        let looked = crate::held_file::while_held(until, held, || {
+            self.boundary(names.boundary, "looking")?;
+            published()
+        })?;
+        if !looked {
             return Err(deny());
         }
         self.boundary(names.boundary, "verified")
+    }
+    /// What `read` finds before a replace creates its stage. A program that
+    /// keeps it from the file until the time of one record is over keeps the
+    /// record from being stored, and nothing has been created by then.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn before_a_stage<T>(
+        &self,
+        again: Again<'_>,
+        read: impl FnMut() -> io::Result<T>,
+    ) -> io::Result<T> {
+        use crate::held_file::is_held;
+        crate::held_file::while_held(record_end(), |error| is_held(error) && again(), read).map_err(
+            |error| {
+                if is_held(&error) {
+                    io::Error::new(error.kind(), NotStored(error))
+                } else {
+                    error
+                }
+            },
+        )
+    }
+    /// Renames the checked stage `file` over its target while `unchanged`
+    /// holds. A rename that certainly changed nothing, or a look at the target
+    /// that somebody else kept from it, is tried again until `until` while
+    /// `again` allows it. One whose outcome is unknown never is.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn put_in_place(
+        &self,
+        names: &Staged,
+        file: &File,
+        until: Instant,
+        again: Again<'_>,
+        unchanged: &dyn Fn() -> io::Result<bool>,
+    ) -> io::Result<()> {
+        let refused = |error: &io::Error| crate::held_file::changed_nothing(error) && again();
+        crate::held_file::while_held(until, refused, || {
+            self.boundary(names.boundary, "replacing")?;
+            if !unchanged()? {
+                return Err(deny());
+            }
+            crate::held_file::rename_over(&self.root, file, names.target, until)
+        })
+    }
+    /// Deletes the stage `file` of a rename that changed nothing for `cause`,
+    /// through the handle that wrote it, so that no later start takes it for
+    /// doubt. `certainly_not_stored` names the error only once the target
+    /// proved unchanged and the stage is gone. A cleanup that already waited
+    /// for a holder does not wait for the same one again.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn withdrawn(
+        &self,
+        names: &Staged,
+        file: File,
+        again: Again<'_>,
+        unchanged: &dyn Fn() -> io::Result<bool>,
+        cause: io::Error,
+    ) -> io::Error {
+        if crate::held_file::is_held(&cause) && !again() {
+            return cause;
+        }
+        let withdraw = || {
+            self.boundary(names.boundary, "withdrawing")?;
+            if !unchanged()? {
+                return Err(deny());
+            }
+            // Its own time: the one of the rename is over.
+            Ok(crate::held_file::delete(file, record_end()).is_ok())
+        };
+        match withdraw() {
+            Ok(true) => io::Error::new(cause.kind(), NotStored(cause)),
+            Ok(false) => cause,
+            Err(error) => error,
+        }
     }
     /// Removes a stage that an earlier process's `replace_staged` left.
     ///

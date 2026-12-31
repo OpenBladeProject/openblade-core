@@ -56,12 +56,14 @@ impl Store {
     }
 
     /// Replaces the record with `next` only while it still holds `expected`
-    /// (`None`: no record), and only as this process's own Active owner. Any
-    /// error after the stage is created leaves the record holding either
-    /// `expected` or `next`, with the stage refusing later reads when it
+    /// (`None`: no record), and only as this process's own Active owner. An
+    /// error that `certainly_not_stored` names leaves `expected` and no stage.
+    /// Any other one after the stage is created leaves the record holding
+    /// either `expected` or `next`, with the stage refusing later reads when it
     /// remains: the caller must treat both as possible.
-    pub(in crate::installed) fn laptop_pending_replace(
+    pub(in crate::installed) fn laptop_pending_replace_while(
         &self,
+        again: Again<'_>,
         expected: Option<&[u8]>,
         next: &[u8],
     ) -> io::Result<()> {
@@ -72,7 +74,11 @@ impl Store {
         if !self.laptop_owners_known(next) {
             return Err(deny());
         }
-        if self.laptop_pending_read()?.as_deref() != expected {
+        if self
+            .before_a_stage(again, || self.laptop_pending_read())?
+            .as_deref()
+            != expected
+        {
             return Err(deny());
         }
         self.replace_staged(
@@ -83,9 +89,20 @@ impl Store {
                 protection: "Laptop-control pending record staging protection is invalid.",
             },
             next,
+            again,
             &|| Ok(self.laptop_file()?.as_deref() == expected),
             &|| Ok(self.laptop_pending_read()?.as_deref() == Some(next)),
         )
+    }
+
+    /// `laptop_pending_replace_while` for a caller that nothing hurries.
+    #[cfg(test)]
+    pub(in crate::installed) fn laptop_pending_replace(
+        &self,
+        expected: Option<&[u8]>,
+        next: &[u8],
+    ) -> io::Result<()> {
+        self.laptop_pending_replace_while(&|| true, expected, next)
     }
 
     /// Removes a stage that an earlier process left beside a record this

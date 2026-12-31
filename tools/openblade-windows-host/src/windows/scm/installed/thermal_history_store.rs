@@ -189,11 +189,38 @@ impl<'a> History<'a> {
             };
             &dir
         };
-        let mut f = match self.open_checked(parent, name, false, false, release) {
+        let f = match self.open_checked(parent, name, false, false, release) {
             Ok(f) => f,
             Err(e) if paths::missing_leaf(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
+        let b = Self::bytes(&f, max, release)?;
+        if sealed {
+            self.held.borrow_mut().push((name.to_owned(), f));
+        }
+        Ok(Some(b))
+    }
+    /// The active journal beside programs that only read it. A `read` shares
+    /// it with nobody. One that may write or delete it refuses this too.
+    pub(super) fn look(&self) -> io::Result<Option<Vec<u8>>> {
+        self.store.verify_journal_custody()?;
+        let f = match paths::open_relative(
+            &self.store.root,
+            OsStr::new(ACTIVE),
+            FILE_GENERIC_READ,
+            FILE_SHARE_READ,
+            FILE_OPEN,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+        ) {
+            Ok(f) => f,
+            Err(e) if paths::missing_leaf(&e) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        paths::check_regular_file(&f)?;
+        self.store.check(&f, Policy::Record)?;
+        Self::bytes(&f, SEGMENT + 2048, false).map(Some)
+    }
+    fn bytes(mut f: &File, max: usize, release: bool) -> io::Result<Vec<u8>> {
         let n = usize::try_from(f.metadata()?.len()).map_err(|_| deny())?;
         if n > max {
             return Err(deny());
@@ -209,10 +236,7 @@ impl<'a> History<'a> {
         if f.metadata()?.len() != n as u64 {
             return Err(deny());
         }
-        if sealed {
-            self.held.borrow_mut().push((name.to_owned(), f));
-        }
-        Ok(Some(b))
+        Ok(b)
     }
     /// Writes and flushes `bytes` as the whole of `f`, and reads them back
     /// through the same handle. Nothing else can open the file until that

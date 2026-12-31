@@ -1,7 +1,7 @@
 //! The kept head of the sealed history on real files: what a row reads, what
 //! drops the head, and what still finds a sealed file that changed. A new
 //! `Store` is a new process. Only the security verifier is injected.
-use super::super::fixture::OwnerRoot;
+use super::super::fixture::{OwnerRoot, Program};
 use super::*;
 use crate::installed::readiness::thermal_storage::{Files, Storage};
 use std::sync::{
@@ -1410,6 +1410,206 @@ fn a_journal_changed_while_a_row_is_staged_is_not_replaced() {
     );
     assert!(!keeps(&store));
     assert_eq!(std::fs::read(&journal).unwrap(), changed);
+}
+
+/// Another program that opens the journal for a moment delays a row.
+#[test]
+fn a_row_waits_for_a_program_that_has_the_journal_open() {
+    let root = OwnerRoot::new("history-row-held");
+    let mut store = root.active('7');
+    store.journal_replace(None, &request(1, CONFIRMED)).unwrap();
+    let (program, path) = (Program::default(), root.path(ACTIVE));
+    let holder = program.clone();
+    let tries = store.before_each_try(move |number| {
+        match number {
+            1 => holder.opens(&path),
+            _ => holder.closes(),
+        }
+        Ok(())
+    });
+    append(&store, &request(2, CONFIRMED)).unwrap();
+    assert_eq!(tries.load(Ordering::Relaxed), 2);
+    let rows = [request(1, CONFIRMED), request(2, CONFIRMED)].concat();
+    assert_eq!(active(&root), rows);
+    assert!(!root.path(PENDING).exists() && keeps(&store));
+}
+
+/// It may also open the journal before the row has a stage, or as soon as the
+/// new one has its name. Neither leaves a doubt.
+#[test]
+fn a_row_waits_for_a_program_before_and_after_its_rename() {
+    let root = OwnerRoot::new("history-row-around");
+    let mut store = root.active('7');
+    let (first, second, third) = (
+        request(1, CONFIRMED),
+        request(2, CONFIRMED),
+        request(3, CONFIRMED),
+    );
+    store.journal_replace(None, &first).unwrap();
+    let (rows, program) = ([first.clone(), second].concat(), Program::default());
+    program.opens(&root.path(ACTIVE));
+    let refused = store
+        .journal_replace_while(&|| false, Some(&first), &rows)
+        .unwrap_err();
+    assert!(certainly_not_stored(&refused), "{refused:?}");
+    assert!(!root.path(PENDING).exists());
+    let lets_go = || {
+        program.closes();
+        true
+    };
+    store
+        .journal_replace_while(&lets_go, Some(&first), &rows)
+        .unwrap();
+    assert_eq!(active(&root), rows);
+
+    let looks = Arc::new(AtomicUsize::new(0));
+    let (holder, path, seen) = (program.clone(), root.path(ACTIVE), looks.clone());
+    store.history_boundary = Some(Arc::new(move |point| {
+        if point == "journal:looking" && seen.fetch_add(1, Ordering::Relaxed) == 0 {
+            holder.opens_alone(&path);
+        }
+        Ok(())
+    }));
+    let all = [rows.clone(), third].concat();
+    store
+        .journal_replace_while(&lets_go, Some(&rows), &all)
+        .unwrap();
+    assert_eq!(looks.load(Ordering::Relaxed), 2);
+    assert_eq!(active(&root), all);
+    assert!(keeps(&store));
+}
+
+/// One that keeps it open costs the row and nothing else: the Service's own
+/// store takes the next one, and the next process finds no doubt.
+#[test]
+fn a_row_that_was_not_stored_leaves_the_store_and_the_next_start_usable() {
+    use openblade_domain::thermal_mutation::Progress;
+    let root = OwnerRoot::new("history-row-late");
+    let mut store = root.active('7');
+    let before = request(1, CONFIRMED);
+    store.journal_replace(None, &before).unwrap();
+    let (program, path) = (Program::default(), root.path(ACTIVE));
+    let holder = program.clone();
+    let tries = store.before_each_try(move |number| {
+        if number == 1 {
+            holder.opens(&path);
+        }
+        Ok(())
+    });
+    let store = Arc::new(Mutex::new(store));
+    let storage = Storage::open(Box::new(tried(store.clone())), USER).unwrap();
+    let error = prepare(&storage, 1).unwrap_err();
+    assert!(certainly_not_stored(&error), "{error:?}");
+    assert!(tries.load(Ordering::Relaxed) > 1);
+    assert_eq!(active(&root), before);
+    assert!(!root.path(PENDING).exists());
+    assert!(!storage.pending());
+    program.closes();
+    prepare(&storage, 2).unwrap();
+    record(&storage, 2, Progress::KnownNotSubmitted).unwrap();
+    drop(storage);
+    store.lock().unwrap().retire_unhurried().unwrap();
+    drop(store);
+    let mut next = root.store().unwrap();
+    let undrained = crate::native_package::Undrained::of(&[]);
+    assert!(continuity::clean_end(&undrained, &mut next).is_ok());
+}
+
+/// A Stop or a suspend goes on at once: its row is tried once, and no stage is
+/// left. For a holder of the stage, which already cost it a second, it does not
+/// wait again, so that stage stays.
+#[test]
+fn a_cleanup_row_never_waits_twice() {
+    let rows = request(2, CONFIRMED);
+    for held in [ACTIVE, PENDING] {
+        let (root, mut store) = sealed("history-row-cleanup", 1);
+        let before = active(&root);
+        let (program, path) = (Program::default(), root.path(held));
+        let holder = program.clone();
+        let points = Arc::new(Mutex::new(Vec::new()));
+        let seen = points.clone();
+        store.history_boundary = Some(Arc::new(move |point| {
+            seen.lock().unwrap().push(point.to_owned());
+            if point != "journal:replacing" {
+                return Ok(());
+            }
+            if held == ACTIVE {
+                holder.opens(&path);
+            } else {
+                holder.holds(&path);
+            }
+            Ok(())
+        }));
+        let error = store
+            .journal_replace_while(&|| false, Some(&[]), &rows)
+            .unwrap_err();
+        let ended = points.lock().unwrap().split_off(4);
+        let expected: &[_] = if held == ACTIVE {
+            &["journal:replacing", "journal:withdrawing"]
+        } else {
+            &["journal:replacing"]
+        };
+        assert_eq!(ended, expected);
+        assert_eq!(certainly_not_stored(&error), held == ACTIVE, "{error:?}");
+        assert_eq!(root.path(PENDING).exists(), held == PENDING);
+        assert_eq!(active(&root), before);
+        program.closes();
+    }
+}
+
+/// A rename that may have happened is not repeated, and its stage is kept.
+#[test]
+fn a_rename_of_unknown_outcome_is_tried_once_and_leaves_its_stage() {
+    let root = OwnerRoot::new("history-row-unknown");
+    let mut store = root.active('7');
+    let before = request(1, CONFIRMED);
+    store.journal_replace(None, &before).unwrap();
+    let tries = store.before_each_try(|_| Err(io::ErrorKind::TimedOut.into()));
+    let error = append(&store, &request(2, CONFIRMED)).unwrap_err();
+    assert!(!certainly_not_stored(&error), "{error:?}");
+    assert_eq!(tries.load(Ordering::Relaxed), 1);
+    assert_eq!(active(&root), before);
+    assert_eq!(
+        std::fs::read(root.path(PENDING)).unwrap(),
+        [before, request(2, CONFIRMED)].concat()
+    );
+    assert!(append(&store, &request(3, CONFIRMED)).is_err());
+}
+
+/// A journal that somebody changed while the row waited, or while its stage
+/// was about to go, proves nothing: the row is not published and its stage
+/// stays.
+#[test]
+fn a_journal_changed_while_a_row_waits_keeps_the_stage() {
+    for changed_at in ["journal:replacing", "journal:withdrawing"] {
+        let (root, mut store) = sealed("history-row-changed", 1);
+        let (program, path) = (Program::default(), root.path(ACTIVE));
+        let other = request(5, CONFIRMED);
+        let (holder, rows) = (program.clone(), other.clone());
+        let tries = Arc::new(AtomicUsize::new(0));
+        let seen = tries.clone();
+        store.history_boundary = Some(Arc::new(move |point| {
+            let number = match point {
+                "journal:replacing" => seen.fetch_add(1, Ordering::AcqRel) + 1,
+                _ => 2,
+            };
+            if number == 1 {
+                holder.opens(&path);
+            } else if number == 2 && point == changed_at {
+                std::fs::write(&path, &rows)?;
+                holder.closes();
+            }
+            Ok(())
+        }));
+        let error = append(&store, &request(2, CONFIRMED)).unwrap_err();
+        assert!(!certainly_not_stored(&error), "{changed_at}: {error:?}");
+        assert_eq!(
+            tries.load(Ordering::Relaxed) == 2,
+            changed_at == "journal:replacing"
+        );
+        assert_eq!(active(&root), other, "{changed_at}");
+        assert!(root.path(PENDING).exists(), "{changed_at}");
+    }
 }
 
 /// The rows of a vector that a full roll seals over a live charge.

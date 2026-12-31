@@ -95,6 +95,29 @@ fn a_replacing_rename_ends_at_its_bound_and_replaces_nothing_by_then() {
     }
 }
 
+/// Windows does not replace a file that anyone has open, however they share it.
+/// The refusal comes at once, and is known to have changed nothing.
+#[test]
+fn a_file_that_is_open_is_not_replaced_and_changes_nothing() {
+    let fixture = Fixture::new();
+    let stage = fixture.0.join("stage.pending");
+    let record = fixture.0.join("record.bin");
+    std::fs::write(&stage, b"next").unwrap();
+    std::fs::write(&record, b"earlier").unwrap();
+    let file = held_open(&fixture, "stage.pending");
+    let directory = fixture.parent();
+    let reader = std::fs::File::open(&record).unwrap();
+    let error = rename_over(&directory, &file, "record.bin", later()).unwrap_err();
+    assert!(changed_nothing(&error) && !outlasted(&error), "{error:?}");
+    assert!(error.to_string().contains("os error 5"), "{error}");
+    assert!(stage.exists());
+    assert_eq!(std::fs::read(&record).unwrap(), b"earlier");
+    drop(reader);
+    rename_over(&directory, &file, "record.bin", later()).unwrap();
+    drop(file);
+    assert_eq!(std::fs::read(&record).unwrap(), b"next");
+}
+
 /// The end the caller names holds for it, and so does the check of the place.
 #[test]
 fn a_replacing_rename_starts_in_time_and_in_its_directory() {

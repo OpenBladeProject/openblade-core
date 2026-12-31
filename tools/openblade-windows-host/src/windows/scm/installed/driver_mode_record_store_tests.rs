@@ -1,7 +1,7 @@
 //! The Driver-mode record on real files in an owner directory: the staged
 //! replace and its crash points, compare-and-swap, the writer gate and the
 //! fail-closed reads.
-use super::super::fixture::{OwnerRoot, reservation};
+use super::super::fixture::{OwnerRoot, Program, reservation};
 use super::*;
 use crate::installed::readiness::thermal_mutation::is_fatal_admission;
 use openblade_domain::driver_mode_history::{Intent, Settled};
@@ -216,6 +216,39 @@ fn a_record_changed_during_a_replace_is_not_overwritten() {
     );
     assert_eq!(on_disk(&root, RECORD).unwrap(), other.bytes());
     assert_eq!(on_disk(&root, STAGE).unwrap(), owned.bytes());
+}
+
+/// A program that keeps the record open costs the write that waited for it.
+/// The record and its reads stay as they were, and the next write is stored.
+#[test]
+fn a_held_record_costs_only_the_write() {
+    let root = OwnerRoot::new("record-held");
+    let mut store = root.active(OWNER);
+    let first = claimed(OWNER, [11, 12, 13, 14]);
+    store.driver_mode_record_replace(None, &first).unwrap();
+    let owned = first.settle(Settled::Owned, &owner(OWNER)).unwrap();
+    let (program, path) = (Program::default(), root.path(RECORD));
+    let holder = program.clone();
+    store.before_each_try(move |number| {
+        if number == 1 {
+            holder.opens(&path);
+        }
+        Ok(())
+    });
+    let error = store
+        .driver_mode_record_replace(Some(&first), &owned)
+        .unwrap_err();
+    assert!(certainly_not_stored(&error), "{error:?}");
+    assert_eq!(on_disk(&root, STAGE), None);
+    assert_eq!(
+        store.driver_mode_record_read().unwrap().as_ref(),
+        Some(&first)
+    );
+    program.closes();
+    store
+        .driver_mode_record_replace(Some(&first), &owned)
+        .unwrap();
+    assert_eq!(on_disk(&root, RECORD).unwrap(), owned.bytes());
 }
 
 #[test]

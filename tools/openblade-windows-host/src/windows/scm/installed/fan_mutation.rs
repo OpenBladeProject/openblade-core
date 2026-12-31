@@ -266,7 +266,7 @@ impl FanPermit {
         self.storage
             .record_fan(entry, cleanup, self.until)
             .inspect_err(|e| {
-                if let Some(reason) = crate::thermal_history::capacity_reason(e) {
+                if let Some(reason) = unstored_reason(e) {
                     let _ = self.unsent.set(reason);
                 }
                 if crate::thermal_history::known_capacity_refusal(e) {

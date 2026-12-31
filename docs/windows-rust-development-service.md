@@ -518,8 +518,11 @@ replace returned `Ok`, so memory never runs ahead of the file.
   the floor and the last measured replace, which is its own claim's when it
   made one. The floor is an estimate pending an attended timing on
   RZ09-0581. The keyboard's share is unchanged.
-- Any failed record write closes the record for the process, and nothing
+- A failed record write closes the record for the process, and nothing
   reopens it: after an error the file may hold the old record or the new one.
+  Only a write that was certainly not stored
+  ([Package epochs](windows-native-package-epochs.md)) leaves the record, and
+  its doubt, as they are without closing it.
   A record that cannot be read or is refused (corrupt, another version, a
   leftover stage) closes it at load and is kept byte for byte; startup does
   not fail. After a clean end, the stage of an interrupted replace is removed

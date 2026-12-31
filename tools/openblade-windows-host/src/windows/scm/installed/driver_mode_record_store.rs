@@ -58,19 +58,25 @@ impl Store {
     }
 
     /// Replaces the record with `next` only while it still holds `expected`
-    /// (`None`: no record), and only as this process's own Active owner. Any
-    /// error after the stage is created leaves the record holding either
-    /// `expected` or `next`, with the stage refusing later reads when it
+    /// (`None`: no record), and only as this process's own Active owner. An
+    /// error that `certainly_not_stored` names leaves `expected` and no stage.
+    /// Any other one after the stage is created leaves the record holding
+    /// either `expected` or `next`, with the stage refusing later reads when it
     /// remains: the caller must treat both as possible.
-    pub(in crate::installed) fn driver_mode_record_replace(
+    pub(in crate::installed) fn driver_mode_record_replace_while(
         &self,
+        again: Again<'_>,
         expected: Option<&DriverModeRecord>,
         next: &DriverModeRecord,
     ) -> io::Result<()> {
         if next.owner() != self.driver_mode_writer()?.nonce || !history::follows(expected, next) {
             return Err(deny());
         }
-        if self.driver_mode_record_read()?.as_ref() != expected {
+        if self
+            .before_a_stage(again, || self.driver_mode_record_read())?
+            .as_ref()
+            != expected
+        {
             return Err(deny());
         }
         let expected = expected.map(DriverModeRecord::bytes);
@@ -82,9 +88,20 @@ impl Store {
                 protection: "Keyboard Driver-mode record staging protection is invalid.",
             },
             &next.bytes(),
+            again,
             &|| Ok(self.driver_mode_file()? == expected),
             &|| Ok(self.driver_mode_record_read()?.as_ref() == Some(next)),
         )
+    }
+
+    /// `driver_mode_record_replace_while` for a caller that nothing hurries.
+    #[cfg(test)]
+    pub(in crate::installed) fn driver_mode_record_replace(
+        &self,
+        expected: Option<&DriverModeRecord>,
+        next: &DriverModeRecord,
+    ) -> io::Result<()> {
+        self.driver_mode_record_replace_while(&|| true, expected, next)
     }
 
     /// Removes a stage that an earlier process left beside a record this

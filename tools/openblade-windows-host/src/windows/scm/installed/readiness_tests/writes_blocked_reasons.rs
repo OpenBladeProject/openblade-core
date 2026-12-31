@@ -450,6 +450,119 @@ async fn an_unfinished_change_is_named_as_the_next_start_names_it() {
     }
 }
 
+/// The reason a client reads and the one the next start finds, after a change
+/// whose row was certainly not stored. Both name an unconfirmed change exactly
+/// when `doubted`.
+async fn ends_with(rig: Rig, doubted: bool, name: &str) {
+    let expected = if doubted {
+        ControlsOff::ChangeUnconfirmed as i32
+    } else {
+        0
+    };
+    let rows = rig.files.read("thermal-mutation.journal").unwrap();
+    let unclean = rows_in_doubt(&rows.unwrap_or_default());
+    assert_eq!(unclean.is_some(), doubted, "{name}");
+    for _ in 0..2 {
+        let status = answered(&rig).await;
+        assert_eq!(reason(&status), expected, "{name}");
+        assert_eq!(blocked(&status), doubted, "{name}");
+    }
+    rig.stop().await;
+    let restarted = Rig::restarted(rig.files.clone());
+    *restarted.custody.unclean.lock().unwrap() = unclean;
+    let status = answered(&restarted).await;
+    assert_eq!(reason(&status), expected, "{name}");
+    assert_eq!(blocked(&status), doubted, "{name}");
+    restarted.stop().await;
+}
+const NOT_APPLIED: &str = "so it was not applied. Try again.";
+
+/// A row that was certainly not stored costs its change alone while no setter
+/// was sent: the next change works, here and after a restart. After a setter
+/// the laptop is in doubt as ever, and no text says that nothing was sent.
+#[tokio::test]
+async fn a_row_certainly_not_stored_blocks_only_after_a_setter() {
+    for (row, sent) in [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (5, 2)] {
+        let name = format!("row {row}");
+        let rig = Rig::new(MemoryFiles::default());
+        rig.files.stores_all_rows_but(Some(row));
+        let refused = rig.set(91, value(1, 1)).await;
+        rig.files.stores_all_rows_but(None);
+        assert_eq!(refused["result"]["status"], 2, "{name}");
+        assert_eq!(rig.port.state.lock().unwrap().writes, sent, "{name}");
+        let message = refused["result"]["message"].as_str().unwrap();
+        let unsent = if cfg!(feature = "service-hyperboost-v1") {
+            NOT_APPLIED
+        } else {
+            "its earlier content is unchanged"
+        };
+        assert_eq!(message.contains(unsent), sent == 0, "{name}: {message}");
+        let next = rig.set(92, value(2, 1)).await;
+        assert_eq!(
+            next["result"]["status"],
+            if sent == 0 { 1 } else { 2 },
+            "{name}"
+        );
+        if sent != 0 {
+            assert_eq!(rig.port.state.lock().unwrap().writes, sent, "{name}");
+        }
+        ends_with(rig, sent != 0, &name).await;
+    }
+}
+
+/// The row that says a prepared change sent nothing is the only proof of that
+/// for the next start. Without it this process gives its store up as before.
+#[tokio::test]
+async fn a_change_whose_end_was_not_stored_stays_unconfirmed() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.port.state.lock().unwrap().change_power = Some((2, 0));
+    rig.files.stores_all_rows_but(Some(6));
+    assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+    rig.files.stores_all_rows_but(None);
+    rig.port.state.lock().unwrap().change_power = None;
+    assert_eq!(rig.set(92, value(1, 1)).await["result"]["status"], 2);
+    assert_eq!(rig.port.state.lock().unwrap().writes, 0);
+    ends_with(rig, true, "row 6").await;
+}
+
+/// The battery's rows are its own (`battery_storage`).
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_battery_row_certainly_not_stored_blocks_only_after_a_setter() {
+    let request = |id, percent: i32| {
+        battery_request(
+            id,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent": percent}),
+        )
+    };
+    for (row, sent) in [(0, 0), (60, 0), (61, 1), (62, 1)] {
+        let name = format!("row {row}");
+        let rig = Rig::new(MemoryFiles::default());
+        rig.files.stores_all_rows_but(Some(row));
+        let refused = rig.request(request(91, 70)).await;
+        rig.files.stores_all_rows_but(None);
+        assert_eq!(refused["result"]["status"], 2, "{name}: {refused}");
+        assert_eq!(rig.port.state.lock().unwrap().writes, sent, "{name}");
+        let message = refused["result"]["message"].as_str().unwrap();
+        assert_eq!(
+            message.contains(NOT_APPLIED),
+            sent == 0,
+            "{name}: {message}"
+        );
+        let next = rig.request(request(92, 75)).await;
+        assert_eq!(
+            next["result"]["status"],
+            if sent == 0 { 1 } else { 2 },
+            "{name}: {next}"
+        );
+        if sent != 0 {
+            assert_eq!(rig.port.state.lock().unwrap().writes, sent, "{name}");
+        }
+        ends_with(rig, sent != 0, &name).await;
+    }
+}
+
 #[cfg(not(any(
     feature = "service-hyperboost-v1",
     feature = "service-lighting-v1",

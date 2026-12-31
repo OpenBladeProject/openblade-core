@@ -7,18 +7,21 @@
 //! is derived from the held record (`Standing`), which changes only after a
 //! replace returned `Ok`. Memory therefore never runs ahead of the record.
 //!
-//! Any write that fails, refused or not, closes the ledger for the rest of
-//! the process, and nothing reopens it: after an error the file may hold
+//! A write that fails, refused or not, closes the ledger for the rest of the
+//! process, and nothing reopens it: after such an error the file may hold
 //! either the old record or the new one, and a closed ledger runs no
-//! acquire, maintain or release write. A settle, which follows a job and
-//! never admits a setter, first checks its writer's custody admission and,
-//! refused, writes nothing and keeps the ledger open: the record keeps its
-//! intent, and with it the doubt, for a later read. A claim has no such
-//! pass. A record that cannot be read or is refused (corrupt, unknown, a
-//! leftover stage, an owner never Active) closes it too; the file is kept
-//! as it is. Fatal admission evidence is kept in
-//! the Service's retained failure and still fails the caller.
+//! acquire, maintain or release write. Only a record that was certainly not
+//! stored (`durable::certainly_not_stored`) keeps the ledger open, over the
+//! record that the file still holds: a claim fails and its setter is not sent.
+//! A settle, which follows a job and never admits a setter, first checks its
+//! writer's custody admission. Refused there or not stored, it keeps the
+//! ledger open: the record keeps its intent, and with it the doubt, for a
+//! later read. A claim has no such pass. A record that cannot be read or is
+//! refused (corrupt, unknown, a leftover stage, an owner never Active) closes
+//! it too; the file is kept as it is. Fatal admission evidence is kept in the
+//! Service's retained failure and still fails the caller.
 use super::*;
+use crate::installed::readiness::ownership::durable::certainly_not_stored;
 use openblade_domain::driver_mode_history::{IDS, Intent, Record, Settled, State};
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
@@ -214,21 +217,21 @@ impl Ledger {
     /// Replaces the held record with the settled state `to`, keeping its
     /// IDs: an intent's settle, its read-only resolution, or `Owned -> Clear`
     /// after a release read Normal. `false` when `writer`'s custody admission
-    /// is refused before anything is written: the record, and so the doubt,
-    /// stay as they are, and the ledger stays open for a later read to
-    /// resolve it.
+    /// is refused before anything is written, or the settled record was
+    /// certainly not stored: the record, and so the doubt, stay as they are,
+    /// and the ledger stays open for a later read to resolve it.
     pub(super) fn settle(&self, writer: Writer, to: Settled) -> io::Result<bool> {
         let mut held = self.lock()?;
         if !self.admits(writer) {
             return Ok(false);
         }
-        self.settle_held(&mut held, writer, to).map(|()| true)
+        stored(self.settle_held(&mut held, writer, to))
     }
 
     /// Returns the held intent, whose setter is known not to have been
     /// submitted, to its prior on the IDs of the record its claim replaced
     /// (`Record::revert`): that record's 00/04 reply is still the newest.
-    /// Refused before writing as `settle` is.
+    /// `false` as `settle` says.
     pub(super) fn revert(&self, writer: Writer) -> io::Result<bool> {
         let mut held = self.lock()?;
         let next = match &*held {
@@ -244,7 +247,7 @@ impl Ledger {
         if !self.admits(writer) {
             return Ok(false);
         }
-        self.replace(&mut held, writer, next, None).map(|()| true)
+        stored(self.replace(&mut held, writer, next, None))
     }
 
     /// Whether the custody admission `writer` names holds now, as the
@@ -269,7 +272,8 @@ impl Ledger {
 
     /// Writes `next` over the held record, and holds it only once written,
     /// with `replaced` when `next` is this process's claim over it. Every
-    /// error closes the ledger.
+    /// error closes the ledger but one that says that `next` was certainly not
+    /// stored: the held record is still the one of the file.
     fn replace(
         &self,
         held: &mut Held,
@@ -297,16 +301,17 @@ impl Ledger {
                     .driver_mode_record_replace_cleanup(scope, expected.as_ref(), &next)
             }
         };
-        let took = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        self.measured.store(took, Ordering::Release);
         match written {
             Ok(()) => {
+                let took = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                self.measured.store(took, Ordering::Release);
                 *held = Held::Open {
                     record: Some(next),
                     replaced,
                 };
                 Ok(())
             }
+            Err(error) if certainly_not_stored(&error) => Err(error),
             Err(error) => self.close(held, error),
         }
     }
@@ -325,6 +330,14 @@ impl Ledger {
     #[cfg(test)]
     pub(super) fn claims(&self) -> usize {
         self.claims.load(Ordering::Acquire)
+    }
+}
+
+/// `written` as `settle` returns it.
+fn stored(written: io::Result<()>) -> io::Result<bool> {
+    match written {
+        Err(error) if certainly_not_stored(&error) => Ok(false),
+        written => written.map(|()| true),
     }
 }
 

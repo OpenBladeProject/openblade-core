@@ -179,7 +179,7 @@ pub(in super::super) enum Release {
     /// nothing: the uncertain write is never replayed.
     Uncertain,
     /// The Driver-mode record is closed for this process, or this release's
-    /// claim could not be written (which closes it), so no setter was sent.
+    /// claim could not be written, so no setter was sent.
     Unrecorded,
     /// This boundary's release job already ran; it is never repeated.
     Attempted,
@@ -692,8 +692,7 @@ impl Runtime {
         let acquired = match permit.job.step() {
             // Refused before any exchange: nothing to record or recover.
             DeviceModeStep::Pending => return Ok(None),
-            // The claim could not be recorded, which closed the record, so
-            // no setter was sent.
+            // The claim could not be recorded, so no setter was sent.
             DeviceModeStep::Unread | DeviceModeStep::Unrecorded => Acquired::Failed,
             // The baseline was not Normal, so it was Driver.
             DeviceModeStep::Observed(_) => Acquired::Driver,
@@ -1049,8 +1048,7 @@ impl Runtime {
             DeviceModeStep::Pending => unsent(),
             // The baseline may have been sent, but no claim and no setter.
             DeviceModeStep::Unread => Release::Unconfirmed,
-            // The claim could not be written, which closed the record, so no
-            // setter was sent.
+            // The claim could not be written, so no setter was sent.
             DeviceModeStep::Unrecorded => Release::Unrecorded,
             // Claimed, but the setter is known not to have been submitted:
             // the intent reverts to its prior, and nothing was sent.

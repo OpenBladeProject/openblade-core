@@ -945,6 +945,29 @@ struct State {
     ledger: convergence::Ledger,
 }
 impl State {
+    /// What a row that was not stored leaves, a Prepared one or an intent.
+    ///
+    /// One that was certainly not stored changes nothing here: `last` is still
+    /// the last row on disk, and that row alone decides, as after any step that
+    /// ends without its next row.
+    ///
+    /// - Over a settled row, or over Prepared for the first intent, no setter
+    ///   was sent, because one is sent only after its intent row. A Prepared row
+    ///   then settles as known not submitted.
+    /// - Over any other row an earlier setter is still in doubt. That row is
+    ///   not settled, so it refuses every other request (`Storage::pending`)
+    ///   until a reading or a recovery settles it.
+    ///
+    /// Any other failure may have left the row, or a stage of it, on disk. Then
+    /// the last row held here proves nothing, and the store is given up.
+    pub(super) fn row_not_stored(&mut self, error: &io::Error, prepared: bool, intent: bool) {
+        if super::ownership::durable::certainly_not_stored(error) {
+            return;
+        }
+        self.quarantined = true;
+        self.preparation_failed = prepared;
+        self.intent_append_failed = intent;
+    }
     /// Managed's `Automation.PowerSource` for a reading of `power`: a reading
     /// that classified nothing leaves the class held for its Windows power
     /// generation (managed `lastClassifiedExternalSource`), and without a held
@@ -2209,9 +2232,11 @@ impl Storage {
             self.files.replace(JOURNAL, s.journal.as_deref(), &bytes)
         };
         if let Err(e) = result {
-            s.quarantined = true;
-            s.preparation_failed = entry.progress == 0;
-            s.intent_append_failed = matches!(entry.progress, 10 | 12 | 14 | 16 | 40 | 42);
+            s.row_not_stored(
+                &e,
+                entry.progress == 0,
+                matches!(entry.progress, 10 | 12 | 14 | 16 | 40 | 42),
+            );
             return Err(e);
         }
         s.fan_reading = None;
@@ -2625,14 +2650,8 @@ impl Storage {
             self.files.replace(JOURNAL, s.journal.as_deref(), &bytes)
         };
         if let Err(error) = result {
-            s.quarantined = true;
-            // Only a new Prepared append establishes this local failure cause.
-            // Staging or publication may already have left durable bytes.
-            // Existing unresolved history cannot reach this append.
-            s.preparation_failed = progress == Progress::Prepared;
-            // An unsuccessful intent append may already be pending or published.
-            // Cached Prepared is not proof that no intent evidence exists.
-            s.intent_append_failed = progress.is_intent();
+            // Existing unresolved history cannot reach a Prepared append.
+            s.row_not_stored(&error, progress == Progress::Prepared, progress.is_intent());
             return Err(error);
         }
         s.journal = Some(bytes);

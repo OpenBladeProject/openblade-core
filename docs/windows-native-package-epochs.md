@@ -320,14 +320,15 @@ writes without one:
 
 A change that stopped after its first journal row leaves that row unsettled: a
 write whose result the laptop did not confirm, or a later row that could not be
-stored. The Service never repeats it and refuses every later change. Check
+stored. The Service never repeats the write and refuses every later change. Check
 current state does not end that either, so the Tray does not offer it. The
 status gives value 4 once that change has ended, and so does the next start,
 which finds the same row. When the intent row was left as a half-written stage,
-the next start gives value 2 instead.
+the next start gives value 2 instead. A row before the first command that was
+certainly not stored does none of this: only its own change is refused.
 
 Value 9 means that nothing known was left behind. The first row of a change
-could not be stored, or the record that opens the owner run for it, and no
+may not have been stored, or the record that opens the owner run for it, and no
 command was sent. The Tray asks for a restart, and the controls come back when
 the failure left no stage, no row and no open run. If it did leave one, the
 next start names it with value 1, 2 or 4.
@@ -525,9 +526,30 @@ content is never read, so one without bytes is handed back like any other.
 
 The active journal, the keyboard Driver-mode record and the pending record of
 the laptop controls are replaced through such a stage. That rename also waits
-one second at most for a holder (`held_file::rename_over`). If the holder
-outlasts it, the old file keeps its bytes, the write fails and the stage stays
-behind as doubt. The write is not tried again.
+one second at most for a holder (`held_file::rename_over`). Windows refuses it at
+once while any program has the old file open, even one that only reads it. Both
+leave the old file as it was, so the Service checks that file again and tries
+again, for three seconds in all (`sealed_files::RECORD_TIME`). It then removes
+its stage, and the write fails as certainly not stored
+(`durable::certainly_not_stored`). A program that keeps the Service from reading
+the old file before there is a stage is waited for in the same way, and ends in
+the same answer:
+
+- Before the first command of a change, only that change is refused. Nothing was
+  sent, and the next change works, here and after a restart.
+- After a command, the last row that was stored still says that the change is
+  open. The controls stay blocked as for any unconfirmed change.
+- The keyboard Driver-mode record stays open. A claim that was not stored sends
+  no command, and a result that was not stored is read back later.
+
+A cleanup of a Stop or a suspend tries once, because the fan handback waits for
+it. Other writes stop trying when a Stop or a suspend begins. Making room in the
+journal before a change has its own rules
+([unfinished rolls](windows-rust-thermal-history.md#publication-and-metadata-recovery)).
+
+The stage stays behind as doubt when it cannot be removed, when the old file
+changed or cannot be read, and when it is unknown whether the rename happened.
+Such a rename is never tried again.
 
 The first process of a generation records its read run as
 `read-acquired-<epoch>.bin` and `read-retired-<epoch>.bin` in

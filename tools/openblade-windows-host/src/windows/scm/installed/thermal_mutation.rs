@@ -3226,12 +3226,22 @@ enum Cause {
         status: u8,
     },
 }
+/// A row that was certainly not stored, in time to send nothing for it.
+const NOT_SAVED: &str =
+    "OpenBlade could not save a record of this change in time, so it was not applied. Try again.";
+/// What the user is told of a row that was not stored: why the journal has no
+/// room, or `NOT_SAVED`. A reply gives it only while the store waits for
+/// nothing (`Storage::pending`), so no setter of the change was sent.
+pub(super) fn unstored_reason(error: &io::Error) -> Option<&'static str> {
+    crate::thermal_history::capacity_reason(error)
+        .or_else(|| super::ownership::durable::certainly_not_stored(error).then_some(NOT_SAVED))
+}
 impl Cause {
     /// Why a row was not journaled. A HyperBoost entry refused for room
     /// replies with the reason alone, as its other refusals do.
     fn unrecorded(error: &io::Error) -> Self {
         #[cfg(feature = "service-hyperboost-v1")]
-        if let Some(message) = crate::thermal_history::capacity_reason(error) {
+        if let Some(message) = unstored_reason(error) {
             return Self::HyperBoost { message, status: 2 };
         }
         Self::Storage(error.to_string())

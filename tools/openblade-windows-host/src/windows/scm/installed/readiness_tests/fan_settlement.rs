@@ -161,6 +161,44 @@ async fn acknowledged_manual_fans_are_owned_and_handed_back() {
     }
 }
 
+/// A row that was certainly not stored leaves the last one on disk to decide.
+/// Before the first setter that costs the change alone. After one the fans are
+/// in doubt until a look reads them, as when the job had stopped there.
+#[tokio::test]
+async fn a_row_certainly_not_stored_leaves_the_last_row_to_the_look() {
+    for (row, sent, closes) in [(0, 0, false), (10, 0, false), (11, 1, false), (12, 1, true)] {
+        let rig = fan_rig(BALANCED, 0);
+        rig.port.state.lock().unwrap().shared_flag = true;
+        rig.files.stores_all_rows_but(Some(row));
+        let out = rig.request(fan_request(1, Some(1), 3700)).await;
+        rig.files.stores_all_rows_but(None);
+        assert_eq!(out["result"]["status"], 2, "{row}: {out}");
+        assert_eq!(writes(&rig), sent, "{row}");
+        let message = out["result"]["message"].as_str().unwrap();
+        assert_eq!(
+            message.contains("so it was not applied. Try again."),
+            sent == 0,
+            "{row}: {message}"
+        );
+        assert_eq!(rig.storage.pending(), sent != 0, "{row}");
+        if sent != 0 {
+            look(&rig).await;
+            assert_eq!(writes(&rig), sent, "{row}");
+            assert_eq!(rig.storage.pending(), !closes, "{row}");
+            if !closes {
+                assert!(reason(&rig).contains(HELD), "{row}: {}", reason(&rig));
+                fans(&rig, [BALANCED; 2], [0; 2]);
+                look_again(&rig).await;
+            }
+        }
+        assert!(!rig.storage.pending(), "{row}");
+        let next = rig.request(fan_request(2, Some(1), 3700)).await;
+        assert_eq!(next["result"]["status"], 1, "{row}: {next}");
+        rig.origin.stop();
+        rig.stop().await;
+    }
+}
+
 /// The charger's class does not matter: no look reads the adapter.
 #[tokio::test]
 async fn a_look_runs_on_every_power_source() {

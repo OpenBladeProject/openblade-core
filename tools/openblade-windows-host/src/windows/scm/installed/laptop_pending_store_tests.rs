@@ -1,7 +1,7 @@
 //! The laptop-control pending record on real files in an owner directory:
 //! the staged replace, compare-and-swap, the writer gate and the fail-closed
 //! reads.
-use super::super::fixture::{OwnerRoot, reservation};
+use super::super::fixture::{OwnerRoot, Program, reservation};
 use super::*;
 
 const OWNER: char = '4';
@@ -190,35 +190,56 @@ fn a_later_start_removes_the_stage_of_a_replace_that_never_happened() {
     let _ = std::fs::remove_file(link);
 }
 
-/// Somebody who never answers for the stage costs a bounded wait. The record
-/// keeps its bytes, and the stage stays as evidence.
+/// A program that keeps the record open costs the change that waited for it.
+/// The record and its reads stay as they were, and the next change is stored.
+#[test]
+fn a_held_record_costs_only_the_replace() {
+    let root = OwnerRoot::new("laptop-held-record");
+    let mut store = root.active(OWNER);
+    store.laptop_pending_replace(None, b"first").unwrap();
+    let (program, path) = (Program::default(), root.path(RECORD));
+    let holder = program.clone();
+    store.before_each_try(move |number| {
+        if number == 1 {
+            holder.opens(&path);
+        }
+        Ok(())
+    });
+    let error = store
+        .laptop_pending_replace(Some(b"first"), b"second")
+        .unwrap_err();
+    assert!(certainly_not_stored(&error), "{error:?}");
+    assert_eq!(on_disk(&root, STAGE), None);
+    assert_eq!(store.laptop_pending_read().unwrap().unwrap(), b"first");
+    program.closes();
+    store
+        .laptop_pending_replace(Some(b"first"), b"third")
+        .unwrap();
+    assert_eq!(on_disk(&root, RECORD).unwrap(), b"third");
+}
+
+/// Somebody who does not answer for the stage costs a bounded wait. The stage
+/// can then neither be renamed nor removed, so it stays as evidence, and the
+/// record keeps its bytes.
 #[test]
 fn a_held_stage_ends_the_replace_and_leaves_the_record() {
-    use crate::windows_protected_path::oplock_tests::Oplock;
-    use std::{sync::mpsc, time::Duration};
     let root = OwnerRoot::new("laptop-held");
     let mut store = root.active(OWNER);
     store.laptop_pending_replace(None, b"first").unwrap();
-    let holder = Arc::new(Mutex::new(None));
-    let (hold, stage) = (holder.clone(), root.path(STAGE));
-    store.history_boundary = Some(Arc::new(move |at| {
-        if at == "laptop-pending:readback" {
-            let (stage, (taken, wait)) = (stage.clone(), mpsc::channel());
-            // It answers in the end, so that a replace without a bound ends too.
-            *hold.lock().unwrap() = Some(std::thread::spawn(move || {
-                let held = Oplock::attributes(&stage).acknowledging_after(Duration::from_secs(3));
-                taken.send(()).unwrap();
-                drop(held);
-            }));
-            wait.recv().unwrap();
+    let (program, path) = (Program::default(), root.path(STAGE));
+    let holder = program.clone();
+    store.before_each_try(move |number| {
+        if number == 1 {
+            holder.holds(&path);
         }
         Ok(())
-    }));
+    });
     let error = store
         .laptop_pending_replace(Some(b"first"), b"second")
         .unwrap_err();
     assert!(crate::held_file::changed_nothing(&error), "{error:?}");
-    holder.lock().unwrap().take().unwrap().join().unwrap();
+    assert!(!certainly_not_stored(&error));
+    program.closes();
     assert_eq!(on_disk(&root, RECORD).unwrap(), b"first");
     assert_eq!(on_disk(&root, STAGE).unwrap(), b"second");
     assert!(store.laptop_pending_read().is_err());
