@@ -214,9 +214,10 @@ async fn an_application_rules_controls_follow_the_foreground() {
     assert_eq!(left["result"]["status"], 1, "{left}");
     assert_eq!(firmware(&rig), [1, 1, 0]);
     assert_eq!(setters(&rig), [GAMING, GAMING]);
-    let s = rig.port.state.lock().unwrap();
-    assert!(s.one_shot_sent.iter().all(|sent| sent.0 == GAMING.0));
-    drop(s);
+    {
+        let s = rig.port.state.lock().unwrap();
+        assert!(s.one_shot_sent.iter().all(|sent| sent.0 == GAMING.0));
+    }
     // Without a saved control nothing is read at all.
     let read = traffic(&rig);
     unplug(&rig);
@@ -582,24 +583,25 @@ async fn an_unsafe_step_before_them_leaves_the_controls_alone() {
         let ac = behavior(Some(1), None, None);
         let rig = rig_at(files(ac, Value::Null, None), 0);
         let custody = rig.custody.clone();
-        let mut s = rig.port.state.lock().unwrap();
-        if battery {
-            s.battery_raw = 0xbc;
-            s.before_write = Some(Arc::new(move |_| {
-                custody.controller.store(true, Ordering::Release);
-            }));
-            s.selectors = [2; 2];
-        } else {
-            let retired = AtomicUsize::new(0);
-            // A controller appears after the performance step's setters
-            // settled and before its final authorization.
-            s.on_mutation_retired = Some(Arc::new(move || {
-                if retired.fetch_add(1, Ordering::AcqRel) == 0 {
+        {
+            let mut s = rig.port.state.lock().unwrap();
+            if battery {
+                s.battery_raw = 0xbc;
+                s.before_write = Some(Arc::new(move |_| {
                     custody.controller.store(true, Ordering::Release);
-                }
-            }));
+                }));
+                s.selectors = [2; 2];
+            } else {
+                let retired = AtomicUsize::new(0);
+                // A controller appears after the performance step's setters
+                // settled and before its final authorization.
+                s.on_mutation_retired = Some(Arc::new(move || {
+                    if retired.fetch_add(1, Ordering::AcqRel) == 0 {
+                        custody.controller.store(true, Ordering::Release);
+                    }
+                }));
+            }
         }
-        drop(s);
         let reply = report(&rig, 1, Some(GAME)).await;
         unhook(&rig);
         rig.port.state.lock().unwrap().before_write = None;
