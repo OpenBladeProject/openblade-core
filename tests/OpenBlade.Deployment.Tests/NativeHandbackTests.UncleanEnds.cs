@@ -9,7 +9,7 @@ namespace OpenBlade.Deployment.Tests;
 // The ends a native Service can leave (native-unclean-ends-v1.json), each as a
 // real generation that Setup retires or refuses. The Service's readers judge the
 // same file: owner_continuity_tests.rs what a later start finds, and
-// sealed_launches_tests.rs its launches.
+// sealed_launches_tests.rs its launches. NativeUncleanEndTests runs them all.
 public sealed partial class NativeHandbackTests
 {
     internal static JsonElement Ends()
@@ -108,14 +108,6 @@ public sealed partial class NativeHandbackTests
         return new Ended { Epochs = epochs, Managed = managed, Packages = packages, Storage = storage, Run = run, Transfer = transfer, Record = record, End = end };
     }
 
-    [Theory]
-    [MemberData(nameof(EndNames))]
-    public async Task SetupRetiresOrRefusesEachEnd(string name)
-    {
-        using var ended = await Generation(name);
-        await AssertEnd(ended);
-    }
-
     // Earlier builds made the attempts folder with the access of the native
     // root. Every reader takes such a generation as it is, and it stays so.
     [Theory]
@@ -133,7 +125,7 @@ public sealed partial class NativeHandbackTests
         Assert.Equal(before, DescriptorOf(ended.Attempts).GetSddlForm(AccessControlSections.All));
     }
 
-    private static async Task AssertEnd(Ended ended)
+    internal static async Task AssertEnd(Ended ended)
     {
         string[] attempts = Snapshot(ended.Attempts), owner = Snapshot(ended.Owner), generation = Snapshot(ended.Generation);
         string setup = ended.End.GetProperty("setup").GetString()!;
@@ -179,43 +171,6 @@ public sealed partial class NativeHandbackTests
         using var later = ManagedMailboxCorrectionTests.SignedTransfer(ended.Managed, ended.Packages, ended.Run with { Run = new string('c', 32), Process = "30:102" }, 'c');
         using var next = WindowsNativeEpochTransaction.Begin(ended.Epochs.RetainFixtureView(), ended.Packages.Native, Guid.ParseExact(new string('c', 32), "N"), managedTransfer: later, storage: ended.Storage);
         Assert.Equal(2, next.Record.Ordinal);
-    }
-
-    // Setup ends after each record it publishes, and each later run opens the
-    // generation as a real run does and goes on from there. The result is that
-    // of one run.
-    [Theory]
-    [MemberData(nameof(EndsWithAnExit))]
-    public async Task SetupInterruptedAfterEachRecordGoesOn(string name)
-    {
-        using var ended = await Generation(name);
-        string[] attempts = Snapshot(ended.Attempts);
-        var published = new List<string>();
-        for (int count = 0; ; count++)
-        {
-            Assert.True(count < 20, name);
-            var view = ended.Epochs.RetainFixtureView();
-            view.PublishedForTests = path => { published.Add(Path.GetRelativePath(ended.Generation, path)); throw new IOException("interrupted"); };
-            var interrupted = await Record.ExceptionAsync(async () =>
-            {
-                using var selection = (await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, view, default))!;
-                // Its launcher refuses the epoch over an exit as over the retirement.
-                Assert.Equal(published.Any(path => path == "Retired.bin" || path.StartsWith("attempts", StringComparison.Ordinal)), selection.CanNoLongerStart);
-                selection.RetireRecoverableSelection(17, 1, new WindowsNativeHandbackWriter(null));
-                Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
-            });
-            view.Dispose();
-            if (interrupted is null) { Assert.Equal(count, published.Count); break; }
-            Assert.True(published.Count == count + 1, interrupted.ToString());
-        }
-        Assert.Equal(ended.Retired(attempts), Snapshot(ended.Attempts));
-        // No exit is published twice, and all of them come before the retirement.
-        int exits = ended.End.GetProperty("exits").GetArrayLength();
-        Assert.Equal(exits, published.Count(path => path.StartsWith("attempts", StringComparison.Ordinal)));
-        Assert.Equal(exits, published.Distinct(StringComparer.Ordinal).Count(path => path.StartsWith("attempts", StringComparison.Ordinal)));
-        Assert.True(published.IndexOf("Retired.bin") > published.FindLastIndex(path => path.StartsWith("attempts", StringComparison.Ordinal)));
-        using var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, ended.Epochs.RetainFixtureView());
-        ManagedMailboxRecovery.Resolve(ended.Managed, native, _ => { });
     }
 
     // An exit says that Setup closed this generation, and no native start is

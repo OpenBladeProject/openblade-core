@@ -775,7 +775,7 @@ holds the stage of an owner record and cuts each step of each record.
 `rust.yml` runs them in the `ownership::durable`, `sealed_launches` and
 `mailbox_read::read_run` lanes. `NativeThermalHistoryTests.cs` reads the
 shared histories and retires a restarted generation through retirement, the
-generation proof and managed resolution. `NativeHandbackTests.UncleanEnds.cs`
+generation proof and managed resolution. `NativeUncleanEndTests.cs`
 retires or refuses real generations with every end of the table above,
 interrupts Setup after each record it publishes, and shares its histories
 (`native-unclean-ends-v1.json`) with the Rust readers, which check what a
