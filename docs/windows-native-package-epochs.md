@@ -300,8 +300,7 @@ causes hold, it names 8 before 6, then what the last process left, then a row
 this process left unsettled, then 7 before 9, and 10 last.
 
 Value 10 is the one reason where nothing went wrong. The Tray keeps Check
-current state for it, because the check still reads the laptop. It does the same
-for value 13, where the user has to see how the fans are set.
+current state for it, because the check still reads the laptop.
 `ReadSource::derive_writes_blocked` sets `no_writer` when the last reading is of
 a model without a served write area (`served::serves_any`). Such a status reports
 `writesBlocked` as well (`Snapshot::with_reviewed_model`), because the Tray shows
@@ -1455,7 +1454,8 @@ change:
 
 The status names the hold with `controlsOffReason` 13 for as long as it stands,
 and the Dashboard then shows both actions inside its notice, the fans first. The
-other pages and the quick controls show the reason and name the Dashboard. The
+other pages and the quick controls show the reason and name the Dashboard. Check
+current state stays, because the user has to see how the fans are set. The
 notice says how the fans read, what Apply my settings changes, and that HyperBoost
 keeps the performance mode and the fans while it is on. A click sends one request.
 Nothing repeats it: the app shows the Service's answer, or says that it got none.
