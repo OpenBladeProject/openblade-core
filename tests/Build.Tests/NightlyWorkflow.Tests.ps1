@@ -96,8 +96,8 @@ foreach ($translatorPart in @('Workbook', 'SameProcessPackage', 'FreshProcessPac
     Assert-True ($contractJob.Contains("-Part $translatorPart")) `
         "The contract shards must run the translator '$translatorPart' part."
 }
-Assert-True ($qualityJob.Contains("'[`"format`",`"solution`",`"capture`"]'")) `
-    'Full quality validation must run the format, solution, and Capture shards.'
+Assert-True ($qualityJob.Contains("'[`"format`",`"solution`",`"capture`",`"native-setup`"]'")) `
+    'Full quality validation must run the format, solution, Capture, and native Setup shards.'
 Assert-True ($qualityJob.Contains('--filter "FullyQualifiedName!~OpenBlade.Capture.Tests."')) `
     'The solution test shard must leave only Capture tests to the Capture shard.'
 Assert-True ($qualityJob.Contains(

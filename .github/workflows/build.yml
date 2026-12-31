@@ -129,12 +129,13 @@ jobs:
     if: ${{ inputs.run-quality }}
     runs-on: windows-latest
     timeout-minutes: 45
-    # Full validation runs formatting, the solution build and tests, and the
-    # Capture tests (about half of all test time) on parallel runners.
+    # Full validation runs formatting, the solution build and tests, the Capture
+    # tests (about half of all test time), and the native Setup lifecycle on
+    # parallel runners. The job succeeds only when every shard does.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.validation-mode == 'full' && '["format","solution","capture"]' || '["affected"]') }}
+        shard: ${{ fromJSON(inputs.validation-mode == 'full' && '["format","solution","capture","native-setup"]' || '["affected"]') }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: true
@@ -261,8 +262,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Solution tests failed with exit code $LASTEXITCODE." }
           }
 
+      # Restores and builds its own two test projects.
       - name: Test the native Setup lifecycle
-        if: matrix.shard == 'solution'
+        if: matrix.shard == 'native-setup'
         shell: pwsh
         run: ./build/Test-NativeSetupLifecycle.ps1
 
