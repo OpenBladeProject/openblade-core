@@ -370,6 +370,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private (PowerSource Source, bool Enabled)? appliedBatteryProtection;
     // The last power source with a profile, kept while it is unclassified.
     private PowerSource lastProfileSource = PowerSource.PluggedIn;
+    // Counts changes of that source, so a round trip is not mistaken for none.
+    private long profileSourceRevision;
     private (long Policy, long Protection) batteryDraftRevision;
     private ThemePreference theme = ThemePreference.FollowWindows;
     private UiLanguagePreference languagePreference = UiLanguagePreference.FollowSystem;
@@ -1088,6 +1090,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             if (HasProfileSource && lastProfileSource != profileSource)
             {
                 lastProfileSource = profileSource;
+                profileSourceRevision++;
                 appliedBatteryProtection = null;
             }
             if (activeProfileDraft.ChangePowerSource(profileSource))
@@ -7298,6 +7301,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
 
         PowerSource sourceAtStart = ProfilePowerSource;
+        long sourceRevisionAtStart = profileSourceRevision;
         bool enablesProtection = CommandCapabilities.ChargeLimits.Contains(100);
         BatteryPolicy requestedPolicy = BatteryPolicy.Create(requestedLimit);
         long revisionAtStart = latestAcceptedRevision;
@@ -7343,7 +7347,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 }
                 if (enablesProtection)
                 {
-                    StageBatteryProtection(sourceAtStart, enabled: true);
+                    StageBatteryProtection(sourceAtStart, sourceRevisionAtStart, enabled: true);
                 }
                 NotifyBatteryProfileDraft();
             },
@@ -7356,6 +7360,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         CancellationToken token)
     {
         PowerSource sourceAtStart = ProfilePowerSource;
+        long sourceRevisionAtStart = profileSourceRevision;
         long revisionAtStart = latestAcceptedRevision;
         ControlOperationStatus? resultStatus = null;
         IsChargeLimitOperationInProgress = true;
@@ -7390,7 +7395,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 {
                     chargeLimitEditorDirty = false;
                 }
-                StageBatteryProtection(sourceAtStart, enabled: false);
+                StageBatteryProtection(sourceAtStart, sourceRevisionAtStart, enabled: false);
                 if (editorStillShowsRequest
                     && latestStatus is not null
                     && latestAcceptedRevision > revisionAtStart)
@@ -7405,6 +7410,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private async Task ToggleBatteryProtectionAsync(object? parameter, CancellationToken token)
     {
         PowerSource sourceAtStart = ProfilePowerSource;
+        long sourceRevisionAtStart = profileSourceRevision;
         bool requestedEnabled = !BatteryProtectionEnabled;
         ControlOperationStatus? resultStatus = null;
         IsBatteryProtectionOperationInProgress = true;
@@ -7425,7 +7431,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         if (resultStatus == ControlOperationStatus.Applied)
         {
             await dispatcher.InvokeAsync(
-                () => StageBatteryProtection(sourceAtStart, requestedEnabled),
+                () => StageBatteryProtection(sourceAtStart, sourceRevisionAtStart, requestedEnabled),
                 token);
         }
     }
@@ -9106,10 +9112,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         pendingBatteryPolicyIsRecovered = false;
     }
 
-    private void StageBatteryProtection(PowerSource source, bool enabled)
+    private void StageBatteryProtection(PowerSource source, long sourceRevision, bool enabled)
     {
-        // A reply can arrive after another profile took over. That change no
-        // longer applies, so a running save must not stage it again.
+        // The service drops an unsaved protection change when another profile
+        // takes over, so a reply that arrives later no longer applies.
+        if (sourceRevision != profileSourceRevision)
+        {
+            return;
+        }
         if (source == lastProfileSource)
         {
             appliedBatteryProtection = (source, enabled);

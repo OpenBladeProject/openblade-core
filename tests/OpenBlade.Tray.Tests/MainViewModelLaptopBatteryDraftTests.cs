@@ -567,10 +567,13 @@ public sealed partial class MainViewModelTests
     }
 
     [Theory]
-    [InlineData(PowerSource.Battery)]
-    [InlineData(PowerSource.ExternalUnknown)]
-    public async Task ProtectionResultAfterThePowerSourceChanged_IsNotStagedByAFinishingSave(
-        PowerSource finalSource)
+    [InlineData(PowerSource.Battery, true)]
+    [InlineData(PowerSource.ExternalUnknown, true)]
+    [InlineData(PowerSource.PluggedIn, true)]
+    [InlineData(PowerSource.PluggedIn, false)]
+    public async Task ProtectionResultAfterThePowerSourceChanged_IsNotStaged(
+        PowerSource finalSource,
+        bool duringSave)
     {
         var client = new FakeServiceClient();
         await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
@@ -582,16 +585,21 @@ public sealed partial class MainViewModelTests
             .ExecuteAsync(75);
 
         int calls = client.MutationCalls;
-        client.BlockMutations = true;
-        Task save = Assert.IsType<AsyncRelayCommand>(viewModel.SaveLaptopProfileDraftCommand)
-            .ExecuteAsync(null);
-        await WaitUntilAsync(() => client.MutationCalls == calls + 1);
-        client.BlockMutations = false;
+        Task save = Task.CompletedTask;
+        if (duringSave)
+        {
+            client.BlockMutations = true;
+            save = Assert.IsType<AsyncRelayCommand>(viewModel.SaveLaptopProfileDraftCommand)
+                .ExecuteAsync(null);
+            await WaitUntilAsync(() => client.MutationCalls == calls + 1);
+            client.BlockMutations = false;
+            calls++;
+        }
         client.BatteryProtectionReply = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
         Task toggle = Assert.IsType<AsyncRelayCommand>(viewModel.ToggleBatteryProtectionCommand)
             .ExecuteAsync(null);
-        await WaitUntilAsync(() => client.MutationCalls == calls + 2);
+        await WaitUntilAsync(() => client.MutationCalls == calls + 1);
         PowerSource[] sources = finalSource == PowerSource.Battery
             ? [PowerSource.Battery]
             : [PowerSource.Battery, finalSource];
