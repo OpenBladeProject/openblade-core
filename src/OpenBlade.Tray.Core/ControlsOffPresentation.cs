@@ -53,6 +53,12 @@ public sealed partial class MainViewModel
         ? ControlsOffPresentation.Message(EffectiveControlsOffReason(status))
         : string.Empty;
 
+    // A service that did not take over the laptop has not read anyone's saved
+    // settings either. What it sends are the defaults, and a file of them would
+    // replace the user's own profiles when it is imported later.
+    public bool CanExportProfiles => latestStatus?.ControlsOffReason
+        is not (ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable);
+
     // The typed member alone decides. Message carries the same reasons as English text
     // for logs and must not be interpreted.
     private ControlsOffReason EffectiveControlsOffReason(ServiceStatusSnapshot status) =>
@@ -65,5 +71,6 @@ public sealed partial class MainViewModel
     {
         NotifyComputed(nameof(ControlsOffMessage), ControlsOffMessage);
         NotifyComputed(nameof(HasControlsOffMessage), HasControlsOffMessage);
+        NotifyComputed(nameof(CanExportProfiles), CanExportProfiles);
     }
 }

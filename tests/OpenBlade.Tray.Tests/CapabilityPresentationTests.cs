@@ -663,6 +663,7 @@ public sealed class CapabilityPresentationTests
         XElement export = Assert.Single(document.Descendants(), element =>
             Attribute(element, "AutomationProperties.Name") == "Export profiles to JSON");
         Assert.Equal("OnExportProfiles", Attribute(export, "Click"));
+        Assert.Equal("{x:Bind ViewModel.CanExportProfiles, Mode=OneWay}", Attribute(export, "IsEnabled"));
         Assert.Equal("Export profiles", Attribute(export, "Content"));
     }
 

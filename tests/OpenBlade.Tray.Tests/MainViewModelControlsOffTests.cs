@@ -65,6 +65,42 @@ public sealed partial class MainViewModelTests
         Assert.Equal(message, ControlsOffPresentation.Message(ControlsOffReason.TakeoverRefused));
     }
 
+    // Here nothing says that another version left them.
+    [Theory]
+    [InlineData("en-US", "another version")]
+    [InlineData("ru-RU", "другая версия")]
+    [InlineData("zh-CN", "另一个 OpenBlade 版本")]
+    public void ControlsOffMessage_BlamesNoVersionForRecordsThatCouldNotBeRead(string culture, string blame)
+    {
+        using var scope = new CultureScope(culture);
+        Assert.Contains(blame, ControlsOffPresentation.Message(ControlsOffReason.TakeoverRefused), StringComparison.Ordinal);
+        Assert.DoesNotContain(blame, ControlsOffPresentation.Message(ControlsOffReason.TakeoverRecordsUnavailable), StringComparison.Ordinal);
+    }
+
+    // Its profiles are the defaults and not the user's. Every other reason comes from
+    // a service that read them.
+    [Fact]
+    public async Task ProfilesOfAServiceThatDidNotTakeOverTheLaptopAreNotExported()
+    {
+        var client = new FakeServiceClient();
+        var dispatcher = new RecordingDispatcher();
+        await using var viewModel = new MainViewModel(client, dispatcher);
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot status = CreateStatus(verified: true, blocked: true) with { WritesBlocked = true };
+        long revision = 1;
+        foreach (ControlsOffReason reason in Enum.GetValues<ControlsOffReason>())
+        {
+            await PushAsync(client, dispatcher, status with { Revision = ++revision, ControlsOffReason = reason });
+            Assert.Equal(reason is not (ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable), viewModel.CanExportProfiles);
+        }
+
+        var changed = new List<string?>();
+        viewModel.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        await PushAsync(client, dispatcher, status with { Revision = ++revision });
+        Assert.True(viewModel.CanExportProfiles);
+        Assert.Contains(nameof(MainViewModel.CanExportProfiles), changed);
+    }
+
     [Theory]
     [InlineData("zh-CN", "“导出诊断信息”", "“报告问题”", "修复安装")]
     [InlineData("ru-RU", "«Экспорт диагностики»", "«Сообщить о проблеме»", "восстановите установку")]
