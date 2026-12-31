@@ -1309,7 +1309,7 @@ impl Runtime {
             return Ok(Lit::refused(Outcome::blocked(CUSTODY)));
         };
         reader.custody().verify_integrity()?;
-        let (storage, fresh) = match self.capture_intent(&sid, caller.session, reader.custody()) {
+        let (storage, fresh) = match self.capture_change(&sid, caller.session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {

@@ -721,8 +721,52 @@ pub(super) enum Capture {
     #[cfg(feature = "service-lighting-restore-v1")]
     BesideFrame,
 }
-type Factory =
-    dyn Fn(&str, u32, Arc<dyn ReadCustody>, Capture) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>;
+/// Who a capture is for, which decides what it does to a temporary full
+/// charge of another user or session (`Runtime::capture_scoped`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// A status, a report, a saved setting or OpenBlade's own work: another
+    /// pair's charge refuses it, whether it is wanted or its cancel waits.
+    Other,
+    /// An explicit request that writes: once its write capture is admitted, a
+    /// cancel that only waits yields to it.
+    Request,
+    /// The explicit request that turns the charge off: a `Request`, which may
+    /// also recover its own user's charge from an earlier session.
+    Cancel,
+}
+/// Admits one capture. It opens and selects no store.
+type Admit = dyn Fn(&str, u32, Arc<dyn ReadCustody>, Capture) -> io::Result<Arc<dyn Fresh>>;
+/// The store of an admitted user.
+type Select = dyn Fn(&str, Arc<dyn ReadCustody>) -> io::Result<Arc<Storage>>;
+/// The two halves of a capture. They are apart because the store cache holds
+/// one user: an obligation of the cached one ends between them, so its store
+/// is never dropped while something still acts through it.
+struct Factory {
+    admit: Box<Admit>,
+    store: Box<Select>,
+}
+/// The one open per-user store. Every user's store reads the same journal, so
+/// two of them would leave each other's copy stale.
+#[derive(Default)]
+pub(super) struct StoreCache(RefCell<Option<(String, Arc<Storage>)>>);
+impl StoreCache {
+    /// The store of `sid`: the cached one, or what `open` gives, which
+    /// replaces the cached one only once it has opened.
+    pub(super) fn select(
+        &self,
+        sid: &str,
+        open: impl FnOnce() -> io::Result<Arc<Storage>>,
+    ) -> io::Result<Arc<Storage>> {
+        let mut cached = self.0.borrow_mut();
+        if let Some((_, store)) = cached.as_ref().filter(|(current, _)| current == sid) {
+            return Ok(store.clone());
+        }
+        let store = open()?;
+        *cached = Some((sid.to_owned(), store.clone()));
+        Ok(store)
+    }
+}
 type ReleaseNotice = (
     Arc<battery::BatteryPermit>,
     Option<super::thermal_storage::ReleasePause>,
@@ -1237,16 +1281,14 @@ impl Runtime {
     #[cfg(test)]
     pub(super) fn injected(
         mailbox: &MailboxSource,
-        factory: impl Fn(
-            &str,
-            u32,
-            Arc<dyn ReadCustody>,
-            Capture,
-        ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>
-        + 'static,
+        admit: impl Fn(&str, u32, Arc<dyn ReadCustody>, Capture) -> io::Result<Arc<dyn Fresh>> + 'static,
+        store: impl Fn(&str, Arc<dyn ReadCustody>) -> io::Result<Arc<Storage>> + 'static,
     ) -> Self {
         let runtime = Self {
-            factory: Rc::new(factory),
+            factory: Rc::new(Factory {
+                admit: Box::new(admit),
+                store: Box::new(store),
+            }),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu: Rc::default(),
             #[cfg(feature = "service-fan-stop-v1")]
@@ -1511,7 +1553,7 @@ impl Runtime {
     }
     #[cfg(not(test))]
     fn native_parts(origin: Arc<Origin>, mailbox: &MailboxSource) -> Self {
-        let stores = RefCell::new(None::<(String, Arc<Storage>)>);
+        let stores = StoreCache::default();
         #[cfg(any(
             feature = "service-profile-triggers-v1",
             feature = "service-keyboard-driver-mode-v1"
@@ -1617,74 +1659,73 @@ impl Runtime {
             ))
         };
         Self {
-            factory: Rc::new(move |sid, session, custody, capture| {
-                let guard: Arc<dyn Fresh> = match capture {
-                    Capture::Write => WindowsGuard::capture(
-                        origin.clone(),
-                        custody.clone(),
-                        sid.to_owned(),
-                        session,
-                    )?,
-                    #[cfg(feature = "service-profile-triggers-v1")]
-                    Capture::Storage => WindowsGuard::capture_storage(
-                        origin.clone(),
-                        custody.clone(),
-                        sid.to_owned(),
-                        session,
-                    )?,
-                    #[cfg(any(
-                        feature = "service-firmware-override-v1",
-                        feature = "service-lighting-policy-v1"
-                    ))]
-                    Capture::Preferences => PreferencesGuard::capture(
-                        origin.clone(),
-                        custody.clone(),
-                        sid.to_owned(),
-                        session,
-                    )?,
-                    #[cfg(feature = "service-lighting-v1")]
-                    Capture::Frame => FrameGuard::capture(
-                        origin.clone(),
-                        custody.clone(),
-                        sid.to_owned(),
-                        session,
-                    )?,
-                    #[cfg(feature = "service-lighting-restore-v1")]
-                    Capture::BesideFrame => FrameGuard::capture_beside(
-                        origin.clone(),
-                        custody.clone(),
-                        sid.to_owned(),
-                        session,
-                    )?,
-                    #[cfg(feature = "service-lighting-restore-v1")]
-                    Capture::Lighting { beside_controller } => LightingGuard::capture(
-                        origin.clone(),
-                        custody.clone(),
-                        sid.to_owned(),
-                        session,
-                        beside_controller,
-                    )?,
-                };
-                let mut stores = stores.borrow_mut();
-                if stores.as_ref().is_none_or(|(current, _)| current != sid) {
-                    // Trusted peer/session inputs are selected before resolving any
-                    // product root. Test composition supplies its own factory.
-                    if !sid.starts_with("S-1-5-21-")
-                        || !sid
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || b"S-".contains(&b))
-                    {
-                        return Err(io::ErrorKind::PermissionDenied.into());
-                    }
-                    stores.take();
-                    let root = crate::service_install_identity::known_folder(
-                        &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
-                    )?
-                    .join("OpenBlade")
-                    .join("users")
-                    .join(sid);
-                    *stores = Some((
-                        sid.to_owned(),
+            factory: Rc::new(Factory {
+                admit: Box::new(move |sid, session, custody, capture| {
+                    Ok(match capture {
+                        Capture::Write => WindowsGuard::capture(
+                            origin.clone(),
+                            custody.clone(),
+                            sid.to_owned(),
+                            session,
+                        )?,
+                        #[cfg(feature = "service-profile-triggers-v1")]
+                        Capture::Storage => WindowsGuard::capture_storage(
+                            origin.clone(),
+                            custody.clone(),
+                            sid.to_owned(),
+                            session,
+                        )?,
+                        #[cfg(any(
+                            feature = "service-firmware-override-v1",
+                            feature = "service-lighting-policy-v1"
+                        ))]
+                        Capture::Preferences => PreferencesGuard::capture(
+                            origin.clone(),
+                            custody.clone(),
+                            sid.to_owned(),
+                            session,
+                        )?,
+                        #[cfg(feature = "service-lighting-v1")]
+                        Capture::Frame => FrameGuard::capture(
+                            origin.clone(),
+                            custody.clone(),
+                            sid.to_owned(),
+                            session,
+                        )?,
+                        #[cfg(feature = "service-lighting-restore-v1")]
+                        Capture::BesideFrame => FrameGuard::capture_beside(
+                            origin.clone(),
+                            custody.clone(),
+                            sid.to_owned(),
+                            session,
+                        )?,
+                        #[cfg(feature = "service-lighting-restore-v1")]
+                        Capture::Lighting { beside_controller } => LightingGuard::capture(
+                            origin.clone(),
+                            custody.clone(),
+                            sid.to_owned(),
+                            session,
+                            beside_controller,
+                        )?,
+                    })
+                }),
+                store: Box::new(move |sid, custody| {
+                    stores.select(sid, || {
+                        // Trusted peer/session inputs are selected before resolving any
+                        // product root. Test composition supplies its own factory.
+                        if !sid.starts_with("S-1-5-21-")
+                            || !sid
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || b"S-".contains(&b))
+                        {
+                            return Err(io::ErrorKind::PermissionDenied.into());
+                        }
+                        let root = crate::service_install_identity::known_folder(
+                            &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
+                        )?
+                        .join("OpenBlade")
+                        .join("users")
+                        .join(sid);
                         Storage::open_with(
                             Box::new(CustodialFiles {
                                 user: ProtectedFiles::open_at(&root)?,
@@ -1692,10 +1733,9 @@ impl Runtime {
                             }),
                             sid,
                             super::thermal_native::same_path,
-                        )?,
-                    ));
-                }
-                Ok((stores.as_ref().unwrap().1.clone(), guard))
+                        )
+                    })
+                }),
             }),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu,
@@ -2309,10 +2349,14 @@ impl Runtime {
             self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
         }
         // A reconciliation step writes, so it never takes a storage capture.
-        let captured = if stores_nothing {
+        // A HyperBoost lifecycle exit counts as a request here: it runs only
+        // after its reconciliation's own capture admitted the pair.
+        let captured = if reconcile.is_some() {
             self.capture(&sid, caller.session, reader.custody())
+        } else if stores_nothing {
+            self.capture_request(&sid, caller.session, reader.custody())
         } else {
-            self.capture_intent(&sid, caller.session, reader.custody())
+            self.capture_change(&sid, caller.session, reader.custody())
         };
         let (storage, fresh) = match captured {
             Ok(v) => v,
