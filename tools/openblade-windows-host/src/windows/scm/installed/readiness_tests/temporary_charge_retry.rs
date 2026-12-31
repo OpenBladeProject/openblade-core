@@ -779,17 +779,23 @@ async fn only_a_request_that_writes_ends_another_sessions_wait() {
         r.stop().await;
     }
 }
-/// A request that a competing controller keeps from writing only stores its
-/// value (`capture_intent_for`), so it ends no wait either.
+/// A request in low power only stores its value (`capture_intent_for`), so it
+/// ends no wait either.
 #[tokio::test]
-async fn a_request_a_controller_keeps_from_writing_leaves_the_wait() {
+async fn a_request_in_low_power_leaves_the_wait() {
     let r = other_session_beside_a_waiting_cancel(1074).await;
-    r.custody.controller.store(true, Ordering::Release);
+    #[cfg(feature = "service-profile-triggers-v1")]
+    {
+        let custody = r.custody.clone();
+        r.runtime
+            .read_low_power(move || custody.lifecycle.low_power());
+    }
+    notice(&r, openblade_domain::power_setting::PBT_APMSUSPEND);
     let performance = sent_by_the_other("setPerformanceOverride", json!({"value": value(1, 1)}));
     let reply = r.request_as(performance, caller(8), SID).await;
     assert_eq!(reply["result"]["status"], 2, "{reply}");
     assert!(r.runtime.temporary_owned_for_tests());
-    r.custody.controller.store(false, Ordering::Release);
+    notice(&r, openblade_domain::power_setting::PBT_APMRESUMEAUTOMATIC);
     console(&r, 7, SID);
     let before = writes(&r);
     source_battery(&r);

@@ -1651,7 +1651,7 @@ impl Runtime {
     /// low-power deferral; a reconciliation step always takes `capture`.
     #[cfg_attr(
         not(any(
-            feature = "service-lighting-v1",
+            all(feature = "service-lighting-v1", feature = "service-profiles-v1"),
             feature = "service-fan-stop-v1",
             feature = "service-profile-triggers-v1"
         )),
