@@ -326,7 +326,11 @@ client's observation. A getter whose
 exchange did not complete waits 10, 20, 40, 80 and 160 seconds, and after six in
 a row it is not sent again until the next session, power or suspend notice or a
 new device proof: each one keeps its transaction ID out of the pool. Managed
-retries every ten seconds without an end. Five answered getters take three
+retries every ten seconds without an end. A laptop-control getter that the
+[profile triggers](windows-native-thermal-mutation.md#request-driven-reconciliation)
+asked shares this wait and this count: a trigger does not ask before the wait
+ends, and an answer to any request ends it. An explicit request, and the
+user's own profile save, always ask. Five answered getters take three
 reserved pairs per job and return them, so repeated reads burn no ID.
 
 The laptop-control values belong to the verified device: a device that is no

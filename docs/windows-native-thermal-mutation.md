@@ -3531,9 +3531,18 @@ capture:
   before it ended safely. Otherwise it replies "Laptop behavior was not
   applied because the preceding transition did not complete safely." A
   lighting write in doubt holds it back for as long as it holds automatic
-  lighting back. A setting that no profile saves is neither read nor written.
+  lighting back. After a device read that got no answer in an earlier step it
+  replies the same and reads no control, as managed leaves them once a device
+  read failed. A setting that no profile saves is neither read nor written.
+- A control that the laptop's capability record does not name
+  (`Snapshot::one_shot_admitted`) is neither read nor written, as for the
+  explicit request, and one the host manages is left to the Session Agent.
 - It reads the saved controls first and writes only those that differ. A
   control it could not read is not written, and the change stays owed.
+- A getter that did not answer is not asked again before its wait ends
+  ([battery and laptop-control readings](windows-rust-development-service.md#battery-and-laptop-control-readings)),
+  since each such request keeps its transaction ID out of the pool. The other
+  controls are applied meanwhile. The user's own profile save asks regardless.
 - There is no pause for a value changed outside OpenBlade, as managed has
   none for these controls: the next change applies the saved value again.
 - An open entry in the pending record pauses the whole reconciliation until
@@ -3542,7 +3551,7 @@ capture:
   never sent automatically again; only the explicit control asks for it
   again. The other controls are still applied.
 - A setter the firmware rejected leaves no entry and does not hold back the
-  others. A control needs at least one second before the deadline; a later one
+  others. The reply names the controls that were applied. A control needs at least one second before the deadline; a later one
   waits for the retry, which reads first and sends only what is left.
 
 `request-trigger-vectors.json` pins the parity. `NativeRequestTriggerVectors`
@@ -3562,8 +3571,12 @@ Differences from managed:
   write. Managed writes the battery policy beside one.
 - The laptop-control step reads its controls itself, since the published value
   can be minutes old, and never writes one it
-  could not read; managed writes a control whose value is unknown. A refusal
-  that sent nothing leaves the other controls alone, where managed stops.
+  could not read; managed writes a control whose value is unknown. A control
+  that is known not to have been changed, refused before its setter or
+  rejected by the firmware, does not hold back the others, where managed stops.
+  As in managed, each write knows its source only as external or battery, so
+  the controls of one external source can still be written just after another
+  replaced it; the notice of that change applies the other's.
   Without `service-one-shot-laptop-controls-v1` none of them is applied.
 - A battery policy that firmware still shows as OpenBlade last confirmed it is
   followed at every trigger, a save and the first trigger after a save that
