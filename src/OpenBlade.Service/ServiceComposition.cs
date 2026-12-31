@@ -80,6 +80,7 @@ internal static class ServiceComposition
                 cpuTuningController: provider.GetRequiredService<CpuTuningController>(),
                 coolingPadDeviceProvider: new WindowsCoolingPadDeviceProvider(),
                 coolingPadStateDirectory: Path.Combine(machineDataDirectory, "cooling-pad"),
+                setAsideReleasePath: Path.Combine(machineDataDirectory, SetAsideHold.FileName),
                 nativeHandbackStore: nativeHandbackStore);
             return runtime;
         });
