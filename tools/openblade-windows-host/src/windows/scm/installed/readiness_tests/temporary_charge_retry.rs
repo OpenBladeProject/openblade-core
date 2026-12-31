@@ -590,6 +590,27 @@ async fn another_users_store_that_does_not_open_leaves_the_first_users_in_use() 
     origin_tick(&r).await;
     r.stop().await;
 }
+/// The charge is one of the laptop, so another user may turn it off. Theirs is
+/// the one setter: the first user's cancel is given up before it.
+#[tokio::test]
+async fn another_users_off_ends_the_charge_and_the_wait() {
+    let (r, _second) = second_user_beside_a_waiting_cancel(1070).await;
+    let before = writes(&r);
+    console(&r, 8, SECOND_SID);
+    let off = battery_request(1072, "setFullChargeOverride", json!(false));
+    let reply = r.request_as(off, caller(8), SECOND_SID).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(opens(&r), [SECOND_SID]);
+    assert!(!r.runtime.temporary_owned_for_tests());
+    console(&r, 7, SID);
+    for _ in 0..3 {
+        source_battery(&r);
+        paced_tick(&r).await;
+    }
+    assert_eq!(writes(&r) - before, 1);
+    assert_eq!(r.port.state.lock().unwrap().temporary_raw, 0);
+    r.stop().await;
+}
 /// The wait's journal room is released through its own user's store, before
 /// that store can be replaced.
 #[tokio::test]
@@ -734,6 +755,10 @@ async fn only_a_request_that_writes_ends_another_sessions_wait() {
     let rows = writing.chain(saving.into_iter().map(|row| (row, true)));
     for ((operation, rest), waits) in rows {
         let r = other_session_beside_a_waiting_cancel(1068).await;
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if operation == "setFanStopMode" {
+            fan_stop_guardian::compose(&r);
+        }
         let before = r.port.state.lock().unwrap().temporary_raw;
         assert_eq!(before, 4);
         let reply = r
@@ -753,4 +778,21 @@ async fn only_a_request_that_writes_ends_another_sessions_wait() {
         }
         r.stop().await;
     }
+}
+/// A request that a competing controller keeps from writing only stores its
+/// value (`capture_intent_for`), so it ends no wait either.
+#[tokio::test]
+async fn a_request_a_controller_keeps_from_writing_leaves_the_wait() {
+    let r = other_session_beside_a_waiting_cancel(1074).await;
+    r.custody.controller.store(true, Ordering::Release);
+    let performance = sent_by_the_other("setPerformanceOverride", json!({"value": value(1, 1)}));
+    let reply = r.request_as(performance, caller(8), SID).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert!(r.runtime.temporary_owned_for_tests());
+    r.custody.controller.store(false, Ordering::Release);
+    console(&r, 7, SID);
+    let before = writes(&r);
+    source_battery(&r);
+    assert_canceled_once(&r, before).await;
+    r.stop().await;
 }
