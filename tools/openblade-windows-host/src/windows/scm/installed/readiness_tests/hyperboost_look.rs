@@ -226,6 +226,40 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
     }
 }
 
+/// An exit whose own last reading showed another mode than it wrote had left
+/// HyperBoost. One that is on afterwards is not OpenBlade's: a look closes the
+/// row as unchanged, and no boundary leaves it.
+#[tokio::test]
+async fn an_exit_read_as_out_ends_the_ownership() {
+    for lifecycle in [false, true] {
+        let rig = owned_with_cleanup().await;
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            state.reads_after = Some((state.writes + 2, SELECTOR_SILENT, 0));
+        }
+        if lifecycle {
+            suspend(&rig);
+            exit_for_suspend(&rig).await;
+            resume(&rig);
+        } else {
+            let out = hyperboost(&rig, 9, false).await;
+            assert_eq!(out["result"]["status"], 2, "{out}");
+        }
+        left_open(&rig, 4);
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            (state.reads_after, state.selectors) = (None, [SELECTOR_HYPERBOOST; 2]);
+        }
+        look(&rig).await;
+        assert_eq!(journal(&rig).last().unwrap()["progress"], 90);
+        assert!(!pending(&rig), "{lifecycle}");
+        let from = sent(&rig);
+        stop(&rig).await.unwrap();
+        assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new());
+        assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{lifecycle}");
+    }
+}
+
 /// The battery boundary's exit writes Balanced before the battery mode. One
 /// that stopped once both of those setters may have been sent closes on that
 /// Balanced, as OpenBlade's own: HyperBoost is left, nothing counts as changed
