@@ -1,0 +1,167 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Text;
+using OpenBlade.Platform;
+
+namespace OpenBlade.GpuPark.Tests;
+
+/// <summary>
+/// Installs the real driver on dummy devices, with the same code that parks a GPU. It changes drivers and
+/// certificates, so it runs only on a throw-away GitHub machine (gpu-park-driver.yml). A dummy has no hardware
+/// or firmware behind it: this cannot show that the power really goes off.
+/// </summary>
+public sealed class ParkedDriverTests
+{
+    private const string PackageVariable = "OPENBLADE_GPU_PARK_TEST_PACKAGE";
+
+    private sealed class ThrowAwayMachineFactAttribute : FactAttribute
+    {
+        public ThrowAwayMachineFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true"
+                || string.IsNullOrEmpty(Environment.GetEnvironmentVariable(PackageVariable)))
+            {
+                Skip = "Changes drivers. It runs only in the gpu-park-driver workflow.";
+            }
+        }
+    }
+
+    [ThrowAwayMachineFact]
+    public void TrialAndParking_ReplaceTheDriverAndPutEverythingBack()
+    {
+        string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade");
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        new DirectoryInfo(data).Create(security);
+
+        string audio = CreateDummy(@"ROOT\OpenBladeParkAudio", "0403");
+        string gpu = CreateDummy(@"ROOT\OpenBladeParkGpu", "0300");
+        var platform = new DummyPlatform(new GpuParkLocations(
+            Environment.GetEnvironmentVariable(PackageVariable)!, GpuParkStore.DefaultDirectory,
+            Path.Combine(Environment.SystemDirectory, "whoami.exe"), DummyDevice.Prefix));
+        var store = new GpuParkStore(GpuParkStore.DefaultDirectory);
+        GpuParkOperation Create() => new(platform, store, "umbus");
+
+        IReadOnlyList<GpuParkFunction> card = platform.FindCard();
+        Assert.Equal([audio, gpu], card.Select(function => function.InstanceId), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(GpuParkInstallResult.Failed, DeviceNodes.Install(@"ROOT\OpenBladeParkGpu",
+            Path.Combine(Environment.GetEnvironmentVariable(PackageVariable)!, "OpenBladeGpuPark.inf"), TimeSpan.FromMinutes(1)));
+        Assert.Empty(platform.FindParkedPackages());
+
+        // The driver keeps a GPU on for a while after Windows starts.
+        while (Environment.TickCount64 < GpuParkOperation.MinimumUptime.TotalMilliseconds) { Thread.Sleep(1000); }
+
+        Assert.Equal(GpuParkOutcome.TrialRequired, Create().Park());
+        Assert.Equal(GpuParkOutcome.Completed, Create().Trial());
+        AssertRestored();
+        Assert.NotNull(store.Read().Trial);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+        Assert.Equal(GpuParkPhase.Parked, store.Read().Journal?.Phase);
+        Assert.All([audio, gpu], id =>
+        {
+            Assert.True(platform.RunsParkedDriver(id));
+            Assert.Equal("WUDFRd", DeviceNodes.ReadString(id, DeviceNodes.Service));
+            Assert.Equal(3, DeviceNodes.ReadPowerState(id));
+            Assert.NotEmpty(platform.ReadD3ColdKeys(id));
+        });
+        Assert.True(GpuParkRestoreTask.Exists(GpuParkRestoreTask.Name));
+        Assert.True(platform.HasCertificates());
+
+        // As after a crash that also lost the record.
+        store.DeleteJournal();
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        AssertRestored();
+        Assert.All([audio, gpu], id => Assert.Empty(platform.ReadD3ColdKeys(id)));
+
+        void AssertRestored()
+        {
+            Assert.All([audio, gpu], id =>
+            {
+                Assert.Equal("umbus.inf", DeviceNodes.ReadString(id, DeviceNodes.DriverInf), ignoreCase: true);
+                Assert.True(DeviceNodes.IsWorking(id));
+            });
+            Assert.Empty(platform.FindParkedPackages());
+            Assert.False(platform.HasCertificates());
+            Assert.False(GpuParkRestoreTask.Exists(GpuParkRestoreTask.Name));
+            Assert.False(store.Read().OwnsGpu);
+        }
+    }
+
+    private static string CreateDummy(string hardwareId, string pciClass)
+    {
+        string id = DummyDevice.Create([hardwareId, $"{hardwareId}&CC_{pciClass}", @"root\umbus"],
+            [$@"ROOT\OpenBladeParkTest&CC_{pciClass}", @"ROOT\OpenBladeParkTest"]);
+        Assert.Equal(GpuParkInstallResult.Done, DeviceNodes.Install(hardwareId,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF", "umbus.inf"), TimeSpan.FromMinutes(1)));
+        return id;
+    }
+
+    /// <summary>The real driver handling, with the readings of a laptop that this machine is not.</summary>
+    private sealed class DummyPlatform(GpuParkLocations locations) : WindowsGpuParkPlatform(locations)
+    {
+        private double energy = 60_000;
+        private DateTimeOffset last = DateTimeOffset.UtcNow;
+
+        public override bool IsSupportedLaptop() => true;
+        public override string ReadBiosVersion() => "dummy";
+        public override void WakeGpu(string gpuId) { }
+
+        public override GpuParkBattery? ReadBattery()
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            energy -= (FindParkedPackages().Count > 0 ? 6 : 20) * (now - last).TotalSeconds / 3.6;
+            last = now;
+            return new GpuParkBattery(true, energy, 80);
+        }
+
+        // The dummies hang off the root of the device tree, which never sleeps.
+        public override int? ReadPowerState(string instanceId) =>
+            instanceId.StartsWith(DummyDevice.Prefix, StringComparison.OrdinalIgnoreCase)
+                ? base.ReadPowerState(instanceId) : 3;
+    }
+
+    private static class DummyDevice
+    {
+        internal const string Prefix = @"ROOT\OPENBLADEPARKTEST\";
+
+        internal static string Create(string[] hardwareIds, string[] compatibleIds)
+        {
+            var system = new Guid("4d36e97d-e325-11ce-bfc1-08002be10318");
+            nint set = SetupDiCreateDeviceInfoList(ref system, 0);
+            var device = new DeviceNodes.DeviceInfo { Size = Marshal.SizeOf<DeviceNodes.DeviceInfo>() };
+            byte[] hardware = Encoding.Unicode.GetBytes(string.Join('\0', hardwareIds) + "\0\0");
+            byte[] compatible = Encoding.Unicode.GetBytes(string.Join('\0', compatibleIds) + "\0\0");
+            var id = new StringBuilder(300);
+            if (!SetupDiCreateDeviceInfoW(set, "OPENBLADEPARKTEST", ref system, null, 0, 1, ref device)
+                || !SetupDiSetDeviceRegistryPropertyW(set, ref device, 1, hardware, (uint)hardware.Length)
+                || !SetupDiSetDeviceRegistryPropertyW(set, ref device, 2, compatible, (uint)compatible.Length)
+                || !SetupDiCallClassInstaller(0x19, set, ref device)
+                || !SetupDiGetDeviceInstanceIdW(set, ref device, id, id.Capacity, 0)) { throw new Win32Exception(); }
+            return id.ToString();
+        }
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern nint SetupDiCreateDeviceInfoList(ref Guid deviceClass, nint window);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetupDiCreateDeviceInfoW(nint set, string name, ref Guid deviceClass, string? description,
+            nint window, uint flags, ref DeviceNodes.DeviceInfo device);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetupDiSetDeviceRegistryPropertyW(nint set, ref DeviceNodes.DeviceInfo device, uint property,
+            byte[] value, uint size);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetupDiCallClassInstaller(uint function, nint set, ref DeviceNodes.DeviceInfo device);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetupDiGetDeviceInstanceIdW(nint set, ref DeviceNodes.DeviceInfo device, StringBuilder id,
+            int size, nint required);
+    }
+}

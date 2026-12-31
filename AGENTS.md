@@ -529,6 +529,27 @@ remaining uncertainty.
      - RZ09-0528 and RZ09-0530, the recovered 1621 runtime, and the pristine
        installation stay experimental until physically validated. Keep
        standalone native and audio validation separate from simulated tests.
+   - **Parked GPU** ([parking the NVIDIA GPU](docs/gpu-park.md)). On exact
+     RZ09-0581 (`02E0`), an explicit, elevated user action may replace the
+     driver of the one NVIDIA GPU and its card's other functions with the
+     user-mode driver in `native/gpu-park-driver`, so that Windows can switch off
+     the power resource of the GPU's slot. The driver sends no laptop command.
+     - Blocking apps stays the default method, parking stays experimental, and
+       parking needs a trial that passed on this GPU with this BIOS version.
+       Never park on a schedule, on a power change, or from the service.
+     - `OpenBlade.GpuPark.exe` is the only writer. It keeps a protected journal
+       and an independent restore task from before the first change until the
+       original driver, the driver store, the certificate, and its settings are
+       verified. Any restart brings the original driver back. After a driver
+       call that does not return, make no other one before a restart.
+     - Ship the driver package unsigned. The helper signs its catalog on the PC
+       with a key that exists only in memory, and removes the certificate once
+       its last package is gone. Never sign with a stored or shared key, turn on
+       test signing, or change Smart App Control or Secure Boot.
+     - The committed package must match its source through its provenance file.
+       Only the driver workflow builds it, and only a throw-away hosted runner
+       may install it during development. Another model needs its own reviewed
+       firmware tables.
    - **CPU Voltage Optimizer** ([CPU undervolting](docs/cpu-undervolting.md)).
      Live-only, through each exact model's reviewed, signed, already installed
      AMD stack: V31 on RZ09-0528 and V22 on RZ09-0508 (8945HS) and RZ09-0482

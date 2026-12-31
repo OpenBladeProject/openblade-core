@@ -6,6 +6,7 @@
     <Project Path="src/OpenBlade.Capture/OpenBlade.Capture.csproj" />
     <Project Path="src/OpenBlade.Contracts/OpenBlade.Contracts.csproj" />
     <Project Path="src/OpenBlade.CpuTemperature/OpenBlade.CpuTemperature.csproj" />
+    <Project Path="src/OpenBlade.GpuPark/OpenBlade.GpuPark.csproj" />
     <Project Path="src/OpenBlade.Deployment/OpenBlade.Deployment.csproj" />
     <Project Path="src/OpenBlade.DeploymentBroker/OpenBlade.DeploymentBroker.csproj" />
     <Project Path="src/OpenBlade.DeploymentClient/OpenBlade.DeploymentClient.csproj" />
@@ -28,6 +29,7 @@
     <Project Path="tests/OpenBlade.Architecture.Tests/OpenBlade.Architecture.Tests.csproj" />
     <Project Path="tests/OpenBlade.Contracts.Tests/OpenBlade.Contracts.Tests.csproj" />
     <Project Path="tests/OpenBlade.CpuTemperature.Tests/OpenBlade.CpuTemperature.Tests.csproj" />
+    <Project Path="tests/OpenBlade.GpuPark.Tests/OpenBlade.GpuPark.Tests.csproj" />
     <Project Path="tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj" />
     <Project Path="tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj" />
     <Project Path="tests/OpenBlade.DeploymentClient.Tests/OpenBlade.DeploymentClient.Tests.csproj" />

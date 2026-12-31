@@ -1,0 +1,398 @@
+using OpenBlade.Platform;
+
+namespace OpenBlade.GpuPark.Tests;
+
+public sealed class GpuParkOperationTests : IDisposable
+{
+    private const string Gpu = @"PCI\VEN_10DE&DEV_0001\GPU";
+    private const string Audio = @"PCI\VEN_10DE&DEV_0002\AUDIO";
+    private const string Port = @"PCI\PORT";
+
+    private readonly string directory = Directory.CreateTempSubdirectory("openblade-gpu-park-").FullName;
+    private readonly FakePlatform platform = new();
+    private readonly GpuParkStore store;
+
+    public GpuParkOperationTests()
+    {
+        store = new GpuParkStore(directory);
+        platform.ReadPhase = () => store.Read().Journal?.Phase;
+    }
+
+    public void Dispose() => Directory.Delete(directory, recursive: true);
+
+    private GpuParkOperation Create() => new(platform, store);
+
+    private void PassTrial() => store.SaveTrial(
+        new GpuParkTrial(1, Gpu, "1.00", 8, 7, platform.UtcNow));
+
+    [Fact]
+    public void Trial_ThatWorksRecordsThePassAndPutsEverythingBack()
+    {
+        Assert.Equal(GpuParkOutcome.Completed, Create().Trial());
+
+        AssertRestored();
+        GpuParkTrial trial = Assert.IsType<GpuParkTrial>(store.Read().Trial);
+        Assert.Equal((Gpu, "1.00"), (trial.HardwareId, trial.BiosVersion));
+        Assert.True(trial.NormalWatts > trial.ParkedWatts);
+    }
+
+    [Fact]
+    public void Trial_ThatSavesNothingLeavesNoPass()
+    {
+        platform.ParkedWatts = platform.NormalWatts;
+
+        Assert.Equal(GpuParkOutcome.TrialNoSaving, Create().Trial());
+
+        AssertRestored();
+        Assert.Null(store.Read().Trial);
+        Assert.Equal(GpuParkOutcome.TrialRequired, Create().Park());
+    }
+
+    [Fact]
+    public void Trial_StopsAndRestoresWhenTheChargerIsPluggedInWhileParked()
+    {
+        platform.PlugInWhenParked = true;
+
+        Assert.Equal(GpuParkOutcome.MeasurementInterrupted, Create().Trial());
+
+        AssertRestored();
+        Assert.Null(store.Read().Trial);
+    }
+
+    [Fact]
+    public void Park_KeepsTheRecordAndOnlyAStartupTask()
+    {
+        PassTrial();
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+
+        GpuParkJournal journal = Assert.IsType<GpuParkJournal>(store.Read().Journal);
+        Assert.Equal(GpuParkPhase.Parked, journal.Phase);
+        Assert.Equal([Audio, Gpu], journal.Devices.Select(device => device.InstanceId));
+        Assert.All(platform.Devices.Values, device => Assert.True(device.Parked));
+        Assert.Equal(false, platform.TaskWhileChanging);
+        Assert.Equal(GpuParkOutcome.AlreadyParked, Create().Park());
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Park_RegistersTheRestoreTaskBeforeItChangesAnything()
+    {
+        PassTrial();
+        platform.BeforeInstall = () =>
+        {
+            Assert.Equal(true, platform.TaskWhileChanging);
+            Assert.Equal(GpuParkPhase.Parking, store.Read().Journal?.Phase);
+        };
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+        Assert.Equal(2, platform.Installs);
+    }
+
+    [Fact]
+    public void Park_ChangesNothingWhenTheRestoreTaskCannotBeCreated()
+    {
+        PassTrial();
+        platform.TaskFailure = new InvalidOperationException("synthetic");
+
+        Assert.Equal(GpuParkOutcome.Unavailable, Create().Park());
+
+        Assert.Equal(0, platform.Installs);
+        Assert.False(platform.Certificates);
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Park_WaitsForTheServiceToReleaseTheDriverFiles()
+    {
+        PassTrial();
+        platform.DriverFilesFree = false;
+
+        Assert.Equal(GpuParkOutcome.DriverFilesInUse, Create().Park());
+
+        Assert.Equal(0, platform.Installs);
+        AssertRestored();
+    }
+
+    [Theory]
+    [InlineData(nameof(GpuParkInstallResult.Failed))]
+    [InlineData(nameof(GpuParkInstallResult.RestartNeeded))]
+    public void Park_GoesBackWhenTheSecondDeviceIsRefused(string result)
+    {
+        PassTrial();
+        platform.InstallResult = id => id == Gpu ? Enum.Parse<GpuParkInstallResult>(result) : GpuParkInstallResult.Done;
+
+        Assert.Equal(GpuParkOutcome.FailedAndRestored, Create().Park());
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Park_GoesBackWhenTheGpuDoesNotTurnOff()
+    {
+        PassTrial();
+        platform.SlotStaysOn = true;
+
+        Assert.Equal(GpuParkOutcome.FailedAndRestored, Create().Park());
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Park_MakesNoFurtherDriverCallAfterOneThatNeverAnswers()
+    {
+        PassTrial();
+        platform.InstallResult = _ => GpuParkInstallResult.TimedOut;
+
+        Assert.Equal(GpuParkOutcome.RestartRequired, Create().Park());
+
+        Assert.Equal(1, platform.Installs);
+        Assert.Equal(0, platform.Reinstalls);
+        Assert.Equal(GpuParkPhase.RestartRequired, store.Read().Journal?.Phase);
+        Assert.Equal(false, platform.TaskWhileChanging);
+
+        // After the restart, the task finishes the job.
+        platform.InstallResult = _ => GpuParkInstallResult.Done;
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Restore_KeepsTheTaskAndTheRecordUntilEverythingIsBack()
+    {
+        PassTrial();
+        Create().Park();
+        platform.PackageStays = true;
+
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        Assert.Equal(GpuParkPhase.RecoveryRequired, store.Read().Journal?.Phase);
+        Assert.NotNull(platform.TaskWhileChanging);
+        // The package that is still there was signed with it.
+        Assert.True(platform.Certificates);
+
+        platform.PackageStays = false;
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Restore_FindsTheDevicesWhenTheRecordIsLostOrUnreadable()
+    {
+        PassTrial();
+        Create().Park();
+        File.WriteAllText(Path.Combine(directory, "journal.json"), "{");
+        Assert.True(store.Read().OwnsGpu);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Restore_WithNothingParkedTouchesNoDevice()
+    {
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        Assert.Equal(0, platform.Reinstalls + platform.Scans + platform.Removals);
+    }
+
+    [Theory]
+    [InlineData(GpuParkPhase.Preparing)]
+    [InlineData(GpuParkPhase.MeasuringNormal)]
+    public void Restore_OfAnOperationThatEndedBeforeItsFirstChangeTouchesNoDevice(GpuParkPhase phase)
+    {
+        // The user turned the GPU off in Device Manager since. That is not ours to undo.
+        platform.Devices[Gpu].Broken = true;
+        store.SaveJournal(phase, [new(Gpu, Gpu, true, "oem1.inf", "nvlddmkm", [])], platform.UtcNow);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+
+        Assert.Equal(0, platform.Reinstalls + platform.Scans + platform.Removals);
+        Assert.Null(store.Read().Journal);
+    }
+
+    [Fact]
+    public void RestoreTask_LeavesAloneWhatWasParkedAfterItStarted()
+    {
+        PassTrial();
+        GpuParkOperation waitingTask = Create();
+        platform.Sleep(TimeSpan.FromSeconds(1));
+        Create().Park();
+
+        Assert.Equal(GpuParkOutcome.Completed, waitingTask.Restore(fromTask: true));
+        Assert.Equal(GpuParkPhase.Parked, store.Read().Journal?.Phase);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void CheckReady_RefusesWithoutChangingAnything()
+    {
+        PassTrial();
+        (GpuParkOutcome Expected, bool Trial, Action<FakePlatform> Arrange)[] cases =
+        [
+            (GpuParkOutcome.UnsupportedLaptop, false, p => p.Supported = false),
+            (GpuParkOutcome.SmartAppControlOn, false, p => p.SmartAppControl = true),
+            (GpuParkOutcome.WindowsJustStarted, false, p => p.Uptime = TimeSpan.FromMinutes(5)),
+            (GpuParkOutcome.PluggedIn, true, p => p.OnBattery = false),
+            (GpuParkOutcome.BatteryLow, true, p => p.Percent = 39),
+            (GpuParkOutcome.DisplayConnected, false, p => p.Display = true),
+            (GpuParkOutcome.TrialRequired, false, p => p.BiosVersion = "1.01"),
+            (GpuParkOutcome.GpuNotReady, false, p => p.Devices[Audio].Broken = true),
+            (GpuParkOutcome.GpuNotReady, false, p => p.Devices[Gpu].Service = "BasicDisplay"),
+            (GpuParkOutcome.GpuNotReady, false, p => p.Devices[Gpu].PackageStored = false),
+            (GpuParkOutcome.GpuNotReady, false, p => p.Devices.Clear()),
+        ];
+        foreach ((GpuParkOutcome expected, bool trial, Action<FakePlatform> arrange) in cases)
+        {
+            var refused = new FakePlatform();
+            arrange(refused);
+            var operation = new GpuParkOperation(refused, store);
+            Assert.Equal(expected, trial ? operation.Trial() : operation.Park());
+            Assert.Equal(0, refused.Installs);
+            Assert.Null(refused.TaskWhileChanging);
+            Assert.Null(store.Read().Journal);
+        }
+    }
+
+    private void AssertRestored()
+    {
+        Assert.All(platform.Devices.Values, device => Assert.False(device.Parked));
+        Assert.Empty(platform.Packages);
+        Assert.False(platform.Certificates);
+        Assert.Null(platform.TaskWhileChanging);
+        Assert.False(store.Read().OwnsGpu);
+    }
+
+    private sealed class FakeDevice
+    {
+        public bool Parked { get; set; }
+        public bool Broken { get; set; }
+        public bool PackageStored { get; set; } = true;
+        public required string Service { get; set; }
+    }
+
+    private sealed class FakePlatform : IGpuParkPlatform
+    {
+        public Dictionary<string, FakeDevice> Devices { get; } = new()
+        {
+            [Audio] = new() { Service = "HDAudBus" },
+            [Gpu] = new() { Service = "nvlddmkm" },
+        };
+        public List<string> Packages { get; } = [];
+        public bool Supported { get; set; } = true;
+        public bool SmartAppControl { get; set; }
+        public bool OnBattery { get; set; } = true;
+        public int Percent { get; set; } = 80;
+        public bool Display { get; set; }
+        public string BiosVersion { get; set; } = "1.00";
+        public double NormalWatts { get; set; } = 20;
+        public double ParkedWatts { get; set; } = 7;
+        public bool PlugInWhenParked { get; set; }
+        public bool DriverFilesFree { get; set; } = true;
+        public bool SlotStaysOn { get; set; }
+        public bool PackageStays { get; set; }
+        public bool Certificates { get; private set; }
+        public bool? TaskWhileChanging { get; private set; }
+        public Exception? TaskFailure { get; set; }
+        public Action? BeforeInstall { get; set; }
+        public Func<string, GpuParkInstallResult> InstallResult { get; set; } = _ => GpuParkInstallResult.Done;
+        public Func<GpuParkPhase?>? ReadPhase { get; set; }
+        public int Installs { get; private set; }
+        public int Reinstalls { get; private set; }
+        public int Scans { get; private set; }
+        public int Removals { get; private set; }
+
+        private double energy = 60_000;
+
+        public DateTimeOffset UtcNow { get; private set; } = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public TimeSpan Uptime { get; set; } = TimeSpan.FromHours(1);
+
+        private bool AllParked => Devices.Values.All(device => device.Parked);
+
+        public void Sleep(TimeSpan duration)
+        {
+            UtcNow += duration;
+            energy -= (AllParked ? ParkedWatts : NormalWatts) * duration.TotalSeconds / 3.6;
+        }
+
+        public void KeepAwake(bool on) { }
+        public bool IsSupportedLaptop() => Supported;
+        public bool IsSmartAppControlOn() => SmartAppControl;
+        public string ReadBiosVersion() => BiosVersion;
+        public GpuParkBattery? ReadBattery() => new(OnBattery && !(PlugInWhenParked && AllParked), energy, Percent);
+
+        public IReadOnlyList<GpuParkFunction> FindCard() => [.. Devices.Select(entry => new GpuParkFunction(
+            entry.Key, entry.Key, entry.Key == Gpu, Port, "oem1.inf", entry.Value.Service,
+            !entry.Value.Broken, entry.Value.PackageStored))];
+
+        public bool HasConnectedDisplay(string gpuId) => Display;
+
+        // The normal driver keeps the GPU awake here, so parking has something to save.
+        public int? ReadPowerState(string instanceId) => instanceId == Port
+            ? AllParked && !SlotStaysOn ? 3 : 0
+            : Devices[instanceId].Parked ? 3 : 0;
+
+        public bool AreDriverFilesFree() => DriverFilesFree;
+        public IReadOnlyList<string> ReadD3ColdKeys(string instanceId) => [];
+        public void WakeGpu(string gpuId) { }
+        public void ProtectRecords() { }
+        public void SignPackage() => Certificates = true;
+
+        public GpuParkInstallResult InstallParkedDriver(GpuParkDevice device)
+        {
+            BeforeInstall?.Invoke();
+            Installs++;
+            GpuParkInstallResult result = InstallResult(device.InstanceId);
+            if (!Packages.Contains("oem9.inf")) { Packages.Add("oem9.inf"); }
+            if (result == GpuParkInstallResult.Done) { Devices[device.InstanceId].Parked = true; }
+            return result;
+        }
+
+        public bool RunsParkedDriver(string instanceId) => Devices[instanceId].Parked;
+        public bool AcceptedPowerSettings(string instanceId) => true;
+        public int ReadExtraCycles(string gpuId) => 1;
+        public IReadOnlyList<string> FindParkedPackages() => [.. Packages];
+
+        public IReadOnlyList<GpuParkDevice> FindParkedDevices() => [.. Devices.Where(entry => entry.Value.Parked)
+            .Select(entry => new GpuParkDevice(entry.Key, entry.Key, entry.Key == Gpu, "", "", []))];
+
+        public void RemoveAddedD3ColdKeys(GpuParkDevice device) { }
+
+        public GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device)
+        {
+            Reinstalls++;
+            Devices[device.InstanceId].Parked = false;
+            return GpuParkInstallResult.Done;
+        }
+
+        public GpuParkInstallResult DeleteParkedPackage(string inf)
+        {
+            if (PackageStays) { return GpuParkInstallResult.Failed; }
+            Packages.Remove(inf);
+            foreach (FakeDevice device in Devices.Values) { device.Parked = false; }
+            return GpuParkInstallResult.Done;
+        }
+
+        public void ScanForDevices() => Scans++;
+
+        public GpuParkInstallResult RemoveDevice(string instanceId)
+        {
+            Removals++;
+            return GpuParkInstallResult.Done;
+        }
+
+        public bool HasOriginalDriver(GpuParkDevice device) =>
+            Devices[device.InstanceId] is { Parked: false, Broken: false };
+
+        public void RemoveCertificates() => Certificates = false;
+        public bool HasCertificates() => Certificates;
+
+        public void RegisterRestoreTask(bool whileChanging)
+        {
+            if (TaskFailure is not null) { throw TaskFailure; }
+            TaskWhileChanging = whileChanging;
+        }
+
+        public void DeleteRestoreTask() => TaskWhileChanging = null;
+    }
+}

@@ -1,0 +1,71 @@
+name: Parked GPU driver
+
+on:
+  push:
+    paths:
+      - 'native/gpu-park-driver/**'
+      - 'src/OpenBlade.GpuPark/**'
+      - 'tests/OpenBlade.GpuPark.Tests/**'
+      - 'build/GpuParkDriver.ps1'
+      - '.github/workflows/gpu-park-driver.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpu-park-driver-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the driver package
+    runs-on: windows-2022 # Visual Studio 2022 with WDK 10.0.26100
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build, check and catalog
+        shell: pwsh
+        run: native/gpu-park-driver/Build-Package.ps1 -Output "$env:RUNNER_TEMP/package" -TestHardware "$env:RUNNER_TEMP/test-package"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpu-park-driver-unsigned
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpu-park-driver-test-package
+          path: ${{ runner.temp }}/test-package
+          retention-days: 1
+          if-no-files-found: error
+
+  dummy-device:
+    name: Park and restore a dummy device
+    needs: build
+    runs-on: windows-2025 # the INF needs Windows build 22000 or later
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: gpu-park-driver-test-package
+          path: ${{ runner.temp }}/test-package
+      # This installs a driver and a certificate. It runs only on a throw-away GitHub machine.
+      - name: Run the driver tests
+        shell: pwsh
+        env:
+          OPENBLADE_GPU_PARK_TEST_PACKAGE: ${{ runner.temp }}\test-package
+        run: |
+          dotnet test tests/OpenBlade.GpuPark.Tests/OpenBlade.GpuPark.Tests.csproj -p:NuGetAudit=false --logger "console;verbosity=normal"
+          if ($LASTEXITCODE) { throw 'The parked GPU driver tests failed.' }
+      - name: Device installer log
+        if: failure()
+        shell: pwsh
+        run: Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 250

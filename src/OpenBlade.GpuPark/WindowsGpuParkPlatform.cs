@@ -1,0 +1,464 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
+using Microsoft.Win32;
+using OpenBlade.Platform;
+
+namespace OpenBlade.GpuPark;
+
+/// <summary>Where the pieces are. Tests on a throw-away machine point these at a dummy device.</summary>
+internal sealed record GpuParkLocations(
+    string PackageDirectory,
+    string RecordsDirectory,
+    string HelperExecutable,
+    string HardwarePrefix = @"PCI\VEN_10DE&");
+
+internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlatform
+{
+    internal const string DriverName = "OpenBladeGpuPark";
+    private static readonly TimeSpan DriverChangeLimit = TimeSpan.FromMinutes(3);
+    private const string MonitorClass = "{4d36e96e-e325-11ce-bfc1-08002be10318}";
+    private const string EnumKey = @"SYSTEM\CurrentControlSet\Enum\";
+    private static readonly StoreName[] CertificateStores = [StoreName.Root, StoreName.TrustedPublisher];
+
+    private string SignedPackage => Path.Combine(locations.RecordsDirectory, "signed");
+
+    public virtual DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+
+    public virtual TimeSpan Uptime => TimeSpan.FromMilliseconds(Environment.TickCount64);
+
+    public virtual void Sleep(TimeSpan duration) => Thread.Sleep(duration);
+
+    public void KeepAwake(bool on) =>
+        // ES_CONTINUOUS, with the system and the display required. A dark screen would spoil a measurement.
+        _ = SetThreadExecutionState(on ? 0x80000003 : 0x80000000);
+
+    public virtual bool IsSupportedLaptop() => GpuParkModels.IsThisLaptopSupported();
+
+    public virtual bool IsSmartAppControlOn()
+    {
+        using RegistryKey? policy = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\CI\Policy");
+        return policy?.GetValue("VerifiedAndReputablePolicyState") is 1;
+    }
+
+    public virtual string ReadBiosVersion() => GpuParkModels.ReadBiosVersion();
+
+    public virtual GpuParkBattery? ReadBattery()
+    {
+        if (CallNtPowerInformation(5 /* SystemBatteryState */, 0, 0, out BatteryState state,
+                Marshal.SizeOf<BatteryState>()) != 0
+            || state.BatteryPresent == 0 || state.MaxCapacity == 0) { return null; }
+        return new GpuParkBattery(state.AcOnLine == 0, state.RemainingCapacity,
+            (int)Math.Min(100, state.RemainingCapacity * 100L / state.MaxCapacity));
+    }
+
+    public IReadOnlyList<GpuParkFunction> FindCard()
+    {
+        // Goes by the hardware, not by the driver: a parked GPU is no display adapter any more.
+        GpuParkFunction[] all = [.. DeviceNodes.List(locations.HardwarePrefix.Split('\\')[0])
+            .Where(id => id.StartsWith(locations.HardwarePrefix, StringComparison.OrdinalIgnoreCase))
+            .Select(ReadFunction)];
+        GpuParkFunction[] gpus = [.. all.Where(function => function.IsGpu)];
+        if (gpus.Length != 1) { return []; }
+        // Everything on the card must sleep before the slot can lose its power. The GPU is changed last.
+        return [.. all.Where(function => !function.IsGpu
+            && string.Equals(function.PortId, gpus[0].PortId, StringComparison.OrdinalIgnoreCase)), gpus[0]];
+    }
+
+    private static GpuParkFunction ReadFunction(string id)
+    {
+        IReadOnlyList<string> hardware = DeviceNodes.ReadStrings(id, DeviceNodes.HardwareIds);
+        string port = DeviceNodes.ReadString(id, DeviceNodes.Parent);
+        if (hardware.Count == 0 || port.Length == 0)
+        {
+            // A function that is overlooked would keep its driver, and the slot its power.
+            throw new InvalidOperationException("Windows did not describe a device on the NVIDIA card.");
+        }
+        string inf = DeviceNodes.ReadString(id, DeviceNodes.DriverInf);
+        return new GpuParkFunction(id, hardware[0], IsGpu(hardware), port, inf,
+            DeviceNodes.ReadString(id, DeviceNodes.Service), DeviceNodes.IsWorking(id),
+            inf.Length > 0 && DeviceNodes.FindStoredPackage(InfPath(inf)).Length > 0);
+    }
+
+    /// <summary>PCI class 03 is a display controller.</summary>
+    private static bool IsGpu(IEnumerable<string> hardwareIds) => hardwareIds.Any(id =>
+        id.LastIndexOf("&CC_", StringComparison.OrdinalIgnoreCase) is var at and >= 0
+        && id.AsSpan(at + 4).StartsWith("03", StringComparison.Ordinal));
+
+    public virtual bool HasConnectedDisplay(string gpuId) => DeviceNodes.List(MonitorClass).Any(monitor =>
+        string.Equals(DeviceNodes.ReadString(monitor, DeviceNodes.Parent), gpuId, StringComparison.OrdinalIgnoreCase));
+
+    public virtual int? ReadPowerState(string instanceId) => DeviceNodes.ReadPowerState(instanceId);
+
+    public virtual bool AreDriverFilesFree()
+    {
+        // The service always includes this file and lets go of all its files together.
+        try
+        {
+            using var file = new FileStream(Path.Combine(Environment.SystemDirectory, "nvcuda.dll"),
+                FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return true;
+        }
+        catch (FileNotFoundException) { return true; }
+        catch (IOException) { return false; }
+    }
+
+    public IReadOnlyList<string> ReadD3ColdKeys(string instanceId)
+    {
+        using RegistryKey? root = Registry.LocalMachine.OpenSubKey(EnumKey + instanceId + @"\Device Parameters");
+        if (root is null) { return []; }
+        var found = new List<string>();
+        void Visit(RegistryKey key, string path, int depth)
+        {
+            if (key.GetValue("D3ColdSupported") is not null) { found.Add(path); }
+            if (depth == 4) { return; }
+            foreach (string name in key.GetSubKeyNames())
+            {
+                using RegistryKey? child = key.OpenSubKey(name);
+                if (child is not null) { Visit(child, path.Length == 0 ? name : path + "\\" + name, depth + 1); }
+            }
+        }
+        Visit(root, string.Empty, 0);
+        return found;
+    }
+
+    public void RemoveAddedD3ColdKeys(GpuParkDevice device)
+    {
+        // The parked driver's INF adds this value. One that was there before stays.
+        foreach (string path in ReadD3ColdKeys(device.InstanceId)
+            .Except(device.OriginalD3ColdKeys, StringComparer.OrdinalIgnoreCase))
+        {
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
+                (EnumKey + device.InstanceId + @"\Device Parameters\" + path).TrimEnd('\\'), writable: true);
+            key?.DeleteValue("D3ColdSupported", throwOnMissingValue: false);
+        }
+    }
+
+    public virtual void WakeGpu(string gpuId)
+    {
+        // Any use of the NVIDIA driver wakes the GPU. It sleeps again within a second or two, so look all the time.
+        string tool = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            var clock = Stopwatch.StartNew();
+            using Process waker = Process.Start(new ProcessStartInfo(tool) { UseShellExecute = false, CreateNoWindow = true })
+                ?? throw new InvalidOperationException("The GPU cannot be woken.");
+            bool seen = false;
+            TimeSpan? exited = null;
+            while (clock.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                seen |= ReadPowerState(gpuId) == 0;
+                if (waker.HasExited)
+                {
+                    if (seen) { return; }
+                    exited ??= clock.Elapsed;
+                    if (clock.Elapsed - exited > TimeSpan.FromSeconds(1)) { break; }
+                }
+                Thread.Sleep(20);
+            }
+            if (!waker.HasExited) { throw new InvalidOperationException("The NVIDIA driver did not answer."); }
+        }
+        throw new InvalidOperationException("The GPU did not wake up.");
+    }
+
+    public virtual void ProtectRecords()
+    {
+        // The restore task runs as the system and trusts what is here, so only administrators may write to it.
+        string parent = Path.GetDirectoryName(locations.RecordsDirectory)!;
+        if (!Directory.Exists(parent)) { throw new DirectoryNotFoundException("The machine data folder is missing."); }
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var security = new DirectorySecurity();
+        security.SetOwner(administrators);
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (SecurityIdentifier sid in (SecurityIdentifier[])
+            [administrators, new(WellKnownSidType.LocalSystemSid, null)])
+        {
+            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+        }
+        new DirectoryInfo(locations.RecordsDirectory).Create(security); // Leaves an existing folder as it is.
+        for (string? path = locations.RecordsDirectory; path is not null; path = Path.GetDirectoryName(path))
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidDataException("The machine data folder is redirected.");
+            }
+        }
+        foreach (string path in (string[])[parent, locations.RecordsDirectory])
+        {
+            RequireAdministratorsOnly(new DirectoryInfo(path).GetAccessControl(
+                AccessControlSections.Owner | AccessControlSections.Access));
+        }
+    }
+
+    internal static void RequireAdministratorsOnly(DirectorySecurity security)
+    {
+        SecurityIdentifier[] trusted =
+        [
+            new(WellKnownSidType.BuiltinAdministratorsSid, null),
+            new(WellKnownSidType.LocalSystemSid, null),
+        ];
+        if (!trusted.Contains(security.GetOwner(typeof(SecurityIdentifier)))
+            || security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+                .Any(rule => rule.AccessControlType == AccessControlType.Allow
+                    && !trusted.Contains(rule.IdentityReference)))
+        {
+            throw new UnauthorizedAccessException("The machine data folder is not limited to administrators.");
+        }
+    }
+
+    public void SignPackage()
+    {
+        RemoveCertificates();
+        if (Directory.Exists(SignedPackage)) { Directory.Delete(SignedPackage, recursive: true); }
+        Directory.CreateDirectory(SignedPackage);
+        foreach (string extension in (string[])[".dll", ".inf"])
+        {
+            File.Copy(Path.Combine(locations.PackageDirectory, DriverName + extension),
+                Path.Combine(SignedPackage, DriverName + extension));
+        }
+        (byte[] catalog, X509Certificate2 certificate) = GpuParkCatalogSigner.Sign(
+            File.ReadAllBytes(Path.Combine(locations.PackageDirectory, DriverName + ".cat")), UtcNow);
+        using (certificate)
+        {
+            string path = Path.Combine(SignedPackage, DriverName + ".cat");
+            File.WriteAllBytes(path, catalog);
+            foreach (StoreName name in CertificateStores)
+            {
+                using var store = new X509Store(name, StoreLocation.LocalMachine);
+                store.Open(OpenFlags.ReadWrite);
+                store.Add(certificate);
+            }
+            // Windows can take a moment to trust a root certificate that was only just added.
+            var clock = Stopwatch.StartNew();
+            int status;
+            while ((status = VerifyCatalog(path)) != 0)
+            {
+                if (clock.Elapsed > TimeSpan.FromSeconds(20))
+                {
+                    throw new InvalidOperationException($"Windows does not accept the driver's signature (0x{status:X8}).");
+                }
+                Thread.Sleep(250);
+            }
+        }
+    }
+
+    public void RemoveCertificates()
+    {
+        foreach (StoreName name in CertificateStores)
+        {
+            using var store = new X509Store(name, StoreLocation.LocalMachine);
+            store.Open(OpenFlags.ReadWrite);
+            foreach (X509Certificate2 certificate in store.Certificates)
+            {
+                using (certificate)
+                {
+                    if (IsOurs(certificate)) { store.Remove(certificate); }
+                }
+            }
+        }
+    }
+
+    public bool HasCertificates() => CertificateStores.Any(name =>
+    {
+        using var store = new X509Store(name, StoreLocation.LocalMachine);
+        store.Open(OpenFlags.ReadOnly);
+        return store.Certificates.Any(IsOurs);
+    });
+
+    private static bool IsOurs(X509Certificate2 certificate) =>
+        string.Equals(certificate.Subject, GpuParkCatalogSigner.SubjectName, StringComparison.Ordinal);
+
+    public GpuParkInstallResult InstallParkedDriver(GpuParkDevice device) =>
+        DeviceNodes.Install(device.HardwareId, Path.Combine(SignedPackage, DriverName + ".inf"), DriverChangeLimit);
+
+    public bool RunsParkedDriver(string instanceId) => FindParkedPackages()
+        .Contains(DeviceNodes.ReadString(instanceId, DeviceNodes.DriverInf), StringComparer.OrdinalIgnoreCase);
+
+    public bool AcceptedPowerSettings(string instanceId) =>
+        DeviceNodes.ReadNumber(instanceId, DeviceNodes.ParkIdleStatus) == 0;
+
+    public int ReadExtraCycles(string gpuId) =>
+        (int)(DeviceNodes.ReadNumber(gpuId, DeviceNodes.ParkCycleCount) ?? 0);
+
+    public IReadOnlyList<string> FindParkedPackages() =>
+        // Reads the INF files, because the output of Windows' own tool is translated.
+        [.. Directory.EnumerateFiles(InfPath(string.Empty), "oem*.inf").Where(IsParkedInf)
+            .Select(path => Path.GetFileName(path)!)];
+
+    private static bool IsParkedInf(string path)
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(file, detectEncodingFromByteOrderMarks: true);
+            while (reader.ReadLine() is { } line)
+            {
+                string[] parts = line.Split('=', 2, StringSplitOptions.TrimEntries);
+                if (parts.Length == 2 && parts[0].Equals("CatalogFile", StringComparison.OrdinalIgnoreCase))
+                {
+                    return parts[1].Equals(DriverName + ".cat", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            return false;
+        }
+        catch (FileNotFoundException) { return false; }
+    }
+
+    public IReadOnlyList<GpuParkDevice> FindParkedDevices() =>
+        [.. DeviceNodes.List(locations.HardwarePrefix.Split('\\')[0])
+            .Where(id => id.StartsWith(locations.HardwarePrefix, StringComparison.OrdinalIgnoreCase) && RunsParkedDriver(id))
+            .Select(id =>
+            {
+                IReadOnlyList<string> hardware = DeviceNodes.ReadStrings(id, DeviceNodes.HardwareIds);
+                return new GpuParkDevice(id, hardware.Count > 0 ? hardware[0] : id, IsGpu(hardware),
+                    string.Empty, IsGpu(hardware) ? "nvlddmkm" : string.Empty, []);
+            })];
+
+    public virtual GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device)
+    {
+        string stored = DeviceNodes.FindStoredPackage(InfPath(device.OriginalInf));
+        if (stored.Length == 0) { return GpuParkInstallResult.Failed; }
+        GpuParkInstallResult result = DeviceNodes.Reinstall(device.InstanceId, stored, DriverChangeLimit);
+        if (result == GpuParkInstallResult.TimedOut
+            || result == GpuParkInstallResult.Done && HasOriginalDriver(device)) { return result; }
+        Trace.TraceWarning("The quick way back did not work ({0}). Windows installs the driver again.", result);
+        return DeviceNodes.Install(device.HardwareId, stored, DriverChangeLimit);
+    }
+
+    public GpuParkInstallResult DeleteParkedPackage(string inf)
+    {
+        GpuParkInstallResult result = RunPnpUtil("/delete-driver", inf, "/uninstall");
+        return result == GpuParkInstallResult.Failed ? RunPnpUtil("/delete-driver", inf, "/uninstall", "/force") : result;
+    }
+
+    public void ScanForDevices()
+    {
+        if (RunPnpUtil("/scan-devices") == GpuParkInstallResult.TimedOut)
+        {
+            throw new GpuParkStuckException("Windows did not finish looking for devices.");
+        }
+    }
+
+    public GpuParkInstallResult RemoveDevice(string instanceId) => RunPnpUtil("/remove-device", instanceId);
+
+    public bool HasOriginalDriver(GpuParkDevice device)
+    {
+        // What really runs, not what is configured: they differ if Windows could not restart the device.
+        if (!DeviceNodes.IsWorking(device.InstanceId)
+            || DeviceNodes.ReadStrings(device.InstanceId, DeviceNodes.Stack)
+                .Any(driver => driver.EndsWith(@"\WUDFRd", StringComparison.OrdinalIgnoreCase))) { return false; }
+        string service = DeviceNodes.ReadString(device.InstanceId, DeviceNodes.Service);
+        return !service.Equals("WUDFRd", StringComparison.OrdinalIgnoreCase)
+            && (device.OriginalService.Length == 0
+                || service.Equals(device.OriginalService, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void RegisterRestoreTask(bool whileChanging)
+    {
+        GpuParkRestoreTask.Register(GpuParkRestoreTask.Name, GpuParkRestoreTask.BuildXml(
+            locations.HelperExecutable, Program.RestoreFromTask, whileChanging, DateTimeOffset.Now));
+        if (!GpuParkRestoreTask.Exists(GpuParkRestoreTask.Name))
+        {
+            throw new InvalidOperationException("The restore task could not be created.");
+        }
+    }
+
+    public void DeleteRestoreTask() => GpuParkRestoreTask.Delete(GpuParkRestoreTask.Name);
+
+    private static string InfPath(string inf) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF", inf);
+
+    private static GpuParkInstallResult RunPnpUtil(params string[] arguments)
+    {
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+        };
+        foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("PnPUtil did not start.");
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(DriverChangeLimit)) { return GpuParkInstallResult.TimedOut; }
+        if (process.ExitCode is 3010 or 1641) { return GpuParkInstallResult.RestartNeeded; }
+        if (process.ExitCode == 0) { return GpuParkInstallResult.Done; }
+        Trace.TraceWarning("PnPUtil {0} returned {1}: {2}", arguments[0], process.ExitCode,
+            output.GetAwaiter().GetResult().Trim());
+        return GpuParkInstallResult.Failed;
+    }
+
+    /// <summary>0 when Windows trusts the catalog's signature.</summary>
+    internal static int VerifyCatalog(string path)
+    {
+        nint pathPointer = Marshal.StringToHGlobalUni(path);
+        nint filePointer = Marshal.AllocHGlobal(Marshal.SizeOf<TrustFile>());
+        try
+        {
+            Marshal.StructureToPtr(new TrustFile { Size = Marshal.SizeOf<TrustFile>(), Path = pathPointer }, filePointer, false);
+            var data = new TrustData
+            {
+                Size = Marshal.SizeOf<TrustData>(),
+                UserInterface = 2, // none
+                UnionChoice = 1, // file
+                File = filePointer,
+                ProviderFlags = 0x1000, // cache only: a certificate made on this PC has nothing to look up
+            };
+            var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            return WinVerifyTrust(-1, ref action, ref data);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(filePointer);
+            Marshal.FreeHGlobal(pathPointer);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TrustFile { internal int Size; internal nint Path; internal nint Handle; internal nint KnownSubject; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TrustData
+    {
+        internal int Size;
+        internal nint PolicyCallback;
+        internal nint SipClient;
+        internal uint UserInterface;
+        internal uint RevocationChecks;
+        internal uint UnionChoice;
+        internal nint File;
+        internal uint StateAction;
+        internal nint StateData;
+        internal nint UrlReference;
+        internal uint ProviderFlags;
+        internal uint UiContext;
+        internal nint SignatureSettings;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BatteryState
+    {
+        internal byte AcOnLine;
+        internal byte BatteryPresent;
+        internal byte Charging;
+        internal byte Discharging;
+        internal byte Spare1, Spare2, Spare3, Tag;
+        internal uint MaxCapacity;
+        internal uint RemainingCapacity;
+        internal int Rate;
+        internal uint EstimatedTime;
+        internal uint DefaultAlert1;
+        internal uint DefaultAlert2;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
+    [DllImport("powrprof.dll")]
+    private static extern int CallNtPowerInformation(int level, nint input, int inputSize, out BatteryState output, int outputSize);
+    [DllImport("wintrust.dll")]
+    private static extern int WinVerifyTrust(nint window, ref Guid action, ref TrustData data);
+}
