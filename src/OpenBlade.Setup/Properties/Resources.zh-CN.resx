@@ -65,6 +65,6 @@
     <value>OpenBlade 无法控制这台笔记本，因为无法确认另一个 OpenBlade 版本在这台电脑上留下的记录。请安装最新版本的 OpenBlade。如果这已经是最新版本，请在 GitHub 上报告问题并附上安装日志。</value>
   </data>
   <data name="OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
-    <value>OpenBlade 无法控制这台笔记本，因为无法检查它在这台电脑上的记录。请重新启动电脑，然后重新运行此安装程序。如果问题再次出现，请在 GitHub 上报告问题并附上安装日志。</value>
+    <value>OpenBlade 无法控制这台笔记本，因为它无法检查自己在这台电脑上的记录。请重新启动电脑，然后重新运行此安装程序。如果问题再次出现，请在 GitHub 上报告问题并附上安装日志。</value>
   </data>
 </root>

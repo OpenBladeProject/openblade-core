@@ -65,6 +65,6 @@
     <value>OpenBlade не может управлять этим ноутбуком: не удалось подтвердить записи, которые оставила на этом компьютере другая версия OpenBlade. Установите самую новую версию OpenBlade. Если это уже самая новая версия, сообщите о проблеме на GitHub и приложите журнал установки.</value>
   </data>
   <data name="OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
-    <value>OpenBlade не может управлять этим ноутбуком: не удалось проверить его записи на этом компьютере. Перезагрузите компьютер, затем снова запустите этот установщик. Если это повторится, сообщите о проблеме на GitHub и приложите журнал установки.</value>
+    <value>OpenBlade не может управлять этим ноутбуком: ему не удалось проверить свои записи на этом компьютере. Перезагрузите компьютер, затем снова запустите этот установщик. Если это повторится, сообщите о проблеме на GitHub и приложите журнал установки.</value>
   </data>
 </root>
