@@ -247,8 +247,8 @@ internal static class PinnedPredecessorMailboxRecovery
         { throw new IOException("Managed original signed binding differs."); }
         if (!Read(files, Path.Combine(files.Root, "run-" + run.Run + ".bin")).AsSpan().SequenceEqual(selected.Run))
         { throw new IOException("Managed original run differs from immutable history."); }
-        using var package = projection is null ? WindowsManagedMailboxPackage.OpenCached(files, binding.Package)
-            : WindowsManagedMailboxPackage.OpenCachedHistorical(files, binding.Package, projection);
+        using var package = projection is null ? LocalDevNativePackages.OpenCachedManaged(files, binding.Package)
+            : LocalDevNativePackages.OpenCachedManagedHistorical(files, binding.Package, projection);
         if (package.Installation != binding.Installation || package.EnrollmentDigest != binding.Enrollment)
         { throw new IOException("Managed original enrolled package differs."); }
     }

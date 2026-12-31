@@ -63,8 +63,8 @@ internal static class SetupFailureDetails
         for (int depth = 0; exception is not null && depth < 16; depth++)
         {
             // Reserve space for an inner cause even when the wrapper message is long.
-            // A wrapper that already quotes its cause needs none.
-            string message = Sanitize(exception.Message, QuotesCause(exception) ? MaximumArgumentLength : 240);
+            // A wrapper that already quotes its cause needs none, and a refusal has none.
+            string message = Sanitize(exception.Message, exception is SetupNativeRecordsRefusedException || QuotesCause(exception) ? MaximumArgumentLength : 240);
             if (message.Length == 0)
             {
                 message = exception.GetType().Name;

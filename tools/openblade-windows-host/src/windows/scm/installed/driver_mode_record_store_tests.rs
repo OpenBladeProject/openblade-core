@@ -43,6 +43,16 @@ fn failing_at(store: &mut Store, point: &'static str) -> Arc<std::sync::atomic::
     failed
 }
 
+/// Setup knows by the name alone which build reads the record
+/// (NativeOwnerStagedRecord.cs), so a new version needs a new name.
+#[test]
+fn the_format_feature_names_the_record_version() {
+    let version = history::HEADER.rsplit('.').next().unwrap();
+    let name = format!("keyboard-driver-mode-record-{version} = []");
+    let cargo = include_str!("../../../../Cargo.toml");
+    assert!(cargo.lines().any(|line| line == name));
+}
+
 #[test]
 fn a_record_survives_the_process_that_wrote_it() {
     let root = OwnerRoot::new("record-round-trip");

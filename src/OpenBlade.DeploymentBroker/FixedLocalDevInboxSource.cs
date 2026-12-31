@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -84,7 +85,7 @@ public sealed class FixedLocalDevInboxSource(BrokerPaths paths) : IFixedLocalDev
             signatureBytes,
             cancellationToken).ConfigureAwait(false);
 
-        OpenBladeVerifiedRelease verified = OpenBladeSignedReleaseVerifier.Verify(
+        OpenBladeVerifiedRelease verified = OpenBladeLocalDevRelease.Verify(
             manifestBytes,
             signatureBytes,
             trustPolicy);

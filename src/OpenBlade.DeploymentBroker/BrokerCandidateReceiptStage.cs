@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -43,7 +44,7 @@ internal sealed class BrokerCandidateReceiptStage(WindowsCandidateReceiptStorage
             using var inbox = storage.PinDirectory(paths.InboxDirectory);
             var staged = await new FixedLocalDevInboxSource(paths).StageAsync(stage, trust, cancellationToken)
                 .ConfigureAwait(false);
-            var release = OpenBladeSignedReleaseVerifier.Verify(staged.ManifestBytes, staged.SignatureBytes, trust);
+            var release = OpenBladeLocalDevRelease.Verify(staged.ManifestBytes, staged.SignatureBytes, trust);
             var manifest = release.Manifest;
             if (manifest.InstallationId != enrollment.InstallationId)
             {
@@ -154,7 +155,7 @@ internal sealed class BrokerCandidateReceiptStage(WindowsCandidateReceiptStorage
         byte[] manifest = WindowsCandidateReceiptStorage.ReadBounded(manifestFile, OpenBladeReleaseManifestCodec.MaximumManifestBytes);
         using var signatureFile = storage.OpenFile(Path.Combine(stage, FixedLocalDevInboxSource.SignatureFileName));
         byte[] signature = WindowsCandidateReceiptStorage.ReadBounded(signatureFile, FixedLocalDevInboxSource.SignatureBytes);
-        var release = OpenBladeSignedReleaseVerifier.Verify(manifest, signature, CreateTrust(enrollment));
+        var release = OpenBladeLocalDevRelease.Verify(manifest, signature, CreateTrust(enrollment));
         RequireReleaseBinding(current, enrollment, release, manifest);
         using var sequence = storage.OpenFile(paths.AcceptedSequencePath);
         WindowsCandidateReceiptStorage.RequireExact(sequence,

@@ -1548,7 +1548,7 @@ impl StatusSource for GuardedStatus {
                         // The SCM ingress already advanced the fence. Coalesce
                         // hints by epoch; metadata never authorizes a HID write.
                         if known_source {
-                            runtime.temporary_event_observed(epoch);
+                            runtime.temporary_event_observed(epoch, battery);
                         }
                         if battery {
                             // The cancel rereads the epoch to tell a refusal

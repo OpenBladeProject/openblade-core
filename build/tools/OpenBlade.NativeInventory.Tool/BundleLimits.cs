@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
-using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.NativeInventoryTool;
 

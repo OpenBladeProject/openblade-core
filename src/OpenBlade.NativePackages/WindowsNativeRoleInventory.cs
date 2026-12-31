@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativePackages;
 
 // The order is the digest order of the inventory.
 internal enum WindowsNativeRole

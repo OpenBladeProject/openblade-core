@@ -316,6 +316,7 @@ public sealed class NativeUnstartedEpochTests : IDisposable
         public INativePackageAuthenticator Authenticator { get { var once = pending; pending = null; once?.Invoke(); return package.Authenticator; } }
         public string Installation => package.Installation;
         public string SourceRevision => package.SourceRevision;
+        public long Sequence => package.Sequence;
         public byte[] Manifest => package.Manifest;
         public byte[] Signature => package.Signature;
         public byte[] Record => package.Record;

@@ -463,6 +463,8 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
             .lock()
             .unwrap()
             .keep_battery(0x80 | 60);
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let lighting = rig.port.state.lock().unwrap().lighting_sent.len();
         let result = reapply(&rig, 2).await;
         assert_eq!(
             result,
@@ -470,6 +472,9 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
         );
         assert_eq!(rig.port.state.lock().unwrap().battery_raw, saved);
         assert_eq!(writes(&rig), written + 1);
+        // The lighting is no part of it: the keyboard is not even read.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        assert_eq!(rig.port.state.lock().unwrap().lighting_sent.len(), lighting);
         if battery {
             // The owner's selector is gone, so Stop keeps its evidence.
             assert!(rig.drain().await.is_err());

@@ -7,7 +7,7 @@ internal enum NativeOwnerRecordPresence { Absent, Present, Unreadable, UnknownSt
 // Only the native Service writes either name. Setup reads them and never repairs,
 // renames or removes one: any refusal keeps the bytes for whoever can resolve them.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-internal sealed record NativeOwnerStagedRecord(string Name, string Subject, int MaximumBytes)
+internal sealed record NativeOwnerStagedRecord(string Name, string Subject, int MaximumBytes, string Feature, string Format)
 {
     internal string StageName => Name + ".pending";
     internal bool Owns(string name) => name == Name || name == StageName;
@@ -40,19 +40,26 @@ internal sealed record NativeOwnerStagedRecord(string Name, string Subject, int 
         return held.Length <= MaximumBytes;
     }
 
-    // A native build without the record's feature refuses to open owner custody
-    // that holds either name (durable_owner.rs load_history). WindowsNativePackage
-    // refuses both features for packaging, so no incoming build can open it: refuse
-    // before anything is stopped or installed. Presence only, so a running native
-    // Service's replace is never disturbed. That is sound only while the packaging
-    // refusal stands; a test fails if packaging admits a feature while this gate is
-    // presence-only (NativeHandbackTests.TheIncomingGateIsPresenceOnlyOnlyWhilePackagingRefusesTheOwner).
-    internal void RequireAbsentForIncoming(WindowsNativeEpochFiles files)
+    // A native build without the record's feature refuses to open owner custody that
+    // holds either name (durable_owner.rs load_history), and one with it reads only the
+    // format that it was built for. The build says both in its identity, which its
+    // package authenticates: build.rs adds the feature's marker to the capabilities,
+    // and the feature itself brings the format's name into the features (Cargo.toml).
+    private bool OpenedBy(NativeArtifact build) => build.Capabilities.Split(',').Contains(Feature, StringComparer.Ordinal)
+        && build.Features.Split(',').Contains(Format, StringComparer.Ordinal);
+
+    // Presence only, so a running native Service's replace is never disturbed.
+    internal void RequireOpenableBy(WindowsNativeEpochFiles files, NativeArtifact incoming)
     {
         string? found = Attributes(files, StageName) is not null ? "record stage" : Attributes(files, Name) is not null ? "record" : null;
-        if (found is not null)
-        { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, $"An earlier native version of OpenBlade left a {Subject} {found}, which this native version cannot open. It was not installed and nothing was changed. Keep using the installed version. To use the managed version instead, remove OpenBlade in Windows Installed apps, then run the managed version's installer."); }
+        if (found is not null && !OpenedBy(incoming)) { throw NativeOwnerCustody.NotOpenable($"{Subject} {found}"); }
     }
+
+    // The record names a change that nobody has confirmed yet. The version that is
+    // installed confirms it by reading: the native Service at a start after a clean
+    // end, or managed once it took the change over.
+    internal NativeRecoveryException Unsettled() => new(NativeRecoveryReason.FirmwareOwnerUnresolved,
+        $"OpenBlade has not confirmed an earlier {Subject} change, so this version was not installed. The installed version was kept. Open OpenBlade, wait until its controls are available, then run this installer again. If this message comes back, remove OpenBlade in Windows Installed apps, then run the managed version's installer.");
 
     internal NativeRecoveryException Refused(string doubt) => new(NativeRecoveryReason.FirmwareOwnerUnresolved,
         $"The native service's {Subject} record {doubt}, so OpenBlade cannot tell what that service left. Nothing was changed and the record was kept. Report this message to the OpenBlade project.");

@@ -6,6 +6,7 @@ namespace OpenBlade.Testing;
 // throwaway ones that no build trusts.
 internal sealed record NativeReleaseTrustVectors(
     string[] BuiltInKeys,
+    string[] BuiltInRecordsOnlyKeys,
     string Installation,
     Dictionary<string, string> Keys,
     NativeReleaseTrustVectors.VersionCase[] Versions,
@@ -17,8 +18,9 @@ internal sealed record NativeReleaseTrustVectors(
     internal sealed record InstallerCase(string Name, string? Failure, byte[] Bytes);
     // Accepts names the domain that accepts the package, or is null. Reason is
     // the managed refusal, and NativeReason the group the Rust reader names.
+    // RecordsOnly names the release keys that open kept records and nothing new.
     internal sealed record PackageCase(
-        string Name, string? Accepts, string? Reason, string? NativeReason, string[] ReleaseKeys, string Projection, string Manifest, byte[] Signature);
+        string Name, string? Accepts, string? Reason, string? NativeReason, string[] ReleaseKeys, string[]? RecordsOnly, string Projection, string Manifest, byte[] Signature);
 
     internal static NativeReleaseTrustVectors Read() =>
         Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "native-release-trust-v1.json")));

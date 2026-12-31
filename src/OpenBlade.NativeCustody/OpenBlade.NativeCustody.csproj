@@ -3,7 +3,8 @@
   <!-- Production native custody: epochs, managed-mailbox custody, recovery,
        handback and history. Package trust is injected through
        INativePackageAuthenticator; this assembly carries no LocalDev trust
-       domain, broker, enrollment or Burn extraction code. -->
+       domain, broker or enrollment code. OpenBlade.NativePackages, which builds
+       on it, reads the packages. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
@@ -12,6 +13,7 @@
     <DefineConstants>$(DefineConstants);OPENBLADE_NATIVE_PACKAGE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="OpenBlade.NativePackages" />
     <InternalsVisibleTo Include="OpenBlade.Deployment" />
     <InternalsVisibleTo Include="OpenBlade.DeploymentBroker" />
     <InternalsVisibleTo Include="OpenBlade.DeploymentBroker.Tests" />
@@ -20,6 +22,7 @@
     <InternalsVisibleTo Include="OpenBlade.Service" />
     <InternalsVisibleTo Include="OpenBlade.Tray" />
     <InternalsVisibleTo Include="OpenBlade.LocalizationPreview" />
+    <InternalsVisibleTo Include="OpenBlade.NativeInventory.Tool" />
     <InternalsVisibleTo Include="OpenBlade.FirmwareSmoke" />
     <InternalsVisibleTo Include="OpenBlade.FirmwareSmoke.Tests" />
     <InternalsVisibleTo Include="OpenBlade.Tray.Tests" />

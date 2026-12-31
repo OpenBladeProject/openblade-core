@@ -3,6 +3,11 @@
 //! started Service publishes them before any request, a reading settles no
 //! pending write, and a battery value another program changed is reported.
 use super::one_shot::RECORD;
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    feature = "service-temporary-charge-v1"
+))]
+use super::tfc_release::{immediate_battery_view, source_battery};
 use super::*;
 use crate::discovery::performance::mutation_fixture::OneShotFault;
 use crate::installed::readiness::mailbox_read::control_readings::{BATTERY_WINDOW, INTERVAL};
@@ -461,6 +466,35 @@ async fn a_full_charge_that_ends_under_a_doubtful_write_is_not_external() {
         assert_eq!(status["externalChanges"], json!([]), "{status}");
         assert!(rig.storage.pending() && rig.storage.temporary_desired());
     }
+    rig.stop().await;
+}
+
+/// A charge the Service's own reading finds off while its cancel waits: the
+/// user who was told of the wait is no longer told so.
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    feature = "service-temporary-charge-v1"
+))]
+#[tokio::test]
+async fn a_waiting_cancel_whose_charge_is_read_off_is_no_longer_announced() {
+    const WAITS: &str = "OpenBlade tries again while the laptop runs on battery.";
+    let rig = Rig::new(MemoryFiles::default());
+    rig.port.state.lock().unwrap().control_readings = true;
+    started(&rig).await;
+    let on = battery_request(651, "setFullChargeOverride", json!(true));
+    assert_eq!(rig.request(on).await["result"]["status"], 1);
+    rig.custody.fresh_refuse.store(true, Ordering::Release);
+    source_battery(&rig);
+    origin_tick(&rig).await;
+    rig.custody.fresh_refuse.store(false, Ordering::Release);
+    let told = immediate_battery_view(&rig, Some(SID)).await;
+    assert!(told["message"].as_str().unwrap().contains(WAITS), "{told}");
+    rig.port.state.lock().unwrap().temporary_raw = 0;
+    observed(&rig, INTERVAL).await;
+    origin_tick(&rig).await;
+    let told = immediate_battery_view(&rig, Some(SID)).await;
+    assert!(!told["message"].as_str().unwrap().contains(WAITS), "{told}");
+    assert!(!rig.runtime.temporary_owned_for_tests());
     rig.stop().await;
 }
 

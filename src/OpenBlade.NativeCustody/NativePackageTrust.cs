@@ -7,8 +7,9 @@ namespace OpenBlade.NativeCustody;
 
 // Native custody authenticates packages only through an injected trust domain.
 // This assembly names both domains and holds the Release domain's built-in key
-// list, which is empty. The LocalDev domain lives in OpenBlade.Deployment, and a
-// release build still uses the refusing authenticator.
+// list, which is empty. The Release authenticator lives in OpenBlade.NativePackages
+// and the LocalDev one in OpenBlade.Deployment. A release build still uses the
+// refusing one.
 
 // A native package whose signed release a trust domain authenticated.
 [SupportedOSPlatform("windows")]
@@ -20,6 +21,8 @@ internal interface IAuthenticatedNativePackage : IDisposable
     // Release installation identity, as 32 lowercase hex digits.
     string Installation { get; }
     string SourceRevision { get; }
+    // The signed manifest's place in the one order of releases (NativePackageOrder).
+    long Sequence { get; }
     byte[] Manifest { get; }
     byte[] Signature { get; }
     byte[] Record { get; }
@@ -51,6 +54,9 @@ internal static class AuthenticatedNativePackageRoles
         })];
 }
 
+// What the signed manifest of a kept native package says about the package.
+internal sealed record NativeSignedRelease(string Installation, long Sequence, byte[] Manifest);
+
 internal sealed record ManagedServiceBuildIdentity(string Executable, string Closure, string Module);
 
 // The original signed managed upgrade a trust domain authenticated.
@@ -75,8 +81,14 @@ internal interface INativePackageAuthenticator
     // returned package holds it.
     Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature,
         byte[] projection, CancellationToken token);
-    // A cached managed upgrade under the domain's current enrollment.
+    // The signed manifest of a kept native package, authenticated without the package.
+    NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection);
+    // The cached managed upgrade that this computer enrolls now, under the
+    // domain's current enrollment.
     IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest);
+    // A cached managed upgrade that a run on this computer already enrolled. The
+    // caller compares it with that run's record.
+    IAuthenticatedManagedPackage OpenEnrolledManaged(WindowsNativeEpochFiles files, string digest);
     // A cached managed upgrade under the projection retained with its history.
     IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection);
     // True for this domain's own signature or manifest verification failures,
@@ -103,7 +115,11 @@ internal sealed class RefusingNativePackageAuthenticator : INativePackageAuthent
         package.Dispose();
         throw new NativePackageTrustRefusedException(Message);
     }
+    public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection) =>
+        throw new NativePackageTrustRefusedException(Message);
     public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
+        throw new NativePackageTrustRefusedException(Message);
+    public IAuthenticatedManagedPackage OpenEnrolledManaged(WindowsNativeEpochFiles files, string digest) =>
         throw new NativePackageTrustRefusedException(Message);
     public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
         throw new NativePackageTrustRefusedException(Message);

@@ -1895,12 +1895,13 @@ handoff directly, and its writes touch none of the one-shot controls.
 The feature adds the capability marker `service-one-shot-laptop-controls-v1`
 after keyboard lighting's. Both package readers refuse the feature and the
 marker by name ("One-shot laptop controls are not admitted for packaging.").
-Native keeps its record in its own custody store. A handback carries the
-entries that still block writes, and managed takes them into its own record
+Native keeps its record in its own custody store. Its document is managed's, with
+the run that made each request. A handback carries the
+entries once, and managed takes them into its own record
 ([thermal history](windows-rust-thermal-history.md#native-to-managed-handback)).
-Admission is blocked by the change from one native build to another: no build
-can open the owner directory over the record yet, so Setup refuses that install
-before it changes anything. The feature is source-reviewed and has not been run
+Setup installs a later native build over the record only if that build has the
+feature and the record's format, and nothing in the record is in doubt
+([how](windows-rust-thermal-history.md#keyboard-driver-mode-record-in-setup)). The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
 
 #### Firmware compatibility override
@@ -2355,7 +2356,11 @@ projections are in `service_status/observation.rs`.
 - An intent row whose save could not be confirmed, a journal that cannot be
   read and files of a roll that it does not explain name all three.
 - An uncertain GPU clock submission names Performance.
-- A latched lighting doubt names Lighting (3).
+- A lighting write in doubt names Lighting (3) for as long as it holds
+  automatic lighting back, also after a read
+  ([A lighting write in doubt](windows-native-lighting.md#a-lighting-write-in-doubt)).
+  It blocks nothing. The Agent's Windows power mode waits only for Performance
+  and its performance shortcut only for Performance and Fans, as managed's do.
 - A write that is still running, a failed save and a failed preparation name
   nothing: none is a submission in doubt. Writes stay blocked for the last two.
 
@@ -2377,9 +2382,9 @@ Differences from managed:
   from an inactive session but leaves these.
 - A row stays unsettled until a write reconciles it, so the member outlasts
   managed's, which an independent readback clears.
-- Lighting does not set `writesBlocked`, where managed folds it in. Native
-  resolves a lighting doubt only at the next lighting request, and a blocked
-  status would disable the controls that send one.
+- Lighting does not set `writesBlocked`, where managed folds it in. The user's
+  next lighting request is what ends a lighting doubt at the same power source,
+  and a blocked status would disable the controls that send one.
 - Managed keeps its published status while an observation is late, without a
   limit. Native shows clients the last completed observation for at most 30 s
   after it completed, and ends it at a session, suspend or resume notice (a

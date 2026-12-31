@@ -114,6 +114,10 @@ pass the property to the Service and to the Guardian and Capture that carry its
 references, and a reviewed LocalDev-channel exception to that guard, while
 release channels keep refusing both assemblies.
 
+The guard allows `OpenBlade.NativePackages.dll`, which holds the package readers and the
+Release trust domain. Every build installs it. A release does not use it yet, and its
+list of release keys is empty.
+
 Every other Service build uses `RefusingNativePackageAuthenticator`. It never
 enrolls a managed run, so a preserved build selection alone does not stop it,
 but it still resolves every retained native epoch, managed transfer and legacy

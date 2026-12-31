@@ -92,7 +92,31 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal Func<SetupCandidateServiceObservation, string, string, ISetupOriginalManagedProcess> RetainPredecessorProcess { get; set; } = WindowsSetupRetainedNativeLaunch.Capture;
     // Tests substitute private fixtures for the machine native and handoff stores.
     internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
-    internal Func<string, WindowsNativeEpochFiles> ReadNativeStore { get; set; } = WindowsNativeEpochFiles.OpenProductForReading;
+    internal Func<string, NativeStorePresence> ObserveNativeStore { get; set; } = root => WindowsNativeEpochFiles.ObserveStore(root, NativeStoreDeniedOwner.Setup);
+    // The managed Service's own order: the older store location is asked first.
+    internal Func<string, WindowsNativeEpochFiles> ReadNativeStore { get; set; } = root =>
+    {
+        WindowsNativeEpochFiles.RequireLegacyStoreAbsent();
+        return WindowsNativeEpochFiles.OpenProductForReading(root);
+    };
+    internal ManagedMailboxStorage ReadManagedHandoff { get; set; } = ManagedMailboxStorage.ProductForReading;
+    // The trust of the managed Service that this Setup installs.
+    internal INativePackageAuthenticator ManagedServiceTrust { get; set; } =
+#if OPENBLADE_NATIVE_STATUS_INTEGRATION
+        OpenBlade.Deployment.LocalDevNativePackageTrust.Default;
+#else
+        RefusingNativePackageAuthenticator.Instance;
+#endif
+    // A LocalDev Service has the LocalDev trust domain, and an ordinary LocalDev
+    // Setup does not. There a refused signature says nothing about the Service.
+    internal bool ManagedServiceTrustsMore { get; set; } =
+#if OPENBLADE_LOCAL_DEV_DEPLOYMENT && !OPENBLADE_NATIVE_STATUS_INTEGRATION
+        true;
+#else
+        false;
+#endif
+    internal Action<TimeSpan>? NativeRecordsWait { get; set; }
+    private NativeStorePresence nativeStore = NativeStorePresence.Absent;
     internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
         () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
@@ -275,9 +299,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
         }
         // Without a store there is nothing native, and nothing more is read.
-        NativeStorePresence store = priorNativeSelection is null
-            ? WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) : NativeStorePresence.Absent;
-        bool nativeService = store != NativeStorePresence.Absent && state is not null && await IsNativeServiceAsync(cancellationToken);
+        nativeStore = priorNativeSelection is null ? ObserveNativeStore(paths.NativeStoreDirectory) : NativeStorePresence.Absent;
+        bool nativeService = nativeStore != NativeStorePresence.Absent && state is not null && await IsNativeServiceAsync(cancellationToken);
         return new(
             new(state is not null, state == SetupServiceState.Running)
             {
@@ -286,7 +309,6 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                     : nativeService ? SetupServicePredecessorKind.UnopenedNative
                     : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
-                ManagedStartRefusal = DescribeManagedStartRefusal(store),
                 // Only a switch from managed. No managed Service ran since a
                 // native one took over, so an upgrade of that one skips this.
                 NativeSwitchRefusal = incomingMailbox is not null && priorNativeSelection is null && state is not null
@@ -324,18 +346,62 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
     }
 
-    private string? DescribeManagedStartRefusal(NativeStorePresence store) => store switch
+    // The managed Service reads the native records before it takes control, and
+    // does not start when it cannot accept them. Setup asks the same reader
+    // first (ManagedMailboxStartup.RequireAdmissible), so that it does not
+    // replace a version only to put it back. It stays out of three cases:
+    // without a store there is nothing to read; a store that Setup did not
+    // create, or whose owner nobody can read, says nothing about OpenBlade; and
+    // a Setup that installs a native version, or opened the store to retire
+    // one, has its own checks.
+    public async Task RequireManagedServiceCanStartAsync(CancellationToken cancellationToken)
     {
-        NativeStorePresence.Absent => null,
-        NativeStorePresence.DeletePending => WindowsNativeEpochFiles.StoreIsBeingDeleted(paths.NativeStoreDirectory).Message,
-        _ when HoldsFencingSelection() => "This installer cannot start OpenBlade on this computer. "
-            + "A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again.",
-        _ => null,
-    };
+        if (nativeStore is NativeStorePresence.Absent or NativeStorePresence.Foreign or NativeStorePresence.Unreadable) { return; }
+        if (nativeStore == NativeStorePresence.DeletePending)
+        { throw new InvalidOperationException(SetupStrings.Format(WindowsNativeEpochFiles.StoreIsBeingDeletedText, paths.NativeStoreDirectory)); }
+        if (selectedNativePackage is not null || selectedNativeTransaction is not null) { return; }
+        if (await Task.Run(() => DescribeUnreadNativeRecords(cancellationToken), cancellationToken) is { } refusal)
+        { throw new SetupNativeRecordsRefusedException(refusal); }
+    }
 
-    // A released Setup can replace or remove a native Service without retiring
-    // its epoch. Every managed Service then refuses to start. Only a selection
-    // that was read and checked says so; whatever cannot be read does not.
+    private string? DescribeUnreadNativeRecords(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Admit waits for a lock as long as the Service does.
+            return NativeCustodyAdmission.Admit<string?>(() =>
+            {
+                ManagedMailboxStartup.RequireAdmissible(
+                    () => ManagedMailboxNativeCustody.AcquireForReading(ReadNativeStore(paths.NativeStoreDirectory), ManagedServiceTrust), ReadManagedHandoff);
+                return null;
+            }, ManagedServiceTrust, NativeRecordsWait ?? (time =>
+            {
+                cancellationToken.WaitHandle.WaitOne(time);
+                cancellationToken.ThrowIfCancellationRequested();
+            }));
+        }
+        catch (NativeCustodyContentionException held)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), held);
+            return SetupStrings.Get("Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.");
+        }
+        catch (Exception refused) when (refused is NativeCustodyFenceException or Win32Exception)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), refused);
+            if (HoldsFencingSelection())
+            { return SetupStrings.Get("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again."); }
+            if (ManagedServiceTrustsMore && refused.InnerException is NativePackageTrustRefusedException) { return null; }
+            // Setup writes a log for the graphical installer, not when it is
+            // started on its own from a command line.
+            return progressReporter.WritesLog
+                ? SetupStrings.Get("This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.")
+                : SetupStrings.Get("This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.");
+        }
+    }
+
+    // Only chooses the text. A released Setup can replace or remove a native
+    // Service without retiring its epoch, and then that version's own installer
+    // is the way out.
     private bool HoldsFencingSelection()
     {
         try
@@ -343,7 +409,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             using var store = ReadNativeStore(paths.NativeStoreDirectory);
             return store.ReadCurrent() is { } selected && NativeEpochRecord.FencesManagedService(selected);
         }
-        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(HoldsFencingSelection), failure);
             return false;
@@ -465,7 +531,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             if (binding.RunDigest != NativeCanonical.Digest(runBytes) || binding.Installation != incoming.Installation)
             { throw new IOException("Managed predecessor installation/run differs from the authenticated incoming package."); }
             // The incoming package's trust domain authenticates its managed predecessor.
-            authenticated = incoming.Trust.OpenCachedManaged(files, binding.Package);
+            authenticated = incoming.Trust.OpenEnrolledManaged(files, binding.Package);
             if (authenticated.Installation != binding.Installation || authenticated.EnrollmentDigest != binding.Enrollment)
             { throw new IOException("Managed predecessor trust enrollment changed."); }
             var identity = authenticated.AuthenticateInstalled(paths.InstallDirectory);
