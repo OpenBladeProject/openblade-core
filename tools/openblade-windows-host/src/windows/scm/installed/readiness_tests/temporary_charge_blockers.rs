@@ -25,7 +25,8 @@ fn byte_reads(r: &Rig) -> usize {
     let port = r.port.state.lock().unwrap();
     port.sent.iter().filter(|x| (x.0, x.1) == (7, 0x8f)).count()
 }
-/// Unplugs, runs the origin tick and returns the published message.
+/// Unplugs, runs the origin tick on the frozen clock (`origin_tick`) and
+/// returns the published message.
 async fn unplug(r: &Rig) -> String {
     r.port.state.lock().unwrap().actual = 0;
     on_battery_notice(r).await
@@ -36,7 +37,7 @@ async fn on_battery_notice(r: &Rig) -> String {
         windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
         10,
     );
-    r.process_power_source().await.unwrap();
+    origin_tick(r).await;
     r.get().await["status"]["message"].as_str().unwrap().into()
 }
 
@@ -80,7 +81,8 @@ async fn an_automatic_cancel_names_what_blocks_it_as_managed_does() {
         r.port.state.lock().unwrap().temporary_raw = flags(&row);
         let message = unplug(&r).await;
         assert!(message.contains(refusal), "{message}");
-        assert!(message.contains("OpenBlade tries again"), "{message}");
+        assert!(message.contains("OpenBlade will try again"), "{message}");
+        assert!(!message.contains("Close other"), "{message}");
         assert!(!r.storage.pending());
         {
             let mut port = r.port.state.lock().unwrap();
@@ -134,7 +136,7 @@ async fn a_blocked_automatic_cancel_says_that_it_waits() {
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let message = on_battery_notice(&r).await;
     assert!(
-        message.contains("could not be turned off on battery. OpenBlade tries again"),
+        message.contains("could not be turned off on battery. OpenBlade will try again"),
         "{message}"
     );
     assert_eq!(r.port.state.lock().unwrap().writes, 1);

@@ -713,7 +713,7 @@ impl Runtime {
         if !status.one_shot_admitted(setting) {
             return Ok(OneShotReply::refused(UNAVAILABLE));
         }
-        let (storage, fresh) = match self.capture(&sid, caller.session, custody.clone()) {
+        let (storage, fresh) = match self.capture_request(&sid, caller.session, custody.clone()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(_) => return Ok(OneShotReply::refused(UNAVAILABLE)),
