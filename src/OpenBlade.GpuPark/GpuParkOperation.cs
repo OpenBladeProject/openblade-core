@@ -258,7 +258,10 @@ internal sealed class GpuParkOperation(
         {
             GpuParkRecords records = store.Read();
             IReadOnlyList<string> packages = platform.FindParkedPackages();
-            devices = records.Journal?.Devices ?? (packages.Count > 0 ? platform.FindParkedDevices() : []);
+            // Without a record, the kind of GPU still says which service its driver has.
+            devices = records.Journal?.Devices ?? (packages.Count > 0
+                ? [.. platform.FindParkedDevices().Select(device => device.IsGpu
+                    ? device with { OriginalService = gpuService } : device)] : []);
             // An operation that ended before its first change has nothing to put back.
             if (packages.Count == 0
                 && records.Journal?.Phase is GpuParkPhase.Preparing or GpuParkPhase.MeasuringNormal) { devices = []; }

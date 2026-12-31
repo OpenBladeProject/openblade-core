@@ -316,7 +316,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
             {
                 IReadOnlyList<string> hardware = DeviceNodes.ReadStrings(id, DeviceNodes.HardwareIds);
                 return new GpuParkDevice(id, hardware.Count > 0 ? hardware[0] : id, IsGpu(hardware),
-                    string.Empty, IsGpu(hardware) ? "nvlddmkm" : string.Empty, []);
+                    string.Empty, string.Empty, []);
             })];
 
     public virtual GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device)
