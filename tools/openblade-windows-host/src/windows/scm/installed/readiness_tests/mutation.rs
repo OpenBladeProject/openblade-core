@@ -71,6 +71,9 @@ mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_blockers.rs"]
 mod temporary_charge_blockers;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "temporary_charge_retry.rs"]
+mod tfc_cancel_retry;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -11000,7 +11003,7 @@ async fn tfc_v1_real_service_loop_battery_event_needs_no_subscriber_and_uses_res
 
 #[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
-async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_once() {
+async fn tfc_v1_battery_event_lost_logon_gives_the_cancel_up_and_a_controller_makes_it_wait() {
     for lose_logon in [true, false] {
         let r = Rig::new(MemoryFiles::default());
         r.get().await;
@@ -11021,6 +11024,7 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         );
         r.source.lock().await.process_power_source().await.unwrap();
         assert!(!r.storage.temporary_desired());
+        assert_eq!(r.runtime.temporary_owned_for_tests(), !lose_logon);
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         r.custody.lifecycle.ingress(
             windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
@@ -11029,11 +11033,16 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         r.source.lock().await.process_power_source().await.unwrap();
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         let status = r.get().await;
+        let expected = if lose_logon {
+            "OpenBlade will not try again"
+        } else {
+            "OpenBlade tries again"
+        };
         assert!(
             status["status"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("cancellation is paused"),
+                .contains(expected),
             "{status}"
         );
         r.stop().await;

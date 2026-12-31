@@ -181,9 +181,11 @@ async fn a_failed_source_cancel_returns_only_its_unsent_ids() {
         reserved[2..].iter().all(|id| !spent.contains(id)),
         "{spent:?}"
     );
-    assert!(!r.runtime.temporary_owned_for_tests());
+    // The cancel waits, and its IDs with it, until the user turns it off.
+    assert!(r.runtime.temporary_owned_for_tests());
     // The next mutation's Reader unpins the settled record's IDs.
     temporary(&r, 501, false).await;
+    temporary(&r, 502, false).await;
     let issued = read_every_round(&r).await;
     assert!(!issued.contains(&reserved[1]), "{issued:?}");
     assert!(reserved[2..].iter().all(|id| issued.contains(id)));
@@ -402,7 +404,7 @@ async fn an_unjoined_source_cancel_keeps_the_enables_pins() {
     assert!(queued(&r).iter().all(|id| !reserved.contains(id)));
 }
 
-// A cancel refused before any request leaves the reservation, and a release
+// A cancel given up before any request leaves the reservation, and a release
 // that storage then defers puts the enable back in its slot with its pins.
 // Once the release goes through, they are queued.
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -412,14 +414,14 @@ async fn a_deferred_release_keeps_the_enables_pins() {
     r.get().await;
     temporary(&r, 820, true).await;
     let reserved = cancel_ids(&r);
-    r.custody.fresh_refuse.store(true, Ordering::Release);
+    r.custody.authentication.store(2, Ordering::Release);
     r.files.release_fault.store(1, Ordering::Release);
     source_battery(&r);
     let _ = r.source.lock().await.process_power_source().await;
     assert!(r.runtime.release_only_for_tests());
     assert_eq!(r.port.pinned_transactions(&reserved), reserved);
     assert!(queued(&r).iter().all(|id| !reserved.contains(id)));
-    r.custody.fresh_refuse.store(false, Ordering::Release);
+    r.custody.authentication.store(1, Ordering::Release);
     r.files.release_fault.store(0, Ordering::Release);
     let _ = r.source.lock().await.process_power_source().await;
     assert!(!r.runtime.release_only_for_tests());
@@ -576,24 +578,28 @@ async fn a_fenced_source_cancel_that_sent_retries_once_with_fresh_pinned_ids() {
     r.stop().await;
 }
 
-// A fresh-ID retry fenced after it sent pauses like any other unconfirmed
-// cancel: the chain is bounded at the reserved IDs and one fresh set. Its
-// own pins return: its record never named them, so its retirement unpinned them.
+// Fresh-ID retries fenced after they sent are bounded, and none sends an ID
+// again. Their own pins return: no record named them, so their retirement
+// unpinned them.
 #[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
-async fn a_fenced_fresh_id_retry_that_sent_pauses() {
+async fn fenced_fresh_id_retries_that_sent_are_given_up_after_their_bound() {
     let (r, reserved) = spent_rig(MemoryFiles::default()).await;
     let writes = r.port.state.lock().unwrap().writes;
-    let since = sent_len(&r);
-    fenced_after_a_request(&r).await;
-    let fresh = sent_ids(&r, since);
-    assert!(
-        !fresh.is_empty() && fresh.iter().all(|id| !reserved.contains(id)),
-        "{fresh:?}"
-    );
-    assert!(!r.runtime.temporary_owned_for_tests());
-    assert!(!r.storage.temporary_desired());
-    assert!(r.port.pinned_transactions(&fresh).is_empty(), "{fresh:?}");
+    let mut spent = reserved.clone();
+    for attempt in 2..=5 {
+        let since = sent_len(&r);
+        fenced_after_a_request(&r).await;
+        let fresh = sent_ids(&r, since);
+        assert!(
+            !fresh.is_empty() && fresh.iter().all(|id| !spent.contains(id)),
+            "{fresh:?}"
+        );
+        assert_eq!(r.runtime.temporary_owned_for_tests(), attempt < 5);
+        assert_eq!(r.storage.temporary_desired(), attempt < 5);
+        assert!(r.port.pinned_transactions(&fresh).is_empty(), "{fresh:?}");
+        spent.extend(fresh);
+    }
     let reads = r.port.state.lock().unwrap().temporary_reads;
     for _ in 0..3 {
         source_battery(&r);

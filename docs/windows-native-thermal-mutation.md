@@ -223,57 +223,56 @@ fences its tick. Every guard pins the epoch it captured and refuses once it
 moves, so `battery_source_event` rereads the epoch after a refused capture or
 authorization. A refusal while a later notice holds the epoch, or while low
 power holds none, claims nothing, and the newer epoch makes the next tick read
-the source again; a suspend is retried after resume. After the claim, the
+the source again; a suspend is retried after resume. A refusal at the tick's own
+epoch claims nothing either, and the cancel waits (below). After the claim, the
 worker's own per-write admission can fail the same way. The claim
 (`TemporaryClaim`) takes the owner, which it marks abandoned, and its intent,
 and records the cancellation reservation it leaves in place. A fenced attempt
-gives the claim back for the next tick in one of two ways. An attempt proven
-to have sent nothing (its worker joined, and either never began the steps
-that send the cancel's IDs or left every one of them held in the transaction
-pool, `Transactions::unsent`) is rolled back: the rollback puts back exactly
-what the claim took, or nothing. It refuses over a newer owner or intent,
-after an independent read found the charge off since its confirmed positive,
-over quarantined or unsettled storage, and once the reservation the claim saw
-was spent or replaced. An attempt that sent some of the reserved IDs is
-restored for a fresh-ID retry instead, as described next. Each fenced retry
-needs a newer epoch, and only an SCM notice advances one, so those retries
-never outnumber notices. An attempt that sent nothing at the tick's own epoch
-while its fresh admission still holds, such as one whose write port failed to
-open, is rolled back the same way at most twice per enable
-(`UNSENT_CANCEL_RETRIES`), and the tick's coalescing mark is cleared so the
-next tick reads the source again. A refused admission at the tick's own
-epoch, and a third such attempt, pause the cancel with its warning. A
-rolled-back retry reuses the enable's reserved cancel IDs. The
-enable keeps those IDs pinned until it settles: it has left every owner slot,
-any claim on it is decided and its cancel has joined
+gives the claim back for the next tick in one of two ways. An attempt proven to
+have sent nothing (its worker joined, and either never began the steps that send
+the cancel's IDs or left every one of them held in the transaction pool,
+`Transactions::unsent`) is rolled back: the rollback puts back exactly what the
+claim took, or nothing. It refuses over a newer owner or intent, after an
+independent read found the charge off since its confirmed positive, over
+quarantined or unsettled storage, and once the reservation the claim saw was
+spent or replaced. An attempt that sent some of the reserved IDs is restored for
+a fresh-ID retry instead, as described next. Each fenced retry needs a newer
+epoch, and only an SCM notice advances one, so those retries never outnumber
+notices. An attempt that sent nothing at the tick's own epoch while its fresh
+admission still holds, such as one whose write port failed to open, is rolled
+back the same way at most twice per enable (`AT_ONCE`), and the tick's
+coalescing mark is cleared so the next tick reads the source again. Any other
+attempt that submitted no setter waits. A rolled-back retry reuses the enable's
+reserved cancel IDs. The enable keeps those IDs pinned until it settles: it has
+left every owner slot, any claim on it is decided and its cancel has joined
 (`BatteryPermit::settle_pins`).
 
-The pool never issues an ID again once it was sent without a correlated
-reply, because a retry could then accept the first attempt's late reply. A
-restarted Service also quarantines, from the journal's active tail, a
-still-live enable's `cancel_ids` and the newest temporary-charge request's
-IDs. As far as its limit allows, it adds earlier `superseded_ids` sets (see
-[thermal history](windows-rust-thermal-history.md)). So a
-fenced attempt that sent some of the reserved IDs is retried with fresh ones
-instead, when it joined, journaled no submission intent and was not
-confirmed. `TemporaryClaim::roll_back_spent` puts the owner and intent back
-under the same conditions as the unsent rollback, and storage
-(`Storage::restore_spent_claim`) admits it only on settled, unquarantined
-storage with no newer intent, when the attempt journaled nothing and left the
-reservation unchanged, or its last row is its own known-not-submitted 6. It
-replaces the spent reservation with the fresh-ID retry's
-(`retry_capacity`, for the same enable) and marks the enable
-`cancel_spent`. Every later automatic cancel of that enable draws its IDs
-from the pool the way the enable drew the reserved ones
+The pool never issues an ID again once it was sent without a correlated reply,
+because a retry could then accept the first attempt's late reply. A restarted
+Service also quarantines, from the journal's active tail, a still-live enable's
+`cancel_ids` and the newest temporary-charge request's IDs. As far as its limit
+allows, it adds earlier `superseded_ids` sets (see
+[thermal history](windows-rust-thermal-history.md)). So a fenced attempt that
+sent some of the reserved IDs is retried with fresh ones instead, when it
+joined, journaled no submission intent and was not confirmed.
+`TemporaryClaim::roll_back_spent` puts the owner and intent back under the same
+conditions as the unsent rollback, and storage (`Storage::restore_spent_claim`)
+admits it only on settled, unquarantined storage with no newer intent, when the
+attempt journaled nothing and left the reservation unchanged, or its last row is
+its own known-not-submitted 6. It replaces the spent reservation with the
+fresh-ID retry's (`retry_capacity`, for the same enable), and the enable counts
+the attempt (`CancelRetry::record_sent`). Every later automatic cancel of that
+enable draws its IDs from the pool the way the enable drew the reserved ones
 (`Reader::reserve_retained_pair`), and its record names the reserved IDs it
 replaces in `superseded_ids` (see
 [thermal history](windows-rust-thermal-history.md#temporary-charge-source-cancellation-ids)).
-The Reader hands those IDs to the record once it names them (`retain`), and
-the attempt settles them once it has joined; until then its retirement unpins
-them. A fresh-ID attempt that is itself fenced after it sent anything pauses
-like any other unconfirmed cancel, so one enable sends at most two ID sets,
-and the journal refuses a second superseding request. An attempt that read
-the charge off has independent evidence, so it is not restored either way.
+The Reader hands those IDs to the record once it names them (`retain`), and the
+attempt settles them once it has joined; until then its retirement unpins them.
+A fresh-ID attempt that ends without a setter can be repeated the same way with
+other fresh IDs, until one journals its own Prepared row: the journal refuses a
+second superseding request. One enable's cancels send at most five times
+(`SENT_LIMIT`). An attempt that read the charge off has independent evidence, so
+it is not restored either way.
 
 An enable's cancellation reservation covers the retry: the larger of the
 cancel's four rows and its Prepared and known-not-submitted rows followed by
@@ -285,8 +284,45 @@ So of the 40 authorizations in each window map, the 7 before the first
 request (the 07/8C power read) are retried with the reserved IDs and the 21
 after it are retried with fresh IDs. The 2 after the submission intent
 (progress 70) was journaled pause, even when the setter's pre-send checkpoint
-refused, and the 10 after the setter was sent are never replayed. A refusal
-at the tick's own epoch still claims the cancel once and pauses it.
+refused, and the 10 after the setter was sent are never replayed.
+
+A cancel that sent no setter and is not repeated at the next tick waits
+(`cancel_retry`): a competing controller, a locked or other console session, an
+adapter reading that is unclassified or still external after the unplug, or
+another setting in the Power Mode Control byte. Battery evidence has already
+ended the user's wish, and the desired state stays that way. The enable keeps
+its ownership, its reserved cancel IDs and its journal room, so every other
+writer still leaves room for the cancel. The warning is published once and says
+what the user can do. The cancel is tried again
+
+- at the next power, session or resume notice that finds the laptop on battery;
+  and
+- while it stays on battery, 15 seconds after an attempt that sent nothing. An
+  attempt that sent doubles that pause: 15, 30, 60 and 120 seconds. An attempt
+  that is not admitted reads no firmware and uses no transaction ID, so it is
+  not counted.
+
+Each attempt takes the full fresh admission. The wait ends as follows:
+
+| Event | Result |
+|---|---|
+| The cancel is confirmed, or the charge is read off | The warning goes away and the reservation is released |
+| The setter's result is uncertain | Paused and never replayed; the journal is reconciled read-only |
+| Five attempts sent, or a fresh-ID attempt journaled Prepared and failed | Given up: the warning says that OpenBlade will not try again |
+| The user turns the charge off, on either power source | One setter; nothing is left to cancel |
+| The user turns the charge on again on external power | The new charge replaces the old wait; its own cancel ends it at the next unplug |
+| External power | No attempt and no firmware read until the next unplug |
+| Suspend and low power | No attempt; the resume tries at once |
+| Another setting's write is in doubt | No attempt until the journal is reconciled; the status names that write |
+| Another session at the console | Waits; the return of the session that enabled the charge tries again |
+| Another user or session is admitted for a change | Given up, so that user is not refused behind it |
+| The enabling logon, its store or the Service's owner generation is gone | Given up |
+| Stop, a crash or a restart | Nothing is written; the charge stays on until the user turns it off, since the reserved IDs are no authority for a new process |
+
+Managed ends the charge at its next transition on either power source. Native
+does not on external power, because its journal admits an automatic cancel
+only with a Battery reading. The warning therefore asks the user to turn the
+charge off if they plug in first.
 
 The order of the intent row and the setter's checkpoint stays as it is:
 checkpoint, row 70, then the setter's own pre-send checkpoint, then the send.
@@ -1911,14 +1947,12 @@ managed for every byte that blocks. Either read of the operation can refuse, and
 neither submits anything. The automatic cancel on battery power publishes the
 same text in the status message, as managed does. If its first read shows that
 the charge is already off, nothing is left to cancel: with another setting on it
-writes no row and reports no refusal. Three differences remain:
+writes no row and reports no refusal. A refused one waits,
+as above. Two differences remain:
 
 - Managed reports a requested change that is already in effect as unchanged,
   whatever else is on. Native's journal admits only a baseline of `00` or `04`,
   so it refuses that request too, with the same text.
-- After a refused automatic cancel managed tries again at the next power change.
-  Native ends the charge's ownership, as after any other refused cancel, so
-  the user cancels the charge once the other setting is off.
 - Once Windows reports battery power, native refuses a request to start a full
   charge because its admission is lost, before it can check the request. It
   replies Blocked, `Battery result lost original caller/owner admission; durable
