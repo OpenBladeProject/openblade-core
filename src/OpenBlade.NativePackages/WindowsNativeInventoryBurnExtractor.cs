@@ -40,6 +40,9 @@ internal static class WindowsNativeInventoryBurnExtractor
     private const int MaxManifest = MiB;
     internal const int MaxCertificateTable = MiB;
     private const int CertificateAlignment = 8;
+    // With the signature of the engine and that of the whole file.
+    internal const int MaxBundle = MaxStub + MaxUxCabinet + MaxAttachedCabinet
+        + 2 * (MaxCertificateTable + CertificateAlignment - 1);
     private const int CertificateHeaderSize = 8;
     private const string SeparateLayoutRule = @"A file in payload\native selects the separate native layout, "
         + "which needs exactly the inventory and the roles it lists in that folder.";
@@ -99,8 +102,7 @@ internal static class WindowsNativeInventoryBurnExtractor
                 _ => throw new ArgumentOutOfRangeException(nameof(profile)),
             };
             long length = snapshot.Length;
-            if (length < 64 || length > MaxStub + MaxUxCabinet + MaxAttachedCabinet
-                + 2 * (MaxCertificateTable + CertificateAlignment - 1))
+            if (length is < 64 or > MaxBundle)
             {
                 throw Invalid("The Burn snapshot length is outside the fixture bounds.");
             }
@@ -279,8 +281,24 @@ internal static class WindowsNativeInventoryBurnExtractor
             throw Invalid("The signed Burn certificate ranges are inconsistent.");
         }
 
-        return new(pe, headers.PEHeaderStartOffset, (int)stubEnd, (int)ux, (int)attached, new(metadata.Slice(8, 16)),
+        BundleParts bundle = new(pe, headers.PEHeaderStartOffset, (int)stubEnd, (int)ux, (int)attached, new(metadata.Slice(8, 16)),
             engineChecksum, (int)engineOffset, (int)engineSize);
+        // The signatures leave Burn's sizes as they are, so a changed size must not move the end of the bundle.
+        RequireCabinet(snapshot, bundle.Stub, bundle.UxSize);
+        RequireCabinet(snapshot, bundle.AttachedOffset, bundle.AttachedSize);
+        return bundle;
+    }
+
+    // Burn's section and the cabinet's own header must name the same size. BurnFixtureCabinet checks the rest.
+    private static void RequireCabinet(Stream snapshot, int offset, int size)
+    {
+        Span<byte> header = stackalloc byte[12];
+        snapshot.Position = offset;
+        snapshot.ReadExactly(header);
+        if (!header[..4].SequenceEqual("MSCF"u8) || U32(header, 8) != size)
+        {
+            throw Invalid("A Burn cabinet header is not where the Burn section says, or gives another size.");
+        }
     }
 
     internal static bool IsCertificateTableSize(long size) => size is > CertificateHeaderSize and <= MaxCertificateTable;

@@ -15,9 +15,8 @@ internal sealed record InstallerTrailer(Stream Bundle, byte[] Manifest, byte[] S
     private const int SignatureBytes = OpenBladeSignedReleaseVerifier.P1363SignatureBytes;
     private const int MagicOffset = 16;
     private const int CertificateAlignment = 8;
-    private const long MaximumFileBytes = OpenBladeReleaseManifestCodec.MaximumInstallerBytes
-        + OpenBladeReleaseManifestCodec.MaximumManifestBytes + SignatureBytes + FooterBytes
-        + CertificateAlignment - 1 + WindowsNativeInventoryBurnExtractor.MaxCertificateTable;
+    private const int MaximumFileBytes = WindowsNativeInventoryBurnExtractor.MaxBundle
+        + OpenBladeReleaseManifestCodec.MaximumManifestBytes + SignatureBytes + FooterBytes;
 
     internal static ReadOnlySpan<byte> Magic => "OPENBLADE-REL\r\n\x1a"u8;
 
@@ -115,8 +114,8 @@ internal sealed record InstallerTrailer(Stream Bundle, byte[] Manifest, byte[] S
         private const int SecurityDirectory = 144, SecurityDirectoryBytes = 8;
         private long position;
 
-        public override bool CanRead => true;
-        public override bool CanSeek => true;
+        public override bool CanRead => installer.CanRead;
+        public override bool CanSeek => installer.CanSeek;
         public override bool CanWrite => false;
         public override long Length => length;
         public override long Position
@@ -129,13 +128,17 @@ internal sealed record InstallerTrailer(Stream Bundle, byte[] Manifest, byte[] S
             }
         }
 
-        public override long Seek(long offset, SeekOrigin origin) => Position = offset + origin switch
+        public override long Seek(long offset, SeekOrigin origin)
         {
-            SeekOrigin.Begin => 0,
-            SeekOrigin.Current => position,
-            SeekOrigin.End => length,
-            _ => throw new ArgumentOutOfRangeException(nameof(origin)),
-        };
+            long target = offset + origin switch
+            {
+                SeekOrigin.Begin => 0,
+                SeekOrigin.Current => position,
+                SeekOrigin.End => length,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+            };
+            return target < 0 ? throw new IOException("A position before the start of the installer is not possible.") : position = target;
+        }
 
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Formats.Asn1;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using OpenBlade.NativeCustody;
@@ -12,6 +13,7 @@ namespace OpenBlade.Deployment.Tests;
 public sealed class InstallerTrailerTests : IDisposable
 {
     private const string Version = "65535.1.2.3";
+    private const int BurnSection = 512;
     private const string None = "no trailer", Damaged = "damaged", Accepted = "accepted";
     private static readonly byte[] Bare = WindowsNativeInventoryBurnExtractorTests.ManagedOnlyBundle(new Dictionary<string, byte[]>
     {
@@ -125,9 +127,13 @@ public sealed class InstallerTrailerTests : IDisposable
         Assert.Equal(bundle[^2], trailer.Bundle.ReadByte());
         Assert.Equal(bundle.Length, trailer.Bundle.Seek(1, SeekOrigin.Current));
         Assert.Equal(-1, trailer.Bundle.ReadByte());
+        Assert.Throws<IOException>(() => trailer.Bundle.Seek(-1, SeekOrigin.Begin));
+        Assert.Equal(bundle.Length, trailer.Bundle.Position);
         trailer.Bundle.Seek(5, SeekOrigin.End);
         Assert.Equal(-1, trailer.Bundle.ReadByte());
+        Assert.True(trailer.Bundle.CanRead && trailer.Bundle.CanSeek);
         trailer.Bundle.Dispose();
+        Assert.False(trailer.Bundle.CanRead || trailer.Bundle.CanSeek);
         Assert.False(stream.CanRead);
     }
 
@@ -213,6 +219,39 @@ public sealed class InstallerTrailerTests : IDisposable
         }
     }
 
+    // A size in Burn's section that also covers the trailer would make the file look like an installer without one.
+    // The signed engine's own place already refuses another UX size.
+    [Theory]
+    [InlineData(false, 48, false)]
+    [InlineData(false, 48, true)]
+    [InlineData(false, 52, false)]
+    [InlineData(false, 52, true)]
+    [InlineData(true, 36, false)]
+    [InlineData(true, 36, true)]
+    [InlineData(true, 52, false)]
+    [InlineData(true, 52, true)]
+    public async Task ASizeThatCoversTheTrailerIsDamage(bool signedEngine, int size, bool signedOutside)
+    {
+        byte[] bundle = Bundle(signedEngine), trailer = Trailer(bundle), file = [.. bundle, .. trailer];
+        int field = BurnSection + size;
+        file = With(file, field, BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(field)) + trailer.Length);
+        Assert.Equal(Damaged, await Outcome(signedOutside ? authenticode.Sign(file) : file));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BothCabinetsMustBeWhereBurnRecordsThem(bool signedEngine)
+    {
+        byte[] bundle = Bundle(signedEngine), file = [.. bundle, .. Trailer(bundle)];
+        var parts = WindowsNativeInventoryBurnExtractor.ReadParts(new MemoryStream(bundle), bundle.Length);
+        foreach (int cabinet in new[] { parts.Stub, parts.AttachedOffset })
+        {
+            Assert.Equal(Damaged, await Outcome(Changed(file, cabinet)));
+            Assert.Equal(Damaged, await Outcome(Changed(file, cabinet + 8)));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -294,12 +333,43 @@ public sealed class InstallerTrailerTests : IDisposable
         Assert.Equal(Damaged, await Outcome(With(file, directory + 4, size + 8)));
         Assert.Equal(Damaged, await Outcome(With(file, table, size + 8)));
 
-        // A certificate table has at most 1 MiB, also when everything else in it is in order.
-        byte[] large = With([.. file, .. new byte[(1 << 20) + 8 - size]], directory + 4, (1 << 20) + 8);
-        Assert.Equal(Damaged, await Outcome(With(large, table, (1 << 20) + 8)));
+        // A certificate table has at most 1 MiB, also when everything in it is in order.
+        const int limit = 1 << 20;
+        Assert.Equal(Accepted, await Outcome(WithTable(limit)));
+        Assert.Equal(Damaged, await Outcome(WithTable(limit + 8)));
+        // No DER: another tag, and a length without its bytes.
+        Assert.Equal(Damaged, await Outcome(Changed(file, table + 8)));
+        Assert.Equal(Damaged, await Outcome(Changed(file, table + 9, 0x7F)));
 
-        // The directory cannot be trusted in a header of another form.
-        Assert.Equal(Damaged, await Outcome(With(file, header + 108, 5)));
+        byte[] WithTable(int bytes)
+        {
+            // The filler leaves 31 bytes for the DER around it, 8 for the record's header and 1 zero.
+            var writer = new AsnWriter(AsnEncodingRules.DER);
+            using (writer.PushSequence())
+            {
+                writer.WriteObjectIdentifier("1.2.840.113549.1.7.2");
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true)))
+                using (writer.PushSequence()) { writer.WriteOctetString(new byte[bytes - 40]); }
+            }
+
+            byte[] message = writer.Encode();
+            Assert.Equal(1, bytes - 8 - message.Length);
+            byte[] record = new byte[bytes];
+            file.AsSpan(table, 8).CopyTo(record);
+            message.CopyTo(record, 8);
+            return With([.. file[..table], .. With(record, 0, bytes)], directory + 4, bytes);
+        }
+    }
+
+    // The directory cannot be trusted in a header of another form.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOuterSignatureNeedsTheUsualHeader(bool signedEngine)
+    {
+        byte[] bundle = Bundle(signedEngine), file = authenticode.Sign([.. bundle, .. Trailer(bundle)]);
+        Assert.Equal(Accepted, await Outcome(file));
+        Assert.Equal(Damaged, await Outcome(With(file, ThrowawayAuthenticode.OptionalHeader(file) + 108, 5)));
     }
 
     // An outer signature replaces the checksum. If it was not zero before, the signed hash does not come back.
@@ -371,6 +441,30 @@ public sealed class InstallerTrailerTests : IDisposable
         // It never replaces a file, also not its own.
         Assert.Equal(1, Write(Path.Combine(root, "bundle.exe"), manifest, signature).Exit);
         Assert.Equal(written, File.ReadAllBytes(Output));
+        Assert.Equal(4, Directory.GetFiles(root).Length);
+    }
+
+    // The output has its name only when it is complete, also when the process is stopped halfway.
+    [Fact]
+    public void TheToolGivesTheOutputItsNameLast()
+    {
+        using var named = new ManualResetEventSlim();
+        var events = new System.Collections.Concurrent.ConcurrentQueue<(WatcherChangeTypes Change, string? Name)>();
+        using var watcher = new FileSystemWatcher(root, "*OpenBlade-Setup.exe*") { NotifyFilter = NotifyFilters.FileName };
+        void Seen(object? _, FileSystemEventArgs change)
+        {
+            events.Enqueue((change.ChangeType, change.Name));
+            if (change.Name == Path.GetFileName(Output)) { named.Set(); }
+        }
+
+        watcher.Created += Seen;
+        watcher.Renamed += Seen;
+        watcher.EnableRaisingEvents = true;
+        byte[] manifest = Manifest(Bare);
+        var (exit, text) = Write(Put("bundle.exe", Bare), manifest, key.Sign(manifest));
+        Assert.True(exit == 0, text);
+        Assert.True(named.Wait(TimeSpan.FromSeconds(30)));
+        Assert.Equal(WatcherChangeTypes.Renamed, events.Single(change => change.Name == Path.GetFileName(Output)).Change);
     }
 
     [Fact]
@@ -383,6 +477,7 @@ public sealed class InstallerTrailerTests : IDisposable
             Assert.Equal(1, exit);
             Assert.Contains(reason, text, StringComparison.Ordinal);
             Assert.False(File.Exists(Output));
+            Assert.Equal(3, Directory.GetFiles(root).Length);
         }
 
         const string bare = "nothing behind it and no signature of the whole file";
@@ -396,7 +491,7 @@ public sealed class InstallerTrailerTests : IDisposable
         Refuse(Bare, "between 1 and 4096 bytes", new byte[4097]);
         Refuse(Bare, "between 1 and 64 bytes", signature: []);
         Refuse(Bare, "between 1 and 64 bytes", signature: new byte[65]);
-        Refuse(Bare, "does not", signature: new byte[63]);
+        Refuse(Bare, "exactly 64 bytes", signature: new byte[63]);
         Refuse(Bare, "manifest", "{}"u8.ToArray());
     }
 
@@ -406,11 +501,14 @@ public sealed class InstallerTrailerTests : IDisposable
     {
         const int cabinet = 64 << 20, allowed = 2 << 20;
         int start = WindowsNativeInventoryBurnExtractor.ReadParts(new MemoryStream(Bare), Bare.Length).AttachedOffset;
-        string source = Put("large.exe", With(Bare[..start], 512 + 52, cabinet));
+        string source = Put("large.exe", With(Bare[..(start + 12)], BurnSection + 52, cabinet));
         string sha256;
         using (FileStream large = new(source, FileMode.Open, FileAccess.ReadWrite))
         {
             large.SetLength(start + (long)cabinet);
+            large.Position = start + 8;
+            large.Write(BitConverter.GetBytes(cabinet));
+            large.Position = 0;
             sha256 = Convert.ToHexStringLower(SHA256.HashData(large));
         }
 
