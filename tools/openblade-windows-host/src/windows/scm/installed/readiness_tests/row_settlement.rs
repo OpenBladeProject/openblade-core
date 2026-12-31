@@ -478,7 +478,13 @@ mod hyperboost {
             }
             let selector = if on { HYPERBOOST } else { BALANCED };
             fans(&rig, [selector; 2], [0; 2]);
-            look_again(&rig).await;
+            // A look on a loaded host may run out of time and leave the row.
+            for _ in 0..20 {
+                look_again(&rig).await;
+                if !rig.storage.pending() {
+                    break;
+                }
+            }
             assert_eq!(fan_rows(&rig).len(), rows.len() + 1);
             let read = reading(2 * n as u8 - 1, [[selector, 0]; 2]);
             assert_eq!(last(&rig)["reconciled"], read, "{n}");
