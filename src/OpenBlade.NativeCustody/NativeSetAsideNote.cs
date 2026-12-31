@@ -14,6 +14,7 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
     private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
     private const string Unfinished = "Setup has not finished setting the damaged native records aside. Run Setup again.";
 
+    internal static bool IsTime(string value) => DateTime.TryParseExact(value, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     internal byte[] Encode() => NativeCanonical.Lines(Header, Id, Time, Reason);
     internal byte[] EncodeDone() => NativeCanonical.Lines(DoneHeader, Id, NativeCanonical.Digest(Encode()));
 
@@ -34,7 +35,7 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
         }
         catch (InvalidDataException error) { throw new IOException(Unfinished, error); }
         if (!NativeCanonical.IsHex(note.Id, 32) || string.IsNullOrWhiteSpace(note.Reason)
-            || !DateTime.TryParseExact(note.Time, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+            || !IsTime(note.Time)
             || !done.AsSpan().SequenceEqual(note.EncodeDone()))
         { throw new IOException(Unfinished); }
         return note;

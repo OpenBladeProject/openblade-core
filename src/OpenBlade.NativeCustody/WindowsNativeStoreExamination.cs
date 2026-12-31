@@ -174,7 +174,7 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
         var epochs = new SortedSet<string>(StringComparer.Ordinal);
         foreach (string name in names)
         {
-            if (name is "writer.lock" or Owner) { continue; }
+            if (name is "writer.lock" or Owner or NativeSetAsideNote.FileName or NativeSetAsideNote.DoneFileName) { continue; }
             if (name == "root.bin") { _ = Look(name, [], "NativeRoot"); }
             else if (name == "current.bin") { _ = Look(name, [], "NativeEpoch"); }
             else if (name.Length == 36 && name[^6] == '-' && name[^5] is >= '0' and <= '3' && Numbered(name[..^6] + ".bin", "selection-") is not null)
@@ -183,6 +183,10 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
             else if (name.EndsWith(".reserved", StringComparison.Ordinal) && NativeCanonical.IsHex(name[..^9], 32)) { Reservation(name); }
             else { See(name, NativeSight.UnknownName); }
         }
+        // The first note alone is a move that Setup has not finished, which is no damage.
+        var done = Find(NativeSetAsideNote.DoneFileName, [], "NativeSetAsideDone");
+        var begun = Find(NativeSetAsideNote.FileName, done is { Whole: true } ? [done.Fields[1]] : [], "NativeSetAside");
+        _ = Fits(done, f => begun is not { Whole: true } || f[0] == begun.Fields[0]);
         var selected = selections.Values.OfType<Record>().Where(record => record.Whole).ToLookup(record => record.Fields[1], StringComparer.Ordinal);
         Predecessors(selected.SelectMany(records => records));
         foreach (string epoch in epochs.Union(selected.Select(records => records.Key)).Order(StringComparer.Ordinal))

@@ -1184,7 +1184,8 @@ order:
 
 An error that is none of these is not turned into an answer; it stays an error.
 What a crash can leave of a version that was never selected is no damage, because
-Setup clears it. The answer also says whether a run may still be open and whether
+Setup clears it. `set-aside.bin` alone is a move that Setup has not finished; that
+is no damage either. The answer also says whether a run may still be open and whether
 a Fan Stop reservation exists, for the step that will offer to set records aside.
 
 Some damage cannot be proven, and the answer is then `NotProven`: a journal that

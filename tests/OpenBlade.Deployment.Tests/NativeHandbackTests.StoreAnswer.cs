@@ -143,7 +143,43 @@ public sealed partial class NativeHandbackTests
             records.Add("OpenBlade." + guardian, []);
             Assert.Equal(NativeSight.UnknownFormat, NativeRecordFormat.Look(NativeCanonical.Lines("OpenBlade." + guardian, "word"), guardian[..^3]).Sight);
         }
+        // Setup's two notes do not lie beside a version that runs.
+        records.Add("OpenBlade.NativeSetAside.v1", []); records.Add("OpenBlade.NativeSetAsideDone.v1", []);
         Assert.Equal(NativeRecordFormat.KnownForTests.Order(StringComparer.Ordinal), records.Keys.Order(StringComparer.Ordinal));
+    }
+
+    // Setup's two notes about records that it set aside are records as well.
+    [Fact]
+    public void ANoteOfAMoveIsDamagedLikeAnyOtherRecord()
+    {
+        using var roots = new NativeFixtureRoots();
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        const string first = NativeSetAsideNote.FileName, second = NativeSetAsideNote.DoneFileName;
+        var note = new NativeSetAsideNote(new string('a', 32), "2026-12-30T10:00:00Z", "damaged:Retired.bin");
+        NativeStoreAnswer With(byte[]? begun, byte[]? done)
+        {
+            foreach (var (name, bytes) in new[] { (first, begun), (second, done) })
+            {
+                string path = Path.Combine(files.Root, name);
+                if (bytes is null) { File.Delete(path); } else { File.WriteAllBytes(path, bytes); }
+            }
+            return Examine(files);
+        }
+        byte[] one = note.Encode(), two = note.EncodeDone();
+        AssertAnswer("NotProven   None", With(one, two));
+        AssertAnswer("NotProven   None", With(one, null));
+        AssertAnswer($"Damaged {first} Gone None", With(null, two));
+        AssertAnswer($"Damaged {first} Differs None", With((note with { Reason = "other" }).Encode(), two));
+        AssertAnswer($"Damaged {second} Broken None", With(one, NativeCanonical.Lines("OpenBlade.NativeSetAsideDone.v1", new string('b', 32), NativeCanonical.Digest(one))));
+        foreach (var bad in new[] { note with { Id = "0123" }, note with { Time = "yesterday" }, note with { Reason = " " } })
+        { AssertAnswer($"Damaged {first} Broken None", With(bad.Encode(), null), bad.ToString()); }
+        AssertAnswer($"AnotherVersion {first} UnknownFormat None", With(NativeCanonical.Lines("OpenBlade.NativeSetAside.v2", note.Id, note.Time, note.Reason), two[..20]));
+        AssertAnswer($"AnotherVersion {second} UnknownFormat None", With(one[..20], NativeCanonical.Lines("OpenBlade.NativeSetAsideDone.v2", note.Id)));
+        for (int length = 0; length < one.Length; length++) { Assert.Equal((NativeStoreVerdict.Damaged, first), Of(With(one[..length], two))); Assert.Equal((NativeStoreVerdict.Damaged, first), Of(With(one[..length], null))); }
+        for (int length = 0; length < two.Length; length++) { Assert.Equal((NativeStoreVerdict.Damaged, second), Of(With(one, two[..length]))); }
+        Assert.Equal((NativeStoreVerdict.Damaged, first), Of(With(new byte[one.Length], two)));
+        Assert.Equal((NativeStoreVerdict.Damaged, second), Of(With(one, new byte[two.Length])));
+        static (NativeStoreVerdict, string?) Of(NativeStoreAnswer answer) => (answer.Verdict, answer.File);
     }
 
     private static Exception? ReaderRefuses(Ended ended) => Xunit.Record.Exception(() =>
@@ -361,7 +397,7 @@ public sealed partial class NativeHandbackTests
             var restored = new System.Security.AccessControl.FileSecurity(); restored.SetSecurityDescriptorBinaryForm(access, System.Security.AccessControl.AccessControlSections.Access); entry.SetAccessControl(restored);
         }
 
-        foreach (string file in new[] { "later.bin", "set-aside.bin", Path.Combine(epoch, "later.bin"), Path.Combine(epoch, "app", "OpenBlade.Later.exe"), Path.Combine(epoch, "attempts", "later-1-1.bin"),
+        foreach (string file in new[] { "later.bin", Path.Combine(epoch, "later.bin"), Path.Combine(epoch, "app", "OpenBlade.Later.exe"), Path.Combine(epoch, "attempts", "later-1-1.bin"),
             Path.Combine(epoch, "retirement-proofs", "later.bin"), @"owner\later.bin", @"owner\thermal-history\later-00000000000000000001.bin" })
         {
             File.WriteAllBytes(Path.Combine(root, file), []);

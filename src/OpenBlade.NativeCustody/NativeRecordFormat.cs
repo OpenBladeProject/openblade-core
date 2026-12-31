@@ -150,6 +150,8 @@ internal static class NativeRecordFormat
         ["OpenBlade.NativeOwner.v1"] = new([Word("Reserved", "Active", "Retiring", "Retired"), Number, Digest, Epoch, Epoch, Service, Process, Digest]),
         ["OpenBlade.NativeOwnerRuns.v1"] = new([Number, Number, Digest, Number, Digest, Epoch, Number], SealedRun),
         ["OpenBlade.NativeDriverMode.v1"] = new([Word(NativeDriverModeRecord.Contract), Number, Digest, DriverMode, DriverMode, FourIds]),
+        ["OpenBlade.NativeSetAside.v1"] = new([Epoch, value => If(NativeSetAsideNote.IsTime(value)), value => If(!string.IsNullOrWhiteSpace(value))]),
+        ["OpenBlade.NativeSetAsideDone.v1"] = new([Epoch, Digest]),
         // WindowsNativeThermalHistory. ThermalActive is the head of its journal.
         ["OpenBlade.ThermalActive.v1"] = new([Number, Digest, ThermalRows]),
         ["OpenBlade.ThermalCheckpoint.v1"] = new([Number, Digest, Digest, Number, Number, ThermalRows]),
