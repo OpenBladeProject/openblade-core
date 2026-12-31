@@ -165,6 +165,31 @@ async fn a_waiting_cancel_names_a_controller_only_where_one_refused_it() {
     assert_canceled_once(&r, before).await;
     r.stop().await;
 }
+/// A cancel without journal space says so, and what makes space.
+#[tokio::test]
+async fn a_cancel_without_journal_space_names_the_full_record() {
+    let r = scoped_rig();
+    policy_and_enable(&r, 1076).await;
+    let before = writes(&r);
+    r.files.capacity_refuse.store(true, Ordering::Release);
+    source_battery(&r);
+    origin_tick(&r).await;
+    let text = message(&r).await;
+    assert!(
+        text.contains("change record has too little space left. Set the fans to Automatic"),
+        "{text}"
+    );
+    assert!(
+        text.contains(WAITING) && !text.contains("Close other laptop control apps"),
+        "{text}"
+    );
+    assert_eq!(writes(&r), before);
+    assert!(r.runtime.temporary_owned_for_tests());
+    r.files.capacity_refuse.store(false, Ordering::Release);
+    source_battery(&r);
+    assert_canceled_once(&r, before).await;
+    r.stop().await;
+}
 #[tokio::test]
 async fn a_waiting_cancel_needs_battery_evidence() {
     let r = scoped_rig();

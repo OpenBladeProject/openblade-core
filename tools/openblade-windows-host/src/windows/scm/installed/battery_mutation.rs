@@ -209,6 +209,9 @@ pub(super) struct BatteryPermit {
     // Whether every ID of this attempt is still unsent: until the worker
     // begins the steps that send them, then as the pool reports once they stop.
     unsent: AtomicBool,
+    // The journal had no space left for this attempt's rows.
+    #[cfg(feature = "service-temporary-charge-v1")]
+    record_full: AtomicBool,
     abandoned: AtomicBool,
     positive_at: Mutex<Option<Instant>>,
     source: Arc<std::sync::atomic::AtomicU8>,
@@ -268,6 +271,10 @@ impl BatteryPermit {
             .inspect_err(|e| {
                 if let Some(reason) = crate::thermal_history::capacity_reason(e) {
                     self.reason(reason);
+                }
+                #[cfg(feature = "service-temporary-charge-v1")]
+                if crate::thermal_history::known_capacity_refusal(e) {
+                    self.record_full.store(true, Ordering::Release);
                 }
                 remember_failure(&self.fatal, e);
             })
@@ -1241,6 +1248,8 @@ impl Runtime {
                 joined: AtomicBool::new(false),
                 registered: AtomicBool::new(false),
                 unsent: AtomicBool::new(true),
+                #[cfg(feature = "service-temporary-charge-v1")]
+                record_full: AtomicBool::new(false),
                 abandoned: AtomicBool::new(false),
                 positive_at: Mutex::new(None),
                 source: self.battery_source.clone(),
@@ -1302,7 +1311,7 @@ impl Runtime {
                     original.storage.clear_battery_temporary();
                 }
             }
-            // A blocked attempt names no cause.
+            // A blocked attempt names no cause but a full journal.
             let outcome = permit.cause()?;
             if confirmed && !permit.storage.pending() {
                 ended = Some("Temporary full charge canceled on Battery by independent readback; configured charge policy is retained.".into());
@@ -1310,6 +1319,8 @@ impl Runtime {
                 ended = Some(outcome.message);
             } else if outcome.status != 2 {
                 cause = cancel_retry::Cause::Named(outcome.message);
+            } else if permit.record_full.load(Ordering::Acquire) {
+                cause = cancel_retry::Cause::RecordFull;
             }
         } else if let SourceCancel::Refused(refused) = admission {
             cause = refused;
@@ -1473,6 +1484,8 @@ impl Runtime {
             joined: AtomicBool::new(false),
             registered: AtomicBool::new(false),
             unsent: AtomicBool::new(true),
+            #[cfg(feature = "service-temporary-charge-v1")]
+            record_full: AtomicBool::new(false),
             abandoned: AtomicBool::new(false),
             positive_at: Mutex::new(None),
             source: self.battery_source.clone(),

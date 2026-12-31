@@ -294,7 +294,8 @@ ended the user's wish, and the desired state stays that way. The enable keeps
 its ownership, its reserved cancel IDs and its journal room, so every other
 writer still leaves room for the cancel. The warning is published once and says
 what the user can do; it asks to close other control apps only when a competing
-controller refused the cancel. The cancel is tried again
+controller refused the cancel, and to set the fans to Automatic only when the
+journal had no space for it. The cancel is tried again
 
 - at the next power, session or resume notice that finds the laptop on battery;
   and
