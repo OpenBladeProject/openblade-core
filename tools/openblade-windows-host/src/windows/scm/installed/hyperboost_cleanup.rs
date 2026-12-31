@@ -590,7 +590,9 @@ impl Runtime {
     /// (`Runtime::settle_ownership`), before the deadline. Nothing is owned
     /// whether or not the journal records it, since the reading ended the
     /// ownership for this process, so an unrecorded end is `NotOwned` and never
-    /// a HyperBoost the Stop left on.
+    /// a HyperBoost the Stop left on. A Stop that ends so leaves its drain
+    /// record beside the entry, and the next start does not take it over
+    /// (`continuity::hyperboost_disowned`).
     ///
     /// Unlike the battery boundary's settlement (`Runtime::settle_exited`),
     /// the reading does not become OpenBlade's own. No transition follows it
@@ -630,7 +632,8 @@ impl Runtime {
     /// Owned Stop's exit of owned HyperBoost, paced to `deadline`, what is
     /// left of the source drain. An exit that did not leave HyperBoost fails
     /// the Stop as an unconfirmed fan handback does, so it is reported; the
-    /// ownership stays in the journal for the next start.
+    /// ownership stays in the journal for the next start, if this process had
+    /// the write lease.
     pub(in super::super::super) async fn stop_hyperboost(
         &self,
         mailbox: &MailboxSource,
@@ -644,9 +647,17 @@ impl Runtime {
             CleanupExit::Unresolved => Err(io::Error::other(
                 "Owned HyperBoost was not exited at Stop: a thermal submission remains unresolved; evidence is retained.",
             )),
-            CleanupExit::Exhausted | CleanupExit::Refused => Err(io::Error::other(
-                "Owned HyperBoost was not exited at Stop; its ownership is retained.",
-            )),
+            CleanupExit::Exhausted | CleanupExit::Refused => {
+                // Without the lease the next start leaves the entry alone
+                // (`continuity::hyperboost_disowned`).
+                let leased =
+                    matches!(mailbox, MailboxSource::Reader(reader) if reader.mutation_activated());
+                Err(io::Error::other(if leased {
+                    "Owned HyperBoost was not exited at Stop; its ownership is retained."
+                } else {
+                    "Owned HyperBoost was not exited at Stop. This session had no write access, so the next start leaves it on: turn it off yourself."
+                }))
+            }
             CleanupExit::Unknown => Err(io::Error::other(
                 "HyperBoost was not exited at Stop: the journal that says whether OpenBlade turned it on can't be read; evidence is retained.",
             )),

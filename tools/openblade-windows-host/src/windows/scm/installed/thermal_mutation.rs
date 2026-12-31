@@ -4401,6 +4401,18 @@ impl RequestPermit {
     }
 }
 
+#[cfg(all(
+    test,
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+impl Runtime {
+    /// The latest capture's store.
+    pub(super) fn captured_for_tests(&self) -> Arc<Storage> {
+        self.captured.borrow().clone().unwrap()
+    }
+}
+
 #[cfg(all(test, feature = "service-battery-policy-v1"))]
 impl Runtime {
     /// When the held policy and temporary charge were read.

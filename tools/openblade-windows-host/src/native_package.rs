@@ -2670,7 +2670,7 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
 mod role_feature_tests;
 #[cfg(test)]
 #[path = "native_package/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Original generation proof for the new battery/coexistence family. It does
 /// not consult current selection or launch a retired image. All authenticated

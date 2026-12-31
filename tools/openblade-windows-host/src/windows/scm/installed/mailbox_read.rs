@@ -1251,13 +1251,15 @@ impl ReadLease {
         #[cfg(feature = "service-thermal-mutation-v1")]
         let (mut owner, mut held) = (owner, held);
         #[cfg(feature = "service-thermal-mutation-v1")]
+        let undrained = origin.undrained_launches()?;
+        #[cfg(feature = "service-thermal-mutation-v1")]
         let read_run::Begun {
             acquisition,
             retired,
             clean_end,
         } = run.begin(
             &mapping,
-            &origin.undrained_launches()?,
+            &undrained,
             &mut owner,
             |name| while_held(until, is_held, || record(&root, name, &mut held)),
             |name, bytes| create_attempt_record(&root, name, bytes, record_end()),
@@ -1266,8 +1268,12 @@ impl ReadLease {
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"
         ))]
-        let hyperboost_disowned = clean_end.is_ok()
-            && hyperboost_disowned(origin.latest_launch()?.as_deref(), &origin.epoch, &owner);
+        let hyperboost_disowned = hyperboost_disowned(
+            &clean_end,
+            (origin.latest_launch()?.as_deref(), &undrained),
+            &origin.epoch,
+            &owner,
+        );
         #[cfg(feature = "service-thermal-mutation-v1")]
         let fold_failures = fold_earlier(
             &clean_end,

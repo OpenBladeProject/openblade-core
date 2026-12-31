@@ -262,6 +262,137 @@ async fn a_settlement_without_room_or_over_a_doubt_changes_nothing() {
     assert_eq!(files.read(JOURNAL).unwrap().unwrap(), doubt);
 }
 
+/// A settlement the lease did not record is not an error: neither ends the
+/// Service nor fails its Stop, because nothing of OpenBlade's was left on. It
+/// has no room, its store is in doubt, or its write fails before anything is
+/// published. The Stop then leaves its drain record beside an entry whose
+/// HyperBoost somebody else may turn on, and the next start leaves that alone
+/// (`continuity::hyperboost_disowned`).
+#[tokio::test]
+async fn an_unrecorded_settlement_under_the_lease_passes_no_hyperboost_on() {
+    use crate::installed::readiness::ownership::durable::continuity::{
+        clean_end, hyperboost_disowned,
+    };
+    use crate::native_package::Undrained;
+    let forms: [(&str, fn(&Rig)); 3] = [
+        ("no room", |rig| {
+            rig.runtime.captured_for_tests().reserve_for_tests(SEGMENT);
+        }),
+        ("a store in doubt", |rig| {
+            rig.runtime.captured_for_tests().quarantine_for_tests();
+        }),
+        ("a failed write", |rig| {
+            rig.files.fail_row.store(6, Ordering::Release);
+        }),
+    ];
+    for (form, skip) in forms {
+        let files = left_owned(false).await;
+        let bytes = files.read(JOURNAL).unwrap().unwrap();
+        let root = OwnerRoot::new("hyperboost-unrecorded");
+        let rig = started(files, SELECTOR_HYPERBOOST, |rig| {
+            rig.custody.generation.store(8, Ordering::Release);
+        })
+        .await;
+        ticks(&rig).await;
+        assert!(rig.reader.mutation_activated(), "{form}");
+        // The run this process holds, over the journal it reads.
+        let run = crate::installed::readiness::tests::mutation::run_of(&[8; 32]);
+        let mut store = root.store().unwrap();
+        store
+            .activate_injected(crate::installed::readiness::tests::mutation::run_of(
+                &[7; 32],
+            ))
+            .unwrap();
+        store.journal_replace(None, &bytes).unwrap();
+        store.retire_unhurried().unwrap();
+        drop(store);
+        let mut store = root.store().unwrap();
+        let epoch = run.epoch.clone();
+        let process = run.process.clone();
+        store.activate_injected(run).unwrap();
+
+        skip(&rig);
+        rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+        observed(&rig, 95).await;
+        suspend(&rig);
+        ticks(&rig).await;
+        let mut writes_at = writes(&rig);
+        let settled = |rig: &Rig| rows_after(rig, 0).contains(&(100, 6));
+        assert!(!settled(&rig), "{form}");
+        rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
+        stop(&rig).await.unwrap_or_else(|e| panic!("{form}: {e}"));
+        writes_at = writes(&rig) - writes_at;
+        assert_eq!((writes_at, settled(&rig)), (0, false), "{form}");
+        assert!(owns_any(&rig), "{form}");
+
+        store.retire_unhurried().unwrap();
+        drop(store);
+        let mut store = root.store().unwrap();
+        // The Stop succeeded, so its process is not among the undrained.
+        let undrained = Undrained::of(&[]);
+        let clean = clean_end(&undrained, &mut store);
+        assert!(clean.is_ok(), "{form}");
+        let latest = (Some(process.as_str()), &undrained);
+        assert!(
+            hyperboost_disowned(&clean, latest, &epoch, &store),
+            "{form}"
+        );
+        // The same process after a Stop that failed.
+        let undrained = Undrained::of(&[&process]);
+        let latest = (Some(process.as_str()), &undrained);
+        assert!(!hyperboost_disowned(&clean, latest, &epoch, &store));
+    }
+}
+
+/// The settlement begins nothing once the cleanup's time is over, and the Stop
+/// does not fail for it.
+#[tokio::test]
+async fn a_settlement_after_the_cleanup_deadline_is_left_out() {
+    let rig = owned_with_cleanup().await;
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+    observed(&rig, 95).await;
+    let (rows, mailbox) = (
+        journal(&rig).len(),
+        MailboxSource::Reader(rig.reader.clone()),
+    );
+    for (late, expected) in [(true, &[][..]), (false, &SETTLED[..])] {
+        let deadline = if late {
+            Instant::now()
+        } else {
+            Instant::now() + HANG_GUARD
+        };
+        rig.runtime
+            .stop_hyperboost(&mailbox, deadline)
+            .await
+            .unwrap();
+        assert_eq!(rows_after(&rig, rows), expected, "{late}");
+    }
+    stop(&rig).await.unwrap();
+}
+
+/// What a Stop that could not exit says of the entry is what the next start
+/// does with it.
+#[tokio::test]
+async fn a_stop_says_who_may_exit_the_hyperboost_it_leaves() {
+    for (leased, said) in [
+        (true, "its ownership is retained"),
+        (false, "the next start leaves it on"),
+    ] {
+        let rig = started(left_owned(false).await, SELECTOR_HYPERBOOST, |rig| {
+            rig.custody.generation.store(8, Ordering::Release);
+            if !leased {
+                rig.custody.activation_refusal.store(1, Ordering::Release);
+            }
+        })
+        .await;
+        ticks(&rig).await;
+        assert_eq!(rig.reader.mutation_activated(), leased);
+        rig.custody.controller.store(true, Ordering::Release);
+        let error = stop(&rig).await.unwrap_err().to_string();
+        assert!(error.contains(said), "{leased}: {error}");
+    }
+}
+
 /// Fatal evidence from the lease a handback takes early, or from the
 /// settlement's own append, ends the Service as it does from a request's: it is
 /// not one of the refusals that skip the settlement.

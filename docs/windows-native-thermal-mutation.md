@@ -3025,7 +3025,9 @@ settles an earlier process's entry only under that lease. It takes the lease as
 it does for a handback, also when the laptop has already left HyperBoost. Where
 it can't, because it is recovery-only, Fan Stop holds the reader, or activation
 is refused, the settlement is skipped without an error and the Service goes on.
-Stop then succeeds, because nothing was left on.
+The same holds under the lease when the rows have no room, an earlier journal
+write is in doubt, or the write itself fails. Stop then succeeds, because nothing
+was left on.
 
 A reading ends only the entry the journal named, as confirmed, when the reading
 was taken (`Tracker::left_hyperboost`). The job that confirms an entry says so on
@@ -3035,12 +3037,17 @@ then, at its deadline or at Stop, still leaves an entry that every boundary exit
 A skipped settlement leaves an entry in the journal for a HyperBoost that is no
 longer on, and somebody else may turn HyperBoost on before the next start. The
 next process therefore takes an entry over only when the process right before it
-held the write lease and retired it: such a process would have settled the entry
-if it had read HyperBoost off. After any other start it leaves HyperBoost alone
-and settles the entry (`continuity::hyperboost_disowned`). That start is found
-in the launch records of the generation. The cost is that a HyperBoost OpenBlade
+held the write lease, retired it and left no drain record. Its Stop then failed,
+as every Stop does that leaves OpenBlade's own HyperBoost on. A Stop that
+succeeded left none on, whatever the journal still names. After any other start
+the next process leaves HyperBoost alone and settles the entry
+(`continuity::hyperboost_disowned`). That start and its drain record are found
+in the launch records of the generation. A skipped settlement whose Stop fails
+for another reason is the one case that still passes the entry on. The cost is that a HyperBoost OpenBlade
 turned on stays on after a Service that could not take the lease; that Service's
-Stop fails and names it.
+Stop fails and names it, and says that the next start leaves it on. Launches are
+ordered by their creation time alone. After the clock was set back, a process
+launched later can therefore count as the earlier one, or none as the last.
 
 Differences from managed: native also refuses lighting, battery and one-shot
 requests, where managed's quarantine blocks thermal and lighting ones only, and

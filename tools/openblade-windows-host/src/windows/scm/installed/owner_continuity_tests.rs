@@ -862,6 +862,8 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
     };
     /// The process whose run stays open.
     const OPEN: u64 = 4;
+    /// The process whose Stop succeeded and left its drain record.
+    const DRAINED: (u64, bool) = (5, true);
     for (name, later, epoch, named, disowned) in [
         (
             "the entering process right before",
@@ -869,6 +871,13 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
             EPOCH,
             true,
             false,
+        ),
+        (
+            "one that ended with its Stop",
+            &[DRAINED],
+            EPOCH,
+            true,
+            true,
         ),
         (
             "one that held the lease between",
@@ -891,7 +900,13 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
             true,
             true,
         ),
-        ("one that never retired", &[(OPEN, true)], EPOCH, true, true),
+        (
+            "one that never retired",
+            &[(OPEN, true)],
+            EPOCH,
+            true,
+            false,
+        ),
         ("another generation", &[], '5', true, true),
         ("a clock that went back", &[], EPOCH, false, true),
     ] {
@@ -917,10 +932,15 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
         }
         let latest = named.then(|| reservation(EPOCH, latest).process);
         let mut store = root.store().unwrap();
-        let clean = clean_end(&Undrained::of(&[]), &mut store).is_ok();
-        assert_eq!(clean, !later.contains(&(OPEN, true)), "{name}");
+        let undrained: Vec<_> = (1..=OPEN)
+            .map(|pid| reservation(EPOCH, pid).process)
+            .collect();
+        let undrained: Vec<_> = undrained.iter().map(String::as_str).collect();
+        let undrained = Undrained::of(&undrained);
+        let clean = clean_end(&undrained, &mut store);
+        assert_eq!(clean.is_ok(), !later.contains(&(OPEN, true)), "{name}");
         let epoch = epoch.to_string().repeat(32);
-        let found = || hyperboost_disowned(latest.as_deref(), &epoch, &store);
+        let found = || hyperboost_disowned(&clean, (latest.as_deref(), &undrained), &epoch, &store);
         assert_eq!(found(), disowned, "{name}");
         // One that somebody has open for a moment is read once they let go.
         let holder = File::open(root.path("thermal-mutation.journal")).unwrap();
@@ -933,13 +953,15 @@ fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
         });
         // An unread journal passes nothing on, whoever was there before.
         std::fs::write(root.path("thermal-mutation.journal"), b"not a journal").unwrap();
-        assert!(found(), "{name}");
+        assert_eq!(found(), clean.is_ok(), "{name}");
     }
     // Nothing entered, nothing to take over.
     let root = OwnerRoot::new("hyperboost-none");
-    let store = root.store().unwrap();
+    let mut store = root.store().unwrap();
+    let clean = clean_end(&Undrained::of(&[]), &mut store);
     assert!(!hyperboost_disowned(
-        None,
+        &clean,
+        (None, &Undrained::of(&[])),
         &EPOCH.to_string().repeat(32),
         &store
     ));

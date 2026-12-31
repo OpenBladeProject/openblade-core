@@ -1306,6 +1306,15 @@ impl Storage {
             }
         }
     }
+    /// Leaves the store in doubt, as an append that failed does.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn quarantine_for_tests(&self) {
+        self.state.lock().unwrap().quarantined = true;
+    }
     /// Reserves `bytes` as a live temporary charge does.
     #[cfg(all(
         test,
