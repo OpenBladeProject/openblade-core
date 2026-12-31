@@ -35,7 +35,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             files.RenamingForTests = null;
             Assert.True(holder!.BreakRequested);
             var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
-            Assert.Equal("The record was not published because a holder did not acknowledge an oplock break in time: " + path, failures[0].Message);
+            Assert.Equal("The record was not published in time, because a program is using the file or the disk is slow: " + path, failures[0].Message);
             Assert.All(failures, failure => Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress,
                 Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
             holder.Dispose();
@@ -70,7 +70,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             files.RenamingForTests = null;
             Assert.True(holder!.BreakRequested);
             Exception failure = error is AggregateException aggregate ? aggregate.InnerExceptions[0] : error!;
-            Assert.StartsWith("The record was not published because a holder did not acknowledge an oplock break in time: ", failure.Message);
+            Assert.StartsWith("The record was not published in time, because a program is using the file or the disk is slow: ", failure.Message);
             Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress, Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode);
             holder.Dispose();
             string abandoned = Directory.EnumerateDirectories(root).Single(p => Path.GetFileName(p) != "owner");
@@ -103,7 +103,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             files.RenamingForTests = null;
             Assert.True(holder!.BreakRequested);
             Exception failure = error is AggregateException aggregate ? aggregate.InnerExceptions[0] : error!;
-            Assert.StartsWith("The record was not published because a holder did not acknowledge an oplock break in time: ", failure.Message);
+            Assert.StartsWith("The record was not published in time, because a program is using the file or the disk is slow: ", failure.Message);
             holder.Dispose();
             string abandoned = Directory.EnumerateDirectories(root).Single(p => Path.GetFileName(p) != "owner");
             Assert.False(File.Exists(Path.Combine(abandoned, "package.bin")));
@@ -139,7 +139,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.True(holder!.BreakRequested);
             Assert.InRange(elapsed, 2 * WindowsNativeEpochFiles.PublicationOplockWait - TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5));
             var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
-            Assert.Equal("The record was not published because a holder did not acknowledge an oplock break in time: " + path, failures[0].Message);
+            Assert.Equal("The record was not published in time, because a program is using the file or the disk is slow: " + path, failures[0].Message);
             Assert.All(failures, failure => Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress,
                 Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
             holder.Dispose();

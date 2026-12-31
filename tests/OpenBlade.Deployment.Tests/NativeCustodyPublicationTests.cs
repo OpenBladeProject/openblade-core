@@ -44,7 +44,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.True(broken);
             Assert.InRange(elapsed, WindowsNativeEpochFiles.PublicationOplockWait - TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(3));
             var failure = Assert.IsType<IOException>(error);
-            Assert.Equal("The record was not published because a holder did not acknowledge an oplock break in time: " + path, failure.Message);
+            Assert.Equal("The record was not published in time, because a program is using the file or the disk is slow: " + path, failure.Message);
             Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress, Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode);
             Assert.Equal(Failure.Contention, ReleaseClassify(failure));
             Assert.Equal(before, File.ReadAllBytes(path));
@@ -84,7 +84,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             // The rename and the cleanup's delete each wait out the bound.
             Assert.InRange(elapsed, 2 * WindowsNativeEpochFiles.PublicationOplockWait - TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5));
             var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
-            Assert.Equal("The record was not published because a holder did not acknowledge an oplock break in time: " + path, failures[0].Message);
+            Assert.Equal("The record was not published in time, because a program is using the file or the disk is slow: " + path, failures[0].Message);
             Assert.All(failures, failure => Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress,
                 Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
             if (replace) { Assert.Equal(before, File.ReadAllBytes(path)); } else { Assert.False(File.Exists(path)); }

@@ -154,7 +154,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.True(holder.BreakRequested);
         }
         var failure = Assert.IsType<IOException>(error);
-        Assert.Equal("The native writer lock was not moved to its private DACL because a holder did not acknowledge an oplock break in time: "
+        Assert.Equal("The native writer lock was not moved to its private DACL in time, because a program is using the file or the disk is slow: "
             + path, failure.Message);
         Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress, Assert.IsType<System.ComponentModel.Win32Exception>(failure.InnerException).NativeErrorCode);
         Assert.Equal(legacy, DescriptorBytes(path));

@@ -243,6 +243,10 @@ flag:
   DACL through its handle, closes it and reports
   `ERROR_OPLOCK_BREAK_IN_PROGRESS` (742).
 
+A publication's rename, delete or DACL write that is cancelled after one second
+reports 742 as well. A slow disk can cause that without any holder, so its
+message names both.
+
 Admission treats 742 like 32 and 33: trusted contention is retried within
 the six-second bound and then fails without a fence; an untrusted held entry
 fences on the first attempt, naming the path. The Rust native Service and

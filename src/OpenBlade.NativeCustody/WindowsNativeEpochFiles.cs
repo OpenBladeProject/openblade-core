@@ -53,7 +53,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // How long Publish's rename, or its cleanup's delete, may wait for an
     // oplock break before it is cancelled (WithinPublicationWait). Each
     // completes in milliseconds when uncontended or when its holder
-    // acknowledges.
+    // acknowledges. A slow disk can pass it with no holder at all, and nothing
+    // here tells the two apart, so the failure names both.
     internal static readonly TimeSpan PublicationOplockWait = TimeSpan.FromSeconds(1);
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     // A test of something else, on a busy host, may wait longer; the oplock
@@ -1138,7 +1139,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // (WithinPublicationWait). A cancelled rename has not happened: the file
     // is still at its unpublished name and the record it would replace is
     // unchanged, which the file's final path confirms, and Publish fails as an
-    // unacknowledged break (742), which is contention. A rename whose outcome
+    // unacknowledged break (742), which is contention, also when only the disk
+    // was slow: the same retry answers both. A rename whose outcome
     // cannot be confirmed fails as unknown and keeps its file.
     private static void PublishByHandle(SafeFileHandle handle, string temporary, string destination, bool replace)
     {
@@ -1150,7 +1152,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             if (string.Equals(at, @"\\?\" + destination, StringComparison.OrdinalIgnoreCase)) { return; }
             if (!string.Equals(at, @"\\?\" + temporary, StringComparison.OrdinalIgnoreCase))
             { throw new PublicationOutcomeUnknownException(destination); }
-            throw new IOException("The record was not published because a holder did not acknowledge an oplock break in time: " + destination,
+            throw new IOException("The record was not published in time, because a program is using the file or the disk is slow: " + destination,
                 new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
         }
         throw new IOException("The verified candidate record could not be published.", new Win32Exception(error));
@@ -1457,8 +1459,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // (WithinPublicationWait). With POSIX semantics its name goes at once,
     // even while another handle still holds the file. Delete-on-close is not
     // used: closing a handle with it set waits for an attribute-only holder's
-    // read and handle-caching oplock. A holder that does not acknowledge in
-    // time, or a share conflict, leaves the file, as a power loss would; an
+    // read and handle-caching oplock. A delete that does not end in time, or a
+    // share conflict, leaves the file, as a power loss would; an
     // unpublished staging file grants nothing.
     private static void DeleteUnpublished(string path)
     {
@@ -1472,7 +1474,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         if (result == 0 || result == OperationAborted && DeletePending(handle)) { return; }
         if (result == OperationAborted)
         {
-            throw new IOException("The unpublished native epoch record was kept because a holder did not acknowledge an oplock break in time: " + path,
+            throw new IOException("The unpublished native epoch record was not removed in time, because a program is using the file or the disk is slow: " + path,
                 new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
         }
         throw new IOException("The unpublished native epoch record could not be removed: " + path, new Win32Exception(result));
@@ -1668,7 +1670,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         int error = SetDaclWithinBound(file, descriptor, path);
         if (error == OperationAborted)
         {
-            throw new IOException("The record was not published because a holder did not acknowledge an oplock break in time: " + destination,
+            throw new IOException("The record was not published in time, because a program is using the file or the disk is slow: " + destination,
                 new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
         }
         if (error != 0)
@@ -1688,8 +1690,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // breaks an oplock on the file and waits for its holder, which a standard
     // user can take through an attribute-only open of any entry in a folder it
     // can list, so the write runs within PublicationOplockWait and returns
-    // OperationAborted if a holder kept it
-    // waiting there.
+    // OperationAborted if it was still waiting there.
     private static int SetDaclWithinBound(SafeFileHandle file, RawSecurityDescriptor descriptor, string path)
     {
         const int daclSecurityInformation = 4;
@@ -1762,7 +1763,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             | ControlFlags.DiscretionaryAclProtected, null, null, null, recipe.DiscretionaryAcl), path);
         if (error == OperationAborted)
         {
-            throw new IOException("The native writer lock was not moved to its private DACL because a holder did not acknowledge an oplock break in time: "
+            throw new IOException("The native writer lock was not moved to its private DACL in time, because a program is using the file or the disk is slow: "
                 + path, new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
         }
         if (error != 0) { throw new IOException("The native writer lock's private DACL could not be set: " + path, new Win32Exception(error)); }

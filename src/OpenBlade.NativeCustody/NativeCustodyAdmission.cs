@@ -10,11 +10,11 @@ namespace OpenBlade.NativeCustody;
 // the same evidence, so the caller must not take control and should not retry.
 internal sealed class NativeCustodyFenceException(Exception cause) : Exception(cause.Message, cause);
 
-// Another process held a custody lock for the whole retry bound. That says
-// nothing about custody itself, so it is never a fence: startup fails and the
-// caller may be restarted.
+// A custody file was in use, or the disk was too slow, for the whole retry
+// bound. That says nothing about custody itself, so it is never a fence:
+// startup fails and the caller may be restarted.
 internal sealed class NativeCustodyContentionException(Exception last)
-    : Exception("Native custody stayed held by another process; startup did not take control and can be retried. Detail: "
+    : Exception("Native custody was not available in time, because a program is using its files or the disk is slow; startup did not take control and can be retried. Detail: "
         + NativeCustodyAdmission.Detail(last), last);
 
 internal static class NativeCustodyAdmission
@@ -123,7 +123,7 @@ internal static class NativeCustodyAdmission
                 switch (Classify(error, trust))
                 {
                     case Failure.Contention when attempt < ContentionWaits.Count:
-                        Trace.TraceWarning("Native custody is held by another process; admission retries in {0} ms: {1}",
+                        Trace.TraceWarning("Native custody is not available, because a program is using its files or the disk is slow; admission retries in {0} ms: {1}",
                             ContentionWaits[attempt].TotalMilliseconds.ToString(CultureInfo.InvariantCulture), Detail(error));
                         break;
                     case Failure.Contention: throw new NativeCustodyContentionException(error);
