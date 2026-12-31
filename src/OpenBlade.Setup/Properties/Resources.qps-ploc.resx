@@ -72,6 +72,9 @@ Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value
   <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
     <value>[!! Sétúp cóúld nót chéck thé récórds óf ánóthér OpenBlade vérsíón, bécáúsé á prógrám ís úsíng thém. Nóthíng wás chángéd. Rún thís ínstállér ágáín. Íf thís háppéns ágáín, réstárt thé cómpútér ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="Setup has not finished setting damaged records of another OpenBlade version aside. Nothing was changed. Run this installer again." xml:space="preserve">
+    <value>[!! Sétúp hás nót fíníshéd séttíng dámágéd récórds óf ánóthér OpenBlade vérsíón ásídé. Nóthíng wás chángéd. Rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
   <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
     <value>[!! Thís ínstállér's vérsíón óf OpenBlade cánnót stárt ón thís cómpútér, bécáúsé á látér vérsíón wás nót rémóvéd cómplétélý. Nóthíng wás chángéd. Rún thé ínstállér óf thé látér vérsíón ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>

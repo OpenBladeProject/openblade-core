@@ -134,6 +134,7 @@ public sealed class SetupFailureDetailsTests
         using CultureScope culture = new(cultureName);
         foreach (string english in (string[])[
             "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.",
+            "Setup has not finished setting damaged records of another OpenBlade version aside. Nothing was changed. Run this installer again.",
             "This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again.",
             "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.",
             "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub."])

@@ -60,12 +60,19 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => AcquireStore(trust, files);
 #endif
-    private static ManagedMailboxNativeCustody AcquireStore(INativePackageAuthenticator trust, WindowsNativeEpochFiles files)
+    // Setup's notes come before any history, for the Service and for Setup's
+    // question about it: a store with both of them has none.
+    private static ManagedMailboxNativeCustody AcquireStore(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, bool readOnly = false)
     {
         NativeSetAsideNote? note;
-        try { note = NativeSetAsideNote.Read(files); }
+        bool empty;
+        try
+        {
+            note = NativeSetAsideNote.Read(files);
+            empty = note is not null || readOnly && files.MissesOnlyOwnerLock();
+        }
         catch { files.Dispose(); throw; }
-        if (note is null) { return new(files, trust); }
+        if (!empty) { return new(files, trust, readOnly ? static store => store.AcquireExistingWriter() : null); }
         files.Dispose();
         return new(trust, note);
     }
@@ -74,15 +81,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     // For Setup, which asks before any change what its own Service will find.
     // It is the Service's reader and takes the same locks for that moment, but
     // it creates no missing one.
-    internal static ManagedMailboxNativeCustody AcquireForReading(WindowsNativeEpochFiles files, INativePackageAuthenticator trust)
-    {
-        bool empty;
-        try { empty = files.MissesOnlyOwnerLock(); }
-        catch { files.Dispose(); throw; }
-        if (!empty) { return new(files, trust, static store => store.AcquireExistingWriter()); }
-        files.Dispose();
-        return new(trust);
-    }
+    internal static ManagedMailboxNativeCustody AcquireForReading(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => AcquireStore(trust, files, readOnly: true);
     private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, Func<WindowsNativeEpochFiles, FileStream?>? acquireWriter = null)
     {
         this.files = files;

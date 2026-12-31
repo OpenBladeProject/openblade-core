@@ -419,6 +419,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         catch (Exception refused) when (refused is NativeCustodyFenceException or Win32Exception)
         {
             DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(DescribeUnreadNativeRecords), refused);
+            // First, because the records that are still there may name a version.
+            if (refused.InnerException is NativeSetAsideUnfinishedException)
+            { return SetupStrings.Get("Setup has not finished setting damaged records of another OpenBlade version aside. Nothing was changed. Run this installer again."); }
             if (HoldsFencingSelection())
             { return SetupStrings.Get("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again."); }
             if (ManagedServiceTrustsMore && refused.InnerException is NativePackageTrustRefusedException) { return null; }

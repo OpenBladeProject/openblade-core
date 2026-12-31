@@ -1139,6 +1139,10 @@ locks. One runs an installed Setup's own opens on a private folder in place of
   record is opened and Setup takes the same steps as before. The older store
   location is looked at only when the store exists.
 - An entry whose owner nobody can read is left to the Service.
+- Setup's own two notes about damaged records that it set aside are read before
+  any history, by the Service and by this question in one place. With both, the
+  Service starts and holds every change, so a repair or an update goes on. With
+  anything less the move is not finished: Setup refuses and says to run it again.
 - Setup asks as an administrator and the Service reads as LocalSystem. An entry
   that only LocalSystem may open stops Setup and not the Service; OpenBlade
   creates none.

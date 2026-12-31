@@ -16,13 +16,15 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         + "Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub.";
     private const string InUse = "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. "
         + "Run this installer again. If this happens again, restart the computer and try again.";
+    private const string Unfinished = "Setup has not finished setting damaged records of another OpenBlade version aside. Nothing was changed. Run this installer again.";
+    private static readonly NativeSetAsideNote Note = new("0123456789abcdef0123456789abcdef", "2026-12-30T10:00:00Z", "damaged:current.bin");
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();
 
     public static TheoryData<string, string, bool> Installs()
     {
         var data = new TheoryData<string, string, bool>();
-        foreach (string records in (string[])["readable", "unreadable", "unknown key", "torn", "an interrupted native install", "an unknown entry"])
+        foreach (string records in (string[])["readable", "unreadable", "unknown key", "torn", "an interrupted native install", "an unknown entry", "set aside", "an unfinished move"])
         {
             foreach (string install in (string[])["first install", "update", "repair"])
             { data.Add(records, install, false); data.Add(records, install, true); }
@@ -42,15 +44,20 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         List<string> steps = [];
         computer.Windows.Reaching = steps.Add;
 
-        if (records == "readable")
+        if (records is "readable" or "set aside")
         {
+            var native = computer.NativeRecords();
             Assert.Equal(0, await InstallAsync());
             computer.Windows.Reaching = null;
             computer.RequireOwner(LaptopOwner.Managed);
+            using var started = computer.StartManaged();
+            Assert.Equal(records == "set aside" ? Note : null, started.NativeHandbacks.SetAside);
+            if (records == "set aside") { Assert.Equal(native, computer.NativeRecords()); }
+            computer.RequireSavedDataUntouched();
             return;
         }
 
-        Assert.Equal(Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
+        Assert.Equal(records == "an unfinished move" ? Unfinished : Unreadable, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(InstallAsync)).Message);
         Assert.Empty(steps);
         Assert.Equal(before, computer.State());
         // The graphical installer then rolls its package back.
@@ -67,8 +74,25 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         computer.RequireSavedDataUntouched();
     }
 
+    // The move can stop before the selection is moved. That one may name a later
+    // version, but its installer cannot help.
+    [Fact]
+    public async Task AnUnfinishedMoveIsNamedBeforeTheVersionThatIsStillSelected()
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallNativeAsync('b');
+        computer.Windows.Stop();
+        Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released));
+        File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.FileName), Note.Encode());
+        var before = computer.State();
+        Assert.Equal(Unfinished, (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 2"))).Message);
+        Assert.Equal(before, computer.State());
+    }
+
     // An uninstall starts no Service, so it does not read the records.
     [Theory]
+    [InlineData("set aside", false)]
+    [InlineData("an unfinished move", true)]
     [InlineData("readable", false)]
     [InlineData("unreadable", false)]
     [InlineData("unreadable", true)]
@@ -212,6 +236,16 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
                 case "unreadable": File.WriteAllBytes(current, [1]); break;
                 case "torn": File.WriteAllBytes(current, File.ReadAllBytes(current)[..^20]); break;
                 case "an unknown entry": File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "later-version.bin"), [1]); break;
+                case "set aside":
+                    foreach (string entry in Directory.GetDirectories(computer.Epochs.Root)) { Directory.Delete(entry, recursive: true); }
+                    foreach (string entry in Directory.GetFiles(computer.Epochs.Root)) { File.Delete(entry); }
+                    File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.FileName), Note.Encode());
+                    File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.DoneFileName), Note.EncodeDone());
+                    break;
+                case "an unfinished move":
+                    File.Delete(current);
+                    File.WriteAllBytes(Path.Combine(computer.Epochs.Root, NativeSetAsideNote.FileName), Note.Encode());
+                    break;
                 case "unknown key": computer.ManagedTrust = RefusingNativePackageAuthenticator.Instance; break;
             }
             return computer;

@@ -75,8 +75,10 @@ public sealed class NativeSetAsideNoteTests : IDisposable
                 Assert.Empty(admission.NativeHandbacks.Commitments);
                 using var custody = ManagedMailboxNativeCustody.Acquire(RefusingNativePackageAuthenticator.Instance, PrivateMachineData.Store);
                 Assert.Equal(Note, custody.HandbackBinding.SetAside);
+                using var asked = ManagedMailboxNativeCustody.AcquireForReading(WindowsNativeEpochFiles.OpenProductForReading(PrivateMachineData.Store), RefusingNativePackageAuthenticator.Instance);
+                Assert.Equal(Note, asked.HandbackBinding.SetAside);
             }
-            else { Assert.Contains("Run Setup again", Assert.IsType<IOException>(Record.Exception(() => Start().Dispose())).Message, StringComparison.Ordinal); }
+            else { Assert.Contains("Run Setup again", Assert.IsType<NativeSetAsideUnfinishedException>(Record.Exception(() => Start().Dispose())).Message, StringComparison.Ordinal); }
             Assert.Equal(before, Directory.EnumerateFileSystemEntries(PrivateMachineData.Store).Order(StringComparer.Ordinal));
         }
     }
@@ -122,7 +124,12 @@ public sealed class NativeSetAsideNoteTests : IDisposable
             case "a record beside them": Write(Note); files.Publish(Path("root.bin"), [1]); break;
             case "a folder beside them": Write(Note); Directory.CreateDirectory(Path("owner")); break;
         }
+        // Setup's question has the Service's answer and changes nothing.
+        string[] Entries() => [.. Directory.EnumerateFileSystemEntries(files.Root).Order(StringComparer.Ordinal)];
+        string[] before = Entries();
+        Assert.Throws<NativeSetAsideUnfinishedException>(() => ManagedMailboxNativeCustody.AcquireForReading(files.RetainFixtureView(), RefusingNativePackageAuthenticator.Instance));
+        Assert.Equal(before, Entries());
         var fence = Assert.Throws<NativeCustodyFenceException>(() => Admit());
-        Assert.Contains("Run Setup again", Assert.IsType<IOException>(fence.InnerException).Message, StringComparison.Ordinal);
+        Assert.Contains("Run Setup again", Assert.IsType<NativeSetAsideUnfinishedException>(fence.InnerException).Message, StringComparison.Ordinal);
     }
 }
