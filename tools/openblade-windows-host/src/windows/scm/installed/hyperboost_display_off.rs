@@ -62,6 +62,10 @@ impl Runtime {
                 "Blocked",
                 "OpenBlade-owned HyperBoost was not exited at the display-off safety boundary. OpenBlade will not retry it during this lifecycle boundary.",
             ),
+            CleanupExit::Unknown => (
+                "Blocked",
+                "HyperBoost was not exited at the display-off safety boundary: the journal that says whether OpenBlade turned it on can't be read.",
+            ),
             CleanupExit::Unresolved => (
                 "Failed",
                 "OpenBlade-owned HyperBoost was not confirmed off at the display-off safety boundary. OpenBlade will not retry it.",

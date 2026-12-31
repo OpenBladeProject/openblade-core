@@ -145,7 +145,10 @@ impl Runtime {
         let exit = self
             .exit_owned_hyperboost_held(mailbox, scope, deadline)
             .await?;
-        if matches!(exit, CleanupExit::Refused | CleanupExit::Exhausted) {
+        if matches!(
+            exit,
+            CleanupExit::Refused | CleanupExit::Exhausted | CleanupExit::Unknown
+        ) {
             if let Some(session) = self.pad_session.borrow_mut().as_mut() {
                 let now = Instant::now();
                 session.due = now + RETRY;

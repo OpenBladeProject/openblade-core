@@ -847,8 +847,7 @@ fn application(id: u8, path: &str) -> Value {
 
 #[test]
 fn the_reader_check_admits_what_the_service_reads_and_nothing_else() {
-    let same = str::eq_ignore_ascii_case;
-    assert!(reopens(&Model::replay("committed"), same));
+    assert!(reopens(&Model::replay("committed")));
     for stored in [
         r"C:\Games\Game.exe",
         r"\\?\C:\Games\..\Game.exe",
@@ -858,7 +857,7 @@ fn the_reader_check_admits_what_the_service_reads_and_nothing_else() {
         r"\\server\share\Game.exe",
     ] {
         let documents = aggregate_with(json!([application(0, stored)]));
-        assert!(reopens(&documents, same), "{stored}");
+        assert!(reopens(&documents), "{stored}");
         // The store opens on exactly what the check admitted.
         assert!(Storage::open(Box::new(Model::seeded(documents)), SID).is_ok());
     }
@@ -869,28 +868,28 @@ fn the_reader_check_admits_what_the_service_reads_and_nothing_else() {
         r"C:\Games\Game.txt",
     ] {
         let documents = aggregate_with(json!([application(0, refused)]));
-        assert!(!reopens(&documents, same), "{refused}");
+        assert!(!reopens(&documents), "{refused}");
         assert!(Storage::open(Box::new(Model::seeded(documents)), SID).is_err());
     }
-    // Two paths the store's comparison holds to be one.
+    // Two paths managed holds to be one.
     let twice = json!([
         application(0, r"C:\Game.exe"),
         application(1, r"c:\GAME.EXE")
     ]);
-    assert!(!reopens(&aggregate_with(twice), same));
+    assert!(!reopens(&aggregate_with(twice)));
     // A marker that does not commit the documents.
     let mut torn = Model::replay("committed");
     torn[2] = Model::replay("prior")[2].clone();
-    assert!(!reopens(&torn, same));
+    assert!(!reopens(&torn));
 }
 
 const VECTORS: &str = include_str!("../../../../tests/data/profile-set-vectors-v29.json");
 
 #[test]
-fn the_store_finds_duplicate_paths_as_managed_does_whatever_its_reader_compares() {
+fn the_store_finds_duplicate_paths_as_managed_does() {
     // A final sigma and a capital sigma: one path to managed, two to the
-    // reader this store was opened with. The frame reader refuses the pair
-    // first; the store must not depend on that.
+    // comparison this store was opened with for application contexts. The
+    // frame reader refuses the pair first; the store must not depend on that.
     let model = Model::committed();
     let storage = model.storage();
     let mut request = requested(&model);
@@ -898,7 +897,7 @@ fn the_store_finds_duplicate_paths_as_managed_does_whatever_its_reader_compares(
         application(0, "C:\\\u{3c2}\\Game.exe"),
         application(1, "C:\\\u{3a3}\\Game.exe")
     ]));
-    assert!(reopens(&document, str::eq_ignore_ascii_case));
+    assert!(!reopens(&document));
     let document = json::parse(&document[0]).unwrap();
     request.application_profiles =
         update::decode_profiles(document.member("profiles").unwrap(), Dialect::Document)
@@ -948,56 +947,26 @@ fn an_aggregate_with_a_case_pair_managed_keeps_apart_still_saves() {
     }
 }
 
-/// A reader that holds a dotless i to be an i, as a different case table
-/// could: coarser than managed's comparison, which keeps the two apart.
-fn coarser(left: &str, right: &str) -> bool {
-    let fold = |path: &str| path.replace('\u{131}', "i").to_ascii_lowercase();
-    fold(left) == fold(right)
-}
-
 #[test]
-fn a_set_the_service_reader_would_refuse_is_rejected_before_anything_is_written() {
-    let model = Model::committed();
-    let prior = model.snapshot();
-    let storage = Storage::open_with(Box::new(model.clone()), SID, coarser).unwrap();
-    let mut request = requested(&model);
-    let document = aggregate_with(json!([
+fn a_store_reads_the_same_set_whatever_comparison_its_contexts_use() {
+    // A comparison that holds a dotless i to be an i, as a different case
+    // table could: managed's keeps these two paths apart.
+    fn coarser(left: &str, right: &str) -> bool {
+        let fold = |path: &str| path.replace('\u{131}', "i").to_ascii_lowercase();
+        fold(left) == fold(right)
+    }
+    let model = Model::seeded(aggregate_with(json!([
         application(0, "C:\\\u{131}\\Game.exe"),
         application(1, r"C:\I\Game.exe")
-    ]));
-    let document = json::parse(&document[0]).unwrap();
-    let applications = document.member("profiles").unwrap();
-    request.application_profiles = update::decode_profiles(applications, Dialect::Document)
-        .unwrap()
-        .application_profiles;
-
-    // Managed's comparison keeps the two paths apart, so the set is valid.
+    ])));
+    let storage = Storage::open_with(Box::new(model.clone()), SID, coarser).unwrap();
+    assert!(!storage.refused());
     assert_eq!(
-        storage.save_profiles(&request, &published()).unwrap(),
-        ProfileSave::Rejected(UNREADABLE.into())
-    );
-
-    assert_eq!(model.snapshot(), prior);
-    assert_eq!(model.writes.load(Ordering::Acquire), 0);
-    assert!(!storage.pending());
-    // The store still opens and still saves what its reader accepts.
-    let reopened = Storage::open_with(Box::new(model.clone()), SID, coarser).unwrap();
-    assert_eq!(
-        reopened
+        storage
             .save_profiles(&requested(&model), &published())
             .unwrap(),
         ProfileSave::Stored
     );
-    // A reader that compares as managed does stores the same set.
-    let model = Model::committed();
-    assert_eq!(
-        model
-            .storage()
-            .save_profiles(&request, &published())
-            .unwrap(),
-        ProfileSave::Stored
-    );
-    assert!(Storage::open(Box::new(model.clone()), SID).is_ok());
 }
 
 #[test]

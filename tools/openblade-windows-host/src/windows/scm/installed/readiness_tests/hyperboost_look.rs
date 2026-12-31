@@ -132,10 +132,20 @@ enum Seen {
     FirstOfALook,
 }
 
+/// The boundaries that leave owned HyperBoost, but for the Stop that ends
+/// each case, and none of them.
+const CROSSED: &[Option<(&str, Change)>] = &[
+    None,
+    Some(("unplug", |rig| unplug(rig))),
+    Some(("suspend", |rig| suspend(rig))),
+    #[cfg(feature = "service-lighting-policy-v1")]
+    Some(("display-off", |rig| display(rig, 0))),
+];
+
 /// HyperBoost that appears after a reading showed the laptop out of it may be
 /// somebody else's, so a look makes no owner of it: the row stays open, says
-/// so, and no boundary leaves it. Once it is off the row closes and nothing
-/// was owned.
+/// so, and no boundary leaves it (`Tracker::left_since_submission`). Once it is
+/// off the row closes and nothing was owned.
 #[tokio::test]
 async fn an_entry_read_as_off_in_between_makes_no_owner() {
     for seen in [
@@ -144,7 +154,7 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
         Seen::Look,
         Seen::FirstOfALook,
     ] {
-        for stops in [false, true] {
+        for &crossed in CROSSED {
             let rig = if let Seen::FinalRead = seen {
                 let rig = applied_game().await;
                 cleanup(&rig);
@@ -189,11 +199,18 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
                 "{seen:?}: {reason}"
             );
             let (from, rows) = (sent(&rig), journal(&rig).len());
-            if stops {
-                // The Stop leaves it on; the row stays open for the next start.
+            if let Some((boundary, cross)) = crossed {
+                let case = format!("{seen:?}, {boundary}");
+                #[cfg(feature = "service-lighting-policy-v1")]
+                super::display_off::watched(&rig).await;
+                cross(&rig);
+                super::settlement::ticks(&rig).await;
+                assert_eq!(journal(&rig).len(), rows, "{case}");
+                // Neither does the Stop: the row stays open for the next start.
                 let _ = stop(&rig).await;
-                assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{seen:?}");
-                assert_eq!(journal(&rig).len(), rows, "{seen:?}");
+                assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{case}");
+                assert_eq!(journal(&rig).len(), rows, "{case}");
+                assert!(!owns(&rig), "{case}");
             } else {
                 show(SELECTOR_PERFORMANCE);
                 look_again(&rig).await;

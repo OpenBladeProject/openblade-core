@@ -107,35 +107,38 @@ fn alternating(n: i64) -> Option<&'static str> {
         r"C:\Games\Game.exe"
     })
 }
-/// Saved intent for Battery that native refuses at every thermal step without
-/// a reading, with battery protection off.
+/// Saved intent on the full adapter that native refuses at every thermal step
+/// without a reading, with battery protection off: GPU tuning without its
+/// writer and, in a build that runs no curves, a saved curve. Managed admits
+/// GPU tuning on an external source only.
+#[cfg(not(feature = "service-fan-curve-v1"))]
 fn thermally_refused() -> Rig {
     let files = MemoryFiles::default();
     files.profiles(2);
     let mut document = files.document("profiles.json");
-    let battery = &mut document["profiles"]["battery"];
-    battery["performance"] = json!(3);
-    battery["fans"] = json!(2);
-    battery["batteryProtectionEnabled"] = json!(false);
-    battery["gpuClockTuning"] =
+    let profile = &mut document["profiles"]["pluggedIn"];
+    profile["fans"] = json!(2);
+    profile["batteryProtectionEnabled"] = json!(false);
+    profile["gpuClockTuning"] =
         json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
     files.put("profiles.json", document);
     files.commit_configuration();
-    let rig = rig_at(files, 3);
-    rig.port.state.lock().unwrap().actual = 0;
-    rig.metadata.store(1, Ordering::Release);
-    rig
+    rig_at(files, 2)
 }
 
 /// The battery startup ends with the first policy OpenBlade confirmed for the
 /// user, although the thermal startup goes on: its steps never compare a
-/// reading, because the saved intent alone refuses them or because a
-/// HyperBoost this process did not start stays on. Every later report keeps a
-/// policy set outside OpenBlade.
+/// reading, because the saved intent alone refuses them (a build without
+/// curves) or because a HyperBoost this process did not start stays on. Every
+/// later report keeps a policy set outside OpenBlade.
 #[tokio::test]
 async fn a_confirmed_policy_ends_the_battery_startup_while_the_thermal_one_lasts() {
     for hyperboost in [false, true] {
         if hyperboost && !cfg!(feature = "service-hyperboost-v1") {
+            continue;
+        }
+        #[cfg(feature = "service-fan-curve-v1")]
+        if !hyperboost {
             continue;
         }
         let (rig, confirmed) = if hyperboost {
@@ -143,6 +146,9 @@ async fn a_confirmed_policy_ends_the_battery_startup_while_the_thermal_one_lasts
             moved(&rig, 7, 0);
             (rig, AT_70)
         } else {
+            #[cfg(feature = "service-fan-curve-v1")]
+            unreachable!();
+            #[cfg(not(feature = "service-fan-curve-v1"))]
             (thermally_refused(), OFF)
         };
         report(&rig, 1, alternating(1)).await;
@@ -1048,6 +1054,7 @@ lost_at_any_check! {
 /// A profile whose performance and fans native cannot apply still gets its
 /// battery protection, and the status shows it although no thermal step read
 /// anything.
+#[cfg(not(feature = "service-fan-curve-v1"))]
 #[tokio::test]
 async fn a_policy_applies_when_saved_intent_refuses_every_thermal_step() {
     let rig = thermally_refused();

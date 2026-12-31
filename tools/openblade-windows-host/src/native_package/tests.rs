@@ -3132,3 +3132,40 @@ impl InstalledPackage {
         }
     }
 }
+
+/// What the launch of `process` finds of the `earlier` ones, each with whether
+/// it left its drain record: the last one before it and the undrained ones, as
+/// `InstalledPackage` hands them out.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+pub(crate) fn launches_before(
+    process: (u32, u64),
+    earlier: &[((u32, u64), bool)],
+) -> (Option<String>, Undrained) {
+    let epoch = Epoch::parse(&bytes(&vector(), "epoch")).unwrap();
+    let image = PathBuf::from(r"C:\Fixture\app\OpenBlade.Service.exe");
+    let generation = sealed_launches::Generation::new(&epoch, b"origin", &image, false).unwrap();
+    let mut records = std::collections::BTreeMap::from([("custody.lock".to_owned(), Vec::new())]);
+    for (earlier, drained) in earlier {
+        let launch = generation.launch(*earlier);
+        let (pid, created) = earlier;
+        if *drained {
+            let drain = generation.drain(&launch, *earlier);
+            records.insert(format!("drain-{pid}-{created}.bin"), drain);
+        }
+        records.insert(format!("launch-{pid}-{created}.bin"), launch);
+    }
+    let history = require_launch_budget(
+        records.keys().cloned().collect(),
+        |name| Ok(records[name].clone()),
+        &generation,
+        process,
+    )
+    .unwrap();
+    let latest = history
+        .latest
+        .map(|(pid, created)| format!("{pid}:{created}"));
+    (latest, history.undrained)
+}

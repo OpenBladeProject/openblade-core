@@ -42,8 +42,7 @@ fn written(policy: i32, disclosure: i32) -> [Option<Vec<u8>>; 3] {
     let [profile, _, _] = Model::replay("prior");
     let staged = model.storage().thermal_policy().unwrap();
     assert_eq!(staged, saved(policy, disclosure));
-    let (_, validator) = validator();
-    let Committed { preferences, .. } = committed(&model, &validator).unwrap().unwrap();
+    let Committed { preferences, .. } = committed(&model).unwrap().unwrap();
     let preferences = preferences_document(profile_set::CURRENT_SCHEMA, &preferences);
     let marker = commit_marker(
         profile_set::CURRENT_SCHEMA,
@@ -445,42 +444,6 @@ fn an_unreadable_store_fails_the_request_and_writes_nothing() {
     assert_eq!(
         storage.thermal_policy().unwrap(),
         saved(MAINTAIN, DISCLOSURE_PENDING)
-    );
-}
-
-#[test]
-fn an_aggregate_the_service_reader_would_refuse_is_not_changed() {
-    // Managed's comparison keeps a dotless i apart from an I, so the
-    // aggregate another writer stores after the open is valid; a coarser
-    // reader would refuse it once rewritten.
-    let model = Model::seeded(with_policy(MAINTAIN, DISCLOSURE_NOT_REQUIRED));
-    let storage = Storage::open_with(Box::new(model.clone()), SID, coarser).unwrap();
-    let [profile, _, _] = aggregate_with(json!([
-        application(0, "C:\\\u{131}\\Game.exe"),
-        application(1, r"C:\I\Game.exe")
-    ]));
-    let [_, preferences, _] = with_policy(MAINTAIN, DISCLOSURE_NOT_REQUIRED);
-    let marker = preferences::commit_marker(
-        profile_set::CURRENT_SCHEMA,
-        &configuration::digest_hex(&profile),
-        &configuration::digest_hex(&preferences),
-    );
-    for (name, bytes) in NAMES.into_iter().zip([profile, preferences, marker]) {
-        model.bytes.lock().unwrap().insert(name.into(), bytes);
-    }
-    let before = model.snapshot();
-
-    assert_eq!(
-        storage.save_thermal_policy(SET_STRICT).unwrap(),
-        PolicySave::Rejected(PREFERENCES_UNREADABLE.into())
-    );
-
-    assert_eq!(model.snapshot(), before);
-    assert_eq!(model.writes.load(Ordering::Acquire), 0);
-    assert!(!storage.pending());
-    assert_eq!(
-        storage.thermal_policy().unwrap(),
-        saved(MAINTAIN, DISCLOSURE_NOT_REQUIRED)
     );
 }
 

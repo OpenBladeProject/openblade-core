@@ -703,6 +703,25 @@ async fn a_supply_query_that_is_not_read_backs_off_and_projects_no_stop() {
     }
 }
 
+/// A store whose saved configuration is refused refuses every Stop request,
+/// so its status projects none, though the supply admits one.
+#[tokio::test]
+async fn a_refused_store_projects_no_stop() {
+    let files = MemoryFiles::default();
+    files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    let guarded = guarded_over(files);
+    bind(&guarded).await;
+    fresh_observe(&guarded.rig).await;
+    assert!(guarded.rig.storage.refused());
+    assert_eq!(guarded.kept(), Some(power::USB_C));
+    assert_eq!(guarded.can_stop().await, false);
+    assert!(guarded.client.calls().is_empty());
+    guarded.rig.stop().await;
+}
+
 /// A kept USB-C class projects a Stop only while it is younger than
 /// `MAXIMUM_AGE` and Windows power is still at the generation it was read
 /// at; a projection itself queries nothing. The next query restores it.
@@ -1384,6 +1403,56 @@ async fn a_stop_delegates_the_hardware_until_the_owner_s_release() {
     );
     assert_eq!(guarded.autos(), 1);
     guarded.rig.stop().await;
+}
+
+/// A refused saved configuration refuses a Stop with managed's words, asks the
+/// guardian nothing and shows in the status. One opened while a Stop is owned
+/// never keeps Auto from handing it back.
+#[tokio::test]
+async fn a_refused_configuration_refuses_a_stop_and_never_an_auto() {
+    const REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+    let refuse = |files: &MemoryFiles| {
+        files.put(
+            "battery-configuration.commit.json.recovery-required",
+            json!({}),
+        );
+    };
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    refuse(&files);
+    let refused = guarded_over(files);
+    fresh_observe(&refused.rig).await;
+    assert_eq!(
+        refused.stop(1).await,
+        json!({"status": 2, "message": REFUSED})
+    );
+    assert_eq!(refused.starts(), 0);
+    let status = refused.rig.get().await["status"].clone();
+    assert!(
+        status["message"].as_str().unwrap().starts_with(REFUSED),
+        "{status}"
+    );
+    refused.rig.stop().await;
+
+    let owned = guarded();
+    fresh_observe(&owned.rig).await;
+    assert_eq!(
+        owned.stop(1).await,
+        json!({"status": 1, "message": STOPPED})
+    );
+    refuse(&owned.rig.files);
+    owned
+        .rig
+        .custody
+        .other_storage
+        .store(true, Ordering::Release);
+    owned.client.complete_on_auto(true);
+    assert_eq!(
+        owned.rig.request(mode(2, 0)).await["result"],
+        json!({"status": 1, "message": RETURNED})
+    );
+    assert_eq!(owned.autos(), 1);
+    owned.rig.stop().await;
 }
 
 /// A client that leaves cancels neither a Stop nor an Auto (managed runs a

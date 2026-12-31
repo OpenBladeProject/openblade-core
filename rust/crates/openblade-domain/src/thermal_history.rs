@@ -957,6 +957,37 @@ pub fn validate_prepared_retirement(expected: &[u8], bytes: &[u8], owner: &str) 
     }
     Ok(())
 }
+/// `bytes` with the read-only settlement of the HyperBoost its rows leave
+/// owned, after a reading found firmware out of it: the entering row again
+/// under `request` and `owner`, Prepared and KnownNotSubmitted, which
+/// `hyperboost_owned` reads as the end of ownership. Both rows come at once,
+/// so no point between them leaves an unsettled one. Refused where nothing is
+/// owned and wherever `rows` admits no new performance row: after an unsettled
+/// one, and beside an owned fan change. A journal longer than `limit` is a
+/// `capacity_refusal`.
+#[cfg(feature = "hyperboost")]
+pub fn settle_hyperboost(
+    bytes: &[u8],
+    request: &str,
+    owner: &str,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    use crate::thermal_mutation::Progress;
+    let mut row = hyperboost_owner(bytes)?.ok_or_else(deny)?;
+    row.request = request.into();
+    row.owner = owner.into();
+    let mut settled = bytes.to_vec();
+    for progress in [Progress::Prepared, Progress::KnownNotSubmitted] {
+        row.progress = progress as u8;
+        settled.extend(serde_json::to_vec(&row)?);
+        settled.push(b'\n');
+    }
+    if settled.len() > limit {
+        return Err(capacity_refusal());
+    }
+    rows(&settled, |_, _| Ok(()))?;
+    Ok(settled)
+}
 /// Whether the rows leave HyperBoost owned by native (`service-hyperboost-v1`
 /// lifecycle exits): a performance row (no TFC, battery or fan member) that
 /// settled Confirmed (5) for `thermal_mutation::HYPERBOOST`, with no later
@@ -1888,6 +1919,41 @@ mod tests {
         assert_eq!((second.destination, second.progress), (HYPERBOOST, 5));
         assert_ne!(second.request, first.request);
         assert!(hyperboost_owner(&[]).unwrap().is_none());
+        // The settlement repeats the entering row under its own request and
+        // owner, in one piece, and only where a new row is admitted.
+        let id = "10000000-0000-4000-8000-000000000001";
+        let settler = "b".repeat(64);
+        let settled = settle_hyperboost(&again, id, &settler, SEGMENT).unwrap();
+        assert!(!hyperboost_owned(&settled).unwrap());
+        let rows = settled.strip_prefix(again.as_slice()).unwrap();
+        for (row, progress) in rows.split_inclusive(|b| *b == b'\n').zip([0, 6]) {
+            let row: Entry = serde_json::from_slice(row).unwrap();
+            assert_eq!(
+                (row.request.as_str(), &row.owner, row.progress),
+                (id, &settler, progress)
+            );
+            assert_eq!(
+                (row.destination, row.user_sid, row.intent),
+                (HYPERBOOST, second.user_sid.clone(), second.intent.clone())
+            );
+        }
+        assert_eq!(rows.split_inclusive(|b| *b == b'\n').count(), 2);
+        let full = settled.len();
+        assert_eq!(
+            settle_hyperboost(&again, id, &settler, full).unwrap(),
+            settled
+        );
+        let error = settle_hyperboost(&again, id, &settler, full - 1).unwrap_err();
+        assert!(known_capacity_refusal(&error));
+        let refused =
+            |bytes: &[u8], id: &str| settle_hyperboost(bytes, id, &settler, SEGMENT).is_err();
+        assert!(refused(&settled, "10000000-0000-4000-8000-000000000002"));
+        assert!(refused(&[], id));
+        assert!(refused(
+            &[&entered[..], &request(balanced, &[0, 1, 2])].concat(),
+            id
+        ));
+        assert!(refused(&again, &second.request));
         // Rows that do not validate are refused, never read as unowned.
         let mut broken = entered.clone();
         broken.pop();

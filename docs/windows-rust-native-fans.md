@@ -613,7 +613,7 @@ unplug and a display-off with the same setters and rows. Readings from before th
 first setter of a HyperBoost entry say nothing about it. One after it that shows
 another mode does: the HyperBoost found later may be somebody else's. The row
 then stays open until HyperBoost is off, and no exit of OpenBlade's touches it.
-`Tracker::submitted` starts this at the journaled intent of the setter. The
+`Tracker::submit_entry` starts this at the journaled intent of the setter. The
 entry's own last read, a status reading and either reading of a look count.
 
 The laptop can report the earlier charge limit for up to two seconds after a

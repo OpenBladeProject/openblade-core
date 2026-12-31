@@ -290,8 +290,7 @@ async fn the_status_carries_the_users_pad_policy() {
 }
 
 /// The active application's pad settings win over the power profile's, and
-/// an application without its own, or with settings that are not valid, leaves
-/// the power profile's.
+/// an application without its own leaves the power profile's.
 #[tokio::test]
 async fn the_active_profile_names_its_pad_settings() {
     let files = MemoryFiles::default();
@@ -302,24 +301,15 @@ async fn the_active_profile_names_its_pad_settings() {
     let game = profiles["applicationProfiles"][0].clone();
     profiles["applicationProfiles"][0]["overrides"] =
         json!({"battery": {"coolingPad": {"fanMode": 2, "fixedRpm": 1500}}});
-    for (id, name, overrides) in [
-        ("666666666666", "Other", json!({"performance": 0})),
-        (
-            "777777777777",
-            "Wrong",
-            json!({"coolingPad": {"fanMode": 2, "fixedRpm": 1}}),
-        ),
-    ] {
-        let mut application = game.clone();
-        application["id"] = json!(format!("11111111-2222-3333-4444-{id}"));
-        application["name"] = json!(name);
-        application["executablePath"] = json!(format!(r"C:\Tools\{name}.exe"));
-        application["overrides"] = json!({"battery": overrides});
-        profiles["applicationProfiles"]
-            .as_array_mut()
-            .unwrap()
-            .push(application);
-    }
+    let mut application = game;
+    application["id"] = json!("11111111-2222-3333-4444-666666666666");
+    application["name"] = json!("Other");
+    application["executablePath"] = json!(r"C:\Tools\Other.exe");
+    application["overrides"] = json!({"battery": {"performance": 3}});
+    profiles["applicationProfiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(application);
     files.put("profiles.json", document);
     files.commit_configuration();
     let rig = Rig::new(files);
@@ -332,7 +322,6 @@ async fn the_active_profile_names_its_pad_settings() {
         (1, None, 900),
         (2, Some(r"C:\Games\Game.exe"), 1500),
         (3, Some(r"C:\Tools\Other.exe"), 900),
-        (4, Some(r"C:\Tools\Wrong.exe"), 900),
     ] {
         let report = json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000003", "sequence": sequence, "executablePath": path});
         rig.request(request("reportApplicationContext", report))
@@ -378,103 +367,45 @@ fn refused_entries() -> [Value; 5] {
     ]
 }
 
-/// A saved entry that managed refuses is no entry: the laptop's request is
-/// served and the pad follows no profile. It is recorded once.
+/// Managed refuses a saved configuration that holds such an entry as a whole,
+/// in a power profile and in an application's settings alike. The laptop's
+/// request is refused with it, the status shows no pad settings, the pad
+/// follows none, and the files keep the entry.
 #[tokio::test]
-async fn an_invalid_pad_entry_fails_no_laptop_request() {
+async fn an_invalid_pad_entry_refuses_the_saved_configuration() {
     for entry in refused_entries() {
-        let files = MemoryFiles::default();
-        files.profiles(1);
-        let mut document = files.document("profiles.json");
-        document["profiles"]["battery"]["coolingPad"] = entry.clone();
-        files.put("profiles.json", document);
-        files.commit_configuration();
-        let rig = fan_rig_files(6, 0, files);
-        let world = World::new(SID, USER.session);
-        let composed = composed(&world, &Handle::default(), &Disk::default(), Tap::default());
-        rig.runtime
-            .compose_cooling_pad(composed, &MailboxSource::Reader(rig.reader.clone()));
-        thermal_policy::on_battery(&rig, 6);
-        rig.get().await;
-        for (request, rpm) in [(1, 3700), (2, 3800)] {
-            let reply = rig.request(fan_request(request, Some(0), rpm)).await;
-            assert_eq!(reply["result"]["status"], 1, "{reply}");
+        for application in [false, true] {
+            let files = MemoryFiles::default();
+            files.profiles(1);
+            let mut document = files.document("profiles.json");
+            let profiles = &mut document["profiles"];
+            if application {
+                profiles["applicationProfiles"][0]["overrides"] =
+                    json!({"battery": {"coolingPad": entry}});
+            } else {
+                profiles["battery"]["coolingPad"] = entry.clone();
+            }
+            files.put("profiles.json", document.clone());
+            files.commit_configuration();
+            let rig = fan_rig_files(6, 0, files.clone());
+            thermal_policy::on_battery(&rig, 6);
             rig.get().await;
+            let reply = rig.request(fan_request(1, Some(0), 3700)).await;
+            assert_eq!(reply["result"]["status"], 2, "{reply}");
+            let message = reply["result"]["message"].as_str().unwrap();
+            assert!(
+                message.starts_with("OpenBlade preserved an unsupported or invalid"),
+                "{message}"
+            );
+            let shown = rig.get().await["status"]["profiles"].clone();
+            assert_eq!(shown["battery"].get("coolingPad"), None, "{shown}");
+            assert_eq!(shown.get("applicationProfiles"), None, "{shown}");
             let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
             let battery = openblade_domain::profile_set::PowerSource::Battery;
             assert_eq!(policy.profile, Some((battery, None)), "{entry}");
+            assert_eq!(files.document("profiles.json"), document);
+            rig.stop().await;
         }
-        #[cfg(feature = "service-diagnostics-export-v1")]
-        {
-            let refused = crate::installed::readiness::cooling_pad::PROFILE_REFUSED;
-            let results = rig.runtime.diagnostic_history().snapshot().unwrap().results;
-            let recorded = results
-                .iter()
-                .filter(|result| result.detail.as_deref() == Some(refused));
-            assert_eq!(recorded.count(), 1, "{entry}");
-        }
-        rig.stop().await;
-    }
-}
-
-/// The app refuses a whole status for an entry it cannot read, and for an
-/// application that sets nothing. The status leaves both out, keeps what is
-/// valid, and the files stay as they are.
-#[tokio::test]
-async fn the_status_leaves_out_a_pad_entry_the_app_refuses() {
-    let valid = json!({"fanMode": 2, "fixedRpm": 900});
-    for entry in refused_entries() {
-        let files = MemoryFiles::default();
-        files.profiles(1);
-        let mut document = files.document("profiles.json");
-        let profiles = &mut document["profiles"];
-        profiles["pluggedIn"]["coolingPad"] = valid.clone();
-        profiles["battery"]["coolingPad"] = entry.clone();
-        profiles["usbC"]["coolingPad"] = Value::Null;
-        let mut only = profiles["applicationProfiles"][0].clone();
-        let unset = json!({
-            "refreshRateKey": null, "hdrEnabled": null, "colorProfileKey": null, "isConfigured": false,
-        });
-        profiles["applicationProfiles"][0]["overrides"] = json!({
-            "pluggedIn": {"coolingPad": valid},
-            "battery": {"coolingPad": entry, "display": unset, "isConfigured": true},
-            "usbC": {"coolingPad": entry, "performance": 1},
-        });
-        only["id"] = json!("11111111-2222-3333-4444-666666666666");
-        only["name"] = json!("Only");
-        only["executablePath"] = json!(r"C:\Tools\Only.exe");
-        only["overrides"] = json!({"pluggedIn": null, "battery": {"coolingPad": entry}});
-        profiles["applicationProfiles"]
-            .as_array_mut()
-            .unwrap()
-            .push(only);
-        files.put("profiles.json", document.clone());
-        files.commit_configuration();
-        let rig = fan_rig_files(6, 0, files.clone());
-        thermal_policy::on_battery(&rig, 6);
-        rig.get().await;
-        let reply = rig.request(fan_request(1, Some(0), 3700)).await;
-        assert_eq!(reply["result"]["status"], 1, "{reply}");
-        // As the request published it, and as the next read does.
-        let published = serde_json::to_value(rig.active().await).unwrap();
-        for status in [&published, &rig.get().await["status"]] {
-            let shown = &status["profiles"];
-            assert_eq!(shown["pluggedIn"]["coolingPad"], valid);
-            assert!(shown["battery"].get("coolingPad").is_none(), "{shown}");
-            assert_eq!(shown["usbC"]["coolingPad"], Value::Null);
-            let applications = shown["applicationProfiles"].as_array().unwrap();
-            assert_eq!(applications.len(), 1, "{shown}");
-            assert_eq!(
-                applications[0]["overrides"],
-                json!({
-                    "pluggedIn": {"coolingPad": valid},
-                    "battery": null,
-                    "usbC": {"performance": 1},
-                })
-            );
-        }
-        assert_eq!(files.document("profiles.json"), document);
-        rig.stop().await;
     }
 }
 

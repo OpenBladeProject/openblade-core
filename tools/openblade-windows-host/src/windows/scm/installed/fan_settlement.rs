@@ -18,7 +18,7 @@
 //!
 //! HyperBoost read after an entry makes this process its owner only where every
 //! setter was acknowledged, no controller ran, and no reading since the entry's
-//! first setter showed the laptop out of HyperBoost (`Tracker::left_hyperboost`):
+//! first setter showed the laptop out of HyperBoost (`Tracker::left_since_submission`):
 //! what appears after such a reading somebody else may have turned on. The row
 //! then stays open, since a closed one would name an owner, until HyperBoost is
 //! off. The readings before the entry do not count.
@@ -430,7 +430,7 @@ impl LookPermit {
                 if entered
                     && (stage.is_none()
                         || target.contested.load(Ordering::Acquire)
-                        || self.left_hyperboost())
+                        || self.left_since_submission(&closed.request))
                 {
                     Some(HYPERBOOST_UNOWNED)
                 } else {
@@ -448,6 +448,13 @@ impl LookPermit {
         if let Some(reason) = open {
             target.storage.row_says(reason);
             return Ok(());
+        }
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if matches!(own, Some((_, Destination::HyperBoost))) {
+            self.drift()?.confirm_entry(&closed.request);
         }
         target
             .storage
@@ -467,18 +474,23 @@ impl LookPermit {
     fn drift(&self) -> io::Result<std::sync::MutexGuard<'_, thermal_drift::Tracker>> {
         self.drift.lock().map_err(|_| io::ErrorKind::Other.into())
     }
-    /// `Runtime::left_hyperboost`.
-    fn left_hyperboost(&self) -> bool {
+    /// `Tracker::left_since_submission`.
+    fn left_since_submission(&self, request: &str) -> bool {
         #[cfg(all(
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"
         ))]
-        return self.drift().map_or(true, |drift| drift.left_hyperboost());
+        return self
+            .drift()
+            .map_or(true, |drift| drift.left_since_submission(request));
         #[cfg(not(all(
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"
         )))]
-        false
+        {
+            let _ = request;
+            false
+        }
     }
     fn settle_fans(&self, target: &Arc<FanPermit>, reading: Reconciled) -> io::Result<()> {
         let record = self.fan_record().ok_or(io::ErrorKind::PermissionDenied)?;

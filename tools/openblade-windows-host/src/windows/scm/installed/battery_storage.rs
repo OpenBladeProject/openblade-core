@@ -236,6 +236,21 @@ impl Storage {
         s.battery_temporary = taken.intent;
         true
     }
+    /// The saved charge limit and the protection saved for `source`, or
+    /// OpenBlade's defaults where nothing is stored.
+    fn configured_battery(&self, source: u8) -> io::Result<Desired> {
+        let set = self.typed_set()?.unwrap_or_else(ProfileSet::safe_defaults);
+        let profile = set.for_source(power_source(source.into()).ok_or_else(denied)?);
+        let limit = set
+            .battery_policy
+            .and_then(|policy| u8::try_from(policy.charge_limit_percent).ok())
+            .ok_or_else(denied)?;
+        Ok(Desired {
+            limit,
+            protection: profile.battery_protection_enabled.unwrap_or(true),
+            temporary: false,
+        })
+    }
     pub(in super::super) fn desired_battery(&self, source: u8) -> io::Result<Desired> {
         Ok(self.battery_intent(source)?.0)
     }
@@ -243,7 +258,7 @@ impl Storage {
     /// that belongs to another class (`battery_intent`).
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn battery_terms(&self, source: u8) -> io::Result<Desired> {
-        let configured = self.saved_battery(source)?;
+        let configured = self.configured_battery(source)?;
         let s = self.state.lock().map_err(|_| denied())?;
         Ok(battery_over(&s, configured, source))
     }
@@ -259,7 +274,7 @@ impl Storage {
             .map_err(|_| denied())?
             .battery_protection
             .map_or(0, |(_, class)| class);
-        let saved = self.saved_battery(class)?;
+        let saved = self.configured_battery(class)?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.battery_limit == Some(saved.limit) {
             s.battery_limit = None;
@@ -276,7 +291,7 @@ impl Storage {
         &self,
         source: u8,
     ) -> io::Result<(Desired, Option<u8>, Option<bool>)> {
-        let configured = self.saved_battery(source)?;
+        let configured = self.configured_battery(source)?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.battery_protection.is_some_and(|(_, old)| old != source) {
             s.battery_protection = None;
@@ -291,49 +306,10 @@ impl Storage {
             (desired.protection != configured.protection).then_some(desired.protection),
         ))
     }
-    /// The saved limit and protection at `source`; managed's defaults without
-    /// a saved profile set.
-    fn saved_battery(&self, source: u8) -> io::Result<Desired> {
-        let doc = aggregate(self.files.as_ref(), self.same_path)?;
-        let profiles = doc.as_ref().map(|v| &v["profiles"]);
-        let key = match source {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Err(denied()),
-        };
-        Ok(if let Some(p) = profiles {
-            Desired {
-                limit: p["batteryPolicy"]["chargeLimitPercent"]
-                    .as_u64()
-                    .filter(|v| (50..=99).contains(v))
-                    .ok_or_else(denied)? as u8,
-                protection: p[key]["batteryProtectionEnabled"].as_bool().unwrap_or(true),
-                temporary: false,
-            }
-        } else {
-            Desired {
-                limit: 80,
-                protection: true,
-                temporary: false,
-            }
-        })
-    }
     pub(in super::super) fn commit_battery(&self, source: u8, desired: Desired) -> io::Result<()> {
-        let doc = aggregate(self.files.as_ref(), self.same_path)?;
-        let key = match source {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Err(denied()),
-        };
-        let baseline = doc.as_ref().map(|v| &v["profiles"]);
-        let limit = baseline
-            .and_then(|p| p["batteryPolicy"]["chargeLimitPercent"].as_u64())
-            .unwrap_or(80) as u8;
-        let protection = baseline
-            .and_then(|p| p[key]["batteryProtectionEnabled"].as_bool())
-            .unwrap_or(true);
+        let Desired {
+            limit, protection, ..
+        } = self.configured_battery(source)?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         s.battery_limit = (desired.limit != limit).then_some(desired.limit);
         s.battery_protection =
@@ -373,7 +349,7 @@ impl Storage {
         }
         let started = tokio::time::Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.closed() {
             return Err(denied());
         }
         match (&entry.battery, &entry.tfc) {

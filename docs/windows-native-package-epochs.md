@@ -286,7 +286,7 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled`, or a journal row this process left unsettled (`Storage::row_left_open`) |
 | 5 | `FansNotReturned` | `Unclean::FanOwned` |
 | 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
-| 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
+| 7 | `SavedSettingsUnreadable` | The saved settings were refused when they were opened ([a refused configuration](windows-native-thermal-mutation.md#a-refused-configuration)), could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 | 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
 | 10 | `ChangesNotSupported` | The Service can read this laptop but has no writer for it (`Lasting::no_writer`): the 38 models of [Reading the other models](windows-native-model-contracts.md#reading-the-other-models) |
@@ -307,9 +307,11 @@ writes without one:
 
 - A read that failed or is too old, low power, a locked or remote session and
   another controller. Each ends by itself or with the next read.
-- Saved settings that could not be opened. The same refusal comes from a
-  session change or a file that is open for a moment, and the next request
-  opens them again.
+- Saved settings that could not be opened, for example because a file is open
+  for a moment or the session changes. The next request opens them again. A file
+  that opens but holds settings OpenBlade can't use has value 7 instead.
+- Saved settings that another program damaged after OpenBlade opened them.
+  Repairing the file is enough, without a restart.
 - A Stop that is running. It ends the custody too, but not because the
   installation changed.
 - Fan Stop that needs recovery (`Startup::fenced`). It lasts until the process
@@ -380,6 +382,25 @@ must meet the same journal conditions (`Rows` with `requireSettled`). A later
 generation does not always start clean: after Setup hands back a generation
 whose owner had exited, the history still ends in that owner's open run, so
 processes of every later native generation stay recovery-only too.
+
+A process may take its write lease only to hand back what an earlier one left
+on: HyperBoost the journal says OpenBlade owns, or the keyboard's Driver mode
+(`Runtime::take_owed_lease`). It also takes it to settle a HyperBoost the laptop
+already left
+([a HyperBoost the laptop already left](windows-native-thermal-mutation.md#a-hyperboost-the-laptop-already-left)),
+and at Stop to read the keyboard's mode when the Driver-mode record can't be
+read. That opens an ordinary owner run, and the same rule judges its end:
+
+- A Stop that leaves no command in doubt retires the run, whether the handback
+  was made or refused, and the next process may write. What was not handed back
+  stays in the journal or the record, and the next process owes it again.
+  HyperBoost is owed on only from a process that held the lease.
+- A crash, a Stop cut short or a handback left unsettled leaves the run open
+  ([how a process ends](#how-a-process-ends)). Later processes are
+  recovery-only: they read and answer, and hand nothing back.
+
+A process with nothing to hand back and no write of its own opens no run, and
+its end changes nothing.
 
 The Driver-mode record and the one-shot pending record are not part of the
 rule. They name the run that wrote them, which need not be the open one. Each

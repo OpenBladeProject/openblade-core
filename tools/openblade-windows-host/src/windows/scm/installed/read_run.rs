@@ -481,6 +481,80 @@ mod tests {
         }
     }
 
+    /// The start as `ReadLease::new` makes it, over the owner store, the read
+    /// runs and the launch records: only a Stop that failed under the write
+    /// lease passes its HyperBoost on, and a start that may not write leaves
+    /// the entry for its own Stop to name.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[test]
+    fn a_start_takes_over_only_the_hyperboost_a_failed_stop_left() {
+        use super::super::super::ownership::durable::{
+            continuity::hyperboost_disowned, fixture::reservation,
+        };
+        use crate::native_owner_record::{Record, digest};
+        // The entering process left its drain record, and it retired its run;
+        // then a process without the lease, if any, with its drain record.
+        for (name, drained, retired, between, clean, disowned) in [
+            ("a Stop that failed", false, true, None, true, false),
+            ("a Stop that succeeded", true, true, None, true, true),
+            ("an open run", false, false, None, false, false),
+            ("no lease between", false, true, Some(false), true, true),
+            ("no lease and drained", false, true, Some(true), true, true),
+        ] {
+            let handoff = Handoff::new("takeover");
+            let owner = OwnerRoot::new("read-run-takeover");
+            let entering = run(17, 1);
+            let mut store = owner.store().unwrap();
+            handoff.begin(&entering, &[], &mut store).unwrap();
+            let active = Record {
+                epoch: entering.epoch.to_owned(),
+                process: OWNER.to_owned(),
+                ..reservation('2')
+            };
+            let row = |progress| {
+                format!(
+                    "{{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000001\",\"owner\":\"{}\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":100,\"intent\":\"{}\",\"progress\":{progress}}}\n",
+                    active.nonce,
+                    digest(b"null")
+                )
+            };
+            let journal: String = (0..=5).map(row).collect();
+            store.activate_injected(active.clone()).unwrap();
+            store.journal_replace(None, journal.as_bytes()).unwrap();
+            if retired {
+                store.retire_unhurried().unwrap();
+            }
+            drop(store);
+
+            let mut earlier = vec![((17, 1), drained)];
+            earlier.extend(between.map(|drained| ((18, 2), drained)));
+            let (latest, undrained) =
+                crate::native_package::tests::launches_before((19, 3), &earlier);
+            let mut store = owner.store().unwrap();
+            let start = run(19, 3);
+            let begun = start
+                .begin(
+                    MAPPING,
+                    &undrained,
+                    &mut store,
+                    |file| std::fs::read(handoff.0.join(file)),
+                    |file, bytes| std::fs::write(handoff.0.join(file), bytes),
+                )
+                .unwrap();
+            assert_eq!(begun.clean_end.is_ok(), clean, "{name}");
+            let found = hyperboost_disowned(
+                &begun.clean_end,
+                (latest.as_deref(), &undrained),
+                start.epoch,
+                &store,
+            );
+            assert_eq!(found, disowned, "{name}");
+        }
+    }
+
     #[test]
     fn a_foreign_first_run_or_a_clash_begins_nothing() {
         let owner = OwnerRoot::new("read-run-refused");

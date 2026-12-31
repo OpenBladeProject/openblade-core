@@ -418,6 +418,10 @@ async fn an_interrupted_limit_is_judged_alike_by_the_reading_and_the_look() {
             }
             let read_at = rig.runtime.battery_clock_for_tests();
             let [policy, temporary] = read_at();
+            // The earlier limit counts for a look once the laptop cannot
+            // report it over a setter that landed.
+            let window = std::time::Duration::from_millis(2250);
+            rig.runtime.age_row_look(window);
             fan_settlement::look(&rig).await;
             assert_eq!(rig.storage.pending(), limit == 60, "{limit}");
             // What the look read counts as a reading of the limit alone.

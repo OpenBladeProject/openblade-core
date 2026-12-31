@@ -663,6 +663,11 @@ impl Attempts {
             attempts: self.fixture.parent(),
             launch: String::new(),
             undrained: self.history().undrained,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            latest: self.history().latest,
             generation: generation(&vectors().launch_known),
             foldable: self.history().foldable,
         }
@@ -739,6 +744,44 @@ fn an_undrained_launch_is_never_sealed() {
             );
         }
     }
+}
+
+/// The last launch before this process is the one created last, whether its
+/// record is still there, drained or not, or sealed. A clock that went back
+/// between it and this process leaves none named.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[test]
+fn the_last_launch_is_the_one_created_last() {
+    let after = |attempts: &Attempts, process| {
+        let files = attempts.files();
+        require_launch_budget(
+            files.keys().cloned().collect(),
+            |name| Ok(files[name].clone()),
+            &attempts.generation,
+            process,
+        )
+        .unwrap()
+        .latest
+    };
+    for (count, drained) in [(1, true), (3, false), (64, true), (67, true)] {
+        let last = launch(count);
+        let undrained: &[u32] = if drained { &[] } else { &[count] };
+        let attempts = Attempts::new(count, undrained);
+        for _ in 0..2 {
+            for (created, named) in [(last.1 + 1, Some(last)), (last.1, None), (1, None)] {
+                assert_eq!(
+                    after(&attempts, (9999, created)),
+                    named,
+                    "{count} {created}"
+                );
+            }
+            attempts.finish();
+        }
+    }
+    assert_eq!(after(&Attempts::new(0, &[]), (9999, 1)), None);
 }
 
 /// Neither record of a launch is deleted unless it is what the file stands

@@ -223,19 +223,17 @@ async fn without_saved_profiles_the_cycle_starts_from_the_safe_default_preset() 
 }
 
 #[tokio::test]
-async fn an_ineligible_resolved_preset_starts_the_cycle_from_its_first_preset() {
-    // The foreground application's battery override names Balanced, which
-    // the battery class does not select, over a Battery Balanced power
-    // profile. Managed cycles from that resolved preset, which is outside
-    // the battery cycle, so the cycle starts from its first preset. The
-    // power profile's own preset is not a fallback while a resolution was
-    // read: it would select Battery Saver.
+async fn the_cycle_starts_from_the_application_profiles_preset() {
+    // The foreground application's battery override names Battery Saver over a
+    // Battery Balanced power profile. Managed cycles from that resolved
+    // preset. The power profile's own preset is not a fallback while a
+    // resolution was read: it would select Battery Saver.
     let files = MemoryFiles::default();
     files.profiles(1);
     let mut aggregate = files.document("profiles.json");
     aggregate["profiles"]["battery"]["performance"] = json!(4);
     aggregate["profiles"]["applicationProfiles"][0]["overrides"] =
-        json!({"battery":{"performance":1}});
+        json!({"battery":{"performance":3}});
     files.put("profiles.json", aggregate);
     files.commit_configuration();
     let rig = rig_at(selector(3), 0, BATTERY, files);

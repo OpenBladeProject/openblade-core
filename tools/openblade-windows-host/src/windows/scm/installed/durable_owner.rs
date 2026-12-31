@@ -513,6 +513,47 @@ impl Store {
         self.keep(kept, files);
         Ok(())
     }
+    /// `ReadCustody::journal_settle_hyperboost`, as this process's own Active
+    /// owner.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(in crate::installed) fn journal_settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        let owner = &self.active_here()?.nonce;
+        // Nothing is written yet, so a file that somebody has open for a moment
+        // is read again, as before a request's rows (`Storage::reserve_rows`).
+        let until = Instant::now() + super::super::thermal_storage::RESERVE_AGAIN;
+        let read = |pending| {
+            crate::held_file::while_held(until, held_elsewhere, || self.journal_read(pending))
+        };
+        if read(true)?.is_some() || read(false)?.as_deref() != Some(expected) {
+            return Err(deny());
+        }
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, owner, limit)?;
+        self.journal_replace(Some(expected), &settled)?;
+        Ok(settled)
+    }
+    /// The owner record of the generation that may write: the last one,
+    /// Active, made by this process.
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
+    fn active_here(&self) -> io::Result<&Record> {
+        self.last
+            .as_ref()
+            .filter(|last| self.activated_here && last.phase == Phase::Active)
+            .ok_or_else(deny)
+    }
     /// Publishes `physical` as `names.target` through its same-directory
     /// stage: created new (a stage left behind refuses), its identity and
     /// protection checked, written, flushed and read back, then renamed over
