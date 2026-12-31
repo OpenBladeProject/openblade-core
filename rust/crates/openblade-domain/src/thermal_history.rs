@@ -2181,9 +2181,10 @@ mod tests {
             }
         }
     }
+    type Files = BTreeMap<String, Vec<u8>>;
     /// The files an operation leaves up to each one, for a case of the vectors:
     /// their names in order, the last file of each state being complete.
-    fn states(v: &Value, case: &Value) -> Vec<(Vec<String>, BTreeMap<String, Vec<u8>>)> {
+    fn states(v: &Value, case: &Value) -> Vec<(Vec<String>, Files)> {
         let (before, mut after) = (files_of(v, &case["before"]), files_of(v, &case["after"]));
         let stage = after.remove(ACTIVE).unwrap();
         let new = after
