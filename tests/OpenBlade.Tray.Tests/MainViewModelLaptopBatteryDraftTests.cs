@@ -85,13 +85,15 @@ public sealed partial class MainViewModelTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
+    [InlineData(true, ControlOperationStatus.Applied)]
+    [InlineData(false, ControlOperationStatus.Applied)]
+    [InlineData(true, ControlOperationStatus.Failed)]
+    [InlineData(false, ControlOperationStatus.Failed)]
+    [InlineData(true, ControlOperationStatus.Blocked)]
+    [InlineData(false, ControlOperationStatus.Blocked)]
     public async Task LaptopPageDiscard_RestoresSavedBatterySettingsInOrder(
         bool savedProtection,
-        bool firstWriteFails)
+        ControlOperationStatus firstResult)
     {
         var client = new FakeServiceClient();
         await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
@@ -121,21 +123,304 @@ public sealed partial class MainViewModelTests
 
         Assert.True(viewModel.HasLaptopPageProfileDifference);
         client.MutationOperations.Clear();
-        if (firstWriteFails)
-        {
-            client.NextResult = new ControlOperationResult(ControlOperationStatus.Failed, "Not confirmed.");
-        }
+        bool firstWriteFails = firstResult != ControlOperationStatus.Applied;
+        client.MutationResults.Enqueue(new ControlOperationResult(firstResult, "First result."));
         await Assert.IsType<AsyncRelayCommand>(viewModel.DiscardLaptopProfileDraftCommand)
             .ExecuteAsync(null);
 
         // Protection must be on before the limit, or turned off after it.
         string[] expected = savedProtection
-            ? ["battery-protection", "battery-policy"]
-            : ["battery-policy", "battery-protection"];
+            ? ["battery-protection:on", "battery-policy:80"]
+            : ["battery-policy:80", "battery-protection:off"];
         Assert.Equal(
             firstWriteFails ? expected[..1] : expected,
             client.MutationOperations.Where(operation => operation.StartsWith("battery-", StringComparison.Ordinal)));
         Assert.Equal(firstWriteFails, viewModel.HasGlobalBatteryPolicyDraft);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LaptopPageDiscard_TurnsProtectionOnFirstOnlyWhenTheModelNeedsIt(
+        bool limitTurnsProtectionOn)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot baseline = CreateStatus(verified: true, blocked: false);
+        client.Publish(baseline with
+        {
+            Capabilities = baseline.Capabilities! with
+            {
+                ChargeLimits = limitTurnsProtectionOn
+                    ? new HashSet<int> { 70, 75, 80, 100 }
+                    : new HashSet<int> { 70, 75, 80 },
+            },
+            Profiles = baseline.Profiles with
+            {
+                PluggedIn = baseline.Profiles.PluggedIn with { BatteryProtectionEnabled = false },
+            },
+            DesiredState = baseline.DesiredState with
+            {
+                Battery = new DesiredBatteryState(BatteryPolicy.Create(75), false, false),
+            },
+            ConfirmedState = baseline.ConfirmedState! with
+            {
+                Battery = new ConfirmedBatteryState(false, null, false),
+            },
+            BatteryPolicyOverride = BatteryPolicy.Create(75),
+        });
+        await WaitUntilAsync(() => viewModel.HasAppliedServiceState);
+
+        await Assert.IsType<AsyncRelayCommand>(viewModel.DiscardLaptopProfileDraftCommand)
+            .ExecuteAsync(null);
+
+        string[] restore = ["battery-policy:80", "battery-protection:off"];
+        Assert.Equal(
+            limitTurnsProtectionOn ? restore : ["battery-protection:on", .. restore],
+            client.MutationOperations);
+        Assert.False(viewModel.HasGlobalBatteryPolicyDraft);
+    }
+
+    [Theory]
+    [InlineData(70)]
+    [InlineData(80)]
+    public async Task ChargeLimitChangedDuringSave_StaysPending(int newerLimit)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        client.Publish(CreateStatus(verified: true, blocked: false));
+        await WaitUntilAsync(() => viewModel.CanAdjustChargeLimit);
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetChargeLimitCommand)
+            .ExecuteAsync(75);
+
+        int calls = client.MutationCalls;
+        client.BlockMutations = true;
+        Task save = Assert.IsType<AsyncRelayCommand>(viewModel.SaveLaptopProfileDraftCommand)
+            .ExecuteAsync(null);
+        await WaitUntilAsync(() => client.MutationCalls == calls + 1);
+        client.BlockMutations = false;
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetChargeLimitCommand)
+            .ExecuteAsync(newerLimit);
+        client.CompleteMutation();
+        await save;
+
+        Assert.Equal(BatteryPolicy.Create(75), client.LastProfiles?.BatteryPolicy);
+        Assert.True(viewModel.HasGlobalBatteryPolicyDraft);
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SaveLaptopProfileDraftCommand)
+            .ExecuteAsync(null);
+        Assert.Equal(BatteryPolicy.Create(newerLimit), client.LastProfiles?.BatteryPolicy);
+        Assert.False(viewModel.HasGlobalBatteryPolicyDraft);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProtectionChangedOnNewPowerSourceDuringSave_StaysPending(bool dashboard)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot status = CreateStatus(verified: true, blocked: false);
+        client.Publish(status);
+        await WaitUntilAsync(() => viewModel.CanAdjustChargeLimit);
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetChargeLimitCommand)
+            .ExecuteAsync(75);
+
+        int calls = client.MutationCalls;
+        client.BlockMutations = true;
+        Task save = Assert.IsType<AsyncRelayCommand>(dashboard
+                ? viewModel.SaveProfilesCommand
+                : viewModel.SaveLaptopProfileDraftCommand)
+            .ExecuteAsync(null);
+        await WaitUntilAsync(() => client.MutationCalls == calls + 1);
+        client.BlockMutations = false;
+        client.Publish(status with
+        {
+            Revision = status.Revision + 1,
+            ActivePowerSource = PowerSource.Battery,
+        });
+        await WaitUntilAsync(() => viewModel.ProfilePowerSource == PowerSource.Battery);
+        await Assert.IsType<AsyncRelayCommand>(viewModel.ToggleBatteryProtectionCommand)
+            .ExecuteAsync(null);
+        client.CompleteMutation();
+        await save;
+
+        Assert.True(viewModel.HasBatteryProtectionProfileDraft);
+        Assert.True(viewModel.IsBatteryProfileDraft);
+        // The limit itself was saved, so only the newer protection change waits.
+        Assert.False(viewModel.HasGlobalBatteryPolicyDraft);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChargeLimitChangedDuringDiscard_StaysPending(bool dashboard)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        client.Publish(CreateStatus(verified: true, blocked: false));
+        await WaitUntilAsync(() => viewModel.CanAdjustChargeLimit);
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetChargeLimitCommand)
+            .ExecuteAsync(75);
+
+        int calls = client.MutationCalls;
+        client.BlockMutations = true;
+        Task discard = Assert.IsType<AsyncRelayCommand>(dashboard
+                ? viewModel.DiscardProfileDraftCommand
+                : viewModel.DiscardLaptopProfileDraftCommand)
+            .ExecuteAsync(null);
+        await WaitUntilAsync(() => client.MutationCalls == calls + 1);
+        client.BlockMutations = false;
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetChargeLimitCommand)
+            .ExecuteAsync(75);
+        client.CompleteMutation();
+        await discard;
+
+        Assert.True(viewModel.HasGlobalBatteryPolicyDraft);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Discard_StopsBatteryRestoreWhenThePowerSourceChanges(bool dashboard)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot baseline = CreateStatus(verified: true, blocked: false);
+        ServiceStatusSnapshot status = baseline with
+        {
+            Profiles = baseline.Profiles with
+            {
+                PluggedIn = baseline.Profiles.PluggedIn with { BatteryProtectionEnabled = false },
+            },
+            DesiredState = baseline.DesiredState with
+            {
+                Battery = new DesiredBatteryState(BatteryPolicy.Create(75), true, false),
+            },
+            ConfirmedState = baseline.ConfirmedState! with
+            {
+                Battery = new ConfirmedBatteryState(true, 75, false),
+            },
+            BatteryPolicyOverride = BatteryPolicy.Create(75),
+            BatteryProtectionOverride = true,
+        };
+        client.Publish(status);
+        await WaitUntilAsync(() => viewModel.HasAppliedServiceState);
+
+        client.BlockMutations = true;
+        Task discard = Assert.IsType<AsyncRelayCommand>(dashboard
+                ? viewModel.DiscardProfileDraftCommand
+                : viewModel.DiscardLaptopProfileDraftCommand)
+            .ExecuteAsync(null);
+        await WaitUntilAsync(() => client.MutationCalls == 1);
+        client.BlockMutations = false;
+        client.Publish(status with
+        {
+            Revision = status.Revision + 1,
+            ActivePowerSource = PowerSource.Battery,
+        });
+        await WaitUntilAsync(() => viewModel.ProfilePowerSource == PowerSource.Battery);
+        client.CompleteMutation();
+        await discard;
+
+        Assert.DoesNotContain("battery-protection:off", client.MutationOperations);
+        Assert.Contains(
+            "power source changed",
+            viewModel.OperationStatusMessage,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RecoveredChargeLimit_IsDroppedWhenTheServiceNoLongerHoldsIt()
+    {
+        var client = new FakeServiceClient();
+        var dispatcher = new RecordingDispatcher();
+        await using var viewModel = new MainViewModel(client, dispatcher);
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot status = CreateStatus(verified: true, blocked: false);
+        client.Publish(status with { BatteryPolicyOverride = BatteryPolicy.Create(75) });
+        await WaitUntilAsync(() => viewModel.HasGlobalBatteryPolicyDraft);
+
+        client.Publish(status with { Revision = status.Revision + 1 });
+        await WaitUntilAsync(() => viewModel.BatteryPolicyOverride is null);
+
+        Assert.False(viewModel.HasGlobalBatteryPolicyDraft);
+        Assert.False(viewModel.HasLaptopPageProfileSaveOpportunity);
+
+        // A limit set in this session is the user's own edit, so it stays.
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetChargeLimitCommand)
+            .ExecuteAsync(70);
+        await PublishStatusAndWaitAsync(
+            client,
+            dispatcher,
+            viewModel,
+            status with { Revision = status.Revision + 2, ServiceVersion = "0.2.0-test" });
+        Assert.True(viewModel.HasGlobalBatteryPolicyDraft);
+    }
+
+    [Fact]
+    public async Task LaptopPageDiscard_IsAvailableBeforeStatusRefresh()
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        client.Publish(CreateStatus(verified: true, blocked: false));
+        await WaitUntilAsync(() => viewModel.CanAdjustChargeLimit);
+        var notified = new HashSet<string?>();
+        viewModel.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetChargeLimitCommand)
+            .ExecuteAsync(75);
+
+        Assert.True(viewModel.HasLaptopPageProfileRestoreOpportunity);
+        Assert.Contains(nameof(viewModel.HasLaptopPageProfileRestoreOpportunity), notified);
+        Assert.True(viewModel.DiscardLaptopProfileDraftCommand.CanExecute(null));
+        await Assert.IsType<AsyncRelayCommand>(viewModel.DiscardLaptopProfileDraftCommand)
+            .ExecuteAsync(null);
+
+        Assert.Equal(BatteryPolicy.Create(80), client.BatteryPolicy);
+        Assert.False(viewModel.HasLaptopPageProfileActionOpportunity);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LaptopPageActions_HandleTheLimitWithoutAClassifiedPowerSource(bool save)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot status = CreateStatus(verified: true, blocked: false);
+        client.Publish(status with
+        {
+            ActivePowerSource = PowerSource.ExternalUnknown,
+            DesiredState = status.DesiredState with
+            {
+                Battery = new DesiredBatteryState(BatteryPolicy.Create(75), true, false),
+            },
+            BatteryPolicyOverride = BatteryPolicy.Create(75),
+        });
+        await WaitUntilAsync(() => viewModel.HasAppliedServiceState);
+        Assert.Equal(PowerSource.ExternalUnknown, viewModel.ProfilePowerSource);
+
+        AsyncRelayCommand command = Assert.IsType<AsyncRelayCommand>(save
+            ? viewModel.SaveLaptopProfileDraftCommand
+            : viewModel.DiscardLaptopProfileDraftCommand);
+        Assert.True(command.CanExecute(null));
+        await command.ExecuteAsync(null);
+
+        if (save)
+        {
+            Assert.Equal(BatteryPolicy.Create(75), client.LastProfiles?.BatteryPolicy);
+        }
+        else
+        {
+            Assert.Equal(["battery-policy:80"], client.MutationOperations);
+        }
+        Assert.False(viewModel.HasGlobalBatteryPolicyDraft);
     }
 
     [Fact]
