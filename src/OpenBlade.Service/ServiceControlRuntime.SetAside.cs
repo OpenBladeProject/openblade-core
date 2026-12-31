@@ -27,7 +27,10 @@ public sealed partial class ServiceControlRuntime
     private bool SetAsideStands => setAsideHold?.Stands == true;
 
     private bool LaptopWritesClosed => SetAsideStands || laptopControlExecutor.RequiresReconciliation;
-    private string LaptopWritesClosedMessage => SetAsideStands ? SetAsideHold.Message : laptopControlExecutor.PendingMessage;
+    // An unread request refuses the two actions as well, so it comes first: the
+    // hold's own text names them.
+    private string LaptopWritesClosedMessage => SetAsideStands && !laptopControlExecutor.RequiresReconciliation
+        ? SetAsideHold.Message : laptopControlExecutor.PendingMessage;
     private bool WritesClosed(DeviceSubsystem subsystem, bool throughHold = false) =>
         SetAsideStands && !throughHold || pendingWriteConfirmations.Blocks(subsystem);
     // The status blocks every write while the hold stands. For an action that
@@ -116,13 +119,15 @@ public sealed partial class ServiceControlRuntime
     //
     // The end is stored before the first change is sent. If OpenBlade stops
     // after that, the next start is what it is after any interrupted change: it
-    // reads first and sends nothing again. If a change is doubtful, the ordinary
+    // reads first and never repeats that change. If a change is doubtful, the ordinary
     // confirmation rules hold it. Storing the end afterwards would hide changes
     // that were sent behind a hold, and the next click would send them again.
     //
     // Once the end is stored, the user has asked for the settings: a client that
     // goes away (request) no longer stops them, only the Service's own stop
-    // does. Settings that then fail are not applied later by themselves.
+    // does. Settings that then fail wait for the user while this Service runs. The
+    // stored end stands, so after a clean stop the next start applies the saved
+    // settings as every start does.
     internal async Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
         Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop)
     {
@@ -176,8 +181,8 @@ public sealed partial class ServiceControlRuntime
     }
 
     // The transition of an Apply whose end is stored. Whatever happens here, the
-    // hold is over and the startup reconciliation, the continuation and the
-    // lighting restore that would apply the rest later end with it.
+    // hold is over. The startup reconciliation, the continuation and the lighting
+    // restore of this run, which would apply the rest a moment later, end with it.
     private async Task<ControlOperationResult> ApplyReleasedSettingsAsync(
         PowerSource powerSource, Func<bool> stillControlsSession, CancellationToken serviceStop)
     {
@@ -206,9 +211,22 @@ public sealed partial class ServiceControlRuntime
             pendingLightingRestore = null;
             pendingLightingRestoreFromLifecycle = false;
         }
-        // The ordinary low-power answer promises the lighting for later; that ended above.
-        string detail = lowPowerGate.IsActive ? "The laptop is going to sleep or shutting down." : applied.Message;
-        return new(ControlOperationStatus.Failed, $"{SetAsideEndedUnapplied} {detail}");
+        return new(ControlOperationStatus.Failed, $"{SetAsideEndedUnapplied} {WithoutPromises(applied)}");
+    }
+
+    // The ordinary answers for low power and for HyperBoost promise the rest for
+    // later. After a failed Apply nothing follows, so they only say what happened.
+    private string WithoutPromises(ServiceTransitionApplicationOutcome applied)
+    {
+        if (lowPowerGate.IsActive) { return "The laptop is going to sleep or shutting down."; }
+        bool? hyperBoost = GetStatus().ConfirmedState?.HyperBoostActive;
+        if (hyperBoost == false || applied.Subsystems?.Results is not
+            { Performance: { Status: ControlResultStatus.Blocked } performance, Fans: { Status: ControlResultStatus.Blocked } fans })
+        { return applied.Message; }
+        return applied.Message.Replace(performance.Message, hyperBoost == true
+                ? "HyperBoost is on, so the performance mode and the fans were not changed."
+                : "OpenBlade could not read HyperBoost, so the performance mode and the fans were not changed.", StringComparison.Ordinal)
+            .Replace($" {fans.Message}", "", StringComparison.Ordinal);
     }
 
     // The admission of any change the user asks for, against the real provider,

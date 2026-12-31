@@ -1264,14 +1264,15 @@ change:
 The end is one file, `%ProgramData%\OpenBlade\set-aside-released`, with the ID
 of the note. The Service writes it before the first change. If it cannot, it sends
 nothing. If OpenBlade stops after writing it, the next start is what it is after
-any interrupted change, and nothing is sent again. A missing or damaged file, or
+any interrupted change: it reads first and does not repeat that change. A missing or damaged file, or
 another ID, means that the hold stands.
 
 Everything that can refuse **Apply my settings** comes before that file. After it,
 a client that disconnects does not stop the change; only the Service's own stop
-does. If the settings then fail, the hold is still over, nothing is applied later
-by itself, and the answer asks the user to check the settings and choose again
-any that did not apply.
+does. If the settings then fail, the hold is still over and the answer asks the
+user to check the settings and choose again any that did not apply. While that
+Service runs, it does not try them again. After a clean stop the next start
+applies the saved settings, as every start does.
 
 #### Folders in Program Files
 

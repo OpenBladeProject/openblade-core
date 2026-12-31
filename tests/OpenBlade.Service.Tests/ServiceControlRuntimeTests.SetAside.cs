@@ -163,11 +163,20 @@ public sealed partial class ServiceControlRuntimeTests
     // Every method of the runtime, so a new one is covered without a new test.
     // A request that is refused is not kept either: it would otherwise be
     // applied later without the user.
-    [Fact]
-    public async Task SetAside_NoRuntimeMethodWritesOrKeepsARequest()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetAside_NoRuntimeMethodWritesOrKeepsARequest(bool lowPower)
     {
         (TestContext context, List<string> calls) = await StartHeldAsync();
         await ActivateAndTickAsync(context);
+        if (lowPower)
+        {
+            Assert.True(context.LowPowerGate.Enter());
+            ControlOperationResult lighting = await context.Runtime.SetLightingOverrideAsync(
+                new ManualOverride<LightingSettings>(LightingSettingsFactory.SpectrumCycling(70), OverrideLifetime.Persistent), default);
+            Assert.Equal((ControlOperationStatus.Blocked, SetAsideHold.Message), (lighting.Status, lighting.Message));
+        }
         MethodInfo[] methods = [.. typeof(IServiceControlRuntime).GetMethods()
             .Where(method => typeof(Task).IsAssignableFrom(method.ReturnType))
             .OrderBy(method => method.Name.StartsWith("PrepareFor", StringComparison.Ordinal))];
@@ -399,6 +408,16 @@ public sealed partial class ServiceControlRuntimeTests
         ControlOperationResult fans = await context.Runtime.SetFanControlOverrideAsync(
             new(FanMode.Automatic, OverrideLifetime.Persistent), null, () => controls, default);
         Assert.True(fans.Status is ControlOperationStatus.Blocked or ControlOperationStatus.Failed, fans.Message);
+        if (missing == "unread request")
+        {
+            // The hold's text names the two actions, and this refuses both.
+            await context.Runtime.ObserveAsync(default);
+            ControlOperationResult performance = await context.Runtime.SetPerformanceOverrideAsync(
+                new ManualOverride<PerformancePreset>(PerformancePreset.Silent, OverrideLifetime.Persistent), default);
+            Assert.Equal(ControlOperationStatus.Blocked, performance.Status);
+            Assert.StartsWith("Laptop-control recovery is paused", performance.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(SetAsideHold.Message, context.Runtime.GetStatus().Message, StringComparison.Ordinal);
+        }
         // An unreadable part does not keep the user from applying the rest.
         if (missing != "fans unread")
         {
@@ -408,6 +427,39 @@ public sealed partial class ServiceControlRuntimeTests
         AssertNoHardwareWrite(context);
         Assert.False(File.Exists(SetAsideReleasePath));
         AssertHeld(context);
+    }
+
+    // Before the user's sign-in there are no settings to apply.
+    [Fact]
+    public async Task SetAside_ApplyWaitsForTheUsersSettings()
+    {
+        (TestContext context, _) = await StartHeldAsync();
+        context.Provider.Device = context.Device;
+        ControlOperationResult early = await ApplySettingsAsync(context);
+        Assert.Equal((ControlOperationStatus.Blocked, "OpenBlade has not loaded your settings yet."), (early.Status, early.Message));
+        AssertNoHardwareWrite(context);
+        AssertHeld(context);
+        await ActivateAndTickAsync(context);
+        ControlOperationResult applied = await ApplySettingsAsync(context);
+        Assert.True(applied.Status == ControlOperationStatus.Applied, applied.Message);
+    }
+
+    // HyperBoost keeps the performance mode and the fans. The ordinary answer
+    // promises them for later, but nothing follows an Apply that failed.
+    [Theory]
+    [InlineData(true, "HyperBoost is on, so the performance mode and the fans were not changed.")]
+    [InlineData(null, "OpenBlade could not read HyperBoost, so the performance mode and the fans were not changed.")]
+    public async Task SetAside_ApplyWithHyperBoostPromisesNothing(bool? active, string expected)
+    {
+        (TestContext context, _) = await StartHeldAsync(left: LeftBehind with { HyperBoostActive = active });
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+        ControlOperationResult applied = await ApplySettingsAsync(context);
+        Assert.Equal(ControlOperationStatus.Failed, applied.Status);
+        Assert.StartsWith($"{SetAsideEndedUnapplied} {expected}", applied.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("deferred", applied.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("paused", applied.Message, StringComparison.Ordinal);
+        Assert.Equal((0, 0), (SetterCalls(context).Item1, SetterCalls(context).Item2));
     }
 
     // The fans may be Automatic or not. Nothing is sent again without a click,
@@ -552,8 +604,8 @@ public sealed partial class ServiceControlRuntimeTests
         await NotFencedAsync();
         await ActivateAndTickAsync(context);
         await NotFencedAsync();
-        Assert.Equal(ControlOperationStatus.Blocked,
-            (await context.Runtime.SetFanStopModeAsync(FanStopMode.Stop, () => true, default)).Status);
+        ControlOperationResult stop = await context.Runtime.SetFanStopModeAsync(FanStopMode.Stop, () => true, default);
+        Assert.Equal((ControlOperationStatus.Blocked, SetAsideHold.Message), (stop.Status, stop.Message));
         backends.AssertUnused();
         await NotFencedAsync();
         // The shown state still follows the laptop.
