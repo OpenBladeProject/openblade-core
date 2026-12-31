@@ -51,6 +51,11 @@ pub(crate) trait Permit: Send + Sync {
     fn is_battery(&self) -> bool {
         false
     }
+    /// Whether this battery permit applies saved intent on a trigger instead of
+    /// a request (`battery_step`), and so shares its deadline with other steps.
+    fn follows(&self) -> bool {
+        false
+    }
     fn resolve_battery(
         &self,
         _source: u8,
@@ -111,6 +116,17 @@ pub(crate) trait Permit: Send + Sync {
     }
     fn is_fan(&self) -> bool {
         false
+    }
+    /// Whether this job only reads the fans, to close a fan row that an
+    /// interrupted recipe left open (`Reader::settle_fans`). It sends no
+    /// setter.
+    fn settles_fans(&self) -> bool {
+        false
+    }
+    /// What both fans reported, twice alike: the selector and the manual flag
+    /// of each. The permit closes its row where that proves the state.
+    fn fans_read(&self, _observed: [[u8; 2]; 2]) -> io::Result<()> {
+        Err(io::ErrorKind::PermissionDenied.into())
     }
     /// The fan intent, plus the saved destination a return to Automatic applies.
     fn resolve_fan(
@@ -470,6 +486,18 @@ fn ends_by(
 }
 
 impl<P: Port> Reader<P, ReadAdmission> {
+    /// One mutation job, whose thermal reads and own end `queries` hears of
+    /// (`ThermalReads`).
+    pub(super) async fn mutation_job(
+        &mut self,
+        permit: &dyn Permit,
+        queries: &worker::Queries,
+        limit: Limit<'_>,
+    ) -> Option<ObservedPerformance> {
+        self.thermal_reads = queries.thermal_reads.clone();
+        self.apply_preset(permit, limit).await
+    }
+
     pub(super) async fn apply_preset(
         &mut self,
         permit: &dyn Permit,
@@ -477,6 +505,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
     ) -> Option<ObservedPerformance> {
         self.exhausted = false;
         let observed = self.apply(permit, limit).await;
+        self.mutation_ended(&mut || permit.authorize(), limit);
         // Any reservation may be the one that fails, the baseline
         // observation's included, so the cause is named here once.
         if observed.is_none() && self.exhausted {
@@ -525,6 +554,10 @@ impl<P: Port> Reader<P, ReadAdmission> {
         if permit.is_battery() {
             self.apply_battery(permit, limit).await;
             // Battery results travel through their typed permit, never a fabricated thermal value.
+            return None;
+        }
+        if permit.settles_fans() {
+            self.settle_fans(permit, limit).await;
             return None;
         }
         if permit.is_fan() {

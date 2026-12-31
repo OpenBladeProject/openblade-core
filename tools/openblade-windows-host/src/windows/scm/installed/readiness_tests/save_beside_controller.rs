@@ -97,6 +97,48 @@ async fn every_other_refusal_stands_beside_a_controller() {
     }
 }
 
+/// A save over a configuration that can't be used is refused whoever has the
+/// laptop, so its reply names the configuration and not the controller, in
+/// low power too. It stores nothing and owes nothing, and the status names it.
+#[tokio::test]
+async fn a_refused_configuration_is_named_beside_a_controller() {
+    const REFUSED: &str = crate::service_status::CONFIGURATION_REFUSED;
+    for low_power in [false, true] {
+        let files = files_with_game(json!({"pluggedIn":{"performance":2}}));
+        let profiles = with_game_performance(&files, 0);
+        let mut document = files.document("profiles.json");
+        document["profiles"]["pluggedIn"]["unknown"] = json!(1);
+        files.put("profiles.json", document);
+        files.commit_configuration();
+        let prior = files.bytes.lock().unwrap().clone();
+        let rig = rig_at(files, 0);
+        let custody = rig.custody.clone();
+        rig.runtime
+            .read_low_power(move || custody.lifecycle.low_power());
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
+        if low_power {
+            rig.custody.lifecycle.ingress(13, 4);
+        }
+        rig.custody.controller.store(true, Ordering::Release);
+        let policy = json!({"operation":"setThermalControlPolicy","version":95,
+            "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000002","policy":1});
+        for request in [update(1, &profiles), policy] {
+            let reply = rig.request(request).await;
+            assert_eq!(reply["result"], json!({"status":2,"message":REFUSED}));
+        }
+        let status = rig.get().await["status"].clone();
+        let message = status["message"].as_str().unwrap();
+        assert!(message.starts_with(REFUSED), "{message}");
+        assert_eq!(*rig.files.bytes.lock().unwrap(), prior);
+        // In low power the capture names no controller, so the startup
+        // attempt stays owed, and it applies nothing over this configuration.
+        let owed = low_power.then_some(0);
+        assert_eq!(rig.runtime.owed_attempts(SID, 7), owed);
+        assert_eq!(writes(&rig), 0);
+        rig.stop().await;
+    }
+}
+
 /// A fatal admission error in the save's own capture ends the exchange as
 /// every other capture's does.
 #[tokio::test]

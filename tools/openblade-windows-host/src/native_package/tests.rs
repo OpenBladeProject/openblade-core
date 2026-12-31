@@ -298,7 +298,13 @@ fn public_projection_matches_csharp_canonical_bytes_and_authenticates_original_s
         );
     }
     assert!(
-        authenticate_projection(&b, &bytes(&v, "manifest"), &bytes(&v, "wrongDomain")).is_err()
+        authenticate_projection(
+            &b,
+            RELEASE_KEYS,
+            &bytes(&v, "manifest"),
+            &bytes(&v, "wrongDomain")
+        )
+        .is_err()
     );
 }
 #[test]
@@ -653,16 +659,21 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
         Some(&AttemptRefusal::HistoryOverLimit)
     );
     assert_eq!(records, oversized);
-    let mut malformed = before;
-    malformed.insert("launch-1-1.bin".into(), b"malformed".to_vec());
-    assert_eq!(
-        check(&malformed)
-            .unwrap_err()
-            .get_ref()
-            .unwrap()
-            .downcast_ref::<AttemptRefusal>(),
-        Some(&AttemptRefusal::MalformedHistory)
-    );
+    // Setup's record that a process ended is refused by its name alone, and
+    // Setup counts on that (`CanNoLongerStart` in C#).
+    for name in ["launch-1-1.bin", "exited-1-1.bin"] {
+        let mut malformed = early.clone();
+        malformed.insert(name.into(), b"malformed".to_vec());
+        assert_eq!(
+            check(&malformed)
+                .unwrap_err()
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<AttemptRefusal>(),
+            Some(&AttemptRefusal::MalformedHistory),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -3037,6 +3048,36 @@ mod guardian_identity {
     }
 }
 
+/// A user's lock on the installer hides no difference from its release.
+#[test]
+fn the_installer_is_checked_past_a_reader_s_lock() {
+    let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let files = crate::windows_protected_path::oplock_tests::Fixture::new();
+    let path = files.0.join("package.exe");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = File::open(&path).unwrap();
+    let mut release = vector_release();
+    for lock in [false, true] {
+        let reader = File::open(&path).unwrap();
+        if lock {
+            reader.try_lock().unwrap();
+        }
+        release.installer_size = 200_000;
+        release.installer_sha256 = digest(&bytes);
+        require_installer(&file, &release).unwrap();
+        release.installer_sha256 = digest(&bytes[1..]);
+        assert!(require_installer(&file, &release).is_err(), "{lock}");
+        for size in [199_999, 200_001] {
+            release.installer_size = size;
+            release.installer_sha256 = digest(&bytes[..bytes.len().min(size as usize)]);
+            assert!(
+                require_installer(&file, &release).is_err(),
+                "{lock}: {size}"
+            );
+        }
+    }
+}
+
 /// Packages that carry the Fan Stop guardian: the readers with the guardian
 /// admitted, and production, which refuses every one of them.
 #[path = "guardian_role_tests.rs"]
@@ -3046,3 +3087,85 @@ mod guardian_role;
 /// this reader.
 #[path = "built_package_tests.rs"]
 mod built_package;
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl InstalledPackage {
+    /// A package of nothing but its directory, for a test that needs an
+    /// `Origin` and none of its admission. Every proof of it refuses.
+    pub(crate) fn unproven(root: File) -> Self {
+        let text = String::new;
+        Self {
+            root_selection: Selection::unproven(&root),
+            mapping: KeptRecord::new("managed-handoff.bin"),
+            root,
+            _ancestors: vec![],
+            directories: vec![],
+            held: vec![],
+            selection: vec![],
+            root_path: PathBuf::new(),
+            service_path: PathBuf::new(),
+            agent_path: PathBuf::new(),
+            commitment: [0; 32],
+            denied: true,
+            epoch: Epoch {
+                phase: text(),
+                id: text(),
+                predecessor: text(),
+                ordinal: 0,
+                installation: text(),
+                package: text(),
+                request: text(),
+                service: text(),
+                agent: text(),
+                readiness: text(),
+                owner: text(),
+                guardian: None,
+            },
+            startup_owner: None,
+            service_identity: vec![],
+            agent_identity: vec![],
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            guardian_image: None,
+            service_custody: None,
+            service_attempt: None,
+            unprotected: false,
+        }
+    }
+}
+
+/// What the launch of `process` finds of the `earlier` ones, each with whether
+/// it left its drain record: the last one before it and the undrained ones, as
+/// `InstalledPackage` hands them out.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+pub(crate) fn launches_before(
+    process: (u32, u64),
+    earlier: &[((u32, u64), bool)],
+) -> (Option<String>, Undrained) {
+    let epoch = Epoch::parse(&bytes(&vector(), "epoch")).unwrap();
+    let image = PathBuf::from(r"C:\Fixture\app\OpenBlade.Service.exe");
+    let generation = sealed_launches::Generation::new(&epoch, b"origin", &image, false).unwrap();
+    let mut records = std::collections::BTreeMap::from([("custody.lock".to_owned(), Vec::new())]);
+    for (earlier, drained) in earlier {
+        let launch = generation.launch(*earlier);
+        let (pid, created) = earlier;
+        if *drained {
+            let drain = generation.drain(&launch, *earlier);
+            records.insert(format!("drain-{pid}-{created}.bin"), drain);
+        }
+        records.insert(format!("launch-{pid}-{created}.bin"), launch);
+    }
+    let history = require_launch_budget(
+        records.keys().cloned().collect(),
+        |name| Ok(records[name].clone()),
+        &generation,
+        process,
+    )
+    .unwrap();
+    let latest = history
+        .latest
+        .map(|(pid, created)| format!("{pid}:{created}"));
+    (latest, history.undrained)
+}

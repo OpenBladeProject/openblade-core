@@ -6,12 +6,15 @@
 //! 1. Fresh endpoint admission (exit 3, `Unavailable`), the model's
 //!    function-row support, the function-row context, the device file, the
 //!    keyboard speed (exit 1) and the delivery monitor.
-//! 2. Wait until every key is up and the function row is ready, publishing
+//! 2. Wait until this process's own notification reports the session
+//!    display on, every key is up and the function row is ready, publishing
 //!    `WaitingForRelease`, or `Paused` while another desktop has the input.
-//!    A stop here ends cleanly (exit 0): nothing is hooked yet.
+//!    A stop here ends cleanly (exit 0) and an off display pauses (exit 8,
+//!    `Paused`): nothing is hooked yet.
 //! 3. Add and read back each owned hook under the mutation gate, recording
-//!    each, then enable the subscription at an idle keyboard. A stop or a
-//!    held key before the enable defers it (exit 8, `Paused`).
+//!    each, then enable the subscription at an idle keyboard. A stop, an off
+//!    display or a held key before the enable defers it (exit 8, `Paused`).
+//!    Once enabled, the display alone never ends the subscription.
 //! 4. The input loop: A/D through the priority processor, function-row keys
 //!    through the row's processor, every forwarded key confirmed through
 //!    Raw Input, until a stop, a fault, a focus loss with a held winner, a
@@ -46,14 +49,14 @@ use openblade_platform_windows::snap_tap::{
         },
         transport::{Checks, Error, Fault, Io, Transport},
     },
-    pair_released,
     profile::Profile,
-    repeat_cadence, virtual_keys_released,
+    repeat_cadence,
 };
 
 use super::admission::{Endpoint, Failure as AdmissionFailure};
 use crate::session_native::{
     driver_journal::Features,
+    input_release::{all_released, layout_released},
     snap_tap::status::{Failure, State, WORKER},
 };
 
@@ -70,7 +73,7 @@ pub(crate) const FUNCTION_ROW_CONTEXT_PAUSE: i32 = 9;
 /// Managed `FunctionRowDriverLoop.StopDrainLimit`, in 100 ns ticks.
 pub(crate) const STOP_DRAIN: u64 = 2_000 * TICKS_PER_MS;
 const TICKS_PER_MS: u64 = 10_000;
-/// The wait-for-release poll.
+/// The poll of the wait before setup.
 const RELEASE_POLL_MS: u32 = 10;
 const FUNCTION_ROW: &str = "FunctionRowDriver";
 
@@ -105,6 +108,11 @@ pub(crate) trait Machine {
     /// mutations repeat that admission. Every one of them runs inside
     /// `bracket` (see `bracket`).
     fn open(&mut self, endpoint: &Endpoint, bracket: Bracket) -> Result<Self::Io, Unavailable>;
+    /// Registers for this session's display state (managed `new
+    /// NativeSubscription()`), which `display_on` reads until the run ends.
+    fn watch_display(&mut self) -> Result<(), Unavailable>;
+    /// The display is on or dimmed, or off; `None` until Windows reports it.
+    fn display_on(&self) -> Option<bool>;
     /// `SPI_GETKEYBOARDSPEED`.
     fn keyboard_speed(&mut self) -> Option<u32>;
     /// The delivery monitor: over the row's feed when there is a row.
@@ -131,8 +139,9 @@ pub(crate) trait Link {
     /// Only the input loop and the stages around it report progress, so a
     /// blocked driver request cannot be masked by a timer.
     fn heartbeat(&self);
-    /// Open while a per-mutation admission runs.
-    fn admitting(&self, open: bool);
+    /// Open while a per-mutation admission or an ownership record runs
+    /// (`ProgressWindow`).
+    fn progress_window(&self, open: bool);
     /// The owned-hook evidence after each confirmed hook.
     fn record_owned(&self, owned: &[HookRecord]) -> Result<(), RecordFailed>;
     /// The progress record (managed `SnapTapWorkerProgress`).
@@ -211,22 +220,38 @@ where
     }
 }
 
-/// Managed `AdmitWithProgress` around `TimedAdmission`: brackets only the
-/// user-mode admission before each driver mutation, never the request.
-/// Progress is signalled before the window closes, so the supervisor never
-/// sees a closed window with a stale heartbeat.
+/// Managed `ProgressWindow`: gives one user-mode step of the input thread
+/// the supervisor's extended budget. It brackets only the admission before a
+/// driver mutation and the ownership record after a hook's readback, never a
+/// driver request. Progress is signalled before the window closes, so the
+/// supervisor never sees a closed window with a stale heartbeat.
+struct ProgressWindow<'a, L: Link>(&'a L);
+
+impl<'a, L: Link> ProgressWindow<'a, L> {
+    fn open(link: &'a L) -> Self {
+        link.heartbeat();
+        link.progress_window(true);
+        Self(link)
+    }
+}
+
+impl<L: Link> Drop for ProgressWindow<'_, L> {
+    fn drop(&mut self) {
+        self.0.heartbeat();
+        self.0.progress_window(false);
+    }
+}
+
+/// Managed `AdmitWithProgress` around `TimedAdmission`.
 pub(crate) fn admit_with_progress(
     admit: impl FnOnce() -> bool,
     link: &impl Link,
     clock: &impl Clock,
 ) -> bool {
-    link.heartbeat();
-    link.admitting(true);
+    let _window = ProgressWindow::open(link);
     let started = clock.now_ms();
     let admitted = admit();
     link.admission(clock.now_ms() - started);
-    link.heartbeat();
-    link.admitting(false);
     admitted
 }
 
@@ -235,8 +260,8 @@ pub(crate) fn admit_with_progress(
 pub(crate) type Bracket = Box<dyn FnMut(&mut dyn FnMut() -> bool) -> bool>;
 
 /// The bracket a run binds to its device file (managed binds
-/// `AdmitWithProgress(() => TimedAdmission(...), heartbeat.Set, admitting)`
-/// to its transport): the supervisor's admission window is open, and the
+/// `AdmitWithProgress(() => TimedAdmission(...), heartbeat.Set, progressWindow)`
+/// to its transport): the supervisor's progress window is open, and the
 /// admission's time recorded, around every admission of the file.
 pub(crate) fn bracket<L, C>(link: &L, clock: &C) -> Bracket
 where
@@ -269,6 +294,35 @@ pub(crate) fn purpose(features: Features) -> Option<Purpose> {
         Features::BOTH => Some(Purpose::Combined),
         _ => None,
     }
+}
+
+/// Managed `HookSetupDecision`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HookSetup {
+    Wait,
+    Pause,
+    Start,
+}
+
+/// Managed `DecideHookSetup`. This process registers independently of its
+/// supervisor, so it waits for its own first notification: an unknown state
+/// read as off would keep restarting a worker whose supervisor already sees
+/// the display on. Input is read only once the display is on.
+pub(crate) fn decide_hook_setup(
+    display_on: Option<bool>,
+    input_ready: impl FnOnce() -> bool,
+) -> HookSetup {
+    match display_on {
+        Some(false) => HookSetup::Pause,
+        Some(true) if input_ready() => HookSetup::Start,
+        _ => HookSetup::Wait,
+    }
+}
+
+/// Managed `CanInstallHook`, read again before every hook and the enable: the
+/// display can turn off at any point of the setup, an admission included.
+fn can_install_hook(machine: &impl Machine, link: &impl Link) -> bool {
+    !link.should_stop() && machine.display_on() == Some(true)
 }
 
 /// Managed `FocusLossAction`.
@@ -353,18 +407,6 @@ pub(crate) fn loop_state(
     }
 }
 
-/// Managed `AllReleased`: the first aggregate enable can run RzCommon's
-/// pressed-key hand-off, so it needs an idle keyboard and this desktop.
-/// Another desktop reports every key up, so the desktop is read before and
-/// after the scan.
-pub(crate) fn all_released(
-    key_state: impl Fn(i32) -> i16,
-    input_desktop: impl Fn() -> bool,
-    ad_released: impl FnOnce() -> bool,
-) -> bool {
-    input_desktop() && virtual_keys_released(key_state) && input_desktop() && ad_released()
-}
-
 /// Managed `FunctionRowDriverContext.Ready`, whose last clause requires the
 /// admitted device: the worker enforces that clause itself, so a changed or
 /// lost device reads as not ready whatever the context reports. Without a
@@ -389,48 +431,6 @@ fn ad_released(machine: &impl Machine) -> bool {
         || machine.thread_layout(),
         |scan, layout| machine.map_scan(scan, layout),
         |key| machine.key_state(key),
-    )
-}
-
-/// A/D are up under the focused window's layout, or this thread's.
-fn layout_released(
-    window_layout: usize,
-    thread_layout: impl FnOnce() -> usize,
-    map_scan: impl Fn(u32, usize) -> u32,
-    key_state: impl Fn(i32) -> i16,
-) -> bool {
-    let layout = if window_layout == 0 {
-        thread_layout()
-    } else {
-        window_layout
-    };
-    layout != 0 && pair_released(|scan| map_scan(scan, layout), key_state)
-}
-
-/// The desktop reads `all_released` needs outside a worker run.
-pub(crate) trait Desktop {
-    fn foreground(&self) -> usize;
-    fn window_layout(&self, window: usize) -> usize;
-    fn thread_layout(&self) -> usize;
-    fn map_scan(&self, scan: u32, layout: usize) -> u32;
-    fn key_state(&self, key: i32) -> i16;
-    fn receives_input(&self) -> bool;
-}
-
-/// Managed `SnapTapDriverLoop.AllReleased` as the supervisor's rearm
-/// reads it: the same reads a worker makes, this desktop before and after.
-pub(crate) fn desktop_released(desktop: &impl Desktop) -> bool {
-    all_released(
-        |key| desktop.key_state(key),
-        || desktop.receives_input(),
-        || {
-            layout_released(
-                desktop.window_layout(desktop.foreground()),
-                || desktop.thread_layout(),
-                |scan, layout| desktop.map_scan(scan, layout),
-                |key| desktop.key_state(key),
-            )
-        },
     )
 }
 
@@ -787,16 +787,17 @@ impl<M: Machine, L: Link> HookTable for Table<'_, M, L> {
     }
 
     fn set_hook(&mut self, record: &HookRecord) -> Result<(), Error> {
-        // A stop refuses the next hook, so setup ends within one hook.
-        let link = self.link;
+        // A stop or an off display refuses the next hook, so setup ends
+        // within one hook.
+        let (machine, link) = (self.machine, self.link);
         self.transport
-            .set_hook_checked(record, Some(&mut || !link.should_stop()))
+            .set_hook_checked(record, Some(&mut || can_install_hook(machine, link)))
     }
 
     fn enable(&mut self) -> Result<(), Error> {
         let (machine, link, row, device) = (self.machine, self.link, self.row, self.device);
         self.transport.enable_checked(&mut || {
-            !link.should_stop() && machine_released(machine) && row_ready(row, device)
+            can_install_hook(machine, link) && machine_released(machine) && row_ready(row, device)
         })
     }
 
@@ -806,16 +807,19 @@ impl<M: Machine, L: Link> HookTable for Table<'_, M, L> {
 }
 
 /// Setup's ownership records and progress.
-struct Setup<'a, L, C> {
+struct Setup<'a, M, L, C> {
+    machine: &'a M,
     link: &'a L,
     clock: &'a C,
 }
 
-impl<L: Link, C: Clock> Observer for Setup<'_, L, C> {
+impl<M: Machine, L: Link, C: Clock> Observer for Setup<'_, M, L, C> {
     fn record_ownership(&mut self, owned: &[HookRecord]) -> Result<(), RecordFailed> {
+        // After the hook's readback and before the next request: the record's
+        // write-through flush can outlast the input budget during standby.
+        let _window = ProgressWindow::open(self.link);
         self.link.record_owned(owned)?;
         self.link.hooks_set(owned.len());
-        self.link.heartbeat();
         Ok(())
     }
 
@@ -824,7 +828,7 @@ impl<L: Link, C: Clock> Observer for Setup<'_, L, C> {
     }
 
     fn should_stop(&mut self) -> bool {
-        self.link.should_stop()
+        !can_install_hook(self.machine, self.link)
     }
 }
 
@@ -958,6 +962,8 @@ fn body<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
         parts.row = Some(machine.function_row(device)?);
         parts.row_processor = Some(RazerDriver::new(device));
     }
+    parts.stage = "SessionDisplay";
+    machine.watch_display()?;
     parts.stage = "TransportOpen";
     parts.transport = Some(Transport::new(
         machine.open(&endpoint, bracket(link, clock))?,
@@ -987,10 +993,8 @@ fn body<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
     status.publish(State::WaitingForRelease, None);
     parts.stage = "WaitingForRelease";
     link.enter("WaitingForRelease", clock.now_ms());
-    if !wait_for_release(parts, machine, link, status)? {
-        // Nothing is hooked yet; this worker stopped cleanly.
-        status.publish(State::Off, None);
-        return Ok(CLEAN);
+    if let Some(code) = wait_for_setup(parts, machine, link, status)? {
+        return Ok(code);
     }
 
     parts.stage = "HookSetup";
@@ -1010,7 +1014,12 @@ fn body<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
             row: row.as_ref(),
             device: *device,
         };
-        session.start(&mut table, || gate, &mut Setup { link, clock })
+        let mut setup = Setup {
+            machine,
+            link,
+            clock,
+        };
+        session.start(&mut table, || gate, &mut setup)
     };
     if !started {
         let deferred = session.subscription_deferred();
@@ -1040,21 +1049,30 @@ fn body<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
     cleanup(parts, machine, link, clock, status, ended)
 }
 
-/// Managed's wait for an idle keyboard and a ready row: an in-flight hold
-/// whose initial down was not seen must not be hooked. False on a stop.
-fn wait_for_release<M: Machine>(
+/// Managed's wait for the display, an idle keyboard and a ready row: an
+/// in-flight hold whose initial down was not seen must not be hooked. `None`
+/// starts the setup; otherwise the exit code of a stop or an off display,
+/// published and with nothing hooked.
+fn wait_for_setup<M: Machine>(
     parts: &mut Parts<M>,
     machine: &mut M,
     link: &impl Link,
     status: &mut impl Publish,
-) -> Result<bool, Unexpected> {
+) -> Result<Option<i32>, Unexpected> {
     while !link.should_stop() {
         let row = parts.row.as_ref();
         if row.is_some_and(FunctionRow::failed) {
             return Err(Unexpected::default());
         }
-        if machine_released(machine) && row_ready(row, parts.device) {
-            return Ok(true);
+        match decide_hook_setup(machine.display_on(), || {
+            machine_released(machine) && row_ready(row, parts.device)
+        }) {
+            HookSetup::Start => return Ok(None),
+            HookSetup::Pause => {
+                status.publish(State::Paused, Some(subscription_deferred()));
+                return Ok(Some(CLEAN_PAUSE));
+            }
+            HookSetup::Wait => {}
         }
         status.publish(
             if machine.receives_input() {
@@ -1070,7 +1088,8 @@ fn wait_for_release<M: Machine>(
         link.heartbeat();
         machine.sleep(RELEASE_POLL_MS);
     }
-    Ok(false)
+    status.publish(State::Off, None);
+    Ok(Some(CLEAN))
 }
 
 /// How the input loop ended.

@@ -470,7 +470,7 @@ async fn a_profile_save_restores_the_lighting_it_released() {
     }
     let drawn = frames(&rig);
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     assert_eq!(saved["result"]["status"], 0, "{saved}");
     assert_eq!(suppressions(&rig).await, json!([]));
@@ -497,7 +497,7 @@ async fn a_profile_save_restore_under_a_latched_doubt_writes_nothing() {
     let before = setters(&rig);
     rig.runtime.latch_lighting_for_tests();
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     let (status, message) = reply(&saved);
     assert_eq!(status, 0, "{saved}");
@@ -599,7 +599,7 @@ const NOT_SUPPORTED: &str = "Lighting value is not supported by the verified cap
 const UNCLASSIFIED: &str = "Hardware application was not confirmed. The external power adapter could not be classified; lighting power policy writes are blocked.";
 
 fn save_request(n: u8, profiles: &Value) -> Value {
-    json!({"operation":"updateProfiles","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
+    json!({"operation":"updateProfiles","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
 }
 
 /// The saved profiles with the display-off policy turned off at every class.
@@ -802,7 +802,7 @@ async fn a_fenced_startup_pauses_every_lighting_writer_whatever_the_doubt() {
                 "enable" => override_policy(4, true),
                 "save" => save_request(5, &without_display_policy(&rig)),
                 _ => {
-                    json!({"operation":"stepKeyboardBrightness","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":1,"lifetime":0})
+                    json!({"operation":"stepKeyboardBrightness","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":1,"lifetime":0})
                 }
             };
             let answered = rig.request(request).await;
@@ -1471,13 +1471,13 @@ mod triggers {
 
     /// A save that changes the active application's thermal intent keeps the
     /// reconciliation's reply, and a restore that is not Applied adds its
-    /// result to the message. Native's reconciliation has no lighting step,
-    /// so the restore runs where managed's `activeApplicationIntentChanged`
-    /// would skip it.
+    /// result to the message. The reasons are removed after the
+    /// reconciliation, so the restore runs where managed's
+    /// `activeApplicationIntentChanged` would skip it.
     #[tokio::test]
     async fn a_reconciling_save_keeps_its_reply_and_appends_the_restore_result() {
-        // One save, with or without a reason held, under a latched doubt that
-        // refuses the restore.
+        // One save, with or without a reason held. The second frame, which only
+        // the restore of a held reason draws, fails.
         let save = |held: bool| async move {
             let rig = Rig::new(files(true, false, false));
             rig.get().await;
@@ -1491,7 +1491,7 @@ mod triggers {
             report_game(&rig).await;
             let mut profiles = without_display_policy(&rig);
             profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
-            rig.runtime.latch_lighting_for_tests();
+            rig.port.state.lock().unwrap().matrix_fail = Some(2);
             let answered = rig.request(save_request(3, &profiles)).await;
             let saved = (reply(&answered).0, reply(&answered).1.to_owned());
             rig.stop().await;
@@ -1504,9 +1504,11 @@ mod triggers {
         // A restore that is not Applied makes the combined reply Stored, as
         // managed's combined result does.
         assert_eq!(held_status, 0);
-        assert_eq!(
-            held_message,
-            format!("{message} Lighting restore result: {PENDING}")
+        assert!(
+            held_message.starts_with(&format!(
+                "{message} Lighting restore result: Lighting write is indeterminate: "
+            )),
+            "{held_message}"
         );
     }
 

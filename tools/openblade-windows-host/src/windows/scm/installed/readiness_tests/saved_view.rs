@@ -30,7 +30,7 @@ fn files() -> MemoryFiles {
 
 /// What refuses the write capture.
 #[derive(Clone, Copy, Debug)]
-enum Refused {
+pub(super) enum Refused {
     /// Synapse, or another controller, runs.
     Controller,
     /// The session is locked.
@@ -39,10 +39,10 @@ enum Refused {
     LowPower,
 }
 
-const EVERY: [Refused; 3] = [Refused::Controller, Refused::Locked, Refused::LowPower];
+pub(super) const EVERY: [Refused; 3] = [Refused::Controller, Refused::Locked, Refused::LowPower];
 
 impl Refused {
-    fn enter(self, rig: &Rig) {
+    pub(super) fn enter(self, rig: &Rig) {
         rig.custody.scoped_fresh.store(true, Ordering::Release);
         match self {
             Self::Controller => rig.custody.controller.store(true, Ordering::Release),
@@ -56,7 +56,7 @@ impl Refused {
 }
 
 fn get(n: u8) -> Value {
-    json!({"operation":"getStatus","version":94,
+    json!({"operation":"getStatus","version":95,
         "requestId":format!("bbbbbbbb-cccc-dddd-eeee-{n:012}")})
 }
 
@@ -290,7 +290,7 @@ async fn a_charge_held_over_a_profile_without_protection_stays_its_owners() {
         let mut profiles = files.document("profiles.json")["profiles"].clone();
         profiles["pluggedIn"]["batteryProtectionEnabled"] = json!(false);
         let reply = rig
-            .request(json!({"operation":"updateProfiles","version":94,
+            .request(json!({"operation":"updateProfiles","version":95,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000702","profiles":profiles}))
             .await;
         assert_eq!(reply["result"]["status"], 0, "{refused:?} {reply}");
@@ -345,6 +345,13 @@ async fn saved_members_are_shown_to_their_owner_alone() {
     }
     let owned = unowned.bind_private_user(SID);
     assert_eq!(wire(&owned.project_private(Some(SID))), wire(&owned));
+    // A refused configuration is named to the user it is refused for.
+    let refused = owned.clone().with_configuration_refused(OTHER);
+    assert_eq!(
+        wire(&refused),
+        wire(&base.clone().with_configuration_refused(OTHER))
+    );
+    assert!(refused.configuration_refused());
     let taken = owned.bind_private_user(OTHER);
     assert_eq!(wire(&taken.project_private(Some(OTHER))), wire(&base));
     rig.stop().await;

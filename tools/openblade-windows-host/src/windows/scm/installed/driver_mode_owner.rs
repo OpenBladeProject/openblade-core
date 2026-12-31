@@ -37,6 +37,14 @@
 //!   one recovery per failure streak: a fresh capture and read-before-write.
 //!   A step refused before any exchange records nothing and spends no
 //!   recovery. Success or a lost device resets the latch.
+//! - Each request the device does not answer spends a transaction ID, so after
+//!   a step it did not answer the next ones wait (`step_spacing`,
+//!   [`PERIODIC`]): they read, write and record nothing, as the status is
+//!   unknown already. A mode confirmed by any read, an answered thermal read
+//!   after an unanswered one, and a new read admission each end the wait, and
+//!   the next step runs at its usual time. A release does not wait. Managed's
+//!   step runs every 15 s all the same, since its IDs start again with each
+//!   session.
 //! - Ownership is durable (`ledger`, `owner\keyboard-driver-mode.bin`),
 //!   where managed keeps it in memory. Each job that may write claims
 //!   before its setter can be sent: an acquire's `AcquireIntent` under the
@@ -67,7 +75,10 @@
 //!   the step reads and writes nothing until Windows reports the system
 //!   active again, so the 15 s cadence reacquires then. With the special-key
 //!   capability a step `REQUERY_LEAD` earlier only refreshes the held read.
-use super::super::mailbox_read::ReadSource;
+use super::super::mailbox_read::{
+    ReadSource,
+    step_spacing::{PERIODIC, Spacing},
+};
 use super::*;
 use crate::discovery::performance::{DeviceModeJob, DeviceModeRead, DeviceModeStep};
 use ledger::{Ledger, Standing, Writer};
@@ -77,13 +88,6 @@ use std::{cell::Cell, time::Duration};
 
 #[path = "driver_mode_ledger.rs"]
 mod ledger;
-/// The suspend exit of owned HyperBoost leaves a row this much too
-/// (`hyperboost::cleanup`).
-#[cfg(all(
-    feature = "service-hyperboost-v1",
-    feature = "service-profile-triggers-v1"
-))]
-pub(super) use ledger::REPLACE_FLOOR;
 
 /// Managed `ServicePeriodicObservationLoop.ObservationInterval`, the read
 /// job's own 00/84 cadence.
@@ -227,6 +231,8 @@ pub(super) struct Keyboard {
     /// before it, in the `REQUERY_LEAD` window, only refreshes the held read
     /// (`refresh_driver_mode`) and never writes. `None` until the first step.
     acquire_due: Cell<Option<Instant>>,
+    /// The wait after a step the device did not answer.
+    spacing: Spacing,
     /// The shutdown release job started.
     shut_down: Cell<bool>,
     /// The suspend generation whose release job last started.
@@ -300,8 +306,19 @@ impl DriverModePermit {
             fatal: fatal.clone(),
         }
     }
-    /// The only constructor a cleanup admission reaches: Normal, written only
-    /// after a fresh read of Driver, claimed as a `ReleaseIntent` under the
+    /// The Stop's fresh 00/84 read beside a record that could not be read: it
+    /// writes nothing and claims nothing, whatever it reads.
+    fn check(cleanup: Arc<dyn Cleanup>, fatal: &Arc<Mutex<Option<&'static str>>>) -> Self {
+        Self {
+            authority: Authority::Release(cleanup),
+            job: DeviceModeJob::new(DeviceMode::Normal, None, Duration::ZERO, |_| {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }),
+            fatal: fatal.clone(),
+        }
+    }
+    /// The only constructor of a cleanup admission's write: Normal, written
+    /// only after a fresh read of Driver, claimed as a `ReleaseIntent` under the
     /// release's own cleanup scope before the setter can be sent.
     fn release(
         cleanup: Arc<dyn Cleanup>,
@@ -414,6 +431,15 @@ impl Runtime {
         // A release doubt an earlier process left dates from now.
         self.release_doubt_since(&ledger);
         Ok(ledger)
+    }
+
+    /// Whether the record says a claim of Driver mode is still to be handed
+    /// back (`Standing::owns`), or could not be read, so that the Stop reads the
+    /// mode itself.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn driver_mode_owed(&self, reader: &ReadSource) -> io::Result<bool> {
+        let ledger = self.driver_mode_ledger(reader)?;
+        Ok(ledger.unread() || ledger.standing().owns())
     }
 
     /// When the release doubt the record holds began, `None` without one: no
@@ -536,23 +562,52 @@ impl Runtime {
             keyboard.recovered.set(false);
             return Ok(());
         }
+        // A mode any read confirmed is an answer too.
+        if reader.driver_mode_confirmed().is_some() {
+            keyboard.spacing.answered();
+        }
+        let before = reader.answers();
+        let waits = keyboard.spacing.waits(before, now);
         // Inside the requery lead window (`REQUERY_LEAD` before the acquire is
         // due) the step only refreshes the held read, so the write cadence
         // stays managed's `INTERVAL`. A lead of zero never takes this path.
         if keyboard.acquire_due.get().is_some_and(|due| now < due) {
             keyboard.due.set(keyboard.acquire_due.get());
-            if !resolve {
+            if !resolve && !waits {
                 return self.refresh_driver_mode(reader, now).await;
             }
         } else {
             keyboard.acquire_due.set(Some(now + INTERVAL));
             keyboard.due.set(Some(now + INTERVAL - REQUERY_LEAD));
         }
+        if waits {
+            return Ok(());
+        }
         // A step that resolves an intent only reads.
         if resolve {
-            return self.resolve_indeterminate(reader, &ledger, now).await;
+            self.resolve_indeterminate(reader, &ledger, now).await?;
+        } else {
+            self.acquire_step(reader, &ledger, now).await?;
         }
-        let Some(first) = self.acquire_once(reader, &ledger, now).await? else {
+        // Dated from the step, so the wait ends at a later step's due time.
+        keyboard
+            .spacing
+            .failed(PERIODIC, before, reader.answers(), now);
+        if reader.driver_mode_confirmed().is_some() {
+            keyboard.spacing.answered();
+        }
+        Ok(())
+    }
+
+    /// The acquire of one due step, and its recovery.
+    async fn acquire_step(
+        &self,
+        reader: &ReadSource,
+        ledger: &Arc<Ledger>,
+        now: Instant,
+    ) -> io::Result<()> {
+        let keyboard = &self.keyboard;
+        let Some(first) = self.acquire_once(reader, ledger, now).await? else {
             return Ok(());
         };
         // One recovery per failure streak: a fresh capture and
@@ -562,7 +617,7 @@ impl Runtime {
             && ledger.standing() != Standing::Closed
             && !keyboard.recovered.replace(true)
         {
-            self.acquire_once(reader, &ledger, now)
+            self.acquire_once(reader, ledger, now)
                 .await?
                 .unwrap_or(Acquired::Failed)
         } else {
@@ -780,15 +835,53 @@ impl Runtime {
 
     /// The shutdown release before the fan handback (managed
     /// `ReleaseDriverModeCoreAsync("shutdown")`), within its share of the
-    /// drain from its start. The outcome is a diagnostic; only fatal
-    /// admission evidence is an error, so a refusal never fails the Stop.
+    /// drain from its start. The outcome is a diagnostic, and a refusal fails
+    /// the Stop only when it left an earlier process's Driver mode
+    /// (`driver_mode_left`).
     pub(in super::super) async fn release_driver_mode(
         &self,
         mailbox: &MailboxSource,
     ) -> io::Result<()> {
-        self.release_driver_mode_for(mailbox, Boundary::Shutdown, SHUTDOWN_BUDGET)
-            .await
-            .map(drop)
+        let release = self
+            .release_driver_mode_for(mailbox, Boundary::Shutdown, SHUTDOWN_BUDGET)
+            .await?;
+        self.driver_mode_left(mailbox, release)
+    }
+
+    /// Fails a Stop whose `release` left a Driver mode this process only had
+    /// to hand back: it never took the write lease, or its saved configuration
+    /// is refused, so it does not maintain the mode. A record that could not
+    /// be read may hold such a claim, unless the Stop read a mode of Normal.
+    fn driver_mode_left(&self, mailbox: &MailboxSource, release: Release) -> io::Result<()> {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(());
+        };
+        let ended = matches!(
+            release,
+            Release::Restored | Release::NotDriver | Release::ForeignChange
+        );
+        let refused = self
+            .captured
+            .borrow()
+            .as_ref()
+            .is_some_and(|storage| storage.refused());
+        if ended {
+            return Ok(());
+        }
+        let ledger = self.driver_mode_ledger(reader)?;
+        if ledger.unread() {
+            return Err(io::Error::other(
+                "The keyboard's Driver mode was not released at Stop: the record that says whether OpenBlade turned it on can't be read; evidence is retained.",
+            ));
+        }
+        let maintained = reader.mutation_activated() && !refused;
+        // A record write that failed closed the record over a claim.
+        if maintained || ledger.standing() != Standing::Closed && !ledger.standing().owns() {
+            return Ok(());
+        }
+        Err(io::Error::other(
+            "The keyboard's Driver mode was not released at Stop; its record is retained.",
+        ))
     }
 
     /// One boundary's release within `share` from its start. The share ends
@@ -823,8 +916,12 @@ impl Runtime {
     }
 
     /// The shutdown release after origin loss, which cannot authorize it.
-    pub(in super::super) fn refuse_release_driver_mode(&self) {
+    pub(in super::super) fn refuse_release_driver_mode(
+        &self,
+        mailbox: &MailboxSource,
+    ) -> io::Result<()> {
         self.keyboard.release.set(Some(Release::OriginLost));
+        self.driver_mode_left(mailbox, Release::OriginLost)
     }
 
     /// The release from `start`. The job it starts stays in
@@ -896,9 +993,12 @@ impl Runtime {
         // custody, so a release refused before it never reads it. A closed
         // record cannot hold the release's claim, so no setter is sent; one
         // an earlier process left in release doubt is resolved by a read.
+        // The Stop still reads the mode beside a record it could not read:
+        // Normal leaves nothing to hand back, and the file stays as it is.
         let ledger = self.driver_mode_ledger(reader)?;
+        let check = boundary == Boundary::Shutdown && ledger.unread();
         match ledger.standing() {
-            Standing::Closed => return Ok(Release::Unrecorded),
+            Standing::Closed if !check => return Ok(Release::Unrecorded),
             Standing::ReleaseIntent { .. } => return Ok(Release::Uncertain),
             _ => {}
         }
@@ -913,7 +1013,11 @@ impl Runtime {
             return Ok(Release::Exhausted);
         }
         let deadline = (now + RELEASE_JOB_BUDGET).min(end);
-        let permit = Arc::new(DriverModePermit::release(cleanup, ledger, &self.fatal));
+        let permit = Arc::new(if check {
+            DriverModePermit::check(cleanup, &self.fatal)
+        } else {
+            DriverModePermit::release(cleanup, ledger, &self.fatal)
+        });
         // The boundary's one attempt, returned only when the lane refuses
         // before registering the job.
         let mark = |started: bool| match boundary {
@@ -1000,7 +1104,11 @@ impl Runtime {
             // Normal is resolved as its read-only resolution does, `Clear`,
             // since its setter never took effect (`resolve_indeterminate`).
             // A `ReleaseIntent` is another job's, left for its resolution.
-            DeviceModeStep::Observed(_) => match ledger.as_ref().map(|ledger| ledger.standing()) {
+            // Beside a closed record a job only read (`check`), and any mode
+            // but Normal may still be the claim the record held.
+            DeviceModeStep::Observed(mode) => match ledger.as_ref().map(|ledger| ledger.standing())
+            {
+                Some(Standing::Closed) if mode != DeviceMode::Normal => Release::Unrecorded,
                 Some(Standing::Owned) => {
                     settle(Some(Settled::Clear))?;
                     Release::ForeignChange
@@ -1096,6 +1204,7 @@ impl Runtime {
     pub(in super::super) fn driver_mode_due_for_tests(&self) {
         self.keyboard.due.set(None);
         self.keyboard.acquire_due.set(None);
+        self.keyboard.spacing.answered();
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         self.neutralize_age_for_tests(None);
     }
@@ -1106,6 +1215,7 @@ impl Runtime {
         self.keyboard.due.set(due.map(|due| due - by));
         let acquire = self.keyboard.acquire_due.get();
         self.keyboard.acquire_due.set(acquire.map(|due| due - by));
+        self.keyboard.spacing.age_for_tests(by);
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         self.neutralize_age_for_tests(Some(by));
     }

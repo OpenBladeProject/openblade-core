@@ -36,6 +36,13 @@ internal sealed class LaptopControlExecutor
     private volatile LaptopControlPendingLoad loaded;
     private sealed record KnownNonSubmission(string IntentSha256, LaptopControlPendingDocument PriorDocument);
     private KnownNonSubmission? knownNonSubmission;
+    // Entries the native Service left that are not in this record yet. Until they
+    // are, they block like entries of this record.
+    private volatile NativeOneShotImport? nativeImport;
+    // Set when the native Service may have left entries that this start cannot
+    // read. It blocks every submission of this process: a later start that can
+    // read the evidence takes native's request over managed's entry for the control.
+    private volatile ControlOperationResult? nativeUnreadable;
 
     internal LaptopControlExecutor(LaptopControlPendingStore? store)
     {
@@ -43,11 +50,43 @@ internal sealed class LaptopControlExecutor
         loaded = store?.Load() ?? new(null, null, null);
     }
 
-    internal bool RequiresReconciliation => loaded.RequiresReconciliation;
+    internal bool RequiresReconciliation => nativeImport is not null || loaded.RequiresReconciliation;
     internal string PendingMessage => loaded.Failure
         ?? "OpenBlade must read the pending laptop-control state before further control writes.";
 
     internal void Refresh() => loaded = store?.Load() ?? loaded;
+
+    internal void AdoptNative(NativeOneShotImport import) => nativeImport = import;
+
+    internal void AdoptUnreadableNative() => nativeUnreadable = new(ControlOperationStatus.Blocked,
+        "OpenBlade cannot read what the previous native service left, so one-time laptop controls stay paused.");
+
+    internal ControlOperationResult? UnreadableNative => nativeUnreadable;
+
+    // Storage only. The document is saved before the import is resolved, and a
+    // step that fails leaves the import pending for the next reconciliation.
+    private async Task<bool> ImportNativeAsync(CancellationToken token)
+    {
+        if (nativeImport is not { } import)
+        {
+            return true;
+        }
+        if (store is null || loaded.Failure is not null || import.MergeInto(loaded.Document) is not { } merged)
+        {
+            return false;
+        }
+        if (loaded.Document?.Entries.SequenceEqual(merged.Entries) != true
+            && !await SaveAsync(merged, token).ConfigureAwait(false))
+        {
+            return false;
+        }
+        if (!import.Resolve())
+        {
+            return false;
+        }
+        nativeImport = null;
+        return true;
+    }
 
     // A known-unsubmitted write-only intent is advisory, so it never triggers a
     // recovery observation. Retry its storage-only restoration from ordinary
@@ -67,6 +106,10 @@ internal sealed class LaptopControlExecutor
     {
         Refresh();
         var observed = new List<LaptopControlReadback>();
+        if (!await ImportNativeAsync(token).ConfigureAwait(false))
+        {
+            return observed;
+        }
         if (knownNonSubmission is not null)
         {
             await ClearKnownNonSubmissionAsync(token).ConfigureAwait(false);
@@ -115,6 +158,10 @@ internal sealed class LaptopControlExecutor
             return Blocked(store is null ? "Laptop-control recovery storage is unavailable."
                 : string.IsNullOrWhiteSpace(identity) ? "The exact laptop identity is unavailable for recovery binding."
                 : PendingMessage);
+        }
+        if (UnreadableNative is { } unreadable)
+        {
+            return new(unreadable, Unknown, false);
         }
         LaptopControlPendingDocument document = loaded.Document ?? new(1, Environment.MachineName, identity, []);
         LaptopControlPendingDocument priorDocument = document;

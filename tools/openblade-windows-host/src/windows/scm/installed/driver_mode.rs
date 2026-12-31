@@ -12,10 +12,11 @@
 //! (`ServicePeriodicObservationLoop.ObservationInterval`). The native Service
 //! has no hardware loop: each fresh thermal observation is one serialized,
 //! freshly admitted read job, and the query rides the first job once the last
-//! result is 15 s old. Until then, each fresh read under the same admission
-//! publishes the cached result without reading it again. A result is bound to
-//! the read admission it was read under, so any lifecycle, custody or
-//! generation change makes it unknown until a new job reads it.
+//! result is 15 s old. Until then, every status of the verified device
+//! publishes the held result, whether or not it read anything itself
+//! (`ReadSource::project_device`). A result is bound to the read admission it
+//! was read under, so any lifecycle, custody or generation change makes it
+//! unknown until a new job reads it.
 use crate::discovery::performance::{DeviceModeRead, ReadAdmission};
 use openblade_protocol::device_mode::DeviceMode;
 use std::{cell::Cell, time::Duration};
@@ -35,7 +36,8 @@ pub(in super::super) const INTERVAL: Duration = Duration::from_secs(15);
 /// the 2 s status refresh, the 500 ms origin tick that runs the step and a
 /// read job's own time. Validity is unchanged (`current`), so an admission
 /// change, a Normal or failed read and a real lapse still withdraw at once.
-/// Other compositions have no lead.
+/// Other compositions have no lead, and neither does an unconfirmed result: it
+/// publishes nothing the refresh could keep.
 pub(in super::super) const REQUERY_LEAD: Duration =
     if cfg!(feature = "service-special-key-bindings-v1") {
         Duration::from_secs(5)
@@ -58,7 +60,8 @@ impl Cadence {
     /// query 00/84.
     pub(super) fn due(&self, admission: ReadAdmission, now: Instant) -> bool {
         self.current(admission, now).is_none_or(|observed| {
-            now.saturating_duration_since(observed.at) >= INTERVAL - REQUERY_LEAD
+            observed.active.is_some()
+                && now.saturating_duration_since(observed.at) >= INTERVAL - REQUERY_LEAD
         })
     }
 
@@ -86,7 +89,7 @@ impl Cadence {
     }
 
     /// Dates the held result `by` earlier, as if that much time had passed.
-    #[cfg(all(test, feature = "service-keyboard-driver-mode-v1"))]
+    #[cfg(test)]
     pub(super) fn age(&self, by: Duration) {
         if let Some(mut observed) = self.0.get() {
             observed.at = observed.at.checked_sub(by).unwrap_or(observed.at);

@@ -1,8 +1,8 @@
 //! Sealed owner runs: the closed prefix of an owner history in a form that
 //! does not cost four files for every start.
 //!
-//! A closed run is always the same four records, and each record follows
-//! from the run's identity, its sequence and the record before it. A sealed
+//! A closed run is always the same records, and each record follows from the
+//! run's identity, its sequence and the record before it. A sealed
 //! file keeps exactly that identity, so every record it stands for is
 //! derived byte for byte (`Segment::derive`) and nothing is lost: who owned
 //! the laptop, which process and nonce, and the digest chain are all still
@@ -20,14 +20,15 @@
 //! installation
 //! number of runs
 //! Generation EPOCH ARTIFACT      whenever they differ from the run before
-//! Retired PROCESS NONCE          one line for each run
+//! ENDING PROCESS NONCE           one line for each run
 //! ```
 //!
-//! `Retired` is the only ending a run line can name today. A later stage
+//! The ending is `Retired` for a run of all four phases, or `Reserved` for a
+//! run that never became Active and is its reservation alone. A later stage
 //! that admits a proven crash adds another word for a run that ended without
 //! Retired, with its own records and evidence; this reader refuses it.
 //! NativeSealedOwnerRuns.cs reads the same files.
-use super::{RUN, RUN_RECORDS, Record, artifact, deny, digest, hex, process};
+use super::{Phase, RUN, Record, artifact, deny, digest, hex, process};
 use std::io;
 
 const HEADER: &str = "OpenBlade.NativeOwnerRuns.v1";
@@ -60,9 +61,37 @@ pub(crate) fn number(file: &str) -> Option<u64> {
     (number != 0 && name(number) == file).then_some(number)
 }
 
-/// A run that ended Retired.
+/// How a closed run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// It retired.
+    Retired,
+    /// It never became Active.
+    Reserved,
+}
+
+impl Ending {
+    /// The word of its run line.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Retired => "Retired",
+            Self::Reserved => "Reserved",
+        }
+    }
+
+    /// The phases of its records, in order.
+    fn phases(self) -> &'static [Phase] {
+        match self {
+            Self::Retired => &RUN,
+            Self::Reserved => &RUN[..1],
+        }
+    }
+}
+
+/// A closed run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Run {
+    ending: Ending,
     epoch: String,
     artifact: String,
     process: String,
@@ -102,10 +131,17 @@ impl Segment {
             last: last.sequence,
             head: digest(&last.bytes()),
             installation: first.installation.clone(),
+            // Each run starts at its reservation. What it holds after that is
+            // checked below, record by record.
             runs: records
-                .iter()
-                .step_by(RUN_RECORDS as usize)
-                .map(|record| Run {
+                .chunk_by(|_, next| next.phase != Phase::Reserved)
+                .map(|run| (&run[0], run.len()))
+                .map(|(record, length)| Run {
+                    ending: if length == 1 {
+                        Ending::Reserved
+                    } else {
+                        Ending::Retired
+                    },
                     epoch: record.epoch.clone(),
                     artifact: record.artifact.clone(),
                     process: record.process.clone(),
@@ -144,7 +180,7 @@ impl Segment {
                 text += &format!("Generation {} {}\n", run.epoch, run.artifact);
                 generation = Some((&run.epoch, &run.artifact));
             }
-            text += &format!("Retired {} {}\n", run.process, run.nonce);
+            text += &format!("{} {} {}\n", run.ending.word(), run.process, run.nonce);
         }
         text.into_bytes()
     }
@@ -174,9 +210,14 @@ impl Segment {
                 (Some("Generation"), Some(epoch), Some(artifact), None) => {
                     generation = Some((epoch, artifact));
                 }
-                (Some("Retired"), Some(process), Some(nonce), None) => {
+                (Some(word), Some(process), Some(nonce), None) => {
+                    let ending = [Ending::Retired, Ending::Reserved]
+                        .into_iter()
+                        .find(|ending| ending.word() == word)
+                        .ok_or_else(deny)?;
                     let (epoch, artifact) = generation.ok_or_else(deny)?;
                     runs.push(Run {
+                        ending,
                         epoch: epoch.into(),
                         artifact: artifact.into(),
                         process: process.into(),
@@ -189,9 +230,10 @@ impl Segment {
                 _ => return Err(deny()),
             }
         }
-        let records = (runs.len() as u64)
-            .checked_mul(RUN_RECORDS)
-            .and_then(|records| records.checked_sub(1));
+        let records: u64 = runs
+            .iter()
+            .map(|run: &Run| run.ending.phases().len() as u64)
+            .sum();
         let segment = Self {
             number,
             first,
@@ -207,7 +249,7 @@ impl Segment {
             || count == 0
             || count > RUNS
             || count != segment.runs.len()
-            || records.and_then(|records| first.checked_add(records)) != Some(last)
+            || first.checked_add(records - 1) != Some(last)
             || !hex(&segment.predecessor, 64)
             || !hex(&segment.head, 64)
             || !hex(&segment.installation, 32)
@@ -229,13 +271,13 @@ impl Segment {
     /// The records this file stands for, in order. They end in the head it
     /// names, so a changed line anywhere is refused here.
     pub(crate) fn derive(&self) -> io::Result<Vec<Derived>> {
-        let mut derived = Vec::with_capacity(self.runs.len() * RUN_RECORDS as usize);
+        let mut derived = Vec::with_capacity(self.runs.len() * RUN.len());
         let mut predecessor = self.predecessor.clone();
         let mut sequence = self.first;
         for run in &self.runs {
-            for phase in RUN {
+            for phase in run.ending.phases() {
                 let record = Record {
-                    phase,
+                    phase: phase.clone(),
                     sequence,
                     predecessor,
                     installation: self.installation.clone(),
@@ -321,9 +363,19 @@ mod tests {
         assert!(Segment::seal(1, &[]).is_err());
         assert!(Segment::seal(1, &runs(RUNS as u64 + 1, false)).is_err());
         // An open run at either end, and a run that is missing a record.
-        for open in [&whole[..11], &whole[..9], &whole[1..], &whole[2..]] {
+        for open in [&whole[..11], &whole[..10], &whole[1..], &whole[2..]] {
             assert!(Segment::seal(1, open).is_err());
         }
+        // A run that never became Active is closed by its reservation alone.
+        let reserved = Segment::seal(1, &whole[..9]).unwrap();
+        assert!(
+            String::from_utf8(reserved.bytes())
+                .unwrap()
+                .contains(&format!("\nReserved {} ", whole[8].process))
+        );
+        let derived = reserved.derive().unwrap();
+        assert_eq!(derived.len(), 9);
+        assert_eq!(derived[8].bytes, whole[8].bytes());
         let mut missing = whole.clone();
         missing.remove(5);
         assert!(Segment::seal(1, &missing).is_err());
@@ -364,6 +416,8 @@ mod tests {
             ("\n3\n", "\n2\n"),
             // Another ending, a changed identity and a changed generation.
             ("Retired 4294967002", "Exited 4294967002"),
+            ("Retired 4294967002", "Reserved 4294967002"),
+            ("Retired 4294967002", "Active 4294967002"),
             ("Retired 4294967002", "Retired 4294967009"),
             ("Retired 4294967002", "Retired 04294967002"),
             ("Retired 4294967002", "Retired  4294967002"),

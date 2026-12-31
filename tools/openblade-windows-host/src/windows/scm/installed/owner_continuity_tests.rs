@@ -2,7 +2,7 @@
 //! processes of one generation through the real history loader, activation,
 //! journal and retirement, and every ending that leaves the next process
 //! recovery-only. Only the security verifier is injected (`OwnerRoot`).
-use super::super::fixture::OwnerRoot;
+use super::super::fixture::{Ends, OwnerRoot};
 use super::*;
 use crate::native_owner_record::digest;
 use crate::native_package::Undrained;
@@ -140,7 +140,6 @@ fn a_restarted_service_writes_again_after_every_clean_end() {
             journal
         );
         store.activate_injected(reservation(EPOCH, pid)).unwrap();
-        assert!(store.activation_started());
         let rows = request(
             &nonce(EPOCH, pid),
             pid,
@@ -148,7 +147,7 @@ fn a_restarted_service_writes_again_after_every_clean_end() {
         );
         append(&store, &rows);
         journal.extend_from_slice(&rows);
-        store.retire_active().unwrap();
+        store.retire_unhurried().unwrap();
         assert_eq!(records(&root).len() as u64, pid * RUN_RECORDS);
     }
     let mut last = root.store().unwrap();
@@ -170,7 +169,7 @@ fn a_second_process_cannot_open_the_history_while_the_first_holds_it() {
     assert!(root.store().is_err());
     append(&first, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
     // A Stop that has retired but not yet ended: still held.
-    first.retire_active().unwrap();
+    first.retire_unhurried().unwrap();
     assert!(root.store().is_err());
     let before = records(&root);
     drop(first);
@@ -190,7 +189,7 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
     let mut second = root.store().unwrap();
     assert_eq!(found(true, &mut second), None);
     second.activate_injected(reservation(EPOCH, 2)).unwrap();
-    second.retire_active().unwrap();
+    second.retire_unhurried().unwrap();
     drop(second);
     // Nor does one after a run that did.
     drop(root.store().unwrap());
@@ -200,9 +199,10 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
 }
 
 /// A launch without its drain record does not end native control. A process
-/// that opened no run sent no firmware setter, and one whose run is Retired
-/// had let go of the laptop: the next process writes. While its own run is
-/// open, which refuses the next process anyway, it names the reason.
+/// that opened no run or only reserved one sent no firmware setter, and one
+/// whose run is Retired had let go of the laptop: the next process writes.
+/// While its own run is open, which refuses the next process anyway, it names
+/// the reason.
 #[test]
 fn an_undrained_launch_counts_only_with_its_own_open_run() {
     // No run at all: a first start that ended before it took the laptop.
@@ -214,12 +214,12 @@ fn an_undrained_launch_counts_only_with_its_own_open_run() {
     assert_eq!(found(false, &mut second), None);
     second.activate_injected(reservation(EPOCH, 2)).unwrap();
     drop(second);
+    // Its run was only reserved.
+    let root = OwnerRoot::new("continuity-undrained-reserved");
+    history(&root, &[(EPOCH, 1, RUN), (EPOCH, 2, &RUN[..1])]);
+    assert_eq!(left(&[2], &mut root.store().unwrap()), None);
     // Its run is open: the launch is why the next process never writes.
-    for (tag, phases) in [
-        ("reserved", &RUN[..1]),
-        ("active", &RUN[..2]),
-        ("retiring", &RUN[..3]),
-    ] {
+    for (tag, phases) in [("active", &RUN[..2]), ("retiring", &RUN[..3])] {
         let root = OwnerRoot::new(&format!("continuity-undrained-{tag}"));
         history(&root, &[(EPOCH, 1, RUN), (EPOCH, 2, phases)]);
         let mut store = root.store().unwrap();
@@ -256,7 +256,7 @@ fn a_start_that_owned_the_laptop_is_not_taken_for_one_that_never_did() {
     owned.activate_injected(reservation(EPOCH, 1)).unwrap();
     assert_eq!(records(&root).len(), 2);
     append(&owned, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
-    owned.retire_active().unwrap();
+    owned.retire_unhurried().unwrap();
     drop(owned);
     assert_eq!(next(), None);
     // The same process with its records gone from the last one back.
@@ -272,16 +272,68 @@ fn a_start_that_owned_the_laptop_is_not_taken_for_one_that_never_did() {
     }
 }
 
-/// A run that did not reach Retired is never continued: not by the next
-/// process, and not by any process after it. The refused activation
-/// publishes nothing and does not count as started.
+/// A run that was only reserved wrote nothing: any later process goes on
+/// after it, of this generation or another.
+#[test]
+fn a_run_that_was_only_reserved_is_followed_by_the_next_process() {
+    let root = OwnerRoot::new("continuity-reserved");
+    history(
+        &root,
+        &[
+            (EPOCH, 1, RUN),
+            (EPOCH, 2, &RUN[..1]),
+            (EPOCH, 3, &RUN[..1]),
+        ],
+    );
+    let mut store = root.store().unwrap();
+    assert_eq!(found(true, &mut store), None);
+    // Its process and nonce are used up all the same.
+    assert!(store.activate_injected(reservation(EPOCH, 2)).is_err());
+    store.activate_injected(reservation(EPOCH, 4)).unwrap();
+    store.retire_unhurried().unwrap();
+    drop(store);
+    let mut store = root.store().unwrap();
+    assert_eq!(found(true, &mut store), None);
+    assert_eq!(store.last.as_ref().unwrap().sequence, 10);
+}
+
+/// The journal, or the stage beside it, that another program has open as the
+/// process starts is read once they let go. One that stays open keeps the
+/// process recovery-only, as a journal that cannot be read does.
+#[test]
+fn a_start_reads_a_journal_that_was_held_for_a_moment() {
+    const JOURNAL: &str = "thermal-mutation.journal";
+    let hold = |root: &OwnerRoot, for_a_moment: bool| {
+        let holder = File::open(root.path(JOURNAL)).unwrap();
+        let time = START_TIME.mul_f32(if for_a_moment { 0.1 } else { 2.0 });
+        std::thread::spawn(move || {
+            std::thread::sleep(time);
+            drop(holder);
+        })
+    };
+    let root = OwnerRoot::new("continuity-held");
+    let mut first = root.store().unwrap();
+    first.activate_injected(reservation(EPOCH, 1)).unwrap();
+    append(&first, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
+    first.retire_unhurried().unwrap();
+    drop(first);
+    for (for_a_moment, expected) in [(true, None), (false, Some(Unclean::ThermalHistory))] {
+        let mut store = root.store().unwrap();
+        let holder = hold(&root, for_a_moment);
+        let started = Instant::now();
+        assert_eq!(found(true, &mut store), expected);
+        assert!(for_a_moment || started.elapsed() >= START_TIME);
+        drop(store);
+        holder.join().unwrap();
+    }
+}
+
+/// A run that became Active and did not reach Retired is never continued:
+/// not by the next process, and not by any process after it. The refused
+/// activation publishes nothing.
 #[test]
 fn an_unretired_run_keeps_every_later_process_recovery_only() {
-    for (tag, phases) in [
-        ("reserved", &RUN[..1]),
-        ("active", &RUN[..2]),
-        ("retiring", &RUN[..3]),
-    ] {
+    for (tag, phases) in [("active", &RUN[..2]), ("retiring", &RUN[..3])] {
         let root = OwnerRoot::new(&format!("continuity-unretired-{tag}"));
         history(&root, &[(EPOCH, 1, RUN), (EPOCH, 2, phases)]);
         let before = records(&root);
@@ -293,12 +345,10 @@ fn an_unretired_run_keeps_every_later_process_recovery_only() {
                 "{tag}"
             );
             assert!(store.activate_injected(reservation(EPOCH, pid)).is_err());
-            assert!(!store.activation_started());
             // Another generation's process is refused the same way.
             assert!(store.activate_injected(reservation('5', pid)).is_err());
-            assert!(!store.activation_started());
             // Nor can it retire the run for the process that left it.
-            store.retire_active().unwrap();
+            store.retire_unhurried().unwrap();
             assert_eq!(records(&root), before, "{tag}");
         }
     }
@@ -346,7 +396,6 @@ fn a_successor_must_be_a_new_process_of_the_same_installation() {
         let mut record = reservation('5', 3);
         edit(&mut record);
         assert!(store.activate_injected(record).is_err());
-        assert!(!store.activation_started());
     };
     // The process of the run before it, with a new nonce.
     refused(&mut store, |r| r.process = reservation('5', 2).process);
@@ -388,7 +437,7 @@ fn the_history_bound_refuses_the_run_that_would_not_fit() {
     store
         .activate_injected(reservation(EPOCH, fitting))
         .unwrap();
-    store.retire_active().unwrap();
+    store.retire_unhurried().unwrap();
     drop(store);
     assert_eq!(records(&root).len() as u64, MAXIMUM_RECORDS);
     // The full history loads, and no generation gets a run past it.
@@ -401,7 +450,6 @@ fn the_history_bound_refuses_the_run_that_would_not_fit() {
                 .activate_injected(reservation(epoch, fitting + 1))
                 .is_err()
         );
-        assert!(!store.activation_started());
     }
     let last = store.last.clone().unwrap();
     drop(store);
@@ -525,18 +573,54 @@ fn both_readers_judge_the_shared_owner_histories_alike() {
     }
 }
 
-/// The journal decides too. Each state is left by a process that retired
-/// and drained, so only the journal makes the end unclean.
+/// The ends NativeHandbackTests.UncleanEnds.cs judges from the same file: what a later
+/// start finds, whose reason is the journal's own before any other.
+/// `sealed_launches_tests` reads the launches of each.
+#[test]
+fn a_later_start_finds_what_an_end_left() {
+    let ends = Ends::read();
+    for (index, end) in ends.cases.iter().enumerate() {
+        let root = OwnerRoot::new(&format!("continuity-end-{index}"));
+        ends.write(end, &root);
+        let store = root.store();
+        assert_eq!(store.is_err(), end.unreadable("owner"), "{}", end.name);
+        if let Ok(mut store) = store
+            && !end.unreadable("attempts")
+        {
+            let undrained: Vec<&str> = end
+                .launches
+                .iter()
+                .filter(|(_, drained)| !drained)
+                .map(|(process, _)| process.as_str())
+                .collect();
+            let found = clean_end(&Undrained::of(&undrained), &mut store).err();
+            assert_eq!(
+                found.map(|reason| format!("{reason:?}")),
+                end.next,
+                "{}",
+                end.name
+            );
+            // No drain ever decides whether that start may write.
+            assert_eq!(
+                clean_end(&Undrained::of(&[]), &mut store).is_ok(),
+                end.next.is_none(),
+                "{}",
+                end.name
+            );
+        }
+    }
+}
+
+/// The journal decides too, whatever the owner records and the drains say. A
+/// Stop never retires over these states (`owner_retirement`), so they are
+/// written as files here.
 #[test]
 fn a_journal_in_doubt_is_an_unclean_end() {
     let owner = nonce(EPOCH, 1);
     let left = |tag: &str, rows: &[u8]| {
         let root = OwnerRoot::new(&format!("continuity-journal-{tag}"));
-        let mut first = root.store().unwrap();
-        first.activate_injected(reservation(EPOCH, 1)).unwrap();
-        append(&first, rows);
-        first.retire_active().unwrap();
-        drop(first);
+        history(&root, &[(EPOCH, 1, RUN)]);
+        std::fs::write(root.path("thermal-mutation.journal"), rows).unwrap();
         root
     };
     let settled = request(&owner, 1, CONFIRMED);
@@ -643,9 +727,9 @@ fn an_owned_fan_is_an_unclean_end() {
             ..reservation(EPOCH, 1)
         })
         .unwrap();
-    append(&first, rows.as_bytes());
-    first.retire_active().unwrap();
+    first.retire_unhurried().unwrap();
     drop(first);
+    std::fs::write(root.path("thermal-mutation.journal"), rows).unwrap();
     assert_eq!(
         found(true, &mut root.store().unwrap()),
         Some(Unclean::FanOwned)
@@ -660,7 +744,7 @@ fn an_owned_fan_is_an_unclean_end() {
         })
         .unwrap();
     append(&first, journal.as_bytes());
-    first.retire_active().unwrap();
+    first.retire_unhurried().unwrap();
     drop(first);
     assert_eq!(found(true, &mut root.store().unwrap()), None);
 }
@@ -760,4 +844,176 @@ fn every_reason_says_what_is_off_and_what_to_do() {
             .unwrap_or_else(|| panic!("{reason:?}: {text}"));
         assert!(cause.contains(why), "{reason:?}: {text}");
     }
+}
+
+/// An entry of HyperBoost stays OpenBlade's for the next process only when the
+/// one right before it held the write lease and retired it: that one would
+/// have settled the entry if it had read HyperBoost off. After any other start
+/// nothing says what was read, and the entry is not taken over.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[test]
+fn hyperboost_passes_only_from_a_process_that_held_the_lease() {
+    let entered = |pid| {
+        let row = String::from_utf8(request(&nonce(EPOCH, pid), 1, CONFIRMED)).unwrap();
+        row.replace("\"destination\":1", "\"destination\":100")
+    };
+    /// The process whose run stays open.
+    const OPEN: u64 = 4;
+    /// The process whose Stop succeeded and left its drain record.
+    const DRAINED: (u64, bool) = (5, true);
+    for (name, later, epoch, named, disowned) in [
+        (
+            "the entering process right before",
+            &[][..],
+            EPOCH,
+            true,
+            false,
+        ),
+        (
+            "one that ended with its Stop",
+            &[DRAINED],
+            EPOCH,
+            true,
+            true,
+        ),
+        (
+            "one that held the lease between",
+            &[(2, true)],
+            EPOCH,
+            true,
+            false,
+        ),
+        (
+            "one without the lease between",
+            &[(2, false)],
+            EPOCH,
+            true,
+            true,
+        ),
+        (
+            "the last of two without the lease",
+            &[(2, true), (3, false)],
+            EPOCH,
+            true,
+            true,
+        ),
+        (
+            "one that never retired",
+            &[(OPEN, true)],
+            EPOCH,
+            true,
+            false,
+        ),
+        ("another generation", &[], '5', true, true),
+        ("a clock that went back", &[], EPOCH, false, true),
+    ] {
+        let root = OwnerRoot::new("hyperboost-passes");
+        let entry = entered(1);
+        let run = |pid, journal: Option<&str>| {
+            let mut store = root.store().unwrap();
+            store.activate_injected(reservation(EPOCH, pid)).unwrap();
+            if let Some(journal) = journal {
+                store.journal_replace(None, journal.as_bytes()).unwrap();
+            }
+            if pid != OPEN {
+                store.retire_unhurried().unwrap();
+            }
+        };
+        run(1, Some(&entry));
+        let mut latest = 1;
+        for (pid, leased) in later {
+            if *leased {
+                run(*pid, None);
+            }
+            latest = *pid;
+        }
+        let latest = named.then(|| reservation(EPOCH, latest).process);
+        let mut store = root.store().unwrap();
+        let undrained: Vec<_> = (1..=OPEN)
+            .map(|pid| reservation(EPOCH, pid).process)
+            .collect();
+        let undrained: Vec<_> = undrained.iter().map(String::as_str).collect();
+        let undrained = Undrained::of(&undrained);
+        let clean = clean_end(&undrained, &mut store);
+        assert_eq!(clean.is_ok(), !later.contains(&(OPEN, true)), "{name}");
+        let epoch = epoch.to_string().repeat(32);
+        let found = || hyperboost_disowned(&clean, (latest.as_deref(), &undrained), &epoch, &store);
+        assert_eq!(found(), disowned, "{name}");
+        // One that somebody has open for a moment is read once they let go.
+        let holder = File::open(root.path("thermal-mutation.journal")).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(START_TIME.mul_f32(0.1));
+                drop(holder);
+            });
+            assert_eq!(found(), disowned, "{name}");
+        });
+        // An unread journal passes nothing on, whoever was there before.
+        std::fs::write(root.path("thermal-mutation.journal"), b"not a journal").unwrap();
+        assert_eq!(found(), clean.is_ok(), "{name}");
+    }
+    // Nothing entered, nothing to take over.
+    let root = OwnerRoot::new("hyperboost-none");
+    let mut store = root.store().unwrap();
+    let clean = clean_end(&Undrained::of(&[]), &mut store);
+    assert!(!hyperboost_disowned(
+        &clean,
+        (None, &Undrained::of(&[])),
+        &EPOCH.to_string().repeat(32),
+        &store
+    ));
+}
+
+/// Every unclean end has its reason, and with nothing lasting there is none.
+/// What went wrong in this process comes before what the last one left, and
+/// that before a row this one left open. The saved settings come next, then a
+/// record that was not stored, and a laptop without a writer last.
+#[test]
+fn every_lasting_cause_has_one_reason() {
+    let reason = |unclean| {
+        Lasting {
+            unclean: Some(unclean),
+            row_open: true,
+            settings_held: true,
+            record_unstored: true,
+            no_writer: true,
+            ..Lasting::default()
+        }
+        .reason()
+    };
+    for (unclean, expected) in [
+        (Unclean::UndrainedLaunch, ControlsOff::SessionInterrupted),
+        (Unclean::UnretiredOwner, ControlsOff::SessionInterrupted),
+        (Unclean::OwnerSeal, ControlsOff::SessionRecordUnreadable),
+        (Unclean::ThermalStage, ControlsOff::SessionRecordUnreadable),
+        (
+            Unclean::ThermalHistory,
+            ControlsOff::SessionRecordUnreadable,
+        ),
+        (Unclean::OwnerBudget, ControlsOff::SessionRecordFull),
+        (Unclean::ThermalUnsettled, ControlsOff::ChangeUnconfirmed),
+        (Unclean::FanOwned, ControlsOff::FansNotReturned),
+    ] {
+        assert_eq!(reason(unclean), Some(expected), "{unclean:?}");
+    }
+    assert_eq!(Lasting::default().reason(), None);
+    let mut lasting = Lasting {
+        no_writer: true,
+        ..Lasting::default()
+    };
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangesNotSupported));
+    lasting.record_unstored = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangeNotRecorded));
+    lasting.settings_held = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::SavedSettingsUnreadable));
+    lasting.row_open = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangeUnconfirmed));
+    lasting.unclean = Some(Unclean::FanOwned);
+    lasting.reader_lost = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::LaptopReadUnavailable));
+    lasting.installation_lost = true;
+    assert_eq!(lasting.reason(), Some(ControlsOff::InstallationUnverified));
 }

@@ -501,6 +501,39 @@ public enum DeviceObservationReason
     RetainedPowerSource = 3,
 }
 
+// Why every laptop control is off for as long as this service runs. Only a cause
+// that no refresh or retry can end is one; a write that pauses for a while is not.
+// Two causes are in one user's open files, saved settings and an unstored record, and
+// can end when another user uses the laptop. The managed service has none and always
+// sends None.
+public enum ControlsOffReason
+{
+    None = 0,
+    // An earlier session of the service ended while it could still write.
+    SessionInterrupted = 1,
+    // The record of earlier sessions or changes cannot be read or is unfinished.
+    SessionRecordUnreadable = 2,
+    // The record of earlier sessions has no room for another one.
+    SessionRecordFull = 3,
+    // A change may have been submitted and was never confirmed, in this session of
+    // the service or an earlier one.
+    ChangeUnconfirmed = 4,
+    // An earlier session never gave the fans back to firmware Automatic.
+    FansNotReturned = 5,
+    // The service has no working reader for this laptop.
+    LaptopReadUnavailable = 6,
+    // Saved settings were not stored, could not be read after a change, or changed
+    // outside the service.
+    SavedSettingsUnreadable = 7,
+    // The installed files of the running service no longer verify.
+    InstallationUnverified = 8,
+    // The record that goes with a change was not stored, and nothing known was
+    // left behind.
+    ChangeNotRecorded = 9,
+    // This service can read this laptop but has no writer for it.
+    ChangesNotSupported = 10,
+}
+
 public sealed record ServiceStatusSnapshot(
     long Revision,
     bool DeviceVerified,
@@ -552,6 +585,9 @@ public sealed record ServiceStatusSnapshot(
     public bool ExternalPowerPresent { get; init; }
 
     public IReadOnlyList<DeviceSubsystem> UnconfirmedWrites { get; init; } = [];
+
+    // Presentation only: WritesBlocked alone decides whether a control is offered.
+    public ControlsOffReason ControlsOffReason { get; init; }
 
     public FanControlSettings? FanControlOverride { get; init; }
 

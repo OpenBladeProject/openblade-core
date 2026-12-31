@@ -45,7 +45,7 @@ async fn set_static_for(rig: &Rig, n: u8, lifetime: u8) -> (i64, String) {
     // `Value` would sort away.
     const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
     let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{STATIC},"lifetime":{lifetime}}}}}"#
+        r#"{{"operation":"setLightingOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{STATIC},"lifetime":{lifetime}}}}}"#
     );
     let response = rig
         .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
@@ -195,7 +195,7 @@ async fn a_candidate_stored_in_low_power_is_kept_at_the_boundary() {
     suspend(&rig);
     rig.custody.current_session.store(3, Ordering::Release);
     let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","value":{{"value":{STATIC},"lifetime":1}}}}"#
+        r#"{{"operation":"setLightingOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","value":{{"value":{STATIC},"lifetime":1}}}}"#
     );
     let response = rig
         .request_payload("setLightingOverride", payload.into_bytes(), OTHER, SID)
@@ -442,12 +442,13 @@ mod standby_off {
     }
 
     /// The skips, each with managed's text and nothing sent: a delegated
-    /// keyboard and a latched doubt (lighting authority), and a named
+    /// keyboard and a write in doubt, also once it was read (lighting
+    /// authority, managed 13667), and a named
     /// controller or a detection warning (the cleanup admission's fresh
     /// competing-controller absence).
     #[tokio::test]
     async fn the_standby_off_skips_without_authority_or_beside_a_competitor() {
-        for case in ["delegated", "doubt", "controller", "warning"] {
+        for case in ["delegated", "doubt", "read", "controller", "warning"] {
             // A delegation saved behind the store's back quarantines the
             // configuration instead, so the delegated rig starts delegated,
             // with no write. The others are drawn first, so that only the
@@ -465,6 +466,11 @@ mod standby_off {
             };
             match case {
                 "doubt" => rig.runtime.latch_lighting_for_tests(),
+                "read" => {
+                    rig.runtime.latch_lighting_for_tests();
+                    super::super::lighting_override::set(&rig, 9, None, 0).await;
+                    assert!(!rig.runtime.lighting_latched_for_tests());
+                }
                 "controller" => competitor(&rig, true, false),
                 "warning" => competitor(&rig, true, true),
                 _ => {}
@@ -472,7 +478,7 @@ mod standby_off {
             let from = lighting_count(&rig);
             suspend(&rig);
             let expected = match case {
-                "delegated" | "doubt" => standby::UNAUTHORIZED,
+                "delegated" | "doubt" | "read" => standby::UNAUTHORIZED,
                 _ => standby::BLOCKED,
             };
             assert_eq!(prepare(&rig).await, Some(expected), "{case}");

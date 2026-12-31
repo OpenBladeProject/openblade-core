@@ -1325,7 +1325,8 @@ public sealed class WinUiShellContractTests
         Assert.Contains("expectedPowerSource,", window, StringComparison.Ordinal);
         Assert.Contains("nameof(MainViewModel.ActivePowerSource)", window, StringComparison.Ordinal);
         Assert.Contains("DisplayViewModel.CurrentProfileSettings", window, StringComparison.Ordinal);
-        Assert.Contains("sourceAtStart != ViewModel.ActivePowerSource", window, StringComparison.Ordinal);
+        Assert.Contains("DisplayViewModel.ActivePowerSource = ViewModel.ProfilePowerSource;", window, StringComparison.Ordinal);
+        Assert.Contains("sourceAtStart != ViewModel.ProfilePowerSource", window, StringComparison.Ordinal);
         Assert.DoesNotContain("WindowsDisplaySettingsController", window, StringComparison.Ordinal);
         Assert.DoesNotContain("observedDisplayProfilePowerSource", window, StringComparison.Ordinal);
         Assert.Contains("ViewModel.ActiveSavedDisplayProfile", window, StringComparison.Ordinal);
@@ -2098,6 +2099,7 @@ public sealed class WinUiShellContractTests
     public void ProductionPublishUsesSharedDotNetForInstalledAppsAndSelfContainedTools()
     {
         string publish = ReadRepositoryFile("build", "Publish.ps1");
+        string managedBuild = ReadRepositoryFile("build", "ManagedBuild.ps1");
         string validation = ReadRepositoryFile("build", "PublishPayloadValidation.ps1");
         string serviceProject = ReadRepositoryFile("src", "OpenBlade.Service", "OpenBlade.Service.csproj");
         string sessionAgentProject = ReadRepositoryFile(
@@ -2109,27 +2111,26 @@ public sealed class WinUiShellContractTests
         string buildProperties = ReadRepositoryFile("Directory.Build.props");
 
         Assert.Contains(
-            "$installedPublishArguments = @('--self-contained', 'false')",
+            "$installedPublishArguments = @('--self-contained', 'false', $localDevOff)",
             publish,
             StringComparison.Ordinal);
-        Assert.Contains("'--property:PublishTrimmed=false'", publish, StringComparison.Ordinal);
-        Assert.Contains("'--property:DebugType=None'", publish, StringComparison.Ordinal);
-        Assert.Contains("'--property:DebugSymbols=false'", publish, StringComparison.Ordinal);
+        Assert.Contains("'--property:PublishTrimmed=false'", managedBuild, StringComparison.Ordinal);
+        Assert.Contains("'--property:DebugType=None'", managedBuild, StringComparison.Ordinal);
+        Assert.Contains("'--property:DebugSymbols=false'", managedBuild, StringComparison.Ordinal);
         Assert.Contains(
             "'--property:SatelliteResourceLanguages=en-US%3Bzh-CN%3Bru-RU'",
-            publish,
+            managedBuild,
             StringComparison.Ordinal);
-        Assert.Contains("'--property:PublishSingleFile=true'", publish, StringComparison.Ordinal);
-        Assert.Contains("'--property:EnableCompressionInSingleFile=true'", publish, StringComparison.Ordinal);
+        Assert.Contains("'--property:PublishSingleFile=true'", managedBuild, StringComparison.Ordinal);
+        Assert.Contains("'--property:EnableCompressionInSingleFile=true'", managedBuild, StringComparison.Ordinal);
         string normalizedPublish = publish.Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Contains("$payload ($installedPublishArguments + $serviceValidationArguments)", normalizedPublish);
         Assert.Contains("$payload $installedPublishArguments", normalizedPublish);
         Assert.Contains(
-            "$stagingDeveloperTools ($productionPublishArguments + @('--self-contained', 'true'))",
+            "$stagingDeveloperTools @('--self-contained', 'true', $localDevOff)",
             normalizedPublish);
-        Assert.Contains(
-            "$stagingBundle ($productionPublishArguments + $setupPublishArguments + @('--self-contained', 'true'))",
-            normalizedPublish);
+        Assert.Contains("$setupPublishArguments = Get-OpenBladeSetupArguments", normalizedPublish);
+        Assert.Contains("$stagingBundle $setupPublishArguments", normalizedPublish);
         Assert.Contains("<SelfContained>false</SelfContained>", serviceProject);
         Assert.Contains("<SelfContained>false</SelfContained>", sessionAgentProject);
         Assert.Contains("<SelfContained>false</SelfContained>", trayProject);

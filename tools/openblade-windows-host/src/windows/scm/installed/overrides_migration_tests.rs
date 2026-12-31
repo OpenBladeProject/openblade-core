@@ -276,6 +276,44 @@ fn nothing_is_migrated_unless_the_rest_of_the_store_is_admitted() {
     assert_eq!(after[NAMES[0]], profiles[NAMES[0]]);
 }
 
+/// Managed loads the overrides apart from the configuration: one it refuses
+/// keeps no older overrides from being migrated and shown. Ones that can't be
+/// migrated, or whose migration fails, are shown as none, and the store still
+/// opens for the status that names the configuration.
+#[test]
+fn a_refused_configuration_keeps_its_overrides() {
+    let (prior, intended) = source();
+    let refused = |overrides: &[u8]| {
+        let model = holding(&[(OVERRIDES, overrides), (NAMES[0], b"{}")]);
+        let before = model.snapshot();
+        (model, before)
+    };
+    let shown = |model: &Model| {
+        let files = Box::new(model.clone());
+        let storage = Storage::open_with(files, SID, str::eq_ignore_ascii_case).unwrap();
+        assert!(storage.refused());
+        let saved = storage.current_override(0).unwrap();
+        saved.map(|saved| saved.value)
+    };
+    let (model, mut before) = refused(&prior);
+    assert_eq!(shown(&model), Some(5));
+    before.insert(OVERRIDES.into(), intended.clone());
+    assert_eq!(model.snapshot(), before);
+
+    let (model, before) = refused(br#"{"schemaVersion":2,"overrides":{"performance":99}}"#);
+    assert_eq!(shown(&model), None);
+    assert_eq!(model.snapshot(), before);
+
+    for write in 0..2 {
+        let (model, before) = refused(&prior);
+        model.fail(write, Fault::Before);
+        assert_eq!(shown(&model), None, "{write}");
+        assert_eq!(model.snapshot(), before, "{write}");
+        model.faults.lock().unwrap().clear();
+        assert_eq!(shown(&model), Some(5), "{write}");
+    }
+}
+
 /// Another writer that replaces the document once the open has read it.
 struct Newer {
     inner: Model,

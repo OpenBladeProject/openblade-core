@@ -24,8 +24,17 @@
 //! A step that may have been submitted without confirmation halts the loop:
 //! nothing is replayed, the store's fence is reconciled read-only as for
 //! every writer, and the loop resumes only after another fan write
-//! establishes a fresh owner. A refusal with nothing submitted resets the
+//! establishes a fresh owner. Until then the status says so (`HALTED`), also
+//! once a look has settled the step's row (`fan::settlement`): the fans keep
+//! the speeds they have. A refusal with nothing submitted resets the
 //! filter, and the next run starts over, as managed's does.
+//!
+//! While a step's prereads get no reply, the next steps wait
+//! (`step_spacing`): each unanswered request spends one of the process's
+//! transaction IDs, which a step every second would use up in minutes. The
+//! runs keep sampling meanwhile, so the first step after the device answers
+//! again, at most 15 s later, carries the current target or the fail-safe
+//! maximum. A silent device could not have taken that write either.
 //!
 //! # Deviations
 //!
@@ -41,6 +50,11 @@
 //!   temperature as unavailable, which forces the fail-safe maximum.
 //!   Managed's source always answers, with missing readings where a sensor
 //!   failed.
+//! - Managed tries a target whose preread failed once more after 5 s and then
+//!   drops its fan ownership (`exactFanControlOwnership`), so its curve stays
+//!   stopped until another fan write. Native keeps the owner and tries again
+//!   at the waits above, so the curve and its fail-safe come back by
+//!   themselves.
 //! - Unclassified external power writes nothing: a native reconciliation
 //!   applies saved intent only on a classified class, where managed admits
 //!   the curve with fresh AC presence.
@@ -53,9 +67,17 @@
 //!   manual fans before the reconciliation's reading, as after a fan change
 //!   outside OpenBlade. Either write passes the full admission and needs the
 //!   store's fence settled first.
+//! - Managed says once that it will not replay the step, and lists the fans as
+//!   changed outside OpenBlade until an explicit fan action. Native says it in
+//!   every status while the halt holds, and lists no change: the fans run
+//!   OpenBlade's own speeds, and a change listed would end the ownership that
+//!   the hand-back and the next reconciliation go by.
 use super::super::fan::{CurveOwner, CurveSample, curve_targets};
 use super::*;
-use crate::installed::readiness::mailbox_read::ReadSource;
+use crate::installed::readiness::mailbox_read::{
+    ReadSource,
+    step_spacing::{self, Spacing},
+};
 use openblade_domain::fan_curve::{Filter, Temperatures};
 use std::{
     cell::{Cell, RefCell},
@@ -84,6 +106,10 @@ pub(in super::super::super) const CPU_UNAVAILABLE: &str =
     "Manual fan curve is using maximum speed because CPU package temperature is unavailable.";
 pub(in super::super::super) const THERMAL_SAFETY: &str =
     "Manual fan curve is using maximum speed for thermal safety.";
+
+/// Managed's sentence for a step whose submission stayed uncertain
+/// (`MaintainFanCurveAsync`, ServiceControlRuntime.cs 3220).
+pub(in super::super::super) const HALTED: &str = "Automatic fan-curve maintenance will not replay the target write until an explicit fan action establishes fresh ownership.";
 
 /// A temperature sample a run awaits: `None` when the workers did not
 /// answer within the bound.
@@ -129,6 +155,8 @@ pub(in super::super) struct Loop {
     /// run writes even targets equal to the record's, the fail-safe maximum
     /// included, as managed writes after `ClearLastFanCurveTargets`.
     stale: Cell<bool>,
+    /// The wait after a step whose prereads got no reply.
+    spacing: Spacing,
 }
 
 impl Loop {
@@ -141,6 +169,7 @@ impl Loop {
             sampled: Cell::new(None),
             halted: RefCell::new(None),
             stale: Cell::new(true),
+            spacing: Spacing::default(),
         }
     }
     /// The reader's workers.
@@ -245,6 +274,13 @@ impl Runtime {
     #[cfg(test)]
     pub(in super::super::super) fn run_fan_curve(&self, sampler: Box<dyn Sampler>) {
         assert!(self.fan_curve.set(Loop::new(sampler)).is_ok());
+    }
+    /// `HALTED` while the loop is halted and the fans are still those of the
+    /// owner it halted at or of the halted step.
+    pub(in super::super) fn halted_curve(&self) -> Option<&'static str> {
+        let halted = self.fan_curve.get()?.halted.borrow();
+        let owner = self.fan_owner_request()?;
+        halted.as_ref()?.contains(&owner).then_some(HALTED)
     }
     /// Whether a step left the loop halted.
     #[cfg(test)]
@@ -360,6 +396,9 @@ impl Runtime {
                 message: targets.fail_safe.then(|| fail_safe_message(&raw)),
             });
         }
+        if loop_.spacing.waits(reader.answers(), Instant::now()) {
+            return Ok(Curved::default());
+        }
         let Ok(_serial) = tokio::time::timeout(DECISION_WAIT, self.gate.lock()).await else {
             return Ok(Curved::default());
         };
@@ -395,6 +434,7 @@ impl Runtime {
             )
             .scoped(Some(guard)),
         );
+        let before = reader.answers();
         let deadline = Instant::now() + STEP_BUDGET;
         let step = self.apply_fan_locked(
             mailbox.clone(),
@@ -436,6 +476,7 @@ impl Runtime {
                 .curve_owner()
                 .is_some_and(|owner| owner.request == request);
         if applied {
+            loop_.spacing.answered();
             loop_.stale.set(false);
             return Ok(Curved {
                 snapshot: stepped.and_then(|stepped| stepped.snapshot),
@@ -446,6 +487,13 @@ impl Runtime {
             // Never replayed: the store's fence is reconciled read-only, and
             // only a fresh owner ends the halt.
             *loop_.halted.borrow_mut() = Some([held.request, request]);
+            // A setter goes out only after answered prereads, and no try
+            // follows until then.
+            loop_.spacing.answered();
+        } else {
+            loop_
+                .spacing
+                .failed(step_spacing::LOOP, before, reader.answers(), Instant::now());
         }
         loop_.reset();
         Ok(Curved {

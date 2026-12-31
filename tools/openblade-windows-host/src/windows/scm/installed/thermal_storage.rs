@@ -1,11 +1,11 @@
 //! Compatible saved intent and durable per-submission fence. Constructors take
 //! explicit storage first; the injected path never resolves a product root.
-use crate::configuration::{self, File as ConfigFile, Inspection, RecoveryRecord};
+use crate::configuration;
 use openblade_domain::{
     automation::{BATTERY, UNCLASSIFIED_EXTERNAL, temporary_after, temporary_expired},
     profile_set::{
-        ApplicationProfile, CustomPerformance, Dialect, FanControl, FanMode, PowerProfile,
-        PowerSource, ProfileSet,
+        ApplicationProfile, CustomPerformance, FanControl, FanMode, PowerProfile, PowerSource,
+        ProfileSet,
         application::{self, ApplicationContext, Confirmed, Power, Resolution},
     },
     thermal_mutation::{CUSTOM, Destination, Preset, Progress, progress_follows, settled},
@@ -36,6 +36,11 @@ mod battery;
 pub(super) use battery::TemporaryRelease;
 #[cfg(feature = "service-temporary-charge-v1")]
 pub(super) use battery::TemporaryTaken;
+#[path = "configuration_reader.rs"]
+mod reader;
+pub(super) use reader::{
+    QUARANTINE_BLOCKED, is_refused as is_configuration_refused, refused as configuration_refused,
+};
 #[cfg(feature = "service-profiles-v1")]
 #[path = "overrides_migration.rs"]
 mod overrides_migration;
@@ -50,14 +55,6 @@ mod profiles;
 pub(super) use profiles::PreferencesSave;
 #[cfg(feature = "service-profiles-v1")]
 pub(super) use profiles::ProfileSave;
-/// Managed `ConfigurationQuarantineBlockedMessage`, the reply to a preference
-/// save the quarantine refuses (`PreferencesSave::Quarantined`).
-#[cfg(any(
-    feature = "service-fan-stop-v1",
-    all(feature = "service-lighting-v1", feature = "service-profiles-v1"),
-    feature = "service-firmware-override-v1"
-))]
-pub(super) use profiles::QUARANTINE_BLOCKED;
 #[cfg(feature = "service-profile-triggers-v1")]
 pub(super) use profiles::{PolicyChange, PolicySave, SavedPolicy};
 #[cfg(feature = "service-thermal-convergence-v1")]
@@ -172,7 +169,7 @@ pub(super) fn release_bytes_error(error: io::Error) -> io::Error {
         error
     }
 }
-fn is_release_read_unavailable(error: &io::Error) -> bool {
+pub(super) fn is_release_read_unavailable(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|e| e.is::<ReleaseReadUnavailable>())
@@ -199,6 +196,16 @@ pub(super) trait Files: Send + Sync {
         }
         Ok(expected.map(<[u8]>::to_vec))
     }
+    /// `reserve` once more after it failed, which ends by `until`. A store
+    /// that cannot read its journal afresh refuses it.
+    fn reserve_again(
+        &self,
+        _expected: Option<&[u8]>,
+        _needed: usize,
+        _until: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        Err(denied())
+    }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()>;
     /// A cleanup row under `scope`, which only a custodial store checks.
     fn replace_cleanup(
@@ -212,6 +219,22 @@ pub(super) trait Files: Send + Sync {
     }
     fn replace_retired(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.replace(name, expected, bytes)
+    }
+    /// Appends the settlement of owned HyperBoost to the journal while it
+    /// still holds exactly `expected`
+    /// (`ReadCustody::journal_settle_hyperboost`), and returns what it holds
+    /// then.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        _expected: &[u8],
+        _request: &str,
+        _limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        Err(denied())
     }
     /// Deletes `name` only while it still holds exactly `expected`. A store
     /// that cannot prove the removal refuses it.
@@ -241,6 +264,65 @@ pub(super) trait Files: Send + Sync {
     ) -> io::Result<()> {
         Err(denied())
     }
+}
+/// The journal space a HyperBoost entry finds or rolls for, its own rows
+/// included. All but `EXIT_RESERVE` of it is for the battery changes of the
+/// session, some 2.8 KB each.
+const HYPERBOOST_ROOM: usize = crate::thermal_history::SEGMENT / 4;
+/// The journal space that only an exit may use while the active journal owns
+/// a HyperBoost entry (`thermal_history::hyperboost_owned`). Ownership is read
+/// from that journal alone, so a row that rolled it would hide the entry, and
+/// Stop, a suspend and a display-off would leave HyperBoost on; and their
+/// exit never rolls it, so without room it is refused.
+///
+/// 64 KiB holds the largest exit, some 7 KB for the ten rows of a Custom
+/// request with GPU clock tuning, nine times over. An exit refused before its
+/// first setter leaves two rows, 0.6 KB for a preset, so about a hundred of
+/// those still leave room for the next one.
+const EXIT_RESERVE: usize = 64 * 1024;
+/// Why `keep_exit_reserve` refuses a change. The journal can still name an
+/// entry whose HyperBoost something else already turned off, so the text does
+/// not say that it is on, and its steps end the entry either way: a performance
+/// mode that firmware does not show yet writes the row that ends it, and only
+/// under Automatic fans.
+#[cfg(feature = "service-hyperboost-v1")]
+const EXIT_RESERVED: &str = "Nothing was sent to the laptop, because the space left in OpenBlade's change record is kept for ending HyperBoost. Set the fans to Automatic, choose a different performance mode, then try again.";
+/// Why an entry beside a live temporary charge is refused: the charge's
+/// reserved cancel must stay in the journal that holds its enable, so nothing
+/// can roll it to make room. The unplug's cancel always has its space; turning
+/// the charge off by hand needs more and may be refused here too.
+const ENTRY_BESIDE_CHARGE: &str = "HyperBoost was not turned on, because OpenBlade's change record has too little space left while temporary full charge is on. Unplug the charger to end the full charge, plug it in again, then try again.";
+fn enters_hyperboost(destination: Destination) -> bool {
+    #[cfg(feature = "service-hyperboost-v1")]
+    return destination == Destination::HyperBoost;
+    #[cfg(not(feature = "service-hyperboost-v1"))]
+    {
+        let _ = destination;
+        false
+    }
+}
+/// Refuses `needed` more bytes of rows that end no HyperBoost ownership where
+/// they would roll an owned entry away or use its `EXIT_RESERVE`. The journal
+/// is read only once the space is short, and it alone decides, so a restarted
+/// Service keeps the reserve too.
+fn keep_exit_reserve(journal: Option<&[u8]>, needed: usize) -> io::Result<()> {
+    #[cfg(feature = "service-hyperboost-v1")]
+    {
+        let journal = journal.unwrap_or_default();
+        let kept = journal
+            .len()
+            .checked_add(needed)
+            .and_then(|used| used.checked_add(EXIT_RESERVE))
+            .is_some_and(|used| used <= crate::thermal_history::SEGMENT);
+        if !kept && crate::thermal_history::hyperboost_owned(journal)? {
+            return Err(crate::thermal_history::capacity_refusal_because(
+                EXIT_RESERVED,
+            ));
+        }
+    }
+    #[cfg(not(feature = "service-hyperboost-v1"))]
+    let _ = (journal, needed);
+    Ok(())
 }
 /// Whether the journal holds a fan change this Service owns without its
 /// handback; a journal the history cannot read counts as outstanding.
@@ -312,16 +394,18 @@ fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
         .and_then(Value::as_i64)
         .ok_or_else(denied)?;
     // Managed rejects these before typed migration, so the document is invalid
-    // rather than preserved for later migration.
-    let whole = Value::Object(root.clone());
-    if schema < OVERRIDE_SCHEMA && configuration::gpu_boost(&whole)
-        || configuration::legacy_lighting_intent(
-            &whole,
-            schema < OVERRIDE_ZONE_CONTROL_SCHEMA,
-            schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA,
-        )
-    {
-        return Err(denied());
+    // rather than preserved for later migration. The profile store's reader
+    // asks the same questions of its own older schemas.
+    if let Some(bytes) = bytes {
+        use openblade_domain::profile_set::{document as saved, json};
+        let whole = json::parse(bytes).map_err(|_| denied())?;
+        if schema < OVERRIDE_SCHEMA && saved::contains_gpu_boost(&whole)
+            || schema < OVERRIDE_ZONE_CONTROL_SCHEMA && saved::contains_zone_control(&whole)
+            || schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA
+                && saved::contains_keyboard_effect_control(&whole)
+        {
+            return Err(denied());
+        }
     }
     if schema < OVERRIDE_FAN_DETAIL_SCHEMA {
         return Err(io::Error::new(
@@ -643,6 +727,12 @@ pub(super) struct SaveIntent {
     application_profile_id: Option<String>,
     desired: Option<SaveDesired>,
     laptop_behavior: Option<LaptopBehavior>,
+    /// The charge limit and battery protection the battery step applies, the
+    /// temporary ones included.
+    battery: (u8, bool),
+    /// The lighting the lighting step applies, an override's included.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    lighting: Option<LightingSettings>,
 }
 #[cfg(feature = "service-profile-triggers-v1")]
 impl SaveIntent {
@@ -661,13 +751,17 @@ impl SaveIntent {
         application_context::intent_changed(&view(self), &view(next))
     }
     /// Whether the change reaches what a reconciliation applies: the active
-    /// id, or the performance or fan members. Native composes only those
-    /// subsystems, so a save that changes only lighting, battery policy or
-    /// laptop behaviour has nothing to apply and replies Stored.
-    pub(super) fn thermal_changed(&self, next: &Self) -> bool {
-        self.changed(next) && self.thermal() != next.thermal()
+    /// id, or the performance, fan or battery members, and the lighting where
+    /// the lighting step is composed. A save that changes nothing else, such as
+    /// laptop behaviour, has nothing to apply and replies Stored.
+    pub(super) fn applied_changed(&self, next: &Self) -> bool {
+        self.changed(next) && self.applied() != next.applied()
     }
-    fn thermal(&self) -> impl PartialEq + '_ {
+    fn applied(&self) -> impl PartialEq + '_ {
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let lighting = &self.lighting;
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
+        let lighting = ();
         (
             self.application_profile_id.as_deref(),
             self.desired.as_ref().map(|d| {
@@ -680,6 +774,8 @@ impl SaveIntent {
                     &d.fan,
                 )
             }),
+            self.battery,
+            lighting,
         )
     }
 }
@@ -703,6 +799,7 @@ struct SaveDesired {
 /// The saved profiles, typed, with a session's foreground application
 /// selected in them: one aggregate read, from which each class resolves
 /// (`Self::at`) through the domain composition.
+#[derive(Default)]
 pub(super) struct ProfileLayer {
     set: Option<ProfileSet>,
     context: ApplicationContext,
@@ -748,6 +845,11 @@ impl ProfileLayer {
     }
 }
 use crate::thermal_history::Entry;
+/// The most that the second try of a reservation may take
+/// (`Storage::reserve_rows`), which holds the journal meanwhile: a Stop that
+/// arrives then has 2 s for its whole drain. A settlement waits as long for a
+/// journal somebody has open (`Store::journal_settle_hyperboost`).
+pub(super) const RESERVE_AGAIN: Duration = Duration::from_millis(500);
 /// What the store's last journaled rows took, of any family, each from its
 /// request to its confirmed publication.
 #[derive(Default)]
@@ -775,11 +877,30 @@ fn live<T>(slot: &Option<(T, i32)>, power: i32) -> Option<&T> {
         .map(|(value, _)| value)
 }
 struct State {
+    /// What the store or the journal holds is in doubt, so nothing is written
+    /// until a restart reads them again. A refused configuration is not such a
+    /// doubt (`refused`).
     quarantined: bool,
+    /// The saved configuration was one managed quarantines when the store
+    /// opened. As managed's quarantine, it lasts as long as the store: a
+    /// restart, or another user's store in between, reads it again. It admits
+    /// no request (`closed`), and the exit of HyperBoost the journal says
+    /// native owns (`exits_owned_hyperboost`).
+    refused: bool,
+    /// The journal beside a refused configuration could not be read, so what
+    /// native owns is unknown (`Storage::ownership_unknown`).
+    journal_unread: bool,
     configuration_failed: bool,
     configuration_changed: bool,
+    // The saved configuration could not be read after a change was confirmed
+    // and its last row stored (`Storage::hold_unread_settings`).
+    configuration_unread: bool,
     preparation_failed: bool,
     intent_append_failed: bool,
+    // Why the open fan row stays open: what the last read-only look at it
+    // found (`Storage::fan_row_open`), or `SUBMITTED` when this process looks
+    // at it no more (`Storage::fan_row_kept`).
+    fan_reading: Option<&'static str>,
     bytes: Option<Vec<u8>>,
     document: Value,
     journal: Option<Vec<u8>>,
@@ -829,6 +950,42 @@ struct State {
     ledger: convergence::Ledger,
 }
 impl State {
+    /// Whether no request may store or journal anything: a doubt, or a refused
+    /// configuration (managed `ConfigurationQuarantineBlocked`).
+    fn closed(&self) -> bool {
+        self.quarantined || self.refused
+    }
+    /// Whether a row of `destination` may be journaled beside a refused
+    /// configuration: only one of the exit of HyperBoost the journal says
+    /// native owns, which restores Balanced and resolves no saved setting.
+    /// Managed admits the same one write (`ownedLifecycleRestore`,
+    /// ServiceControlRuntime.cs 6967-6985).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn exits_owned_hyperboost(
+        &self,
+        destination: Destination,
+        requested: &Option<Override>,
+        progress: Progress,
+    ) -> bool {
+        let exits = destination == Destination::Preset(Preset::Balanced);
+        // A later row follows its own Prepared row (`Storage::append`).
+        let owned = progress != Progress::Prepared
+            || crate::thermal_history::hyperboost_owned(
+                self.journal.as_deref().unwrap_or_default(),
+            )
+            .unwrap_or(false);
+        requested.is_none() && exits && owned
+    }
+    #[cfg(not(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    )))]
+    fn exits_owned_hyperboost(&self, _: Destination, _: &Option<Override>, _: Progress) -> bool {
+        false
+    }
     /// Managed's `Automation.PowerSource` for a reading of `power`: a reading
     /// that classified nothing leaves the class held for its Windows power
     /// generation (managed `lastClassifiedExternalSource`), and without a held
@@ -860,12 +1017,13 @@ pub(super) struct Storage {
 pub(super) type PowerObserver = Box<dyn Fn(i32) + Send + Sync>;
 #[cfg(test)]
 type AppendHook = Arc<dyn Fn(&str) + Send + Sync>;
+const SUBMITTED: &str = "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed.";
 fn pending_reason_locked(s: &State) -> &'static str {
     if s.last
         .as_ref()
         .is_some_and(|entry| entry.progress >= 1 && !settled(entry.progress))
     {
-        "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed."
+        s.fan_reading.unwrap_or(SUBMITTED)
     } else if s.intent_append_failed {
         "Thermal submission-intent journal publication could not be confirmed. Pending or published journal evidence is retained. Read-only reconciliation is required and no mutation will be replayed."
     } else if s.preparation_failed {
@@ -876,19 +1034,27 @@ fn pending_reason_locked(s: &State) -> &'static str {
         "Saved configuration changed unexpectedly; storage reconciliation is required. No thermal submission is established by this change."
     } else if s.configuration_failed {
         "Saved configuration replacement failed; storage reconciliation is required. No thermal submission is established."
+    } else if s.configuration_unread {
+        "A change was made, but OpenBlade couldn’t read your saved settings afterwards. Laptop controls are off. Restart the laptop."
     } else {
         "An earlier thermal submission requires read-only reconciliation."
     }
 }
 impl Storage {
+    /// `open_with` for a test that needs an admitted configuration.
     #[cfg(test)]
     pub(super) fn open(files: Box<dyn Files>, user_sid: &str) -> io::Result<Arc<Self>> {
-        Self::open_with(files, user_sid, str::eq_ignore_ascii_case)
+        let storage = Self::open_with(files, user_sid, str::eq_ignore_ascii_case)?;
+        if storage.refused() {
+            return Err(configuration_refused());
+        }
+        Ok(storage)
     }
     /// The store the Service serves `user_sid` from: an account with nothing
     /// saved gets the safe defaults, as managed gives it when it loads. No
     /// store is served when they cannot be written, or when `admit_defaults`
-    /// refuses them.
+    /// refuses them. One that holds a refused configuration has something
+    /// saved, whichever of its documents are left, and gets nothing written.
     #[cfg_attr(test, allow(dead_code))] // Only the native factory opens an account; tests open a store.
     pub(super) fn open_account(
         files: Box<dyn Files>,
@@ -898,11 +1064,19 @@ impl Storage {
     ) -> io::Result<Arc<Self>> {
         let storage = Self::open_with(files, user_sid, same_path)?;
         #[cfg(feature = "service-profiles-v1")]
-        storage.materialise_defaults(admit_defaults)?;
+        if !storage.refused() {
+            storage.materialise_defaults(admit_defaults)?;
+        }
         #[cfg(not(feature = "service-profiles-v1"))]
         let _ = admit_defaults;
         Ok(storage)
     }
+    /// Opens `user_sid`'s store. One whose saved configuration managed would
+    /// quarantine opens too, as managed activates the user with it: it holds
+    /// the saved overrides for the status and admits no request (`refused`).
+    /// It holds the journal as well, since managed still exits a HyperBoost
+    /// session its ownership journal names (`ReconcileUnexpectedExitAsync`,
+    /// ServiceControlRuntime.cs 11554).
     pub(super) fn open_with(
         files: Box<dyn Files>,
         user_sid: &str,
@@ -929,52 +1103,102 @@ impl Storage {
         }
         #[cfg(feature = "service-profiles-v1")]
         overrides_migration::settle_stage(files.as_ref())?;
-        for name in [
-            "manual-overrides.json.pending",
-            "thermal-mutation.journal.pending",
-            "battery-configuration.commit.json.recovery-required",
-        ] {
-            if files.read(name)?.is_some() {
-                return Err(denied());
-            }
+        if files.read("manual-overrides.json.pending")?.is_some() {
+            return Err(denied());
         }
         // Managed migrates an older aggregate when it loads it. An open that
         // writes no migration keeps this order: the aggregate, then the
         // override document, then the journal. One that does admits those
         // two first, so a refused open does not rewrite the configuration.
+        let mut refused = false;
+        let mut admit = |error: io::Error| {
+            refused = is_configuration_refused(&error);
+            if refused { Ok(None) } else { Err(error) }
+        };
         #[cfg(feature = "service-profiles-v1")]
-        let migration = profiles::plan_migration(files.as_ref(), user_sid, same_path)?;
+        let migration = match profiles::plan_migration(files.as_ref(), user_sid) {
+            Ok(None) => saved_profiles(files.as_ref())
+                .map(|_| None)
+                .or_else(&mut admit)?,
+            planned => planned.or_else(&mut admit)?,
+        };
         #[cfg(not(feature = "service-profiles-v1"))]
-        let migration = None::<()>;
-        if migration.is_none() {
-            aggregate(files.as_ref(), same_path)?;
-        }
+        saved_profiles(files.as_ref()).or_else(&mut admit)?;
         #[cfg_attr(not(feature = "service-profiles-v1"), allow(unused_mut))]
         let mut bytes = files.read(OVERRIDES)?;
-        let saved = saved_overrides(bytes.as_deref());
+        let current = saved_overrides(bytes.as_deref());
         // One managed migrates when it loads it is planned here too, and
-        // written after everything else is admitted.
+        // written after everything else is admitted. Managed loads the
+        // overrides apart from the configuration, so a refused configuration
+        // does not keep them from being migrated.
         #[cfg(feature = "service-profiles-v1")]
-        let (saved, overrides_migration) = match saved {
-            Err(refused) => {
-                let planned = overrides_migration::plan(bytes.as_deref(), refused)?;
-                (saved_overrides(Some(planned.intended())), Some(planned))
-            }
-            saved => (saved, None),
+        let (current, overrides_migration) = match current {
+            Err(unread) => match overrides_migration::plan(bytes.as_deref(), unread)
+                .and_then(|planned| Ok((saved_overrides(Some(planned.intended()))?, planned)))
+            {
+                Ok((current, planned)) => (Ok(current), Some(planned)),
+                Err(unread) => (Err(unread), None),
+            },
+            current => (current, None),
         };
-        #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_variables))]
-        let (document, lighting) = saved?;
-        let journal = files.read(JOURNAL)?;
-        let last =
-            crate::thermal_history::rows(journal.as_deref().unwrap_or_default(), |_, _| Ok(()))?.1;
+        // Beside a refused configuration, which admits no write, overrides
+        // that cannot be used show as none, as managed's own quarantine of
+        // them does.
+        #[cfg_attr(
+            not(all(feature = "service-lighting-v1", feature = "service-profiles-v1")),
+            allow(unused_mut, unused_variables)
+        )]
+        let (mut document, mut lighting) = match current {
+            Err(_) if refused => saved_overrides(None)?,
+            current => current?,
+        };
+        let read_journal = || -> io::Result<_> {
+            if files.read("thermal-mutation.journal.pending")?.is_some() {
+                return Err(denied());
+            }
+            let journal = files.read(JOURNAL)?;
+            let last = crate::thermal_history::rows(
+                journal.as_deref().unwrap_or_default(),
+                |_, _| Ok(()),
+            )?
+            .1;
+            Ok((journal, last))
+        };
+        // Beside a refused configuration a journal that cannot be read is a
+        // doubt instead of a store that does not open: the status still names
+        // the refusal, and a Stop reports the HyperBoost it cannot tell
+        // OpenBlade's (`ownership_unknown`). Fatal evidence stays fatal.
+        let (journal, last, journal_unread) = match read_journal() {
+            Err(error) if refused && !super::thermal_mutation::is_fatal_admission(&error) => {
+                (None, None, true)
+            }
+            read => {
+                let (journal, last) = read?;
+                (journal, last, false)
+            }
+        };
         #[cfg(feature = "service-profiles-v1")]
         if let Some(migration) = migration {
-            migration.write(files.as_ref())?;
-            aggregate(files.as_ref(), same_path)?;
+            let written = migration
+                .write(files.as_ref())
+                .and_then(|()| saved_profiles(files.as_ref()));
+            match written {
+                Err(error) if is_configuration_refused(&error) => refused = true,
+                written => drop(written?),
+            }
         }
         #[cfg(feature = "service-profiles-v1")]
         if let Some(migration) = overrides_migration {
-            bytes = Some(migration.write(files.as_ref())?);
+            match migration.write(files.as_ref()) {
+                Ok(stored) => bytes = Some(stored),
+                // Neither does one whose migration failed keep a refused
+                // configuration's store from opening.
+                Err(_) if refused => {
+                    bytes = files.read(OVERRIDES)?;
+                    (document, lighting) = saved_overrides(None)?;
+                }
+                Err(error) => return Err(error),
+            }
         }
         // Read last, and never a reason to refuse the open: a ledger that is
         // not authoritative closes convergence only.
@@ -989,11 +1213,17 @@ impl Storage {
             user_sid: user_sid.into(),
             files,
             state: Mutex::new(State {
-                quarantined: false,
+                quarantined: journal_unread,
+                refused,
+                journal_unread,
                 configuration_failed: false,
                 configuration_changed: false,
+                configuration_unread: false,
                 preparation_failed: false,
                 intent_append_failed: false,
+                // Only the store a fan change was written through looks at
+                // its open row (`fan_settlement`).
+                fan_reading: Some(SUBMITTED),
                 bytes,
                 document,
                 journal,
@@ -1030,6 +1260,34 @@ impl Storage {
             }),
         }))
     }
+    /// Whether the saved configuration was refused at open. A poisoned state
+    /// admits nothing either.
+    pub(super) fn refused(&self) -> bool {
+        self.state.lock().map_or(true, |s| s.refused)
+    }
+    /// `read` of the saved configuration, refused where it was refused at
+    /// open, whatever the files hold since.
+    pub(super) fn admitted<T>(&self, read: impl FnOnce(&Self) -> io::Result<T>) -> io::Result<T> {
+        if self.refused() {
+            return Err(configuration_refused());
+        }
+        read(self)
+    }
+    /// Whether the journal that says what native owns could not be read, so
+    /// neither yes nor no is known (`State::journal_unread`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn ownership_unknown(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.journal_unread)
+    }
+    /// Whether the saved configuration reads as refused now, by whichever
+    /// writer damaged it.
+    pub(super) fn reads_refused(&self) -> bool {
+        self.typed_set()
+            .is_err_and(|error| is_configuration_refused(&error))
+    }
     pub(super) fn outstanding_fan(&self) -> bool {
         self.state
             .lock()
@@ -1040,16 +1298,25 @@ impl Storage {
     /// OpenBlade's own, which the lifecycle exits leave. A poisoned state or
     /// an unreadable journal reads as not owned, so the reading stays
     /// external and nothing is written. A rollover moves rows into a sealed
-    /// segment, so a session whose entry rolled out reads as not owned too.
+    /// segment, so no fan or battery change may roll an owned one
+    /// (`keep_exit_reserve`).
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
     ))]
     pub(super) fn owns_hyperboost(&self) -> bool {
-        self.state.lock().is_ok_and(|s| {
-            crate::thermal_history::hyperboost_owned(s.journal.as_deref().unwrap_or_default())
-                .unwrap_or(false)
-        })
+        self.hyperboost_entry().is_some()
+    }
+    /// The request of the entry that `owns_hyperboost` finds, whoever's it is.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn hyperboost_entry(&self) -> Option<String> {
+        let s = self.state.lock().ok()?;
+        crate::thermal_history::hyperboost_owner(s.journal.as_deref().unwrap_or_default())
+            .ok()?
+            .map(|entry| entry.request)
     }
     /// The session whose entry left HyperBoost owned, as its Confirmed row
     /// names it (`thermal_history::hyperboost_owner`), when that row is this
@@ -1074,57 +1341,108 @@ impl Storage {
             request: owner.request,
         })
     }
-    /// Settles native HyperBoost ownership with no firmware write, after an
-    /// exit's fresh reading found firmware already out of HyperBoost: a
-    /// HyperBoost row of `request` Prepared and then KnownNotSubmitted, which
-    /// `hyperboost_owned` reads as the end of ownership. Both appends keep
-    /// `record`'s admission: the Prepared row the ordinary per-write
-    /// authorization and reservation, or under `cleanup` that scope's
-    /// (`record_cleanup`), and its retirement the settled-tail checks.
+    /// Settles native ownership of the HyperBoost `entry`, which the journal
+    /// must still name, with no firmware write, after a reading found firmware
+    /// out of it
+    /// (`thermal_history::settle_hyperboost`). Says whether it was recorded.
+    ///
+    /// Managed retires its ownership journal at such an observation whatever
+    /// else holds (`RetireInactiveHyperBoostJournalIfPresentAsync`). So the
+    /// rows, which send nothing and claim nothing was sent, need no write
+    /// admission: a competing controller, the low-power gate or a running Stop
+    /// does not refuse them. They need this process's activated lease
+    /// (`ReadCustody::journal_settle_hyperboost`), a settled journal without an
+    /// owned fan change, and room in the active segment, which they never
+    /// roll. They take the exit's place, so `EXIT_RESERVE` is theirs too. The
+    /// room a live temporary charge reserved stays its own.
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-profile-triggers-v1"
     ))]
-    pub(super) fn settle_hyperboost(
-        &self,
-        request: &str,
-        owner: &str,
-        caller_pid: u32,
-        session: u32,
-        cleanup: Option<CleanupScope>,
-    ) -> io::Result<()> {
-        use sha2::{Digest, Sha256};
-        let intent = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&None::<Override>)?)
-        );
-        for progress in [Progress::Prepared, Progress::KnownNotSubmitted] {
-            self.append(
-                Row {
-                    request,
-                    owner,
-                    destination: Destination::HyperBoost,
-                    intent: &intent,
-                    requested: &None,
-                    caller_pid,
-                    session,
-                },
-                progress,
-                cleanup,
-            )?;
+    pub(super) fn settle_hyperboost(&self, entry: &str, request: &str) -> io::Result<bool> {
+        let mut s = self.state.lock().map_err(|_| denied())?;
+        let journal = s.journal.as_deref().unwrap_or_default();
+        if s.quarantined
+            || crate::thermal_history::hyperboost_owner(journal)?
+                .is_none_or(|named| named.request != entry)
+            || s.last.as_ref().is_some_and(|e| !settled(e.progress))
+            || fan_owner_outstanding(Some(journal))
+        {
+            return Ok(false);
         }
-        Ok(())
+        let limit = crate::thermal_history::SEGMENT.saturating_sub(s.temporary_capacity);
+        let result = self
+            .files
+            .settle_hyperboost(journal, request, limit)
+            .and_then(|bytes| {
+                let last = crate::thermal_history::rows(&bytes, |_, _| Ok(()))?.1;
+                Ok((bytes, last))
+            });
+        match result {
+            Ok((bytes, last)) => {
+                s.journal = Some(bytes);
+                s.last = last;
+                Ok(true)
+            }
+            Err(error) if crate::thermal_history::known_capacity_refusal(&error) => Ok(false),
+            Err(error) => {
+                // As a failed Prepared append: the rows may be durable.
+                s.quarantined = true;
+                s.preparation_failed = true;
+                Err(error)
+            }
+        }
+    }
+    /// Leaves the store in doubt, as an append that failed does.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn quarantine_for_tests(&self) {
+        self.state.lock().unwrap().quarantined = true;
+    }
+    /// Reserves `bytes` as a live temporary charge does.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn reserve_for_tests(&self, bytes: usize) {
+        self.state.lock().unwrap().temporary_capacity = bytes;
     }
     pub(super) fn pending(&self) -> bool {
         self.state.lock().map_or(true, |s| {
             s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress))
         })
     }
+    /// Whether the journal's last row is not settled and nothing in this
+    /// process will settle it, so the controls stay off and the next start
+    /// finds the same doubt (`continuity::rows_in_doubt`). Such a row refuses
+    /// every later request's row (`append`), and only its own running job adds
+    /// to it. An interrupted fan change is left out until a look at the fans
+    /// has left its row open (`fan_settlement`): the first one usually closes
+    /// it, and a look can still close it later.
+    pub(super) fn row_left_open(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.last.as_ref().is_some_and(|e| {
+                let look_due =
+                    e.fan.is_some() && e.progress != 0 && !s.quarantined && s.fan_reading.is_none();
+                !settled(e.progress) && !look_due
+            })
+        })
+    }
+    /// Whether the journal's last row is not settled, whoever may settle it.
+    pub(super) fn row_unsettled(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.last.as_ref().is_some_and(|e| !settled(e.progress)))
+    }
     /// The subsystem whose write may have been submitted and is not settled
     /// (`observation::subsystem`): the last row's, and every journaled one
     /// while an intent row's publication or the row itself is unknown. A
-    /// configuration or preparation failure reached no submission
-    /// (`pending_reason_locked`).
+    /// configuration or preparation failure reached no submission, or came after
+    /// a settled one (`pending_reason_locked`).
     pub(super) fn unconfirmed(&self) -> u8 {
         use crate::service_status::observation::subsystem::JOURNALED;
         self.state.lock().map_or(JOURNALED, |s| {
@@ -1136,6 +1454,7 @@ impl Storage {
                 || s.quarantined
                     && !(s.configuration_failed
                         || s.configuration_changed
+                        || s.configuration_unread
                         || s.preparation_failed
                         || s.last.as_ref().is_some_and(|entry| entry.progress == 0));
             if row != 0 || !unknown { row } else { JOURNALED }
@@ -1159,9 +1478,9 @@ impl Storage {
         if let Some(v) = &value {
             v.validate()?;
         }
-        aggregate(self.files.as_ref(), self.same_path)?;
+        self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
+        if s.closed() || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
             return Err(denied());
         }
         let mut next = s.document.clone();
@@ -1329,9 +1648,7 @@ impl Storage {
     /// takes effect at the next read without a new report.
     #[cfg(not(feature = "service-profile-triggers-v1"))]
     pub(super) fn profile_layer(&self, foreground: &Foreground) -> io::Result<ProfileLayer> {
-        let set = committed_aggregate(self.files.as_ref(), self.same_path)?
-            .map(|committed| typed_profiles(&committed))
-            .transpose()?;
+        let set = self.typed_set()?;
         let mut context = foreground.context.clone();
         context.report(
             set.iter().flat_map(|set| {
@@ -1367,11 +1684,8 @@ impl Storage {
         };
         Ok(ProfileLayer { set, context })
     }
-    #[cfg(feature = "service-profile-triggers-v1")]
     fn typed_set(&self) -> io::Result<Option<ProfileSet>> {
-        committed_aggregate(self.files.as_ref(), self.same_path)?
-            .map(|committed| typed_profiles(&committed))
-            .transpose()
+        saved_profiles(self.files.as_ref())
     }
     /// Managed `SetApplicationContext` for one admitted report: the first
     /// enabled saved rule for `reported` becomes the active pair, over the
@@ -1448,7 +1762,14 @@ impl Storage {
                 })
             }
         };
+        let battery = self.battery_terms(u8::try_from(power).map_err(|_| denied())?)?;
         Ok(SaveIntent {
+            battery: (battery.limit, battery.protection),
+            #[cfg(feature = "service-lighting-restore-v1")]
+            lighting: match self.verified_lighting_override(power)? {
+                Some(value) => Some(value.settings),
+                None => profile.as_ref().and_then(|r| r.profile.lighting.clone()),
+            },
             application_profile_id: layer.context.active().map(|a| a.id.to_owned()),
             desired,
             laptop_behavior: profile.as_ref().map(|r| r.laptop_behavior),
@@ -1622,6 +1943,43 @@ impl Storage {
         Ok(pending_reason_locked(&s))
     }
 
+    /// The request and progress of a fan row left open after a setter's
+    /// intent, which only a look at the fans can close
+    /// (`fan::settlement`). `None` for a quarantined journal.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn open_fan_row(&self) -> Option<(String, u8)> {
+        let s = self.state.lock().ok()?;
+        s.last
+            .as_ref()
+            .filter(|e| !s.quarantined && e.fan.is_some())
+            .filter(|e| e.progress != 0 && !settled(e.progress))
+            .map(|e| (e.request.clone(), e.progress))
+    }
+    /// Whether the last row left the fans in firmware's hands.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fans_ended(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.last.as_ref().is_some_and(Entry::ends_fans))
+    }
+    /// Why a look at the fans left the open row open (`pending_reason`).
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fan_row_open(&self, reading: &'static str) {
+        if let Ok(mut s) = self.state.lock() {
+            s.fan_reading = Some(reading);
+        }
+    }
+    /// The open fan row gets no further look from this process. A reason an
+    /// earlier look gave stays. True when there was none.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn fan_row_kept(&self) -> bool {
+        self.state.lock().is_ok_and(|mut s| {
+            let first = s.fan_reading.is_none();
+            s.fan_reading.get_or_insert(SUBMITTED);
+            first
+        })
+    }
+
     pub(super) fn quarantine_settlement(&self) -> io::Result<()> {
         self.state
             .lock()
@@ -1630,6 +1988,39 @@ impl Storage {
             })?
             .quarantined = true;
         Ok(())
+    }
+    /// Holds every write, as `quarantine_settlement` does, because the saved
+    /// configuration could not be read once a confirmed change had its last
+    /// row: the change is recorded, and only the settings are unknown.
+    pub(super) fn hold_unread_settings(&self) -> io::Result<()> {
+        self.quarantine_settlement()?;
+        if let Ok(mut s) = self.state.lock() {
+            s.configuration_unread = true;
+        }
+        Ok(())
+    }
+    /// Whether this store was refused the saved configuration at open, failed to
+    /// read or replace it or saw it change. Nothing releases this store, and
+    /// every request's write waits. Another store reads the files afresh: the
+    /// next start's, and the one a request opens after another user's took this
+    /// one's place.
+    pub(super) fn configuration_held(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.refused || s.configuration_failed || s.configuration_changed || s.configuration_unread
+        })
+    }
+    /// Whether this store gave its journal up, because a record of a change was
+    /// not stored or settled. `row_left_open` or `configuration_held` says more
+    /// where it holds as well; alone, this leaves nothing known behind.
+    /// Nothing releases this store either, as `configuration_held` says. Another
+    /// one opens only over a whole journal without a stage, and holds writes
+    /// again when its last row is not settled. A journal that a refused
+    /// configuration's store could not read from the start lost no record of a
+    /// change.
+    pub(super) fn journal_held(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.quarantined && !s.journal_unread)
     }
     pub(super) fn configuration_failed(&self) -> bool {
         self.state.lock().map_or(true, |s| s.configuration_failed)
@@ -1667,9 +2058,9 @@ impl Storage {
         openblade_domain::fan_history::validate_requested(
             &json!({"value":value,"settings":settings}),
         )?;
-        aggregate(self.files.as_ref(), self.same_path)?;
+        self.typed_set()?;
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
+        if s.closed() || s.last.as_ref().is_some_and(|e| !settled(e.progress)) {
             return Err(denied());
         }
         let resolved = value.as_ref().map(|v| resolved_fan(v, settings));
@@ -1747,9 +2138,11 @@ impl Storage {
         }
         Ok(())
     }
-    // Integrity remains mandatory for release; mutable policy equality is not.
+    // Integrity remains mandatory for release; mutable policy equality is not,
+    // nor that the profiles can be used, so ones another writer damaged never
+    // keep owned manual fans from their Automatic handback.
     pub(super) fn verify_fan_configuration(&self) -> io::Result<()> {
-        aggregate(self.files.as_ref(), self.same_path)?;
+        reader::verify_committed(self.files.as_ref())?;
         let mut s = self.state.lock().map_err(|_| denied())?;
         if self.files.read(OVERRIDES)? != s.bytes {
             s.quarantined = true;
@@ -1833,14 +2226,54 @@ impl Storage {
         let saved = live(&s.temporary_fan, power).unwrap_or(&s.document["overrides"]["fanControl"]);
         Ok(curve_waits(saved["mode"].as_i64(), power).then(|| saved.clone()))
     }
+    /// Makes room for `needed` bytes of a request's rows before its first
+    /// one, for every family. A known capacity refusal changed nothing.
+    ///
+    /// After any other failure the journal is read once more, by the request's
+    /// deadline `until` (`Store::journal_reserve_again`), so what went wrong
+    /// only for a moment costs neither the request nor the store. Whatever
+    /// that cannot settle quarantines the store for the failure it had first.
+    fn reserve_rows(&self, s: &mut State, needed: usize, until: Instant) -> io::Result<()> {
+        use super::ownership::durable::held_elsewhere;
+        use super::thermal_mutation::is_fatal_admission;
+        use crate::thermal_history::known_capacity_refusal;
+        let journal = s.journal.as_deref();
+        let reserved = self.files.reserve(journal, needed).or_else(|error| {
+            if known_capacity_refusal(&error) || is_fatal_admission(&error) {
+                return Err(error);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let until = std::time::Instant::now() + left.min(RESERVE_AGAIN);
+            if held_elsewhere(&error) {
+                std::thread::sleep(crate::sealed_files::HELD_RETRY);
+            }
+            self.files
+                .reserve_again(journal, needed, until)
+                .map_err(|again| {
+                    let known = known_capacity_refusal(&again) || is_fatal_admission(&again);
+                    if known { again } else { error }
+                })
+        });
+        match reserved {
+            Ok(journal) => s.journal = journal,
+            Err(error) if known_capacity_refusal(&error) => return Err(error),
+            Err(error) => {
+                s.quarantined = true;
+                s.preparation_failed = true;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
     pub(super) fn record_fan(
         &self,
         mut entry: Entry,
         cleanup: Option<CleanupScope>,
+        until: Instant,
     ) -> io::Result<()> {
         let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.closed() {
             return Err(denied());
         }
         entry.user_sid = self.user_sid.clone();
@@ -1862,9 +2295,7 @@ impl Storage {
             }
             // Full manual operation plus owned Stop release, including two-digit
             // progress values, must fit without rollover while ownership is live.
-            let mut largest = entry.clone();
-            largest.progress = 50;
-            let row = serde_json::to_vec(&largest)?.len() + 1;
+            let row = serde_json::to_vec(&entry.widest_fan_row())?.len() + 1;
             let rows = if record.intent.manual() {
                 8 + 2 * record.setters()
             } else {
@@ -1876,17 +2307,20 @@ impl Storage {
             let mut held = None;
             crate::thermal_history::rows(s.journal.as_deref().unwrap_or_default(), |e, _| {
                 if e.fan.is_some() {
-                    if e.progress == 30 {
+                    if e.owns_fans() {
                         held = Some(e.clone());
-                    } else if matches!(e.progress, 50 | 51) {
+                    } else if e.ends_fans() {
                         held = None;
                     }
                 }
                 Ok(())
             })?;
-            let retained = if let Some(mut old) = held {
-                old.progress = 50;
-                (serde_json::to_vec(&old)?.len() + 1)
+            // A return of owned fans is never refused for an exit: they were
+            // taken from a reading out of HyperBoost, and the history admits
+            // no performance row before their return.
+            let returns_fans = held.is_some() && !record.intent.manual();
+            let retained = if let Some(old) = held {
+                (serde_json::to_vec(&old.widest_fan_row())?.len() + 1)
                     .checked_mul(6)
                     .ok_or_else(denied)?
             } else {
@@ -1896,6 +2330,12 @@ impl Storage {
                 .checked_mul(rows)
                 .and_then(|n| n.checked_add(retained))
                 .ok_or_else(denied)?;
+            if !returns_fans {
+                keep_exit_reserve(
+                    s.journal.as_deref(),
+                    needed.saturating_add(s.temporary_capacity),
+                )?;
+            }
             if s.temporary_capacity > 0
                 && s.journal
                     .as_deref()
@@ -1907,20 +2347,10 @@ impl Storage {
             {
                 return Err(crate::thermal_history::capacity_refusal());
             }
-            match self.files.reserve(
-                s.journal.as_deref(),
-                needed
-                    .checked_add(s.temporary_capacity)
-                    .ok_or_else(denied)?,
-            ) {
-                Ok(j) => s.journal = j,
-                Err(e) if crate::thermal_history::known_capacity_refusal(&e) => return Err(e),
-                Err(e) => {
-                    s.quarantined = true;
-                    s.preparation_failed = true;
-                    return Err(e);
-                }
-            }
+            let needed = needed
+                .checked_add(s.temporary_capacity)
+                .ok_or_else(denied)?;
+            self.reserve_rows(&mut s, needed, until)?;
         }
         let mut bytes = s.journal.clone().unwrap_or_default();
         bytes.extend(serde_json::to_vec(&entry)?);
@@ -1941,6 +2371,7 @@ impl Storage {
             s.intent_append_failed = matches!(entry.progress, 10 | 12 | 14 | 16 | 40 | 42);
             return Err(e);
         }
+        s.fan_reading = None;
         s.journal = Some(bytes);
         s.last = Some(entry);
         s.appends.record(started.elapsed());
@@ -1984,25 +2415,19 @@ impl Storage {
     /// `Automation.Profiles` (application profiles take no part), or managed
     /// `ProfileDefaults.CreateSafeDefaults` when no aggregate is stored.
     pub(super) fn profile_thermal(&self, power: i32) -> io::Result<Option<(i32, i32)>> {
-        let key = match power {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Ok(None),
+        Ok(self
+            .power_profile(power)?
+            .map(|profile| (profile.performance.0, profile.fans.0)))
+    }
+    /// The power profile saved for classified class `power`, managed
+    /// `ProfileDefaults.CreateSafeDefaults`'s when no aggregate is stored, and
+    /// `None` for a class that has no profile.
+    fn power_profile(&self, power: i32) -> io::Result<Option<PowerProfile>> {
+        let Some(source) = power_source(power) else {
+            return Ok(None);
         };
-        let Some(doc) = aggregate(self.files.as_ref(), self.same_path)? else {
-            let defaults = openblade_domain::profile_set::ProfileSet::safe_defaults();
-            let profile = match power {
-                0 => defaults.plugged_in,
-                1 => defaults.battery,
-                _ => defaults.usb_c,
-            };
-            return Ok(Some((profile.performance.0, profile.fans.0)));
-        };
-        let profile = &doc["profiles"][key];
-        let performance = profile["performance"].as_i64().ok_or_else(denied)?;
-        let fans = profile["fans"].as_i64().ok_or_else(denied)?;
-        Ok(Some((performance as i32, fans as i32)))
+        let set = self.typed_set()?.unwrap_or_else(ProfileSet::safe_defaults);
+        Ok(Some(set.for_source(source).clone()))
     }
     /// The power profile's own Custom settings for classified class `power`,
     /// as a performance shortcut that selects Custom reads them
@@ -2011,35 +2436,17 @@ impl Storage {
     /// stored. `None` is a profile without Custom settings.
     #[cfg(feature = "service-performance-shortcut-v1")]
     pub(super) fn profile_custom_performance(&self, power: i32) -> io::Result<Option<Value>> {
-        let key = match power {
-            0 => "pluggedIn",
-            1 => "battery",
-            2 => "usbC",
-            _ => return Ok(None),
-        };
-        let Some(doc) = aggregate(self.files.as_ref(), self.same_path)? else {
-            let defaults = openblade_domain::profile_set::ProfileSet::safe_defaults();
-            let profile = match power {
-                0 => defaults.plugged_in,
-                1 => defaults.battery,
-                _ => defaults.usb_c,
-            };
-            return Ok(profile.custom_performance.map(|custom| {
-                serde_json::json!({
+        Ok(self
+            .power_profile(power)?
+            .and_then(|profile| profile.custom_performance)
+            .map(|custom| {
+                json!({
                     "cpu": custom.cpu.0,
                     "gpu": custom.gpu.0,
                     "maximumFans": custom.maximum_fans,
-                    "gpuClockOffsets": custom.gpu_clock_offsets.map(|offsets| serde_json::json!({
-                        "coreMegahertz": offsets.core_megahertz,
-                        "memoryMegahertz": offsets.memory_megahertz,
-                    })),
+                    "gpuClockOffsets": custom.gpu_clock_offsets.map(offsets_value),
                 })
-            }));
-        };
-        Ok(doc["profiles"][key]
-            .get("customPerformance")
-            .filter(|custom| !custom.is_null())
-            .cloned())
+            }))
     }
     /// The wire value managed `Automation.Resolve(..).Performance` selects
     /// at classified class `power`, whether or not it names a native
@@ -2103,13 +2510,13 @@ impl Storage {
     }
     /// The saved profiles as a status carries them.
     pub(super) fn profiles(&self) -> io::Result<Option<Value>> {
-        Ok(
-            aggregate(self.files.as_ref(), self.same_path)?.map(|mut document| {
-                let mut profiles = document["profiles"].take();
-                omit_refused_pad_entries(&mut profiles);
-                profiles
-            }),
-        )
+        use openblade_domain::profile_set::{encode, json};
+        self.typed_set()?
+            .map(|set| {
+                serde_json::from_slice(&json::write(&encode::profile_set(&set), false))
+                    .map_err(io::Error::other)
+            })
+            .transpose()
     }
     /// The request id of the latest journal row.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -2142,6 +2549,7 @@ impl Storage {
         caller_pid: u32,
         session: u32,
         progress: Progress,
+        until: Instant,
     ) -> io::Result<()> {
         self.append(
             Row {
@@ -2155,6 +2563,8 @@ impl Storage {
             },
             progress,
             None,
+            until,
+            enters_hyperboost(destination),
         )
     }
     /// `record` for a row of the Service's own cleanup under `scope`
@@ -2179,13 +2589,19 @@ impl Storage {
         row: Row<'_>,
         progress: Progress,
     ) -> io::Result<()> {
-        self.append(row, progress, Some(scope))
+        // A cleanup reserves nothing, so no time bounds that.
+        self.append(row, progress, Some(scope), Instant::now(), false)
     }
+    /// `enters` marks a row of a HyperBoost entry, which keeps room for the
+    /// session it starts. Every other performance row ends a HyperBoost
+    /// ownership once it settles, so it may use `EXIT_RESERVE`.
     fn append(
         &self,
         row: Row<'_>,
         progress: Progress,
         cleanup: Option<CleanupScope>,
+        until: Instant,
+        enters: bool,
     ) -> io::Result<()> {
         let Row {
             request,
@@ -2198,7 +2614,8 @@ impl Storage {
         } = row;
         let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.quarantined {
+        if s.quarantined || s.refused && !s.exits_owned_hyperboost(destination, requested, progress)
+        {
             return Err(denied());
         }
         // The history refuses a performance row while a fan change this
@@ -2250,6 +2667,7 @@ impl Storage {
             destination: destination.wire(),
             intent: intent.into(),
             progress: progress as u8,
+            reconciled: None,
         };
         if progress == Progress::Prepared {
             // Reserve the exact request's largest legal branch, its whole chain
@@ -2274,6 +2692,17 @@ impl Storage {
                 .try_fold(0usize, |total, step| total.checked_add(row + extra(step)))
                 .and_then(|n| n.checked_add(s.temporary_capacity))
                 .ok_or_else(denied)?;
+            // An entry is made from a reading out of HyperBoost, so an
+            // ownership the journal still names is over and it may roll that.
+            // Beside a live charge nothing rolls: only the exit's room is
+            // asked for, so that little is refused.
+            let needed = if !enters {
+                needed
+            } else if s.temporary_capacity == 0 {
+                needed.max(HYPERBOOST_ROOM)
+            } else {
+                needed.checked_add(EXIT_RESERVE).ok_or_else(denied)?
+            };
             // A live process-scoped TFC origin and its reserved cancellation
             // must stay together. Performance cannot spend or roll this quota.
             if s.temporary_capacity > 0
@@ -2284,7 +2713,11 @@ impl Storage {
                     .checked_add(needed)
                     .is_none_or(|n| n > crate::thermal_history::SEGMENT)
             {
-                return Err(crate::thermal_history::capacity_refusal());
+                return Err(if enters {
+                    crate::thermal_history::capacity_refusal_because(ENTRY_BESIDE_CHARGE)
+                } else {
+                    crate::thermal_history::capacity_refusal()
+                });
             }
             if cleanup.is_some() {
                 // No rollover under a cleanup admission (`record_cleanup`).
@@ -2298,17 +2731,7 @@ impl Storage {
                     return Err(crate::thermal_history::capacity_refusal());
                 }
             } else {
-                match self.files.reserve(s.journal.as_deref(), needed) {
-                    Ok(journal) => s.journal = journal,
-                    Err(error) if crate::thermal_history::known_capacity_refusal(&error) => {
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        s.quarantined = true;
-                        s.preparation_failed = true;
-                        return Err(error);
-                    }
-                }
+                self.reserve_rows(&mut s, needed, until)?;
             }
         }
         let mut bytes = s.journal.clone().unwrap_or_default();
@@ -2381,260 +2804,11 @@ pub(super) struct Row<'a> {
     pub(super) session: u32,
 }
 
-// This reader never migrates or writes the aggregate; with service-profiles-v1
-// the open has already migrated an older one (profiles::plan_migration).
-// Validate its durable envelope before touching overrides, and consume only
-// explicitly represented performance fields. Missing configuration does not
-// materialize or activate a default.
-fn aggregate(files: &dyn Files, same_path: fn(&str, &str) -> bool) -> io::Result<Option<Value>> {
-    Ok(committed_aggregate(files, same_path)?.map(|committed| committed.document))
-}
-
-/// An aggregate `aggregate` admitted, with the committed `profiles.json` bytes
-/// it was read from and their schema.
-struct CommittedAggregate {
-    document: Value,
-    profile: Vec<u8>,
-    schema: i32,
-}
-
-fn committed_aggregate(
-    files: &dyn Files,
-    same_path: fn(&str, &str) -> bool,
-) -> io::Result<Option<CommittedAggregate>> {
-    if files.read(configuration::RECOVERY_REQUIRED)?.is_some() {
-        return Err(denied());
-    }
-    let profile = files.read(configuration::PROFILE)?;
-    let preferences = files.read(configuration::PREFERENCES)?;
-    let commit = files.read(configuration::COMMIT)?;
-    if profile.is_none() && preferences.is_none() && commit.is_none() {
-        return Ok(None);
-    }
-    fn file(v: Option<&[u8]>) -> ConfigFile<'_> {
-        v.map_or(ConfigFile::Missing, ConfigFile::Bytes)
-    }
-    // Schemas 25 to 28 are read as managed ProfileStore reads them: lighting and
-    // cooling pad members and Custom GPU Boost newer than the document are
-    // rejected, and schema 26 also gets the
-    // PreserveLegacyIndependentProfileIntent normalisation below. Schema 24 and
-    // older are refused: with service-profiles-v1 the open migrated them first,
-    // so they reach this only on other lanes or when that migration was not
-    // written.
-    let Inspection::CommittedEnvelope {
-        schema: schema @ 25..=configuration::CURRENT_SCHEMA,
-    } = configuration::inspect(configuration::Snapshot {
-        profile: file(profile.as_deref()),
-        preferences: file(preferences.as_deref()),
-        commit: file(commit.as_deref()),
-        recovery: RecoveryRecord::Missing,
-    })
-    else {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Uncommitted or non-current profile aggregate is preserved; managed recovery or migration is required.",
-        ));
-    };
-    let mut doc = decode(profile.as_deref().ok_or_else(denied)?)?;
-    let prefs = decode(preferences.as_deref().ok_or_else(denied)?)?;
-    if [&doc, &prefs]
-        .into_iter()
-        .any(|document| configuration::legacy_lighting_intent(document, schema < 27, schema < 26))
-        || (schema < configuration::COOLING_PAD_SCHEMA && configuration::cooling_pad_entry(&doc))
-        || (schema < configuration::GPU_BOOST_SCHEMA && configuration::gpu_boost(&doc))
-    {
-        return Err(denied());
-    }
-    let profiles = doc["profiles"].as_object().ok_or_else(denied)?;
-    for key in ["pluggedIn", "battery", "usbC"] {
-        let p = profiles
-            .get(key)
-            .and_then(Value::as_object)
-            .ok_or_else(denied)?;
-        if !matches!(p.get("performance").and_then(Value::as_i64), Some(0..=9))
-            || !matches!(p.get("fans").and_then(Value::as_i64), Some(0..=3))
-        {
-            return Err(denied());
-        }
-    }
-    if let Some(apps) = profiles.get("applicationProfiles") {
-        let apps = apps.as_array().ok_or_else(denied)?;
-        if apps.len() > 128 {
-            return Err(denied());
-        }
-        let mut paths: Vec<String> = vec![];
-        let mut ids = std::collections::BTreeSet::new();
-        for app in apps {
-            let id = app["id"].as_str().ok_or_else(denied)?;
-            let path = app["executablePath"].as_str().ok_or_else(denied)?;
-            if !crate::service_frame::is_guid(id)
-                || !ids.insert(id.to_ascii_lowercase())
-                || paths.iter().any(|saved| same_path(saved, path))
-                || !valid_application_path(path)
-                || !app["enabled"].is_boolean()
-                || !matches!(app["activationMode"].as_i64(), Some(0..=1))
-                || !app["overrides"].is_object()
-            {
-                return Err(denied());
-            }
-            paths.push(path.to_owned());
-            for key in ["pluggedIn", "battery", "usbC"] {
-                let p = &app["overrides"][key];
-                if !p.is_null()
-                    && (!p.is_object()
-                        || !p["performance"].is_null()
-                            && !matches!(p["performance"].as_i64(), Some(0..=9)))
-                {
-                    return Err(denied());
-                }
-                // Entirely absent/null optional policy inherits. A present value
-                // must satisfy the same typed fan contract as managed loading.
-                if !p["fans"].is_null() && !matches!(p["fans"].as_i64(), Some(0..=3)) {
-                    return Err(denied());
-                }
-                if !p["fanControl"].is_null() {
-                    fan_control(&p["fanControl"])?;
-                    let legacy_maximum = p["fans"].as_i64() == Some(3)
-                        && p["fanControl"]["mode"].as_i64() == Some(1)
-                        && p["fanControl"]["fixedSpeedRpm"].as_i64() == Some(5400);
-                    if !p["fans"].is_null()
-                        && p["fans"] != p["fanControl"]["mode"]
-                        && !legacy_maximum
-                    {
-                        return Err(denied());
-                    }
-                }
-            }
-        }
-    }
-    crate::service_status::Snapshot::validate_thermal_profiles(&doc["profiles"])?;
-    if schema == 26 {
-        preserve_legacy_independent_intent(&mut doc["profiles"]);
-    }
-    Ok(Some(CommittedAggregate {
-        document: doc,
-        profile: profile.ok_or_else(denied)?,
-        schema,
-    }))
-}
-
-/// The members of a profile set and of an application's overrides that hold
-/// one power class each.
-const POWER_CLASSES: [&str; 3] = ["pluggedIn", "battery", "usbC"];
-
-/// Leaves out every cooling pad entry that is not managed
-/// `CoolingPadSettings.IsProfileEntry`, and an application override or
-/// application that sets nothing without it. The managed client refuses a
-/// whole status for any of them, and then shows nothing of the laptop. The
-/// files keep all of it, and every save goes on refusing them.
-fn omit_refused_pad_entries(profiles: &mut Value) {
-    for class in POWER_CLASSES {
-        if let Some(profile) = profiles.get_mut(class) {
-            omit_refused_pad_entry(profile);
-        }
-    }
-    let Some(Value::Array(applications)) = profiles.get_mut("applicationProfiles") else {
-        return;
-    };
-    applications.retain_mut(|application| {
-        let Some(Value::Object(overrides)) = application.get_mut("overrides") else {
-            return true;
-        };
-        let mut omitted = false;
-        for class in POWER_CLASSES {
-            if let Some(entry) = overrides.get_mut(class)
-                && omit_refused_pad_entry(entry)
-            {
-                omitted = true;
-                if !configured(entry) {
-                    *entry = Value::Null;
-                }
-            }
-        }
-        !omitted
-            || POWER_CLASSES
-                .iter()
-                .any(|class| overrides.get(*class).is_some_and(|entry| !entry.is_null()))
-    });
-}
-
-/// Whether `profile` carried an entry that was left out.
-fn omit_refused_pad_entry(profile: &mut Value) -> bool {
-    use openblade_domain::profile_set::{decode, json};
-    let refused = profile.get("coolingPad").is_some_and(|entry| {
-        !entry.is_null()
-            && !json::parse(entry.to_string().as_bytes())
-                .and_then(|entry| decode::cooling_pad(&entry))
-                .is_ok_and(|entry| entry.is_profile_entry())
-    });
-    if refused && let Value::Object(members) = profile {
-        members.remove("coolingPad");
-    }
-    refused
-}
-
-/// Managed `IsConfigured` of an application override, and of the display
-/// settings in one: any member of its own is set.
-fn configured(value: &Value) -> bool {
-    value.as_object().is_some_and(|members| {
-        members.iter().any(|(name, member)| match name.as_str() {
-            "isConfigured" => false,
-            "display" => configured(member),
-            _ => !member.is_null(),
-        })
-    })
-}
-
-/// The typed set of an aggregate `committed_aggregate` admitted: the
-/// `profiles` member of its committed bytes as managed `ProfileStore` binds
-/// it, with the schema-26 `PreserveLegacyIndependentProfileIntent` that
-/// `aggregate` applies to its `Value`. The bytes go through the domain's
-/// ordered reader, never through `Value`: this host's serde_json keeps no
-/// member order, so a `Value` writes members alphabetically, and the decoder
-/// needs the lighting `kind` discriminator first. A round trip would refuse
-/// every Static, Breathing or other effect with members after `kind`. The
-/// decoder refuses a member managed would not bind, and then nothing resolves.
-fn typed_profiles(committed: &CommittedAggregate) -> io::Result<ProfileSet> {
-    use openblade_domain::profile_set::{decode, json, normalize};
-    let root = json::parse(&committed.profile).map_err(|_| denied())?;
-    let profiles = root.member("profiles").ok_or_else(denied)?;
-    let mut set = decode::profile_set(profiles, Dialect::Document).map_err(|_| denied())?;
-    if committed.schema == 26 {
-        normalize::preserve_legacy_independent_profile_intent(&mut set);
-    }
-    Ok(set)
-}
-
-/// Managed `LightingSettingsFactory.PreserveLegacyIndependentProfileIntent`,
-/// which `ProfileStore` applies only when it reads a schema-26 document: a
-/// lighting setting that controls the keyboard effect and also carries
-/// independent controls keeps them without the keyboard effect. `profiles` is
-/// the document's `profiles` member; power profiles and application overrides
-/// are both covered.
-fn preserve_legacy_independent_intent(profiles: &mut Value) {
-    fn preserve(profile: Option<&mut Value>) {
-        let Some(Value::Object(lighting)) = profile.and_then(|p| p.get_mut("lighting")) else {
-            return;
-        };
-        // ProfileStore binds these case-sensitively.
-        if lighting.get("controlsKeyboardEffect") == Some(&Value::Bool(true))
-            && lighting
-                .get("independentControls")
-                .is_some_and(|v| !v.is_null())
-        {
-            lighting.insert("controlsKeyboardEffect".into(), Value::Bool(false));
-        }
-    }
-    for key in POWER_CLASSES {
-        preserve(profiles.get_mut(key));
-    }
-    if let Some(Value::Array(apps)) = profiles.get_mut("applicationProfiles") {
-        for app in apps {
-            for key in POWER_CLASSES {
-                preserve(app.get_mut("overrides").and_then(|o| o.get_mut(key)));
-            }
-        }
-    }
+/// The saved profiles, or `None` where nothing is stored. It never migrates or
+/// writes; with service-profiles-v1 the open has already migrated an older
+/// aggregate (`profiles::plan_migration`).
+fn saved_profiles(files: &dyn Files) -> io::Result<Option<ProfileSet>> {
+    Ok(reader::read(files)?.map(|committed| committed.profiles))
 }
 
 /// One absolute executable path in the form managed stores. `GetFullPath`

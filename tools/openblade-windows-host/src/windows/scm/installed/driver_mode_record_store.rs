@@ -5,9 +5,10 @@
 //!
 //! Reads fail closed. A record that does not parse, names an owner this
 //! history never made Active, or sits beside a stage left by an earlier
-//! replace is refused, and nothing here rewrites or removes it: the stage is
-//! kept as evidence, as a thermal `.pending` is. A file of the wrong identity
-//! or protection is fatal admission evidence, as for every owner record.
+//! replace is refused. A later start removes such a stage after a clean end
+//! (`driver_mode_remove_leftover_stage`); the record itself is never
+//! repaired. A file of the wrong identity or protection is fatal admission
+//! evidence, as for every owner record.
 //!
 //! Only the generation that activated this custody replaces the record, as
 //! its own Active owner, by compare-and-swap on the record it read, through
@@ -40,6 +41,11 @@ impl Store {
         if self.driver_mode_stage_present()? {
             return Err(deny());
         }
+        self.driver_mode_record()
+    }
+
+    /// The record of an owner this history knows, whatever stage is beside it.
+    fn driver_mode_record(&self) -> io::Result<Option<DriverModeRecord>> {
         let Some(bytes) = self.driver_mode_file()? else {
             return Ok(None);
         };
@@ -61,7 +67,7 @@ impl Store {
         expected: Option<&DriverModeRecord>,
         next: &DriverModeRecord,
     ) -> io::Result<()> {
-        if next.owner() != self.driver_mode_writer()?.nonce || !history::follows(expected, next) {
+        if next.owner() != self.active_here()?.nonce || !history::follows(expected, next) {
             return Err(deny());
         }
         if self.driver_mode_record_read()?.as_ref() != expected {
@@ -81,19 +87,24 @@ impl Store {
         )
     }
 
+    /// Removes a stage that an earlier process left beside a record this
+    /// Service reads, or beside none (`Store::remove_leftover`). It runs
+    /// after a clean end, before anything reads the record.
+    pub(super) fn driver_mode_remove_leftover_stage(
+        &self,
+        _: &continuity::CleanEnd,
+    ) -> io::Result<()> {
+        if !self.driver_mode_stage_present()? {
+            return Ok(());
+        }
+        self.driver_mode_record()?;
+        self.remove_leftover(STAGE)
+    }
+
     /// The Active owner nonce a replace must name: this process's own, and
     /// only once it activated this custody.
     pub(in crate::installed) fn driver_mode_record_owner(&self) -> io::Result<String> {
-        self.driver_mode_writer().map(|writer| writer.nonce.clone())
-    }
-
-    /// The owner record of the generation that may write: the last one,
-    /// Active, made by this process.
-    fn driver_mode_writer(&self) -> io::Result<&Record> {
-        self.last
-            .as_ref()
-            .filter(|last| self.activated_here && last.phase == Phase::Active)
-            .ok_or_else(deny)
+        self.active_here().map(|writer| writer.nonce.clone())
     }
 
     /// Whether anything holds the stage's name. Its content is evidence only

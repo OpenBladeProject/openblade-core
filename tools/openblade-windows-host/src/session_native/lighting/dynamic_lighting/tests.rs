@@ -33,7 +33,7 @@ async fn settle() {
 
 /// The fixture status with the members the role reads.
 fn status_value(inputs: &Value) -> Value {
-    const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v94.frames");
+    const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v95.frames");
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
     let mut frame: Value = serde_json::from_slice(&FRAMES[4 + request + 4..]).unwrap();
     let mut status = frame["status"].take();

@@ -11,6 +11,8 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     private readonly List<IDisposable> held = [];
     private byte[] selected;
     private IAuthenticatedNativePackage? package;
+    // The native Service that Setup installs in place of this one, if any.
+    private NativeArtifact? incoming;
     internal NativeEpochRecord Record { get; private set; }
     internal NativeArtifact ServiceArtifact => package?.Service ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal byte[] ManagedVerificationProjection => package?.VerificationProjection ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
@@ -53,7 +55,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         var writer = files.AcquireWriter();
         try
         {
-            if (incoming is not null) { WindowsNativeDriverModeHistory.RequireAbsentForIncoming(files); }
+            if (incoming is not null) { NativeOwnerCustody.RequireOpenableForIncoming(files, incoming.Service); }
             var inspection = WindowsNativeRecoveryState.Inspect(files, incoming);
             if (inspection.State == NativeInstallationState.VerifiedBootstrap)
             {
@@ -71,8 +73,22 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
                 AuthenticateMailboxHistory();
                 writer.Dispose(); files.Dispose(); return null;
             }
+            // Before the predecessor below is recovered or Setup stops anything.
+            if (incoming is not null) { NativePackageOrder.RequireNotOlder(files, trust, incoming); }
             var value = await OpenWithWriterAsync(trust, files, inspection.Selection!, writer, token,
                 inspection.State == NativeInstallationState.InterruptedPublication);
+            value.incoming = incoming?.Service;
+            // No native Service runs from a retired generation, so its records can
+            // be read before anything stops. Those of another one wait for Retire.
+            if (value.incoming is not null && value.Record.Phase == NativeEpochPhase.Retired)
+            {
+                try
+                {
+                    using var owner = NativeOwnerCustody.AcquireRetiredOwner(files);
+                    NativeOwnerCustody.RequireInheritable(files, owner, value.incoming);
+                }
+                catch { value.Dispose(); throw; }
+            }
             return value;
         }
         catch { writer.Dispose(); throw; }
@@ -212,17 +228,21 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         if (neverStarted) { RequireNeverStarted(); }
         using var originals = AcquireThermalPredecessors();
         // Only a thermal producer journals every firmware write it may have
-        // submitted, so only its exit can hand an unretired owner to managed.
-        // Its keyboard 00/04 writes are journaled by the Driver-mode record,
-        // which has no handback item: an intent refuses even this exit.
+        // submitted, so only its exit can hand an open owner run to managed.
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation && !neverStarted ? Record.Epoch : null);
+        // The Service has stopped, so what it left is final and can be read. A refusal
+        // here leaves the generation as it was, and Setup starts it again.
+        if (incoming is not null) { NativeOwnerCustody.RequireInheritable(files, owner, incoming); }
         // Thermal and Driver-mode rows name an epoch only through a reference;
         // the lease above refuses a row that has none.
-        if (neverStarted && owner.References.Any(reference => reference.Epoch == Record.Epoch)) { throw StartedOrUnknown(); }
+        if (neverStarted && (owner.Epochs.Contains(Record.Epoch) || owner.References.Any(reference => reference.Epoch == Record.Epoch)))
+        { throw StartedOrUnknown(); }
         originals.RequireDrained(files, owner, Record.Epoch);
-        byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
-            () => WindowsNativeAttemptHistory.RequireDrained(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
-        if (owner.Thermal.Handback is { IsEmpty: false } inherited && inherited.Epoch == Record.Epoch)
+        // The attempt custody above is the proof that every process of this
+        // generation has ended, drained or not.
+        var ended = Recover(NativeRecoveryReason.UnknownAttemptHistory,
+            () => WindowsNativeAttemptHistory.RequireEnded(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
+        if (owner.Handback is { } inherited && inherited.Epoch == Record.Epoch)
         {
             if (handback is null)
             { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native history has unsettled obligations and no managed handback destination; history was preserved."); }
@@ -230,21 +250,18 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             Recover(NativeRecoveryReason.RetirementPublicationFailed, () => { handback.Persist(files, inherited); return true; });
         }
         // Every refusal check has passed. The native launcher refuses an epoch
-        // with an exit marker, so the marker is published only here, directly
+        // with an exit marker, so the markers are published only here, directly
         // before retirement. A rerun after a crash reuses each identical record.
         ProvedNeverStarted = neverStarted;
         RetirementMayHaveBegun = true;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () =>
         {
-            PublishProofSnapshot(directory, proof);
-            owner.PublishExit(files);
+            PublishProofSnapshot(directory, ended.Proof);
+            owner.PendingExit?.Publish(files);
+            foreach (var exit in ended.Exits) { exit.Publish(files); }
             PublishRetirement(directory, owner);
             return true;
         });
-        // Owned is reported only: the record stays, and managed reads the
-        // keyboard mode before any Driver-mode write of its own.
-        if (owner.DriverMode.Finding == NativeDriverModeFinding.Owned)
-        { System.Diagnostics.Trace.TraceWarning("Native generation {0} retired with keyboard Driver mode Owned; the record was preserved.", Record.Epoch); }
     }
     // Setup records a submission before it asks Windows to start the epoch, and
     // the native launcher records its launch before it runs. Committed readiness

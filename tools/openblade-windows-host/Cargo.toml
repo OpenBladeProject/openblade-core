@@ -73,6 +73,7 @@ agent-function-row-v1 = [
     "openblade-platform-windows/lighting-reactive-input",
     "openblade-platform-windows/tray-message",
     "windows-sys/Wdk_System_SystemInformation",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # Current-user Windows power-mode automation (managed
 # ServicePowerModeAutomationLoop with WindowsPowerModeAutomationCoordinator): a
@@ -185,7 +186,7 @@ agent-snap-tap-windows-v1 = [
 agent-snap-tap-driver-v1 = [
     "agent-snap-tap-windows-v1",
     "openblade-platform-windows/key-input",
-    "windows-sys/Win32_System_Memory",
+    "windows-sys/Win32_System_Power",
     "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # Current-user physical performance shortcuts (managed
@@ -454,7 +455,13 @@ service-special-key-bindings-v1 = [
 # read back where managed reads back. No capture evidence covers a native
 # write, so no packaged composition implies it, and both package readers
 # refuse it by name.
-service-one-shot-laptop-controls-v1 = ["service-thermal-mutation-v1", "openblade-protocol/laptop-control-setters"]
+service-one-shot-laptop-controls-v1 = ["service-thermal-mutation-v1", "openblade-protocol/laptop-control-setters", "laptop-control-record-v2"]
+# The format of that record, and of the keyboard Driver-mode one. Neither
+# selects code: the authenticated build identity lists them, and Setup installs
+# a native build over such a record only when the build names its format
+# (NativeOwnerStagedRecord.cs). A changed format takes a new name.
+laptop-control-record-v2 = []
+keyboard-driver-mode-record-v1 = []
 # Display-brightness HID input on exact RZ09-0581 (`setDisplayBrightnessHidUsage`):
 # managed's held-usage state machine under the thermal operation gate, each
 # press admitted by a fresh Write capture, and RzCommon's type-10 input IOCTL
@@ -531,7 +538,7 @@ service-keyboard-driver-mode-read-v1 = ["service-mailbox-observation-v1"]
 # feature for that handback and the fan guardian, not profile triggers. No packaged
 # composition implies it, and both package readers refuse it. Its durable
 # owner-custody record uses the domain driver-mode-history codec.
-service-keyboard-driver-mode-v1 = ["service-keyboard-driver-mode-read-v1", "service-fan-mutation-v2", "openblade-protocol/device-mode-setters", "openblade-domain/driver-mode-history"]
+service-keyboard-driver-mode-v1 = ["service-keyboard-driver-mode-read-v1", "service-fan-mutation-v2", "openblade-protocol/device-mode-setters", "openblade-domain/driver-mode-history", "keyboard-driver-mode-record-v1"]
 # Read-only RZ09-0581 live readings: the capture-backed 0D/88 fan speed pair
 # on the installed mailbox read job, Windows battery power flow and battery
 # health, and the managed liveReadings and batteryHealth members. It also
@@ -616,7 +623,7 @@ test = false
 bench = false
 
 [dependencies]
-openblade-domain = { path = '../../rust/crates/openblade-domain', features = ['thermal-history'] }
+openblade-domain = { path = '../../rust/crates/openblade-domain', features = ['thermal-history', 'profile-set'] }
 openblade-protocol = { path = '../../rust/crates/openblade-protocol' }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.149", features = ["arbitrary_precision", "raw_value"] }
@@ -631,10 +638,6 @@ openblade-windows-host = { path = ".", features = ["fan-stop-client-test-support
 tokio = { version = "=1.54.1", features = ["test-util"] }
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
 openblade-types = { path = '../../rust/crates/openblade-types' }
-
-# Test-only: the SCM payload read's guard-page probe allocates a PAGE_NOACCESS page.
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory"] }
 
 [target.'cfg(windows)'.dependencies]
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
@@ -657,6 +660,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_Pipes",
     "Win32_System_Recovery",

@@ -4,6 +4,12 @@ use super::*;
 #[cfg(feature = "service-fan-mutation-v2")]
 #[path = "cleanup_admission.rs"]
 mod cleanup_admission;
+#[cfg(all(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[path = "control_readings.rs"]
+mod control_readings;
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "cooling_pad.rs"]
 mod cooling_pad;
@@ -18,6 +24,8 @@ mod driver_mode_record_model;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 #[path = "gpu_clock_tuning.rs"]
 mod gpu_clock_tuning;
+#[path = "late_refresh.rs"]
+mod late_refresh;
 #[cfg(any(
     feature = "service-lifecycle-shutdown-v1",
     feature = "service-session-power-relay-v1"
@@ -56,6 +64,19 @@ mod profile_layer_lighting;
 mod read_lane;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "refused_configuration.rs"]
+mod refused_configuration;
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    any(
+        all(feature = "service-hyperboost-v1", feature = "service-fan-mutation-v2"),
+        feature = "service-keyboard-driver-mode-v1"
+    )
+))]
+#[path = "refused_stores.rs"]
+mod refused_stores;
+#[path = "reserve_again.rs"]
+mod reserve_again;
 #[path = "saved_automation.rs"]
 mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -74,6 +95,8 @@ mod thermal_presets;
 mod unclassified_external;
 #[path = "unconfirmed_writes.rs"]
 mod unconfirmed_writes;
+#[path = "writes_blocked_reasons.rs"]
+mod writes_blocked_reasons;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
@@ -86,7 +109,7 @@ use crate::installed::readiness::thermal_native::in_flight_proof;
 use crate::installed::readiness::thermal_storage::{Files, Storage};
 use crate::installed::readiness::{
     mailbox_read::{CleanupScope, MailboxSource, MutationFactories, ReadCustody, ReadSource},
-    status_source::{StatusOrigin, injected_mutation_source},
+    status_source::{OBSERVER_EXPIRES, StatusOrigin, injected_mutation_source},
     thermal_mutation::{Fresh, Runtime, Settle},
 };
 use crate::origin_lifetime::in_flight::InFlight;
@@ -137,6 +160,10 @@ const USER: Caller = Caller {
     session: 7,
     control_session: Some(7),
 };
+/// What a test runs inside a reservation.
+type ReserveHook = dyn FnOnce() + Send;
+/// What a test runs once a journal row is in place.
+type AfterRow = Box<dyn FnOnce() + Send>;
 #[derive(Clone, Default)]
 struct MemoryFiles {
     bytes: Arc<StdMutex<BTreeMap<String, Vec<u8>>>>,
@@ -144,11 +171,17 @@ struct MemoryFiles {
     capacity_refuse: Arc<AtomicBool>,
     last_reservation: Arc<AtomicUsize>,
     reserve_uncertain: Arc<AtomicBool>,
+    /// Runs once in the next reservation, which another program's open file
+    /// then refuses.
+    reserve_held: Arc<StdMutex<Option<Box<ReserveHook>>>>,
+    /// The second tries of a reservation that the custody admitted.
+    reserved_again: Arc<AtomicUsize>,
     roll_settled: Arc<AtomicBool>,
     fail_quota_read: Arc<AtomicBool>,
     // Fails the next read of the saved preferences once: 1 with an
-    // ordinary I/O error, 2 with fatal admission evidence. 3 fails
-    // every read with an ordinary I/O error until it is cleared.
+    // ordinary I/O error, 2 with fatal admission evidence. From 3 up it lets
+    // that many reads less 2 pass first and then fails one as 1 does. MAX
+    // fails every read as 1 does until it is cleared.
     #[cfg(feature = "service-profile-triggers-v1")]
     fail_preferences_read: Arc<AtomicU8>,
     // Counts the reads of the saved preferences.
@@ -159,12 +192,26 @@ struct MemoryFiles {
     release_read_notify: Arc<tokio::sync::Notify>,
     fail_terminal: Arc<AtomicBool>,
     fail_battery_settled: Arc<AtomicBool>,
+    // Fails the first read of the saved battery configuration after the journal
+    // ends in a row of this progress, 0 for none.
+    #[cfg(feature = "service-battery-policy-v1")]
+    fail_settings_after: Arc<AtomicU8>,
     fail_prepared: Arc<AtomicU8>,
     fail_first_intent: Arc<AtomicU8>,
+    /// The progress of a journal row whose publication fails, 0 for none. It
+    /// leaves nothing, or the whole row with `ROW_PUBLISHED` added.
+    fail_row: Arc<AtomicU8>,
     first_intent_bytes: Arc<StdMutex<Option<Vec<u8>>>>,
     prepared_attempts: Arc<AtomicUsize>,
     submission_intent_attempts: Arc<AtomicUsize>,
     prepared_bytes: Arc<StdMutex<Option<Vec<u8>>>>,
+    // What the next start over these files finds
+    // (`ReadCustody::hyperboost_disowned`), which its reader asks as it is made.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    disowned: Arc<AtomicBool>,
     fatal_terminal: Arc<AtomicBool>,
     fatal_first_intent: Arc<AtomicBool>,
     first_intent_attempts: Arc<AtomicUsize>,
@@ -178,7 +225,11 @@ struct MemoryFiles {
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
     /// The progress of the next journal row that takes this long, once.
     paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
+    /// Runs once the journal holds a row of this progress, on the job's thread
+    /// and before the job learns of it, once.
+    after_row: Arc<StdMutex<Option<(u64, AfterRow)>>>,
 }
+const ROW_PUBLISHED: u8 = 100;
 impl MemoryFiles {
     fn put(&self, name: &str, value: Value) {
         self.bytes
@@ -275,8 +326,31 @@ impl Files for MemoryFiles {
         }
         self.read(name)
     }
+    /// Under the owner of the last row: a store opened over these files alone
+    /// has no custody.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        let last = crate::thermal_history::rows(expected, |_, _| Ok(()))?.1;
+        let owner = last.unwrap().owner;
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, &owner, limit)?;
+        self.replace(CUSTODY_JOURNAL, Some(expected), &settled)?;
+        Ok(settled)
+    }
     fn reserve(&self, expected: Option<&[u8]>, needed: usize) -> io::Result<Option<Vec<u8>>> {
         self.last_reservation.store(needed, Ordering::Release);
+        let held = self.reserve_held.lock().unwrap().take();
+        if let Some(then) = held {
+            then();
+            return Err(io::Error::from_raw_os_error(32));
+        }
         if self.reserve_uncertain.load(Ordering::Acquire) {
             return Err(io::Error::other("injected uncertain reservation I/O"));
         }
@@ -322,12 +396,18 @@ impl Files for MemoryFiles {
         if name == "battery-preferences.json" {
             self.preferences_reads.fetch_add(1, Ordering::AcqRel);
             let fault = self.fail_preferences_read.load(Ordering::Acquire);
-            if fault != 3 {
+            if fault != u8::MAX {
                 self.fail_preferences_read.store(0, Ordering::Release);
             }
             match fault {
                 0 => {}
-                1 | 3 => return Err(io::Error::other("injected preferences read failure")),
+                1 | u8::MAX => {
+                    return Err(io::Error::other("injected preferences read failure"));
+                }
+                passes @ 3.. => {
+                    let next = if passes == 3 { 1 } else { passes - 1 };
+                    self.fail_preferences_read.store(next, Ordering::Release);
+                }
                 _ => {
                     return Err(
                         crate::installed::readiness::thermal_mutation::fatal_admission(
@@ -337,7 +417,19 @@ impl Files for MemoryFiles {
                 }
             }
         }
-        Ok(self.bytes.lock().unwrap().get(name).cloned())
+        let files = self.bytes.lock().unwrap();
+        #[cfg(feature = "service-battery-policy-v1")]
+        if name.starts_with("battery-configuration") {
+            let after = self.fail_settings_after.load(Ordering::Acquire);
+            let last = files
+                .get(CUSTODY_JOURNAL)
+                .and_then(|rows| last_progress(rows));
+            if after != 0 && last == Some(after.into()) {
+                self.fail_settings_after.store(0, Ordering::Release);
+                return Err(io::Error::other("injected configuration read failure"));
+            }
+        }
+        Ok(files.get(name).cloned())
     }
     #[cfg(feature = "service-profiles-v1")]
     fn remove(&self, name: &str, expected: &[u8]) -> io::Result<()> {
@@ -378,6 +470,16 @@ impl Files for MemoryFiles {
                 .take_if(|(row, _)| progress == Some(*row));
             if let Some((_, time)) = paced {
                 spend_replace(time);
+            }
+            let cut = self.fail_row.load(Ordering::Acquire);
+            if cut != 0 && progress == Some((cut % ROW_PUBLISHED).into()) {
+                if cut > ROW_PUBLISHED {
+                    self.bytes
+                        .lock()
+                        .unwrap()
+                        .insert(name.into(), bytes.to_vec());
+                }
+                return Err(io::Error::other("injected journal row failure"));
             }
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).
@@ -521,6 +623,18 @@ impl Files for MemoryFiles {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         files.insert(name.into(), bytes.into());
+        drop(files);
+        let journaled = (name == "thermal-mutation.journal")
+            .then(|| last_progress(bytes))
+            .flatten();
+        let then = self
+            .after_row
+            .lock()
+            .unwrap()
+            .take_if(|(row, _)| journaled == Some(*row));
+        if let Some((_, then)) = then {
+            then();
+        }
         Ok(())
     }
 }
@@ -530,34 +644,35 @@ impl Files for MemoryFiles {
 /// while the low-power gate is set; a cleanup append needs the owned-stop
 /// authorization; a Prepared retirement needs only intact custody, no pending
 /// stage and exactly the Prepared row settled as 6 under the lease's own
-/// owner. Production binds that owner when the lease opens, so a later
-/// change of `Custody::generation`, which models a fresh-proof owner change,
-/// does not change it. Other files pass through.
+/// owner. Every append is refused for good unless the rows it adds name the
+/// owner this process activated (`Custody::bind`), as the owner store refuses
+/// a row of an owner that is not Active (`Store::validate_journal_owners`).
+/// The rows already there are not checked again. Other files pass through.
 #[derive(Clone)]
 struct CustodialMemory {
     files: MemoryFiles,
     custody: Arc<Custody>,
-    owner: String,
-}
-impl CustodialMemory {
-    fn new(files: MemoryFiles, custody: Arc<Custody>) -> Self {
-        use sha2::Digest;
-        let generation = [custody.generation.load(Ordering::Acquire); 32];
-        let owner = format!("{:x}", sha2::Sha256::digest(generation));
-        Self {
-            files,
-            custody,
-            owner,
-        }
-    }
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
-/// The progress of the journal's last row.
+/// The owner run of the process `generation` in an owner store on files.
+#[cfg(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+))]
+fn run_of(generation: &[u8]) -> crate::native_owner_record::Record {
+    use sha2::Digest;
+    crate::native_owner_record::Record {
+        process: format!("{}:1", generation[0]),
+        nonce: format!("{:x}", sha2::Sha256::digest(generation)),
+        ..crate::installed::readiness::ownership::durable::fixture::reservation('2')
+    }
+}
+/// The progress of the journal's last row, or none for one that is no row.
 fn last_progress(journal: &[u8]) -> Option<u64> {
     let line = journal
         .split(|byte| *byte == b'\n')
         .rfind(|line| !line.is_empty())?;
-    serde_json::from_slice::<Value>(line).unwrap()["progress"].as_u64()
+    serde_json::from_slice::<Value>(line).ok()?["progress"].as_u64()
 }
 fn custody_admits(admitted: bool) -> io::Result<()> {
     admitted
@@ -575,9 +690,20 @@ impl Files for CustodialMemory {
         custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
         self.files.reserve(expected, needed)
     }
+    fn reserve_again(
+        &self,
+        expected: Option<&[u8]>,
+        needed: usize,
+        _: std::time::Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+        self.files.reserved_again.fetch_add(1, Ordering::AcqRel);
+        self.files.reserve(expected, needed)
+    }
     fn replace(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         if name == CUSTODY_JOURNAL {
             custody_admits(ReadCustody::authorize(&*self.custody).is_some())?;
+            self.custody.bind(expected, bytes)?;
         }
         self.files.replace(name, expected, bytes)
     }
@@ -601,6 +727,7 @@ impl Files for CustodialMemory {
             name == CUSTODY_JOURNAL
                 && ReadCustody::authorize_cleanup(&*self.custody, scope).is_some(),
         )?;
+        self.custody.bind(expected, bytes)?;
         self.files.replace(name, expected, bytes)
     }
     fn replace_retired(&self, name: &str, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
@@ -609,14 +736,53 @@ impl Files for CustodialMemory {
         crate::thermal_history::validate_prepared_retirement(
             expected.ok_or(io::ErrorKind::PermissionDenied)?,
             bytes,
-            &self.owner,
+            &self.custody.active_owner(),
         )?;
         custody_admits(
             self.files
                 .read("thermal-mutation.journal.pending")?
                 .is_none(),
         )?;
+        self.custody.bind(expected, bytes)?;
         self.files.replace(name, expected, bytes)
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn settle_hyperboost(
+        &self,
+        expected: &[u8],
+        request: &str,
+        limit: usize,
+    ) -> io::Result<Vec<u8>> {
+        ReadCustody::verify_integrity(&*self.custody)?;
+        let owner = self.custody.active_owner();
+        custody_admits(
+            !owner.is_empty()
+                && self
+                    .files
+                    .read("thermal-mutation.journal.pending")?
+                    .is_none(),
+        )?;
+        let settled = crate::thermal_history::settle_hyperboost(expected, request, &owner, limit)?;
+        // The files' owner store makes the settlement itself.
+        let stored = match &*self.custody.store.lock().unwrap() {
+            Some(store) => {
+                assert_eq!(
+                    store.journal_settle_hyperboost(expected, request, limit)?,
+                    settled
+                );
+                true
+            }
+            None => false,
+        };
+        if !stored {
+            self.custody.bind(Some(expected), &settled)?;
+        }
+        self.files
+            .replace(CUSTODY_JOURNAL, Some(expected), &settled)?;
+        Ok(settled)
     }
     #[cfg(feature = "service-profiles-v1")]
     fn remove(&self, name: &str, expected: &[u8]) -> io::Result<()> {
@@ -677,6 +843,12 @@ struct Custody {
     storage_fatal: AtomicBool,
     fatal_health: AtomicBool,
     integrity_lost: AtomicBool,
+    // The package this custody was admitted by no longer verifies
+    // (`ReadCustody::installation_lost`).
+    installation_lost: AtomicBool,
+    // The unclean end this process found; `activation_refusal` 3 is
+    // `UnretiredOwner`.
+    unclean: StdMutex<Option<Unclean>>,
     // Loses integrity at the nth check once armed (0 is off).
     integrity_lost_at: AtomicUsize,
     // Refuses the nth ordinary read authorization from now, once (0 is
@@ -687,8 +859,22 @@ struct Custody {
     // that asks (`Custody::stall_owned_stop`).
     owned_stop_stall: StdMutex<Option<(usize, std::time::Duration)>>,
     activation_refusal: AtomicU8,
+    /// How many tries to open the owner run meet a file that another program
+    /// has open, from now, and the tries there were.
+    activation_held: AtomicUsize,
+    activation_tries: AtomicUsize,
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
+    // The owner the activation published: its generation then. A later change
+    // of `generation`, which models a fresh-proof owner change, leaves it.
+    active: StdMutex<Option<String>>,
+    // The owner store on files that takes this process's run and, before the
+    // model does, every journal append.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    store: StdMutex<Option<crate::installed::readiness::ownership::durable::Store>>,
     retired: AtomicBool,
     // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
     origin_revoked: AtomicBool,
@@ -757,12 +943,22 @@ impl Custody {
             storage_fatal: AtomicBool::new(false),
             fatal_health: AtomicBool::new(false),
             integrity_lost: AtomicBool::new(false),
+            installation_lost: AtomicBool::new(false),
+            unclean: StdMutex::new(None),
             integrity_lost_at: AtomicUsize::new(0),
             read_refuse_at: AtomicUsize::new(0),
             owned_stop_stall: StdMutex::new(None),
             activation_refusal: AtomicU8::new(0),
+            activation_held: AtomicUsize::new(0),
+            activation_tries: AtomicUsize::new(0),
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
+            active: StdMutex::default(),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            store: StdMutex::default(),
             retired: AtomicBool::new(false),
             origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
@@ -776,6 +972,36 @@ impl Custody {
         Fresh::power_generation(self);
         let in_flight = self.lifecycle.in_flight();
         Ok(in_flight.ok_or(io::ErrorKind::PermissionDenied)?)
+    }
+    /// The owner this process activated, empty before.
+    fn active_owner(&self) -> String {
+        self.active.lock().unwrap().clone().unwrap_or_default()
+    }
+    /// Refuses rows of `bytes` after `expected` that name another owner than
+    /// the activated one, as fatal evidence. The files' owner store, where the
+    /// test composed one, takes them first.
+    fn bind(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        let owner = self.active_owner();
+        let added = &bytes[expected.map_or(0, <[u8]>::len)..];
+        let bound = added
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .all(|line| serde_json::from_slice::<Value>(line).unwrap()["owner"] == owner);
+        if bound {
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            if let Some(store) = &*self.store.lock().unwrap() {
+                store.journal_replace(expected, bytes)?;
+            }
+            return Ok(());
+        }
+        Err(
+            crate::installed::readiness::thermal_mutation::fatal_admission(
+                "Thermal settlement original owner binding is invalid.",
+            ),
+        )
     }
     /// Whether this lease may write the Driver-mode record: it activated
     /// mutation and is not recovery-only, as the owner Store requires.
@@ -791,6 +1017,10 @@ impl ReadCustody for Custody {
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         self.laptop.read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Ok(self.laptop.owner())
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
@@ -991,6 +1221,22 @@ impl ReadCustody for Custody {
             "activation before actual fake native port retirement"
         );
         drop(port);
+        self.activation_tries.fetch_add(1, Ordering::AcqRel);
+        if self
+            .activation_held
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(
+                crate::installed::readiness::mailbox_read::ActivationFailure::KnownUnpublished(
+                    io::Error::from_raw_os_error(
+                        windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32,
+                    ),
+                ),
+            );
+        }
         match self.activation_refusal.load(Ordering::Acquire) {
             // 3 is a recovery-only lease, which refuses every activation.
             1 | 3 => {
@@ -1007,13 +1253,46 @@ impl ReadCustody for Custody {
                     ),
                 );
             }
+            4 => {
+                return Err(
+                    crate::installed::readiness::mailbox_read::ActivationFailure::KnownUnpublished(
+                        crate::installed::readiness::thermal_mutation::fatal_admission(
+                            "injected fatal activation",
+                        ),
+                    ),
+                );
+            }
             _ => {}
         }
         assert_eq!(self.activations.fetch_add(1, Ordering::AcqRel), 0);
+        use sha2::Digest;
+        let generation = [self.generation.load(Ordering::Acquire); 32];
+        let owner = format!("{:x}", sha2::Sha256::digest(generation));
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if let Some(store) = &mut *self.store.lock().unwrap() {
+            store.activate_injected(run_of(&generation)).unwrap();
+        }
+        *self.active.lock().unwrap() = Some(owner);
         Ok(())
     }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn hyperboost_disowned(&self) -> bool {
+        let files = self.journal.lock().unwrap();
+        let files = files.as_ref().unwrap();
+        files.disowned.load(Ordering::Acquire)
+    }
     fn unclean_end(&self) -> Option<Unclean> {
-        (self.activation_refusal.load(Ordering::Acquire) == 3).then_some(Unclean::UnretiredOwner)
+        let refused = self.activation_refusal.load(Ordering::Acquire) == 3;
+        (*self.unclean.lock().unwrap()).or(refused.then_some(Unclean::UnretiredOwner))
+    }
+    fn installation_lost(&self) -> bool {
+        self.installation_lost.load(Ordering::Acquire)
     }
     fn revoke(&self) {
         self.live.store(false, Ordering::Release);
@@ -1279,7 +1558,12 @@ impl Fresh for PinnedFresh {
     fn verify_health(&self) -> io::Result<()> {
         Fresh::verify_health(self.custody.as_ref())
     }
+    // The Service's write captures also refuse a locked console at every
+    // admission (`Gates::STRICT`).
     fn authorize(&self) -> Option<ReadAdmission> {
+        if self.custody.console_locked.load(Ordering::Acquire) {
+            return None;
+        }
         self.admit(|| Fresh::authorize(self.custody.as_ref()))
     }
     fn enter_flight(&self) {
@@ -1369,6 +1653,7 @@ impl StatusOrigin for Origin {
         self.1.origin_revoked.store(true, Ordering::Release);
         self.0.lose_trust();
     }
+    fn end_records_by(&self, _: std::time::Instant) {}
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())
     }
@@ -1602,7 +1887,7 @@ struct Rig {
     #[cfg_attr(not(feature = "service-lifecycle-shutdown-v1"), allow(dead_code))]
     lifecycle: lifecycle_ops::LifecycleProbes,
     #[cfg(feature = "service-battery-policy-v1")]
-    battery_clock: Rc<dyn Fn() -> Option<Instant>>,
+    battery_clock: Rc<dyn Fn() -> [Option<Instant>; 2]>,
 }
 /// Every setter applies intent saved before it: an explicit request's
 /// override, or, for a reconciliation step's journal id (`is_step_request`),
@@ -1720,8 +2005,14 @@ impl Rig {
         let write = port.clone();
         let pool = port.clone();
         // Storage reaches the journal through custody, as `CustodialFiles` does.
-        let custodial = CustodialMemory::new(files.clone(), custody.clone());
-        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
+        let custodial = CustodialMemory {
+            files: files.clone(),
+            custody: custody.clone(),
+        };
+        // A refused configuration opens too, as production's store does.
+        let storage =
+            Storage::open_with(Box::new(custodial.clone()), SID, str::eq_ignore_ascii_case)
+                .unwrap();
         if stage {
             let stage = "thermal-mutation.journal.pending".into();
             files.bytes.lock().unwrap().insert(stage, b"{}".to_vec());
@@ -1875,7 +2166,11 @@ impl Rig {
                 fresh.clone()
             };
             if fresh.other_storage.load(Ordering::Acquire) {
-                return Ok((Storage::open(Box::new(other_files.clone()), SID)?, proof));
+                let files = Box::new(other_files.clone());
+                return Ok((
+                    Storage::open_with(files, SID, str::eq_ignore_ascii_case)?,
+                    proof,
+                ));
             }
             Ok((storage.clone(), proof))
         });
@@ -2047,7 +2342,7 @@ impl Rig {
         const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
         self.port.state.lock().unwrap().lighting = [0x40, 1, 0];
         let payload = format!(
-            r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{{"value":{STATIC},"lifetime":1}}}}"#
+            r#"{{"operation":"setLightingOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{{"value":{STATIC},"lifetime":1}}}}"#
         );
         let set = self
             .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
@@ -2063,33 +2358,7 @@ impl Rig {
         caller: Caller,
         sid: &str,
     ) -> Vec<u8> {
-        let (client, server) = duplex(65536);
-        let source = self.source.clone();
-        let publications = source.lock().await.publications();
-        let server = serve_connection(
-            Box::new(SidStream {
-                inner: test_stream(server, caller, Fault::None),
-                sid: sid.to_owned(),
-            }),
-            source,
-            publications,
-            Rc::new(Subscriptions::new(2)),
-        );
-        let client = async move {
-            let mut client = client;
-            crate::service_frame::write_payload(&mut client, &payload)
-                .await
-                .unwrap();
-            crate::service_frame::read_payload(&mut client).await
-        };
-        // Boxed: the debug build keeps every nested future on the stack, and
-        // the isolated cases run on small thread stacks.
-        let (server, bytes) = self
-            .held(
-                HeldClock::CatchUp,
-                Box::pin(async { tokio::join!(server, client) }),
-            )
-            .await;
+        let (server, bytes) = self.exchange(payload, caller, sid).await;
         // The server's error explains a missing reply.
         assert!(server.is_ok(), "{operation}: {:?}", server.err());
         let bytes = bytes.unwrap();
@@ -2116,18 +2385,58 @@ impl Rig {
         );
         bytes
     }
+    /// One request on a connection of its own: how the connection ended, and the
+    /// reply frame.
+    async fn exchange(
+        &self,
+        payload: Vec<u8>,
+        caller: Caller,
+        sid: &str,
+    ) -> (Result<(), ExchangeError>, io::Result<Vec<u8>>) {
+        let (client, server) = duplex(65536);
+        let source = self.source.clone();
+        let publications = source.lock().await.publications();
+        let server = serve_connection(
+            Box::new(SidStream {
+                inner: test_stream(server, caller, Fault::None),
+                sid: sid.to_owned(),
+            }),
+            source,
+            publications,
+            Rc::new(Subscriptions::new(2)),
+        );
+        let client = async move {
+            let mut client = client;
+            crate::service_frame::write_payload(&mut client, &payload)
+                .await
+                .unwrap();
+            crate::service_frame::read_payload(&mut client).await
+        };
+        // Boxed: the debug build keeps every nested future on the stack, and
+        // the isolated cases run on small thread stacks.
+        self.held(
+            HeldClock::CatchUp,
+            Box::pin(async { tokio::join!(server, client) }),
+        )
+        .await
+    }
     /// Asks whether the test has made a job thread wait for something other
     /// than the clock: a held transfer it has not released, or a deliberate
-    /// stall of real time. A request in that state can end only at its own
-    /// bound on the real clock, which these tests exercise, so a held exchange
-    /// does not hold the clock back for it. (A test hook that parks a thread is
+    /// stall of real time, or a status observer that outlasts its refresh
+    /// budget. A request in that state can end only at its own bound on the real
+    /// clock, which these tests exercise, so a held exchange does not hold the
+    /// clock back for it. (A test hook that parks a thread is
     /// seen while it runs: `Fixture::hooked`. A stalled owned-Stop
     /// authorization costs the clock of the runtime it runs on:
     /// `Custody::stall_owned_stop`.)
     fn parks(&self) -> Rc<dyn Fn() -> bool> {
         let state = self.port.state.clone();
+        let metadata = self.metadata.clone();
         let stalled = self.files.stalled_replace.clone();
         Rc::new(move || {
+            if metadata.load(Ordering::Acquire) & OBSERVER_EXPIRES != 0 {
+                return true;
+            }
             let waiting = |release: &Arc<AtomicBool>| !release.load(Ordering::Acquire);
             // A job inside a test hook holds this lock (the fixture calls hooks under
             // it), so it is never waited for: a locked fixture is a parked job.
@@ -2193,19 +2502,27 @@ impl Rig {
         .await
     }
     async fn get(&self) -> Value {
-        self.request(json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"})).await
+        self.request(json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"})).await
     }
     async fn set(&self, n: u8, value: Value) -> Value {
-        let response = self.request(json!({"operation":"setPerformanceOverride","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value})).await;
+        let response = self.request(json!({"operation":"setPerformanceOverride","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value})).await;
         assert!(
             response["status"].is_null(),
-            "v94 result replies have exactly one body"
+            "v95 result replies have exactly one body"
         );
         assert!(!response["result"].is_null());
         response
     }
     async fn stop(&self) {
         self.drain().await.unwrap();
+        self.source.lock().await.confirm_drained().unwrap();
+    }
+    /// `stop` of a process whose record says, or may say, that an earlier one
+    /// claimed Driver mode, which this one can't release: the Stop says so.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    async fn stop_in_driver_mode(&self) {
+        let error = self.drain().await.unwrap_err().to_string();
+        assert!(error.contains("Driver mode was not released"), "{error}");
         self.source.lock().await.confirm_drained().unwrap();
     }
     /// The source's drain (`StatusSource::drain`) on a test clock held as a
@@ -2319,7 +2636,7 @@ async fn an_open_writes_blocked_flag_is_never_write_authority() {
         let rig = Rig::new(files);
         rig.get().await;
         let observed = rig
-            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{lost}");
         assert_eq!(observed["status"]["writesBlocked"], false, "{lost}");
@@ -2343,7 +2660,7 @@ async fn a_healthy_status_after_an_applied_write_reports_writes_open() {
     files.profiles(1);
     let rig = Rig::new(files);
     rig.get().await;
-    let observe = |id: &'static str| json!({"operation":"observeState","version":94,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let observe = |id: &'static str| json!({"operation":"observeState","version":95,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
     let before = rig
         .request(observe("dddddddd-bbbb-cccc-dddd-000000000011"))
         .await;
@@ -2386,7 +2703,7 @@ async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_pu
     assert_eq!(metadata["success"], true);
     assert_eq!(metadata["status"]["writesBlocked"], true);
     assert!(metadata["status"]["confirmedState"].is_null());
-    let initial=rig.request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let initial=rig.request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(initial["success"], true);
     assert_eq!(initial["status"]["confirmedState"]["performance"], 5);
     assert_eq!(initial["status"]["confirmedState"]["fans"], 3);
@@ -2629,12 +2946,12 @@ async fn installed_unserved_operations_reply_with_the_managed_unsupported_failur
         refused += 1;
         let id = format!("eeeeeeee-ffff-4aaa-8bbb-{refused:012}");
         let response = rig
-            .request(json!({"operation": operation, "version": 94, "requestId": id}))
+            .request(json!({"operation": operation, "version": 95, "requestId": id}))
             .await;
         assert_eq!(
             response,
             json!({
-                "frame": "response", "version": 94, "requestId": id, "success": false,
+                "frame": "response", "version": 95, "requestId": id, "success": false,
                 "error": "IPC request operation is unsupported.", "status": null,
                 "result": null, "archive": null, "errorCode": null,
             }),
@@ -2921,12 +3238,12 @@ async fn installed_private_projection_is_bound_to_sid_for_get_observe_and_subscr
     let rig = Rig::new(files);
     assert_eq!(rig.set(1, value(2, 1)).await["result"]["status"], 1);
     for operation in ["getStatus", "observeState", "subscribeStatus"] {
-        let request = json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        let request = json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
         // Get/subscription DTOs reject observation-only members.
         let request = if operation == "observeState" {
             request
         } else {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077"})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000077"})
         };
         let own = rig.request_as(request.clone(), USER, SID).await;
         assert_eq!(
@@ -3001,9 +3318,19 @@ async fn installed_later_submission_readback_and_custody_failures_never_publish_
                 _ => unreachable!(),
             }
         }
+        // A pause does not hold the write, whose confirmed preread ends it.
+        rig.reader.pause_thermal_reads_for_tests();
         let result = rig.set(1, value(1, 1)).await;
         assert_eq!(result["result"]["status"], 2, "cut {cut}");
         assert!(result["status"].is_null());
+        // The write's readback that got no terminal reply spent an ID, so it
+        // counts towards the pause of ordinary thermal reads; a failed setter
+        // or a lost admission does not (`thermal_pause`).
+        assert_eq!(
+            rig.reader.thermal_read_unanswered_for_tests(),
+            matches!(cut, 1 | 2),
+            "cut {cut}"
+        );
         let status = rig.get().await;
         assert_eq!(status["status"]["writesBlocked"], true);
         assert_eq!(status["status"]["writesBlocked"], true);
@@ -3159,7 +3486,7 @@ async fn origin_tick(r: &Rig) {
 }
 async fn fresh_observe(rig: &Rig) -> Value {
     assert_eq!(rig.get().await["success"], true); // Same metadata readiness probe as installed prepare.
-    rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
+    rig.request(json!({"operation":"observeState","version":95,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
 }
 #[tokio::test]
 async fn correction_manual_active0581_stores_without_setters_and_automatic_stays_direct() {
@@ -3405,7 +3732,7 @@ async fn correction_late_accepted_intent_reconciles_only_with_new_read_without_r
     let rig = Rig::new(MemoryFiles::default());
     rig.get().await;
     let gate = RetirementGate::install(&rig);
-    let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091","value":value(1,1)})).unwrap()).unwrap();
+    let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091","value":value(1,1)})).unwrap()).unwrap();
     // The worker caps the deadline at the 6 s recipe budget. The recipe runs
     // on paused fixture time and reaches retirement well inside it, however
     // loaded the host is. Paused time then expires the deadline while the
@@ -3496,7 +3823,7 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
         Rc::new(Subscriptions::new(2)),
     );
     let exercise = async {
-        crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
+        crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"subscribeStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
         next_frame(&mut client, "subscription acknowledgement").await;
         let a = rig.set(91, value(1, 1));
         tokio::pin!(a);
@@ -3509,7 +3836,7 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
         let mut desired = value(2, 1);
         desired["gpuClockTuning"] =
             json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
-        let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000092","value":desired})).unwrap()).unwrap();
+        let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000092","value":desired})).unwrap()).unwrap();
         // B waits at the runtime gate for A, which the test holds until B has
         // queued. A deadline on the real clock would expire there on a loaded
         // host, and B would settle without the publication read below. The
@@ -3569,7 +3896,7 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
     let rig = Rig::new(MemoryFiles::default());
     assert_eq!(rig.set(91, value(2, 0)).await["result"]["status"], 1);
     for operation in ["getStatus", "observeState", "subscribeStatus"] {
-        let mut request = json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000093"});
+        let mut request = json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000093"});
         if operation == "observeState" {
             request["includeLiveReadings"] = json!(false);
             request["requestedLiveReadings"] = json!(0);
@@ -3641,13 +3968,13 @@ async fn correction_outer_lifecycle_and_transient_admission_keep_service_running
             });
             assert_eq!(controls.handle(code), 0);
         };
-        let get = || json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000094"});
-        let observe = || json!({"operation":"observeState","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000095","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        let get = || json!({"operation":"getStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000094"});
+        let observe = || json!({"operation":"observeState","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000095","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
         // Waits for the verification read the origin tick may hold the lane with,
         // and settles it, so no later read is owed under this admission.
         assert_eq!(outer_request(&tx, observe()).await["success"], true);
         rig.custody.fresh_refuse.store(true, Ordering::Release);
-        let refused=outer_request(&tx,json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096","value":value(1,1)})).await;
+        let refused=outer_request(&tx,json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096","value":value(1,1)})).await;
         assert_eq!(refused["result"]["status"], 2);
         assert_eq!(outer_request(&tx, get()).await["success"], true);
         ingress(SERVICE_CONTROL_POWEREVENT, 4);
@@ -3803,7 +4130,7 @@ async fn correction_outer_fatal_admission_terminates_and_preserves_possible_subm
                 sid: SID.into(),
             }))
             .unwrap();
-            crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).await.unwrap();
+            crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).await.unwrap();
             assert!(
                 crate::service_frame::read_payload(&mut client)
                     .await
@@ -4119,9 +4446,9 @@ async fn edge_outer_policy_fatal_capture_and_health_fail_get_and_observe() {
             }))
             .unwrap();
             let request = if observe {
-                json!({"operation":"observeState","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+                json!({"operation":"observeState","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
             } else {
-                json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098"})
+                json!({"operation":"getStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098"})
             };
             crate::service_frame::write_payload(
                 &mut client,
@@ -4217,7 +4544,7 @@ async fn edge_original_owner_integrity_loss_after_retirement_never_reopens_reads
         }));
     }
     rig.get().await;
-    let request = crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).unwrap();
+    let request = crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})).unwrap()).unwrap();
     let result = rig
         .source
         .lock()
@@ -4241,7 +4568,15 @@ async fn edge_original_owner_integrity_loss_after_retirement_never_reopens_reads
     assert_eq!(rig.port.state.lock().unwrap().writes, 0);
     assert_eq!(rig.files.terminal_attempts.load(Ordering::Acquire), 0);
     let journal = rig.files.read("thermal-mutation.journal").unwrap();
-    rig.stop().await;
+    // The lost owner also holds the record that says whether an earlier process
+    // turned on the keyboard's Driver mode, so a Stop that asks it reports the
+    // loss.
+    let stopped = rig.drain().await;
+    assert_eq!(
+        stopped.is_err_and(|error| error.to_string().contains("integrity lost")),
+        cfg!(feature = "service-keyboard-driver-mode-v1")
+    );
+    rig.source.lock().await.confirm_drained().unwrap();
     assert_eq!(rig.files.read("thermal-mutation.journal").unwrap(), journal);
 }
 
@@ -4273,7 +4608,7 @@ async fn edge_stored_temporary_publication_cannot_resurrect_expired_policy() {
         Rc::new(Subscriptions::new(2)),
     );
     let exercise = async {
-        crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
+        crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
         crate::service_frame::read_payload(&mut client)
             .await
             .unwrap();
@@ -4334,7 +4669,7 @@ async fn edge_stored_temporary_publication_cannot_resurrect_expired_policy() {
     };
     let (result, ()) = tokio::join!(server, exercise);
     assert!(result.is_ok());
-    let foreign = rig.request_as(json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}), USER, "S-1-5-21-111-222-333-1002").await;
+    let foreign = rig.request_as(json!({"operation":"getStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}), USER, "S-1-5-21-111-222-333-1002").await;
     assert!(foreign["status"]["performanceOverride"].is_null());
     rig.stop().await;
 }
@@ -4420,7 +4755,7 @@ fn installed_storage_reads_cooling_pad_entries_as_managed_does() {
         profile["schemaVersion"] = json!(schema);
         profile["profiles"]["usbC"][member] = value.clone();
         profile["profiles"]["applicationProfiles"][0]["overrides"]["battery"] =
-            json!({ member: value });
+            json!({ "performance": 3, member: value });
         let files = managed_application_files(&serde_json::to_vec(&profile).unwrap());
         Storage::open(Box::new(files), SID).and_then(|storage| storage.profiles())
     };
@@ -4450,7 +4785,7 @@ async fn report_game(rig: &Rig) {
         .unwrap()
         .windows_on_battery
         .replace(None);
-    let result = rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+    let result = rig.request(json!({"operation":"reportApplicationContext","version":95,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
     rig.port.state.lock().unwrap().windows_on_battery = windows;
     let expected = if cfg!(feature = "service-profile-triggers-v1") {
         "The active application profile was recorded."
@@ -4660,7 +4995,7 @@ async fn edge_managed_saved_custom_survives_unpublished_activation_and_private_f
         );
         assert_eq!(rig.custody.activations.load(Ordering::Acquire), 0);
         for operation in ["getStatus", "observeState", "subscribeStatus"] {
-            let mut request = json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000078"});
+            let mut request = json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000078"});
             if operation == "observeState" {
                 request["includeLiveReadings"] = json!(false);
                 request["requestedLiveReadings"] = json!(0);
@@ -4699,7 +5034,7 @@ async fn edge_managed_saved_custom_survives_unpublished_activation_and_private_f
             Rc::new(Subscriptions::new(2)),
         );
         let exercise = async {
-            crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
+            crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&json!({"operation":"subscribeStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
             crate::service_frame::read_payload(&mut client)
                 .await
                 .unwrap();
@@ -4819,7 +5154,7 @@ async fn edge_outer_terminal_fatal_survives_healthy_fresh_recheck() {
         .unwrap();
         crate::service_frame::write_payload(
             &mut client,
-            &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,
+            &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":95,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099","value":value(1,1)}))
             .unwrap(),
         )
@@ -4906,7 +5241,7 @@ async fn edge_outer_first_intent_and_worker_fatals_preserve_class_and_fences() {
             .unwrap();
             crate::service_frame::write_payload(
                 &mut client,
-                &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":94,
+                &serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":95,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099","value":value(1,1)}))
                 .unwrap(),
             )
@@ -4971,11 +5306,11 @@ async fn edge_canceled_first_intent_fatal_is_sticky_for_get_observe_and_new_sid(
         ("setPerformanceOverride", "S-1-5-21-111-222-333-1002"),
     ] {
         let request = if operation == "setPerformanceOverride" {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
         } else if operation == "observeState" {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
         } else {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
         };
         let (mut client, server) = duplex(65536);
         let publications = rig.source.lock().await.publications();
@@ -5057,11 +5392,11 @@ async fn correction_idle_owner_loss_precedes_direct_observe_and_retains_first_fa
         "setPerformanceOverride",
     ] {
         let request = if operation == "setPerformanceOverride" {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
         } else if operation == "observeState" {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
         } else {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
         };
         let (mut client, server) = duplex(65536);
         let publications = rig.source.lock().await.publications();
@@ -5286,15 +5621,15 @@ async fn correction_present_malformed_app_fans_refuse_committed_dispatch_without
             "case={case}"
         );
         if cfg!(feature = "service-profile-triggers-v1") {
-            // The report selects from the saved profiles, so a store that
-            // cannot open records the sequence but selects nothing, and says why.
-            let report = rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
+            // The report selects from the saved profiles, so a refused store
+            // records the sequence but selects nothing, and says why.
+            let report = rig.request(json!({"operation":"reportApplicationContext","version":95,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000003","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).await;
             assert_eq!(report["result"]["status"], 2, "case={case}");
             assert!(
                 report["result"]["message"]
                     .as_str()
                     .unwrap()
-                    .starts_with("Saved configuration or the current session is unavailable: "),
+                    .starts_with("OpenBlade preserved an unsupported or invalid"),
                 "case={case}"
             );
         } else {
@@ -5365,7 +5700,7 @@ async fn correction_disconnected_first_intent_fatal_precedes_later_owner_loss() 
         crate::service_frame::write_payload(
             &mut client,
             &serde_json::to_vec(&json!({
-                "operation":"setPerformanceOverride","version":94,
+                "operation":"setPerformanceOverride","version":95,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091","value":value(1,1)
             }))
             .unwrap(),
@@ -5406,11 +5741,11 @@ async fn correction_disconnected_first_intent_fatal_precedes_later_owner_loss() 
         ("setPerformanceOverride", "S-1-5-21-111-222-333-1002"),
     ] {
         let request = if operation == "setPerformanceOverride" {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000098","value":value(1,1)})
         } else if operation == "observeState" {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
         } else {
-            json!({"operation":operation,"version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
+            json!({"operation":operation,"version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096"})
         };
         let (mut client, server) = duplex(65536);
         let publications = rig.source.lock().await.publications();
@@ -5551,7 +5886,7 @@ async fn correction_first_prepared_protection_failure_remains_fatal() {
         crate::service_frame::write_payload(
             &mut client,
             &serde_json::to_vec(&json!({
-                "operation":"setPerformanceOverride", "version":94,
+                "operation":"setPerformanceOverride", "version":95,
                 "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000091", "value":value(1,1)
             }))
             .unwrap(),
@@ -5778,7 +6113,7 @@ fn fan_request(n: u32, mode: Option<u8>, rpm: u16) -> Value {
         v["fixedSpeedRpm"] = json!(rpm);
         v
     });
-    json!({"operation":"setFanOverride","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
+    json!({"operation":"setFanOverride","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
 }
 #[cfg(feature = "service-fan-mutation-v2")]
 fn fan_rig(selector: u8, manual: u8) -> Rig {
@@ -5882,8 +6217,8 @@ fn fan_v2_strict_managed_shapes_and_target_validation() {
         assert!(StatusRequest::decode(&serde_json::to_vec(&v).unwrap()).is_err());
     }
     for text in [
-        r#"{"operation":"setFanOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001"}"#,
-        r#"{"operation":"setFanOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":1,"value":3,"lifetime":1}}"#,
+        r#"{"operation":"setFanOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001"}"#,
+        r#"{"operation":"setFanOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":1,"value":3,"lifetime":1}}"#,
     ] {
         assert!(StatusRequest::decode(text.as_bytes()).is_err());
     }
@@ -5971,7 +6306,7 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
                     .all(|(c, k, _, _)| !(*c == 13 && *k == 0x81))
             );
         }
-        let public=r.request_as(json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000077"}),USER,"S-1-5-21-111-222-333-1002").await;
+        let public=r.request_as(json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000077"}),USER,"S-1-5-21-111-222-333-1002").await;
         assert!(public["status"]["fanOverride"].is_null());
         assert!(public["status"]["fanControlOverride"].is_null());
         r.origin.stop();
@@ -6218,6 +6553,36 @@ async fn fan_v2_owned_stop_cleanup_without_a_console_user_hands_fans_back() {
     }
 }
 
+/// The rows of an owned Stop's handback let the owner run they belong to
+/// retire, and the rows of a Stop that left the fans manual do not.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn an_owner_run_retires_over_the_rows_of_its_stops_handback_only() {
+    use crate::installed::readiness::ownership::durable::fixture::{OwnerRoot, reservation};
+    for composed in [true, false] {
+        let r = signed_out_fan_owner(composed).await;
+        r.origin.stop();
+        assert_eq!(r.drain().await.is_ok(), composed);
+        let rows = r.files.bytes.lock().unwrap()["thermal-mutation.journal"].clone();
+        let row = rows.split(|byte| *byte == b'\n').next().unwrap();
+        let row: Value = serde_json::from_slice(row).unwrap();
+        let root = OwnerRoot::new(&format!("stop-handback-{composed}"));
+        let mut store = root.store().unwrap();
+        store.battery_producer_fixture = Some(Arc::new(|_, _| Ok(())));
+        let mut owner = reservation('4');
+        owner.nonce = row["owner"].as_str().unwrap().into();
+        store.activate_injected(owner).unwrap();
+        store.journal_replace(None, &rows).unwrap();
+        match store.retire_unhurried() {
+            Ok(()) => assert!(composed),
+            Err(error) => assert!(
+                !composed && error.to_string().ends_with("FanOwned"),
+                "{error}"
+            ),
+        }
+    }
+}
+
 /// The handback under the Service's cleanup admission takes it again before
 /// every row and setter: a competing controller that appears as a setter is
 /// sent leaves that setter's row unsettled, sends nothing after it and fails
@@ -6305,7 +6670,11 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
     r.origin.stop();
     let sent = r.port.state.lock().unwrap().sent.len();
     r.port.state.lock().unwrap().exchange_stall = vec![(sent + 1, Duration::from_millis(400))];
+    r.reader.pause_thermal_reads_for_tests();
     assert!(r.drain().await.is_ok());
+    // The thermal reads' pause does not hold a cleanup, whose own confirmed
+    // read ends it.
+    assert!(!r.reader.thermal_pause_holds_for_tests());
     let state = r.port.state.lock().unwrap();
     assert_ne!(state.sent[sent].0, 0, "the stall is a fan exchange");
     assert_eq!(state.fans, [0, 0]);
@@ -7804,7 +8173,7 @@ async fn fan_correction_fresh_epoch_auto_recovery_and_true_noop_close_original_o
                 .await["result"]["status"],
                 2
             );
-            let foreign_performance = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000186","value":value(1, 1)});
+            let foreign_performance = json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000186","value":value(1, 1)});
             assert_eq!(
                 r.request_as(foreign_performance, USER, "S-1-5-21-111-222-333-1002")
                     .await["result"]["status"],
@@ -7932,6 +8301,7 @@ async fn a_performance_row_is_refused_while_an_owned_fan_change_is_outstanding()
         1,
         1,
         Progress::Prepared,
+        tokio::time::Instant::now(),
     );
     assert_eq!(
         recorded.unwrap_err().kind(),
@@ -8896,7 +9266,7 @@ async fn fan_correction_cancelled_registered_preflight_keeps_scope_until_native_
     drop(future);
     assert!(fan_rows(&r).is_empty());
     let captures = r.factory_calls.load(Ordering::Acquire);
-    let foreign = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000231","value":value(1, 1)});
+    let foreign = json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000231","value":value(1, 1)});
     assert_eq!(
         r.request_as(foreign, USER, "S-1-5-21-111-222-333-1002")
             .await["result"]["status"],
@@ -8927,7 +9297,7 @@ async fn fan_correction_known_unpublished_activation_does_not_keep_scope_fence()
         2
     );
     let captures = r.factory_calls.load(Ordering::Acquire);
-    let foreign = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000241","value":value(1, 1)});
+    let foreign = json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000241","value":value(1, 1)});
     assert_eq!(
         r.request_as(foreign, USER, "S-1-5-21-111-222-333-1002")
             .await["result"]["status"],
@@ -8942,7 +9312,7 @@ async fn fan_correction_known_unpublished_activation_does_not_keep_scope_fence()
 
 #[cfg(feature = "service-battery-policy-v1")]
 fn battery_request(n: u32, operation: &str, value: Value) -> Value {
-    let mut r = json!({"operation":operation,"version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}")});
+    let mut r = json!({"operation":operation,"version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}")});
     r[if operation == "setBatteryPolicy" {
         "value"
     } else {
@@ -9172,7 +9542,7 @@ async fn an_unresolved_fan_submission_keeps_writes_blocked() {
     assert_eq!(out["result"]["status"], 2, "{out}");
     assert!(r.storage.pending());
     let after = r
-        .request(json!({"operation":"observeState","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000201","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":95,"requestId":"ffffffff-bbbb-cccc-dddd-000000000201","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(after["success"], true, "{after}");
     assert_eq!(after["status"]["writesBlocked"], true, "{after}");
@@ -9213,7 +9583,7 @@ async fn a_restart_over_a_pending_row_blocks_from_the_first_status() {
 #[tokio::test]
 async fn an_unresolved_battery_submission_keeps_writes_blocked() {
     let r = Rig::new(MemoryFiles::default());
-    let observe = |id: &'static str| json!({"operation":"observeState","version":94,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let observe = |id: &'static str| json!({"operation":"observeState","version":95,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
     let open = fresh_observe(&r).await;
     assert_eq!(open["status"]["writesBlocked"], false, "{open}");
     r.port.state.lock().unwrap().battery_bad_ack = true;
@@ -9734,7 +10104,7 @@ async fn battery_correction_first_committed_intent_survives_final_authority_loss
         "{status}"
     );
     assert_eq!(r.port.state.lock().unwrap().writes, 1);
-    let foreign = r.request_as(json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000331"}), USER, "S-1-5-21-111-222-333-1002").await;
+    let foreign = r.request_as(json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000331"}), USER, "S-1-5-21-111-222-333-1002").await;
     assert_ne!(
         foreign["status"]["desiredState"]["battery"]["configuredPolicy"]["chargeLimitPercent"],
         70
@@ -9896,7 +10266,11 @@ async fn battery_correction_sibling_publication_does_not_extend_battery_history(
         .await["result"]["status"],
         1
     );
-    tokio::time::sleep(Duration::from_millis(4000)).await;
+    let window = crate::installed::readiness::mailbox_read::control_readings::BATTERY_WINDOW;
+    r.held(HeldClock::CatchUp, async {
+        tokio::time::advance(window - Duration::from_secs(1)).await;
+    })
+    .await;
     assert_eq!(r.set(245, value(1, 1)).await["result"]["status"], 1);
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let status = r.get().await;
@@ -10154,27 +10528,25 @@ async fn battery_publication_policy_confirmation_does_not_renew_temporary_age() 
         .await["result"]["status"],
         1
     );
-    // The status request ages the policy by 3.2 s inside a held exchange, so the
-    // observation it starts always finishes: on a clock the test paused, the
-    // observer would race the request's refresh budget, which skips to its
-    // deadline as soon as the Service waits on the observer's thread.
+    // The policy ages inside a held exchange until the temporary reading taken
+    // before it left the window, so the observation it starts always finishes:
+    // on a clock the test paused, the observer would race the request's
+    // refresh budget, which skips to its deadline as soon as the Service waits
+    // on the observer's thread.
     let status = r
         .held(
             HeldClock::CatchUp,
             Box::pin(async {
-                tokio::time::advance(Duration::from_millis(3200)).await;
-                r.get().await
+                let window =
+                    crate::installed::readiness::mailbox_read::control_readings::BATTERY_WINDOW;
+                tokio::time::advance(window - Duration::from_millis(1800)).await;
+                r.get().await;
+                r.request(json!({"operation":"observeState","version":PROTOCOL_VERSION,"requestId":"dddddddd-bbbb-cccc-dddd-000000000405","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
             }),
         )
         .await;
-    assert_eq!(
-        status["status"]["confirmedState"]["battery"]["chargeLimitPercent"], 70,
-        "{status}"
-    );
-    assert!(
-        status["status"]["confirmedState"]["battery"]["temporaryFullCharge"].is_null(),
-        "{status}"
-    );
+    let state = &status["status"]["confirmedState"];
+    assert!(!state.is_null() && state["battery"].is_null(), "{status}");
     assert_eq!(r.port.state.lock().unwrap().writes, 1);
     r.stop().await;
 }
@@ -10203,7 +10575,7 @@ async fn battery_publication_delayed_temporary_does_not_rejuvenate_policy() {
     );
     tokio::time::pause();
     assert!(
-        (r.battery_clock)().unwrap() <= temporary_started.lock().unwrap().unwrap(),
+        (r.battery_clock)()[0].unwrap() <= temporary_started.lock().unwrap().unwrap(),
         "policy completion must precede the independently delayed temporary getter"
     );
     tokio::time::advance(Duration::from_millis(4700)).await;
@@ -10251,7 +10623,8 @@ async fn battery_publication_active_subscription_expires_at_unaligned_battery_de
             .await["result"]["status"],
         1
     );
-    let completed = (r.battery_clock)().unwrap();
+    // The battery ends with the older of its two readings.
+    let completed = (r.battery_clock)().into_iter().min().flatten().unwrap();
     let expires = completed + crate::installed::readiness::mailbox_read::RETENTION_WINDOW;
     let original_thermal = r.reader.last_completed_for_tests();
     tokio::time::pause();
@@ -10286,7 +10659,7 @@ async fn battery_publication_active_subscription_expires_at_unaligned_battery_de
     };
     let exercise = async {
         crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({
-            "operation":"subscribeStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000408"})).unwrap()).await.unwrap();
+            "operation":"subscribeStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000408"})).unwrap()).await.unwrap();
         let initial = crate::service_frame::read_payload(&mut client)
             .await
             .unwrap();
@@ -11602,6 +11975,9 @@ mod fan_battery;
 #[path = "fan_publication.rs"]
 mod fan_publication;
 #[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_settlement.rs"]
+mod fan_settlement;
+#[cfg(feature = "service-fan-mutation-v2")]
 #[path = "fan_silent.rs"]
 mod fan_silent;
 #[cfg(feature = "service-firmware-override-v1")]
@@ -11696,4 +12072,19 @@ async fn the_pre_capture_verdict_is_read_once_and_a_failed_read_is_retried() {
         false
     );
     failing.stop().await;
+}
+
+/// The export reads the count that the reader shares with the store of the
+/// journal, and none before that store read its history.
+#[cfg(feature = "service-diagnostics-export-v1")]
+#[tokio::test]
+async fn the_export_carries_the_segment_count_of_the_journal() {
+    let rig = Rig::new(MemoryFiles::default());
+    let exported = async || rig.source.lock().await.diagnostics().thermal_segments;
+    assert_eq!(exported().await, None);
+    rig.reader.segments.record(0);
+    assert_eq!(exported().await, Some(0));
+    rig.reader.segments.record(3);
+    assert_eq!(exported().await, Some(3));
+    rig.stop().await;
 }

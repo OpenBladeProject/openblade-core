@@ -20,11 +20,17 @@ use super::{
 use crate::service_frame::invalid;
 #[cfg(feature = "service-hyperboost-v1")]
 use crate::service_status::HyperBoostStatus;
+use crate::service_status::observation::HostPresentation;
 
 #[cfg(any(test, feature = "service-hardware-compile-check"))]
 use super::FirmwareSource;
 
 const REFRESH_BUDGET: Duration = Duration::from_secs(1);
+/// How long a status keeps showing the last observed host while refreshes
+/// bring no evidence. Managed keeps its published status for as long as an
+/// observation is late; the one observation fact it bounds is Windows AC
+/// presence (`ExternalPresenceFreshness`), whose window this is.
+const HOST_RETENTION: Duration = Duration::from_secs(30);
 const CONTROLLER_UNKNOWN: &str = "Competing controller observation is unavailable.";
 
 enum DeviceMetadata {
@@ -43,6 +49,15 @@ enum HidMetadata {
     Candidate,
     Ambiguous,
     Unavailable,
+}
+
+/// Whether this model has no reviewed usage pair (`discovery::hid_lease`'s
+/// `functional`), so several HID collections are ordinary on it. Two laptops
+/// that share a number share this too.
+fn is_probed(model: &str) -> bool {
+    use openblade_domain::model::{ALL, ControlCollection};
+    ALL.iter()
+        .any(|row| row.model == model && row.control == ControlCollection::FunctionalProbe)
 }
 
 /// Whether managed's production factory would publish reviewed Fan Stop
@@ -66,6 +81,44 @@ fn firmware_compatibility(device: Option<&DeviceMetadata>) -> u8 {
         _ => (None, None),
     };
     crate::service_status::observation::firmware_compatibility(model, bios)
+}
+
+/// What a status shows about the observed host, or about none.
+fn host_presentation(device: Option<&DeviceMetadata>) -> HostPresentation {
+    let message = match device {
+        Some(DeviceMetadata::Unsupported) => {
+            "No verified supported device is available.".to_owned()
+        }
+        Some(DeviceMetadata::MatchedHost { model, hid, .. }) => {
+            let detail = match hid {
+                HidMetadata::NoCandidate => "no matching control HID metadata",
+                HidMetadata::Candidate => "matching control HID metadata",
+                HidMetadata::Ambiguous if is_probed(model) => {
+                    "several HID collections, as this model has"
+                }
+                HidMetadata::Ambiguous => "ambiguous control HID metadata",
+                HidMetadata::Unavailable => "control HID metadata unavailable",
+            };
+            if cfg!(feature = "service-mailbox-observation-v1") {
+                format!(
+                    "Matched {model} host ({detail}). Request a thermal observation to read its settings. Native controls remain unavailable."
+                )
+            } else {
+                format!(
+                    "Matched {model} host ({detail}). Firmware observation denied: adapter, activity and managed drain admission are unavailable."
+                )
+            }
+        }
+        Some(DeviceMetadata::Unavailable) | None => {
+            if cfg!(feature = "service-mailbox-observation-v1") {
+                "Device identity is unavailable. No fresh thermal observation is confirmed."
+                    .to_owned()
+            } else {
+                "Device identity is unavailable. Firmware observation denied: adapter, activity and managed drain admission are unavailable.".to_owned()
+            }
+        }
+    };
+    HostPresentation::new(message, firmware_compatibility(device))
 }
 
 /// Managed `displayBrightnessHidAvailability` for the observed host
@@ -94,17 +147,19 @@ enum Power {
 
 impl Evidence {
     /// The presence probe's finding (`device_verification`): the matched
-    /// host with one candidate control HID. It enumerates only; managed's
+    /// host with one candidate control HID, or with several on a laptop whose
+    /// control collection only its answers tell apart. It enumerates only; managed's
     /// `TryGetVerifiedDevice` also opens and verifies the device, and every
     /// native write takes its own fresh exact-device admission.
     fn present(&self) -> bool {
-        matches!(
-            self.device,
-            DeviceMetadata::MatchedHost {
-                hid: HidMetadata::Candidate,
-                ..
-            }
-        )
+        match &self.device {
+            DeviceMetadata::MatchedHost { model, hid, .. } => match hid {
+                HidMetadata::Candidate => true,
+                HidMetadata::Ambiguous => is_probed(model),
+                HidMetadata::NoCandidate | HidMetadata::Unavailable => false,
+            },
+            DeviceMetadata::Unsupported | DeviceMetadata::Unavailable => false,
+        }
     }
 }
 
@@ -119,9 +174,14 @@ struct Evidence {
     hyperboost: HyperBoostStatus,
 }
 
+/// What a refresh itself established, or the unknown state when it brought no
+/// evidence. The status is built from the current refresh's, and every
+/// decision inside the Service reads that one, so a missed refresh clears
+/// them; only the pending HyperBoost restore, which only blocks, stays. The
+/// last completed refresh's are shown to clients for a while
+/// (`ConfirmedHost`, `Snapshot::with_retained_observation`).
 #[derive(PartialEq, Eq)]
-struct StatusFields {
-    message: String,
+struct AdmissionFields {
     on_battery: bool,
     // Windows reports AC online (managed `HasFreshExternalPowerPresence`):
     // the only presence evidence a source classified as external has.
@@ -129,7 +189,6 @@ struct StatusFields {
     unsupported_laptop: bool,
     // The host matched the model with reviewed Fan Stop evidence.
     fan_stop_evidence: bool,
-    firmware_compatibility: u8,
     // The guardian reservation read at start was not Clear.
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_recovery: bool,
@@ -139,6 +198,41 @@ struct StatusFields {
     hyperboost: HyperBoostStatus,
     #[cfg(feature = "service-brightness-hid-usage-v1")]
     display_brightness_hid: u8,
+}
+
+/// The fields of a completed refresh, kept to show clients. Not an
+/// `AdmissionFields`, so that nothing decides from it.
+#[derive(Clone, PartialEq, Eq)]
+struct ShownFields(Arc<AdmissionFields>);
+
+/// What the last refresh that brought evidence showed.
+struct ConfirmedHost {
+    presentation: HostPresentation,
+    fields: ShownFields,
+    at: Instant,
+    /// The lifecycle epoch that refresh started in.
+    epoch: u64,
+    /// A later refresh brought no evidence, so the status retains it.
+    retained: bool,
+}
+
+impl ConfirmedHost {
+    /// Whether it may still be shown without new evidence: within
+    /// `HOST_RETENTION`, and in the epoch it was observed in. A session or
+    /// power notice changes the epoch and low power has none.
+    fn stands(&self, epoch: Option<u64>) -> bool {
+        epoch == Some(self.epoch) && self.at.elapsed() <= HOST_RETENTION
+    }
+}
+
+/// The last publication, without its revision a comparison of what it says.
+struct Published {
+    revision: i64,
+    /// The current refresh's.
+    fields: Arc<AdmissionFields>,
+    /// The confirmed ones a missed refresh shows clients.
+    retained: Option<ShownFields>,
+    host: HostPresentation,
 }
 
 type ReadEvidence = dyn Fn(&AtomicBool) -> Evidence + Send + Sync;
@@ -167,7 +261,13 @@ struct ObservedStatus {
     #[cfg(any(test, feature = "service-hardware-compile-check"))]
     firmware: Option<FirmwareSource>,
     refresh: Option<Refresh>,
-    last: Option<(i64, StatusFields)>,
+    last: Option<Published>,
+    /// The origin whose lifecycle epoch bounds a retained host; without one
+    /// nothing is retained.
+    origin: Option<Arc<dyn StatusOrigin>>,
+    /// The epoch the last started refresh began in.
+    refresh_epoch: Option<u64>,
+    host: Option<ConfirmedHost>,
     observed_at: Option<Instant>,
     publisher: Option<watch::Sender<Arc<Publication>>>,
     metadata: Option<Arc<Publication>>,
@@ -193,6 +293,9 @@ impl ObservedStatus {
             firmware: None,
             refresh: None,
             last: None,
+            origin: None,
+            refresh_epoch: None,
+            host: None,
             observed_at: None,
             publisher: None,
             metadata: None,
@@ -203,6 +306,10 @@ impl ObservedStatus {
             #[cfg(feature = "service-mailbox-observation-v1")]
             probe: None,
         }
+    }
+
+    fn epoch(&self) -> Option<u64> {
+        self.origin.as_ref()?.power_epoch()
     }
 
     async fn refresh(&mut self) -> io::Result<Option<Evidence>> {
@@ -219,6 +326,7 @@ impl ObservedStatus {
             }
             prior.finish()?;
         }
+        self.refresh_epoch = self.epoch();
         let deadline = Instant::now() + REFRESH_BUDGET;
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
@@ -292,6 +400,50 @@ impl ObservedStatus {
         self.publisher = None;
     }
 
+    /// Confirms the host a completed refresh `presented` beside its `fields`,
+    /// or retains the confirmed one while it stands: the presentation to
+    /// show, and the fields to show clients in place of the unknown ones. It
+    /// changes what is shown only.
+    fn present_host(
+        &mut self,
+        presented: Option<HostPresentation>,
+        fields: &Arc<AdmissionFields>,
+    ) -> (HostPresentation, Option<ShownFields>) {
+        if let Some(presentation) = presented {
+            self.host = self.refresh_epoch.map(|epoch| ConfirmedHost {
+                presentation: presentation.clone(),
+                fields: ShownFields(fields.clone()),
+                at: Instant::now(),
+                epoch,
+                retained: false,
+            });
+            return (presentation, None);
+        }
+        let epoch = self.epoch();
+        self.host = self.host.take().filter(|host| host.stands(epoch));
+        match &mut self.host {
+            Some(host) => {
+                host.retained = true;
+                (host.presentation.clone(), Some(host.fields.clone()))
+            }
+            None => (host_presentation(None), None),
+        }
+    }
+
+    /// Ends a retained host that no longer stands; true when it published the
+    /// unknown one. The origin tick asks, so a lifecycle
+    /// boundary does not wait for the next refresh.
+    fn end_retained_host(&mut self) -> io::Result<bool> {
+        let epoch = self.epoch();
+        let ended = self.publisher.is_some()
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.retained && !host.stands(epoch));
+        // The last refresh brought no evidence, so nothing else changes.
+        if ended { self.publish(None) } else { Ok(false) }
+    }
+
     /// Publishes the observed metadata; false when it repeats the last one.
     /// Each completed enumeration is one presence probe. A refresh that
     /// brought back none (a stalled or still-running observer, which also
@@ -302,44 +454,15 @@ impl ObservedStatus {
         if let (Some(probe), Some(evidence)) = (&self.probe, &evidence) {
             probe.probed(evidence.present());
         }
-        let message = match evidence.as_ref().map(|current| &current.device) {
-            Some(DeviceMetadata::Unsupported) => {
-                "No verified supported device is available.".to_owned()
-            }
-            Some(DeviceMetadata::MatchedHost { model, hid, .. }) => {
-                let detail = match hid {
-                    HidMetadata::NoCandidate => "no matching control HID metadata",
-                    HidMetadata::Candidate => "matching control HID metadata",
-                    HidMetadata::Ambiguous => "ambiguous control HID metadata",
-                    HidMetadata::Unavailable => "control HID metadata unavailable",
-                };
-                if cfg!(feature = "service-mailbox-observation-v1") {
-                    format!(
-                        "Matched {model} host ({detail}). Request a thermal observation to read its settings. Native controls remain unavailable."
-                    )
-                } else {
-                    format!(
-                        "Matched {model} host ({detail}). Firmware observation denied: adapter, activity and managed drain admission are unavailable."
-                    )
-                }
-            }
-            Some(DeviceMetadata::Unavailable) | None => {
-                if cfg!(feature = "service-mailbox-observation-v1") {
-                    "Device identity is unavailable. No fresh thermal observation is confirmed."
-                        .to_owned()
-                } else {
-                    "Device identity is unavailable. Firmware observation denied: adapter, activity and managed drain admission are unavailable.".to_owned()
-                }
-            }
-        };
+        let presented = evidence
+            .as_ref()
+            .map(|current| host_presentation(Some(&current.device)));
         let unsupported_laptop = matches!(
             evidence.as_ref().map(|current| &current.device),
             Some(DeviceMetadata::Unsupported)
         );
         let fan_stop_evidence =
             has_fan_stop_evidence(evidence.as_ref().map(|current| &current.device));
-        let firmware_compatibility =
-            firmware_compatibility(evidence.as_ref().map(|current| &current.device));
         // The guardian controller's projection reads the evidence from the
         // handle it shares with this status (`current_policy`).
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -354,8 +477,8 @@ impl ObservedStatus {
             let prior = self
                 .last
                 .as_ref()
-                .map_or(HyperBoostStatus::UNOBSERVED, |(_, last)| {
-                    last.hyperboost.clone()
+                .map_or(HyperBoostStatus::UNOBSERVED, |last| {
+                    last.fields.hyperboost.clone()
                 });
             match evidence.as_ref() {
                 Some(current) => current.hyperboost.clone().resolved(&prior),
@@ -381,13 +504,11 @@ impl ObservedStatus {
                 )
             },
         );
-        let fields = StatusFields {
-            message,
+        let fields = Arc::new(AdmissionFields {
             on_battery: power == Power::Battery,
             external_power_present: power == Power::ExternalUnknown,
             unsupported_laptop,
             fan_stop_evidence,
-            firmware_compatibility,
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_recovery: self.fan_stop_startup.fenced(),
             controllers,
@@ -396,14 +517,20 @@ impl ObservedStatus {
             hyperboost,
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             display_brightness_hid,
-        };
+        });
+        let (host, retained) = self.present_host(presented, &fields);
         // Keep one revision across caller projections. Evidence the status
         // does not show creates no new revision. Windows AC presence is shown
         // (`writesBlocked`, `with_external_power_presence`), so unknown
         // versus unclassified external power is a new revision.
         let revision = match &self.last {
-            Some((_, last)) if *last == fields => return Ok(false),
-            Some((revision, _)) => (*revision)
+            Some(last)
+                if last.fields == fields && last.retained == retained && last.host == host =>
+            {
+                return Ok(false);
+            }
+            Some(last) => last
+                .revision
                 .max(
                     self.publisher
                         .as_ref()
@@ -413,7 +540,7 @@ impl ObservedStatus {
                 .ok_or_else(|| invalid("status revision exhausted"))?,
             None => 0,
         };
-        let project = |access, message| {
+        let project = |fields: &AdmissionFields, access, message| {
             let status = Snapshot::observed_read_only(
                 revision,
                 access,
@@ -424,7 +551,7 @@ impl ObservedStatus {
                 message,
             )
             .with_fan_stop_evidence(fields.fan_stop_evidence)
-            .with_firmware_compatibility(fields.firmware_compatibility)
+            .with_host_presentation(&host)
             .with_external_power_presence(fields.external_power_present);
             #[cfg(feature = "service-fan-stop-v1")]
             let status = status.with_fan_stop_recovery(fields.fan_stop_recovery);
@@ -434,11 +561,23 @@ impl ObservedStatus {
             let status = status.with_display_brightness_hid(fields.display_brightness_hid);
             status
         };
+        // The current refresh's status, showing clients the retained fields
+        // projected the same way.
+        let view = |access, message: &str| {
+            let status = project(&fields, access, message.to_owned());
+            match &retained {
+                Some(ShownFields(retained)) => status.with_retained_observation(
+                    project(retained, access, message.to_owned()),
+                    retained.fan_stop_evidence,
+                ),
+                None => status,
+            }
+        };
         let publication = Arc::new(Publication {
-            active: project(0, fields.message.clone()),
-            inactive: project(
+            active: view(0, ""),
+            inactive: view(
                 1,
-                "Another Windows session currently controls OpenBlade hardware.".to_owned(),
+                "Another Windows session currently controls OpenBlade hardware.",
             ),
         });
         self.metadata = Some(publication.clone());
@@ -447,7 +586,12 @@ impl ObservedStatus {
         } else {
             self.publisher = Some(watch::Sender::new(publication));
         }
-        self.last = Some((revision, fields));
+        self.last = Some(Published {
+            revision,
+            fields,
+            retained,
+            host,
+        });
         Ok(true)
     }
 }
@@ -523,6 +667,7 @@ impl ObservedStatus {
     fn begin_drain(&mut self) {
         self.read = None;
         self.last = None;
+        self.host = None;
         self.observed_at = None;
         self.publisher = None;
         if let Some(refresh) = &self.refresh {
@@ -628,6 +773,7 @@ pub(super) fn native_status_source(
                 super::thermal_mutation::new_fan_stop_operation,
             );
         }
+        inner.origin = Some(origin.clone());
         // A thread that cannot start leaves the pad's operations answered as
         // unavailable. Nothing is opened before one needs the pad.
         #[cfg(feature = "service-cooling-pad-v1")]
@@ -661,8 +807,8 @@ fn compose_guarded_status(
     origin: Arc<dyn StatusOrigin>,
     #[cfg(feature = "service-mailbox-observation-v1")] mailbox: super::mailbox_read::MailboxSource,
 ) -> Box<dyn StatusSource> {
-    #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(unused_mut))]
     let mut inner = inner;
+    inner.origin = Some(origin.clone());
     #[cfg(feature = "service-mailbox-observation-v1")]
     {
         inner.probe = Some(mailbox.clone());
@@ -705,6 +851,8 @@ pub(super) trait StatusOrigin: Send + Sync {
     // Only the metadata-only composition drains through the origin; the mailbox reader drains otherwise.
     #[cfg_attr(feature = "service-mailbox-observation-v1", allow(dead_code))]
     fn confirm_metadata_drain(&self) -> io::Result<()>;
+    /// Tells every record of the Stop that begins when it must be in place.
+    fn end_records_by(&self, end: std::time::Instant);
     fn confirm_transport_drain(&self) -> io::Result<()>;
 }
 impl StatusOrigin for crate::loaded_origin::Origin {
@@ -730,6 +878,9 @@ impl StatusOrigin for crate::loaded_origin::Origin {
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         self.confirm_metadata_drain()
+    }
+    fn end_records_by(&self, end: std::time::Instant) {
+        self.end_records_by(end);
     }
     fn confirm_transport_drain(&self) -> io::Result<()> {
         self.confirm_transport_drain()
@@ -803,10 +954,20 @@ impl GuardedStatus {
         let Some((power, changed)) = inner.observe_power().await? else {
             return Ok(None);
         };
-        if changed && let (Some(publisher), Some(metadata)) = (&inner.publisher, &inner.metadata) {
-            mailbox.decorate(publisher, metadata.clone())?;
+        if changed {
+            Self::decorate_metadata(inner, mailbox)?;
         }
         Ok(Some(power))
+    }
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    fn decorate_metadata(
+        inner: &ObservedStatus,
+        mailbox: &super::mailbox_read::MailboxSource,
+    ) -> io::Result<()> {
+        if let (Some(publisher), Some(metadata)) = (&inner.publisher, &inner.metadata) {
+            mailbox.decorate(publisher, metadata.clone())?;
+        }
+        Ok(())
     }
     #[cfg(feature = "service-temporary-charge-v1")]
     fn publish_battery_update(
@@ -892,6 +1053,7 @@ async fn observe_now(
 /// revision.
 /// A performance shortcut's status is published the same way.
 #[cfg(any(
+    feature = "service-fan-mutation-v2",
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
@@ -968,6 +1130,7 @@ fn lighting_input_handle(
 }
 /// Sends `status` with the revision after the latest publication's.
 #[cfg(any(
+    feature = "service-fan-mutation-v2",
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
@@ -1046,6 +1209,7 @@ impl StatusSource for GuardedStatus {
         if let Some(runtime) = &self.mutation {
             sources.history = runtime.diagnostic_history();
         }
+        sources.thermal_segments = self.mailbox.sealed_segments();
         #[cfg(all(
             not(test),
             any(
@@ -1159,6 +1323,19 @@ impl StatusSource for GuardedStatus {
         let message = runtime.recovery_message(&self.mailbox);
         publish_recovery(publisher, &self.mailbox, &message)?;
         Ok(status.with_one_shot_message(&message))
+    }
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn settle_fans(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            if runtime.settle_fans(&mailbox).await? {
+                let latest = publisher.borrow().active.clone();
+                publish_reconciled(&publisher, &mailbox, latest)?;
+            }
+            Ok(())
+        }))
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn reconcile_paused_laptop_controls(&mut self) -> Option<super::Reconciling> {
@@ -1334,6 +1511,15 @@ impl StatusSource for GuardedStatus {
     }
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async move {
+            #[cfg_attr(
+                not(feature = "service-mailbox-observation-v1"),
+                allow(unused_variables)
+            )]
+            let ended = self.inner.end_retained_host()?;
+            #[cfg(feature = "service-mailbox-observation-v1")]
+            if ended {
+                Self::decorate_metadata(&self.inner, &self.mailbox)?;
+            }
             let epoch = self.origin.power_epoch();
             // Whether the temporary-charge source event below already
             // attempted this tick's Windows power observation.
@@ -2240,12 +2426,13 @@ impl StatusSource for GuardedStatus {
     fn drain(&mut self) -> Pending<'_, ()> {
         self.drain_by(Instant::now() + super::SOURCE_DRAIN_TIMEOUT)
     }
-    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(unused_variables))]
     fn drain_by(&mut self, deadline: Instant) -> Pending<'_, ()> {
         // Cleanup remains possible after revocation; retained origin and package
         // guards outlive listener/worker drain. It grants no firmware authority.
         Box::pin(async move {
             self.origin.normal_stop();
+            self.origin
+                .end_records_by((deadline + super::drain_plan::STOP_RECORDS).into_std());
             // No convergence write is admitted once Stop begins.
             #[cfg(feature = "service-thermal-convergence-v1")]
             if let Some(runtime) = &self.mutation {
@@ -2295,8 +2482,10 @@ impl StatusSource for GuardedStatus {
                 // Managed shutdown order: the keyboard Driver-mode release,
                 // then the fan handback. The keyboard's outcome is a diagnostic
                 // (`Runtime::driver_mode_release`): only fatal admission
-                // evidence fails the Stop, and nothing it does skips the fan
-                // step. The first error is kept. The fan handback is paced to
+                // evidence and an earlier process's Driver mode left on
+                // (`Runtime::driver_mode_left`) fail the Stop, and nothing it
+                // does skips the fan step. The first error is kept, and names
+                // a HyperBoost left on as well. The fan handback is paced to
                 // what is left of the drain (`deadline`), whose end cancels it.
                 //
                 // One limit is the mutation worker's (`Worker::stop`): the
@@ -2340,8 +2529,7 @@ impl StatusSource for GuardedStatus {
                     let keyboard = if self.origin.admit_owned_stop().is_ok() {
                         runtime.release_driver_mode(&self.mailbox).await
                     } else {
-                        runtime.refuse_release_driver_mode();
-                        Ok(())
+                        runtime.refuse_release_driver_mode(&self.mailbox)
                     };
                     if result.is_ok() {
                         result = keyboard;
@@ -2380,11 +2568,19 @@ impl StatusSource for GuardedStatus {
                     let hyperboost = if self.origin.admit_owned_stop().is_ok() {
                         runtime.stop_hyperboost(&self.mailbox, deadline).await
                     } else {
-                        runtime.refuse_stop_hyperboost()
+                        runtime.refuse_stop_hyperboost(&self.mailbox)
                     };
-                    if result.is_ok() {
-                        result = hyperboost;
-                    }
+                    result = match (result, hyperboost) {
+                        (Ok(()), hyperboost) => hyperboost,
+                        // Both name what the Stop left on.
+                        (Err(first), Err(second))
+                            if first.kind() == io::ErrorKind::Other
+                                && !super::thermal_mutation::is_fatal_admission(&first) =>
+                        {
+                            Err(io::Error::other(format!("{first} {second}")))
+                        }
+                        (first, _) => first,
+                    };
                 }
             }
             #[cfg(feature = "service-mailbox-observation-v1")]
@@ -2408,6 +2604,13 @@ impl StatusSource for GuardedStatus {
             result
         })
     }
+}
+
+/// Whether Windows runs on battery now, for a source-reviewed laptop's
+/// reading. As in managed, an unknown power source is not battery.
+#[cfg(all(not(test), feature = "service-mailbox-observation-v1"))]
+pub(super) fn windows_on_battery() -> bool {
+    lifecycle::native::observe().power == lifecycle::PowerSource::Battery
 }
 
 #[cfg(not(test))]
@@ -2627,7 +2830,6 @@ pub(super) fn injected_mutation_source(
     )]
     lifecycle: InjectedLifecycle,
 ) -> Box<dyn StatusSource> {
-    #[cfg_attr(not(feature = "service-brightness-hid-usage-v1"), allow(unused_mut))]
     let mut source = GuardedStatus {
         origin,
         mailbox,
@@ -2677,6 +2879,7 @@ pub(super) fn injected_mutation_source(
             }
         }),
     };
+    source.inner.origin = Some(source.origin.clone());
     #[cfg(feature = "service-brightness-hid-usage-v1")]
     {
         source.inner.brightness = source

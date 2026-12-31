@@ -18,6 +18,7 @@ public sealed class OpenBladeProductVersionTests
     [Theory]
     [InlineData(" 1.4.2-preview.3 ", "1.4.2-preview.3")]
     [InlineData("1.4.2+abcdef12", "1.4.2+abcdef12")]
+    [InlineData("1.4.2-nightly.7+abcdef12", "1.4.2-nightly.7+abcdef12")]
     [InlineData("1.4.2+not-a-full-git-hash", "1.4.2+not-a-full-git-hash")]
     public void Read_PreservesInformationalVersionsThatAreNotFullGitMetadata(
         string informationalVersion,

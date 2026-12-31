@@ -66,6 +66,8 @@ fn cleanup(rig: &Rig) {
     rig.runtime
         .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
+/// What a table of cases does to its rig.
+type Change = fn(&Rig);
 /// SCM STOP as production delivers it: the origin is revoked, then the
 /// source drains within its own bound.
 async fn stop(rig: &Rig) -> io::Result<()> {
@@ -266,9 +268,8 @@ async fn stop_leaves_an_external_hyperboost_without_a_read_or_a_write() {
 /// A reading since the entry that showed firmware out of HyperBoost ends the
 /// ownership for the Stop exit too (`Tracker::left_hyperboost`). A
 /// HyperBoost that appeared afterwards was entered outside OpenBlade: the
-/// Stop reads and exits nothing and succeeds. Under its cleanup admission it
-/// settles the journal, which still named the entry; without one it writes
-/// nothing at all.
+/// Stop reads and exits nothing, settles the journal, which still named the
+/// entry, and succeeds, with a cleanup admission or without one.
 #[tokio::test]
 async fn stop_leaves_a_hyperboost_entered_after_an_observed_exit() {
     for composed in [true, false] {
@@ -285,10 +286,8 @@ async fn stop_leaves_a_hyperboost_entered_after_an_observed_exit() {
         // Beside the keyboard owner the Stop still queries the keyboard.
         assert_eq!(thermal_sent(&rig, from), 0, "{composed}");
         assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{composed}");
-        let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
-        assert_eq!(rows_after(&rig, rows), settled, "{composed}");
-        assert_eq!(owns(&rig), !composed, "{composed}");
-        assert!(!pending(&rig), "{composed}");
+        assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{composed}");
+        assert!(!owns(&rig) && !pending(&rig), "{composed}");
     }
 }
 
@@ -465,8 +464,8 @@ async fn seen_out(rig: &Rig) {
 /// (6909) or an unconfirmed one-shot write (6932) can block the exit. A
 /// reading that ended the ownership therefore leaves the Stop nothing to
 /// report, whether firmware stayed out or a HyperBoost was entered outside
-/// OpenBlade since. Nothing is read or sent. The journal is settled under
-/// the cleanup admission and left as it was without one. The same refusals
+/// OpenBlade since. Nothing is read or sent, and the journal is settled with
+/// or without a cleanup admission, as managed retires its own. The same refusals
 /// still hold an owned HyperBoost
 /// (`a_fenced_startup_exits_nothing_at_stop`,
 /// `a_pending_one_shot_record_exits_nothing_at_stop`).
@@ -494,10 +493,8 @@ async fn an_ended_ownership_precedes_the_exits_refusals_at_stop() {
             stop(&rig).await.unwrap();
             assert_eq!(thermal_sent(&rig, from), 0, "{case}");
             assert_eq!(selectors(&rig), [selector; 2], "{case}");
-            let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
-            assert_eq!(rows_after(&rig, rows), settled, "{case}");
-            assert_eq!(owns(&rig), !composed, "{case}");
-            assert!(!pending(&rig), "{case}");
+            assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{case}");
+            assert!(!owns(&rig) && !pending(&rig), "{case}");
         }
     }
 }
@@ -618,6 +615,8 @@ async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
     }
 }
 
+const JOURNAL: &str = "thermal-mutation.journal";
+
 /// An exit the Service makes on its own journals its rows for the session
 /// that entered, so only that user's store names an owner; another user's
 /// store reads the ownership and writes nothing for it.
@@ -715,7 +714,21 @@ const NO_EXIT_CLASS: [(&str, Arrange); 2] = [
 /// A Service restarted over `files`, wired as `owned_with_cleanup` wires its
 /// rig, with firmware at `selector` and Automatic fans.
 async fn restarted_at(files: MemoryFiles, selector: u8) -> Rig {
+    restarted_as(files, selector, 8).await
+}
+/// `restarted_at` as the process `generation`, whose rows carry that owner: a
+/// `Rig` starts as 7, so 8 is another process than the one that entered. The
+/// lease binds the owner when it activates, so it is set before anything runs.
+async fn restarted_as(files: MemoryFiles, selector: u8, generation: u8) -> Rig {
+    started(files, selector, |rig| {
+        rig.custody.generation.store(generation, Ordering::Release);
+    })
+    .await
+}
+/// `restarted_at` as the process `arrange` made of it before anything ran.
+async fn started(files: MemoryFiles, selector: u8, arrange: impl FnOnce(&Rig)) -> Rig {
     let rig = Rig::restarted(files);
+    arrange(&rig);
     *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
     {
         let mut state = rig.port.state.lock().unwrap();
@@ -873,7 +886,7 @@ mod beside_the_keyboard {
     /// `rig` once the owner claimed its keyboard.
     async fn claimed(rig: Rig) -> Rig {
         let observed = rig
-            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{observed}");
         keyboard_tick(&rig).await;
@@ -1498,7 +1511,7 @@ mod under_a_stalled_observer {
         let rig = applied_game().await;
         cleanup(&rig);
         let observed = rig
-            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000073","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000073","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{observed}");
         rig.held(
@@ -1594,7 +1607,7 @@ mod under_a_stalled_observer {
         for stall in [UNTIL_CANCELLED, THROUGH_CANCEL] {
             let rig = owned_with_cleanup().await;
             let observed = rig
-                .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+                .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
                 .await;
             assert_eq!(observed["success"], true, "{observed}");
             rig.held(
@@ -1618,9 +1631,20 @@ mod under_a_stalled_observer {
     }
 }
 
+#[path = "hyperboost_exit_reserve.rs"]
+mod exit_reserve;
+
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
+
+#[path = "hyperboost_dropped.rs"]
+mod dropped;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "hyperboost_refused.rs"]
+mod refused;
+#[path = "hyperboost_settlement.rs"]
+mod settlement;
 
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "hyperboost_pad.rs"]

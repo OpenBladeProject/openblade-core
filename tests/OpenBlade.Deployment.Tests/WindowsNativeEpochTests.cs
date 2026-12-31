@@ -89,16 +89,21 @@ public sealed class WindowsNativeEpochTests : IDisposable
         }
     }
 
-    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 1, int schema = 1, bool mailbox = false, string? sourceRevision = null, bool mutation = false) =>
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 1, int schema = 1, bool mailbox = false, string? sourceRevision = null, bool mutation = false, long? sequence = null) =>
         Package(files, Image("service", nonce, marker, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation),
-            Image("agent", nonce, 2, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation), sourceRevision);
+            Image("agent", nonce, 2, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation), sourceRevision, sequence);
 
-    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null) =>
-        Open(files, WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision), sourceRevision);
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null, long? sequence = null) =>
+        Open(files, WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision), sourceRevision, sequence);
 
-    internal static async Task<WindowsNativePackage> Open(WindowsNativeEpochFiles files, byte[] bytes, string? sourceRevision = null)
+    // Each package is newer than those made before it, unless a test says otherwise.
+    private static long lastSequence;
+    internal static long NextSequence() => Interlocked.Increment(ref lastSequence);
+
+    internal static async Task<WindowsNativePackage> Open(WindowsNativeEpochFiles files, byte[] bytes, string? sourceRevision = null, long? sequence = null)
     {
-        using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40));
+        using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40),
+            sequence: sequence ?? NextSequence());
         var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
         return await OpenSigned(files, bytes, signed.ManifestBytes, signed.SignatureBytes,
             NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy));
@@ -1701,7 +1706,10 @@ public sealed class WindowsNativeEpochTests : IDisposable
     [InlineData("startup-policy.bin")]
     [InlineData("origin.bin")]
     [InlineData("Provisional.bin")]
-    public async Task FirstInstallSupersedesSamePackagePreparationAbandonedAtAPublishedRecord(string record)
+    // As an earlier build left it.
+    [InlineData("custody.lock", true)]
+    [InlineData("Provisional.bin", true)]
+    public async Task FirstInstallSupersedesSamePackagePreparationAbandonedAtAPublishedRecord(string record, bool listable = false)
     {
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await Package(files);
@@ -1712,6 +1720,7 @@ public sealed class WindowsNativeEpochTests : IDisposable
         files.PublishedForTests = null;
         Assert.Null(files.ReadCurrent());
         var before = AbandonedPreparation(files, out string abandoned);
+        if (listable) { ManagedMailboxCorrectionTests.MakeListable(Path.Combine(files.Root, abandoned, "attempts")); }
         Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files.RetainFixtureView(), CancellationToken.None, incoming: package));
         using (var retry = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()))
         {
@@ -2337,6 +2346,12 @@ public sealed class WindowsNativeEpochTests : IDisposable
         Assert.Equal(source.InstallationId, reconstructed.InstallationId);
         Assert.Equal(source.Policy.TrustedKeys, reconstructed.Policy.TrustedKeys);
         Assert.Throws<InvalidDataException>(() => NativeLocalDevEnrollment.FromProtectedProjection(Encoding.ASCII.GetBytes(text.Replace("LocalDev", "Stable"))));
+        // The product's installation cannot be enrolled.
+        string product = Path.Combine(files.Root, "product.json");
+        File.WriteAllText(product, Encoding.UTF8.GetString(enrollment).Replace(source.InstallationId.ToString("D"), NativeReleaseTrust.Installation, StringComparison.Ordinal));
+        using var productHeld = files.OpenFile(product);
+        Assert.Equal("Native LocalDev enrollment is unavailable.",
+            Assert.Throws<InvalidDataException>(() => NativeLocalDevEnrollment.FromHeld(productHeld)).Message);
     }
 
     [Theory]

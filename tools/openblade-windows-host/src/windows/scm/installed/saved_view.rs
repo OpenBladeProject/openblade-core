@@ -137,9 +137,21 @@ impl Runtime {
     ) -> io::Result<Snapshot> {
         // The class the status itself shows. Reading at it retires nothing
         // (`thermal_storage::live`), so it needs no fresh power evidence.
+        // Clients that are still shown an earlier battery source are shown
+        // the battery settings beside it (`with_shown_battery_intent`).
         let query = base.thermal_power_source();
         let value = store.current_override(query)?;
-        let layer = store.profile_layer(&self.foreground(sid, session))?;
+        let shown = self.shown_profiles(store, sid, session)?;
+        // The refusal's own text says what is shown and that it stays so.
+        let (base, message) = if shown.is_none() {
+            (base.with_configuration_refused(sid), "")
+        } else {
+            (
+                base,
+                "Saved settings are shown. Changes to the laptop are paused.",
+            )
+        };
+        let (layer, profiles) = shown.unwrap_or_default();
         let profile = layer.at(query)?;
         let desired = store.desired(query, profile.as_ref())?;
         // Convergence is paused whatever the class: beside a controller for
@@ -155,11 +167,11 @@ impl Runtime {
             self.thermal_convergence(&base, store, sid, session, class, None)?
         };
         let projected = base
-            .thermal_profiles(store.profiles()?)?
+            .thermal_profiles(profiles)?
             .thermal_intent(
                 value.as_ref(),
                 desired.map(|(destination, _)| destination),
-                "Saved settings are shown. Changes to the laptop are paused.",
+                message,
                 None,
             )
             .thermal_provenance(desired.map(|(_, source)| source))
@@ -167,7 +179,7 @@ impl Runtime {
                 store.current_fan_override(query)?.as_ref(),
                 store.desired_fan(query, profile.as_ref())?,
                 query,
-                "Saved settings are shown. Changes to the laptop are paused.",
+                message,
             )
             .showing_saved_settings();
         #[cfg(feature = "service-profile-triggers-v1")]
@@ -192,7 +204,73 @@ impl Runtime {
                     .map(|profile| profile.laptop_behavior)
                     .unwrap_or_default(),
             )?
+            // Every write is refused here, so no request is advised.
+            .with_shown_battery_intent(|battery| {
+                self.shown_on_battery(battery, store, &layer, false)
+            })?
             .bind_private_user(sid))
+    }
+
+    /// The profile layer and the profiles a status shows `sid`. `None` where
+    /// the saved configuration is refused, when the store opened or now: as
+    /// managed publishes a quarantined one, its defaults then stand in place
+    /// of the profiles, beside the saved overrides, and the message says so
+    /// (`Snapshot::with_configuration_refused`).
+    pub(super) fn shown_profiles(
+        &self,
+        store: &Storage,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<Option<(ProfileLayer, Option<serde_json::Value>)>> {
+        let read = store.admitted(|store| {
+            let layer = store.profile_layer(&self.foreground(sid, session))?;
+            Ok((layer, store.profiles()?))
+        });
+        match read {
+            Err(error) if is_configuration_refused(&error) => Ok(None),
+            read => read.map(Some),
+        }
+    }
+
+    /// `battery`, a blank battery status, with the user's saved intent there:
+    /// managed resolves intent at the class its status shows. The store is
+    /// only read, so a retained source selects nothing. `advises` is whether
+    /// a request the message may advise would be admitted.
+    pub(super) fn shown_on_battery(
+        &self,
+        battery: Snapshot,
+        store: &Storage,
+        layer: &ProfileLayer,
+        advises: bool,
+    ) -> io::Result<Snapshot> {
+        const BATTERY: i32 = 1;
+        let profile = layer.at(BATTERY)?;
+        let desired = store.desired(BATTERY, profile.as_ref())?;
+        let battery = battery
+            .with_write_fence(!advises, false)
+            .thermal_intent(
+                store.current_override(BATTERY)?.as_ref(),
+                desired.map(|(value, _)| value),
+                "",
+                None,
+            )
+            .thermal_provenance(desired.map(|(_, source)| source))
+            .fan_intent(
+                store.current_fan_override(BATTERY)?.as_ref(),
+                store.desired_fan(BATTERY, profile.as_ref())?,
+                BATTERY,
+                "",
+            );
+        #[cfg(feature = "service-lighting-v1")]
+        let battery = battery.lighting_intent(store.verified_lighting_override(BATTERY)?.as_ref());
+        self.project_saved_battery(battery, store)?
+            .waiting_fan_override(store.waiting_curve(BATTERY)?)
+            .with_active_application(
+                layer.active_application(),
+                profile
+                    .map(|profile| profile.laptop_behavior)
+                    .unwrap_or_default(),
+            )
     }
 
     /// The saved charge limit and protection, and the temporary ones, at the
@@ -212,9 +290,15 @@ impl Runtime {
                 _ => 0,
             },
         };
-        let (desired, limit, protection) = store.saved_battery(source)?;
-        Ok(projected
-            .saved_battery_settings(desired)
-            .with_battery_overrides(limit, protection))
+        match store.admitted(|store| store.saved_battery(source)) {
+            // The defaults stand beside the text that names the refusal.
+            Err(error) if is_configuration_refused(&error) => Ok(projected),
+            saved => {
+                let (desired, limit, protection) = saved?;
+                Ok(projected
+                    .saved_battery_settings(desired)
+                    .with_battery_overrides(limit, protection))
+            }
+        }
     }
 }

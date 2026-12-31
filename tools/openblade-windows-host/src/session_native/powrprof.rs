@@ -1,9 +1,9 @@
-//! powrprof.dll, loaded from System32 at run time. The power-mode supplier and
-//! the session power relay resolve their functions here rather than through a
-//! load-time import: a load-time import is resolved before the Agent restricts
-//! its DLL search path, and a Windows build without one of the functions would
-//! stop the whole Agent from loading instead of failing only that role, which
-//! is how managed `DllImport` fails too.
+//! powrprof.dll, loaded from System32 at run time. The power-mode supplier, the
+//! session power relay and the session display notification resolve their
+//! functions here rather than through a load-time import: that is resolved
+//! before the Agent restricts its DLL search path, and a Windows build without
+//! one of the functions would stop the whole Agent from loading instead of
+//! failing only that role, which is how managed `DllImport` fails too.
 #![allow(unsafe_code)]
 
 use windows_sys::Win32::{

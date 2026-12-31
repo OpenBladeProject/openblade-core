@@ -7,10 +7,10 @@ using Failure = OpenBlade.NativeCustody.NativeCustodyAdmission.Failure;
 namespace OpenBlade.Deployment.Tests;
 
 // Users-readable entries a standard user can still hold (#1028): read sharing
-// nothing, a byte-range lock, or an oplock it never acknowledges. No admission
-// open waits for the holder beyond a short bound: a hold on a trusted entry is
-// contention, which admission retries within its bound, and a hold on an
-// untrusted entry fences. A holder that acknowledges promptly is admitted.
+// nothing, a byte-range lock, or an oplock it never acknowledges. The lock
+// refuses no read (NativeEpochStreamTests). No admission open waits for the
+// holder beyond a short bound: a hold on a trusted entry is contention, which
+// admission retries within its bound, and a hold on an untrusted entry fences. A holder that acknowledges promptly is admitted.
 // The test token holds them; share, lock and oplock rules do not depend on who
 // holds the handle. Each test removes its own fixture.
 public sealed partial class ManagedMailboxCorrectionTests
@@ -28,8 +28,10 @@ public sealed partial class ManagedMailboxCorrectionTests
         var data = new TheoryData<string, string>();
         foreach (string entry in new[] { "root.bin", "current.bin", "frontier", "epoch-record", "package.exe", "agent.exe", "legacy-writer.lock" })
         {
-            foreach (string hold in new[] { "share-none", "byte-range", "oplock", "oplock-share-none" }) { data.Add(entry, hold); }
+            foreach (string hold in new[] { "share-none", "oplock", "oplock-share-none" }) { data.Add(entry, hold); }
         }
+        // The lock's own open shares nothing, so any other handle refuses it.
+        data.Add("legacy-writer.lock", "byte-range");
         foreach (string entry in new[] { "root", "epoch", "app" })
         {
             foreach (string hold in new[] { "share-none", "oplock-share-none" }) { data.Add(entry, hold); }
@@ -55,15 +57,36 @@ public sealed partial class ManagedMailboxCorrectionTests
             // A read-sharing oplock on a record lets the open start the break
             // it does not wait for; a holder that shares nothing, or the
             // writer lock's own share-none open, meets a sharing violation.
-            // A byte-range lock fails the read, which carries no Win32 code.
-            if (hold != "byte-range" || entry == "legacy-writer.lock")
-            {
-                int code = hold == "oplock" && entry != "legacy-writer.lock"
-                    ? NativeCustodyAdmission.OplockBreakInProgress : NativeCustodyAdmission.SharingViolation;
-                Assert.EndsWith("(Win32 error " + code.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")",
-                    NativeCustodyAdmission.Detail(error), StringComparison.Ordinal);
-            }
+            int code = hold == "oplock" && entry != "legacy-writer.lock"
+                ? NativeCustodyAdmission.OplockBreakInProgress : NativeCustodyAdmission.SharingViolation;
+            Assert.EndsWith("(Win32 error " + code.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")",
+                NativeCustodyAdmission.Detail(error), StringComparison.Ordinal);
             admit();
+        }
+        finally { RemoveFixture(files, root); }
+    }
+
+    // A user who locks every byte of an entry delays nothing: admission reads
+    // it on its first open.
+    [Theory]
+    [InlineData("root.bin")]
+    [InlineData("current.bin")]
+    [InlineData("frontier")]
+    [InlineData("epoch-record")]
+    [InlineData("package.exe")]
+    [InlineData("agent.exe")]
+    public void LockedEntryIsReadOnTheFirstOpen(string entry)
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        try
+        {
+            string path = HeldEntry(files, entry);
+            using (HoldEntry(path, "byte-range"))
+            {
+                Assert.ThrowsAny<IOException>(() => File.ReadAllBytes(path));
+                Assert.Null(HeldOpen(AdmissionOpen(files, entry, path)));
+            }
         }
         finally { RemoveFixture(files, root); }
     }
@@ -307,7 +330,7 @@ public sealed partial class ManagedMailboxCorrectionTests
                 return directory ? HoldDirectory(path, "share-none") : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
             case "byte-range":
                 var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                locked.Lock(0, 1);
+                locked.Lock(0, long.MaxValue);
                 return locked;
             case "oplock":
                 return new UnacknowledgedOplock(path);

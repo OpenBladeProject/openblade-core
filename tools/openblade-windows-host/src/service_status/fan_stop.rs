@@ -1,4 +1,4 @@
-//! Managed `FanStopStatus` and `FanStopSettings` on the v94 wire, for a
+//! Managed `FanStopStatus` and `FanStopSettings` on the v95 wire, for a
 //! composition that serves the Fan Stop requests while its guardian is
 //! unavailable (`service-fan-stop-v1`).
 //!
@@ -131,6 +131,24 @@ pub(crate) fn public_status() -> Value {
 }
 
 impl Snapshot {
+    /// Shows clients the Fan Stop status of the retained `observed` evidence
+    /// where this status has none of its own. A held, returning or fenced
+    /// status is published whatever the evidence, so it stays, as do the
+    /// user's settings and automation.
+    pub(super) fn show_fan_stop(&mut self, observed: &Self) {
+        let current = self.fan_stop_mut();
+        if current["unavailableReason"] != UNSUPPORTED_DEVICE {
+            return;
+        }
+        let Some(mut shown) = observed.feature_fields.get("fanStopStatus").cloned() else {
+            return;
+        };
+        for member in USER_MEMBERS {
+            shown[member] = current[member].clone();
+        }
+        *current = shown;
+    }
+
     fn fan_stop_mut(&mut self) -> &mut Value {
         self.feature_fields
             .entry("fanStopStatus")
@@ -293,6 +311,7 @@ impl Snapshot {
     /// overwrites every member it decides, so a status it already projected
     /// projects the same.
     pub(crate) fn with_fan_stop_guardian(mut self, guardian: &Guardian, evident: bool) -> Self {
+        self.project_retained_fan_stop(|observed| observed.with_fan_stop_guardian(guardian, true));
         let available = guardian.unavailable_reason == 0;
         let public = public_status();
         let status = self.fan_stop_mut();
@@ -372,10 +391,12 @@ impl Snapshot {
     /// applies only while nothing is held, Inactive or Automatic.
     pub(crate) fn with_fan_stop_can_stop(mut self, can_stop: bool) -> Self {
         self.set_fan_stop_can_stop(can_stop);
+        // Only `with_retained_fan_stop_offer` offers one on retained evidence.
+        self.project_retained_fan_stop(|observed| observed.with_fan_stop_can_stop(false));
         self
     }
 
-    fn set_fan_stop_can_stop(&mut self, can_stop: bool) {
+    pub(super) fn set_fan_stop_can_stop(&mut self, can_stop: bool) {
         let idle = [state::INACTIVE, state::AUTOMATIC].map(i64::from);
         if self
             .fan_stop_state()
@@ -393,11 +414,13 @@ impl Snapshot {
 
     /// The confirmed performance preset of a status that still carries its
     /// last thermal read: managed `ConfirmedState.Performance`. A status
-    /// whose read expired carries none.
+    /// whose read expired carries none, and neither does one that carries a
+    /// reviewed laptop's read (`reviewed_model`).
     pub(crate) fn confirmed_preset(&self) -> Option<i32> {
         let preset = self
             .confirmed_state
-            .as_ref()?
+            .as_ref()
+            .filter(|_| self.reviewed_model().is_none())?
             .get("performance")?
             .as_i64()?;
         i32::try_from(preset).ok()

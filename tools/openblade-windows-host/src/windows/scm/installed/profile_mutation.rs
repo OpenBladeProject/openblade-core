@@ -109,9 +109,12 @@ impl Runtime {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {
-                return blocked(format!(
-                    "Saved configuration or the current session is unavailable: {error}"
-                ));
+                return Ok(Updated::refused(self.refused_capture(
+                    reader,
+                    (&sid, caller.session),
+                    "Saved configuration or the current session is unavailable",
+                    &error,
+                )));
             }
         };
         let Saveable { storage, fresh, .. } = saveable;

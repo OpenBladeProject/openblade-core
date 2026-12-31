@@ -7,6 +7,8 @@
 use super::*;
 use openblade_domain::power_setting::{PBT_POWERSETTINGCHANGE, PowerSetting};
 
+#[path = "request_triggers_battery.rs"]
+mod battery;
 #[cfg(feature = "service-thermal-convergence-v1")]
 #[path = "thermal_convergence_loop.rs"]
 mod convergence_loop;
@@ -24,6 +26,9 @@ mod gpu_tuning_restore;
 #[cfg(feature = "service-hyperboost-v1")]
 #[path = "hyperboost_lifecycle.rs"]
 mod hyperboost_lifecycle;
+#[cfg(feature = "service-lighting-restore-v1")]
+#[path = "request_triggers_lighting.rs"]
+mod lighting;
 #[cfg(feature = "service-power-observation-v1")]
 #[path = "power_class.rs"]
 mod power_class;
@@ -842,7 +847,10 @@ async fn a_competing_controller_drops_the_cause_and_owes_nothing_after_it_leaves
     rig.custody.controller.store(true, Ordering::Release);
     unplug(&rig);
     tick(&rig).await;
-    assert_eq!((captures(&rig), writes(&rig)), (captured + 1, written));
+    // The lighting half reads whether the user's override policy lets it
+    // light the keyboard beside the controller, from its own capture.
+    let captured = captured + 1 + usize::from(cfg!(feature = "service-lighting-restore-v1"));
+    assert_eq!((captures(&rig), writes(&rig)), (captured, written));
     assert_eq!(owed(&rig), None);
     rig.custody.controller.store(false, Ordering::Release);
     power_notice(&rig);
@@ -850,7 +858,7 @@ async fn a_competing_controller_drops_the_cause_and_owes_nothing_after_it_leaves
     unlock(&rig);
     age(&rig, pace());
     tick(&rig).await;
-    assert_eq!((captures(&rig), writes(&rig)), (captured + 1, written));
+    assert_eq!((captures(&rig), writes(&rig)), (captured, written));
     let renewed = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
     assert_eq!(renewed["result"], json!({"status":0,"message":RENEWED}));
     assert_eq!(writes(&rig), written);
@@ -891,6 +899,30 @@ async fn a_returning_console_user_is_activated_again_with_every_class_owed() {
     tick(&rig).await;
     assert!(captures(&rig) > captured);
     assert_eq!(owed(&rig), None);
+    rig.stop().await;
+}
+
+/// A console user whose saved configuration is refused is told so by the
+/// first observation, before any request, and nothing is written.
+#[tokio::test]
+async fn a_refused_configuration_shows_at_the_activation() {
+    let files = files_with_game(json!({"pluggedIn":{"performance":2}}));
+    files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    let rig = rig_at(files, 0);
+    // A tick publishes into the status feed, which the first status read opens.
+    rig.get().await;
+    wired(&rig).await;
+    let status = observe(&rig, 1).await["status"].clone();
+    assert!(
+        status["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("OpenBlade preserved an unsupported or invalid")),
+        "{status}"
+    );
+    assert_eq!(writes(&rig), 0);
     rig.stop().await;
 }
 
@@ -1284,7 +1316,7 @@ async fn the_console_users_activation_applies_its_profile_once() {
 async fn observe(rig: &Rig, n: u8) -> Value {
     rig.get().await;
     let observed = rig
-        .request(json!({"operation":"observeState","version":94,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":95,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(observed["success"], true, "{observed}");
     rig.get().await

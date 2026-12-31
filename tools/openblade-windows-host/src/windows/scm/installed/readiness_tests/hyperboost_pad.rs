@@ -65,7 +65,7 @@ async fn owned_without_pad() -> (Rig, Handle) {
 /// The pad's own backend finds it in `connection`.
 async fn report_pad(rig: &Rig, pad: &Handle, connection: Connection) {
     pad.pad().connection = connection;
-    rig.request(json!({"operation":"readCoolingPadStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-0000000000aa"}))
+    rig.request(json!({"operation":"readCoolingPadStatus","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-0000000000aa"}))
         .await;
     let shared = rig.runtime.cooling_pad().unwrap().shared().status();
     assert_eq!(shared.connection, connection);
@@ -79,10 +79,18 @@ fn due(rig: &Rig) -> Option<Instant> {
     let session = rig.runtime.pad_session_for_tests().borrow();
     session.as_ref().map(|session| session.due)
 }
-/// Ends the pause between two attempts, where there is a session to end.
-fn make_due(rig: &Rig) {
+/// Ends the pause between two attempts, where there is a session to end, but
+/// not the wait after one the device did not answer.
+fn end_retry_pause(rig: &Rig) {
     if let Some(session) = &mut *rig.runtime.pad_session_for_tests().borrow_mut() {
         session.due = Instant::now();
+    }
+}
+/// Ends both.
+fn make_due(rig: &Rig) {
+    end_retry_pause(rig);
+    if let Some(session) = &mut *rig.runtime.pad_session_for_tests().borrow_mut() {
+        session.spacing = Default::default();
     }
 }
 /// The next tick after the pause between two attempts.
@@ -204,6 +212,37 @@ async fn a_pad_that_left_ends_the_session_it_was_needed_for() {
     rig.stop().await;
 }
 
+/// The exit to Balanced names no console user, so the fans are returned as the
+/// preset is: by the same tick's reconciliation, saved manual fans included.
+#[tokio::test]
+async fn a_pad_that_left_returns_the_saved_manual_fans() {
+    let (rig, pad) = owned_with_pad().await;
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["fans"] = json!(1);
+    let saved = rig.request(update(4, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+    pad_leaves(&rig, &pad).await;
+    let (rows, from) = (journal(&rig).len(), sent(&rig));
+    retried(&rig).await;
+    assert_eq!(
+        mode_setters(&rig, from),
+        [
+            BALANCED_PAIR.map(|p| p.to_vec()).to_vec(),
+            vec![vec![1, 1, 2, 0], vec![1, 2, 2, 0]],
+            vec![vec![1, 1, 2, 1], vec![1, 2, 2, 1]],
+        ]
+        .concat()
+    );
+    assert_eq!(rows_after(&rig, rows)[..6], EXIT_ROWS);
+    assert_eq!(journal(&rig).last().unwrap()["progress"], 30);
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
+    assert!(!owns(&rig) && !pending(&rig));
+    assert_eq!(owed(&rig), None);
+    rig.origin.stop();
+    let _ = rig.source.lock().await.drain().await;
+}
+
 /// Managed's exit reads no console session, so a locked one exits too, where
 /// no capture of the console user would authorize. The status shows it at
 /// once. The laptop stays in Balanced, since the saved intent needs that
@@ -312,7 +351,6 @@ async fn an_entry_of_an_earlier_process_is_left_on() {
     let files = entered.files.clone();
     entered.stop_in_hyperboost().await;
     let rig = restarted_at(files, SELECTOR_HYPERBOOST).await;
-    rig.custody.generation.store(8, Ordering::Release);
     let pad = compose_pad(&rig);
     pad_leaves(&rig, &pad).await;
     let (rows, before) = (journal(&rig).len(), writes(&rig));
@@ -322,6 +360,7 @@ async fn an_entry_of_an_earlier_process_is_left_on() {
     rig.runtime.pad_session_for_tests().replace(Some(Session {
         entry: rig.storage.hyperboost_owner().unwrap().request,
         due: Instant::now(),
+        spacing: Default::default(),
     }));
     tick(&rig).await;
     assert_eq!(due(&rig), None);
@@ -699,4 +738,44 @@ async fn the_left_pad_scope_admits_only_the_restore() {
     assert!(!reaches_the_lane(&rig, scope, false).await);
     assert!(reaches_the_lane(&rig, scope, true).await);
     assert_eq!(sent(&rig), from);
+}
+
+/// While its preread gets no reply, the exit waits up to 15 s between two
+/// tries, whatever its own pause says. An answered read ends the wait.
+#[tokio::test]
+async fn an_exit_the_device_does_not_answer_waits_up_to_fifteen_seconds() {
+    let (rig, pad) = owned_with_pad().await;
+    pad_leaves(&rig, &pad).await;
+    let silence = |getters| rig.port.state.lock().unwrap().silent = getters;
+    // A try, and no waiting tick, sets when the next one is due.
+    let tried = || due(&rig).is_some_and(|due| due > Instant::now());
+    let run = async || {
+        end_retry_pause(&rig);
+        tick(&rig).await;
+    };
+    let before = writes(&rig);
+    silence(vec![(13, 0x82, 0)]);
+    frozen(&rig.port, async {
+        for wait in [1, 2, 4, 8, 15, 15] {
+            run().await;
+            assert!(tried(), "{wait}");
+            tokio::time::advance(Duration::from_millis(wait * 500)).await;
+            run().await;
+            assert!(!tried(), "{wait}");
+            tokio::time::advance(Duration::from_millis(wait * 500)).await;
+        }
+        run().await;
+        run().await;
+        assert!(!tried());
+    })
+    .await;
+    assert!(owns(&rig));
+    assert_eq!(writes(&rig), before);
+    silence(vec![]);
+    let answered = rig.observe(Duration::from_secs(4)).await.unwrap();
+    assert!(answered.is_some());
+    run().await;
+    assert!(!owns(&rig));
+    assert_eq!(due(&rig), None);
+    rig.stop().await;
 }

@@ -36,7 +36,7 @@
 //!   check before the first row (`ExitPermit::resolve`).
 //! - The recipe is paced before its first row to the cleanup's deadline
 //!   (`Pace::covers_before_rows`), so one that cannot fit writes nothing.
-//!   A suspend's exit must fit with `SUSPEND_MARGIN` to spare.
+//!   An exit at a suspend or a Stop must fit with `EXIT_MARGIN` to spare.
 //! - Nothing is replayed. A setter that may have been submitted leaves its
 //!   row unsettled, which fences every later write, this exit included.
 //! - A suspend or Stop that arrives once the first setter's intent is being
@@ -50,6 +50,15 @@
 //!   origin trust. It ends by its own deadline, the suspend window
 //!   (`Lifecycle::in_flight_fence`) or its share of the Stop drain
 //!   (`Runtime::join_hyperboost_exit`), whichever is first.
+//!
+//! A refused saved configuration refuses none of this
+//! (`Storage::refused`): the exit reads the journal and no saved setting, so
+//! it restores the same Balanced with Automatic fans. Managed exits then too
+//! (`!ConfigurationIsAdmitted && !ownedLifecycleRestore`, 6983) and restores
+//! the entry's own journaled intent, or `BalancedAutomatic` where it holds
+//! none (7147-7149); native's journal holds no such intent. When the journal
+//! itself cannot be read, nothing is exited and a Stop reports it
+//! (`CleanupExit::Unknown`).
 //!
 //! The rows are journaled for the session that entered, which the owning
 //! entry row names (`Storage::hyperboost_owner`): the Service has no caller
@@ -82,18 +91,22 @@ fn admits_entry(scope: CleanupScope, entered: &str, current: &str) -> bool {
 
 /// The journal step name of a cleanup exit (`triggers::step_id`).
 const CLEANUP_STEP: &str = "hyperboost-cleanup";
-/// What an exit at a suspend must have to spare of its window: one slow
-/// exchange, with a transfer that takes all it is allowed, and one journal row.
+/// What an exit at a suspend or a Stop must have to spare of its time. It is
+/// a chosen allowance, not a bound of anything the executor enforces: 80 ms
+/// for one slower exchange (50 ms of transfer and its 30 ms settle) and 25 ms
+/// for one slower journal row. A mutation's transfer is limited by the job's
+/// deadline alone, and the pace already charges what an exchange and a row
+/// measured, so an exit that slows by more than this still ends unsettled.
+///
 /// The pace check before the first setter's intent charges the rest of the
 /// recipe at what it measured, so a journal or device that slows after it
-/// ends the exit at its deadline between its rows. That is worse here than a
-/// refusal: the unsettled row fences every later thermal write and leaves the
-/// next start recovery-only, while a refused exit leaves HyperBoost owned and
-/// its off works after the resume.
-#[cfg(feature = "service-keyboard-driver-mode-v1")]
-const SUSPEND_MARGIN: std::time::Duration = crate::discovery::performance::TRANSFER
-    .saturating_add(openblade_protocol::feature_report::SETTLE)
-    .saturating_add(keyboard::REPLACE_FLOOR);
+/// ends the exit at its deadline between its rows. That is worse than a
+/// refusal at both boundaries. The unsettled row fences every later thermal
+/// write and leaves every later process of the generation recovery-only
+/// (`owner_continuity`). A refused exit leaves HyperBoost owned over a settled
+/// journal: its off works after the resume, or in the next process, which
+/// still writes. A Stop fails and reports either one.
+const EXIT_MARGIN: std::time::Duration = std::time::Duration::from_millis(105);
 
 /// How one cleanup exit of owned HyperBoost ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +114,7 @@ pub(in super::super::super) enum CleanupExit {
     /// Nothing to exit: no HyperBoost probes, no store captured in this
     /// process, its journal does not leave HyperBoost owned, or a reading
     /// since the entry showed firmware out of HyperBoost and the journal
-    /// could not record that here. Nothing was read from firmware or
-    /// submitted.
+    /// could not record that here. Nothing was submitted.
     NotOwned,
     /// HyperBoost is off by the exit's own readback of Balanced with
     /// Automatic fans.
@@ -123,6 +135,11 @@ pub(in super::super::super) enum CleanupExit {
     /// submitted unconfirmed, or an earlier row already fenced the store.
     /// Nothing more is written and nothing is replayed.
     Unresolved,
+    /// The journal could not be read, beside a refused configuration
+    /// (`Storage::ownership_unknown`) or at a Stop before any capture, and no
+    /// reading showed firmware out of HyperBoost: whether native owns one is
+    /// not known. Nothing was read from firmware or sent.
+    Unknown,
 }
 
 /// The exit's permit. It holds the cleanup admission and can journal one row
@@ -199,12 +216,14 @@ impl Permit for ExitPermit {
     fn append_pace(&self) -> Option<std::time::Duration> {
         self.storage.append_pace()
     }
-    // The suspend's own exit only: at a Stop a refused exit fails the Stop just
-    // as an unsettled one does, and a display-off's exit has seconds.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    // The two boundaries whose time is short. The Stop's exit runs last in its
+    // drain, so the margin takes nothing from the keyboard or the fans. The
+    // exits at a display-off and of a pad that left have seconds.
     fn reserve(&self) -> std::time::Duration {
         match self.cleanup.scope() {
-            CleanupScope::LowPower { .. } => SUSPEND_MARGIN,
+            CleanupScope::OwnedStop => EXIT_MARGIN,
+            #[cfg(feature = "service-keyboard-driver-mode-v1")]
+            CleanupScope::LowPower { .. } => EXIT_MARGIN,
             _ => std::time::Duration::ZERO,
         }
     }
@@ -252,11 +271,13 @@ impl Permit for ExitPermit {
         // Ownership is read again under the job: only HyperBoost the journal
         // still says native owns is exited, and no row follows an unsettled
         // one.
-        let left = self
-            .drift
-            .lock()
-            .map_or(true, |drift| drift.left_hyperboost());
-        if left || self.storage.pending() || !self.storage.owns_hyperboost() {
+        let owned = self.storage.hyperboost_entry().is_some_and(|entry| {
+            !self
+                .drift
+                .lock()
+                .map_or(true, |drift| drift.left_entry(&entry))
+        });
+        if !owned || self.storage.pending() {
             return Ok(None);
         }
         // Firmware already out of HyperBoost ends the ownership on this
@@ -402,26 +423,38 @@ impl Runtime {
         // Nothing is verified before there is an exit to make: a Stop with
         // nothing owned reports no failure of its own, as the fan handback
         // returns before its checks when no fan is owned.
+        // Without a capture no admission has held to exit anything, and a Stop
+        // reports what the durable journal says an earlier process left on.
         let Some(storage) = self.captured.borrow().clone() else {
+            if scope != CleanupScope::OwnedStop || self.left_hyperboost() {
+                return Ok(CleanupExit::NotOwned);
+            }
+            return Ok(match reader.journal_owns_hyperboost() {
+                None => CleanupExit::Unknown,
+                Some(true) => CleanupExit::Refused,
+                Some(false) => CleanupExit::NotOwned,
+            });
+        };
+        if self.hyperboost_unknown(&storage) {
+            return Ok(CleanupExit::Unknown);
+        }
+        let Some(entry) = storage.hyperboost_entry() else {
             return Ok(CleanupExit::NotOwned);
         };
-        if !storage.owns_hyperboost() {
-            return Ok(CleanupExit::NotOwned);
-        }
         // A reading since the entry showed firmware out of HyperBoost
         // (`Tracker::left_hyperboost`), so nothing is owned whatever
-        // firmware shows now: nothing is read or exited, and the outcome is
-        // the unowned one. Only the journal still names the entry; it is
-        // settled when this admission allows the rows. As managed does
-        // (ServiceControlRuntime.cs 13257-13290), this is decided before the
-        // refusals below, which stop only an exit.
-        let contradicted = self.left_hyperboost();
+        // firmware shows now: nothing is read or exited, and only the journal
+        // is settled. As managed does (ServiceControlRuntime.cs 13257-13290),
+        // this is decided before the refusals below, which stop only an exit.
+        if self.left_entry(&entry) {
+            return self.settle_exited_cleanup(mailbox, deadline);
+        }
         // Managed exits through `SetHyperBoostCoreAsync(enabled: false)`,
         // which returns Blocked while the guardian startup requires recovery
         // (6909), before it reads or writes: at Stop (13294) and at a
         // low-power boundary alike. Nothing is read or sent, and the journal
         // keeps the ownership for the next start.
-        if !contradicted && reader.fan_stop_fenced() {
+        if reader.fan_stop_fenced() {
             return Ok(CleanupExit::Refused);
         }
         // After the guardian it returns Blocked while a one-shot
@@ -429,29 +462,25 @@ impl Runtime {
         // `laptopControlExecutor.RequiresReconciliation`), at every boundary:
         // no other write follows one that may have been submitted until a
         // read settles it.
-        if !contradicted && reader.laptop_control_pause().is_some() {
+        if reader.laptop_control_pause().is_some() {
             return Ok(CleanupExit::Refused);
         }
-        let exit = self
-            .exit_recorded_hyperboost(reader, scope, deadline, (storage, probes), contradicted)
-            .await?;
-        Ok(if contradicted && exit != CleanupExit::Settled {
-            CleanupExit::NotOwned
-        } else {
-            exit
-        })
+        self.exit_recorded_hyperboost(mailbox, scope, deadline, (storage, probes))
+            .await
     }
 
-    /// `exit_owned_hyperboost_held` once the history shows an owned entry.
-    /// `contradicted` only settles the journal.
+    /// `exit_owned_hyperboost_held` once the history shows an owned entry no
+    /// reading contradicted.
     async fn exit_recorded_hyperboost(
         &self,
-        reader: &super::super::super::mailbox_read::ReadSource,
+        mailbox: &MailboxSource,
         scope: CleanupScope,
         deadline: Instant,
         (storage, probes): (Arc<Storage>, Probes),
-        contradicted: bool,
     ) -> io::Result<CleanupExit> {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(CleanupExit::NotOwned);
+        };
         if storage.pending() {
             return Ok(CleanupExit::Unresolved);
         }
@@ -483,9 +512,6 @@ impl Runtime {
             in_flight: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         });
-        if contradicted {
-            return self.settle_exited_cleanup(&permit, deadline);
-        }
         if !admits_entry(scope, &entered.owner, &permit.owner) {
             return Ok(CleanupExit::NotOwned);
         }
@@ -529,7 +555,7 @@ impl Runtime {
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?
                 .leave_hyperboost();
-            return self.settle_exited_cleanup(&permit, deadline);
+            return self.settle_exited_cleanup(mailbox, deadline);
         }
         Ok(
             if triggers::submission_possible(&storage, &permit.request) {
@@ -538,6 +564,13 @@ impl Runtime {
                 CleanupExit::Refused
             },
         )
+    }
+
+    /// Whether native may own a HyperBoost its unread journal cannot confirm.
+    /// A reading that showed firmware out of HyperBoost leaves nothing in
+    /// doubt.
+    fn hyperboost_unknown(&self, storage: &Storage) -> bool {
+        storage.ownership_unknown() && !self.left_hyperboost()
     }
 
     /// The diagnostics line of an exit no request asked for.
@@ -553,13 +586,13 @@ impl Runtime {
     }
 
     /// The read-only settlement of a cleanup exit whose fresh reading, or an
-    /// earlier one, found firmware out of HyperBoost: the journal records
-    /// the exit's HyperBoost row Prepared and KnownNotSubmitted, under the
-    /// same cleanup admission, authorized again, and only before the
-    /// deadline. Without either the journal keeps the entry for a later
-    /// exit to settle. Nothing is owned in either case, since the reading
-    /// ended the ownership for this process, so an unrecorded end is
-    /// `NotOwned` and never a HyperBoost the Stop left on.
+    /// earlier one, found firmware out of HyperBoost
+    /// (`Runtime::settle_ownership`), before the deadline. Nothing is owned
+    /// whether or not the journal records it, since the reading ended the
+    /// ownership for this process, so an unrecorded end is `NotOwned` and never
+    /// a HyperBoost the Stop left on. A Stop that ends so leaves its drain
+    /// record beside the entry, and the next start does not take it over
+    /// (`continuity::hyperboost_disowned`).
     ///
     /// Unlike the battery boundary's settlement (`Runtime::settle_exited`),
     /// the reading does not become OpenBlade's own. No transition follows it
@@ -569,28 +602,15 @@ impl Runtime {
     /// left stays an external change for the next reconciliation to compare.
     fn settle_exited_cleanup(
         &self,
-        permit: &ExitPermit,
+        mailbox: &MailboxSource,
         deadline: Instant,
     ) -> io::Result<CleanupExit> {
-        let storage = &permit.storage;
-        if Instant::now() >= deadline || storage.pending() || storage.outstanding_fan() {
-            return Ok(CleanupExit::NotOwned);
-        }
-        permit.cleanup.verify_health()?;
-        if permit.authorize().is_none() {
-            return Ok(CleanupExit::NotOwned);
-        }
-        match storage.settle_hyperboost(
-            &permit.request,
-            &permit.owner,
-            permit.caller_pid,
-            permit.session,
-            Some(permit.cleanup.scope()),
-        ) {
-            Ok(()) => Ok(CleanupExit::Settled),
-            Err(error) if is_fatal_admission(&error) => Err(error),
-            Err(_) => Ok(CleanupExit::NotOwned),
-        }
+        let recorded = Instant::now() < deadline && self.settle_ownership(mailbox)?;
+        Ok(if recorded {
+            CleanupExit::Settled
+        } else {
+            CleanupExit::NotOwned
+        })
     }
 
     /// Stop's wait for an exit a display-off, a suspend or a pad that left
@@ -612,7 +632,8 @@ impl Runtime {
     /// Owned Stop's exit of owned HyperBoost, paced to `deadline`, what is
     /// left of the source drain. An exit that did not leave HyperBoost fails
     /// the Stop as an unconfirmed fan handback does, so it is reported; the
-    /// ownership stays in the journal for the next start.
+    /// ownership stays in the journal for the next start, if this process had
+    /// the write lease.
     pub(in super::super::super) async fn stop_hyperboost(
         &self,
         mailbox: &MailboxSource,
@@ -626,21 +647,36 @@ impl Runtime {
             CleanupExit::Unresolved => Err(io::Error::other(
                 "Owned HyperBoost was not exited at Stop: a thermal submission remains unresolved; evidence is retained.",
             )),
-            CleanupExit::Exhausted | CleanupExit::Refused => Err(io::Error::other(
-                "Owned HyperBoost was not exited at Stop; its ownership is retained.",
+            CleanupExit::Exhausted | CleanupExit::Refused => {
+                // Without the lease the next start leaves the entry alone
+                // (`continuity::hyperboost_disowned`).
+                let leased =
+                    matches!(mailbox, MailboxSource::Reader(reader) if reader.mutation_activated());
+                Err(io::Error::other(if leased {
+                    "Owned HyperBoost was not exited at Stop; its ownership is retained."
+                } else {
+                    "Owned HyperBoost was not exited at Stop. This session had no write access, so the next start leaves it on: turn it off yourself."
+                }))
+            }
+            CleanupExit::Unknown => Err(io::Error::other(
+                "HyperBoost was not exited at Stop: the journal that says whether OpenBlade turned it on can't be read; evidence is retained.",
             )),
         }
     }
 
     /// Owned Stop after origin loss, which cannot authorize the exit.
-    pub(in super::super::super) fn refuse_stop_hyperboost(&self) -> io::Result<()> {
-        if self.hyperboost.get().is_some()
-            && self
-                .captured
-                .borrow()
-                .as_ref()
-                .is_some_and(|storage| self.owns_hyperboost(storage))
-        {
+    pub(in super::super::super) fn refuse_stop_hyperboost(
+        &self,
+        mailbox: &MailboxSource,
+    ) -> io::Result<()> {
+        let owed = match (&*self.captured.borrow(), mailbox) {
+            (Some(storage), _) => self.owns_hyperboost(storage) || self.hyperboost_unknown(storage),
+            (None, MailboxSource::Reader(reader)) => {
+                !self.left_hyperboost() && reader.journal_owns_hyperboost() != Some(false)
+            }
+            _ => false,
+        };
+        if self.hyperboost.get().is_some() && owed {
             Err(io::Error::other(
                 "Unexpected origin loss cannot authorize the owned HyperBoost exit.",
             ))

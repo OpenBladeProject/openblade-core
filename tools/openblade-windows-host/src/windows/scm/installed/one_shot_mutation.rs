@@ -98,10 +98,11 @@
 //! - The caller must control the active interactive session, as every
 //!   native mutation requires (`ACTIVE_USER`).
 //! - The record is the owner custody's `laptop-control-pending.json`
-//!   (`laptop_pending_store`), not managed's `ProgramData\OpenBlade` file, in
-//!   managed's document format. Managed does not read it at handback, and
-//!   the native handback document has no family for it, so packaging refuses
-//!   the feature (`native_package`).
+//!   (`laptop_pending_store`), not managed's `ProgramData\OpenBlade` file. Its
+//!   document is managed's with one more member: each entry names the owner
+//!   run that made the request, so that what a handback gave to managed is
+//!   never given again after a later native version was installed. Packaging
+//!   refuses the feature (`native_package`).
 //! - A one-shot request also reconciles the record read-only before its
 //!   refusal, as the lighting doubt latch does; managed's request replies
 //!   the pending message without reading.
@@ -119,9 +120,10 @@
 //!   waiting to apply (ServiceControlRuntime.cs 17943-17946); with profile
 //!   triggers, the lifecycle tick applies a power change the pause parked
 //!   once it clears (`Pending::paused`).
-//! - Native observation reads none of the three getters outside its
-//!   reconciliation of a pending record, so their status members are what
-//!   one-shot requests and reconciliations read.
+//!
+//! The three getters are also read by the ordinary observation
+//! (`mailbox_read::control_readings`), which publishes their values and
+//! settles no record.
 //!
 //! A paused write is refused before its intent is stored, in managed's
 //! order: `ApplyScopedIntentAsync` refuses at ServiceControlRuntime.cs 15176
@@ -136,6 +138,8 @@ use crate::{
         ObservedPerformance, OneShotJob, OneShotStep, ReadAdmission,
         mutation::{Permit, Settlement},
     },
+    installed::readiness::thermal_storage::{QUARANTINE_BLOCKED, is_configuration_refused},
+    native_owner_record::hex,
     service_status::Snapshot,
 };
 use openblade_domain::thermal_mutation::{Destination, Progress};
@@ -216,22 +220,32 @@ impl Requested {
     }
 }
 
-/// Managed `LaptopControlPendingEntry`.
+/// Managed `LaptopControlPendingEntry` and the run that made the request.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Entry {
     requested: Requested,
     #[serde(default)]
     reconciliation_required: bool,
+    /// The Active owner nonce of that run. An answer or a restore keeps it.
+    owner: String,
 }
 
 impl Entry {
     /// The intent saved before the setter. Managed saves a write-only
     /// control's as advisory: no readback can ever resolve it.
-    fn write_ahead(setting: Setting) -> Self {
+    fn write_ahead(setting: Setting, owner: String) -> Self {
         Self {
             requested: Requested::of(setting),
             reconciliation_required: setting.readable().is_some(),
+            owner,
+        }
+    }
+    /// The tombstone of a request whose reading differed.
+    fn answered(self) -> Self {
+        Self {
+            reconciliation_required: false,
+            ..self
         }
     }
     /// Managed `LaptopControlPendingEntry.IsWriteOnly`: no getter reads the
@@ -246,6 +260,11 @@ impl Entry {
     }
 }
 
+/// The version of a document whose entries name their owner. Managed's own
+/// is 1. A later format takes a new version and a new
+/// `laptop-control-record-v*` feature, by which Setup knows what a build reads.
+const VERSION: i32 = 2;
+
 /// Managed `LaptopControlPendingDocument`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "PascalCase")]
@@ -259,7 +278,7 @@ struct Document {
 impl Document {
     fn new(entries: Vec<Entry>) -> Self {
         Self {
-            version: 1,
+            version: VERSION,
             machine: machine(),
             identity: IDENTITY.into(),
             entries,
@@ -342,16 +361,23 @@ fn parse(bytes: &[u8]) -> Option<Document> {
         .collect();
     controls.sort_unstable();
     controls.dedup();
-    (document.version == 1
+    (document.version == VERSION
         && bounded(&document.machine)
         && bounded(&document.identity)
         && document.entries.len() <= 4
         && document
             .entries
             .iter()
-            .all(|e| e.requested.setting().is_some())
+            .all(|e| e.requested.setting().is_some() && hex(&e.owner, 64))
         && controls.len() == document.entries.len())
     .then_some(document)
+}
+
+/// The owner of each entry of the record `bytes` hold, `None` when this
+/// Service does not read them as one.
+pub(in super::super) fn owners(bytes: &[u8]) -> Option<Vec<String>> {
+    let entries = parse(bytes)?.entries;
+    Some(entries.into_iter().map(|entry| entry.owner).collect())
 }
 
 /// Why the record `read` returned pauses control writes: managed
@@ -382,7 +408,7 @@ struct Known {
 struct Orphan {
     known: Known,
     permit: Arc<OneShotPermit>,
-    setting: Setting,
+    claim: Entry,
     retained: Vec<Entry>,
 }
 
@@ -565,22 +591,19 @@ fn readable_of(entry: &Entry) -> Option<Readable> {
 
 /// Managed `ExecuteAsync`'s completion save after an acknowledged setter:
 /// the claimed `intent` is replaced by the entries `retained` beside it,
-/// with a tombstone when `readback` differs from `setting`, and no entry
+/// with a tombstone when `readback` differs from `claim`, and no entry
 /// when it matches or the write-only indicator was acknowledged. Returns
 /// why the completion could not be saved; only fatal admission evidence is
-/// an error.
+/// an error. `claim` is the entry of `setting` in `intent`.
 fn complete(
     custody: &Arc<dyn super::ReadCustody>,
     intent: &[u8],
     mut retained: Vec<Entry>,
-    setting: Setting,
+    claim: Entry,
     readback: Option<Setting>,
 ) -> io::Result<Result<(), String>> {
-    if readback.is_some_and(|value| value != setting) {
-        retained.push(Entry {
-            requested: Requested::of(setting),
-            reconciliation_required: false,
-        });
+    if readback.is_some() && readback != claim.requested.setting() {
+        retained.push(claim.answered());
     }
     let next = Document::new(retained).bytes()?;
     Ok(match custody.laptop_pending_replace(Some(intent), &next) {
@@ -694,6 +717,9 @@ impl Runtime {
         let (storage, fresh) = match self.capture(&sid, caller.session, custody.clone()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) if is_configuration_refused(&error) => {
+                return Ok(OneShotReply::refused(QUARANTINE_BLOCKED));
+            }
             Err(_) => return Ok(OneShotReply::refused(UNAVAILABLE)),
         };
         fresh.verify_health()?;
@@ -762,7 +788,9 @@ impl Runtime {
         } else {
             loaded
         };
-        let claim = Entry::write_ahead(setting);
+        // The nonce of the run that this request opens or finds open: the
+        // owner Store refuses the claim if it is not.
+        let claim = Entry::write_ahead(setting, custody.laptop_pending_owner()?);
         let retained: Vec<Entry> = document
             .entries
             .iter()
@@ -771,7 +799,7 @@ impl Runtime {
             .collect();
         let blocks_writes = claim.blocks_writes();
         let mut entries = retained.clone();
-        entries.push(claim);
+        entries.push(claim.clone());
         let intent = Document::new(entries).bytes()?;
         if intent.len() > MAX_BYTES {
             return Ok(Executed::blocked(load.pending_message()));
@@ -810,7 +838,7 @@ impl Runtime {
         *self.one_shot.orphan.borrow_mut() = Some(Orphan {
             known: known.clone(),
             permit: permit.clone(),
-            setting,
+            claim: claim.clone(),
             retained: retained.clone(),
         });
         let result = reader.mutate(permit.clone(), deadline).await;
@@ -882,7 +910,7 @@ impl Runtime {
                     _ => None,
                 };
                 let matches = readback.is_none_or(|value| value == setting);
-                match complete(&custody, &intent, retained, setting, readback)? {
+                match complete(&custody, &intent, retained, claim, readback)? {
                     Ok(()) if matches => Executed {
                         outcome: Outcome {
                             status: APPLIED,
@@ -1188,7 +1216,7 @@ impl Runtime {
                 self.publish_one_shot(reader, &[])?;
                 return Ok(());
             }
-            OneShotStep::Acknowledged if orphan.setting.readable().is_none() => None,
+            OneShotStep::Acknowledged if orphan.claim.write_only() => None,
             OneShotStep::Read(value) => Some(value),
             _ => return Ok(()),
         };
@@ -1198,7 +1226,7 @@ impl Runtime {
             &custody,
             &orphan.known.intent,
             orphan.retained,
-            orphan.setting,
+            orphan.claim,
             readback,
         )?;
         let readings: Vec<Setting> = readback.into_iter().collect();
@@ -1299,10 +1327,7 @@ impl Runtime {
             };
             entries.retain(|e| e != pending);
             if pending.requested.setting() != Some(*value) {
-                entries.push(Entry {
-                    requested: pending.requested.clone(),
-                    reconciliation_required: false,
-                });
+                entries.push(pending.clone().answered());
             }
         }
         if entries != document.entries {
@@ -1358,10 +1383,22 @@ impl Runtime {
 }
 
 #[cfg(test)]
+#[path = "one_shot_handback_tests.rs"]
+mod handback_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn entry(control: i32, enabled: Option<bool>, mode: Option<i32>, pending: bool) -> Entry {
+    /// The owner nonce that native-handback-record-v2.json lists.
+    const OWNER: &str = "7777777777777777777777777777777777777777777777777777777777777777";
+
+    pub(super) fn entry(
+        control: i32,
+        enabled: Option<bool>,
+        mode: Option<i32>,
+        pending: bool,
+    ) -> Entry {
         Entry {
             requested: Requested {
                 control,
@@ -1369,15 +1406,25 @@ mod tests {
                 function_key_mode: mode,
             },
             reconciliation_required: pending,
+            owner: OWNER.into(),
         }
     }
 
-    /// The document as managed `JsonSerializer.SerializeToUtf8Bytes` writes
-    /// it, and managed's load validation.
+    /// Setup knows by the name alone which build reads the record
+    /// (NativeOwnerStagedRecord.cs), so a new version needs a new name.
     #[test]
-    fn the_record_is_managed_document_format_and_validation() {
+    fn the_format_feature_names_the_record_version() {
+        let cargo = include_str!("../../../../Cargo.toml");
+        let name = format!("laptop-control-record-v{VERSION} = []");
+        assert!(cargo.lines().any(|line| line == name));
+    }
+
+    /// The document as managed `JsonSerializer.SerializeToUtf8Bytes` writes
+    /// it, with each entry's owner, and managed's load validation.
+    #[test]
+    fn the_record_is_managed_document_with_owners_and_its_validation() {
         let document = Document {
-            version: 1,
+            version: 2,
             machine: "PC".into(),
             identity: IDENTITY.into(),
             entries: vec![
@@ -1388,21 +1435,26 @@ mod tests {
         let bytes = document.bytes().unwrap();
         assert_eq!(
             String::from_utf8(bytes.clone()).unwrap(),
-            r#"{"Version":1,"Machine":"PC","Identity":"RZ09-0581|1532:02E0","Entries":[{"Requested":{"Control":0,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":true},{"Requested":{"Control":1,"Enabled":null,"FunctionKeyMode":1},"ReconciliationRequired":false}]}"#
+            r#"{"Version":2,"Machine":"PC","Identity":"RZ09-0581|1532:02E0","Entries":[{"Requested":{"Control":0,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":true,"Owner":"OWNER"},{"Requested":{"Control":1,"Enabled":null,"FunctionKeyMode":1},"ReconciliationRequired":false,"Owner":"OWNER"}]}"#
+                .replace("OWNER", OWNER)
         );
         let load = Load::from(Ok(Some(bytes))).unwrap();
         assert_eq!(load.document, Some(document));
         assert!(load.requires_reconciliation());
         assert_eq!(load.pending_message(), PENDING);
         for invalid in [
-            r#"{"Version":2,"Machine":"PC","Identity":"x","Entries":[]}"#,
-            r#"{"Version":1,"Machine":" ","Identity":"x","Entries":[]}"#,
-            r#"{"Version":1,"Machine":"PC","Identity":"x","Entries":null}"#,
-            r#"{"Version":1,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":0},"ReconciliationRequired":true}]}"#,
-            r#"{"Version":1,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":2,"Enabled":true},"ReconciliationRequired":true},{"Requested":{"Control":2,"Enabled":false},"ReconciliationRequired":false}]}"#,
-            r#"{"Version":1,"Version":1,"Machine":"PC","Identity":"x","Entries":[]}"#,
+            r#"{"Version":1,"Machine":"PC","Identity":"x","Entries":[]}"#,
+            r#"{"Version":3,"Machine":"PC","Identity":"x","Entries":[]}"#,
+            r#"{"Version":2,"Machine":" ","Identity":"x","Entries":[]}"#,
+            r#"{"Version":2,"Machine":"PC","Identity":"x","Entries":null}"#,
+            r#"{"Version":2,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":0},"ReconciliationRequired":true,"Owner":"OWNER"}]}"#,
+            r#"{"Version":2,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":2,"Enabled":true},"ReconciliationRequired":true,"Owner":"OWNER"},{"Requested":{"Control":2,"Enabled":false},"ReconciliationRequired":false,"Owner":"OWNER"}]}"#,
+            r#"{"Version":2,"Version":2,"Machine":"PC","Identity":"x","Entries":[]}"#,
+            r#"{"Version":2,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":2,"Enabled":true},"ReconciliationRequired":true}]}"#,
+            r#"{"Version":2,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":2,"Enabled":true},"ReconciliationRequired":true,"Owner":"7777"}]}"#,
             "not json",
         ] {
+            let invalid = invalid.replace("OWNER", OWNER);
             let load = Load::from(Ok(Some(invalid.as_bytes().to_vec()))).unwrap();
             assert_eq!(
                 load.failure.as_deref(),
@@ -1456,8 +1508,9 @@ mod tests {
             (Setting::GamingMode(false), true),
             (Setting::MicrophoneMuteIndicator(true), false),
         ] {
-            let claim = Entry::write_ahead(setting);
+            let claim = Entry::write_ahead(setting, OWNER.into());
             assert_eq!(claim.requested, Requested::of(setting));
+            assert_eq!(claim.owner, OWNER);
             assert_eq!(claim.reconciliation_required, blocking, "{setting:?}");
             assert_eq!(claim.blocks_writes(), blocking, "{setting:?}");
             assert_eq!(claim.write_only(), !blocking, "{setting:?}");

@@ -8,6 +8,9 @@ use openblade_domain::{
     fan_recipe::{FanIntent, automatic_handback},
 };
 use serde_json::{Value, json};
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_settlement.rs"]
+pub(super) mod settlement;
 // One admitted fan request and the status it was read against.
 pub(in super::super) struct FanRequest {
     pub(in super::super) caller: Caller,
@@ -146,6 +149,8 @@ pub(super) struct FanPermit {
     // Refused before the first setter: the remaining request time cannot cover
     // the recipe at the measured device pace (`Refusal::Deadline`).
     deadline: AtomicBool,
+    // The request's deadline (`Storage::reserve_rows`).
+    until: Instant,
     // Refused before any row or setter by the shared thermal fence
     // (`Refusal::ThermalPending`): a GPU clock submission is outstanding or
     // uncertain.
@@ -167,6 +172,15 @@ pub(super) struct FanPermit {
     settled: Arc<SettledPins>,
     accepted: AtomicBool,
     owned: AtomicBool,
+    // This owner's request was cut before its last setter (`settlement`): it
+    // owns the manual fans, but its speeds are not known to run.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    partial: AtomicBool,
+    // A competing controller ran while this request's row was open
+    // (`settlement`): manual fans may be that controller's from then on, so
+    // the row closes only on Automatic fans.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    contested: AtomicBool,
     release: AtomicBool,
     prepared: AtomicBool,
     joined: AtomicBool,
@@ -197,6 +211,15 @@ impl FanPermit {
     /// Appends `progress` for this owner's exact record. A cleanup row is
     /// journaled under that cleanup scope's custody admission.
     fn write_in(&self, progress: u8, cleanup: Option<CleanupScope>) -> io::Result<()> {
+        self.write_row(progress, None, cleanup)
+    }
+    /// `write_in` with what a Reconciled row read (`settlement`).
+    fn write_row(
+        &self,
+        progress: u8,
+        reconciled: Option<openblade_domain::fan_history::Reconciled>,
+        cleanup: Option<CleanupScope>,
+    ) -> io::Result<()> {
         let record = self
             .record
             .lock()
@@ -216,10 +239,16 @@ impl FanPermit {
             intent: record.hash()?,
             progress,
             fan: Some(record),
+            reconciled,
         };
         self.storage
-            .record_fan(entry, cleanup)
-            .inspect_err(|e| remember_failure(&self.fatal, e))
+            .record_fan(entry, cleanup, self.until)
+            .inspect_err(|e| {
+                if let Some(reason) = crate::thermal_history::capacity_reason(e) {
+                    let _ = self.unsent.set(reason);
+                }
+                remember_failure(&self.fatal, e);
+            })
     }
     /// Queues the record's pins for the next Reader to unpin. Called only
     /// after a durable row closes the record: its own 50, 51 or 6, or a newer
@@ -385,8 +414,10 @@ impl Runtime {
         if store.storage.outstanding_fan() {
             return Ok(Outcome::blocked(FAN_HANDBACK_OWED));
         }
+        let storage = store.storage;
         match self.store_fan_now(store, value, settings) {
             Err(error) if is_fatal_admission(&error) => Err(error),
+            Err(_) if storage.reads_refused() => Ok(Outcome::blocked(QUARANTINE_BLOCKED)),
             Err(_) => Ok(Outcome::blocked(FAN_NOT_ACCEPTED)),
             stored => stored,
         }
@@ -592,11 +623,12 @@ impl FanPermit {
         )
     }
     /// The curve this permit holds as the fan owner: its v4 record names the
-    /// curve with its targets, it has not been handed back, and its store
-    /// still owes the handback.
+    /// curve with its targets, all of them sent, it has not been handed back,
+    /// and its store still owes the handback.
     #[cfg(feature = "service-fan-curve-v1")]
     fn held_curve(&self) -> io::Result<Option<CurveOwner>> {
         if !self.owned.load(Ordering::Acquire)
+            || self.partial.load(Ordering::Acquire)
             || self.release.load(Ordering::Acquire)
             || !self.storage.outstanding_fan()
         {
@@ -1533,6 +1565,14 @@ impl Runtime {
         let owner = self.fan_owner.borrow().clone()?;
         owner.held_curve().ok().flatten()
     }
+    /// The request of the live fan owner, whose speeds may not all have been
+    /// sent (`FanPermit::partial`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn fan_owner_request(&self) -> Option<String> {
+        let owner = self.fan_owner.borrow();
+        let owner = owner.as_ref().filter(|p| p.owned.load(Ordering::Acquire))?;
+        Some(owner.request.clone())
+    }
     /// The curve the loop may step: the live owner's, exactly owned now
     /// (`exactly_owned_curve` with the drift tracker as it stands). A
     /// poisoned lock reads as none, which the loop does not admit.
@@ -1546,8 +1586,9 @@ impl Runtime {
 impl Runtime {
     /// Managed `IsExactFanIntentOwned` for the saved fan `desired` settings
     /// of `sid` at class `power`: this user's fan owner has not handed its
-    /// manual fans back, it wrote exactly those settings at that class, and
-    /// a reading confirmed them as OpenBlade's own with no fan change since.
+    /// manual fans back, it wrote exactly those settings at that class, all
+    /// of them, and a reading confirmed them as OpenBlade's own with no fan
+    /// change since.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(in super::super) fn owns_exact_fans(
         &self,
@@ -1563,6 +1604,7 @@ impl Runtime {
         owner.is_some_and(|permit| {
             permit.sid == sid
                 && permit.session == session
+                && !permit.partial.load(Ordering::Acquire)
                 && permit.storage.outstanding_fan()
                 && permit
                     .owned_class
@@ -1647,7 +1689,7 @@ impl Runtime {
                     Ok((storage, fresh)) => {
                         // As a report's refused capture: nothing is owed for
                         // after the controller leaves, and startup ends.
-                        self.drop_for_controller(sid, session);
+                        self.drop_for_controller(sid, session, &error);
                         return Ok(Saveable {
                             storage,
                             fresh,
@@ -1655,11 +1697,17 @@ impl Runtime {
                         });
                     }
                     Err(refused) if is_fatal_admission(&refused) => return Err(refused),
-                    Err(_) => {
+                    Err(refused) => {
                         if is_competing_controller(&error) {
-                            self.drop_for_controller(sid, session);
+                            self.drop_for_controller(sid, session, &error);
                         }
-                        Err(error)
+                        // The settings cannot be saved whoever has the
+                        // laptop, so the reply names them.
+                        Err(if is_configuration_refused(&refused) {
+                            refused
+                        } else {
+                            error
+                        })
                     }
                 }
             }
@@ -1742,6 +1790,19 @@ impl Runtime {
         fresh.verify_health()?;
         Ok(storage)
     }
+    /// The write capture of a status read, of an Automatic request that hands
+    /// an owned Fan Stop back and of the battery boundary's exit of owned
+    /// HyperBoost. Unlike any other's, it also returns a store whose saved
+    /// configuration was refused at open (`Storage::refused`), whose status
+    /// says so.
+    pub(super) fn capture_status(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        self.capture_any(sid, session, custody, false, Capture::Write)
+    }
     // Only explicit typed TFC false can select fresh same-SID recovery. This
     // never renews the old automatic proof or bypasses the shared fan fence.
     pub(super) fn capture_temporary_cancel(
@@ -1752,7 +1813,24 @@ impl Runtime {
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
         self.capture_scoped(sid, session, custody, true, Capture::Write)
     }
+    /// The capture every writer and every request takes: a refused saved
+    /// configuration admits none of them (managed
+    /// `ConfigurationQuarantineBlocked`).
     fn capture_scoped(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+        explicit_cancel: bool,
+        capture: Capture,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        let captured = self.capture_any(sid, session, custody, explicit_cancel, capture)?;
+        if captured.0.refused() {
+            return Err(configuration_refused());
+        }
+        Ok(captured)
+    }
+    fn capture_any(
         &self,
         sid: &str,
         session: u32,
@@ -1781,6 +1859,9 @@ impl Runtime {
         // readings to automatic Fan Stop's power boundary.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         self.report_fan_stop_power(&captured.0);
+        // A refused store too: no request writes through it
+        // (`capture_scoped`), and its journal still tells the Service's own
+        // cleanups what native owns.
         *self.captured.borrow_mut() = Some(captured.0.clone());
         Ok(captured)
     }
@@ -1899,9 +1980,12 @@ impl Runtime {
             Err(e) if is_fatal_admission(&e) => return Err(e),
             // Nothing was read from firmware or submitted.
             Err(e) => {
-                return Ok(Stepped::transient(Outcome::blocked(format!(
-                    "Fan configuration admission failed: {e}"
-                ))));
+                return Ok(Stepped::transient(self.refused_capture(
+                    &reader,
+                    (&sid, caller.session),
+                    "Fan configuration admission failed",
+                    &e,
+                )));
             }
         };
         // Managed releases an owned Fan Stop before a Fans write
@@ -2026,6 +2110,7 @@ impl Runtime {
             rejected: Mutex::new(None),
             custom_unsupported: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
+            until: deadline,
             thermal_pending: AtomicBool::new(false),
             unsent: OnceLock::new(),
             gpu_fence: self.gpu_fence(),
@@ -2040,6 +2125,10 @@ impl Runtime {
             settled: self.settled_pins.clone(),
             accepted: AtomicBool::new(false),
             owned: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            partial: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            contested: AtomicBool::new(false),
             release: AtomicBool::new(false),
             prepared: AtomicBool::new(false),
             joined: AtomicBool::new(false),
@@ -2070,8 +2159,13 @@ impl Runtime {
             observe_query_power(&store, query, policy_fresh.as_ref())?;
             // The override document is checked before the profiles are read.
             let value = store.current_override(query)?;
-            let layer =
-                store.profile_layer(&policy_runtime.foreground(&policy_sid, caller.session))?;
+            let layer = match store
+                .profile_layer(&policy_runtime.foreground(&policy_sid, caller.session))
+            {
+                // Damaged by another writer while this fan is owned.
+                Err(error) if is_configuration_refused(&error) => return later(base),
+                layer => layer?,
+            };
             let profile = layer.at(query)?;
             let perf = store.desired(query, profile.as_ref())?;
             let fan_value = store.current_fan_override(query)?;
@@ -2105,11 +2199,8 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             #[cfg(feature = "service-cooling-pad-v1")]
-            let projected = projected.with_cooling_pad_profile(super::super::cooling_pad::profile(
-                &layer,
-                class,
-                &policy_runtime,
-            )?);
+            let projected = projected
+                .with_cooling_pad_profile(super::super::cooling_pad::profile(&layer, class)?);
             policy_runtime.project_saved_members(
                 projected,
                 &store,
@@ -2203,6 +2294,8 @@ impl Runtime {
             } else {
                 "Fan override intent was stored. Hardware result: This source or observed mode needs a native recipe that is not yet implemented, or admission/transaction capacity did not complete. No applied target is claimed."
             }
+        } else if permit.storage.reads_refused() {
+            QUARANTINE_BLOCKED
         } else if permit.returned.is_some() {
             FAN_RETURN_NOT_STARTED
         } else {
@@ -2461,9 +2554,8 @@ impl Runtime {
             }
             #[cfg(feature = "service-cooling-pad-v1")]
             {
-                base = base.with_cooling_pad_profile(super::super::cooling_pad::profile(
-                    &layer, power, self,
-                )?);
+                base = base
+                    .with_cooling_pad_profile(super::super::cooling_pad::profile(&layer, power)?);
             }
             base = base
                 .thermal_profiles(permit.storage.profiles()?)?
@@ -2564,6 +2656,10 @@ impl Runtime {
         };
         // Always join original active work before checking positive ownership.
         reader.drain_active().await?;
+        // A change interrupted between its setters is looked at once more:
+        // only a reading that proves the fans' state closes its row.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        self.settle_fans_at_stop(reader, deadline).await?;
         let latest = self
             .fan_pending
             .borrow()
@@ -2588,6 +2684,15 @@ impl Runtime {
             ));
         }
         let result = self.run_owned_stop(reader, &permit, deadline).await;
+        // A handback cut between its setters may still have returned the
+        // fans: a look that reads both Automatic confirms it.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if permit.storage.pending() && !result.as_ref().is_err_and(is_fatal_admission) {
+            self.settle_fans_at_stop(reader, deadline).await?;
+            if !permit.storage.pending() && permit.storage.fans_ended() {
+                return Ok(());
+            }
+        }
         if !matches!(permit.storage.progress(), Some(50 | 51)) || result?.is_none() {
             return Err(io::Error::other(
                 "Automatic fan handback was not independently confirmed; evidence is retained.",
@@ -2734,9 +2839,10 @@ fn refused_by_saved_intent(
             Outcome::blocked(storage.pending_reason()?),
             None,
         ))),
-        Err(error) => Ok(Some(Stepped::transient(Outcome::blocked(format!(
-            "Fan configuration admission failed: {error}"
-        ))))),
+        Err(error) => Ok(Some(Stepped::transient(unavailable_reply(
+            "Fan configuration admission failed",
+            &error,
+        )))),
     }
 }
 /// The preset words for the 0D/02 selector a fan record names

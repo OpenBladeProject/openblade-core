@@ -107,6 +107,11 @@ impl Rig {
         let battery = Rc::new(battery);
         let source =
             compose(custody.clone(), io.clone()).with_live_capture_for_tests(battery.clone());
+        #[cfg(any(
+            feature = "service-battery-policy-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
+        let source = source.without_control_readings_for_tests();
         let publisher = watch::channel(Arc::new(Publication {
             active: status(0),
             inactive: status(1),
@@ -125,7 +130,7 @@ impl Rig {
     fn request(mask: u8) -> crate::service_status::StatusRequest {
         serde_json::from_value(json!({
             "operation": "observeState",
-            "version": 94,
+            "version": 95,
             "requestId": "11111111-2222-4333-8444-555555555555",
             "includeLiveReadings": mask != 0,
             "requestedLiveReadings": mask,
@@ -483,6 +488,36 @@ async fn a_failed_thermal_read_answers_the_readings_that_succeeded() {
     assert_eq!(observed["confirmedState"]["performance"], Value::Null);
     assert!(rig.snapshot(2).await.is_none());
     assert!(rig.snapshot(0).await.is_none());
+    // Every request was answered, so no ID was spent and no pause started.
+    assert!(!rig.source.thermal_pause_holds_for_tests());
+}
+
+/// A poll that waits for the thermal reads' pause is answered as one whose
+/// read failed: with the readings that need no request and the pair retained by
+/// its rule, over the last published status, never as a fresh read.
+/// Nothing is sent, and the skipped pair is no failed one.
+#[tokio::test]
+async fn a_paused_poll_answers_as_a_failed_read_and_sends_nothing() {
+    let rig = Rig::new();
+    rig.battery.state.set(Some((true, (-25000i32) as u32)));
+    let first = rig.observe(3).await.unwrap();
+    assert_eq!(readings(&first)[1], &json!(3200));
+    assert_eq!(first["confirmedState"]["performance"], 1);
+    let sent = rig.io.sent.lock().unwrap().len();
+    rig.source.pause_thermal_reads_for_tests();
+    let polled = rig.snapshot(3).await.unwrap();
+    assert!(!polled.has_fresh_mailbox_read());
+    let observed = serde_json::to_value(polled).unwrap();
+    assert_eq!(readings(&observed)[0], &json!(-25000));
+    assert_eq!(readings(&observed)[1], &json!(3200));
+    // The last confirmed state, as the subscription presents it.
+    assert_eq!(
+        observed["confirmedState"],
+        rig.published()[0]["confirmedState"]
+    );
+    assert_eq!(rig.io.sent.lock().unwrap().len(), sent);
+    assert!(rig.snapshot(0).await.is_some(), "a check reads");
+    assert!(rig.io.sent.lock().unwrap().len() > sent);
 }
 
 /// A job that asked for fan speeds and brought back no reading without
@@ -1034,7 +1069,7 @@ fn live_readings_carry_only_the_asked_sensors() {
 const FRAMES: &str = "live-reading-native-frames.json";
 const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_LIVE_READING_FRAMES";
 
-/// Records production snapshots as v94 status events for the managed codec
+/// Records production snapshots as v95 status events for the managed codec
 /// test (`NativeLiveReadingFrames_DecodeThroughTheManagedCodec`): an
 /// ObserveState reply with every reading, a HyperBoost reply, the
 /// subscription feed after it, and an unverified status. A build with the
@@ -1207,17 +1242,18 @@ fn a_mutation_drops_the_retained_fan_pair() {
 
 /// Each production mutation entry drops the retained pair as it takes the
 /// serial lock, so a speed read before a write is never published after it,
-/// even when the mutation is then refused. Without a mutation the failed
-/// pair below would publish the retained 3200 RPM.
+/// even when the mutation is then refused. Without a mutation, and after a
+/// look at an interrupted fan change, which sends no setter (`changes_pair`),
+/// the failed pair below publishes the retained 3200 RPM.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[tokio::test]
 async fn each_mutation_entry_drops_the_retained_fan_pair() {
-    for cleanup in [false, true] {
+    for (cleanup, looks) in [(false, false), (true, false), (false, true), (true, true)] {
         let rig = Rig::with_mutation();
         let first = rig.observe(2).await.unwrap();
         assert_eq!(readings(&first)[1], &json!(3200), "{cleanup}");
         rig.io.replies.lock().unwrap()[1] = Some((2, vec![1, 1, 0x1e]));
-        let permit: Arc<dyn Permit> = Arc::new(RefusedFanPermit);
+        let permit: Arc<dyn Permit> = Arc::new(RefusedFanPermit { looks });
         let deadline = Instant::now() + Duration::from_secs(2);
         let result = if cleanup {
             rig.source.mutate_cleanup(permit, deadline).await
@@ -1227,14 +1263,18 @@ async fn each_mutation_entry_drops_the_retained_fan_pair() {
         assert!(result.is_err(), "{cleanup}");
         let observed = rig.observe(2).await.unwrap();
         assert_eq!(observed["confirmedState"]["performance"], 1, "{cleanup}");
-        assert_eq!(readings(&observed)[1], &Value::Null, "{cleanup}");
+        let retained = if looks { json!(3200) } else { Value::Null };
+        assert_eq!(readings(&observed)[1], &retained, "{cleanup} {looks}");
         assert_eq!(rig.fan_queries(), 4, "{cleanup}");
     }
 }
 
-/// A fan permit refused at admission: it authorizes nothing.
+/// A fan permit refused at admission: it authorizes nothing. `looks` makes it
+/// the look at an interrupted fan change.
 #[cfg(feature = "service-thermal-mutation-v1")]
-struct RefusedFanPermit;
+struct RefusedFanPermit {
+    looks: bool,
+}
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 impl Permit for RefusedFanPermit {
@@ -1243,6 +1283,9 @@ impl Permit for RefusedFanPermit {
     }
     fn is_fan(&self) -> bool {
         true
+    }
+    fn settles_fans(&self) -> bool {
+        self.looks
     }
     fn cleanup(&self) -> bool {
         true

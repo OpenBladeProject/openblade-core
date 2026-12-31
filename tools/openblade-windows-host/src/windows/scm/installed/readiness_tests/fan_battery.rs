@@ -799,7 +799,7 @@ async fn a_preset_without_time_for_the_return_of_owned_fans_says_so() {
     let out = r.request(fan_request(330, Some(1), 3700)).await;
     assert_eq!(out["result"]["status"], 1, "{out}");
     let before = writes(&r);
-    let request = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000229","value":value(4,1)});
+    let request = json!({"operation":"setPerformanceOverride","version":95,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000229","value":value(4,1)});
     let request =
         crate::service_status::StatusRequest::decode(&serde_json::to_vec(&request).unwrap())
             .unwrap();
@@ -899,6 +899,47 @@ async fn a_preset_changed_during_the_return_of_owned_fans_sends_nothing() {
     assert_eq!(out["result"]["status"], 2, "{out}");
     assert_eq!(progress(&r, 231).first(), Some(&0));
     assert_eq!(setters(&r, from), []);
+    r.origin.stop();
+    let _ = r.source.lock().await.drain().await;
+}
+
+/// Another writer damages the saved configuration after such a preset is
+/// stored and before the return resolves it. Both replies fit a return that
+/// was never accepted, and the refusal is the one given: it is what the user
+/// can act on, and time or a retry would not start the return.
+#[tokio::test]
+async fn a_return_refused_by_the_store_names_the_store_and_not_the_return() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    r.request(fan_request(339, Some(1), 3700)).await;
+    let from = sent(&r);
+    {
+        let files = r.files.clone();
+        let mut state = r.port.state.lock().unwrap();
+        let target = state.power_reads + 2;
+        state.on_power = Some(Arc::new(move |read| {
+            if read == target {
+                files.put(
+                    "battery-configuration.commit.json.recovery-required",
+                    json!({}),
+                );
+            }
+        }));
+    }
+    let out = r.set(235, value(4, 1)).await;
+    r.port.state.lock().unwrap().on_power = None;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    let refused = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+    assert_eq!(
+        out["result"]["message"],
+        format!("Performance override intent was stored. Hardware result: {refused}")
+    );
+    assert!(progress(&r, 235).is_empty());
+    assert_eq!(setters(&r, from), []);
+    assert!(!r.storage.pending() && r.storage.outstanding_fan());
+    // The next status names the refusal.
+    let status = r.get().await;
+    let message = status["status"]["message"].as_str().unwrap();
+    assert!(message.starts_with(refused), "{message}");
     r.origin.stop();
     let _ = r.source.lock().await.drain().await;
 }

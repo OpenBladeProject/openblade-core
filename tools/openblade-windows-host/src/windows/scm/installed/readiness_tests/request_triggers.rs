@@ -15,10 +15,10 @@ const STORED: &str = "Profiles stored without automatic hardware application.";
 const VECTORS: &str = include_str!("../../../../../tests/data/request-trigger-vectors.json");
 
 async fn report(rig: &Rig, sequence: i64, path: Option<&str>) -> Value {
-    rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":format!("bbbbbbbb-bbbb-cccc-dddd-{sequence:012}"),"instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":sequence,"executablePath":path})).await
+    rig.request(json!({"operation":"reportApplicationContext","version":95,"requestId":format!("bbbbbbbb-bbbb-cccc-dddd-{sequence:012}"),"instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":sequence,"executablePath":path})).await
 }
 fn update(n: u8, profiles: &Value) -> Value {
-    json!({"operation":"updateProfiles","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
+    json!({"operation":"updateProfiles","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
 }
 fn writes(rig: &Rig) -> usize {
     rig.port.state.lock().unwrap().writes
@@ -92,7 +92,7 @@ async fn a_disconnected_report_clears_the_debt_it_reconciles() {
         state.held_write = Some((state.writes + 1, release.clone()));
         state.holding.clone()
     };
-    let payload = serde_json::to_vec(&json!({"operation":"reportApplicationContext","version":94,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).unwrap();
+    let payload = serde_json::to_vec(&json!({"operation":"reportApplicationContext","version":95,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).unwrap();
     let served = super::disconnect::serve_disconnected(
         &rig,
         payload,
@@ -240,6 +240,8 @@ fn journal_ids(rig: &Rig) -> Vec<String> {
 }
 const FIXED: &str = "Fan setters completed and independent mode was confirmed. Target RPM and rotation are not readable on this backend.";
 const CHANGED: &str = "Saved configuration changed unexpectedly; storage reconciliation is required. No thermal submission is established by this change.";
+const ADMISSION: &str =
+    "Current thermal admission is unavailable; no intent or command was submitted.";
 const PRESET_AND_FIXED: &str = r#"{"pluggedIn":{"performance":2,"fans":1}}"#;
 
 /// Both subsystems of a rule that sets a preset and Fixed fans apply, each
@@ -492,9 +494,10 @@ async fn an_unclassified_adapter_blocks_once_and_leaves_the_reconciliation_owed(
 }
 
 /// A save that changes nothing a reconciliation applies is Stored: only the
-/// other external class's override, or only battery protection.
+/// other external class's override, or only the battery protection of the
+/// source that is not in use.
 #[tokio::test]
-async fn a_save_that_changes_no_applied_thermal_intent_is_stored() {
+async fn a_save_that_changes_no_applied_intent_is_stored() {
     for edit in ["usbC", "battery"] {
         let rig = rig_at(files_with_game(json!({"pluggedIn":{"performance":2}})), 0);
         assert_eq!(
@@ -507,7 +510,7 @@ async fn a_save_that_changes_no_applied_thermal_intent_is_stored() {
             // The full adapter is connected; the limited one's override changes.
             profiles["applicationProfiles"][0]["overrides"]["usbC"] = json!({"performance":0});
         } else {
-            profiles["pluggedIn"]["batteryProtectionEnabled"] = json!(false);
+            profiles["battery"]["batteryProtectionEnabled"] = json!(false);
         }
         let saved = rig.request(update(2, &profiles)).await;
         assert_eq!(
@@ -837,7 +840,7 @@ async fn a_reconciliation_under_an_override_reports_that_override() {
 async fn assert_manual_fans_observed(rig: &Rig) {
     assert_eq!(rig.get().await["success"], true);
     let observed = rig
-        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000077","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000077","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     let fans = &observed["status"]["confirmedState"]["fans"];
     assert!(fans.as_i64().is_some_and(|fans| fans != 0), "{observed}");
@@ -899,7 +902,7 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
     gpu.profiles_gpu(2);
     let curve = MemoryFiles::default();
     curve.profiles(2);
-    let custom = files_with_profile(CUSTOM_PRESET, 1, json!({}));
+    let custom = files_with_profile(CUSTOM_PRESET, 1, json!({"battery":{"performance":3}}));
     let unclassified = files_with_game(json!({"pluggedIn":{"performance":2}}));
     // (case, files, selector, adapter level, reconciliations that read
     // firmware, then the adapter level and explicit request that apply)
@@ -947,28 +950,31 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
     }
 }
 
-/// A rule that saved intent alone refuses at every class Windows power
-/// admits reads no firmware and reserves no transaction pair: GPU tuning has
-/// no native writer and a curve has no plan on battery. The refusal settles
-/// the debt.
+/// Thermal steps that saved intent alone refuses at every class Windows power
+/// admits read no firmware and reserve no transaction pair: GPU tuning has no
+/// native writer and a saved curve no fan recipe. The refusal settles the
+/// debt, and the battery and lighting steps still read their own values. A
+/// build that runs curves has a recipe for every fan setting managed lets a
+/// profile save, so there the fan step reads.
+#[cfg(not(feature = "service-fan-curve-v1"))]
 #[tokio::test]
 async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
     let files = MemoryFiles::default();
     files.profiles(2);
     let mut document = files.document("profiles.json");
-    document["profiles"]["battery"]["performance"] = json!(3);
-    document["profiles"]["battery"]["fans"] = json!(2);
-    document["profiles"]["battery"]["gpuClockTuning"] =
-        json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
+    for class in ["pluggedIn", "usbC"] {
+        document["profiles"][class]["fans"] = json!(2);
+        document["profiles"][class]["gpuClockTuning"] =
+            json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
+    }
     files.put("profiles.json", document);
     files.commit_configuration();
-    let rig = rig_at(files, 3);
-    rig.port.state.lock().unwrap().actual = 0;
-    rig.metadata.store(1, Ordering::Release);
+    let rig = rig_at(files, 2);
     let before = {
         let s = rig.port.state.lock().unwrap();
         (s.opened, s.sent.len(), s.power_reads)
     };
+    assert_eq!(before, (0, 0, 0));
     let refused = report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(
         refused["result"],
@@ -978,8 +984,14 @@ async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
         let s = rig.port.state.lock().unwrap();
         (s.opened, s.sent.len(), s.power_reads)
     };
-    // No job opened, so no pair was reserved.
-    assert_eq!(after, before);
+    // With lighting: one job reads the power source, which Windows alone
+    // answers on battery, and one the brightness and the logo.
+    let lighting = if cfg!(feature = "service-lighting-restore-v1") {
+        2
+    } else {
+        0
+    };
+    assert_eq!(after, (1 + lighting, 3 + lighting, 1));
     let again = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(again["result"], json!({"status":0,"message":INACTIVE}));
     rig.stop().await;
@@ -1028,7 +1040,7 @@ async fn owned_fans_go_first_after_firmware_returned_them_to_automatic() {
     rig.port.state.lock().unwrap().fans = [0; 2];
     assert_eq!(rig.get().await["success"], true);
     let observed = rig
-        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000078","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000078","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(
         observed["status"]["confirmedState"]["fans"], 0,
@@ -1379,9 +1391,14 @@ async fn a_fan_step_that_loses_admission_after_its_prepared_row_is_retried() {
     let refused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     rig.port.state.lock().unwrap().on_power = None;
     rig.custody.fresh_refuse.store(false, Ordering::Release);
+    let lighting = if cfg!(feature = "service-lighting-restore-v1") {
+        " Current lighting write admission is unavailable."
+    } else {
+        ""
+    };
     assert_eq!(
         refused["result"],
-        json!({"status":2,"message":format!("{RECORDED} {CONFIRMED} {NO_RECIPE}")})
+        json!({"status":2,"message":format!("{RECORDED} {CONFIRMED} {NO_RECIPE} {ADMISSION}{lighting}")})
     );
     assert_eq!(writes(&rig), 0);
     assert!(!rig.storage.pending());
@@ -1437,11 +1454,17 @@ async fn a_fans_first_reconciliation_is_excluded_at_its_fan_step() {
     let paused = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(paused["result"]["status"], 2, "{paused}");
     assert_eq!(writes(&rig), before);
-    // The excluded fan step's reading and power read only: the performance
-    // step after it does not run.
+    // The excluded fan step's reading and power read, then the battery step's
+    // three, then two power reads, the brightness and the logo for lighting:
+    // the performance step does not run.
+    let lighting = if cfg!(feature = "service-lighting-restore-v1") {
+        (4, 2)
+    } else {
+        (0, 0)
+    };
     assert_eq!(
         (sent(&rig), rig.port.state.lock().unwrap().power_reads),
-        (frames.0 + 3, frames.1 + 1)
+        (frames.0 + 6 + lighting.0, frames.1 + 2 + lighting.1)
     );
     assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
     assert_eq!(rig.get().await["status"]["externalChanges"], json!([0]));
@@ -1498,7 +1521,7 @@ fn files_with_profile(performance: i32, fans: i32, game: Value) -> MemoryFiles {
 /// A fresh exact-device reading (observeState), then the published status.
 async fn observed(rig: &Rig, n: u8) -> Value {
     let observed = rig
-        .request(json!({"operation":"observeState","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":95,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(observed["success"], true, "{observed}");
     rig.get().await

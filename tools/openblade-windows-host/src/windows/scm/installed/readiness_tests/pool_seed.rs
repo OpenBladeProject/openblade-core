@@ -208,7 +208,7 @@ async fn a_fatal_journal_admission_failure_is_kept_by_the_restarted_source() {
     let fatal = crate::installed::readiness::thermal_mutation::fatal_admission(message);
     let r = Rig::restarted_failing(files, vec![fatal]);
     assert_eq!(r.port.free_transactions(), 254);
-    let request = json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"});
+    let request = json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"});
     let (mut client, server) = duplex(65536);
     let publications = r.source.lock().await.publications();
     let server = serve_connection(
@@ -277,7 +277,11 @@ async fn a_restart_withholds_the_driver_mode_records_ids() {
         let (bytes, ids) = driver_mode_vector(name);
         assert_eq!(ids.len(), 4, "{name}");
         let (r, _) = withholds(Rig::restarted(driver_mode_files(&bytes)), &ids).await;
-        r.stop().await;
+        if name == "acquireClaimed" {
+            r.stop_in_driver_mode().await;
+        } else {
+            r.stop().await;
+        }
     }
 }
 
@@ -296,6 +300,6 @@ async fn a_refused_driver_mode_record_seeds_nothing_and_reads_still_run() {
             r.files.read("keyboard-driver-mode.bin").unwrap(),
             Some(bytes)
         );
-        r.stop().await;
+        r.stop_in_driver_mode().await;
     }
 }

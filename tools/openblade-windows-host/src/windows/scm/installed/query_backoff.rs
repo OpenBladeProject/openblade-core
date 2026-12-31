@@ -1,7 +1,9 @@
 //! The pause after a read-only observation query that was sent and confirmed
 //! nothing, shared by the queries the installed read source schedules on its
-//! job: the 0D/88 fan speed pair (`live_readings`), the 07/8C Fan Stop
-//! supply query (`fan_stop_supply`) and the 07/8C adapter classification
+//! job: the paired thermal read itself (`thermal_pause`, from the second
+//! unanswered read in a row), the 0D/88 fan speed
+//! pair (`live_readings`), the 07/8C Fan Stop supply query
+//! (`fan_stop_supply`) and the 07/8C adapter classification
 //! (`power_observation`).
 //!
 //! An unconfirmed query quarantines the transaction ID it sent for the rest
@@ -56,6 +58,16 @@ impl Backoff {
         }
     }
 
+    /// The state after one more sent query.
+    pub(super) fn after(self, confirmed: bool, now: Instant) -> Self {
+        self.account(self.accounted.wrapping_add(1), confirmed, now)
+    }
+
+    /// Whether the last query that counted was unconfirmed.
+    pub(super) fn failing(self) -> bool {
+        self.failures > 0
+    }
+
     /// Whether the worker's count `sent` holds a query not yet accounted.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     pub(super) fn unaccounted(self, sent: u64) -> bool {
@@ -65,6 +77,14 @@ impl Backoff {
     /// Whether the next query may be sent at `now`.
     pub(super) fn due(self, now: Instant) -> bool {
         self.until.is_none_or(|until| now >= until)
+    }
+
+    /// The same failures with the first pause from `now`.
+    pub(super) fn restarted(self, now: Instant) -> Self {
+        Self {
+            until: Some(now + FIRST_BACKOFF),
+            ..self
+        }
     }
 
     /// The same failures with the pause over.

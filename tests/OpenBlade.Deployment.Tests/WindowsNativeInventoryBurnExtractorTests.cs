@@ -777,6 +777,10 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         Bundle(inventory, includeRoles: true, authored: true, serviceImage: service, agentImage: agent,
             managedFiles: managedFiles, editManifest: MoveToSeparateFolder + editManifest);
 
+    // A bundle that registers another version.
+    internal static Action<XElement> Registered(string version) =>
+        root => root.Element(Burn + "Registration")!.SetAttributeValue("Version", version);
+
     // The same folder in the single-package bundle that the WiX fixture authors.
     internal static byte[] SeparateFixtureBundle(Action<XElement>? editManifest = null) =>
         Bundle(Resource(), includeRoles: true, editManifest: MoveToSeparateFolder + editManifest);

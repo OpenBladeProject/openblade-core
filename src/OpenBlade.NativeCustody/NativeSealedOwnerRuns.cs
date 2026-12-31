@@ -6,7 +6,7 @@ namespace OpenBlade.NativeCustody;
 // The sealed owner runs of a native history
 // (docs/windows-native-package-epochs.md, "Sealed runs"). The native Service
 // seals old closed runs (owner_seal.rs) into files that keep what each run was:
-// its generation, process and nonce. The four records of a closed run follow
+// its generation, process, nonce and ending. The records of a closed run follow
 // from that, their sequence and the record before them, so this derives the
 // exact bytes that were sealed (native_owner_record/sealed.rs), and
 // NativeOwnerCustody admits them as it admits record files. Setup only reads.
@@ -18,7 +18,14 @@ internal static class NativeSealedOwnerRuns
     private const string Header = "OpenBlade.NativeOwnerRuns.v1";
     private const string Prefix = "owner-runs-";
     private const int MaximumRuns = 64;
-    private static readonly string[] Phases = ["Reserved", "Active", "Retiring", "Retired"];
+    // How a closed run ended, and the phases of its records: it retired, or it
+    // never became Active and is its reservation alone.
+    private static string[]? Phases(string ending) => ending switch
+    {
+        "Retired" => ["Reserved", "Active", "Retiring", "Retired"],
+        "Reserved" => ["Reserved"],
+        _ => null,
+    };
 
     // The number a sealed file's name carries, null for any other name.
     internal static int? Number(string name) => NativeSealedFileName.Number(name, Prefix);
@@ -29,33 +36,33 @@ internal static class NativeSealedOwnerRuns
     {
         string[] f = NativeCanonical.ParseLines(bytes, Header, bytes.Count(b => b == 10));
         if (f.Length < 7 || !ulong.TryParse(f[1], NumberStyles.None, CultureInfo.InvariantCulture, out ulong sequence) || sequence == 0) { throw Denied(); }
-        // Each run is its generation, process and nonce.
-        var runs = new List<(string Generation, string Process, string Nonce)>();
+        // Each run is its generation, ending, process and nonce.
+        var runs = new List<(string Generation, string Ending, string[] Phases, string Process, string Nonce)>();
         string? generation = null;
         foreach (string line in f[7..])
         {
             string[] part = line.Split(' ');
             if (part is ["Generation", _, _]) { generation = line; }
-            // Retired is the only ending a run line can name.
-            else if (part is ["Retired", _, _] && generation is not null) { runs.Add((generation, part[1], part[2])); }
+            else if (part is [_, _, _] && Phases(part[0]) is { } phases && generation is not null) { runs.Add((generation, part[0], phases, part[1], part[2])); }
             else { throw Denied(); }
         }
         if (runs.Count is 0 or > MaximumRuns) { throw Denied(); }
+        int count = runs.Sum(run => run.Phases.Length);
         // One spelling for each content: canonical numbers and one Generation
         // line exactly where the generation changes.
-        var canonical = new StringBuilder($"{Header}\n{Text(number)}\n{Text(sequence)}\n{f[2]}\n{Text(checked(sequence + (ulong)(runs.Count * Phases.Length) - 1))}\n{f[4]}\n{f[5]}\n{Text(runs.Count)}\n");
+        var canonical = new StringBuilder($"{Header}\n{Text(number)}\n{Text(sequence)}\n{f[2]}\n{Text(checked(sequence + (ulong)count - 1))}\n{f[4]}\n{f[5]}\n{Text(runs.Count)}\n");
         for (int i = 0; i < runs.Count; i++)
         {
             if (i == 0 || runs[i].Generation != runs[i - 1].Generation) { canonical.Append(runs[i].Generation).Append('\n'); }
-            canonical.Append(CultureInfo.InvariantCulture, $"Retired {runs[i].Process} {runs[i].Nonce}\n");
+            canonical.Append(CultureInfo.InvariantCulture, $"{runs[i].Ending} {runs[i].Process} {runs[i].Nonce}\n");
         }
         if (!bytes.AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(canonical.ToString()))) { throw Denied(); }
-        var records = new List<byte[]>(runs.Count * Phases.Length);
+        var records = new List<byte[]>(count);
         string predecessor = f[2];
         foreach (var run in runs)
         {
             string[] identity = run.Generation.Split(' ');
-            foreach (string phase in Phases)
+            foreach (string phase in run.Phases)
             {
                 byte[] record = NativeCanonical.Lines("OpenBlade.NativeOwner.v1", phase, Text(sequence++), predecessor, f[5], identity[1], identity[2], run.Process, run.Nonce);
                 records.Add(record);

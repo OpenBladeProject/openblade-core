@@ -2,10 +2,8 @@
 //! preferences fields must match the managed default fixture as JSON values.
 
 use super::{CURRENT_SCHEMA, Inspection, inspect_bytes};
-use crate::configuration::{
-    COOLING_PAD_SCHEMA, GPU_BOOST_SCHEMA, cooling_pad_entry, digest_hex, gpu_boost,
-    legacy_lighting_intent, web_integer,
-};
+use crate::configuration::{digest_hex, web_integer};
+use openblade_domain::profile_set::{document::reject_newer_members, json as ordered};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, json, value::RawValue};
 use std::io;
@@ -14,10 +12,6 @@ pub(super) const LEGACY_SCHEMA: i32 = 24;
 // Managed ProfileStore.FanStopRollingAverageSchemaVersion: the first schema
 // that stores the immediate cutoffs instead of deriving them.
 const FAN_STOP_CUTOFF_SCHEMA: i32 = 25;
-// Managed ProfileStore.KeyboardEffectControlSchemaVersion.
-const KEYBOARD_EFFECT_SCHEMA: i32 = 26;
-// Managed lighting zone controls first appear in profile schema 27.
-const ZONE_CONTROL_SCHEMA: i32 = 27;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ProfilePolicy {
@@ -225,19 +219,10 @@ impl ProfileTemplate {
         };
         let mut profile: Value = serde_json::from_slice(docs[0])?;
         let mut preferences: Value = serde_json::from_slice(docs[1])?;
-        reject_legacy_lighting(&profile, schema)?;
-        reject_legacy_lighting(&preferences, schema)?;
-        if schema < COOLING_PAD_SCHEMA && cooling_pad_entry(&profile) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "cooling pad settings require a newer profile schema",
-            ));
-        }
-        if schema < GPU_BOOST_SCHEMA && gpu_boost(&profile) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Custom GPU Boost requires a newer profile schema",
-            ));
+        for document in &docs[..2] {
+            let root = ordered::parse(document).map_err(|_| invalid())?;
+            reject_newer_members(&root, schema)
+                .map_err(|refusal| io::Error::new(io::ErrorKind::InvalidData, refusal.0))?;
         }
         let (policy, fan_stop) = take_fields(&mut profile, &mut preferences)?;
         // The schema 26 independent-intent preservation rewrites only non-null
@@ -296,20 +281,6 @@ pub(super) fn commit_marker(schema: i32, profile: &[u8], preferences: &[u8]) -> 
         "profileSha256": digest_hex(profile),
         "preferencesSha256": digest_hex(preferences),
     }))?)
-}
-
-fn reject_legacy_lighting(document: &Value, schema: i32) -> io::Result<()> {
-    if legacy_lighting_intent(
-        document,
-        schema < ZONE_CONTROL_SCHEMA,
-        schema < KEYBOARD_EFFECT_SCHEMA,
-    ) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "lighting intent requires a newer profile schema",
-        ));
-    }
-    Ok(())
 }
 
 fn take_fields(profile: &mut Value, preferences: &mut Value) -> io::Result<(Value, Value)> {

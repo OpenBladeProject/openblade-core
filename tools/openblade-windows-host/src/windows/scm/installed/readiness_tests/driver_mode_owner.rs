@@ -20,6 +20,7 @@ const SESSION_CHANGE: u32 = 14;
 /// restore composition writes before the keyboard release.
 const LIGHTING: u8 = 3;
 const WTS_SESSION_LOCK: u32 = 7;
+const WTS_SESSION_UNLOCK: u32 = 8;
 const NORMAL: u8 = 0;
 const DRIVER: u8 = 3;
 /// The release's owned-Stop fresh authorization at the job's checkpoint
@@ -86,7 +87,7 @@ pub(super) async fn fan_owner_rig() -> Rig {
 async fn observe(rig: &Rig) {
     assert_eq!(rig.get().await["success"], true);
     let observed = rig
-        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(observed["success"], true, "{observed}");
     assert!(rig.reader.driver_mode_verified());
@@ -128,7 +129,7 @@ async fn later(rig: &Rig) {
 /// query of its own, so only the owner records a mode here.
 async fn published(rig: &Rig) -> Option<bool> {
     let observed = rig
-        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     observed["status"]["keyboardDriverModeActive"].as_bool()
 }
@@ -324,12 +325,9 @@ async fn acquire_from_normal_writes_driver_and_confirms_by_independent_readback(
     assert_eq!(mode(&rig), DRIVER);
     assert_eq!(owner(&rig), (true, false, false));
     assert_eq!(published(&rig).await, Some(true));
-    // The confirmed mode publishes no revision of its own; with the special-key
-    // capability it changes the published record once (the pair appears).
-    assert_eq!(
-        revision(&rig).await,
-        feed + i64::from(cfg!(feature = "service-special-key-bindings-v1"))
-    );
+    // The confirmed mode is one new publication, which with the special-key
+    // capability also carries the pair.
+    assert_eq!(revision(&rig).await, feed + 1);
     rig.stop().await;
 }
 
@@ -813,6 +811,8 @@ async fn the_recovery_latch_holds_for_a_failure_streak_and_resets_on_success() {
         "the streak has no second recovery"
     );
     mute(false);
+    // The second unanswered step in a row waits two intervals.
+    later(&rig).await;
     later(&rig).await;
     assert_eq!(owner(&rig), (true, false, false));
     assert_eq!(published(&rig).await, Some(true));
@@ -1220,6 +1220,29 @@ async fn a_worker_error_fences_later_keyboard_writes() {
     assert_eq!(keyboard(&rig).len(), sent);
     assert_eq!(release(&rig).await, Some(Release::Unsettled));
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
+}
+
+/// A store opened later whose saved configuration is refused is the one the
+/// release checks. Its journal holds no doubt, and Normal is still restored.
+#[tokio::test]
+async fn a_refused_configuration_does_not_block_the_release() {
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!(mode(&rig), DRIVER);
+    rig.files.put(
+        "battery-configuration.commit.json.recovery-required",
+        json!({}),
+    );
+    rig.custody.other_storage.store(true, Ordering::Release);
+    let refused = rig.set(1, value(0, 1)).await;
+    assert!(
+        refused["result"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("invalid configuration")),
+        "{refused}"
+    );
+    assert_eq!(release(&rig).await, Some(Release::Restored));
+    assert_eq!(mode(&rig), NORMAL);
 }
 
 /// Shutdown restores Normal before the fan handback (managed
@@ -1634,7 +1657,7 @@ async fn a_shutdown_while_suspended_refuses_the_release() {
 /// read; its reply.
 #[cfg(feature = "service-profile-triggers-v1")]
 async fn observed(rig: &Rig, n: u32) -> Value {
-    rig.request(json!({"operation":"observeState","version":94,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+    rig.request(json!({"operation":"observeState","version":95,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await
 }
 /// One lifecycle tick and the reconciliation it starts.
@@ -2271,7 +2294,9 @@ async fn release_skips_leave_the_mode_unchanged() {
     // Origin loss cannot authorize owned cleanup.
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
-    rig.runtime.refuse_release_driver_mode();
+    rig.runtime
+        .refuse_release_driver_mode(&mailbox(&rig))
+        .unwrap();
     assert_eq!(rig.runtime.driver_mode_release(), Some(Release::OriginLost));
     assert_eq!(mode(&rig), DRIVER);
 }
@@ -2798,6 +2823,10 @@ fn the_compiled_identity_carries_the_refused_owner_marker() {
 #[path = "driver_mode_record_tests.rs"]
 mod record;
 
+#[cfg(feature = "service-profile-triggers-v1")]
+#[path = "driver_mode_refused.rs"]
+mod refused;
+
 /// A held display-brightness usage at a confirmed suspend and on the
 /// maintenance step (`service-brightness-hid-usage-v1`), over the rig's
 /// scripted lane.
@@ -2816,7 +2845,7 @@ mod display_brightness {
         let response = rig
             .request(json!({
                 "operation": "setDisplayBrightnessHidUsage",
-                "version": 94,
+                "version": 95,
                 "requestId": format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),
                 "usage": usage,
             }))
@@ -2905,7 +2934,7 @@ mod display_brightness {
     fn request(n: u8, usage: u16) -> Value {
         json!({
             "operation": "setDisplayBrightnessHidUsage",
-            "version": 94,
+            "version": 95,
             "requestId": format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),
             "usage": usage,
         })
@@ -3020,7 +3049,7 @@ mod display_brightness {
             .driver_mode_age_for_tests(Duration::from_secs(1));
         tick(&rig).await;
         assert_eq!(usages(&rig), [Usage::Released, Usage::Released]);
-        rig.stop().await;
+        rig.stop_in_driver_mode().await;
     }
 
     /// Managed `MaintainDriverModeAsync`: a started Service neutralizes on
@@ -3365,5 +3394,169 @@ async fn a_steady_driver_keyboard_sees_no_setter_and_no_withdrawal() {
         assert_eq!(sets(&rig), 0, "{period}");
     }
     assert_eq!(published(&rig).await, Some(true));
+    rig.stop().await;
+}
+
+fn mute(rig: &Rig, muted: bool) {
+    rig.port.state.lock().unwrap().device_mode_mute = muted;
+}
+/// The 00/84 queries sent while the owner runs one step.
+async fn queries_later(rig: &Rig) -> usize {
+    let before = keyboard(rig).len();
+    later(rig).await;
+    keyboard(rig).len() - before
+}
+/// Two steps in a row the device did not answer, so the next one waits.
+async fn waiting(rig: &Rig) {
+    mute(rig, true);
+    assert_eq!(queries_later(rig).await, 2, "a read and its one recovery");
+    assert_eq!(queries_later(rig).await, 1);
+}
+
+/// While the device answers nothing, the steps read after 15, 30, 60, 120,
+/// 240 and then 300 s, one ID each, and write nothing. The status is unknown
+/// from the first of them, and known again from the first answered one.
+#[tokio::test]
+async fn steps_the_device_does_not_answer_wait_up_to_five_minutes() {
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    assert_eq!(published(&rig).await, Some(true));
+    mute(&rig, true);
+    let mut sent = 2;
+    for wait in [1, 2, 4, 8, 16, 20, 20] {
+        assert_eq!(queries_later(&rig).await, sent, "{wait}");
+        assert_eq!(published(&rig).await, None, "{wait}");
+        for _ in 1..wait {
+            assert_eq!(queries_later(&rig).await, 0, "{wait}");
+        }
+        sent = 1;
+    }
+    mute(&rig, false);
+    assert_eq!(queries_later(&rig).await, 1);
+    assert_eq!(published(&rig).await, Some(true));
+    assert_eq!(sets(&rig), 0);
+    rig.stop().await;
+}
+
+/// A mode a client's read confirms, an answered thermal read after an
+/// unanswered one, and a new read admission each end the wait.
+#[tokio::test]
+async fn an_answer_or_a_new_admission_ends_the_wait_of_a_driver_mode_step() {
+    // A client's read confirms the mode, so the step finds it, and the next
+    // one reads at its usual time, not at the end of a grown wait.
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    waiting(&rig).await;
+    assert_eq!(queries_later(&rig).await, 0);
+    assert_eq!(queries_later(&rig).await, 1);
+    mute(&rig, false);
+    record(&rig, DeviceMode::Driver);
+    rig.runtime.driver_mode_age_for_tests(INTERVAL);
+    let before = keyboard(&rig).len();
+    tick(&rig).await;
+    assert_eq!(keyboard(&rig).len(), before);
+    assert_eq!(published(&rig).await, Some(true));
+    assert_eq!(queries_later(&rig).await, 1);
+    rig.stop().await;
+
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    // An answered thermal read says nothing about 00/84 while no thermal
+    // read has gone unanswered.
+    waiting(&rig).await;
+    observe(&rig).await;
+    assert_eq!(queries_later(&rig).await, 0);
+    assert_eq!(queries_later(&rig).await, 1);
+    rig.port.state.lock().unwrap().silent = vec![(13, 0x82, 0)];
+    assert_eq!(published(&rig).await, None);
+    for _ in 1..4 {
+        assert_eq!(queries_later(&rig).await, 0);
+    }
+    assert_eq!(queries_later(&rig).await, 1);
+    rig.port.state.lock().unwrap().silent = vec![];
+    observe(&rig).await;
+    assert_eq!(queries_later(&rig).await, 1);
+    rig.stop().await;
+
+    // A session notice lets one step through, and the wait after it is the
+    // first again.
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    waiting(&rig).await;
+    rig.custody
+        .lifecycle
+        .ingress(SESSION_CHANGE, WTS_SESSION_UNLOCK);
+    observe(&rig).await;
+    assert_eq!(queries_later(&rig).await, 1);
+    assert_eq!(queries_later(&rig).await, 1);
+    assert_eq!(queries_later(&rig).await, 0);
+    mute(&rig, false);
+    rig.stop().await;
+}
+
+/// A step whose recovery confirmed the mode was answered: the next
+/// unanswered one starts the waits over.
+#[tokio::test]
+async fn a_recovered_step_starts_the_waits_over() {
+    let (rig, _) = owner_rig(DRIVER).await;
+    rig.port.state.lock().unwrap().device_mode_timeout = Some(1);
+    assert_eq!(queries_later(&rig).await, 2);
+    assert_eq!(published(&rig).await, Some(true));
+    waiting(&rig).await;
+    mute(&rig, false);
+    rig.stop().await;
+}
+
+/// The release does not wait: while the steps do, a device that answers
+/// again is returned to Normal at Stop and at a suspend.
+#[tokio::test]
+async fn a_release_does_not_wait_for_the_steps() {
+    for stop in [true, false] {
+        let (rig, _) = owner_rig(NORMAL).await;
+        tick(&rig).await;
+        assert_eq!(mode(&rig), DRIVER);
+        waiting(&rig).await;
+        mute(&rig, false);
+        if stop {
+            assert_eq!(release(&rig).await, Some(Release::Restored));
+        } else {
+            suspend(&rig);
+            tick(&rig).await;
+            assert_eq!(prepared(&rig), Some(Release::Restored));
+        }
+        assert_eq!(mode(&rig), NORMAL);
+    }
+}
+
+/// The early refresh keeps a confirmed mode published. After an unconfirmed
+/// read there is none, and while the steps wait there is none either. A
+/// refresh that gets no reply does not hold the acquire after it.
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn no_early_refresh_follows_an_unconfirmed_read() {
+    use crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD as LEAD;
+    async fn after(rig: &Rig, by: Duration) -> usize {
+        let before = keyboard(rig).len();
+        rig.runtime.driver_mode_age_for_tests(by);
+        rig.reader.driver_mode_age_for_tests(by);
+        tick(rig).await;
+        keyboard(rig).len() - before
+    }
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    mute(&rig, true);
+    assert_eq!(after(&rig, INTERVAL - LEAD).await, 1, "a refresh");
+    assert_eq!(rig.reader.driver_mode_confirmed(), None);
+    assert_eq!(after(&rig, LEAD).await, 2, "the acquire and its recovery");
+    assert_eq!(after(&rig, INTERVAL - LEAD).await, 0);
+    assert_eq!(after(&rig, LEAD).await, 1);
+    // The second wait is 30 s: neither step of its first interval reads.
+    assert_eq!(after(&rig, INTERVAL - LEAD).await, 0);
+    assert_eq!(after(&rig, LEAD).await, 0);
+    assert_eq!(after(&rig, INTERVAL - LEAD).await, 0, "no refresh at 25 s");
+    mute(&rig, false);
+    assert_eq!(after(&rig, LEAD).await, 1);
+    assert_eq!(rig.reader.driver_mode_confirmed(), Some(true));
+    assert_eq!(sets(&rig), 0);
     rig.stop().await;
 }

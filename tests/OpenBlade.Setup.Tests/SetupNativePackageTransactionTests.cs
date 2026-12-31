@@ -8,7 +8,7 @@ using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed class SetupNativePackageTransactionTests : IDisposable
+public sealed partial class SetupNativePackageTransactionTests : IDisposable
 {
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();
@@ -613,6 +613,16 @@ public sealed class SetupNativePackageTransactionTests : IDisposable
         }
         var before = Directory.EnumerateFiles(epochs.Root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
         string selected = Path.Combine(epochs.Root, NativeEpochRecord.Parse(epochs.ReadCurrent()!).Epoch);
+        // An observation build cannot open an owner history, so its installer stops
+        // before anything else.
+        if (evidence == "owner")
+        {
+            var refused = await Assert.ThrowsAsync<NativeRecoveryException>(() => RunMailboxInstallerAgain(epochs, handoff, packages.Native,
+                serviceImage: Path.Combine(selected, "app", "OpenBlade.Service.exe")));
+            Assert.Contains("left a control record, which this native version cannot open", refused.Message, StringComparison.Ordinal);
+            foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+            return;
+        }
         Exception? reported;
         // Windows names the native image, and gets the managed one back only
         // together with the closed records.
@@ -1132,7 +1142,8 @@ public sealed class SetupNativePackageTransactionTests : IDisposable
 
     private sealed class InertNativeHealth : ISetupServiceHealthProbe
     {
-        public Task VerifyAsync(CancellationToken token) => Task.CompletedTask;
+        internal Action? Verified { get; init; }
+        public Task VerifyAsync(CancellationToken token) { Verified?.Invoke(); return Task.CompletedTask; }
     }
     private sealed class InertNativeProcesses(List<string> operations) : ISetupProcessOperations
     {

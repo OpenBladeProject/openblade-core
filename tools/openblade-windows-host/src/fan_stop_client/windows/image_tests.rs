@@ -7,7 +7,7 @@ use crate::guardian_installation::pin_image_admitting;
 use crate::windows_protected_path::long_temp_dir;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -60,7 +60,7 @@ impl Epoch {
     }
 
     fn image_of(&self, held: File) -> GuardianImage {
-        GuardianImage::new(self.image(), Sha256::digest(BYTES).into(), held).unwrap()
+        GuardianImage::new(self.image(), Sha256::digest(BYTES).into(), held)
     }
 
     /// Any user's open: the image grants Users read.
@@ -70,7 +70,7 @@ impl Epoch {
 
     pub(in super::super) fn held_with_another_digest(&self) -> GuardianImage {
         let digest = Sha256::digest(b"another image").into();
-        GuardianImage::new(self.image(), digest, custody(&self.image())).unwrap()
+        GuardianImage::new(self.image(), digest, custody(&self.image()))
     }
 
     /// The path names a new file with the same bytes. The custody's handle
@@ -230,26 +230,21 @@ fn an_image_that_a_user_can_change_is_refused() {
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
 }
 
-/// A reader's exclusive byte-range lock would fail every other handle's reads.
+/// A reader's exclusive byte-range lock fails every other handle's reads, not
+/// a pin, and hides no difference from it.
 #[test]
-fn the_held_image_keeps_every_reader_from_locking_it_until_its_last_duplicate_closes() {
+fn a_reader_s_lock_neither_refuses_the_image_nor_hides_another() {
     let epoch = Epoch::new();
     let reader = epoch.reader();
-    let refused = || matches!(reader.try_lock(), Err(TryLockError::WouldBlock));
-    let custody = custody(&epoch.image());
-    let image = epoch.image_of(custody.try_clone().unwrap());
-    assert!(refused());
-    // A pin opens and closes the file through its own handle.
-    drop(pin(&image).unwrap());
-    assert!(refused());
-    // The custody, a clone and the client each let go in turn.
-    drop(custody);
-    assert!(refused());
-    let clone = image.clone();
-    drop(image);
-    assert!(refused());
-    drop(clone);
     reader.try_lock().unwrap();
+    assert!(epoch.reader().read_to_end(&mut Vec::new()).is_err());
+    let image = epoch.held();
+    pin(&image).unwrap();
+    let error = pin(&epoch.held_with_another_digest()).err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        "The guardian image differs from its package record."
+    );
 }
 
 /// The Service that stops and the one that starts hold the image at once, and
@@ -264,17 +259,7 @@ fn two_services_hold_the_image_while_others_read_it() {
     assert_eq!(bytes, BYTES);
     pin(&stopping).unwrap();
     drop(stopping);
-    assert!(epoch.reader().try_lock().is_err());
     pin(&starting).unwrap();
-}
-
-#[test]
-fn an_image_another_process_has_locked_is_refused() {
-    let epoch = Epoch::new();
-    let reader = epoch.reader();
-    reader.try_lock().unwrap();
-    let error = GuardianImage::new(epoch.image(), [0; 32], custody(&epoch.image())).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
 }
 
 thread_local! {

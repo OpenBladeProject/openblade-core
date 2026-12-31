@@ -27,7 +27,7 @@ use std::time::Duration;
 /// (create, write, flush, readback, rename, verify), pending an attended
 /// timing on RZ09-0581: what a claim charges for each of its writes before
 /// it is made, and the least a settle after it is charged.
-pub(in super::super) const REPLACE_FLOOR: Duration = Duration::from_millis(25);
+pub(super) const REPLACE_FLOOR: Duration = Duration::from_millis(25);
 
 /// The custody admission a record write holds: the custody's ordinary read
 /// admission for an acquire and the read-only resolutions, or the owned
@@ -59,7 +59,6 @@ pub(super) enum Standing {
 impl Standing {
     /// Whether OpenBlade has claimed Driver mode or may have: an owned
     /// claim, an acquire in doubt, or a release in doubt over an owned one.
-    #[cfg(test)]
     pub(super) fn owns(self) -> bool {
         matches!(
             self,
@@ -97,6 +96,8 @@ pub(super) struct Ledger {
     custody: Arc<dyn ReadCustody>,
     fatal: Arc<Mutex<Option<&'static str>>>,
     held: Mutex<Held>,
+    /// Whether the record could not be read or was refused at the load.
+    unread: bool,
     /// The last replace's measured length, in nanoseconds.
     measured: AtomicU64,
     // Acquire claims recorded, so a test can tell a reverted claim from none.
@@ -126,11 +127,18 @@ impl Ledger {
         Ok(Self {
             custody,
             fatal: fatal.clone(),
+            unread: matches!(held, Held::Closed),
             held: Mutex::new(held),
             measured: AtomicU64::new(0),
             #[cfg(test)]
             claims: Default::default(),
         })
+    }
+
+    /// Whether the record this process found could not be read or was
+    /// refused, so nothing says what an earlier process claimed.
+    pub(super) fn unread(&self) -> bool {
+        self.unread
     }
 
     pub(super) fn standing(&self) -> Standing {

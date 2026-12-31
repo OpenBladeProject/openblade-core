@@ -2,14 +2,18 @@
 //! grants no loaded-image, process, native-drain, or HID ownership authority.
 #![allow(unsafe_code, dead_code)]
 
-use crate::windows_protected_path::{self as paths, Policy};
+use crate::{
+    sealed_files::record_end,
+    windows_protected_path::{self as paths, Policy},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, Read, Seek},
+    io::{self, Read},
     path::PathBuf,
+    time::Instant,
 };
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT},
@@ -21,7 +25,6 @@ use windows_sys::{
 };
 
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-const DOMAIN: &[u8] = b"OpenBlade-Local-Dev-Deployment-Manifest-v1\0";
 #[path = "native_package/identity_bound.rs"]
 mod identity_bound;
 use identity_bound::MAX_IDENTITY_BYTES;
@@ -30,6 +33,14 @@ mod recipe;
 #[path = "native_package/sealed_launches.rs"]
 mod sealed_launches;
 use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
+#[path = "native_package/root_selection.rs"]
+mod root_selection;
+use root_selection::{Selection, Store, Verified};
+#[path = "native_package/trust_domain.rs"]
+mod trust_domain;
+use trust_domain::{
+    RELEASE_INSTALLATION, RELEASE_KEYS, Refusal, TrustDomain, release_projection, trusted_keys,
+};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "native_package/guardian_image.rs"]
 mod guardian_image;
@@ -95,33 +106,48 @@ pub(crate) fn encode64(bytes: &[u8]) -> String {
     }
     out
 }
-pub(crate) fn create_attempt_record(parent: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    // CREATE-only: an incomplete attempt survives; never replay or overwrite it.
-    let mut file = paths::open_relative(
-        parent,
-        OsStr::new(name),
-        windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ
-            | windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE,
-        0,
-        windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
-        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-    )?;
-    paths::check_regular_file(&file)?;
-    paths::verify_security(&file, Policy::Record)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    if read_bytes(&mut file, 16384)? != bytes {
-        return Err(deny());
+/// Where a launch, drain or read-run record is written before it is renamed
+/// into place. It is never evidence: the record it would become does not
+/// exist yet, and nothing that waits for that record has happened.
+const ATTEMPT_STAGE: &str = "attempt.pending";
+/// The stages of such a record. The second one, a sealed file's, is taken
+/// while somebody holds the first; no process seals while it publishes.
+const ATTEMPT_STAGES: [&str; 2] = [ATTEMPT_STAGE, sealed_launches::STAGE];
+/// Publishes the new record `name` in `parent`, whose custody the caller
+/// holds, by `until`. An existing record is never replaced.
+pub(crate) fn create_attempt_record(
+    parent: &File,
+    name: &str,
+    bytes: &[u8],
+    until: Instant,
+) -> io::Result<()> {
+    publish_attempt_record(parent, name, bytes, until, &|file| {
+        paths::verify_security(file, Policy::Record)
+    })
+}
+/// `create_attempt_record` with the protection check given.
+fn publish_attempt_record(
+    parent: &File,
+    name: &str,
+    bytes: &[u8],
+    until: Instant,
+    check: &dyn Fn(&File) -> io::Result<()>,
+) -> io::Result<()> {
+    crate::sealed_files::Folder {
+        directory: parent,
+        check,
+        until,
+        boundary: &|_| Ok(()),
     }
-    Ok(())
+    .publish_record(ATTEMPT_STAGES, name, bytes)
+    .map_err(io::Error::from)
 }
 
 // One custody record plus 4096 launch/drain pairs, beside the sealed files and
-// their stage, is the shared C#/Rust limit. Admission reserves the final drain
-// slot; drain publication never checks it.
+// the two stages, is the shared C#/Rust limit. Admission reserves the final
+// drain slot; drain publication never checks it.
 const MAXIMUM_ATTEMPTS: usize = 4096;
-const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 1;
+const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 2;
 #[derive(Debug, PartialEq)]
 enum AttemptRefusal {
     BudgetExhausted,
@@ -164,10 +190,12 @@ impl Undrained {
     }
 }
 /// Reads the generation's attempt history and admits the launch of `process`. An
-/// undrained older launch is retained. The result is not a drain certificate;
-/// recovery still refuses it, including after a later original's clean stop.
-/// The caller learns which are left (`InstalledPackage::undrained_launches`):
-/// one whose owner run is still open keeps every later process from writing.
+/// undrained older launch is retained, and the result does not say how it
+/// ended: only Setup can, once it holds this custody and finds no doubt a
+/// process that had already ended would have to answer for
+/// (WindowsNativeAttemptHistory.cs). The caller learns which are left
+/// (`InstalledPackage::undrained_launches`): one whose owner run is still open
+/// keeps every later process from writing.
 fn require_launch_budget(
     names: Vec<String>,
     mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
@@ -191,7 +219,7 @@ fn require_launch_budget(
             custody = true;
             continue;
         }
-        if name == sealed_launches::STAGE {
+        if name == sealed_launches::STAGE || name == ATTEMPT_STAGE {
             continue;
         }
         if let Some(number) = sealed_launches::number(&name) {
@@ -228,6 +256,16 @@ fn require_launch_budget(
     if history.sealed.contains(&process) {
         return Err(deny());
     }
+    // An earlier process that started no earlier than this one means the
+    // clock went back, so creation times name no last launch.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    let history = sealed_launches::History {
+        latest: history.latest.filter(|latest| latest.1 < process.1),
+        ..history
+    };
     Ok(history)
 }
 
@@ -494,7 +532,7 @@ fn require_release_binding(
     manifest: &[u8],
     signature: &[u8],
 ) -> io::Result<()> {
-    if f[0] != "LocalDev"
+    if f[0] != release.channel
         || f[1] != installation
         || f[1] != release.installation_id.replace('-', "")
         || f[2] != release.installer_sha256
@@ -516,15 +554,11 @@ fn role_digests(inventory: &[u8], recipe: &Recipe, release: &Release) -> io::Res
     if hex(&build[..20]) != release.source_revision {
         return Err(deny());
     }
-    let version: Vec<_> = release
-        .version
-        .split('.')
-        .map(|s| s.parse::<u16>().map_err(|_| deny()))
-        .collect::<io::Result<_>>()?;
-    for (i, v) in version.iter().enumerate() {
-        if build[20 + i * 2..22 + i * 2] != v.to_le_bytes() {
-            return Err(deny());
-        }
+    let version = TrustDomain::named(&release.channel)
+        .and_then(|domain| domain.version_words(&release.version))
+        .ok_or_else(deny)?;
+    if build[20..28] != *version.map(u16::to_le_bytes).as_flattened() {
+        return Err(deny());
     }
     let digests = build[28..].as_chunks().0.to_vec();
     if (1..digests.len()).any(|i| digests[i..].contains(&digests[i - 1])) {
@@ -699,6 +733,7 @@ fn authenticate(enrollment: &[u8], manifest: &[u8], signature: &[u8]) -> io::Res
         return Err(deny());
     }
     authenticate_key(
+        TrustDomain::LocalDev,
         &e.installation_id,
         &e.development_signing_key_id,
         &e.development_signing_subject_public_key_info_base64,
@@ -706,7 +741,9 @@ fn authenticate(enrollment: &[u8], manifest: &[u8], signature: &[u8]) -> io::Res
         signature,
     )
 }
+/// `spki64` is the key that `domain` trusts, whose digest is `key`.
 fn authenticate_key(
+    domain: TrustDomain,
     installation: &str,
     key: &str,
     spki64: &str,
@@ -714,12 +751,15 @@ fn authenticate_key(
     signature: &[u8],
 ) -> io::Result<Release> {
     if manifest.len() > 4096 {
-        return Err(deny());
+        return Err(Refusal::Manifest.into());
     }
-    let r: Release = serde_json::from_slice(manifest).map_err(|_| deny())?;
-    if installation != r.installation_id
+    let r: Release = serde_json::from_slice(manifest).map_err(|_| Refusal::Manifest)?;
+    if TrustDomain::named(&r.channel).is_some_and(|other| other != domain) {
+        return Err(Refusal::OtherDomain.into());
+    }
+    if !domain.admits_installation(&r.installation_id)
         || r.schema_version != 1
-        || r.channel != "LocalDev"
+        || r.channel != domain.name()
         || r.product != "OpenBlade"
         || r.signature_algorithm != "ECDSA-P256-SHA256-P1363"
         || r.signing_key_curve != "P-256"
@@ -735,27 +775,25 @@ fn authenticate_key(
         || r.installer_size > 1024 * 1024 * 1024
         || !is_hex(&r.installer_sha256, 64)
         || !is_hex(&r.source_revision, 40)
-        || serde_json::to_vec(&r).map_err(|_| deny())? != manifest
+        || domain.version_words(&r.version).is_none()
+        || serde_json::to_vec(&r).map_err(|_| Refusal::Manifest)? != manifest
     {
-        return Err(deny());
+        return Err(Refusal::Manifest.into());
     }
-    let version: Vec<_> = r.version.split('.').collect();
-    if version.len() != 4
-        || version[0] != "65535"
-        || version
-            .iter()
-            .any(|s| s.parse::<u16>().is_err() || s.parse::<u16>().unwrap().to_string() != *s)
-    {
-        return Err(deny());
+    if installation != r.installation_id {
+        return Err(Refusal::Installation.into());
     }
-    let spki = decode64(spki64)?;
-    if key != digest(&spki) || r.signing_key_id != key {
-        return Err(deny());
+    let spki = decode64(spki64).map_err(|_| Refusal::Record)?;
+    if key != digest(&spki) {
+        return Err(Refusal::Record.into());
+    }
+    if r.signing_key_id != key {
+        return Err(Refusal::Key.into());
     }
     let mut hash = Sha256::new();
-    hash.update(DOMAIN);
+    hash.update(domain.signed_prefix());
     hash.update(manifest);
-    verify_p256(&spki, signature, &hash.finalize().into())?;
+    verify_p256(&spki, signature, &hash.finalize().into()).map_err(|_| Refusal::Signature)?;
     Ok(r)
 }
 
@@ -768,20 +806,48 @@ fn authenticate_bound_projection(
     if digest(projection) != expected {
         return Err(deny());
     }
-    authenticate_projection(projection, manifest, signature)
+    authenticate_projection(projection, RELEASE_KEYS, manifest, signature)
 }
+/// Authenticates a release in the domain its projection names. A LocalDev
+/// projection brings its key, which its protected custody vouches for. A
+/// Release one must be the projection of one of `release_keys`: production
+/// passes the built-in list, and only tests pass another.
 fn authenticate_projection(
     projection: &[u8],
+    release_keys: &[&str],
     manifest: &[u8],
     signature: &[u8],
 ) -> io::Result<Release> {
-    let f = lines(projection, "OpenBlade.NativeVerification.v1", 6)?;
-    if f[0] != "LocalDev" || f[2].is_empty() || !is_hex(f[3], 64) || !is_hex(f[5], 64) {
-        return Err(deny());
+    let f = lines(projection, "OpenBlade.NativeVerification.v1", 6).map_err(|_| Refusal::Record)?;
+    if f[0] == TrustDomain::Release.name() {
+        // Only here is the built-in list read, so a mistake in it cannot stop
+        // a LocalDev package.
+        let (key, spki) = trusted_keys(release_keys)
+            .and_then(|keys| {
+                keys.into_iter()
+                    .find(|(key, spki)| release_projection(key, spki) == projection)
+            })
+            .ok_or(Refusal::Record)?;
+        return authenticate_key(
+            TrustDomain::Release,
+            RELEASE_INSTALLATION,
+            &key,
+            spki,
+            manifest,
+            signature,
+        );
+    }
+    if f[0] != TrustDomain::LocalDev.name()
+        || !TrustDomain::LocalDev.admits_installation(f[1])
+        || f[2].is_empty()
+        || !is_hex(f[3], 64)
+        || !is_hex(f[5], 64)
+    {
+        return Err(Refusal::Record.into());
     }
     // Custody is checked by the fixed protected generation reader before this
     // crypto function. An adjacent key alone is never a trust root.
-    authenticate_key(f[1], f[3], f[4], manifest, signature)
+    authenticate_key(TrustDomain::LocalDev, f[1], f[3], f[4], manifest, signature)
 }
 
 // Exact .obid payload in a fully verified native PE. Geometry is checked again;
@@ -1838,9 +1904,27 @@ fn system_import(name: &str) -> bool {
 const PROMOTION_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 #[derive(Default)]
 struct Promotion {
-    pending: Option<(std::time::Instant, Vec<u8>)>,
+    /// The record of the commit that Setup has not finished publishing.
+    pending: Option<Vec<u8>>,
+    /// When the attempt stops waiting, for Setup and for holders together.
+    until: Option<Instant>,
 }
 impl Promotion {
+    /// Whether the attempt's one wait is over. The first call starts it.
+    fn expired(&mut self, now: Instant) -> bool {
+        now >= *self.until.get_or_insert(now + PROMOTION_BUDGET)
+    }
+    /// Somebody holds a record that Setup has just published. What it says is
+    /// not known, which proves no change, so the attempt stays the
+    /// provisional one it was last verified as, and a provisional epoch admits
+    /// no hardware write. All waits of the attempt together end after
+    /// `PROMOTION_BUDGET`.
+    fn held(&mut self, epoch: &Epoch, now: Instant) -> io::Result<()> {
+        if epoch.phase != "Provisional" || self.expired(now) {
+            return Err(deny());
+        }
+        Ok(())
+    }
     fn check(
         &mut self,
         epoch: &Epoch,
@@ -1848,7 +1932,7 @@ impl Promotion {
         current: &[u8],
         frontier: &[u8],
         phase: Option<&[u8]>,
-        now: std::time::Instant,
+        now: Instant,
     ) -> io::Result<Option<Epoch>> {
         if selected == current && selected == frontier && self.pending.is_none() {
             return Ok(None);
@@ -1862,8 +1946,9 @@ impl Promotion {
         {
             return Err(deny());
         }
-        if let Some((deadline, expected)) = &self.pending
-            && (now >= *deadline || expected != frontier)
+        let expired = self.expired(now);
+        if let Some(expected) = &self.pending
+            && (expired || expected != frontier)
         {
             return Err(deny());
         }
@@ -1871,9 +1956,10 @@ impl Promotion {
             self.pending = None;
             return Ok(Some(next));
         }
-        if self.pending.is_none() {
-            self.pending = Some((now + PROMOTION_BUDGET, frontier.to_vec()));
+        if expired {
+            return Err(deny());
         }
+        self.pending = Some(frontier.to_vec());
         Ok(None)
     }
 }
@@ -1883,22 +1969,27 @@ pub(crate) struct InstalledPackage {
     _ancestors: Vec<File>,
     directories: Vec<File>,
     held: Vec<File>,
+    /// The record this package was selected by, and the root's files that
+    /// say so.
     selection: Vec<u8>,
+    root_selection: Selection,
+    mapping: KeptRecord,
     root_path: PathBuf,
     pub(crate) service_path: PathBuf,
     pub(crate) agent_path: PathBuf,
     pub(crate) commitment: [u8; 32],
     denied: bool,
-    promotion: Promotion,
     epoch: Epoch,
     startup_owner: Option<crate::retained_process::RetainedProcessInstance>,
     service_identity: Vec<u8>,
     agent_identity: Vec<u8>,
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     guardian_image: Option<GuardianImage>,
-    committed_phase_retained: bool,
     service_custody: Option<File>,
     service_attempt: Option<ServiceAttempt>,
+    /// Files of a test, which cannot have the owner and DACL of a package.
+    #[cfg(test)]
+    unprotected: bool,
 }
 /// This process's launch in its generation's attempt history.
 struct ServiceAttempt {
@@ -1908,6 +1999,12 @@ struct ServiceAttempt {
     launch: String,
     /// The earlier launches of this generation without a drain record.
     undrained: Undrained,
+    /// The last of the earlier launches of this generation.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    latest: Option<sealed_launches::Process>,
     generation: sealed_launches::Generation,
     /// The earlier launches that may be sealed.
     foldable: sealed_launches::Foldable,
@@ -1926,7 +2023,7 @@ impl ServiceAttempt {
             &crate::sealed_files::Folder {
                 directory: &self.attempts,
                 check,
-                until: std::time::Instant::now() + time,
+                until: Instant::now() + time,
                 boundary: &|_| Ok(()),
             },
         )
@@ -1973,7 +2070,7 @@ impl InstalledPackage {
         }
         let attempts = paths::open_directory(&self.directories[0], OsStr::new("attempts"))?;
         paths::verify_security(&attempts, Policy::Directory { extra_rights: 0 })?;
-        let mut custody = paths::open_relative(
+        let custody = paths::open_relative(
             &attempts,
             OsStr::new("custody.lock"),
             windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
@@ -1983,7 +2080,7 @@ impl InstalledPackage {
         )?;
         paths::check_regular_file(&custody)?;
         paths::verify_security(&custody, Policy::PrivateCustody)?;
-        if read_bytes(&mut custody, 256)?
+        if read_bytes(&custody, 256)?
             != encode("OpenBlade.NativeServiceCustody.v1", &[&self.epoch.id])
         {
             return Err(deny());
@@ -2026,7 +2123,7 @@ impl InstalledPackage {
         let history = require_launch_budget(
             names,
             |name| {
-                let mut record = paths::open_relative(
+                let record = paths::open_relative(
                     &attempts,
                     OsStr::new(name),
                     FILE_GENERIC_READ,
@@ -2036,17 +2133,27 @@ impl InstalledPackage {
                 )?;
                 paths::check_regular_file(&record)?;
                 paths::verify_security(&record, Policy::Record)?;
-                read_bytes(&mut record, 16384)
+                read_bytes(&record, 16384)
             },
             &generation,
             process,
         )?;
         let bytes = generation.launch(process);
-        create_attempt_record(&attempts, &sealed_launches::launch_name(process), &bytes)?;
+        create_attempt_record(
+            &attempts,
+            &sealed_launches::launch_name(process),
+            &bytes,
+            record_end(),
+        )?;
         self.service_attempt = Some(ServiceAttempt {
             attempts,
             launch: digest(&bytes),
             undrained: history.undrained,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            latest: history.latest,
             generation,
             foldable: history.foldable,
         });
@@ -2064,6 +2171,19 @@ impl InstalledPackage {
             .map(|attempt| attempt.undrained.clone())
             .ok_or_else(deny)
     }
+    /// The process of this generation's last launch before this one, as an
+    /// owner record names it, by creation time. `None` when there is none or
+    /// it is no older than this process, so that the clock went back.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn latest_launch(&self) -> io::Result<Option<String>> {
+        let attempt = self.service_attempt.as_ref().ok_or_else(deny)?;
+        Ok(attempt
+            .latest
+            .map(|(pid, created)| format!("{pid}:{created}")))
+    }
     /// Seals the drained launches of earlier processes, under the custody this
     /// process still holds. `Origin::seal_drained_launches` takes the proof of a
     /// clean end that this needs.
@@ -2079,7 +2199,12 @@ impl InstalledPackage {
                 paths::verify_security(file, Policy::Record)
             })
     }
-    pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
+    pub(crate) fn record_metadata_drain(
+        &self,
+        pid: u32,
+        created: u64,
+        until: Instant,
+    ) -> io::Result<()> {
         if matches!(
             startup_policy(&self.service_identity)?,
             "service-mailbox-observation-v1"
@@ -2097,10 +2222,15 @@ impl InstalledPackage {
             return Err(deny());
         }
         publish_metadata_drain(&self.epoch.id, launch, pid, created, |name, bytes| {
-            create_attempt_record(attempts, name, bytes)
+            create_attempt_record(attempts, name, bytes, until)
         })
     }
-    pub(crate) fn record_transport_drain(&self, pid: u32, created: u64) -> io::Result<()> {
+    pub(crate) fn record_transport_drain(
+        &self,
+        pid: u32,
+        created: u64,
+        until: Instant,
+    ) -> io::Result<()> {
         let ServiceAttempt {
             attempts, launch, ..
         } = self.service_attempt.as_ref().ok_or_else(deny)?;
@@ -2128,6 +2258,7 @@ impl InstalledPackage {
                     &created.to_string(),
                 ],
             ),
+            until,
         )
     }
     pub(crate) fn mailbox_mapping(&self) -> io::Result<Vec<u8>> {
@@ -2147,17 +2278,9 @@ impl InstalledPackage {
             &self.epoch.request,
             &self.epoch.package,
         ];
-        let mut mapping = crate::windows_protected_path::open_relative(
-            &self.directories[0],
-            std::ffi::OsStr::new("managed-handoff.bin"),
-            FILE_GENERIC_READ,
-            FILE_SHARE_READ,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-        )?;
-        crate::windows_protected_path::check_regular_file(&mapping)?;
-        crate::windows_protected_path::verify_security(&mapping, Policy::Record)?;
-        let bytes = read_bytes(&mut mapping, 4096)?;
+        let bytes = self
+            .mapping
+            .read(&self.directories[0], 4096, verify_record)?;
         let f = lines(&bytes, "OpenBlade.ManagedMailboxEpoch.v2", 8)?;
         if f[2..6] != expected_prefix || !is_hex(f[6], 32) || !is_hex(f[7], 64) {
             return Err(deny());
@@ -2187,57 +2310,66 @@ impl InstalledPackage {
         self.epoch.phase == "Committed"
     }
 
+    /// Requires the owner and DACL of everything held open.
+    fn require_protection(&self) -> io::Result<()> {
+        #[cfg(test)]
+        if self.unprotected {
+            return Ok(());
+        }
+        for (i, d) in self._ancestors.iter().enumerate() {
+            paths::verify_security(
+                d,
+                if i + 1 == self._ancestors.len() {
+                    Policy::PROGRAM_DATA
+                } else {
+                    Policy::ANCESTOR
+                },
+            )?;
+        }
+        paths::verify_descriptor(&self.root, paths::accepts_public_native_root)?;
+        for d in &self.directories {
+            paths::verify_security(d, Policy::Directory { extra_rights: 0 })?;
+        }
+        for file in &self.held {
+            paths::check_regular_file(file)?;
+            paths::verify_security(file, Policy::Record)?;
+        }
+        Ok(())
+    }
+    fn record_check(&self) -> fn(&File) -> io::Result<()> {
+        #[cfg(test)]
+        if self.unprotected {
+            return |_| Ok(());
+        }
+        verify_record
+    }
+
     pub(crate) fn require_current(&mut self) -> io::Result<()> {
+        self.require_current_at(Instant::now())
+    }
+    fn require_current_at(&mut self, now: Instant) -> io::Result<()> {
         if self.denied {
             return Err(deny());
         }
         let result = (|| {
-            for (i, d) in self._ancestors.iter().enumerate() {
-                paths::verify_security(
-                    d,
-                    if i + 1 == self._ancestors.len() {
-                        Policy::PROGRAM_DATA
-                    } else {
-                        Policy::ANCESTOR
-                    },
-                )?;
-            }
-            paths::verify_descriptor(&self.root, paths::accepts_public_native_root)?;
-            for d in &self.directories {
-                paths::verify_security(d, Policy::Directory { extra_rights: 0 })?;
-            }
-            for file in &self.held {
-                paths::check_regular_file(file)?;
-                paths::verify_security(file, Policy::Record)?;
-            }
+            self.require_protection()?;
             require_no_retirement(&self.directories[0])?;
             // Setup commits phase -> frontier -> current. Treat only this exact
             // authenticated live-attempt interval as typed pending promotion.
             // Unrelated/unknown publication remains terminal; no startup is replayed.
-            let mut current_file = open_file(&self.root, "current.bin", true)?;
-            let current = read_bytes(&mut current_file, 16384)?;
-            let frontier = read_frontier(&self.root, &self.root_path)?;
-            let phase = if current != self.selection || frontier != self.selection {
-                let mut phase = open_file(&self.directories[0], "Committed.bin", false)?;
-                let bytes = read_bytes(&mut phase, 16384)?;
-                if !self.committed_phase_retained {
-                    self.held.push(phase);
-                    self.committed_phase_retained = true;
-                }
-                Some(bytes)
-            } else {
-                None
+            let store = Store {
+                root: &self.root,
+                path: &self.root_path,
+                check: self.record_check(),
             };
-            if let Some(next) = self.promotion.check(
-                &self.epoch,
-                &self.selection,
-                &current,
-                &frontier,
-                phase.as_deref(),
-                std::time::Instant::now(),
-            )? {
-                self.epoch = next;
-                self.selection = frontier;
+            let verified = self.root_selection.verify(
+                &store,
+                &self.directories[0],
+                &mut self.epoch,
+                &mut self.selection,
+                now,
+            )?;
+            if verified == Verified::Committed {
                 self.commitment = Sha256::digest(&self.selection).into();
                 self.startup_owner = None;
             }
@@ -2245,7 +2377,13 @@ impl InstalledPackage {
                 self.service_path.parent().ok_or_else(deny)?,
                 self.epoch.recipe(),
             )?;
-            if let Some(owner) = &mut self.startup_owner {
+            // Setup ends right after its commit. While somebody holds a record,
+            // this process cannot see whether there is one, so Setup's end says
+            // nothing yet. The next verification that reads the records follows
+            // the commit or finds Setup gone.
+            if verified != Verified::Held
+                && let Some(owner) = &mut self.startup_owner
+            {
                 owner
                     .check_live()
                     .map_err(crate::retained_process::instance_io)?;
@@ -2264,7 +2402,20 @@ fn require_no_retirement(parent: &File) -> io::Result<()> {
         _ => Err(deny()),
     }
 }
+fn verify_record(file: &File) -> io::Result<()> {
+    paths::verify_security(file, Policy::Record)
+}
 fn open_file(parent: &File, name: &str, mutable: bool) -> io::Result<File> {
+    open_record(parent, name, mutable, verify_record)
+}
+/// Opens the record `name`, whose protection `check` accepts. Only a
+/// `mutable` one may be replaced while it is held.
+fn open_record(
+    parent: &File,
+    name: &str,
+    mutable: bool,
+    check: fn(&File) -> io::Result<()>,
+) -> io::Result<File> {
     let file = paths::open_relative(
         parent,
         OsStr::new(name),
@@ -2274,25 +2425,67 @@ fn open_file(parent: &File, name: &str, mutable: bool) -> io::Result<File> {
         FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
     )?;
     paths::check_regular_file(&file)?;
-    paths::verify_security(&file, Policy::Record)?;
+    check(&file)?;
     Ok(file)
 }
-fn read_bytes(file: &mut File, max: u64) -> io::Result<Vec<u8>> {
-    file.rewind()?;
+/// A record that is read again and again. It stays open from its first read,
+/// so nobody can refuse a later one, and the file keeps its name and bytes.
+struct KeptRecord {
+    name: &'static str,
+    file: std::cell::OnceCell<File>,
+}
+impl KeptRecord {
+    const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            file: std::cell::OnceCell::new(),
+        }
+    }
+    /// Requires the protection `check` accepts, once the record is kept.
+    fn verify(&self, check: fn(&File) -> io::Result<()>) -> io::Result<()> {
+        self.file.get().map_or(Ok(()), |kept| {
+            paths::check_regular_file(kept)?;
+            check(kept)
+        })
+    }
+    /// The bytes of `folder`'s record.
+    fn read(
+        &self,
+        folder: &File,
+        max: u64,
+        check: fn(&File) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
+        let file = match self.file.get() {
+            Some(kept) => {
+                self.verify(check)?;
+                kept
+            }
+            None => {
+                let opened = open_record(folder, self.name, false, check)?;
+                self.file.get_or_init(|| opened)
+            }
+        };
+        read_bytes(file, max)
+    }
+}
+/// The bytes of a record that is held open, whatever somebody has locked.
+fn read_bytes(file: &File, max: u64) -> io::Result<Vec<u8>> {
     let size = file.metadata()?.len();
     if size == 0 || size > max {
         return Err(deny());
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    file.take(size + 1).read_to_end(&mut bytes)?;
+    paths::Unlocked::new(file)
+        .take(size + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 != size || file.metadata()?.len() != size {
         return Err(deny());
     }
     Ok(bytes)
 }
 fn retain_bytes(parent: &File, name: &str, max: u64, held: &mut Vec<File>) -> io::Result<Vec<u8>> {
-    let mut file = open_file(parent, name, false)?;
-    let bytes = read_bytes(&mut file, max)?;
+    let file = open_file(parent, name, false)?;
+    let bytes = read_bytes(&file, max)?;
     held.push(file);
     Ok(bytes)
 }
@@ -2308,37 +2501,22 @@ fn app_names(app_path: &std::path::Path, recipe: &Recipe) -> io::Result<()> {
     }
     Ok(())
 }
-fn read_frontier(root: &File, path: &std::path::Path) -> io::Result<Vec<u8>> {
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(path)? {
-        let name = entry?.file_name();
-        let name = name.to_str().ok_or_else(deny)?;
-        if name.starts_with("selection-") {
-            if names.len() >= 4096 {
-                return Err(deny());
-            }
-            names.push(name.to_owned());
-        }
-    }
-    names.sort();
-    let name = names.last().ok_or_else(deny)?;
-    let mut held = open_file(root, name, false)?;
-    let bytes = read_bytes(&mut held, 16384)?;
-    let record = Epoch::parse(&bytes)?;
-    let rank = match record.phase.as_str() {
-        "Provisional" => 0,
-        "Committed" => 1,
-        "Unresolved" => 2,
-        "Retired" => 3,
-        _ => return Err(deny()),
-    };
-    if name != &format!("selection-{:020}-{rank}.bin", record.ordinal) {
+/// Requires that `original`, a handle the custody keeps, is the signed
+/// installer of `release`.
+fn require_installer(original: &File, release: &Release) -> io::Result<()> {
+    if original.metadata()?.len() != release.installer_size {
         return Err(deny());
     }
-    Ok(bytes)
-}
-fn frontier_matches(root: &File, path: &std::path::Path, selection: &[u8]) -> io::Result<()> {
-    if read_frontier(root, path)? != selection {
+    let mut hash = Sha256::new();
+    // One byte more than the size shows a file that is longer.
+    let read = io::copy(
+        &mut io::BufReader::with_capacity(
+            81920,
+            paths::Unlocked::new(original).take(release.installer_size.saturating_add(1)),
+        ),
+        &mut hash,
+    )?;
+    if read != release.installer_size || hex(&hash.finalize()) != release.installer_sha256 {
         return Err(deny());
     }
     Ok(())
@@ -2371,23 +2549,25 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     let data = crate::service_install_identity::known_folder(&FOLDERID_ProgramData)?;
     let root_path = data.join("OpenBlade.NativeEpochs");
     let (root, ancestors) = pin(&root_path)?;
-    let mut root_record = open_file(&root, "root.bin", false)?;
-    if read_bytes(&mut root_record, 256)? != b"OpenBlade.NativeRoot.v1\nlegacy-store-absent\n" {
+    let root_record = open_file(&root, "root.bin", false)?;
+    if read_bytes(&root_record, 256)? != b"OpenBlade.NativeRoot.v1\nlegacy-store-absent\n" {
         return Err(deny());
     }
-    let mut selected = open_file(&root, "current.bin", true)?;
-    let selection = read_bytes(&mut selected, 16384)?;
+    let (root_selection, selection) = Selection::open(&Store {
+        root: &root,
+        path: &root_path,
+        check: verify_record,
+    })?;
     let epoch = Epoch::parse(&selection)?;
     // Provisional proof is held only by the live Setup transaction; it is never
     // reconstructed from disk, a PID, a lock collision or reboot state.
     if epoch.phase != "Committed" && !(allow_provisional && epoch.phase == "Provisional") {
         return Err(deny());
     }
-    frontier_matches(&root, &root_path, &selection)?;
     let generation = paths::open_directory(&root, OsStr::new(&epoch.id))?;
     paths::verify_security(&generation, Policy::Directory { extra_rights: 0 })?;
     require_no_retirement(&generation)?;
-    let mut held = vec![selected];
+    let mut held = Vec::new();
     let phase = retain_bytes(
         &generation,
         &format!("{}.bin", epoch.phase),
@@ -2434,27 +2614,8 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         return Err(deny());
     }
     let digests = role_digests(&inventory, recipe, &release)?;
-    let mut original = open_file(&generation, "package.exe", false)?;
-    if original.metadata()?.len() != release.installer_size {
-        return Err(deny());
-    }
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 81920];
-    let mut length = 0u64;
-    loop {
-        let n = original.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        length = length.checked_add(n as u64).ok_or_else(deny)?;
-        if length > release.installer_size {
-            return Err(deny());
-        }
-        hash.update(&buffer[..n]);
-    }
-    if length != release.installer_size || hex(&hash.finalize()) != release.installer_sha256 {
-        return Err(deny());
-    }
+    let original = open_file(&generation, "package.exe", false)?;
+    require_installer(&original, &release)?;
     held.push(original);
     let app = paths::open_directory(&generation, OsStr::new("app"))?;
     paths::verify_security(&app, Policy::Directory { extra_rights: 0 })?;
@@ -2481,22 +2642,24 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         _ancestors: ancestors,
         directories: vec![generation, app],
         held,
-        selection: selection.clone(),
+        commitment: Sha256::digest(&selection).into(),
+        selection,
+        root_selection,
+        mapping: KeptRecord::new("managed-handoff.bin"),
         root_path,
         service_path: app_path.join("OpenBlade.Service.exe"),
         agent_path: app_path.join("OpenBlade.SessionAgent.exe"),
-        commitment: Sha256::digest(&selection).into(),
         denied: false,
-        promotion: Promotion::default(),
         service_identity: compiled_record(service)?.to_vec(),
         agent_identity: compiled_record(agent)?.to_vec(),
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         guardian_image,
-        committed_phase_retained: epoch.phase == "Committed",
         epoch,
         startup_owner,
         service_custody: None,
         service_attempt: None,
+        #[cfg(test)]
+        unprotected: false,
     };
     result.require_current()?;
     Ok(result)
@@ -2507,7 +2670,7 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
 mod role_feature_tests;
 #[cfg(test)]
 #[path = "native_package/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Original generation proof for the new battery/coexistence family. It does
 /// not consult current selection or launch a retired image. All authenticated
@@ -2573,27 +2736,8 @@ pub(crate) fn historical_battery_producer(
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
     let release = authenticate_bound_projection(&projection, f[11], &manifest, &signature)?;
     require_release_binding(&f, &origin.installation, &release, &manifest, &signature)?;
-    let mut original = open_file(&generation, "package.exe", false)?;
-    if original.metadata()?.len() != release.installer_size {
-        return Err(deny());
-    }
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 81920];
-    let mut length = 0u64;
-    loop {
-        let n = original.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        length = length.checked_add(n as u64).ok_or_else(deny)?;
-        if length > release.installer_size {
-            return Err(deny());
-        }
-        hash.update(&buffer[..n]);
-    }
-    if length != release.installer_size || hex(&hash.finalize()) != release.installer_sha256 {
-        return Err(deny());
-    }
+    let original = open_file(&generation, "package.exe", false)?;
+    require_installer(&original, &release)?;
     held.push(original);
     let app = paths::open_directory(&generation, OsStr::new("app"))?;
     paths::verify_security(&app, Policy::Directory { extra_rights: 0 })?;

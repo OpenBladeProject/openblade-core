@@ -13,7 +13,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::SeqCst},
-        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
     },
     time::{Duration, Instant},
 };
@@ -46,6 +46,12 @@ const ACTION_CAPACITY: usize = 64;
 /// one (see `FunctionRowHook::has_release_room`).
 const ROW_KEYS: usize = 12;
 const RELEASE_RESERVE: usize = ROW_KEYS + ACTION_COUNT;
+/// How long a run that was asked to stop, or lost its consumer or its hook,
+/// waits for a key still held. A run that needs recovery for another reason
+/// waits without a limit: nothing asked it to stop and its hook is in place, so
+/// it sees that key again even after a release it missed, for example on the
+/// secure desktop. Managed's hook runs on in that case. Every key that is not
+/// held passes meanwhile.
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
 /// How often one run installs the hook again, within [`REINSTALL_WINDOW`],
 /// after Raw Input showed that Windows removed it (managed
@@ -116,6 +122,12 @@ pub enum ActionFailure {
     NotSubmitted,
     PossiblySubmitted,
 }
+
+/// The hook may still be installed, or it ended with a suppressed key held:
+/// managed `WindowsFunctionRowOwnershipTracker` never frees the row then.
+const HOOK_HELD: usize = Recovery::KeysHeld as usize | Recovery::UnhookUnconfirmed as usize;
+/// Output the run may have left down. The hook itself is gone.
+const OUTPUT_LEFT: usize = Recovery::ReleaseLost as usize | Recovery::OutputUncertain as usize;
 
 /// Pack the Windows-only projection and its expiry into one atomic word.
 /// Relative microseconds retain a coherent deadline without a reader lock.
@@ -288,18 +300,22 @@ impl Shared {
         self.release_slot_if_safe();
     }
 
+    /// The hook thread, the queue and the worker ended, and none of
+    /// `blockers` was recorded.
+    fn ended_without(&self, blockers: usize) -> bool {
+        self.retired.load(SeqCst)
+            && self.pending.load(SeqCst) == 0
+            && !self.worker_pending.load(SeqCst)
+            && self.recovery.load(SeqCst) & blockers == 0
+    }
+
     fn release_slot_if_safe(&self) {
-        const BLOCKERS: usize = Recovery::ReleaseLost as usize
-            | Recovery::OutputUncertain as usize
-            | Recovery::KeysHeld as usize
-            | Recovery::UnhookUnconfirmed as usize;
-        if !self.retired.load(SeqCst)
-            || self.pending.load(SeqCst) != 0
-            || self.worker_pending.load(SeqCst)
-            || self.recovery.load(SeqCst) & BLOCKERS != 0
-        {
-            return;
+        if self.ended_without(HOOK_HELD | OUTPUT_LEFT) {
+            self.release_slot();
         }
+    }
+
+    fn release_slot(&self) {
         if let Some(slot) = self.slot.get() {
             if !self.owns_slot.swap(false, SeqCst) {
                 return;
@@ -374,16 +390,35 @@ impl HookControl {
         self.0.recovery.load(SeqCst) & reason as usize != 0
     }
 
-    /// This run's hook is installed now: every earlier key passed, and so does
-    /// every later one.
-    pub fn installed(&self) -> bool {
-        self.0.installed.load(SeqCst)
+    /// This run's hook is installed and takes new presses. Before and after, and
+    /// while the run only waits for held keys to end, every new press passes.
+    pub fn serving(&self) -> bool {
+        self.0.installed.load(SeqCst) && !self.0.retiring()
     }
 
     /// This run has no remaining native or output ownership. A refused start
     /// gives no information about the independent owner that caused refusal.
     pub fn retired_cleanly(&self) -> bool {
         self.0.handoff_ready.load(SeqCst)
+    }
+
+    /// This run ended with its hook removed and no suppressed key held. Output
+    /// it could not confirm may still be left down.
+    pub fn hook_released(&self) -> bool {
+        self.0.ended_without(HOOK_HELD)
+    }
+
+    /// Ends the ownership of a run whose `hook_released`. The caller has just
+    /// read every input as released on the desktop that has the user's input,
+    /// so no injected key is left down. A display brightness usage the Service
+    /// may still hold does not show there: its state is absolute, so the next
+    /// run's own press and release replace it. Nothing is sent and no request
+    /// is repeated. False when the run left more than output.
+    pub fn settle_released(&self) -> bool {
+        if self.hook_released() {
+            self.0.release_slot();
+        }
+        self.retired_cleanly()
     }
 }
 
@@ -479,6 +514,16 @@ impl Drop for Delivery {
     }
 }
 
+/// How one wait for a delivery ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Next {
+    Dispatched,
+    /// Nothing was delivered by the time given.
+    Elapsed,
+    /// The hook closed its sender.
+    Closed,
+}
+
 /// Single consumer. Invoke the executor only here, away from the hook thread.
 pub struct HookActions(Receiver<Delivery>, Arc<Shared>);
 
@@ -506,16 +551,35 @@ impl HookActions {
     /// No event is retried, including when the executor unwinds.
     pub fn dispatch(
         &mut self,
-        mut execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
+        execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
     ) -> bool {
-        let Ok(mut delivery) = self.0.recv() else {
-            return false;
+        self.dispatch_until(None, execute) != Next::Closed
+    }
+
+    /// `dispatch`, waiting no longer than `until`. Past it nothing more is
+    /// taken, so queued deliveries cannot postpone what is due then.
+    fn dispatch_until(
+        &mut self,
+        until: Option<Instant>,
+        mut execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
+    ) -> Next {
+        let received = match until.map(|until| until.saturating_duration_since(Instant::now())) {
+            None => self.0.recv().map_err(|_| Next::Closed),
+            Some(Duration::ZERO) => return Next::Elapsed,
+            Some(wait) => self.0.recv_timeout(wait).map_err(|error| match error {
+                RecvTimeoutError::Timeout => Next::Elapsed,
+                RecvTimeoutError::Disconnected => Next::Closed,
+            }),
+        };
+        let mut delivery = match received {
+            Ok(delivery) => delivery,
+            Err(end) => return end,
         };
         let Some(event) = delivery.event else {
-            return true;
+            return Next::Dispatched;
         };
         if delivery.shared.recovery.load(SeqCst) != 0 {
-            return true;
+            return Next::Dispatched;
         }
         delivery.in_flight = true;
         if let Some(scan_code) = event.scan_code()
@@ -532,7 +596,7 @@ impl HookActions {
         if result.is_ok() {
             delivery.event = None;
         }
-        true
+        Next::Dispatched
     }
 }
 
@@ -561,6 +625,13 @@ impl FunctionRowHook {
     fn has_release_room(&self, suppressed: usize) -> bool {
         let pending = self.shared.pending.load(SeqCst);
         self.capacity.saturating_sub(pending + 1) >= suppressed
+    }
+
+    /// A run that needs recovery queues nothing more, so its consumer ends now
+    /// and performs its last reset: no output stays down for as long as the run
+    /// waits for its keys.
+    fn end_deliveries(&mut self) {
+        (self.sender, _) = sync_channel(0);
     }
 
     pub fn new() -> (Self, HookControl, HookActions) {
@@ -682,6 +753,7 @@ impl FunctionRowHook {
         shared.installed.store(true, SeqCst);
         callback.layer.installed_at = messages.message_time();
         let mut drain_deadline = None;
+        let mut deliveries_ended = false;
         let mut reinstalls = Reinstalls::default();
         let mut kept = Ok(());
         let result = loop {
@@ -692,12 +764,24 @@ impl FunctionRowHook {
             }
             callback.draining |= shared.retiring();
             if callback.draining {
-                let deadline = *drain_deadline.get_or_insert(now + DRAIN_LIMIT);
-                if !callback.holds_keys() || now >= deadline {
+                if !callback.holds_keys() {
                     break Ok(());
                 }
+                // Once this run ended the deliveries, its consumer ends too.
+                if shared.stop.load(SeqCst)
+                    || kept.is_err()
+                    || !(deliveries_ended || shared.consumer_ready.load(SeqCst))
+                {
+                    let deadline = *drain_deadline.get_or_insert(now + DRAIN_LIMIT);
+                    if now >= deadline {
+                        break Ok(());
+                    }
+                } else if !std::mem::replace(&mut deliveries_ended, true) {
+                    callback.hook.end_deliveries();
+                }
             }
-            let wait = drain_deadline.map(|deadline| deadline.saturating_duration_since(now));
+            let wait =
+                drain_deadline.map(|deadline: Instant| deadline.saturating_duration_since(now));
             match messages.pump(&mut callback, wait) {
                 Ok(true) => {}
                 Ok(false) => break Err(MessageLoopError::UnexpectedQuit),
@@ -995,6 +1079,9 @@ impl Callback {
         }
         let Some(event) = decision.event.filter(|_| decision.suppress) else {
             self.layer.keyboard = candidate;
+            if !down {
+                self.settle_layer_release(action);
+            }
             return decision.suppress;
         };
         if event.phase == Phase::Down
@@ -1054,6 +1141,18 @@ impl Callback {
             && event.phase == Phase::Down
         {
             self.unconfirm(bit);
+        }
+    }
+
+    /// A canceled press ended. After a failure the reset of its cancel reached no
+    /// executor, so its output still counted as held; the key is up now, and only
+    /// the worker's last reset is left to release that output. The release itself
+    /// was never delivered, as a row key's is not then.
+    fn settle_layer_release(&mut self, action: LayerAction) {
+        let bit = 1 << action.index();
+        if self.layer.holding & bit != 0 && self.hook.shared.recovery.load(SeqCst) != 0 {
+            self.layer.holding &= !bit;
+            self.hook.shared.flag(Recovery::ReleaseLost);
         }
     }
 
@@ -1163,6 +1262,9 @@ impl Callback {
                     && let Some(release) = reconciled.release
                 {
                     self.confirm(release);
+                }
+                if !down && let Some(action) = key.action() {
+                    self.settle_layer_release(action);
                 }
                 if let Some(action) = key.action()
                     && down

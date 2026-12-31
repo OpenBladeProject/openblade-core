@@ -58,6 +58,7 @@ fn bundle(versions: Json, history: Snapshot, tokens: Vec<String>) -> Bundle {
         tokens,
         firmware_queries: Vec::new(),
         hid_descriptors: None,
+        thermal_segments: None,
         hyperboost_ownership: None,
     }
 }
@@ -219,6 +220,7 @@ fn read_bundle(input: &Value) -> Bundle {
             .get("hidDescriptors")
             .filter(|report| !report.is_null())
             .map(|report| serde_json::from_value(report.clone()).unwrap()),
+        thermal_segments: None,
         hyperboost_ownership: None,
     }
 }
@@ -423,6 +425,7 @@ fn request(status: Value, history: Snapshot) -> Request {
         metadata: metadata(Vec::new()),
         firmware_queries: Vec::new(),
         hid_descriptors: Report::model_not_recognized(),
+        thermal_segments: None,
         hyperboost_ownership: None,
         live_readings_enabled: false,
     }
@@ -460,6 +463,41 @@ fn an_archive_reads_back_with_the_managed_entry_order() {
             "logs.jsonl",
         ]
     );
+}
+
+/// The configuration names why the controls are off, and None for a status
+/// that carries no reason.
+#[test]
+fn an_archive_names_why_the_controls_are_off() {
+    let named = |status| {
+        let archive = build(request(status, Snapshot::default()), &Cancel::default()).unwrap();
+        let (_, text) = read::entries(&archive.bytes)
+            .into_iter()
+            .find(|(name, _)| name == "configuration.json")
+            .unwrap();
+        let configuration: Value = serde_json::from_slice(&text).unwrap();
+        configuration["status.controlsOffReason"].clone()
+    };
+    assert_eq!(named(native_status()), "None");
+    let mut off = native_status();
+    off["controlsOffReason"] = json!(4);
+    assert_eq!(named(off), "ChangeUnconfirmed");
+}
+
+/// The sealed segments are native's own entry, before the last one, and only
+/// where a history was read.
+#[test]
+fn an_archive_reports_the_sealed_segments_of_the_thermal_history() {
+    for segments in [0, 33] {
+        let mut request = request(native_status(), Snapshot::default());
+        request.thermal_segments = Some(segments);
+        let archive = build(request, &Cancel::default()).unwrap();
+        let entries = read::entries(&archive.bytes);
+        let (name, text) = &entries[entries.len() - 2];
+        assert_eq!((entries.len(), name.as_str()), (12, "thermal-history.json"));
+        let value: Value = serde_json::from_slice(text.as_ref()).unwrap();
+        assert_eq!(value, json!({ "sealedSegments": segments }));
+    }
 }
 
 #[test]
@@ -804,8 +842,10 @@ fn an_archive_writes_no_lighting_parameters_from_the_status() {
 /// where a managed UTF-16 substring could split a surrogate pair.
 #[test]
 fn a_log_line_carries_managed_prefix_redaction_and_line_cuts() {
-    let prefix =
-        "2026-11-26T10:00:00.1234567+00:00 pid=42 run=0123abcd version=1.2.3 Warning Cat: ";
+    let version = "1.2.3-nightly.4+01234567";
+    let prefix = format!(
+        "2026-11-26T10:00:00.1234567+00:00 pid=42 run=0123abcd version={version} Warning Cat: "
+    );
     let history = History::new(
         Limits {
             line: prefix.len() + 5,
@@ -814,7 +854,7 @@ fn a_log_line_carries_managed_prefix_redaction_and_line_cuts() {
         vec!["CONTOSO".to_owned()],
         Box::new(|| at("2026-11-26T10:00:00.1234567+00:00")),
     )
-    .with_process(42, "0123abcd", "1.2.3");
+    .with_process(42, "0123abcd", version);
     history.record_summary("Stored", "kept");
     history.record_log("Warning", "Cat", "abc\r\n\nabcd\u{1F600}e\rCONTOSO");
     let snapshot = history.snapshot().unwrap();

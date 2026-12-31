@@ -162,10 +162,9 @@ holds the live set. The journal format is unchanged.
 The seed reads the journal as release does (`journal_read_release`). That
 authenticates the active tail and, unless this process already did, every
 archived segment, opening the historical package files that prove each battery
-and temporary-charge row's producer, but never recovers. So an interrupted roll
-makes the seed find nothing instead of completing the roll when the source is
-composed. No later mutation completes it either: a process that starts over an
-interrupted roll does not follow a clean end and never writes
+and temporary-charge row's producer, but never finishes a roll. Beside an
+unfinished roll it reads the old journal. No later mutation follows: a process
+that starts over an unfinished roll does not follow a clean end and never writes
 ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
 The seed searches only the active tail, so a request in an archived segment adds
 nothing. A failed read is retried once. A read that fails fatal admission is not retried; the source
@@ -180,21 +179,89 @@ startup.
 
 ## Publication and metadata recovery
 
-Under the same original custody, create-new segment, checkpoint and roll records
-are flushed and independently reopened/read back. The exact old active bytes are
-compared before publication. A separate thermal-mutation.journal.rollover file
-stages the new active envelope; it is flushed/read back before same-directory
-rename, final flush and independent readback. This staging name is never a
-firmware submission pending record.
+A roll creates four files, each only after the one before it is flushed and
+read back: segment-N, checkpoint-N and roll-N, then
+thermal-mutation.journal.rollover with the new journal, which finally takes the
+journal's name. The old journal is compared right before that rename. Until the
+rename it stays the authority, and it still holds every row the segment
+repeats. The rename is flushed, and the new journal is read back under its
+name. The Service writes, flushes and reads back each file through the one
+handle that created it, held without sharing. A virus scanner or another
+program that opens new files at once can therefore not come between a file and
+its readback, which would fail the roll.
 
-A complete matching roll/checkpoint/segment with independently settled old tail
-may finish exactly that metadata publication. Full predecessor evidence is checked
-before recovery. Partial or mismatched metadata remains preserved and denied.
-An archive/checkpoint without a complete roll intent is deliberately denied.
-After active rename, the same immutable chain authenticates the published state.
-thermal-mutation.journal.pending always preserves possible firmware-submission
-ambiguity; rollover never consumes, deletes or reclassifies it. No firmware work,
-Retired record, replay or alternate command sequence is performed by recovery.
+A crash, a power loss or a full disk can cut this anywhere. What is then on disk
+is the old journal and the first one to four of these files, or already the new
+journal. `Roll` (`thermal_history.rs`) and `WindowsNativeThermalHistory.Read`
+judge those files the same way, from the journal alone:
+
+- They are the first files in the order above, numbered right after the
+  journal's sequence, with nothing else beside them.
+- Every file but the last holds exactly the bytes that follow from the journal.
+  The last was being written, so it may hold anything up to its full length, or
+  nothing.
+- The journal has at least one row, ends in a settled row and owns no fan
+  change, and there is no thermal-mutation.journal.pending. A roll never starts
+  otherwise, so an open row or a staged one is never hidden behind it.
+
+| Who finds them | What it does |
+| --- | --- |
+| The process whose roll failed | Finishes the roll for the same request, or else at its Stop, before it retires its run: it writes the last file again and the ones after it, then renames. A cut there leaves the same kind of files. |
+| A later Service process | Reads the old journal and changes nothing. The run that rolled is still open, so the process is recovery-only. |
+| Setup, with the proven exit of the process that rolled | Reads the old journal, commits to the digests of the files, retires the generation and changes none of them. |
+| Anything else, such as a reader without that proof, or a run that is Retired | Refuses. |
+
+A request makes the room for all its rows before its first one. When that fails,
+it reads the journal once more, for a preset, fan or battery change alike
+(`Storage::reserve_rows`): that read finishes the roll, and the request goes on.
+So a file that is held for a moment, or one failed write, costs the user
+nothing. If another program holds the journal, the request first waits 25 ms.
+The second try needs a new authorization, so there is none during a suspend or
+after a Stop. If the PC has already resumed, the second try runs, and the request
+then ends before its first setter, because its own authorization is gone. The
+second try finishes only a roll that this process began, of exactly the rows
+that the request saw, and it takes a journal as the new one only if its last
+sealed segment holds exactly those rows. A lack of room that is known, or lost
+custody, is not tried again. A program that opens the owner record that every try
+proves first does not end the custody, because the Service keeps that record open
+itself ([Package epochs](windows-native-package-epochs.md)).
+
+The rename of the new journal waits for whoever holds one of its files, half a
+second for a request and one second at most at a Stop
+(`held_file::rename_over`). After that the old journal keeps its bytes, and the
+roll is unfinished as after any other failure. Once the new journal has its
+name, the roll is done, and it is read back whatever the time.
+
+The second try authenticates the whole history again, about 14 ms of CPU time
+for each sealed segment. It has at most half a second, and never more than is
+left until the request's deadline, because a Stop that arrives meanwhile waits
+for it. It does not begin if the last authentication took longer than that,
+which is at about 35 segments. The request's rows are timed only after it, so a
+request that is left with too little time for them still ends as too slow,
+before its first setter, and the next one works.
+
+If the second try fails too, or has no time, the request fails with the first
+error. The process then takes no other change until it ends (`Storage` gives
+the journal up), so no later request reads the journal. Its Stop is the point that
+always comes. Only a request of another Windows user opens the journal afresh
+before that, and that read finishes the roll. The Stop has the time that its
+other last records have (`Store::finish_roll`). It authenticates the whole history again, begins no
+file after that time, and tries again while another program has a file open. If
+it finishes the roll, the run ends as Retired and the next start may write. If
+it cannot, the run stays open as before, and the error that ends the Stop names
+the cause.
+
+Rows are never lost or counted twice: the finished segment holds exactly the
+rows of the old journal, and the generation commitment follows the rows, not
+the files. Files that break any of the rules above refuse everywhere and stay as
+they are, with the reason that they are files of a roll that the journal does
+not explain. A stage named thermal-mutation.journal.pending always preserves
+possible firmware-submission ambiguity; no roll starts beside it, consumes it,
+deletes it or reclassifies it. Finishing a roll sends no firmware command,
+publishes no Retired record and replays nothing.
+
+A stage that admits writes after a crash has to finish the roll before its
+first row. No such stage exists today.
 
 ## The head a process keeps
 
@@ -227,7 +294,7 @@ What finds a sealed file that changed while the process runs:
 
 - Changed, replaced, renamed or removed: Windows refuses it. The files are held
   without sharing, which also stops an administrator's ordinary tools. The files
-  a roll seals are held from their own readback.
+  a roll seals are held from their creation on.
 - Added: the list of names finds it at the next read or row. A row lists them
   before it stages, so a name added between that and its rename lets this one
   row through, with the setter it announces, and refuses the row after it.
@@ -246,8 +313,8 @@ Each operation takes the kept head and its files out of the store before it
 reads the journal, and puts them back only when all of it succeeded. A roll puts
 back the head of the exact bytes it sealed and read back. A failed read, a
 failed or uncertain write at any point of a row or a roll, or a panic drops
-them: the next operation authenticates everything again, finishing a completely
-recorded roll of its own process, or refuses. A capacity refusal is decided
+them: the next operation authenticates everything again, finishing an unfinished
+roll of its own process, or refuses. A capacity refusal is decided
 before anything is written and keeps them. An orderly end closes the files
 before it releases the writer lock. After a kill Windows closes them in any
 order, for some milliseconds, which Setup and the next start do not meet because
@@ -323,7 +390,9 @@ previous generation digest, exact row SHA-256 (including LF), and original Activ
 owner-record SHA-256 extends it. Physical boundaries do not affect this digest.
 
 OpenBlade.ThermalHistory.v1 commits sequence, checkpoint head and exact physical
-active digest (or explicit known-empty). OpenBlade.NativeOwnerHistory.v2 commits
+active digest (or explicit known-empty). Beside an unfinished roll it is
+OpenBlade.ThermalHistory.v2, with the digest of each of the roll's files after
+them. OpenBlade.NativeOwnerHistory.v2 commits
 the legacy owner-chain commitment and fresh thermal commitment. Truly no-thermal
 history keeps its existing v1 owner commitment.
 
@@ -349,31 +418,33 @@ This stage performs no producer activation, packaging default switch or install.
 
 ## Native-to-managed handback
 
-A thermal producer that crashed leaves its terminal owner record Active or
-Retiring. Setup's RetireRecoverableSelection, under the exact reacquired custody
-of that epoch, proves that process exited: its launch record exists and no drain
-does. The proof is held in memory as the expected
-attempts/exited-PID-CREATED.bin, with the lines OpenBlade.NativeAttemptExited.v1,
-epoch, launch-record SHA-256, PID and creation time. Attempt history, thermal
-classification, the handback record and the retirement proof are all validated
-with that in-memory exit. Nothing is written until every refusal check passes;
-a refused retirement leaves the attempts directory byte-identical. The commit
-sequence is then: handback record, proof snapshot, exit marker, retirement. The
-native launcher refuses the unknown marker name, so the marker is published only
-directly before retirement. A crash anywhere in the sequence reruns from the
-same evidence. A handback record already published is reused when it carries
-the same epoch and history commitment; any other existing record refuses. The
-proof snapshot and exit marker already published must be byte-identical and are
-reused. Other readers accept only an existing exact marker. Metadata-only
-producers never publish one, and only the custody holder of that epoch receives
-the exit.
+A thermal producer that crashed, or whose Stop found this journal in doubt,
+leaves its terminal owner record Active or Retiring. Setup's
+RetireRecoverableSelection, under the exact reacquired custody of that epoch,
+proves that process exited: its launch record exists and no drain does. The
+proof is held in memory as the expected attempts/exited-PID-CREATED.bin, with
+the lines OpenBlade.NativeAttemptExited.v1, epoch, launch-record SHA-256, PID
+and creation time. Attempt history, thermal classification, the handback record
+and the retirement proof are all validated with that in-memory exit. Nothing is
+written until every refusal check passes; a refused retirement leaves the
+attempts directory byte-identical. The commit sequence is then: handback record,
+proof snapshot, exit marker, retirement. The native launcher refuses the unknown
+marker name, so the marker is published only directly before retirement. A crash
+anywhere in the sequence reruns from the same evidence. A handback record
+already published is reused when it carries the same epoch and history
+commitment. One that holds only standing state (below) is written anew, because
+the Service may have run again and settled it since; any other existing record
+refuses. The proof snapshot and exit
+marker already published must be byte-identical and are reused. Other readers
+accept only an existing exact marker. Metadata-only producers never publish one,
+and only the custody holder of that epoch receives the exit.
 
 The handback is one-way. Native never settles the handed-back tail, and every
 reader without a proven exit requires settled history, so no later native
 generation can own firmware state after a handback; managed holds those
-obligations from then on. Two cases still refuse retirement and preserve
-history: a crash between an owner's Reserved and Active records, and a launch by
-a process other than the terminal owner that left no drain.
+obligations from then on. Which ends of a Service retire and which Setup refuses
+is one table in [the package
+guide](windows-native-package-epochs.md#how-a-process-ends).
 
 With that exit, the tail is classified instead of refused. Every unsettled or
 owned row must belong to the exited owner:
@@ -383,12 +454,46 @@ owned row must belong to the exited owner:
   or Battery Balanced;
 - abandonedPrepared: an open frontier at Prepared (0) or fan release
   preparation (31), neither of which has sent a setter;
-- ownedFan: manual fan control the exited owner held (progress 30);
+- ownedFan: manual fan control the exited owner held (progress 30, or a 90 row
+  that proves manual fans, which is recorded as 30);
 - liveTemporaryCharge: a temporary full charge the exited owner itself started
   (rows 72 and 73). One started by an earlier owner is not handed back.
 
-A staged thermal-mutation.journal.pending is preserved and its SHA-256 committed.
-Any .rollover file still refuses retirement.
+These are the items of a run. The owner directory can also hold standing state,
+which outlasts the run that left it, so it is handed back after a clean Stop
+too, for the last generation in the owner history:
+
+- oneShot: the one-shot laptop controls whose change was never confirmed or did
+  not take effect, from the entries of laptop-control-pending.json, with their
+  requested values and the laptop they belong to;
+- driverMode: the keyboard Driver-mode record when it says AcquireIntent, Owned
+  or ReleaseIntent;
+- ownedHyperBoost: the HyperBoost entry that is still in effect. A confirmed
+  entry ends with a later confirmed performance change. An entry sealed by a
+  journal roll is no longer in the active journal and is not reported.
+
+[Records beside the journal](#keyboard-driver-mode-record-in-setup) says which
+contents of the two files refuse instead.
+
+Standing state stays in the owner directory after managed took it over, and a
+later native version inherits it. Managed can have a newer request by then, so an
+item is handed over once. Each item names the run that left it: the Driver-mode
+record and the HyperBoost row by their owner, and each entry of
+laptop-control-pending.json by its Owner member. An item is left out when the
+generation of that run, or a later one before the last, has a resolution in which
+managed finished that kind of item (NativeHandbackTakeovers). Managed resolves
+only the last generation, so the resolutions of the earlier ones are final and
+every start derives the same handback. The resolution of the last generation itself is
+not used, because it is bound to that handback. What managed did not finish is
+handed over by the next generation that had a run. A request that the later
+version made itself names its own run, and is handed over also when it repeats an
+earlier one. An earlier record or resolution that cannot be read refuses.
+
+A staged thermal-mutation.journal.pending is preserved and its SHA-256 committed,
+whatever it holds and also when it holds no bytes.
+The files of an unfinished roll are read as described
+[above](#publication-and-metadata-recovery). They are no handback of their own,
+because the journal still holds their rows.
 
 The record lives in the handed-back generation's own directory of the native
 namespace, ProgramData\OpenBlade.NativeEpochs\EPOCH\handback.json, beside the
@@ -401,33 +506,53 @@ and Administrators, owned by Administrators, rather than the namespace's
 inherited read access for Users. Ordinary reads accept that descriptor.
 Uninstall and purge removes ProgramData\OpenBlade but not the native namespace,
 so a start after purge still finds the record and its resolution together with
-the history that binds them. The record holds schema 1, the
+the history that binds them. The record holds its schema, the
 history commitment, the record commitment, the items with their original request,
 user SID and target, the staged-journal digest, and the SHA-256 of each user's
 preserved manual-overrides.json.pending. The parser admits only the slot, family
 and progress that classification produces, and refuses a temporary charge with
-protection off. An existing record must carry the same history commitment; a
-resolution without its record, or a record path that cannot be published, refuses
-retirement.
+protection off. A resolution without its record, or a record path that cannot be
+published, refuses retirement.
+
+A record without standing state has schema 1, byte for byte as before. Standing
+state gives it schema 2: the three members oneShot, driverMode and
+ownedHyperBoost at the end, one line for each under the same names in the history
+commitment, and the v2 headers of both commitments. A managed version that knows
+only schema 1 cannot use such a record. After a clean Stop it expects no record
+at all, so its custody gate refuses and its Service does not start. With a
+one-shot record or a Driver-mode intent in the owner directory it does not start
+either, whatever the end was. Only after a crash without these does it start: it
+refuses the unknown members and keeps performance, fan and battery writes
+paused. This reader names a schema it does not know: "Native handback record has
+schema 3, which this version of OpenBlade cannot read."
 
 The history commitment is the SHA-256 of canonical lines headed
-OpenBlade.NativeHandback.v1. NativeRetirementProof.v4 appends it to the eight v3
-fields, only for the generation whose record is non-empty; other generations keep
-byte-identical v3 proofs. Retained and fresh proofs compare every thermal field
+OpenBlade.NativeHandback.v1, or v2 with standing state. NativeRetirementProof.v4
+appends the v1 commitment of the items of the run to the eight v3
+fields, only for a generation that has any; other generations keep
+byte-identical v3 proofs. Standing state stays out of the proof because a later
+native owner may settle it, while a proof never changes; the owner commitment
+in the proof covers both files as they were. Retained and fresh proofs compare every thermal field
 and must have the same version. The only cross-version match is the existing v2
 to v3 empty-thermal case. The record commitment additionally covers the
-pending-override digests (OpenBlade.NativeHandbackRecord.v1). Custody recomputes
+pending-override digests (OpenBlade.NativeHandbackRecord.v1 or v2). Custody recomputes
 the history commitment at every start, so a change to classification, to these
 lines or to the record encoding would block every handed-back machine. The
 known-answer vector tests/Fixtures/Parity/native-handback-record-v1.json pins,
 for a classified journal and for a record using the other slots and a staged
 journal, both sets of commitment lines, their digests and the exact record
 bytes; change that format only with a new versioned header.
+native-handback-record-v2.json does the same for schema 2, after a crash and
+after a clean Stop, from the journal and both records to the record's bytes.
+Setup's reader and the Service's store both read it. No packaged build could
+leave standing state, so no retired generation gained an item.
 
 At every start, the Service's mandatory native custody gate reacquires the
 retired owner and recomputes the handback from native history. Custody refuses
-a handback record or resolution beside any generation it does not hand back,
-and startup admission carries the generations it does hand back, with their
+a handback record or resolution beside any generation it does not hand back.
+The one exception is a readable record of standing state alone beside a
+generation that had a run: once a later native owner has settled that state, the
+record is history. Startup admission carries the generations it does hand back, with their
 fresh history commitments, to the Service through ServiceMailboxHandoff, which
 the hosted ServiceMailboxCustodyStartup opens before Worker. The store reads that
 binding lazily; its first read is unexpected-exit startup in Worker, after every
@@ -442,7 +567,33 @@ Service does not check the v4 proof itself: the custody gate already recomputes
 the same commitment from the same authenticated history, so the proof adds no
 independent evidence.
 
-Unresolved items start the unexpected-exit recovery path. Pending performance,
+Standing state writes nothing to the laptop:
+
+- HyperBoost is reported once: "The previous native service may have left
+  HyperBoost on. OpenBlade did not change it; turn it off if you don't need it."
+  After a crash while it was turning off, it may be off already. As for any
+  HyperBoost that managed did not start, performance and fan changes from
+  profiles wait until it is off.
+- Driver mode is reported once. Managed's keyboard owner reads the mode before
+  it writes it, so it finds whatever native left.
+- The one-shot controls are merged into managed's own
+  laptop-control-pending.json (NativeOneShotImport). Native's request replaces an
+  entry that managed has for the same control, because it is the newer one, and
+  waits for a fresh reading; a missing entry is added. The merged file is saved
+  before the item is resolved as "imported". A stop between the two repeats the
+  merge, and until then managed sends no one-shot control, so the repeat never
+  replaces a newer request. That holds as well for a start that cannot read the
+  handback evidence. Managed's existing
+  read-only reconciliation then clears an entry the laptop confirms and keeps
+  any other as an answered request, which is not sent again. Until the import is
+  saved and resolved, every control write is paused. It also waits while
+  managed's file holds entries of another laptop that can be read back, so
+  neither side loses one.
+
+Beside a schema 2 record the resolution has the header
+OpenBlade.NativeHandbackResolution.v2 and one more field for each of the three.
+
+Unresolved items of a run start the unexpected-exit recovery path. Pending performance,
 fan and battery writes, and a live temporary charge, become pending write
 confirmations. They block Reapply and convergence until a fresh read resolves
 them. A target comes from the record, not from user configuration, so these
@@ -478,8 +629,8 @@ without a managed run marker, arms no manual-fan safety floor, curve recovery or
 shutdown handback, so managed makes no fan write at start, on later ticks or at
 shutdown until the user reapplies a fan setting.
 
-Still deferred: the Rust reader does not accept the exit marker, inherited fan
-ownership is not adopted, and an interrupted rollover is not handed back.
+Still deferred: the Rust reader does not accept the exit marker, and inherited
+fan ownership is not adopted.
 Performance confirmation compares the preset only, not native GPU offsets.
 
 ## Keyboard Driver-mode record in Setup
@@ -499,45 +650,94 @@ admission applies the same rule: retirement, a crashed generation's handback,
 managed mailbox custody and Begin.
 
 - Absent: unchanged. Commitments, proofs and handback records keep their bytes.
-- Clear or Owned: admitted. The record's SHA-256 joins the owner commitment
+- Clear: admitted. The record's SHA-256 joins the owner commitment
   under OpenBlade.NativeOwnerDriverMode.v1, so the retirement proof attests it.
-  The handback record is the one the thermal history alone gives. Owned is
-  reported only, as a setup-log warning at retirement: managed reads the
-  keyboard mode before any Driver-mode write of its own.
-- AcquireIntent or ReleaseIntent: refused. The setter may have reached firmware,
-  and the handback has no item for it, so even a proven exit does not retire the
-  generation. The refusal names the intent.
+  The handback record is the one the thermal history alone gives.
+- AcquireIntent, Owned or ReleaseIntent: admitted the same way, and handed back as
+  the driverMode item. Managed reads the keyboard mode before any Driver-mode
+  write of its own, so an intent whose setter may have reached firmware needs no
+  answer from Setup.
 - Unknown: a record that does not parse, is a directory or reparse point,
   exceeds 2048 bytes, or names an owner the chain never made Active. Refused.
-- A leftover stage, file or directory: refused, whatever the record holds. It
-  may belong to a replace that never finished.
+- A leftover stage, an ordinary file of at most the record's size: ignored and
+  kept, beside a readable record or beside none. The Service renames the stage
+  over the record before it sends the setter that the record announces, so a
+  stage that is still there announced nothing that was sent. Beside a record that
+  cannot be read, the record refuses. The Service's own store removes such a
+  stage at its next start after a clean end (Store::remove_leftover).
+- Anything else under the stage's name, such as a directory: refused.
+
+The one-shot record, owner\laptop-control-pending.json with its .pending stage,
+follows the same rules (WindowsNativeOneShotHistory). Its SHA-256 joins the
+commitment after the Driver-mode record's, under
+OpenBlade.NativeOwnerOneShot.v1. Every entry is handed back except the microphone
+light, which has no reading. An answered request is among them: managed does not
+send an exact repeat of its own answered requests, after a restart either
+(LaptopControlExecutor.ExecuteAsync), so it has to know native's too. Unknown is
+anything the Service's own reader (one_shot_mutation.rs) refuses, and anything it
+would not have written itself: an unknown, missing or repeated member, another version, a control that is named twice or has no valid
+value, more than 8192 bytes, or an entry whose owner never became Active.
+
+The document is managed's with an Owner for each entry, the Active nonce of the
+run that made the request. An entry that is kept, answered or restored keeps its
+owner. The document has version 2 for that reason. Version 1 is refused, also by
+an uninstall and by the managed version. Only development builds wrote it, so it
+exists only on computers that ran such a build. The planned Setup step that sets
+unreadable native records aside (approved on 2026-12-30, not built yet) is the
+way out there.
 
 Each refusal is FirmwareOwnerUnresolved, names the case and leaves every owner,
 attempt and generation byte as it was.
 
-No admitted build can open owner custody over either name: a Service built
-without service-keyboard-driver-mode-v1 refuses the record names in its owner
-history, and WindowsNativePackage refuses that feature for packaging. An install
-is therefore refused before anything is stopped (OpenForSetupAsync with an
-incoming package), and again under the epoch writer in Begin, after owner
-admission has named any intent or unknown record. The install gate checks
-presence only, so it never holds the record open while a native Service may be
-replacing it. Any record or stage blocks every later native install, a settled
-Clear record included, and nothing in the product removes it. Only uninstall
-opens the selection without an incoming package: re-running Install passes the
-incoming package, and the product registers no Repair. On a development
-machine the remedy is by hand: uninstall, confirm that the keyboard reads
-Normal, and, with no native Service running, move owner\keyboard-driver-mode.bin
-and any .pending stage out of %ProgramData%\OpenBlade.NativeEpochs as an
-administrator before the next native install. This applies to a settled
-record only: an intent, an unknown record or a stage also refuses the
-uninstall's retirement and stays until it is resolved, as below.
+A native version is installed over these files when it can read all of them and
+nothing in them is in doubt. Setup judges the authenticated build of the incoming
+Service:
 
-Still deferred (stage 6a-5 D2 option a): a versioned handback item for the
-record, pending for an intent and reported for Owned, with a managed 00/84 read
-before its first Driver-mode write. Until then an intent fences retirement,
-handback and managed mailbox custody until a native generation with keyboard
-Driver-mode ownership resolves it read-only, and that build cannot be packaged.
+- A record, or its stage, needs the capability marker of the feature that writes it
+  and the name of its format, keyboard-driver-mode-record-v1 or
+  laptop-control-record-v2. The feature brings that name into the build's
+  features (Cargo.toml). A changed format gets a new name; tests tie each name to
+  the version in the record. A Service without the feature refuses the record
+  names in its owner history.
+- An observation Service opens an empty owner history only, so any owner record or
+  thermal journal refuses it.
+- A Service with service-thermal-mutation-v1 reads the journal, and needs
+  service-hyperboost-v1 or service-thermal-hyperboost-exit-v1 for the HyperBoost
+  rows that each of them writes.
+- In doubt are an unknown record, AcquireIntent and ReleaseIntent, and a one-shot
+  entry that the Service still has to read back. The last three are settled once
+  managed took the item over: managed then answers for it, and Setup asks managed
+  before it leaves that version. The microphone light has no reading and is never in
+  doubt.
+
+A Service without a mailbox role never opens the owner directory, so none of this
+is asked for it, and it may follow and repair a crashed version. A record in doubt
+does not refuse it either: refusing would block the repair after exactly the crash
+that leaves one, and nothing is lost, because the item stays in the handback of the
+version that left it until managed answers. A record that Setup itself cannot read
+still refuses, because Setup then cannot close the crashed version.
+
+Setup asks before it changes anything. As long as the native Service may run,
+only the names of the files are compared, so no record is held open while the
+Service replaces it (RequireOpenableForIncoming). The contents follow when the
+store has no open generation, after the Service has stopped and before the first
+record of its retirement, and under the epoch writer in Begin
+(RequireInheritable). A refusal leaves the installed version as it was.
+Uninstalling or going back to the managed version does not ask: only an install
+passes an incoming package, and the product registers no Repair.
+
+WindowsNativePackage still refuses both features by name, so no package passes
+this over either record today. A version that controls the laptop also takes over
+from a running managed version, never from a native one directly.
+
+Do not move or delete these files by hand, on a development machine either. The
+handback record is bound to them, so the managed version would find a history
+that differs from its record and keep performance, fan and battery changes
+paused. After a development build with one of these features, uninstall or
+install the managed version: Setup hands over what the record holds, and the
+managed version works on. The next native install stays refused as long as
+packaging refuses these features. An unknown record also refuses the
+uninstall; report its message.
 
 ## Verification limits
 

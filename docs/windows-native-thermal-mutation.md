@@ -16,7 +16,7 @@ selection and Setup handoff consumers retain the same authenticated mailbox
 handoff requirement. A correctly authenticated role inventory can carry this
 composition. There is no new default native publishing or installation path.
 
-The installed v94 dispatcher accepts typed `setPerformanceOverride` and
+The installed v95 dispatcher accepts typed `setPerformanceOverride` and
 `reportApplicationContext` requests only in this composition. The SID comes
 from the actual named-pipe peer token, with active interactive session continuity
 checked before and after the operation. The real supplier independently matches
@@ -376,13 +376,10 @@ is not supported by the verified capability table.", and stores and writes
 nothing. Managed stores the request before it refuses it. A target above 5500
 RPM fails closed at decode. Unsupported saved lighting overrides are preserved and
 refused rather than erased or labeled as corrupt. Future, malformed,
-duplicate-member and interrupted documents remain unchanged. A compatible
-committed profile/preferences/commit envelope at schema 25, 26 or the current 27 is required when an aggregate exists. The same
-legacy lighting rejections apply to it, and a schema-26 aggregate gets managed's
-`PreserveLegacyIndependentProfileIntent` lighting normalisation on read. Hashes
-and consumed typed thermal fields are validated before saving. This does not
-implement all managed profile payload semantics or migrate/modify the aggregate;
-schema 24 still needs managed migration first.
+duplicate-member and interrupted documents remain unchanged. The saved profiles
+are read by the one reader described under
+[Reading the saved profiles](#reading-the-saved-profiles) and are never changed
+on this path.
 
 Without `service-profiles-v1` the installed Service does not serve
 `updateProfiles`. The request gets managed's typed
@@ -438,6 +435,12 @@ place, `Runtime::project_saved` (`saved_view.rs`).
   the charge, beside every other saved member.
 - It ends no temporary override. One saved for another power class is left out
   and stays stored until a power reading ends it.
+- It follows the power source the client is shown. While a status refresh is
+  late on battery, clients still see battery power, so they see the saved
+  battery settings with it (`Snapshot::with_shown_battery_intent`). The Service
+  itself decides nothing from them.
+- A [refused configuration](#a-refused-configuration) is named here too, and the
+  profiles, the charge limit and the protection shown are the defaults.
 - Thermal convergence is always Paused: for the competing controller when the
   status names one, and otherwise because no power reading is admitted.
 
@@ -631,6 +634,56 @@ takes the [restore recipe](#hyperboost-exit-to-a-battery-preset-service-thermal-
 An entry stores no intent; an exit stores none either and restores the saved
 one.
 
+An explicit exit (`setHyperBoost` false) also returns the saved manual fans, as
+managed `RestoreHyperBoostIntentAsync` does. The exit runs first: its rows settle
+on a readback of the saved preset with Automatic fans. Saved Automatic fans need
+nothing more. For saved Fixed, Maximum or curve fans, one step of the fan writer
+follows under the same operation gate (`Runtime::return_saved_fans`). It is a
+[reconciliation's](#request-driven-reconciliation) fan step: its own capture,
+power, controller and device admission, the reviewed entry recipe of the restored
+preset, journal rows under an id of its own, ownership and readback. It applies
+only at the power class whose intent the exit restored. A curve enters with both
+fans at maximum, and its loop takes over.
+
+- When both are confirmed, the reply is Applied with managed's text,
+  `HyperBoost is off and the prior <name> performance and fan intent is
+  restored.`
+- When the exit is confirmed and the fans are not, the reply is Failed with
+  managed's text, `HyperBoost is off, but the prior performance or fan intent
+  was not fully restored. <reason> OpenBlade will not retry an indeterminate
+  write.` The reason is the fan step's own: no reviewed recipe (manual fans under
+  Custom, or a curve on battery), a power source that changed or could not be
+  classified after the exit, a laptop entering low power, a refused admission or
+  the store's reconciliation reason. A fan setter that may have been sent leaves
+  its row unsettled, which fences every later thermal write. Nothing is retried,
+  and nothing is owed.
+- A low-power notice after the exit's rows confirmed and before the first fan
+  setter leaves the saved intent owed (`owe_stored_intent`), as every other
+  native write the low-power gate stops does. The first reconciliation after the
+  resume then returns the fans. The reply stays managed's not-fully-restored one,
+  or, when the notice came before the exit's own reply was admitted, the general
+  Blocked reply of a lost admission.
+- After a confirmed exit no status shows a reading from before it, which has
+  HyperBoost on. When the fan step may have been submitted without a confirmed
+  readback, `confirmedState` is null until the next thermal read
+  (`Snapshot::end_earlier_readings`).
+- A failed GPU half, an exit that found HyperBoost already off and an exit that
+  leaves the laptop in Balanced run no fan step, as managed's do not.
+
+The two steps together can need more than a single recipe's 6 s, so an exit has
+the 11 s reconciliation budget and bounds itself (`readiness::reconciles`). It
+starts nothing once its deadline has passed, and a step still waiting 1 s after
+the deadline is dropped, which the reply says. A fan step that runs late therefore
+cannot lose the reply of an exit that was confirmed. An entry keeps the 6 s.
+
+The returned fans are OpenBlade's own, so turning HyperBoost on again is refused
+until they are handed back to Automatic, as over any fan change OpenBlade still
+owns; managed enters from its own manual fans. The exits at the battery boundary,
+at a console display-off and after the cooling pad left restore the fans through
+the reconciliation that follows them, and a Stop or a suspend leaves them
+Automatic. Without the lifecycle triggers no probes are composed, so every
+HyperBoost request is refused.
+
 With [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)
 composed, an entry is admitted over a saved GPU clock effect and writes nothing
 to the GPU, as managed's entry does (`IsSupportedHyperBoostRestoreIntent`
@@ -648,8 +701,8 @@ nothing for it. Any GPU failure after the confirmed exit, a pending
 confirmation, an unresponsive or abandoned call, a call left no time to
 start, a refused or failed setter, or saved tuning managed would not accept,
 replies Failed (status 3) with managed's not-fully-restored text,
-`HyperBoost is off, but the prior performance intent was not fully restored.
-<reason> OpenBlade will not retry an indeterminate write.` A call that is
+`HyperBoost is off, but the prior performance or fan intent was not fully
+restored. <reason> OpenBlade will not retry an indeterminate write.` A call that is
 indeterminate, or that outlives the request, fences every thermal writer until
 a read-only resolution, and is never replayed. A call that outlives the
 request begins no NVML submission afterwards, so its setter never follows the
@@ -756,9 +809,16 @@ and native never writes a file whose recovery managed owns:
   when it is absent or a recognized Relinquished document
   (`hyperboost_journal::journal_safe`, managed
   `IsSafeMaintainHyperBoostJournalBaseline`). Anything else, or a read that
-  fails, replies Blocked, `HyperBoost recovery from the previous OpenBlade
-  service is pending. Start that service once so it can finish, then try
-  again.` The reader fails closed: managed matches member names in any case,
+  fails, replies Blocked with a text for the state (`Probes::journal_refusal`).
+  RestorePending: uninstall but keep saved profiles, install the previous
+  version, connect the charger, choose **Retry saved setting**, then install
+  this version again. EnablePending and OwnedConfirmed: the same way, but close
+  Synapse and other fan or performance software and turn HyperBoost off there.
+  Nothing shorter works: the previous version's installer refuses to replace a
+  native one, and only an uninstall that keeps the data keeps the record. A
+  document that cannot be read asks for a restart and then a report. Setup refuses the
+  switch before any of this can happen (see [the switch from managed](windows-native-package-epochs.md#unfinished-work-at-the-switch-from-managed)).
+  The reader fails closed: managed matches member names in any case,
   takes the last of duplicate members, ignores unknown members and reads
   numbers from strings, so native accepts only the camelCase members managed
   writes, each once (no two names equal ignoring case at any depth), with JSON
@@ -770,7 +830,9 @@ and native never writes a file whose recovery managed owns:
   (`tools/openblade-windows-host/tests/data/hyperboost-journal-vectors.json`);
   `managed_journal_vectors_replay_through_the_native_reader` asserts that native
   never admits a journal managed refuses and names each case it refuses that
-  managed admits.
+  managed admits. Each row also names the state managed reads and whether Setup
+  accepts the document; `setup_accepts_only_what_the_native_reader_admits` and
+  Setup's own tests replay those.
 - Managed recovers after a native run. `WindowsNativeThermalHistory` admits
   destination 100 rows only from an artifact whose capabilities name
   `service-hyperboost-v1`. The handback classifies an unsettled HyperBoost row
@@ -789,11 +851,17 @@ Native differs from managed here in these ways:
   and fences writes, where managed replies Failed after its own fresh
   readback.
 - A connected pad refuses entry; managed enters through its pad path.
-- Native exits restore the saved performance destination only, and the reply
-  says `HyperBoost is off and the prior <name> performance is restored.`
-  Managed restores the saved performance and fan intent. A saved manual fan
-  intent is left to the fan writer. The reply carries no
+- The exit at the battery boundary names the restored performance only,
+  `HyperBoost is off and the prior <name> performance is restored.`, because the
+  fans follow in the same reconciliation. No reply carries
   `HyperBoostRestoredPerformance`.
+- An explicit exit whose saved manual fans have no reviewed native recipe under
+  the restored preset is Failed with that reason, where managed writes them:
+  manual fans under Custom. After any unconfirmed fan step managed also blocks
+  writes and keeps its journal restore-pending for one user-authorized retry.
+  Native fences only a step that may have been submitted, and returns the fans
+  itself after the resume when low power stopped the step before its first
+  setter.
 - Entry from a confirmed Custom whose saved intent is not Custom enters;
   managed cannot build a well-formed ownership journal for that pair and
   fails before any write.
@@ -807,14 +875,12 @@ Native differs from managed here in these ways:
   saved intent carries a GPU clock effect writes the Balanced restore and
   says the tuning was not applied, where managed, which has a GPU clock
   writer, restores the saved preset with its tuning.
-- An explicit exit that restores GPU clock tuning matches managed's replies
-  except in wording: the restored and not-fully-restored replies name the
-  performance intent only (managed's " and fan intent" and " or fan" are
-  dropped). A GPU-only setter that fails after the confirmed exit, refused
+- An explicit exit that restores GPU clock tuning gives managed's replies. A
+  GPU-only setter that fails after the confirmed exit, refused
   outside the driver's ranges, for example, leaves writes admitted; managed
   also sets its HyperBoost journal safety block, which blocks them. The
-  replay of `hyperboost-gpu-exit-vectors.json` asserts these two differences
-  literally, beside the shared status, firmware destination, NVML writes,
+  replay of `hyperboost-gpu-exit-vectors.json` asserts that difference
+  literally, beside the shared status, reply, firmware destination, NVML writes,
   driver offsets, management state and published
   `confirmedState.gpuClockOffsets`. Managed counts its exit as one HyperBoost
   write, where native writes the destination's pair. Failures the vectors do
@@ -851,9 +917,44 @@ Native differs from managed here in these ways:
   settled KnownNotSubmitted (`thermal_history::hyperboost_owned`,
   `Storage::owns_hyperboost`). Managed holds `ownsHyperBoost` in memory beside
   its ownership journal. A HyperBoost reading native does not own stays
-  external and excluded, as before. A rollover seals rows into a segment, so
-  a session whose entry rolled out reads as not owned and is no longer exited
-  by a lifecycle boundary; an explicit exit still works.
+  external and excluded, as before. A rollover seals rows into a segment, and
+  a session whose entry rolled out reads as not owned. So a fan or
+  battery change never rolls an owned entry out. Only performance rows can,
+  whichever user they are for: those of an exit, a performance mode or another
+  entry.
+  - While the active journal owns an entry, 64 KiB of it (`EXIT_RESERVE`) is
+    for exits alone. The largest exit takes some 7 KB, and one refused before
+    its first setter leaves 0.6 KB for a preset. A fan or battery change that
+    would use that space, or roll the journal, is refused before its first
+    row (`keep_exit_reserve`), and the reply says what to do first: set the
+    fans to Automatic and choose a different performance mode. The rule reads
+    the journal, so it holds after a restart. It also holds for an entry whose
+    HyperBoost something else already turned off, until a performance mode, a
+    battery boundary or a Stop ends that entry in the journal.
+  - Two changes are not held to it, because each ends something OpenBlade
+    owes: turning off a live temporary full charge, which frees more space
+    than it takes once it is confirmed, and returning fans OpenBlade holds to
+    Automatic. Neither rolls the journal while the charge or the fans are
+    held. After a restart no charge counts as live, so turning off one that is
+    still on is refused inside the 64 KiB until the entry ends. Turning a live
+    charge off by hand can use the 64 KiB up when it is refused between its
+    first row and its setter some 45 times; a Custom exit is then refused until
+    an unplug ends the charge.
+  - An entry finds 256 KiB of the active journal (`HYPERBOOST_ROOM`) or rolls
+    first, so that the battery changes of a session fit before the reserve.
+    Beside a live temporary full charge the journal cannot roll. The entry
+    then needs its own rows, the charge's reserved cancel and the exit's
+    64 KiB, and is refused before its first row without them. The reply says
+    to unplug, because the cancel an unplug owes always fits and an off by hand
+    may not.
+  - The rows that settle an ownership firmware already left take no such room.
+  - An explicit or battery-boundary exit that still does not fit, as in a
+    journal an earlier build filled, rolls as any request does. If it is then
+    refused before its first setter, the entry is sealed and no longer owned.
+  - A roll is timed as part of the entry's Prepared row, whose pace the
+    entry is charged for its later rows. A roll slower than about a second can
+    therefore refuse the entry for time before its first setter. Nothing was
+    sent, and the next attempt finds the journal already rolled.
 - The history's ownership counts only while no reading since the entry has
   shown firmware out of HyperBoost (`Tracker::left_hyperboost`,
   `Runtime::owns_hyperboost`). Managed clears `ownsHyperBoost` at any
@@ -959,22 +1060,29 @@ Native differs from managed here in these ways:
     console user, as the other cleanups do not.
   - The recipe is paced to the deadline before its first row
     (`Pace::covers_before_rows`): one that cannot fit writes nothing.
-    An exit at a suspend must fit with 105 ms to spare, one slow exchange and
-    one journal row (`SUSPEND_MARGIN`), before its first row and again before
-    its first setter. The pace only knows what it has measured, and a journal
-    that slows later would end the exit between its rows. At a suspend that
-    is worse than a refusal, after which HyperBoost is still owned and its
-    off works after the resume. An exit that slows by more still ends
-    unsettled. The keyboard is released first, so the margin takes nothing
-    from it. The exits at Stop and at a display-off keep no margin.
+    An exit at a suspend or a Stop must fit with 105 ms to spare
+    (`EXIT_MARGIN`), before its first row and again before its first setter.
+    That is a chosen allowance: 80 ms for one slower exchange and 25 ms for
+    one slower journal row. The pace only knows what it has measured, and a
+    journal that slows later would end the exit between its rows. That is
+    worse than a refusal: the unsettled row leaves later processes
+    recovery-only, while after a refusal HyperBoost is still owned and its
+    off works after the resume or in the next process. An exit that slows by
+    more still ends unsettled. The keyboard is released first, and at a Stop
+    the fans are handed back first, so the margin takes nothing from them.
+    The exits at a display-off and of a cooling pad that left have seconds
+    and keep no margin.
   - The rows must fit the active journal segment as it is. A cleanup never
-    rolls the journal over, which only the ordinary admission may do.
+    rolls the journal over, which only the ordinary admission may do. The
+    64 KiB that other changes leave an owned entry (`EXIT_RESERVE`) are there
+    for it.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
-    captured no store reads no ownership: it exits nothing and its Stop
-    succeeds. An entry another user than the latest capture's made is
-    refused, since that store cannot write its rows, and so is the exit of a
-    process whose mailbox lease never activated, as for the other cleanups.
+    captured no store exits nothing. Its Stop fails when the journal says that
+    OpenBlade owns HyperBoost, or can't be read. An entry another user than
+    the latest capture's made is refused, since that store cannot write its
+    rows, and so is the exit of a process whose mailbox lease never activated,
+    as for the other cleanups.
   - Firmware already out of HyperBoost is settled read-only, as at the
     battery boundary, on the exit's own reading and before any power check:
     the settlement sends no setter, so an adapter 07/8C cannot classify, or
@@ -1114,8 +1222,11 @@ Native differs from managed here in these ways:
     since an exit in flight finishes. The job's cancellation ends it, so it
     takes no time from a Stop.
   - A refused exit, or one its window has no time for, sent nothing and is
-    tried again after 2 s. Managed makes one attempt for each session, but only
-    once its own observation admits it. After any other end, a possible
+    tried again after 2 s. While a request of the exit gets no reply, the waits
+    grow to 15 s, as for
+    [the fan curve](windows-rust-native-fans.md#entry-steps-and-hand-back).
+    Managed makes one attempt for each session, but only once its own
+    observation admits it. After any other end, a possible
     submission included, there is no other attempt.
   - One refusal can last: while another user's store is the latest capture, it
     cannot write the entering session's rows. The exit is then asked again every
@@ -1132,8 +1243,9 @@ Native differs from managed here in these ways:
   - Low power starts no such exit. The suspend's own preparation makes it.
   - An unplug that reaches the laptop and the pad together exits once: the
     exit that runs second finds nothing owned.
-- After a native Stop, managed adopts no native ownership, and the handback
-  record carries no ownership item (option b). Managed's own shutdown exits
+- After a native Stop, managed adopts no native ownership. The handback record
+  names a HyperBoost that is still on (`ownedHyperBoost`), which managed only
+  reports. Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next
   start rather than adopting a session, and the handback already declines
   inherited fan ownership. A native session left active, by a refused Stop
@@ -1159,9 +1271,9 @@ Native differs from managed here in these ways:
     ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
     Its journal reads the same as when HyperBoost was turned off and entered
     outside OpenBlade while the Service was down. Ending it at the first
-    reading could end that one, so the start exits nothing. The next battery
-    boundary or explicit exit does, and so does a suspend or Stop once this
-    process has activated its write lease. A display-off does not.
+    reading could end that one, so the start exits nothing. It only takes the
+    write lease, for the exit the next battery boundary, suspend or Stop makes,
+    or an explicit one. A display-off does not exit it.
   - A Stop whose exit left an unsettled row is not a clean end. The next
     process reads through a recovery-only lease, as after a crash: it writes
     nothing at any boundary and refuses an explicit exit, and HyperBoost
@@ -1174,7 +1286,7 @@ Native differs from managed here in these ways:
 ##### Status members and the recovery request
 
 The managed contract carries the three HyperBoost status members and
-`recoverHyperBoostRestore` at protocol 94, so native fills and serves them
+`recoverHyperBoostRestore` at protocol 95, so native fills and serves them
 with no protocol change. The metadata observer reads the members with each
 status, on its own thread and for every caller
 (`status_source::observe_hyperboost`):
@@ -1504,7 +1616,8 @@ Native differs from managed here in these ways:
 - Native checks a pinned fan transition's class at the first setter too.
   Managed skips the pin on its first command, so a class change there gives
   managed one write and an Indeterminate result; native writes nothing, and an
-  owned Stop leaves its 31 row pending for read-only reconciliation.
+  owned Stop leaves its 31 row pending until a reading finds both fans
+  Automatic ([interrupted fan changes](windows-rust-native-fans.md#interrupted-fan-changes)).
 - A fan operation requires the presence a reading was admitted with at every
   later checkpoint of the operation; managed requires it only until that
   command's own SET. A Performance entry admitted on Windows AC whose later
@@ -1614,7 +1727,9 @@ blocks. A failed read is not kept and is read again at the next status. All of
 these but the owned HyperBoost entry are also unclean ends, which block for
 the life of the process
 ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
-An interrupted rollover is one too, so no capture recovers it.
+Files of a roll that the journal does not explain are one too. An unfinished
+roll that it explains reads as the old journal, and the open run it was cut in
+blocks.
 The per-user markers (`manual-overrides.json.pending`,
 `battery-configuration.commit.json.recovery-required`) cannot be read before a
 user is known, so they are not part of the pre-capture answer.
@@ -1795,7 +1910,7 @@ ineligible saved request also replies Blocked with that prefix, even when the
 policy-selected preset is confirmed; the hardware result then says that the
 policy selects another destination. Requested override, effective
 selected value/provenance, and observed state remain distinct. Mutation success
-frames contain only the operation result, as required by the unchanged v94
+frames contain only the operation result, as required by the unchanged v95
 single-body response contract. Status travels separately through GetStatus,
 ObserveState and subscriptions.
 
@@ -2477,9 +2592,7 @@ application override. The settings type is `openblade_domain::cooling_pad`;
 refuses any entry below schema 28, omits an absent one and lets an application's
 entry replace the baseline's whole. The native Service reads, keeps, publishes
 and writes back these settings; a build with `service-cooling-pad-v1` also
-applies them ([cooling pad](windows-native-cooling-pad.md)). A status leaves out
-an entry that is refused. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
-without checking its values, as they do for `thxAudio`.
+applies them ([cooling pad](windows-native-cooling-pad.md)).
 
 Profile schema 29 and override schema 11 add Custom GPU Boost. A document of an
 older schema that holds it is refused as invalid, by level or by name and in
@@ -2644,7 +2757,8 @@ replays them.
 Managed is the reference, and five shared vector files under
 `tools/openblade-windows-host/tests/data` pin it:
 `profile-set-vectors-v29.json` (decode, validation, reply and stored bytes),
-`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 28),
+`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 29, and the
+documents managed refuses),
 `profile-migration-vectors.json` (what opening the store leaves on disk),
 `profile-ordinal-ignore-case.json` (the comparison that finds duplicates) and
 `profile-capabilities-rz09-0581.json`. The managed tests
@@ -2659,12 +2773,11 @@ those tests.
 
 Differences from managed:
 
-- Managed restores lighting it had suppressed after a save; native does not.
-  With `service-profile-triggers-v1`, an edit that changes the active
-  application profile's thermal intent applies the saved performance and fan
-  intent, as described in
-  [Request-driven reconciliation](#request-driven-reconciliation); battery
-  and lighting are not applied.
+- With `service-profile-triggers-v1`, an edit that changes the active
+  application profile's intent applies the saved performance, fan and battery
+  settings, and its lighting with `service-lighting-restore-v1`, as described
+  in [Request-driven reconciliation](#request-driven-reconciliation). Without
+  that feature an edit applies nothing.
 - Member names are matched exactly. Managed's IPC reader ignores letter case;
   the Tray writes camelCase.
 - Duplicate application executable paths and THX rule names are found by
@@ -2679,13 +2792,12 @@ Differences from managed:
   same variable set to rewrite `ordinal_case/folds.rs`. The native driver-trust,
   PawnIO, NVML, display-brightness and THX admission checks compare with the
   same table.
-- The saved aggregate's reader and the match of the foreground application
-  against a saved profile still use the Windows ordinal comparison, as the
-  earlier lanes do. It keeps apart some pairs managed joins (final sigma, the
-  micro sign, title-case digraphs, Cherokee, Georgian and letters outside the
-  basic plane), so an application profile saved under one of those spellings
-  is not matched by the other. A set is refused before it is written if that
-  reader would not accept it.
+- The match of the foreground application against a saved profile still uses the
+  Windows ordinal comparison, as the earlier lanes do. It keeps apart some
+  pairs managed joins (final sigma, the micro sign, title-case digraphs,
+  Cherokee, Georgian and letters outside the basic plane), so an application
+  profile saved under one of those spellings is not matched by the other.
+- A set is refused before it is written if the reader would not accept it.
 - Two `Failed` replies have no managed counterpart: the set this service's
   reader would refuse, and the leftover staging file that cannot be removed.
 - A request that waits longer than the frame timeout behind another mutation
@@ -2765,19 +2877,21 @@ Native does the same when `Storage::open_with` runs. Called once from
 `thermal_storage.rs`, `profile_storage::plan_migration` decides, reading only
 the configuration documents and the record, whether the open writes a
 migration, and `Planned::write` writes it. Only `service-profiles-v1` has the
-call. The other lanes still refuse schema 24 and older and the legacy profile,
-and write no profile document.
+call. The other lanes read schemas 1 to 29 as they are stored, refuse the legacy
+profile, and write no profile document.
 
-The open runs its pending checks first: pending override or journal evidence
-and a recovery-required record. An open that writes no migration, because the
+The open runs its pending checks first: pending override or journal evidence.
+An open that writes no migration, because the
 aggregate is current, absent, refused, or one this service could not read back
 once migrated, keeps the order it had before migration existed: the aggregate,
-then the override document, then the journal. A refused aggregate is the
-answer, and the journal is not read.
+then the override document, then the journal. A refused aggregate, or a
+recovery-required record, opens as a
+[refused configuration](#a-refused-configuration) whatever the override document
+or the journal holds, except a fatal journal failure, which still fails the open.
 `a_refused_aggregate_is_answered_before_the_override_or_the_journal` pins that
 on every lane, and
 `an_aggregate_no_migration_writes_is_refused_before_the_override_or_journal`
-pins it for an aggregate managed would migrate but native refuses.
+pins it for an aggregate that no migration writes.
 
 An open that writes a migration admits the override document and the journal
 first, then writes the migration, then admits the migrated aggregate. When
@@ -2794,9 +2908,7 @@ makes, and the journal store's read authenticates the rows, can fail fatally on
 the owner binding and can publish a pending roll. Managed's `ReadContextAsync`
 loads the battery store first and its overrides after, and quarantines an
 override document on its own; native refuses that whole open, so migrating
-first would only rewrite an aggregate the service still could not use. The
-record check also makes the record guard inside `plan_migration` unreachable
-from this call site, which holds only while the call stays after those checks;
+first would only rewrite an aggregate the service still could not use.
 `pending_override_or_journal_evidence_keeps_an_older_aggregate_untouched` and
 `an_override_or_journal_the_open_refuses_keeps_an_older_aggregate_untouched`
 pin the placement.
@@ -2913,8 +3025,8 @@ verification failure, is held as described above.
 `ServiceControlRuntimeTests.NativeProfileMigrationVectors`: every schema from 1
 to 28, schema 29 left alone and schema 29 rewritten, boundary values, 54
 legacy profiles and the envelopes managed preserves, each with the files left
-on disk and their digests. Ten rows carry `nativeDifference`: managed's
-outcome is still their expectation, and the native readers pin their own
+on disk and their digests. One row carries `nativeDifference`: managed's
+outcome is still its expectation, and the native readers pin their own
 refusal with the files untouched. The domain test `profile_migration_vectors`
 migrates every case the payload reader sees. The host tests in `profile_migration_tests.rs` open the
 store on every case and compare the files, fail and crash each write, and
@@ -2923,11 +3035,6 @@ injected verifier. Both readers refuse a malformed or unknown row.
 
 Differences from managed:
 
-- A migration that `thermal_storage::aggregate` would refuse once written is
-  not written, so a schema 24 or older aggregate in that state keeps the store
-  closed where managed migrates it. Duplicate application paths are compared
-  as managed compares them, so this needs another disagreement between that
-  reader and `read_aggregate`.
 - A document with a duplicate member that also declares a future schema is
   refused as invalid by the domain reader; managed names it a future schema.
   Both leave the files untouched and the store closed.
@@ -2935,26 +3042,146 @@ Differences from managed:
   to managed and invalid to `profile_set::migrate`. The host's inspection
   names it as managed does, and both leave it untouched. Pinned by the
   `legacy duplicate member with a schema version` row.
-- Some nulls managed reads and then discards or migrates are refused, with the
-  files untouched and the store closed:
 
-  | Shape | Schemas |
-  |---|---|
-  | `applicationProfiles: null` | 2 to 14 |
-  | `[null]`, or an entry whose `overrides` or `executablePath` is `null` | 2 to 21 |
-  | an entry whose `name` is `null` | 2 to 21 |
-  | `windowsPowerModes: null` | 2 to 14 |
+### Reading the saved profiles
 
-  Managed discards application profiles below schema 22 and migrates or
-  discards Windows power modes below 15 (`ProfileStore.cs:235-256`,
-  `:492-553`), then migrates the aggregate; the native decoder refuses the
-  null first (`profile_set/decode.rs:698-705`). From schema 15 managed
-  quarantines a null list and null power modes, and from 22 a null entry, as
-  native does. Nine `nativeDifference` rows pin the shapes, and ordinary rows
-  pin the schema 15 and 22 boundaries.
-- The store's own reader (`thermal_storage::aggregate`) refuses a current
-  aggregate whose application profile omits `enabled`; managed defaults it
-  to `true`. This predates the migration and is unchanged here.
+`configuration_reader.rs` is the only reader of `profiles.json`, the
+preferences and their marker, in every build that has the thermal lane. It
+checks the envelope (`configuration::inspect`) and then binds and validates the
+documents with `profile_set::preferences::read_aggregate`, which is managed's
+`ProfileStore` and `BatteryConfigurationStore.ReadPreferences`. An older
+document that uses a newer member, such as Custom GPU Boost below schema 29, is
+refused by `document::reject_newer_members`; the override document and the
+development writer ask the same functions. Nulls managed reads and then
+discards (application profiles below schema 22, Windows power modes below
+schema 15) are read the same way.
+
+`the_store_admits_exactly_the_aggregates_managed_admits` opens the store on
+every row of `profile-aggregate-vectors.json` and
+`profile-migration-vectors.json`. It admits exactly the stores managed's load
+admits, and every admitted one resolves at every power class.
+
+### A refused configuration
+
+Managed quarantines a saved configuration it cannot use: it leaves the files
+alone, runs on its default profiles, and reads the files again only after a
+Service restart or a user switch. Native does the same. `Storage::open_with`
+opens the store with `refused` set, and the store admits no request.
+
+- A request replies Blocked with managed's text, `OpenBlade preserved an
+  unsupported or invalid configuration. Thermal settings are read-only until
+  the service restarts with a valid configuration.` It stores nothing and sends
+  nothing.
+- The status puts that text first, then `The saved profiles can't be read, so
+  the profiles shown are OpenBlade's defaults.` It shows the saved overrides
+  beside those defaults, reports writes as blocked, and reports convergence as
+  Strict and quarantined. Another user's status carries none of this.
+- The refusal is in the status from the first one on, before any request
+  ([saved settings while writes are refused](#saved-settings-while-writes-are-refused)).
+  Beside another controller, in a locked session and in low power it is shown
+  the same way, and a save made there is refused with managed's text instead of
+  the controller's.
+- Nothing is written over what is left of the configuration: an account whose
+  files are gone but whose recovery record remains is not a new account, so it
+  gets no default files. The override document is managed's own file apart from
+  it. An older one is still migrated, and one that can't be migrated is shown as
+  no overrides.
+- A file another writer damages while the Service runs is refused with the same
+  words. Repairing that file is enough, because the store was admitted when it
+  opened. Manual fans the Service already owns still go back to Automatic at
+  Stop: that release needs whole documents, not usable settings.
+- A Fan Stop request is refused, and an Automatic request still hands an owned
+  Stop back.
+- HyperBoost that OpenBlade turned on still ends when managed ends it: at Stop,
+  at a suspend and when the laptop goes to battery, also after a clean restart
+  over the refused files. Native reads the thermal journal for this, because only the
+  journal says whether OpenBlade owns HyperBoost. At a display-off or a cooling
+  pad change it ends only where the same process turned it on, as with files
+  that read. The laptop goes to Balanced with Automatic fans, and no refused
+  setting is used. That is managed's fallback,
+  `HyperBoostRestoreIntent.BalancedAutomatic`. Managed uses it only when its own
+  journal holds no settings from before HyperBoost; otherwise it restores those.
+  The native journal records no such settings. A HyperBoost request itself, on or
+  off, is refused.
+- When a reading shows that the laptop already left that HyperBoost, nothing is
+  sent and only the journal is settled
+  ([a HyperBoost the laptop already left](#a-hyperboost-the-laptop-already-left)).
+- A restarted Service that finds such a HyperBoost, or keyboard Driver mode an
+  earlier process claimed, takes its write lease when it first activates the
+  user, before any request or write (`Runtime::take_owed_lease`). The exits at a
+  suspend and at Stop can't take it themselves, because ordinary admission has
+  ended by then. Nothing else takes the lease early, and with nothing to hand
+  back it stays untaken. Manual fans are never handed back this way: a journal
+  that still holds a fan change leaves the next process recovery-only, and an
+  earlier process's Fan Stop is ended by its guardian.
+  [Restart continuity](windows-native-package-epochs.md#restart-continuity)
+  says what the next process may do after such a run.
+- When the lease could not be taken (another controller, nobody signed in, a
+  recovery-only process) or the release was refused, Stop hands nothing back,
+  keeps the journal and the record, and fails. Its error names HyperBoost, the
+  keyboard's Driver mode, or both.
+- If the journal can't be read either, native does not know whose HyperBoost it
+  is. It writes nothing, and Stop fails with `HyperBoost was not exited at
+  Stop: the journal that says whether OpenBlade turned it on can't be read;
+  evidence is retained.` A reading that already showed HyperBoost off ends that
+  doubt.
+- A file that cannot be read is an I/O error, not a refused configuration, and
+  the next request opens the store again.
+
+#### A HyperBoost the laptop already left
+
+The journal says whose HyperBoost it is, and a reading says whether it is still
+on. Managed retires its ownership journal at the first reading that shows
+HyperBoost off. Native records the same end with two journal rows, Prepared and
+KnownNotSubmitted, in one write (`Storage::settle_hyperboost`). They send
+nothing, so a competing controller, low power or a running Stop does not refuse
+them. This happens with valid and with refused files alike:
+
+- at the end of the next activation, resume, power change or lease expiry of the
+  signed-in user;
+- at the battery boundary, a display-off, a suspend and Stop;
+- at a request to turn HyperBoost off that finds it off.
+
+The rows take the exit's place, so they may use the 64 KiB of the journal that a
+change of another kind leaves free for it (`EXIT_RESERVE`). They roll nothing.
+
+The rows name the process that writes them, and the owner store ends the Service
+over a row of a process that never activated its write lease. So a process
+settles an earlier process's entry only under that lease. It takes the lease as
+it does for a handback, also when the laptop has already left HyperBoost. Where
+it can't, because it is recovery-only, Fan Stop holds the reader, or activation
+is refused, the settlement is skipped without an error and the Service goes on.
+The same holds under the lease when the rows have no room, an earlier journal
+write is in doubt, or the write itself fails. Stop then succeeds, because nothing
+was left on.
+
+A reading ends only the entry the journal named, as confirmed, when the reading
+was taken (`Tracker::left_hyperboost`). The job that confirms an entry says so on
+its own thread, before it writes the row. So a request whose caller is gone by
+then, at its deadline or at Stop, still leaves an entry that every boundary exits.
+
+A skipped settlement leaves an entry in the journal for a HyperBoost that is no
+longer on, and somebody else may turn HyperBoost on before the next start. The
+next process therefore takes an entry over only when the process right before it
+held the write lease, retired it and left no drain record. Its Stop then failed,
+as every Stop does that leaves OpenBlade's own HyperBoost on. A Stop that
+succeeded left none on, whatever the journal still names. After any other start
+the next process leaves HyperBoost alone and settles the entry
+(`continuity::hyperboost_disowned`). That start and its drain record are found
+in the launch records of the generation. A skipped settlement whose Stop fails
+for another reason is the one case that still passes the entry on. The cost is that a HyperBoost OpenBlade
+turned on stays on after a Service that could not take the lease; that Service's
+Stop fails and names it, and says that the next start leaves it on. Launches are
+ordered by their creation time alone. After the clock was set back, a process
+launched later can therefore count as the earlier one, or none as the last.
+
+Differences from managed: native also refuses lighting, battery and one-shot
+requests, where managed's quarantine blocks thermal and lighting ones only, and
+it reports `writesBlocked`, because every native write needs the saved
+configuration. For the same reason native does not take keyboard Driver mode
+then. A mode OpenBlade already holds, in this process or an earlier one, is
+still released at a suspend and at Stop. Three recorded documents make managed's
+load throw instead of quarantining; native treats them as refused.
 
 Packaging refuses this composition. `build.rs` gives a build with
 `service-profiles-v1` the temporary-charge capabilities followed by
@@ -3050,8 +3277,7 @@ resolved profile's fan control, or the legacy default for its mode.
 The layer is resolved again only where the step re-checks saved policy:
 
 - A thermal request resolves once, before it stores its override. A
-  document the domain decoder refuses then stores nothing, as on the fan
-  path.
+  document the reader refuses then stores nothing, as on the fan path.
 - A thermal pair resolves again only when the power class changes between
   its setters (`destination_holds`, through `PowerFence::admits`). A profile
   edit during a pair on one class does not stop it, as before.
@@ -3062,15 +3288,11 @@ The layer is resolved again only where the step re-checks saved policy:
   as for a thermal pair.
 
 The profiles are decoded from the committed `profiles.json` bytes with the
-domain's ordered reader (`typed_profiles`), never through a `Value`. This
+domain's ordered reader (`configuration_reader.rs`), never through a `Value`. This
 host's serde_json keeps no member order, so a `Value` writes members
 alphabetically. The decoder needs a lighting `kind` discriminator first, as
 managed does, so a round trip would refuse every saved Static, Breathing or
-other effect with members after `kind`. Schema 26 gets the same
-`PreserveLegacyIndependentProfileIntent` on the typed set that `aggregate`
-applies to its `Value`. The domain decoder also refuses what managed
-`ProfileStore` would not bind, such as an unknown member, so such an
-aggregate resolves nothing and every profile read fails closed. The decoder
+other effect with members after `kind`. The decoder
 also binds a number written as a JSON string, as managed does: a saved fan
 control with `"fixedSpeedRpm": "03700"` resolves to 3700, where the earlier
 reader passed the stored member to `validate_settings`, which refused it.
@@ -3136,8 +3358,8 @@ Without it, `updateProfiles` stores profiles only and
 existed.
 
 With it, three requests apply saved intent, as managed
-`ApplyFullTransitionAsync` does, for performance and fans only
-(`Runtime::reconcile_locked` in `request_triggers.rs`):
+`ApplyFullTransitionAsync` does, for performance, fans, the charge limit and
+battery protection (`Runtime::reconcile_locked` in `request_triggers.rs`):
 
 - A foreground report (`Runtime::application`, managed
   `ReportApplicationContextAsync`) that changes the active pair. The reply is
@@ -3166,13 +3388,14 @@ With it, three requests apply saved intent, as managed
   so none is replayed.
 - A profile save (`Runtime::save_profiles_locked`, managed
   `UpdateProfilesAsync`) while an application profile is active, when the save
-  changes the active id or the performance or fan members at a class fresh
-  Windows power admits (`SaveIntent::thermal_changed`, over managed
+  changes the active id or the performance, fan or battery members at a class
+  fresh Windows power admits (`SaveIntent::applied_changed`, over managed
   `activeApplicationIntentChanged`). The reply is "Profiles were stored."
   followed by the hardware result. A member an explicit override decides is
-  masked, so an edit under that override is no change. A save that changes
-  only lighting, battery policy or laptop behaviour has nothing native applies
-  and replies Stored "Profiles stored without automatic hardware application."
+  masked, so an edit under that override is no change. With
+  `service-lighting-restore-v1` the lighting counts too. A save that changes
+  only laptop behaviour has nothing native applies and replies Stored
+  "Profiles stored without automatic hardware application."
   The save owes its changed classes together with any debt from before it. A
   step whose reading finds a class the save did not change writes nothing and
   leaves the earlier debt as it was; otherwise the earlier debt is settled only
@@ -3433,14 +3656,57 @@ class the trigger applies at returns them to Automatic (`fans_first`, managed
 `DeviceSubsystemOrder.ForTransition`). That fan step reads firmware's manual
 fans and carries the saved preset in the same pair, as an explicit return to
 Automatic does; the performance step that follows finds it confirmed.
-Otherwise performance goes first. Both steps run unless the store becomes
-fenced. The reply status is managed's `ToOperationResult(intentStored)`
+Otherwise performance goes first. The battery step follows both, and the
+lighting step comes last (`service-lighting-restore-v1`,
+[Lighting that follows power and apps](windows-native-lighting.md#lighting-that-follows-power-and-apps)). Every step
+runs unless the store becomes fenced. The reply status is managed's `ToOperationResult(intentStored)`
 (`operation_status`): Applied when every step ran and each one that needed a
 change was confirmed, else Stored for a save, else Failed when a step's
 journal row was not known unsubmitted or the fence may hide a submission
 (`Storage::submission_possible`), else Blocked. A performance step deferred
 under manual fans is not counted as applied. The step messages are joined and
-a message both steps return is said once.
+a message two steps return is said once.
+
+The battery step (`battery_step.rs`) is the explicit battery request's own
+operation: one fresh capture, the adapter, policy (07/92) and full-charge
+(07/8F) readings, one journaled 07/12 setter and its independent readback. It
+decides from those readings, not from the retained status:
+
+- An adapter class the trigger did not change needs nothing.
+- A policy that already matches the saved limit and protection is recorded as
+  OpenBlade's own and leaves no journal row.
+- A policy that is neither the saved one nor the last one OpenBlade confirmed
+  was changed outside OpenBlade. It is kept and published in
+  `externalChanges`, once the temporary full charge can be read too, with
+  managed's "Automatic battery profile application is paused because the
+  setting changed outside OpenBlade." A user's activation applies over it, and
+  so does that user's battery startup. After a Service restart nothing is
+  OpenBlade's own until a reading matches or a setter is confirmed.
+- A user's battery startup lasts until OpenBlade has matched or confirmed that
+  user's policy once (`Started`), or until a competing
+  controller drops the reconciliation the user was owed. It is kept apart from
+  the startup of performance and fans (`Startup`), whose steps can go on
+  without a comparison after the battery policy was confirmed, and whose end
+  does not wait for a refused battery step. So a startup step that applied
+  nothing, for its pace, a full charge or a limit the laptop does not offer,
+  leaves the next trigger to apply the saved policy.
+- A temporary full charge that is on, or cannot be read, is never written
+  over. The user's own charge over the saved policy needs nothing. On battery
+  the Service cancels that charge first (`battery_source_event`), and the
+  saved policy follows on a later tick.
+- Any other difference is one change: the protection, which carries the whole
+  policy, or the limit when protection stays on.
+
+The step shares the reconciliation's deadline. When the pace it measured
+cannot finish the setter and all nine confirmation reads, it is refused
+before the setter (`Permit::follows`). While HyperBoost is owned, it is refused
+before its first row when the journal has only the space kept for the exit
+(`EXIT_RESERVE`). Either refusal is owed for two retries, like a thermal step's;
+after them the next trigger decides again from its own reading. A lasting refusal of
+this step does not hold back a thermal retry, and its own retry never repeats
+a thermal step that may have submitted. A save that makes a temporary limit or
+protection the saved one ends it (`Storage::retire_battery_overrides`, managed
+`ProfileAutomationState.UpdateProfiles`).
 
 `request-trigger-vectors.json` pins the parity. `NativeRequestTriggerVectors`
 records managed's `ToOperationResult` over every combination of its inputs,
@@ -3451,8 +3717,31 @@ the rule, a report with no application and a caller outside the session.
 
 Differences from managed:
 
-- Battery and lighting are not applied, and the lighting restore after a save
-  is not composed.
+- Lighting is applied only with `service-lighting-restore-v1`.
+- A temporary full charge that OpenBlade did not start is left on. The
+  first trigger after it ended decides from its own reading, under the rules
+  above. Managed cancels the charge.
+- A competing controller refuses the battery step, as it refuses every native
+  write. Managed writes the battery policy beside one.
+- A battery policy that firmware still shows as OpenBlade last confirmed it is
+  followed at every trigger, a save and the first trigger after a save that
+  was only stored included. Managed reads its own previous value there as a
+  change outside OpenBlade and pauses, as for performance (its source says so;
+  it was not run for the battery policy). Nothing set outside OpenBlade is
+  overwritten by the difference.
+- A battery step refused for a passing reason is retried twice, each time
+  with a fresh capture and its own readings; managed waits for the next
+  transition.
+- A battery setter that may have been submitted and was not confirmed fences
+  every later write until the handback to managed resolves it. Managed reads
+  the policy back and goes on. A battery percentage between the setter and
+  its confirmation does not end it there (`InFlight`). An unplug, a suspend, a
+  lock, another user or any other lost admission does.
+- A user's battery startup stays open until the saved policy was matched or
+  confirmed, so a step that was refused or skipped leaves it open. A policy
+  set outside OpenBlade after such a step is overwritten once, at the next
+  trigger. Managed ends its startup with the first transition, whether or not
+  the battery policy was written, and would keep that policy.
 - The status base reports 3 for any power but battery, and only a step's own
   adapter reading tells the two classified external classes apart. On AC a
   save is compared at both and reconciles at the classes it changed; a step
@@ -3705,6 +3994,13 @@ and stops on ambiguity.
 
 Native differs from managed in these ways:
 
+- Battery. Between reconciliations the battery policy and the temporary full
+  charge are compared with their last readings only, so a value that already
+  differed when the Service started is not reported. The battery step compares
+  the policy with the saved one: it applies the saved policy, or keeps a policy
+  set outside OpenBlade and reports it. It compares no temporary full charge,
+  and leaves one that OpenBlade did not start on, unreported if it was on at
+  the start. Managed reports that one and cancels it.
 - Convergence. Managed's convergence loop reconverges confirmed drift under
   MaintainDesiredState (above). Without `service-thermal-convergence-v1`
   native has none, so a subsystem stays excluded until a reconciliation
@@ -3895,9 +4191,9 @@ Native differs from managed in these ways:
 - Power. Without that feature AC is classified only from this user's last
   step, as described above; managed reads the adapter itself.
 - Absent member. The member is absent, where managed publishes a Paused
-  row, for a preserved aggregate, since the saved-intent reads before it
-  fail. Where the write capture is refused it comes from the
-  [saved view](#saved-settings-while-writes-are-refused) and is always Paused.
+  row, only where no store can be read. Where the write capture is refused it
+  comes from the [saved view](#saved-settings-while-writes-are-refused) and is
+  always Paused.
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from
   the confirmed state the status already carries.
@@ -4104,7 +4400,7 @@ A tombstone or a spent budget suppresses its contradiction, and the status
 publishes Suppressed with its components, `Tombstoned` or `BudgetExhausted`
 and `explicitReapplyRequired`, as managed does. With
 `service-thermal-convergence-v1`, native serves managed's
-`reapplyChangedSettings` at protocol 94 (`thermal_reapply.rs`), its only
+`reapplyChangedSettings` at protocol 95 (`thermal_reapply.rs`), its only
 exit. It needs no wire change: the request carries only its version and
 request ID, and the reply is an ordinary operation result with the status
 the request published.
@@ -4132,15 +4428,18 @@ aborts, or whose step is dropped past `RECONCILE_MARGIN`, still leaves the
 rearmed status published; a client disconnect drops nothing. After a
 rearm the next evaluation of the same drift reserves a fresh claim.
 The drift reapply is one reconciliation scoped to the drifted
-subsystems native tracks, performance and fans, ordered as managed's
-transition order and overwriting the drift. Each step keeps its own capture,
+subsystems native tracks, performance, fans and the battery policy, ordered as
+managed's transition order and overwriting the drift. Each step keeps its own capture,
 write admission, readback and stop-on-ambiguity path, and spends no claim.
 Manual fans on both sides of a performance reapply block both, with
-managed's per-subsystem reasons. The reply names what was reapplied and
+managed's per-subsystem reasons; a changed battery policy is still reapplied. The reply names what was reapplied and
 what is still changed, with each remaining subsystem's reason.
 
 Native differs from managed in these ways:
 
+- A temporary full charge that OpenBlade did not start is left on. The reply
+  then names Battery as still changed with the battery step's reason, and the
+  saved policy is not written. Managed cancels the charge.
 - A caller outside the control session is closed without a reply, as for
   every mutation, where managed replies Blocked.
 - The request capture precedes the pending and ledger checks, so a
@@ -4226,7 +4525,7 @@ message, and the capability record of an identified status carries
 without the feature keeps the no-evidence status and both flags false.
 
 `ServiceControlRuntimeTests.NativeFanStopVectors` records managed's replies
-and statuses for each case through the real runtime and the v94 codec into
+and statuses for each case through the real runtime and the v95 codec into
 `tests/data/fan-stop-vectors.json`, and the evidence flags from the
 production factory's own predicates. The native readiness tests replay every
 row through the framed dispatcher (`readiness_tests/fan_stop.rs`) and the
@@ -4319,9 +4618,8 @@ the disposition is not Clear, as managed's `RequiresRecovery` and
   `MaintainDriverModeAsync` does;
 - the owned HyperBoost exit at Stop and at a low-power boundary is refused
   before it reads, as managed `SetHyperBoostCoreAsync` is Blocked: nothing is
-  sent and the journal keeps the ownership for the next start. Once a
-  capture in this process has loaded that ownership, Stop reports the exit
-  as not made. The owned cleanup lane refuses every other
+  sent and the journal keeps the ownership for the next start. Stop
+  reports the exit as not made. The owned cleanup lane refuses every other
   cleanup but the fan handback as well (`ReadSource::mutate_cleanup_in`);
   managed's fan handback has no such check, and no fan is owned while fenced.
 
@@ -4341,11 +4639,6 @@ it is created, and nothing clears a disposition that was not Clear.
   grant of GENERIC_ALL or GENERIC_WRITE counts as a mutation right, which
   managed's `FileSystemRights` mask does not name. A stricter refusal gives
   Unknown, which fences, so it can only fence more.
-- Native knows owned HyperBoost only from a capture of the owner's store in
-  this process. Until a request captures that store, a fenced Stop finds
-  nothing owned, exits nothing and succeeds, where managed reports its exit
-  Blocked. Nothing is sent either way and the journal keeps the ownership;
-  only the Stop's reported outcome differs.
 - At stop, managed refuses the mailbox handoff while the fence holds
   (`RequireMailboxGuardianQuiescent`); native's transport retirement is
   unchanged.
@@ -5497,6 +5790,10 @@ Deviations from managed:
   caller; here a status for another pair, which no projection decided it
   for (another user, or the owner outside the console session, whose Stop
   the entry admission refuses), shows it false.
+- While a status refresh is late, clients keep the offer the last completed
+  observation gave, decided from everything else a Stop needs now
+  ([a late status refresh](windows-rust-development-service.md#a-late-status-refresh)).
+  The request itself is refused until a refresh completes.
 - Managed's idle maintenance fences when an admission reports an unresolved
   transaction. Here only a Stop request and an owned reconciliation do; an
   idle pass withholds `canStop`.
@@ -5648,9 +5945,9 @@ records, and the custody's open handle. Managed instead names
   guardian. The client shares the custody's handle until its last run has
   ended.
 - Share modes do not cover byte-range locks, and a user who may read the image
-  could lock it exclusively and so fail the owner's check. The handle
-  therefore also holds a shared lock, which lets everyone read and refuses
-  every exclusive one. An image that is already locked is refused.
+  could lock it exclusively. The check reads past such a lock
+  ([Reading past a user's lock](windows-native-origin-status.md#reading-past-a-users-lock)),
+  so it neither refuses a start nor fails the owner's check.
 - Before a start reserves anything, the client pins the path from the drive
   down, applies managed's protection rule to the file and its folder, and
   requires the path to name the held file and its bytes to have the recorded
@@ -6233,14 +6530,14 @@ refused recipe's transaction IDs were reserved but never sent, so retirement
 returns them to the pool. A fan record pins its IDs only once a setter may reach
 the device, so a refused fan recipe returns them too.
 
-With `service-profile-triggers-v1`, `reportApplicationContext` and
-`updateProfiles` run for an 11 s reconciliation budget
-(`service_frame::RECONCILE_BUDGET`): the status snapshot and the longest
+With `service-profile-triggers-v1`, `reportApplicationContext`,
+`updateProfiles` and the exit of `setHyperBoost` run for an 11 s reconciliation
+budget (`service_frame::RECONCILE_BUDGET`): the status snapshot and the longest
 performance step are the 21 exchanges above, and the fan step that follows
 under the same deadline adds up to 17 more. 38 exchanges at twice the 133.3 ms
 frame exchange plus the 275 ms of fan spacing take about 10.41 s, which a
 compile-time assertion next to `RECIPE_BUDGET` checks. Each step still refuses
-at its own measured pace. These two requests are not canceled at their
+at its own measured pace. These requests are not canceled at their
 deadline (`readiness::reconciles`): the runtime refuses before it records or
 stores once the deadline has passed, and after that each step bounds itself,
 so a result that finished late is still answered instead of closing the
@@ -6327,8 +6624,9 @@ Setup records each unsettled or owned obligation of a crashed generation, and th
 managed Service resolves it by fresh reads without replay. The handback is
 one-way: no later native generation can own firmware state after it. Transport
 retirement alone is not firmware reconciliation. Inherited manual-fan ownership
-is reported, not adopted, and an interrupted journal rollover still refuses
-retirement.
+is reported, not adopted. An unfinished roll of the journal is retired over, as
+[thermal history](windows-rust-thermal-history.md#publication-and-metadata-recovery)
+says.
 
 The read-parity gap for observed HyperBoost is closed in the status: every
 confirmed state carries the identified [capability record](windows-rust-development-service.md#capability-record),
@@ -6352,7 +6650,7 @@ ProtectedFiles, with only the security verifier injected, in a private directory
 under the temporary directory, through a refused rename, leftover and held staging files, a recorded transaction
 and exact-byte deletion. Constructors take those inputs before any default
 root resolution. Real controller/token/session/SCM/HID suppliers are compiled,
-not executed. Managed tests parse emitted native replies with the actual v94 codec
+not executed. Managed tests parse emitted native replies with the actual v95 codec
 and inspect explicit artifact capabilities and conservative recovery refusal.
 The native test marker emits the original received UTF-8 payload, preserving
 property order and the leading polymorphic discriminator. Extraction retains

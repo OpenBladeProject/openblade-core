@@ -5,12 +5,12 @@ namespace OpenBlade.Tray;
 public sealed partial class MainViewModel
 {
     public ThxAudioProfileSettings? ActiveSavedThxAudioProfile =>
-        ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
-            ? GetProfile(ActivePowerSource).ThxAudio : null;
+        ProfilePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
+            ? GetProfile(ProfilePowerSource).ThxAudio : null;
 
     public bool CanSaveThxAudioProfile => CanMutate
         && Capabilities.ThxAudio is { Access: DeviceFeatureAccess.ReadWrite, ProductId: ThxAudioProductIds.Rznb11 or ThxAudioProductIds.Rznb12 }
-        && ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC;
+        && ProfilePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC;
 
     public async Task<bool> SaveThxAudioProfileAsync(
         ThxAudioProfileSettings settings,
@@ -27,7 +27,7 @@ public sealed partial class MainViewModel
         }
         try
         {
-            if (!CanSaveThxAudioProfile || ActivePowerSource != expectedSource)
+            if (!CanSaveThxAudioProfile || ProfilePowerSource != expectedSource)
             {
                 return false;
             }

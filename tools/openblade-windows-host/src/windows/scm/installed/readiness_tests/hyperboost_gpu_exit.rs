@@ -20,7 +20,7 @@ use std::sync::mpsc;
 const EXIT_VECTORS: &str =
     include_str!("../../../../../tests/data/hyperboost-gpu-exit-vectors.json");
 const NOT_RESTORED: &str =
-    "HyperBoost is off, but the prior performance intent was not fully restored.";
+    "HyperBoost is off, but the prior performance or fan intent was not fully restored.";
 const NO_RETRY: &str = "OpenBlade will not retry an indeterminate write.";
 
 /// Saved Balanced on both adapters, with enabled tuning 125/500 plugged in.
@@ -102,10 +102,8 @@ fn state(lane: &Lane) -> State {
 /// each managed row replays on the native dispatcher from the same saved
 /// Balanced intent with tuning 125/500 and the same GPU state, and matches
 /// its status, firmware destination, NVML writes, driver offsets and
-/// management state, except for these deviations, each asserted literally:
+/// management state, except for one deviation, asserted literally:
 ///
-/// - The reply names the performance intent only, as for every native exit:
-///   " and fan intent" and " or fan" are dropped.
 /// - refusedRange: managed also sets its HyperBoost journal safety block,
 ///   which blocks later writes. Native keeps no such journal and fences only
 ///   an uncertain GPU submission, so writes stay admitted.
@@ -138,14 +136,9 @@ async fn managed_gpu_exit_vectors_replay_through_the_dispatcher() {
         }
         let sets = fake.sets();
         let result = rig.hyperboost(1, false).await;
-        let message = row["message"]
-            .as_str()
-            .unwrap()
-            .replace(" and fan intent is restored", " is restored")
-            .replace("performance or fan intent", "performance intent");
         assert_eq!(
             result["result"],
-            json!({"status":row["status"],"message":message}),
+            json!({"status":row["status"],"message":row["message"]}),
             "{name}"
         );
         assert_eq!(row["hyperBoostWrites"], 1, "{name}");
@@ -187,6 +180,49 @@ async fn managed_gpu_exit_vectors_replay_through_the_dispatcher() {
             row["writesBlocked"].as_bool().unwrap() && name != "refusedRange",
             "{name}"
         );
+        rig.stop().await;
+    }
+}
+
+/// Managed's restore returns before its fan half when the performance half did
+/// not complete, the GPU included: a refused tuning leaves saved manual fans
+/// unwritten, and a restored one is followed by them.
+#[tokio::test]
+async fn saved_manual_fans_follow_only_a_restored_gpu_half() {
+    for refused in [true, false] {
+        let fake = Fake::new(0, 0);
+        let files = tuned_files();
+        let mut document = files.document("profiles.json");
+        document["profiles"]["pluggedIn"]["fans"] = json!(1);
+        document["profiles"]["pluggedIn"]["fanControl"] =
+            crate::installed::readiness::thermal_storage::legacy_fan(1);
+        files.put("profiles.json", document);
+        files.commit_configuration();
+        let (rig, lane) = rig_with(files, &fake, |_| active());
+        *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+        manage(&lane);
+        reset_outside(&fake);
+        if refused {
+            // The driver's core range no longer contains 125.
+            fake.with(|d| d.core.1 = 100);
+        }
+        let result = rig.hyperboost(1, false).await;
+        let message = result["result"]["message"].as_str().unwrap();
+        let fans = rig.port.state.lock().unwrap().fans;
+        if refused {
+            assert_eq!(result["result"]["status"], 3, "{result}");
+            assert!(message.starts_with(NOT_RESTORED), "{message}");
+            assert_eq!(fans, [0; 2]);
+            assert_eq!(setters(&rig).len(), 2);
+        } else {
+            assert_eq!(
+                result["result"],
+                json!({"status":1,"message":"HyperBoost is off and the prior Balanced performance and fan intent is restored."}),
+            );
+            assert_eq!(fans, [1; 2]);
+            assert_eq!(fake.current(), (125, 500));
+        }
+        rig.origin.stop();
         rig.stop().await;
     }
 }
@@ -371,7 +407,7 @@ async fn a_slow_device_exits_with_a_gpu_only_half() {
     rig.port.state.lock().unwrap().latency = None;
     assert_eq!(
         result["result"],
-        json!({"status":1,"message":"HyperBoost is off and the prior Balanced performance is restored."}),
+        json!({"status":1,"message":"HyperBoost is off and the prior Balanced performance and fan intent is restored."}),
         "{result}"
     );
     assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);
@@ -409,11 +445,11 @@ async fn an_exit_without_tuning_relinquishes_only_after_the_firmware_exit() {
     }
 }
 
-/// A saved tuning managed `IsWellFormed` refuses does not hold the exit:
-/// the firmware exits, and the GPU half replies managed's unsupported value
-/// after it, with no GPU call.
+/// Managed refuses saved profiles that hold a tuning `IsWellFormed` refuses,
+/// and with them the exit a user asks for (`SetHyperBoostCoreAsync`):
+/// nothing is written, and HyperBoost stays on.
 #[tokio::test]
-async fn a_malformed_tuning_fails_after_the_firmware_exit() {
+async fn a_malformed_tuning_refuses_the_exit_with_the_saved_configuration() {
     let files = MemoryFiles::default();
     files.profiles_document(1, None, json!({"enabled":true,"offsets":null}));
     let fake = Fake::new(0, 0);
@@ -423,10 +459,10 @@ async fn a_malformed_tuning_fails_after_the_firmware_exit() {
     let result = rig.hyperboost(1, false).await;
     assert_eq!(
         result["result"],
-        json!({"status":3,"message":format!("{NOT_RESTORED} Performance value is not supported by the verified capability table. {NO_RETRY}")}),
+        json!({"status":2,"message":"OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration."}),
         "{result}"
     );
-    assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);
+    assert!(setters(&rig).is_empty());
     assert_eq!(fake.sets(), sets);
     assert_eq!(state(&lane), State::Managed);
     rig.stop().await;
@@ -492,41 +528,26 @@ fn files_tuned_on_both(tuning: Value) -> MemoryFiles {
 
 /// An adapter class change during the exit to a class whose saved
 /// destination and tuning are the same leaves the exit's GPU half as
-/// decided: valid or no tuning restores it, and a malformed tuning fails
-/// alike after the firmware exit, with no GPU call. The half's boundary
+/// decided: valid or no tuning restores it. The half's boundary
 /// names the power source, so a later change rearms the driver query.
 #[tokio::test]
 async fn a_class_change_to_the_same_tuning_keeps_the_exit_gpu_half() {
     let valid = json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
-    let malformed = json!({"enabled":true,"offsets":null});
-    for (tuning, status) in [(valid, 1), (Value::Null, 1), (malformed, 3)] {
+    for tuning in [valid, Value::Null] {
         let fake = Fake::new(0, 0);
         let (rig, lane) = rig_with(files_tuned_on_both(tuning.clone()), &fake, |_| active());
         manage(&lane);
-        let sets = fake.sets();
         rig.port.state.lock().unwrap().change_power = Some((2, LIMITED));
         let result = rig.hyperboost(1, false).await;
         rig.port.state.lock().unwrap().change_power = None;
-        assert_eq!(result["result"]["status"], status, "{tuning}: {result}");
+        assert_eq!(result["result"]["status"], 1, "{tuning}: {result}");
         assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2], "{tuning}");
         assert_eq!(setters(&rig).len(), 2, "{tuning}");
-        if status == 3 {
-            assert_eq!(
-                result["result"]["message"],
-                format!(
-                    "{NOT_RESTORED} Performance value is not supported by the verified capability table. {NO_RETRY}"
-                ),
-                "{tuning}"
-            );
-            assert_eq!(fake.sets(), sets, "{tuning}");
-            assert_eq!(state(&lane), State::Managed, "{tuning}");
-        } else {
-            assert!(
-                lane.seen_for_tests()
-                    .is_some_and(|seen| seen.source.is_some()),
-                "{tuning}"
-            );
-        }
+        assert!(
+            lane.seen_for_tests()
+                .is_some_and(|seen| seen.source.is_some()),
+            "{tuning}"
+        );
         rig.stop().await;
     }
 }

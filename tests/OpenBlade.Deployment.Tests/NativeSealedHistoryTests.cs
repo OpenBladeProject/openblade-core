@@ -38,6 +38,7 @@ public sealed class NativeSealedHistoryTests : IDisposable
         var records = new List<OwnerRecord>();
         int closed = test.GetProperty("runs").GetInt32();
         int split = Optional(test, "split")?.GetInt32() ?? int.MaxValue;
+        int[] reserved = Reserved(test);
         string[] open = Optional(test, "open")?.EnumerateArray().Select(p => p.GetString()!).ToArray() ?? [];
         for (int run = 1; run <= closed + 1; run++)
         {
@@ -50,7 +51,7 @@ public sealed class NativeSealedHistoryTests : IDisposable
             string artifact = Field("artifact", generation.GetProperty("artifact").GetString()!);
             string process = Field("process", $"{run}:{1000 + run}");
             string nonce = Field("nonce", run.ToString("x64", CultureInfo.InvariantCulture));
-            foreach (string phase in run <= closed ? Phases : open)
+            foreach (string phase in run > closed ? open : reserved.Contains(run) ? Phases[..1] : Phases)
             {
                 string predecessor = records.Count == 0 ? new string('0', 64) : records[^1].Digest;
                 records.Add(new(phase, installation, epoch, artifact, process, nonce, Encoding.ASCII.GetBytes(string.Join('\n',
@@ -59,6 +60,8 @@ public sealed class NativeSealedHistoryTests : IDisposable
         }
         return records;
     }
+    // The closed runs that never became Active and are one record each.
+    private static int[] Reserved(JsonElement test) => Optional(test, "reserved")?.EnumerateArray().Select(run => run.GetInt32()).ToArray() ?? [];
     private static string RecordName(int sequence) => $"owner-{sequence:D20}.bin";
     private static string SealedName(int number) => $"owner-runs-{number:D20}.bin";
 
@@ -67,16 +70,19 @@ public sealed class NativeSealedHistoryTests : IDisposable
     {
         var text = new StringBuilder();
         void Line(string line) => text.Append(line).Append('\n');
-        int last = first + 4 * count - 1;
+        var runs = Enumerable.Range(first - 1, records.Count - first + 1).Where(at => records[at].Phase == "Reserved").Take(count).ToArray();
+        // A closed run is four records, or its reservation alone.
+        bool Whole(int at) => at + 3 < records.Count && records[at + 3].Phase == "Retired";
+        int last = runs[^1] + (Whole(runs[^1]) ? 4 : 1);
         Line("OpenBlade.NativeOwnerRuns.v1"); Line(Text(number)); Line(Text(first));
         Line(first == 1 ? new string('0', 64) : records[first - 2].Digest);
         Line(Text(last)); Line(records[last - 1].Digest); Line(records[first - 1].Installation); Line(Text(count));
         string generation = "";
-        for (int at = first - 1; at < last; at += 4)
+        foreach (int at in runs)
         {
             string next = $"Generation {records[at].Epoch} {records[at].Artifact}";
             if (next != generation) { Line(next); generation = next; }
-            Line($"Retired {records[at].Process} {records[at].Nonce}");
+            Line($"{(Whole(at) ? "Retired" : "Reserved")} {records[at].Process} {records[at].Nonce}");
         }
         return Encoding.ASCII.GetBytes(text.ToString());
     }
@@ -85,7 +91,10 @@ public sealed class NativeSealedHistoryTests : IDisposable
     {
         var records = Records(vectors, test);
         int[] counts = test.GetProperty("sealed").EnumerateArray().Select(v => v.GetInt32()).ToArray();
-        int through = 4 * counts.Sum();
+        int[] reserved = Reserved(test);
+        // The records of the first runs.
+        int Length(int runs) => Enumerable.Range(1, runs).Sum(run => reserved.Contains(run) ? 1 : 4);
+        int through = Length(counts.Sum());
         bool Within(string name, int sequence) => Optional(test, name) is { } ranges
             && ranges.EnumerateArray().Any(range => range[0].GetInt32() <= sequence && sequence <= range[1].GetInt32());
         var files = new Dictionary<string, byte[]>();
@@ -93,7 +102,7 @@ public sealed class NativeSealedHistoryTests : IDisposable
         {
             if (sequence <= through ? Within("covered", sequence) : !Within("missing", sequence)) { files.Add(RecordName(sequence), records[sequence - 1].Bytes); }
         }
-        for (int number = 1, first = 1; number <= counts.Length; first += 4 * counts[number - 1], number++) { files.Add(SealedName(number), Seal(records, number, first, counts[number - 1])); }
+        for (int number = 1; number <= counts.Length; number++) { files.Add(SealedName(number), Seal(records, number, 1 + Length(counts[..(number - 1)].Sum()), counts[number - 1])); }
         if (Optional(test, "stage") is { } stage)
         {
             files.Add("owner-runs.pending", stage.ValueKind == JsonValueKind.String ? Encoding.ASCII.GetBytes(stage.GetString()!)
@@ -118,7 +127,7 @@ public sealed class NativeSealedHistoryTests : IDisposable
                 files.Add(SealedName(Number("to")), Encoding.ASCII.GetBytes(string.Join('\n', lines))); break;
             case "foreign-sealed":
                 int at = Number("number");
-                byte[] foreign = Seal(Records(vectors, test, (Text(Number("run")), fault.GetProperty("change"))), at, 1 + 4 * counts[..(at - 1)].Sum(), counts[at - 1]);
+                byte[] foreign = Seal(Records(vectors, test, (Text(Number("run")), fault.GetProperty("change"))), at, 1 + Length(counts[..(at - 1)].Sum()), counts[at - 1]);
                 Assert.NotEqual(files[SealedName(at)], foreign);
                 files[SealedName(at)] = foreign; break;
             case "file": files[fault.GetProperty("name").GetString()!] = Encoding.ASCII.GetBytes(fault.GetProperty("text").GetString()!); break;
@@ -178,7 +187,7 @@ public sealed class NativeSealedHistoryTests : IDisposable
             cases++;
             if (Optional(test, "crash") is not null) { crashes++; }
         }
-        Assert.Equal((64, 11), (cases, crashes));
+        Assert.Equal((73, 11), (cases, crashes));
         var known = vectors.GetProperty("known");
         Assert.Equal(known.GetProperty("text").GetString(), Encoding.ASCII.GetString(Seal(Records(vectors, known), 1, 1, known.GetProperty("sealed").GetInt32())));
     }

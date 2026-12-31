@@ -91,8 +91,14 @@ impl Runtime {
             Ok(captured) => captured.storage,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {
-                return blocked(format!(
-                    "Saved configuration or the current session is unavailable: {error}"
+                return Ok((
+                    self.refused_capture(
+                        reader,
+                        (&sid, caller.session),
+                        "Saved configuration or the current session is unavailable",
+                        &error,
+                    ),
+                    false,
                 ));
             }
         };

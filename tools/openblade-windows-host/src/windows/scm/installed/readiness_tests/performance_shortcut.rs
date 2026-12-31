@@ -94,7 +94,7 @@ fn selector(preset: i32) -> u8 {
 }
 impl Rig {
     async fn cycle(&self, n: u8, source: i32) -> Value {
-        let response = self.request(json!({"operation":"cyclePerformanceShortcut","version":94,"requestId":format!("cccccccc-bbbb-cccc-dddd-{n:012}"),"source":source})).await;
+        let response = self.request(json!({"operation":"cyclePerformanceShortcut","version":95,"requestId":format!("cccccccc-bbbb-cccc-dddd-{n:012}"),"source":source})).await;
         assert!(response["status"].is_null(), "{response}");
         assert!(!response["result"].is_null(), "{response}");
         response
@@ -110,7 +110,7 @@ impl Rig {
         preset: Option<i32>,
         caller: Caller,
     ) -> Value {
-        self.request_as(json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"sessionId":session,"generation":generation,"preset":preset}), caller, SID).await
+        self.request_as(json!({"operation":"setPerformanceShortcutPreview","version":95,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"sessionId":session,"generation":generation,"preset":preset}), caller, SID).await
     }
 }
 
@@ -223,19 +223,17 @@ async fn without_saved_profiles_the_cycle_starts_from_the_safe_default_preset() 
 }
 
 #[tokio::test]
-async fn an_ineligible_resolved_preset_starts_the_cycle_from_its_first_preset() {
-    // The foreground application's battery override names Balanced, which
-    // the battery class does not select, over a Battery Balanced power
-    // profile. Managed cycles from that resolved preset, which is outside
-    // the battery cycle, so the cycle starts from its first preset. The
-    // power profile's own preset is not a fallback while a resolution was
-    // read: it would select Battery Saver.
+async fn the_cycle_starts_from_the_application_profiles_preset() {
+    // The foreground application's battery override names Battery Saver over a
+    // Battery Balanced power profile. Managed cycles from that resolved
+    // preset. The power profile's own preset is not a fallback while a
+    // resolution was read: it would select Battery Saver.
     let files = MemoryFiles::default();
     files.profiles(1);
     let mut aggregate = files.document("profiles.json");
     aggregate["profiles"]["battery"]["performance"] = json!(4);
     aggregate["profiles"]["applicationProfiles"][0]["overrides"] =
-        json!({"battery":{"performance":1}});
+        json!({"battery":{"performance":3}});
     files.put("profiles.json", aggregate);
     files.commit_configuration();
     let rig = rig_at(selector(3), 0, BATTERY, files);
@@ -360,7 +358,7 @@ async fn refused_admission_stores_nothing() {
     // A caller that is not the interactive user reads nothing.
     let rig = rig_at(2, 0, FULL, MemoryFiles::default());
     let before = sent(&rig);
-    let result = rig.request_as(json!({"operation":"cyclePerformanceShortcut","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":1}), SYSTEM, SID).await;
+    let result = rig.request_as(json!({"operation":"cyclePerformanceShortcut","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":1}), SYSTEM, SID).await;
     assert_eq!(
         result["result"],
         json!({"status":2,"message":INTERACTIVE_REQUIRED}),
@@ -633,7 +631,7 @@ async fn the_preview_follows_the_managed_generation_rules_without_firmware() {
     // Only the active client sees it.
     let inactive = rig
         .request_as(
-            json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
+            json!({"operation":"getStatus","version":95,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}),
             SETUP,
             SID,
         )
@@ -665,12 +663,12 @@ async fn an_undefined_shortcut_request_is_refused_by_the_codec() {
     let rig = rig_at(2, 0, FULL, MemoryFiles::default());
     let before = sent(&rig);
     for request in [
-        json!({"operation":"cyclePerformanceShortcut","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":2}),
-        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000002","sessionId":"00000000-0000-0000-0000-000000000000","generation":1,"preset":0}),
-        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000003","sessionId":SESSION,"generation":0,"preset":0}),
-        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000004","sessionId":SESSION,"generation":1,"preset":10}),
+        json!({"operation":"cyclePerformanceShortcut","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","source":2}),
+        json!({"operation":"setPerformanceShortcutPreview","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000002","sessionId":"00000000-0000-0000-0000-000000000000","generation":1,"preset":0}),
+        json!({"operation":"setPerformanceShortcutPreview","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000003","sessionId":SESSION,"generation":0,"preset":0}),
+        json!({"operation":"setPerformanceShortcutPreview","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000004","sessionId":SESSION,"generation":1,"preset":10}),
         // `preset` is a required member, null included.
-        json!({"operation":"setPerformanceShortcutPreview","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000005","sessionId":SESSION,"generation":1}),
+        json!({"operation":"setPerformanceShortcutPreview","version":95,"requestId":"cccccccc-bbbb-cccc-dddd-000000000005","sessionId":SESSION,"generation":1}),
     ] {
         assert!(
             StatusRequest::decode(&serde_json::to_vec(&request).unwrap()).is_err(),

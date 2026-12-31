@@ -136,25 +136,15 @@ fn reject_newer_members(root: &Json, stored: &Overrides, schema: i32) -> Result<
             "Independent lighting controls require override schema 8.",
         ));
     }
-    if schema < CURRENT_OVERRIDE_SCHEMA
-        && document::contains_member(root, &["customPerformance"], document::selects_gpu_boost)
-    {
+    if schema < CURRENT_OVERRIDE_SCHEMA && document::contains_gpu_boost(root) {
         return Err(invalid("Custom GPU Boost requires override schema 11."));
     }
-    let zones = [
-        "vaporChamberLightingEnabled",
-        "touchpadStatusIndicatorEnabled",
-    ];
-    if schema < 10 && document::contains_member(root, &zones, |value| !value.is_null()) {
+    if schema < 10 && document::contains_zone_control(root) {
         return Err(invalid(
             "Lighting zone controls require override schema 10.",
         ));
     }
-    if schema < 9
-        && document::contains_member(root, &["controlsKeyboardEffect"], |value| {
-            *value != Json::Bool(false)
-        })
-    {
+    if schema < 9 && document::contains_keyboard_effect_control(root) {
         return Err(invalid(
             "Keyboard effect control requires the current lighting-intent schema.",
         ));

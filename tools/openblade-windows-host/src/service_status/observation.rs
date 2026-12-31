@@ -1,7 +1,8 @@
 //! The status members managed publishes about its own observation:
 //! `firmwareCompatibility`, `unconfirmedWrites`, `observationReason` and
 //! `externalPowerPresent` (`PublishStatusUpdateWithPowerBlock`,
-//! ServiceControlRuntime.cs 22640). Each is projected from evidence native
+//! ServiceControlRuntime.cs 22640), and `controlsOffReason`, which only native
+//! gives a reason. Each is projected from evidence native
 //! holds; a member no evidence projects stays absent, and an absent member
 //! decodes as managed's default. `tests/data/status-observation-vectors.json`
 //! records managed's values.
@@ -51,6 +52,28 @@ pub(crate) mod subsystem {
     pub(crate) const JOURNALED: u8 = PERFORMANCE | FANS | BATTERY;
 }
 
+/// The contract's `ControlsOffReason`, for `controlsOffReason`: why every
+/// laptop control stays off until this process ends. Managed has no such state
+/// and always publishes 0.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum ControlsOff {
+    SessionInterrupted = 1,
+    SessionRecordUnreadable = 2,
+    SessionRecordFull = 3,
+    ChangeUnconfirmed = 4,
+    FansNotReturned = 5,
+    LaptopReadUnavailable = 6,
+    SavedSettingsUnreadable = 7,
+    InstallationUnverified = 8,
+    ChangeNotRecorded = 9,
+    ChangesNotSupported = 10,
+}
+#[cfg(feature = "service-mailbox-observation-v1")]
+const CONTROLS_OFF_REASON: &str = "controlsOffReason";
+
 /// The exact model `TESTED_BIOS` belongs to.
 #[cfg(feature = "installed-service-candidate")]
 const TESTED_MODEL: &str = "RZ09-0581";
@@ -78,9 +101,9 @@ pub(super) const ACTIVE_APPLICATION: &str = "activeApplicationProfileId";
 #[cfg(feature = "service-thermal-mutation-v1")]
 pub(super) const EFFECTIVE_LAPTOP_BEHAVIOR: &str = "effectiveLaptopBehavior";
 #[cfg(feature = "service-thermal-mutation-v1")]
-const BATTERY_POLICY_OVERRIDE: &str = "batteryPolicyOverride";
+pub(super) const BATTERY_POLICY_OVERRIDE: &str = "batteryPolicyOverride";
 #[cfg(feature = "service-thermal-mutation-v1")]
-const BATTERY_PROTECTION_OVERRIDE: &str = "batteryProtectionOverride";
+pub(super) const BATTERY_PROTECTION_OVERRIDE: &str = "batteryProtectionOverride";
 /// The members of the user's saved automation, which `without_private_policy`
 /// drops.
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -91,13 +114,41 @@ pub(super) const PRIVATE_AUTOMATION: [&str; 4] = [
     BATTERY_PROTECTION_OVERRIDE,
 ];
 
+/// What a status shows about the observed host and nothing acts on: its
+/// message and `firmwareCompatibility`. A refresh that brings no evidence may
+/// keep it for a while (`status_source::HOST_RETENTION`), so it must reach no
+/// admission. It has no accessor, conversion or `Debug`: all it does is show
+/// itself on a status.
+#[cfg(feature = "installed-service-candidate")]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct HostPresentation {
+    message: String,
+    firmware_compatibility: u8,
+}
+
+#[cfg(feature = "installed-service-candidate")]
+impl HostPresentation {
+    pub(crate) fn new(message: String, firmware_compatibility: u8) -> Self {
+        Self {
+            message,
+            firmware_compatibility,
+        }
+    }
+}
+
 impl Snapshot {
-    /// `firmwareCompatibility`, a public host fact every later projection
-    /// keeps.
+    /// This status showing `host`. `firmwareCompatibility` is a public host
+    /// fact every later projection keeps; the message is the active session's
+    /// alone, and another session keeps its own.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) fn with_firmware_compatibility(mut self, compatibility: u8) -> Self {
-        self.feature_fields
-            .insert("firmwareCompatibility".into(), Value::from(compatibility));
+    pub(crate) fn with_host_presentation(mut self, host: &HostPresentation) -> Self {
+        if self.control_access == 0 {
+            self.set_public_message(&host.message);
+        }
+        self.feature_fields.insert(
+            "firmwareCompatibility".into(),
+            Value::from(host.firmware_compatibility),
+        );
         self
     }
 
@@ -110,6 +161,29 @@ impl Snapshot {
         self.feature_fields
             .insert("unconfirmedWrites".into(), Value::from(held));
         self
+    }
+
+    /// `controlsOffReason`, 0 while no lasting reason keeps the controls off.
+    /// It says why and decides nothing: what blocks writes is derived apart.
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    pub(crate) fn with_controls_off(mut self, reason: Option<ControlsOff>) -> Self {
+        self.feature_fields.insert(
+            CONTROLS_OFF_REASON.into(),
+            Value::from(reason.map_or(0, |reason| reason as u8)),
+        );
+        self
+    }
+
+    /// Withholds the reason that speaks of a user's own saved settings
+    /// from another caller (`redact_private`). Every other reason is a
+    /// public fact of this process.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn withhold_saved_settings_reason(&mut self) {
+        if let Some(reason) = self.feature_fields.get_mut(CONTROLS_OFF_REASON)
+            && reason.as_u64() == Some(ControlsOff::SavedSettingsUnreadable as u64)
+        {
+            *reason = Value::from(0);
+        }
     }
 
     /// `observationReason` and `externalPowerPresent`, after the device
@@ -138,6 +212,30 @@ impl Snapshot {
         self.feature_fields
             .insert("externalPowerPresent".into(), Value::from(present));
         self
+    }
+
+    /// Shows clients the Windows AC presence a missed refresh keeps
+    /// (`client_view`), under the conditions `with_observation` set for a
+    /// current one: the member is published, the device is verified, the
+    /// caller holds the controls and no transient reason stands.
+    #[cfg(feature = "installed-service-candidate")]
+    pub(super) fn show_external_power(&mut self) {
+        const CHECKING_CONNECTION: u64 = 1;
+        const REFRESHING_CONTROLS: u64 = 2;
+        let transient = matches!(
+            self.feature_fields
+                .get("observationReason")
+                .and_then(Value::as_u64),
+            Some(CHECKING_CONNECTION | REFRESHING_CONTROLS)
+        );
+        if self.device_verified
+            && self.control_access == 0
+            && !self.diagnostics.caller_denied
+            && !transient
+            && let Some(present) = self.feature_fields.get_mut("externalPowerPresent")
+        {
+            *present = Value::Bool(true);
+        }
     }
 
     /// Whether the published power source is retained

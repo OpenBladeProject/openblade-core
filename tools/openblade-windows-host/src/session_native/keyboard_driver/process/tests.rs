@@ -9,6 +9,7 @@ use std::{
 };
 
 use super::*;
+use crate::session_native::{live_process::is_live_since, time::Ticks};
 
 const MODE: &str = "OPENBLADE_KEYBOARD_DRIVER_INERT";
 const EVENT: &str = "OPENBLADE_KEYBOARD_DRIVER_INERT_EVENT";
@@ -75,7 +76,10 @@ fn every_name_is_the_managed_name() {
     );
     assert_eq!(heartbeat_name(42), r"Local\OpenBlade.SnapTap.Heartbeat.42");
     assert_eq!(start_name(42), r"Local\OpenBlade.SnapTap.Start.42");
-    assert_eq!(admission_name(42), r"Local\OpenBlade.SnapTap.Admission.42");
+    assert_eq!(
+        progress_window_name(42),
+        r"Local\OpenBlade.SnapTap.Admission.42"
+    );
     assert_eq!(progress_name(42), r"Local\OpenBlade.SnapTap.Progress.42");
     // Managed `Convert.ToHexString(SHA256.HashData(UTF8(sid)))[..16]`.
     let [backend, pair] = exclusion_names("razer-driver", 3, "S-1-5-21-1-2-3-1001");
@@ -348,22 +352,6 @@ fn a_live_owner_is_one_running_since_before_its_record() {
     let _ = child.wait();
     // Its handle keeps the exited process readable: it is not live.
     assert!(!is_live_since(id, crate::session_native::time::now()));
-}
-
-#[test]
-fn a_process_that_cannot_be_ruled_out_reads_as_live() {
-    let not_after = Ticks(638_000_000_000_000_000);
-    let created = u64::try_from(not_after.0 - 504_911_232_000_000_000).unwrap();
-    // Lacking access to it proves nothing (managed reads access denied as
-    // live); any other open failure means no such process.
-    assert!(live_since(Observed::Unopened(Some(5)), not_after));
-    assert!(!live_since(Observed::Unopened(Some(87)), not_after));
-    assert!(!live_since(Observed::Unopened(None), not_after));
-    assert!(live_since(Observed::Unreadable, not_after));
-    assert!(!live_since(Observed::Exited, not_after));
-    assert!(!live_since(Observed::InvalidId, not_after));
-    assert!(live_since(Observed::Running(created), not_after));
-    assert!(!live_since(Observed::Running(created + 1), not_after));
 }
 
 #[test]

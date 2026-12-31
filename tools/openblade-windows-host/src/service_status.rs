@@ -1,4 +1,4 @@
-//! The managed ServiceMessages v94 shape shared by the installed Service and Agent candidates.
+//! The managed ServiceMessages v95 shape shared by the installed Service and Agent candidates.
 //! Preserve rich feature records verbatim; readiness consumes the core snapshot
 //! and never interprets feature data as independent device or write evidence.
 
@@ -35,6 +35,8 @@ pub(crate) use one_shot::MICROPHONE_MUTE_INDICATOR;
 pub(crate) use one_shot::OneShotLaptopControl;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(crate) use one_shot::OneShotStatus;
+#[path = "service_status/client_view.rs"]
+mod client_view;
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "service_status/cooling_pad.rs"]
 pub(crate) mod cooling_pad;
@@ -43,6 +45,14 @@ pub(crate) mod cooling_pad;
 pub(crate) mod fan_stop;
 #[path = "service_status/observation.rs"]
 pub(crate) mod observation;
+#[cfg(feature = "installed-service-candidate")]
+#[cfg_attr(
+    not(feature = "service-mailbox-observation-v1"),
+    allow(dead_code, unused_imports) // Only the mailbox reader publishes one.
+)]
+#[path = "service_status/reviewed.rs"]
+mod reviewed;
+pub(crate) use client_view::ClientStatus;
 #[path = "service_status/thermal_convergence.rs"]
 pub(crate) mod thermal_convergence;
 use thermal_convergence::ThermalConvergence;
@@ -76,6 +86,18 @@ mod host_function_key;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 #[path = "service_status/lighting_reactive.rs"]
 mod lighting_reactive;
+#[cfg(any(
+    openblade_display_write,
+    feature = "agent-lighting-policy-v1",
+    feature = "agent-power-mode-automation-v1",
+    feature = "agent-thx-audio-v1",
+    all(
+        feature = "agent-function-row-v1",
+        feature = "agent-snap-tap-driver-v1"
+    )
+))]
+#[path = "service_status/profile_power.rs"]
+mod profile_power;
 #[cfg(all(
     test,
     feature = "agent-function-row-v1",
@@ -506,19 +528,28 @@ fn all_live_readings() -> u8 {
     ALL_LIVE_READINGS
 }
 
+/// What the read source needs of the ObserveState it serves.
+#[cfg(feature = "service-mailbox-observation-v1")]
+struct ObserveState {
+    /// Its effective live-reading mask.
+    #[cfg(feature = "service-live-readings-v1")]
+    mask: u8,
+    /// Whether it asks for any, whatever this build can read.
+    poll: bool,
+}
+
 #[cfg(feature = "service-mailbox-observation-v1")]
 tokio::task_local! {
     /// Set while the observation for an ObserveState is created
-    /// (`StatusRequest::scope_observe_state`): its effective live-reading
-    /// mask.
-    static OBSERVE_STATE: u8;
+    /// (`StatusRequest::scope_observe_state`).
+    static OBSERVE_STATE: ObserveState;
 }
 
 /// The effective live-reading mask of the ObserveState being served
 /// (`StatusRequest::scope_observe_state`); none for any other read.
 #[cfg(feature = "service-live-readings-v1")]
 pub(crate) fn requested_live_readings() -> u8 {
-    OBSERVE_STATE.try_with(|mask| *mask).unwrap_or(0)
+    OBSERVE_STATE.try_with(|state| state.mask).unwrap_or(0)
 }
 
 /// Whether the observation being created serves an ObserveState
@@ -527,6 +558,15 @@ pub(crate) fn requested_live_readings() -> u8 {
 #[cfg(feature = "service-mailbox-observation-v1")]
 pub(crate) fn serving_observe_state() -> bool {
     OBSERVE_STATE.try_with(|_| ()).is_ok()
+}
+
+/// Whether that ObserveState asks for no live reading: a check someone asked
+/// for (the tray's `CheckCurrentStateAsync`, the Session Agent's
+/// `RefreshConfirmedPerformanceAfterFailureAsync`). A tray poll always asks
+/// for one (`MainViewModel.ObserveStateAsync` sends nothing otherwise).
+#[cfg(feature = "service-mailbox-observation-v1")]
+pub(crate) fn serving_explicit_check() -> bool {
+    OBSERVE_STATE.try_with(|state| !state.poll).unwrap_or(false)
 }
 
 #[cfg(feature = "installed-service-candidate")]
@@ -589,7 +629,7 @@ impl HyperBoostStatus {
     /// failed read neither hides a pending restore nor invents one. With no
     /// earlier answer it reports the restore pending, as managed's recovery
     /// does for a journal it cannot inspect (4057-4069) and as every native
-    /// HyperBoost request treats that journal (`JOURNAL_PENDING`).
+    /// HyperBoost request treats that journal (`JOURNAL_UNREADABLE`).
     pub(crate) fn resolved(mut self, prior: &Self) -> Self {
         self.restore_pending = self
             .restore_pending
@@ -899,21 +939,21 @@ impl StatusRequest {
         }
     }
 
-    /// Runs `observe` as the observation this ObserveState serves, with its
-    /// effective live-reading mask as the current one
-    /// (`requested_live_readings`, `serving_observe_state`). A read source
-    /// reads both while its observation is created, so the scope need not
+    /// Runs `observe` as the observation this ObserveState serves
+    /// (`requested_live_readings`, `serving_observe_state`,
+    /// `serving_explicit_check`). A read source reads these while its observation is created, so the scope need not
     /// cover the returned future. Any other request, and a build without
     /// the mailbox reader, only runs `observe`.
     #[cfg(feature = "installed-service-candidate")]
     pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
         #[cfg(feature = "service-mailbox-observation-v1")]
         if self.is_observation() {
-            #[cfg(feature = "service-live-readings-v1")]
-            let mask = self.live_reading_mask();
-            #[cfg(not(feature = "service-live-readings-v1"))]
-            let mask = 0;
-            return OBSERVE_STATE.sync_scope(mask, observe);
+            let state = ObserveState {
+                #[cfg(feature = "service-live-readings-v1")]
+                mask: self.live_reading_mask(),
+                poll: self.requests_live_readings(),
+            };
+            return OBSERVE_STATE.sync_scope(state, observe);
         }
         observe()
     }
@@ -1500,18 +1540,19 @@ struct ObservedFanStopMember {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct StatusResponse {
+pub(crate) struct StatusResponse<S = ClientStatus> {
     frame: Frame,
     version: i32,
     request_id: String,
     success: bool,
     error: Option<String>,
-    status: Option<Snapshot>,
+    status: Option<S>,
     result: Option<Value>,
     archive: Option<Value>,
     error_code: Option<i32>,
 }
 
+/// What the Service writes, which carries only the client's form of a status.
 impl StatusResponse {
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn mutation(request: &StatusRequest, outcome: Value) -> Self {
@@ -1521,7 +1562,7 @@ impl StatusResponse {
             request_id: request.header().1.to_ascii_lowercase(),
             success: true,
             error: None,
-            // v94 success frames carry exactly one body. Status is published
+            // v95 success frames carry exactly one body. Status is published
             // separately through GetStatus, ObserveState and subscriptions.
             status: None,
             result: Some(outcome),
@@ -1537,7 +1578,7 @@ impl StatusResponse {
             request_id: request.header().1.to_ascii_lowercase(),
             success: true,
             error: None,
-            status: Some(status),
+            status: Some(ClientStatus::of(status)),
             result: None,
             archive: None,
             error_code: None,
@@ -1577,7 +1618,10 @@ impl StatusResponse {
             error_code,
         }
     }
+}
 
+/// What a client reads.
+impl StatusResponse<Snapshot> {
     #[cfg(all(test, feature = "installed-service-candidate"))]
     pub(crate) fn verify(payload: &[u8], request: &StatusRequest) -> io::Result<()> {
         Self::decode(payload, request, Some(0)).map(drop)
@@ -1647,23 +1691,23 @@ impl StatusResponse {
 #[cfg(feature = "installed-service-candidate")]
 #[derive(Serialize)]
 #[serde(tag = "frame", rename_all = "camelCase")]
-enum Event<'a> {
-    StatusEvent { version: i32, status: &'a Snapshot },
+enum Event {
+    StatusEvent { version: i32, status: ClientStatus },
 }
 
 #[cfg(feature = "installed-service-candidate")]
-impl<'a> Event<'a> {
-    fn of(status: &'a Snapshot) -> Self {
+impl Event {
+    fn of(status: &Snapshot) -> Self {
         Self::StatusEvent {
             version: PROTOCOL_VERSION,
-            status,
+            status: ClientStatus::of(status.clone()),
         }
     }
 }
 
 /// The subscription event that carries `status`.
 #[cfg(feature = "installed-service-candidate")]
-pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + '_ {
+pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + use<> {
     Event::of(status)
 }
 
@@ -1718,7 +1762,7 @@ pub(crate) async fn read_status_event(
 
     // With `arbitrary_precision` a `Number` keeps the exact text, so this reads
     // an Int32 as managed `TryGetInt32` does: `-0` is 0, while `-0.0`, a
-    // float such as `94.0` and out-of-range integers are refused. A visitor
+    // float such as `95.0` and out-of-range integers are refused. A visitor
     // would see `-0` and `-0.0` as the same float. The scan refuses a private-token object first.
     fn event_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
         serde_json::Number::deserialize(deserializer)?
@@ -1749,7 +1793,7 @@ pub(crate) async fn read_status_event(
 mod record;
 pub(crate) use record::FeatureRecord;
 
-// Internal diagnostic provenance never crosses the v94 wire. Battery updates
+// Internal diagnostic provenance never crosses the v95 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
@@ -1783,6 +1827,10 @@ struct Diagnostics {
     /// The user's saved settings are shown although no write is admitted
     /// (`Snapshot::showing_saved_settings`).
     saved_shown: bool,
+    /// The user's saved configuration is one managed quarantines
+    /// (`Snapshot::with_configuration_refused`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    configuration_refused: bool,
 }
 
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
@@ -1790,12 +1838,28 @@ fn replayed() -> bool {
     true
 }
 
+/// Managed `ConfigurationQuarantineBlockedMessage`: the status advisory, and
+/// the reply to every request a refused saved configuration blocks.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(crate) const CONFIGURATION_REFUSED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+/// Follows it in the status message.
+#[cfg(feature = "service-thermal-mutation-v1")]
+const DEFAULTS_SHOWN: &str =
+    "The saved profiles can't be read, so the profiles shown are OpenBlade's defaults.";
+
 #[derive(Deserialize, Serialize)]
 #[cfg_attr(feature = "installed-service-candidate", derive(Clone))]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
     #[serde(skip)]
     read_confirmation: Option<ReadConfirmation>,
+    // A mutation's result that ends every earlier reading (`end_earlier_readings`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[serde(skip)]
+    ends_earlier_readings: bool,
     // Private projection authority is local evidence, never supplied by wire JSON.
     #[serde(skip)]
     private_user_sid: Option<String>,
@@ -1818,6 +1882,11 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
     unoffered_custom: bool,
+    // The source-reviewed laptop whose own read the confirmed state is
+    // (`reviewed`). Without it that state is the exact RZ09-0581's.
+    #[cfg(feature = "installed-service-candidate")]
+    #[serde(skip)]
+    reviewed: Option<&'static openblade_domain::model::ModelContract>,
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(dead_code))]
     power_class: observation::PowerClass,
@@ -1833,6 +1902,11 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_owned: bool,
+    // What clients are shown of the last completed observation while the
+    // current refresh is late (`client_view`). No decision reads it.
+    #[cfg(feature = "installed-service-candidate")]
+    #[serde(skip)]
+    retained: Option<Box<client_view::Retained>>,
     // The cooling pad profile of the user this status is bound to.
     #[cfg(feature = "service-cooling-pad-v1")]
     #[serde(skip)]
@@ -2032,6 +2106,11 @@ impl Snapshot {
 
         Self {
             read_confirmation: None,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            ends_earlier_readings: false,
             private_user_sid: None,
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
             replayed: false,
@@ -2041,10 +2120,12 @@ impl Snapshot {
             },
             external_power_present: false,
             unoffered_custom: false,
+            reviewed: None,
             power_class: observation::PowerClass::Confirmed,
             hyperboost_journal_blocked: false,
             write_pending: false,
             hyperboost_owned: false,
+            retained: None,
             #[cfg(feature = "service-cooling-pad-v1")]
             cooling_pad_profile: None,
             revision,
@@ -2059,7 +2140,7 @@ impl Snapshot {
             confirmed_state: None,
             profiles,
             desired_state,
-            // v94 has no fully unknown power source. Use its conservative
+            // v95 has no fully unknown power source. Use its conservative
             // unresolved encoding for both unknown and unclassified external.
             active_power_source: if on_battery {
                 BATTERY
@@ -2197,15 +2278,21 @@ impl Snapshot {
     /// record beside a confirmed exact state, and its unavailable record
     /// without one. Every publication of one confirmed state, from a read, a
     /// retained read, an unavailable read, a battery reading or a mutation,
-    /// carries one record.
+    /// carries one record. A reviewed laptop's state (`reviewed`, set first)
+    /// carries that laptop's.
     #[cfg(feature = "installed-service-candidate")]
     fn confirm(&mut self, state: Option<FeatureRecord>) {
-        self.capabilities = Some(capability_record::compiled(state.is_some()));
+        self.reviewed = self.reviewed.filter(|_| state.is_some());
+        self.capabilities = Some(match self.reviewed {
+            Some(contract) => reviewed::record(contract),
+            None => capability_record::compiled(state.is_some()),
+        });
         self.confirmed_state = state;
     }
     /// `confirm` of the state `other` confirmed.
     #[cfg(feature = "installed-service-candidate")]
     fn confirm_as(&mut self, other: &Self) {
+        self.reviewed = other.reviewed;
         self.confirm(other.confirmed_state.clone());
         self.unoffered_custom = other.unoffered_custom;
     }
@@ -2235,6 +2322,7 @@ impl Snapshot {
     ) -> Self {
         // The shared Agent status module does not own Service discovery types.
         let (performance, fans, hyper_boost) = observation.projection();
+        self.reviewed = None;
         self.confirm(Some(FeatureRecord::from_iter([
             ("performance".into(), serde_json::json!(performance)),
             ("fans".into(), serde_json::json!(fans)),
@@ -2328,14 +2416,16 @@ impl Snapshot {
     pub(crate) fn firmware_versions(&self) -> Option<FirmwareVersions> {
         serde_json::from_value(self.feature_fields.get("firmware")?.clone()).ok()
     }
-    /// The v94 power source this status was built with.
+    /// The v95 power source this status was built with.
     #[cfg(all(windows, feature = "service-live-readings-v1"))]
     pub(crate) fn active_power_source(&self) -> i32 {
         self.active_power_source
     }
     /// Managed `KeyboardDriverModeActive`: the confirmed firmware mode, true for
     /// Driver and false for Normal, whoever set it. Unknown is null, and so is
-    /// any mode on an unverified status.
+    /// any mode on an unverified status. `ReadSource::project_device` applies
+    /// the mode it holds to every publication. It is published only: no
+    /// decision inside the Service reads the member.
     #[cfg(all(windows, feature = "service-keyboard-driver-mode-read-v1"))]
     pub(crate) fn with_keyboard_driver_mode(mut self, active: Option<bool>) -> Self {
         let active = active.filter(|_| self.device_verified);
@@ -2373,7 +2463,13 @@ impl Snapshot {
 
     fn render_message(&mut self) {
         let d = &self.diagnostics;
-        let mut parts = vec![d.public.as_str()];
+        let mut parts = Vec::new();
+        // Managed `ApplyConfigurationQuarantineAdvisory` puts it first.
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        if d.configuration_refused {
+            parts.extend([CONFIGURATION_REFUSED, DEFAULTS_SHOWN]);
+        }
+        parts.push(d.public.as_str());
         if let Some(reason) = d.recovery_only {
             parts.push(reason);
         }
@@ -2429,7 +2525,7 @@ impl Snapshot {
     /// for the return to Automatic. The desired state shows the saved values,
     /// so without this line nothing says that the laptop does not run them.
     #[cfg(feature = "service-profile-triggers-v1")]
-    pub(crate) fn naming_unapplied_battery_settings(mut self) -> Self {
+    pub(crate) fn name_unapplied_battery_settings(&mut self) {
         use openblade_domain::{automation::BATTERY, fan_recipe::ORDINARY_ENTRY_ON_BATTERY};
         let confirmed = self.confirmed_thermal();
         if self.active_power_source == BATTERY
@@ -2441,6 +2537,16 @@ impl Snapshot {
             private.push_str(&format!(
                 " The saved battery settings are not applied. {ORDINARY_ENTRY_ON_BATTERY} Select Automatic fans or a battery preset."
             ));
+            self.render_message();
+        }
+    }
+    /// This status with `note` after its private thermal message, which only a
+    /// caller of its user sees.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(crate) fn with_private_note(mut self, note: &str) -> Self {
+        if let Some(private) = &mut self.diagnostics.private {
+            private.push(' ');
+            private.push_str(note);
             self.render_message();
         }
         self
@@ -2535,9 +2641,13 @@ impl Snapshot {
     }
     /// The confirmed thermal members managed `ThermalConvergenceClassifier`
     /// reads: performance, fans, Custom levels and HyperBoost. A missing,
-    /// null or mistyped member is unknown.
+    /// null or mistyped member is unknown, and so is a reviewed laptop's state
+    /// (`reviewed_model`).
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(crate) fn confirmed_thermal(&self) -> ConfirmedThermal {
+        if self.reviewed_model().is_some() {
+            return ConfirmedThermal::default();
+        }
         let state = self.confirmed_state.as_ref();
         let int = |member: &str| {
             state
@@ -2607,6 +2717,7 @@ impl Snapshot {
     pub(crate) fn confirmed_manual_fans(&self) -> bool {
         self.confirmed_state
             .as_ref()
+            .filter(|_| self.reviewed_model().is_none())
             .and_then(|state| state.get("fans"))
             .and_then(Value::as_i64)
             .is_some_and(|fans| fans != 0)
@@ -2666,25 +2777,14 @@ impl Snapshot {
     }
 
     /// Managed PowerSource wire value for display admission, already bounded
-    /// to 0..=3 by `verify`. Like the managed display coordinator, a source the
-    /// Service only retained (observationReason RetainedPowerSource = 3) is
-    /// ExternalUnknown, so it confirms no display power context.
+    /// to 0..=3 by `verify`: the managed display coordinator follows the
+    /// source whose preferences apply.
     #[cfg(openblade_display_write)]
     pub(crate) fn display_power_source(&self) -> i32 {
-        const RETAINED_POWER_SOURCE: i64 = 3;
-        let retained = self
-            .feature_fields
-            .get("observationReason")
-            .and_then(Value::as_i64)
-            == Some(RETAINED_POWER_SOURCE);
-        if retained {
-            3
-        } else {
-            self.active_power_source
-        }
+        self.profile_power_source()
     }
     /// Managed `DisplayAutomationCoordinator.Observe` manual-external evidence:
-    /// an ExternalUnknown (or retained) display source on a verified device
+    /// a display source no preference follows, on a verified device
     /// with Active control whose Service status reports external power. It
     /// admits only manual display setters, never automation or profile apply.
     #[cfg(openblade_display_write)]
@@ -2801,7 +2901,7 @@ impl Snapshot {
             .get("modelNumber")?
             .as_str()
     }
-    // Use only for a direct, admitted ObserveState reply. v94 can retain
+    // Use only for a direct, admitted ObserveState reply. v95 can retain
     // fields during failed observations. Require the managed completion
     // guards and explicit absence of observation or write uncertainty.
     pub(crate) fn confirmed_performance(&self) -> Option<ConfirmedPerformance> {
@@ -2853,7 +2953,7 @@ impl Snapshot {
                 .iter()
                 .any(|value| !(0..=3).contains(value))
         {
-            return Err(invalid("invalid v94 status snapshot"));
+            return Err(invalid("invalid v95 status snapshot"));
         }
         // Capabilities stay opaque, but a laptop control set that is present
         // and not an array is malformed, as managed `IsWellFormed` refuses a
@@ -2863,7 +2963,7 @@ impl Snapshot {
                 .into_iter()
                 .any(|set| capabilities.get(set).is_some_and(|value| !value.is_array()))
         {
-            return Err(invalid("invalid v94 status snapshot"));
+            return Err(invalid("invalid v95 status snapshot"));
         }
         ThermalConvergence::decode(self.feature_fields.get("thermalConvergence"))?;
         Ok(())
@@ -3005,6 +3105,17 @@ pub(crate) use openblade_domain::thermal_history::PerformanceOverride;
 #[cfg(feature = "service-thermal-mutation-v1")]
 pub(crate) use openblade_domain::thermal_history::validate_gpu_tuning;
 
+/// Managed `ConfirmedBatteryState` of a raw 07/92 policy.
+#[cfg(feature = "service-thermal-mutation-v1")]
+fn battery_member(raw: u8, temporary: Option<bool>) -> Value {
+    let limit = (raw != 0x50).then_some(raw & 0x7f);
+    serde_json::json!({
+        "protectionEnabled": limit.is_some(),
+        "chargeLimitPercent": limit,
+        "temporaryFullCharge": temporary,
+    })
+}
+
 #[cfg(feature = "service-thermal-mutation-v1")]
 impl Snapshot {
     /// The saved battery settings alone, in a status that confirms no device
@@ -3056,7 +3167,7 @@ impl Snapshot {
                         ("hyperBoostActive".into(), Value::Null),
                     ])
                 });
-                state.insert("battery".into(),serde_json::json!({"protectionEnabled":raw!=0x50,"chargeLimitPercent":if raw==0x50{None}else{Some(raw&0x7f)},"temporaryFullCharge":temporary}));
+                state.insert("battery".into(), battery_member(raw, temporary));
                 self.confirm(Some(state));
             }
         }
@@ -3094,6 +3205,24 @@ impl Snapshot {
             state.insert("battery".into(), Value::Null);
         }
         self
+    }
+    /// The confirmed state's battery as `observation`, the raw policy and the
+    /// temporary charge, or null without one. A status without a confirmed
+    /// state gets none, and neither does a source-reviewed laptop's state
+    /// (`reviewed_model`): the reading is the exact RZ09-0581's.
+    #[cfg(feature = "service-battery-policy-v1")]
+    pub(crate) fn with_battery_reading(mut self, observation: Option<(u8, Option<bool>)>) -> Self {
+        let exact = self.reviewed_model().is_none();
+        if let Some(state) = self.confirmed_state.as_mut().filter(|_| exact) {
+            let battery = observation.map_or(Value::Null, |(raw, on)| battery_member(raw, on));
+            state.insert("battery".into(), battery);
+        }
+        self
+    }
+    /// Whether this status confirms device state.
+    #[cfg(feature = "service-battery-policy-v1")]
+    pub(crate) fn confirms_state(&self) -> bool {
+        self.confirmed_state.is_some()
     }
     pub(crate) fn battery_public_projection(
         self,
@@ -3171,6 +3300,8 @@ impl Snapshot {
         let mut result = self.without_private_policy();
         result.diagnostics.caller_denied = true;
         result.withhold_external_power();
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        result.withhold_saved_settings_reason();
         result.writes_blocked = true;
         result.render_message();
         result
@@ -3214,8 +3345,13 @@ impl Snapshot {
         #[cfg(feature = "service-lighting-policy-v1")]
         result.mask_lighting_preferences();
         result.full_charge_override = false;
+        result.drop_retained_private();
         result.diagnostics.private = None;
         result.diagnostics.saved_shown = false;
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        {
+            result.diagnostics.configuration_refused = false;
+        }
         if let Some(battery) = &mut result.diagnostics.battery {
             battery.request = None;
         }
@@ -3363,11 +3499,6 @@ impl Snapshot {
         }
         self
     }
-    pub(crate) fn validate_thermal_profiles(profiles: &Value) -> io::Result<()> {
-        serde_json::from_value::<Profiles>(profiles.clone())
-            .map(|_| ())
-            .map_err(io::Error::other)
-    }
     pub(crate) fn thermal_profiles(mut self, profiles: Option<Value>) -> io::Result<Self> {
         if let Some(profiles) = profiles {
             self.profiles = serde_json::from_value(profiles).map_err(io::Error::other)?;
@@ -3402,8 +3533,8 @@ impl Snapshot {
     ///   reports no AC (18513, `PublishCompletedUnresolvedPowerClassification`),
     ///   or native owns HyperBoost on that power (18513-18515,
     ///   UnclassifiedExternalPower.cs 180-183);
-    /// - the status is redacted for another caller or a private family is
-    ///   unavailable;
+    /// - the status is redacted for another caller, the saved configuration is
+    ///   refused or a private family is unavailable;
     /// - the process is recovery-only (`with_recovery_only`).
     ///
     /// A pending one-shot and Fan Stop recovery add their own blocks after it.
@@ -3422,6 +3553,7 @@ impl Snapshot {
             || self.hyperboost_journal_blocked
             || (external && (self.hyperboost_owned || !self.external_power_present))
             || self.diagnostics.caller_denied
+            || self.diagnostics.configuration_refused
             || self
                 .diagnostics
                 .private_unavailable
@@ -3452,8 +3584,27 @@ impl Snapshot {
         // Clear only this attempt\'s previous degradation before invoking it.
         // A nested recoverable error can then install its current contribution.
         self.diagnostics.private_unavailable[family as usize] = false;
+        // The thermal family is projected first, so each pass decides the
+        // refusal again.
+        if matches!(family, PrivatePolicyFamily::Thermal) {
+            self.diagnostics.configuration_refused = false;
+        }
         self.render_message();
         self
+    }
+    /// `sid`'s status while that user's saved configuration is one managed
+    /// quarantines: managed's advisory, that the profiles are defaults, and
+    /// (`with_derived_writes_blocked`) writes blocked, since every native write
+    /// needs the saved configuration. Another user's view is redacted as every private status is.
+    pub(crate) fn with_configuration_refused(mut self, sid: &str) -> Self {
+        // The binding drops what another owner left, the refusal included.
+        self = self.bind_private_user(sid);
+        self.diagnostics.configuration_refused = true;
+        self.render_message();
+        self
+    }
+    pub(crate) fn configuration_refused(&self) -> bool {
+        self.diagnostics.configuration_refused
     }
     pub(crate) fn private_policy_unavailable(&self, family: PrivatePolicyFamily) -> Self {
         let mut value = self.without_private_policy();
@@ -3490,6 +3641,24 @@ impl Snapshot {
         self.read_confirmation = None;
         self.writes_blocked = true;
         self
+    }
+    /// The result of a request whose HyperBoost exit was confirmed: a reading
+    /// taken before it shows HyperBoost on, so none stays published when this
+    /// result has no current reading of its own (`ReadSource::rebase_mutation`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn end_earlier_readings(mut self) -> Self {
+        self.ends_earlier_readings = true;
+        self
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn ends_earlier_readings(&self) -> bool {
+        self.ends_earlier_readings
     }
     /// Commit a mutation delta against the latest public facts, synchronously.
     /// A Stored request never copies or renews another operation's read witness.
@@ -3543,6 +3712,7 @@ impl Snapshot {
         // a fresh read below may copy.
         #[cfg(feature = "service-lighting-policy-v1")]
         self.copy_lighting_preferences(&mut result);
+        result.carry_retained_private(self);
         result.diagnostics.private = self.diagnostics.private.clone();
         // Both accepted fan/performance deltas reaching this shared rebase
         // reconstructed and decoded private profiles before returning a status.
@@ -3639,6 +3809,12 @@ impl Snapshot {
 #[cfg(all(test, feature = "installed-service-candidate"))]
 #[path = "service_status/capability_tests.rs"]
 mod capability_tests;
+#[cfg(test)]
+#[path = "service_status/client_view_guard_tests.rs"]
+mod client_view_guard_tests;
+#[cfg(all(test, feature = "installed-service-candidate"))]
+#[path = "service_status/client_view_tests.rs"]
+mod client_view_tests;
 #[cfg(test)]
 mod object_tests;
 #[cfg(all(test, feature = "installed-service-candidate"))]

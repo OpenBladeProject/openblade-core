@@ -97,7 +97,9 @@ The order is managed `ExecuteScopedMutationAsync` (ServiceControlRuntime.cs
    own text naming the low-power state (see Stricter than managed).
 2. A possible earlier submission left unconfirmed: a read-only job runs, the
    reply is managed's pending refusal (`PendingWriteBlockedResult`, 19255),
-   and a complete read clears the doubt. Nothing is replayed.
+   and after a complete read the next request may write. Nothing is replayed,
+   and automatic lighting stays held back
+   ([A lighting write in doubt](#a-lighting-write-in-doubt)).
 3. Keyboard delegated to Windows Dynamic Lighting in the stored preferences
    (`IsKeyboardLightingDelegated`): Blocked, managed's delegation text, before
    anything is stored. Managed checks it in the apply, after the store, and
@@ -134,10 +136,14 @@ The order is managed `ExecuteScopedMutationAsync` (ServiceControlRuntime.cs
    class. A failed store is managed's rejected intent (`RecordRejectedIntent`,
    20495). Only a quarantined override document refuses the store: no thermal
    journal row or recovery rewrites the lighting member, so an unsettled
-   thermal step does not. A clear is stored and writes nothing: on an
-   unclassified adapter the reply is managed's Stored "Override cleared.
-   Power-profile application waits for adapter classification." (15012); on a
-   classified one see the interim divergences.
+   thermal step does not. A clear is stored first. On a classified adapter
+   the lighting then in effect, the active application rule's or the power
+   profile's, is applied under the same admission (`apply_cleared`): the
+   reply is the apply's when it is Applied, and otherwise "Lighting override
+   was cleared. Hardware result: ..." with the clear kept. On an unclassified
+   adapter nothing is written, the renderer of the cleared choice ends, and
+   the reply is managed's Stored "Override cleared. Power-profile application
+   waits for adapter classification." (15012).
 6. Apply. Off: read the baseline, write the brightness, read it back, then
    the logo effect (for a lit mode) and state, each read back, then managed's
    aggregate read. Static: see the renderer below. A confirmed mismatch
@@ -400,7 +406,8 @@ Off record for a zero brightness and null otherwise (managed
 `confirmedState.logoLighting` is the managed wire value. A member whose setter
 may have been submitted, or whose last read was outside the contract, is null
 until a read confirms it. The doubt also names Lighting in
-`unconfirmedWrites` until it is resolved, and does not set `writesBlocked`
+`unconfirmedWrites` for as long as it holds automatic lighting back
+([below](#a-lighting-write-in-doubt)), and does not set `writesBlocked`
 (see [Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)).
 A keepalive publishes nothing.
 
@@ -413,15 +420,14 @@ records (`FeatureRecord`) and the thermal convergence record use it.
 
 Each is named by a test where one applies:
 
-- Clearing the override on a classified adapter stores the clear, applies no
-  profile lighting and replies Stored, "Lighting override was cleared. The
-  profile's lighting was not applied." Managed applies the profile's lighting
-  there (ControlCoordinator.cs `ApplyLightingOutcomeAsync`)
-  (`a_clear_is_stored_and_says_what_waits`).
-- Power-source transitions (`ApplyFullTransitionAsync`, ServiceControlRuntime.cs
-  14948-14956) and profile reconciliation run no lighting step, and a
-  profile, application or power change applies no lighting. Without
-  `service-lighting-restore-v1` a restart writes no lighting
+- Without `service-lighting-policy-v1`, or with no saved profile to take
+  lighting from, clearing the override on a classified adapter applies
+  nothing and replies Stored, "Lighting override was cleared. The profile's
+  lighting was not applied." (`a_clear_is_stored_and_says_what_waits`).
+- Without `service-lighting-restore-v1` a profile, application or power
+  change applies no lighting
+  ([Lighting that follows power and apps](#lighting-that-follows-power-and-apps)),
+  a restart writes no lighting
   (`a_restart_keeps_the_saved_intent_and_writes_nothing`), and a request
   stored while the low-power gate is set is not applied after standby, and
   its reply is the committed message, Stored, instead of managed's "Lighting
@@ -754,10 +760,10 @@ controller.
   that managed applies beside a controller with the policy on is recorded and
   owed as managed records it for a yielding policy. Slice L4e writes it with
   the policy on (Q2).
-- Managed's power-change transition (5260-5268) runs no lighting step in
-  native, and `AdoptDisplayOffSuppressionForPowerSource` runs when
+- Without `service-lighting-restore-v1` a power change runs no lighting step,
+  and `AdoptDisplayOffSuppressionForPowerSource` runs when
   `setLightingOverride` next resolves its lighting, not at the power change.
-  The policy and class it reads are the profile's at the last classified
+  The policy and class it reads are then the profile's at the last classified
   power, which a lighting job, a thermal step or the lifecycle tick classifies.
 - Every L4b write takes the writers' gate before it classifies power
   (`lighting_write_gate`, shared with `setLightingOverride`): the Fan Stop
@@ -802,10 +808,11 @@ controller.
   result: ...", and a save whose reconciliation ran, or that deferred it in
   standby or behind a pending GPU clock confirmation, keeps its message and
   appends " Lighting restore result: ...".
-  Native's reconciliation has no lighting step, so the restore always runs
-  where managed skips it for a save that changed the active application's
-  intent (`activeApplicationIntentChanged`); the keyboard would otherwise
-  stay dark. The restore is not attempted after a reconciliation that left a
+  Native removes the reasons after its reconciliation, whose lighting step
+  still finds them held and keeps the keyboard Off. So the restore always
+  runs, where managed skips it for a save that changed the active
+  application's intent (`activeApplicationIntentChanged`); the keyboard would
+  otherwise stay dark. The restore is not attempted after a reconciliation that left a
   write in doubt (as a thermal write pauses on the same record), once the
   save's deadline has passed (it would wait on a dropped step's worker under
   the gate), or in standby. The reply is the save's own, and the removal
@@ -849,6 +856,125 @@ controller.
   applies nothing.
 - A suppression request checks the classified power class again when its
   write job runs: a class that changed in between writes nothing.
+
+## Lighting that follows power and apps
+
+With `service-lighting-restore-v1`, a change of power source, foreground
+application, saved profile or signed-in user also applies the lighting then in
+effect, after performance, fans and the battery policy (`lighting_step.rs`,
+managed `ApplyFullTransitionAsync`). That is the manual choice while it lasts,
+then the active application rule's lighting, then the power profile's. While a
+suppression holds it is Off, and a power change first adopts a display-off
+report that the new source's policy enables.
+
+The step is not a new write path. It takes the automatic writers' capture,
+classifies power, and runs the one lighting job, which reads first: a
+keyboard that already shows the lighting, drawn by the renderer OpenBlade
+still owns, gets no write, and the step reports nothing. Around it:
+
+- The Fan Stop fence, a pending laptop-control record, the low-power gate, and
+  a thermal or battery write in doubt stop the step.
+- After a lighting write in doubt the step first only reads, and then writes
+  nothing at that power source
+  ([A lighting write in doubt](#a-lighting-write-in-doubt)).
+- Lighting changed outside OpenBlade is kept, with managed's "Automatic
+  lighting profile application is paused because the setting changed outside
+  OpenBlade.", unless the user turned the override policy on. A user's
+  activation applies over it, and so does that user's lighting startup, which
+  lasts until a reconciliation has applied the lighting once or a competing
+  controller dropped the one it was owed (`Started`). It is apart from
+  the startup of performance and fans. A keyboard that then reads as saved gets no
+  write, and its renderer's keepalive goes on. Another controller found during the step
+  yields the keyboard as for every automatic writer.
+- A keyboard turned Off while another controller was detected is such a change
+  too; a failed look for controllers alone is not. Native reads no lighting
+  beside a controller, so it remembers that one kept it from the keyboard, and
+  the first step after the controller left reads before it writes: Off where the saved lighting is lit is kept and reported
+  as changed outside OpenBlade, unless OpenBlade wrote that Off
+  (`Runtime::keep_external_off`). A lighting job that confirms OpenBlade's own
+  lighting ends that. A keepalive frame does not: it does not read whether the
+  keyboard is lit.
+- A refusal before anything was sent stays owed when its cause may clear by
+  itself. Its retry repeats no step that may have been submitted.
+- A lighting refusal holds back no performance, fan or battery retry.
+
+Three differences from managed:
+
+- A keyboard delegated to Windows Dynamic Lighting counts as needing nothing.
+  Managed skips it too, but reports it as paused and the whole change as not
+  applied.
+- A competing controller present when the change arrives refuses performance,
+  fans and the battery policy, as before. With the override policy on, the
+  lighting for a power change, an activation or an ended application is then
+  drawn by the restore pass at the next origin tick
+  (`Runtime::owe_lighting_beside_controller`); with it off, nothing is owed.
+  Native records no new foreground application beside a controller, so an
+  application rule's lighting waits until the first report after it left.
+- An Off set beside a controller is found at the first change after that
+  controller left, where managed reports it while the controller still runs.
+  An Off with another cause in between is kept as well.
+
+### A lighting write in doubt
+
+A lighting write that may have been sent and was not confirmed leaves the
+lighting in doubt at its power source: the Windows power generation and the
+adapter class. The session keeps that in one place (`Session::doubted`, managed
+`PendingWriteConfirmationTracker`), and `Claim` sets it for every writer: a
+request, an automatic step, a keepalive or stream frame, and the standby Off.
+A request or step dropped while its job runs leaves the doubt too, at the class
+that job read. One dropped before the lane registered the job sent nothing and
+leaves none.
+
+While it stands, no automatic cause writes lighting at that power source: a
+retry, a report, an expired lease, an activation, a profile save, a restore, a
+suppression, a resume or the standby Off. `Runtime::lighting_held` decides it
+directly before the write. Managed excludes the pending lighting from every
+transition and refuses its scoped writes, restore and standby Off in the same
+way (`GetWriteExclusions`, ServiceControlRuntime.cs 17314-17316 and
+19661-19668; 15293; 14526; 13667). The reply is "The keyboard lighting was not
+changed because an earlier lighting change could not be confirmed. Set the
+lighting again if the keyboard does not show it." A restore pass held back says
+nothing, so that reply stays. The status names Lighting in `unconfirmedWrites`
+until the doubt ends.
+
+It ends in one of these ways:
+
+- The power source changes, to another generation or another class. Its
+  lighting is a new destination, so it is drawn (managed 18865 and
+  19425-19433). A class that a reconciliation at that adapter read ends it too
+  when that step only read the keyboard and the first adapter is back by the
+  next one. Three cases stay held, and any other way below or an unplug ends
+  them: a class that only a thermal or battery request read, one whose
+  reconciliation stopped before its lighting step, and a write dropped before
+  its job had read a class.
+- The user sets, steps or clears the lighting. Managed refuses that too while
+  the write is pending (15006, 15293). Native only reads at the first request
+  if nothing has read the keyboard since the write, and writes at the next one.
+  That first reply says that OpenBlade must confirm the current laptop state
+  first. It does not say that a second try writes.
+- A lighting job confirms OpenBlade's own lighting.
+- A read finds the keyboard Off after an Off in doubt, as managed settles it
+  (`ReconcilePendingWriteConfirmations`, 19441). No other read ends it, since a
+  lit effect has no readback. Here native is stricter: managed also drops a
+  pending lit write once the keyboard reads Off with no other controller
+  running (19561-19575).
+
+One reading of the adapter is enough for the first way, and it counts before
+the write that follows is admitted. A wrong one replays nothing: the write in
+doubt is never sent again. The next one has its own admission, sends the
+lighting saved for the class its own job reads, and leaves a doubt of its own.
+Managed ends its pending entry at one classification too.
+
+A Fan Stop is refused only until the keyboard was read once. Managed refuses it
+for as long as the write is pending.
+
+A profile save or an activation that changes the lighting is stored and not
+drawn while the doubt stands, as in managed. There an activation (1738-1745)
+takes the second branch at 17316, which still leaves the pending lighting out,
+and a save (2223-2231) applies nothing at all while a pending write blocks
+writes (16566). Native still applies performance, fans and the battery policy.
+The new lighting appears at the next power source or when the user sets the
+lighting.
 
 ## Host-rendered effects (slice L4c)
 
@@ -1119,16 +1245,26 @@ step, the tick runs `restore_lighting` under the gate it holds; a pass that
 falls due while a request holds the gate runs at the next tick that gets it.
 In managed's order (14428-14727):
 
-1. A write pause, the low-power gate or a latched doubt returns; so does no
-   console user.
+1. A write pause or the low-power gate returns; so does no console user.
 2. A delegated keyboard drops the pending candidate.
 3. The candidate: the pending restore for the console pair, or, with the
    policy on and the latch set, the correction `LastKnownLighting ?? desired`.
    Nothing else is restored.
 4. Any held suppression returns without a write and keeps the candidate.
 5. The capture yields (above) or, refused, keeps the candidate
-   (`RESTORE_DEFERRED`).
-6. An unclassified power class keeps the candidate.
+   (`RESTORE_DEFERRED`). While a [write in doubt](#a-lighting-write-in-doubt)
+   holds automatic lighting back, the pass keeps the candidate, asks for no
+   power class and publishes nothing, as managed returns there
+   (14526-14529). If nothing has read the keyboard since that write, the pass
+   reads it. A device that does not answer that read is asked again after
+   15 s, then 30 s and so on, apart from the waits in step 6.
+6. An unclassified power class keeps the candidate. After a pass whose
+   adapter query got no reply, the next ones ask for nothing for 15 s, then
+   30 s, doubling up to 5 minutes, since each unanswered request spends a
+   transaction ID until the Service restarts (`step_spacing`). An answered
+   thermal read, if the last one had gone unanswered too, and a session, power
+   or suspend notice each let the next pass ask again. Managed asks every
+   15 s, since its IDs start again with each session.
 7. The candidate is consumed before the write. An owned renderer, explicit
    or not, is kept unless this is a correction (14561-14571, 22942).
 8. The candidate is applied, forced with the policy on.
@@ -1254,7 +1390,8 @@ the keyboard Normal-mode release and the HyperBoost exit, as managed's
 2. A generation no longer current, or no longer suspending, is stale
    (`STALE`).
 3. The renderer ends without a write and is kept as above.
-4. A delegated keyboard or a latched doubt skips it (`UNAUTHORIZED`). The
+4. A delegated keyboard or a write in doubt at this power source skips it
+   (`UNAUTHORIZED`). The
    delegation is read from the console user's saved preferences; nobody at
    the console delegates nothing, and unreadable preferences skip the Off.
 5. The Service cleanup admission for the generation

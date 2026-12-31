@@ -8,7 +8,9 @@ where only the native package reader takes them from.
 
 The script signs nothing unless you ask for it. It never installs, starts,
 publishes or deploys the result. For the ordinary installer, use
-`build/Publish.ps1`, which this script does not change.
+`build/Publish.ps1`. Both scripts take the rules for the managed app from
+`build/ManagedBuild.ps1`: the build options, the version, and the files that are
+added beside the programs.
 
 ## Run it
 
@@ -65,7 +67,7 @@ not inside it.
 
 1. The native library `openblade_ffi.dll`, as `Publish.ps1` builds it.
 2. The managed Service, fan guardian, Session Agent, Tray and temperature helper,
-   with the options of a LocalDev `Publish.ps1` build. All of them use the
+   with the options that `Publish.ps1` gives them. All of them use the
    LocalDev build of the shared assemblies, because the Service needs it for the
    mailbox handoff and another build of an assembly has different bytes.
 3. A Setup that can install a native epoch, and the installer window.
@@ -74,6 +76,15 @@ not inside it.
    written from the final images. A signature changes the hash of an image, so
    this comes after signing.
 6. The installer.
+
+The script builds LocalDev packages only. Its steps already follow the version rules
+of the other channels, which `NativePackage.Tests.ps1` checks:
+
+| Channel | Managed programs | Installer and role inventory |
+| --- | --- | --- |
+| LocalDev | `65535.x.y.z+<whole revision>` | `65535.x.y.z` |
+| Nightly | `X.Y.Z-nightly.N+<8 digits>` | `X.Y.Z.N` |
+| Stable | `X.Y.Z+<whole revision>`, written by the SDK | `X.Y.Z`, listed as `X.Y.Z.0` in the inventory |
 
 Every build gets each of its switches from the script: signing without a signer,
 and test and validation code always, are off. An environment variable cannot turn
@@ -109,7 +120,8 @@ below.
 - Two programs that share a file have the same bytes in it.
 - The managed app has no `native` folder.
 - Every OpenBlade program file and the native library carry the version and revision
-  of this build. The installer window has no such version.
+  of this build. In Stable, the native library has no revision. The installer window
+  has no such version.
 - Each role image has the hash from its provenance before it is signed. The
   package reader admits a signed image again.
 - After signing, nothing in the package changes. Only the role images and the
@@ -155,6 +167,11 @@ Remove-Item Env:OPENBLADE_REGENERATE_NATIVE_BUILT_PACKAGE
 ```
 
 The test signs a new recording with a new key that it does not keep.
+
+`NativeReleasePackageTests` does the same for a stable release, a nightly release and an
+earlier release signed by the spare key, in `native-package-release-v1.json`. Set
+`OPENBLADE_REGENERATE_NATIVE_RELEASE_PACKAGES` to the path of that file to record it
+again. No build trusts the keys in it.
 
 ## Add a role
 

@@ -21,7 +21,7 @@ const OWED: Duration = INTERVAL.saturating_sub(REFRESH_LEAD);
 async fn arm(guarded: &Guarded) {
     let reply = guarded
         .rig
-        .request(json!({"operation": "setFanStopSettings", "version": 94, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000090", "settings": {"automaticEnabled": true, "endMode": 1, "secondsBelowLimits": 3}}))
+        .request(json!({"operation": "setFanStopSettings", "version": 95, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000090", "settings": {"automaticEnabled": true, "endMode": 1, "secondsBelowLimits": 3}}))
         .await;
     assert_eq!(reply["result"], json!({"status": 0, "message": SAVED}));
     let status = guarded.fan_stop().await;
@@ -29,7 +29,7 @@ async fn arm(guarded: &Guarded) {
 }
 
 fn observe_state(n: u32) -> Value {
-    json!({"operation": "observeState", "version": 94, "requestId": format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"), "includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0})
+    json!({"operation": "observeState", "version": 95, "requestId": format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"), "includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0})
 }
 
 impl Guarded {
@@ -305,7 +305,7 @@ async fn another_pair_s_status_offers_no_stop() {
     bind(&guarded).await;
     fresh_observe(&guarded.rig).await;
     assert_eq!(guarded.can_stop().await, true);
-    let get = json!({"operation": "getStatus", "version": 94, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
+    let get = json!({"operation": "getStatus", "version": 95, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
     let elsewhere = Caller {
         session: 8,
         control_session: Some(7),
@@ -387,35 +387,41 @@ async fn the_maintenance_pass_refreshes_the_supply_while_automatic_stop_is_armed
 /// sent never expires between reads, and the reads run once per
 /// `INTERVAL - REFRESH_LEAD`. A client's own read renews the retention and
 /// defers the next one.
+///
+/// On a frozen clock, which only `age` moves: the lead is one second, and a
+/// loaded host can take longer between the aging and the check.
 #[tokio::test]
 async fn an_armed_refresh_lands_before_the_retained_status_expires() {
     let guarded = guarded();
-    fresh_observe(&guarded.rig).await;
-    arm(&guarded).await;
-    guarded.maintain().await;
-    for _ in 0..3 {
-        guarded.reads_nothing("just read").await;
-        guarded.age(OWED / 2);
-        guarded.republish("halfway").await;
-        guarded.reads_nothing("within the interval").await;
-        guarded.age(OWED - OWED / 2);
-        // Owed while the retained status is still current, `REFRESH_LEAD`
-        // before it expires, and renewing it: no device job runs between
-        // the aging and this check.
-        guarded.republish("owed before expiry").await;
-        let until = guarded.rig.reader.retained_until().unwrap();
+    frozen(&guarded.rig.port, async {
+        fresh_observe(&guarded.rig).await;
+        arm(&guarded).await;
+        guarded.maintain().await;
+        for _ in 0..3 {
+            guarded.reads_nothing("just read").await;
+            guarded.age(OWED / 2);
+            guarded.republish("halfway").await;
+            guarded.reads_nothing("within the interval").await;
+            guarded.age(OWED - OWED / 2);
+            // Owed while the retained status is still current, `REFRESH_LEAD`
+            // before it expires, and renewing it: no device job runs between
+            // the aging and this check.
+            guarded.republish("owed before expiry").await;
+            let until = guarded.rig.reader.retained_until().unwrap();
+            guarded.refreshes().await;
+            let renewed = guarded.rig.reader.retained_until().unwrap();
+            assert!(renewed > until, "renewed");
+            guarded.republish("renewed").await;
+        }
+        guarded.age(OWED);
+        assert!(guarded.observes().await);
+        guarded
+            .reads_nothing("a client's read renewed the retention")
+            .await;
+        guarded.age(OWED);
         guarded.refreshes().await;
-        let renewed = guarded.rig.reader.retained_until().unwrap();
-        assert!(renewed > until, "renewed");
-        guarded.republish("renewed").await;
-    }
-    guarded.age(OWED);
-    assert!(guarded.observes().await);
-    guarded
-        .reads_nothing("a client's read renewed the retention")
-        .await;
-    guarded.age(OWED);
-    guarded.refreshes().await;
+    })
+    .await;
     guarded.rig.stop().await;
 }
 
@@ -638,7 +644,7 @@ async fn a_maintenance_read_that_cannot_start_is_bounded() {
         .store(2, Ordering::Release);
     let reply = guarded.rig.set(1, value(2, 1)).await;
     assert_eq!(reply["result"]["status"], 2, "{reply}");
-    let reply = guarded.rig.request(json!({"operation": "resumeAutomaticFanStop", "version": 94, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000091"})).await;
+    let reply = guarded.rig.request(json!({"operation": "resumeAutomaticFanStop", "version": 95, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000091"})).await;
     assert_eq!(reply["result"]["status"], 0, "{reply}");
     assert_eq!(guarded.fan_stop().await["automationState"], 1, "armed");
     guarded.bounded_without_starting("fenced").await;
@@ -736,7 +742,7 @@ async fn a_status_in_low_power_shows_the_saved_settings_and_offers_no_stop() {
         let status = guarded.fan_stop().await;
         assert_eq!(status["settings"]["automaticEnabled"], true, "{scoped}");
         assert_eq!(status["canStop"], false, "{scoped}");
-        let get = json!({"operation": "getStatus", "version": 94, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
+        let get = json!({"operation": "getStatus", "version": 95, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
         let other = guarded.rig.request_as(get, USER, OTHER).await;
         let other = &other["status"]["fanStopStatus"];
         assert_eq!(other["settings"]["automaticEnabled"], false, "{scoped}");

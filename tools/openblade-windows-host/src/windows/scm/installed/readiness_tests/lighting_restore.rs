@@ -60,7 +60,7 @@ async fn step(rig: &Rig, n: u8) -> (i64, String) {
     let response = rig
         .request(json!({
             "operation": "stepKeyboardBrightness",
-            "version": 94,
+            "version": 95,
             "requestId": format!("dddddddd-bbbb-cccc-dddd-{n:012}"),
             "direction": 1,
             "lifetime": 0,
@@ -328,7 +328,9 @@ async fn unreadable_preferences_count_as_the_policy_off() {
     rig.start_static_renderer().await;
     competitor(&rig, true, false);
     // The status of the exchange reads the saved settings too.
-    files.fail_preferences_read.store(3, Ordering::Release);
+    files
+        .fail_preferences_read
+        .store(u8::MAX, Ordering::Release);
     assert_ne!(set(&rig, 2, STATIC).await.0, 1);
     files.fail_preferences_read.store(0, Ordering::Release);
     assert!(rig.runtime.keepalive_due_for_tests().is_none(), "retired");
@@ -689,6 +691,144 @@ async fn a_restore_refused_before_submission_stays_owed() {
     assert!(!rig.runtime.restore_pending_for_tests());
     assert_eq!(frames(&rig).len(), 1);
     rig.stop().await;
+}
+
+/// While the device does not answer the adapter query, the passes ask for it
+/// after 15, 30, 60 and then 120 s and keep the candidate, whether the class
+/// or the restore's own preread goes unanswered first. A session notice lets
+/// the next pass ask at once. The first answered one restores, and an answered
+/// pass, one that keeps an owned renderer too, starts the waits over.
+#[tokio::test]
+async fn a_restore_the_device_does_not_answer_waits_longer_each_time() {
+    const SESSION_CHANGE: u32 = 14;
+    const WTS_SESSION_UNLOCK: u32 = 8;
+    for answered in [0, 1] {
+        let rig = rig(false).await;
+        let queries = || {
+            let state = rig.port.state.lock().unwrap();
+            let sent = state.sent.iter();
+            sent.filter(|(class, command, ..)| (*class, *command) == (7, 0x8c))
+                .count()
+        };
+        let silent = |after: usize| {
+            let from = queries() + after + 1;
+            rig.port.state.lock().unwrap().silent = vec![(7, 0x8c, from)];
+        };
+        let arm = || {
+            rig.runtime
+                .arm_restore_for_tests(SID, USER.session, green());
+        };
+        let mut at = Instant::now();
+        let mut pass = async || {
+            let before = queries();
+            for _ in 0..PERIOD {
+                origin(&rig, at).await;
+            }
+            at += Duration::from_secs(15);
+            queries() - before
+        };
+        arm();
+        silent(answered);
+        for expected in [1 + answered, 1, 0, 1, 0, 0, 0, 1] {
+            assert_eq!(pass().await, expected);
+        }
+        assert!(rig.runtime.restore_pending_for_tests());
+        rig.custody
+            .lifecycle
+            .ingress(SESSION_CHANGE, WTS_SESSION_UNLOCK);
+        assert_eq!(pass().await, 1);
+        assert!(frames(&rig).is_empty());
+        for _ in 0..2 {
+            rig.port.state.lock().unwrap().silent = vec![];
+            assert!(pass().await > 0);
+            assert!(!rig.runtime.restore_pending_for_tests());
+            assert!(!frames(&rig).is_empty());
+            arm();
+            silent(0);
+            // From the first wait again, also when the pass before this kept
+            // the renderer.
+            for expected in [1, 1, 0, 1] {
+                assert_eq!(pass().await, expected);
+            }
+            rig.custody
+                .lifecycle
+                .ingress(SESSION_CHANGE, WTS_SESSION_UNLOCK);
+        }
+        rig.stop().await;
+    }
+}
+
+/// The waits of a silent device and a write in doubt are apart. A long wait
+/// for the adapter does not put off the read the doubt waits for, whose own
+/// unanswered tries wait 15, 30 and 60 s. While the doubt then holds, the
+/// passes neither ask nor use up the wait, and its end does not cut it short.
+#[tokio::test]
+async fn a_doubt_and_a_silent_device_wait_apart() {
+    for past in [false, true] {
+        let rig = rig(false).await;
+        let count = |class: u8, command: u8| {
+            let state = rig.port.state.lock().unwrap();
+            let sent = state.sent.iter();
+            sent.filter(|(c, k, ..)| (*c, *k) == (class, command))
+                .count()
+        };
+        let lit = || rig.port.state.lock().unwrap().lighting_sent.len();
+        let mut at = Instant::now();
+        let mut pass = async || {
+            let before = (count(7, 0x8c), lit());
+            for _ in 0..PERIOD {
+                origin(&rig, at).await;
+            }
+            at += Duration::from_secs(15);
+            (count(7, 0x8c) - before.0, lit() - before.1)
+        };
+        rig.runtime
+            .arm_restore_for_tests(SID, USER.session, green());
+        rig.port.state.lock().unwrap().silent = vec![(7, 0x8c, 1)];
+        // The fourth unanswered pass begins a wait of 120 s.
+        for expected in [1, 1, 0, 1, 0, 0, 0, 1] {
+            assert_eq!(pass().await, (expected, 0));
+        }
+        let custody = rig.custody.clone();
+        rig.runtime
+            .read_power_generation(move || Fresh::power_generation(custody.as_ref()));
+        rig.runtime.latch_lighting_for_tests();
+        for expected in [1, 1, 0] {
+            rig.port.state.lock().unwrap().lighting_query_timeout = Some(lit() + 1);
+            assert_eq!(pass().await, (0, expected));
+            assert!(rig.runtime.lighting_latched_for_tests());
+        }
+        rig.port.state.lock().unwrap().lighting_query_timeout = None;
+        let (asked, read) = pass().await;
+        assert!(asked == 0 && read > 0, "{asked} {read}");
+        assert!(!rig.runtime.lighting_latched_for_tests());
+        assert_eq!(pass().await, (0, 0));
+        if past {
+            // The wait ends while the doubt still holds.
+            for _ in 0..4 {
+                assert_eq!(pass().await, (0, 0));
+            }
+        }
+        // Unplugged and plugged in again: another power source.
+        let ac = rig.port.state.lock().unwrap().actual;
+        for actual in [0, ac] {
+            rig.port.state.lock().unwrap().actual = actual;
+            Fresh::power_generation(rig.custody.as_ref()).unwrap();
+        }
+        // 90 of the 120 s have passed.
+        let waits: &[usize] = if past { &[1] } else { &[0, 0, 1] };
+        for &expected in waits {
+            assert_eq!(pass().await, (expected, 0), "{past}");
+        }
+        assert!(rig.runtime.restore_pending_for_tests());
+        // The next doubt's read starts from the first wait again.
+        rig.runtime.latch_lighting_for_tests();
+        for _ in 0..2 {
+            rig.port.state.lock().unwrap().lighting_query_timeout = Some(lit() + 1);
+            assert_eq!(pass().await, (0, 1), "{past}");
+        }
+        rig.stop().await;
+    }
 }
 
 /// A restore whose frame may have been submitted is consumed before the

@@ -30,7 +30,10 @@
 //! during it, even if the gate cleared again. The lifecycle tick after the
 //! boundary that clears the gate (`lifecycle`), or else the next report,
 //! reconciles the debt.
+use super::battery::step::BatteryStep;
 use super::fan::FanRequest;
+#[cfg(feature = "service-lighting-restore-v1")]
+use super::lighting::{Drawn, LightingStep};
 use super::profiles::Updated;
 use super::*;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -57,7 +60,7 @@ pub(in super::super) const APPLICATION_SESSION_REQUIRED: &str =
     "Application context requires the active local Windows session.";
 /// A trigger whose deadline passed while it waited for the mutation gate:
 /// nothing was recorded, stored or submitted, so it may be sent again.
-const DEADLINE_PASSED: &str = "The request deadline passed before it was admitted; nothing was recorded, stored or submitted.";
+pub(super) const DEADLINE_PASSED: &str = "The request deadline passed before it was admitted; nothing was recorded, stored or submitted.";
 const RECORDED: &str = "The active application profile was recorded.";
 const RENEWED: &str = "The active application profile lease was renewed.";
 const INACTIVE: &str = "No application profile is active.";
@@ -66,6 +69,12 @@ pub(super) const UNFINISHED: &str = "The reconciliation did not finish within it
 /// The same, when that step had journaled nothing that could be submitted.
 pub(super) const UNFINISHED_UNSUBMITTED: &str =
     "The reconciliation did not finish within its budget; no thermal setter was submitted.";
+/// A battery step dropped at the same bound with nothing journaled.
+const UNFINISHED_BATTERY: &str = "The saved battery settings were not applied within the reconciliation's budget; no battery setter was submitted.";
+/// A lighting step dropped at the same bound with nothing submitted.
+#[cfg(feature = "service-lighting-restore-v1")]
+const UNFINISHED_LIGHTING: &str =
+    "The saved lighting was not applied in time; nothing was sent to the keyboard.";
 /// A pair whose reconciliation was refused for a cause that may clear by
 /// itself, before any submission (`Stepped::transient`), stays owed and is
 /// retried on later reports, at most this many times: one change reads
@@ -248,7 +257,7 @@ impl Classes {
     pub(super) fn admitted(fresh: &dyn Fresh) -> Self {
         Self::of(reconcile_classes(fresh).iter().copied())
     }
-    fn of(classes: impl IntoIterator<Item = i32>) -> Self {
+    pub(super) fn of(classes: impl IntoIterator<Item = i32>) -> Self {
         Self(
             classes
                 .into_iter()
@@ -292,7 +301,9 @@ impl Debt {
     }
 }
 
-/// Where a user's startup reconciliation stands (`Runtime::startup`), which
+/// Where a user's startup reconciliation of performance and fans stands
+/// (`Runtime::startup`; the battery and lighting steps keep their own,
+/// `battery::step::Follow` and `LightingStep`), which
 /// applies over confirmed drift as managed `ReconcileStartupProfileAsync`
 /// does (`thermal_drift::Mode::Overwrite`). It is keyed on the SID, as
 /// managed keys activation: the same user in a new session is not starting
@@ -406,6 +417,14 @@ struct Reconcile<'a> {
     #[cfg(feature = "service-thermal-convergence-v1")]
     scope: Option<Arc<dyn thermal_drift::Scope>>,
 }
+/// How a step after the thermal ones ended (`Runtime::following_step`).
+struct Followed {
+    /// Its reply and whether it may have submitted; `None` when the low-power
+    /// gate stopped it.
+    step: Option<(Stepped, bool)>,
+    /// It had not finished at the bound: its worker may still submit.
+    unfinished: bool,
+}
 /// What one reconciliation did, managed `ServiceTransitionApplicationOutcome`.
 struct Reconciled {
     // Every step ran and each one that needed a change was confirmed
@@ -439,10 +458,13 @@ struct Reconciled {
     // Blocked.
     #[cfg(feature = "service-thermal-convergence-v1")]
     refused_last: bool,
-    // Each step that ran or was deferred, with its reply, in step order
-    // (`reapply`).
+    // Each thermal step that ran or was deferred, with its reply, in step
+    // order (`reapply`).
     #[cfg(feature = "service-thermal-convergence-v1")]
     outcomes: Vec<(Step, Outcome)>,
+    // The battery step's reply, or the low-power deferral that stopped it.
+    #[cfg(feature = "service-thermal-convergence-v1")]
+    battery: Option<Outcome>,
     message: String,
     snapshot: Option<Snapshot>,
 }
@@ -485,6 +507,8 @@ impl Reconciled {
             refused_last: !exit.possible,
             #[cfg(feature = "service-thermal-convergence-v1")]
             outcomes: Vec::new(),
+            #[cfg(feature = "service-thermal-convergence-v1")]
+            battery: None,
             message: stepped.outcome.message,
             snapshot: stepped.snapshot,
         }
@@ -632,12 +656,15 @@ impl Runtime {
             Err(error) => {
                 record(prior);
                 if is_competing_controller(&error) {
-                    self.drop_for_controller(&sid, caller.session);
+                    self.drop_for_controller(&sid, caller.session, &error);
                 }
                 return Ok((
-                    Outcome::blocked(format!(
-                        "Saved configuration or the current session is unavailable: {error}"
-                    )),
+                    self.refused_capture(
+                        reader,
+                        (&sid, caller.session),
+                        "Saved configuration or the current session is unavailable",
+                        &error,
+                    ),
                     None,
                 ));
             }
@@ -752,8 +779,8 @@ impl Runtime {
 
     /// Managed `UpdateProfilesAsync` from its store, under the held gate:
     /// the save is stored, and when an application profile was active before
-    /// it and the save changes that application's thermal intent at a class
-    /// fresh Windows power admits (`SaveIntent::thermal_changed`), the saved
+    /// it and the save changes that application's applied intent at a class
+    /// fresh Windows power admits (`SaveIntent::applied_changed`), the saved
     /// intent is applied at those classes (`reconcile_locked`).
     pub(super) async fn save_profiles_locked(&self, saving: Saving<'_>) -> io::Result<Updated> {
         let Saving {
@@ -811,7 +838,10 @@ impl Runtime {
         // Managed `ProfileAutomationState.UpdateProfiles`: the active pair
         // survives only while its rule still holds its path. The save
         // committed, so a read that fails now leaves the stored reply.
-        let next = match storage.retain_application(&foreground) {
+        let next = match storage
+            .retire_battery_overrides()
+            .and_then(|()| storage.retain_application(&foreground))
+        {
             Ok(next) => next,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(_) => return stored(),
@@ -857,7 +887,7 @@ impl Runtime {
             classes
                 .iter()
                 .zip(prior.iter().zip(&after))
-                .filter(|(_, (prior, after))| prior.thermal_changed(after))
+                .filter(|(_, (prior, after))| prior.applied_changed(after))
                 .map(|(&class, _)| class),
         );
         // Managed applies nothing while a controller blocks writes
@@ -959,15 +989,16 @@ impl Runtime {
         Ok(Updated::carrying(outcome, snapshot))
     }
 
-    /// Managed `ApplyFullTransitionAsync` for performance and fans, under the
-    /// held gate: the saved intent of `step.sid` is applied at `step.classes`
-    /// without storing any. Fans go first when the confirmed fans are manual
-    /// and every class returns them to Automatic
+    /// Managed `ApplyFullTransitionAsync` for performance, fans and the battery
+    /// policy, under the held gate: the saved intent of `step.sid` is applied
+    /// at `step.classes` without storing any. Fans go first when the confirmed
+    /// fans are manual and every class returns them to Automatic
     /// (`DeviceSubsystemOrder.ForTransition`); that return carries the saved
-    /// preset in the same pair (`FanPermit`). Otherwise performance goes
-    /// first. Both steps run unless the store becomes fenced, which stops the
-    /// reconciliation; a failed step is recorded by its own permit and never
-    /// replayed.
+    /// preset in the same pair (`FanPermit`). Otherwise performance goes first,
+    /// and the battery step (`battery_step`) and then the lighting step
+    /// (`lighting_step`, with the restore slice) follow both. Every step runs
+    /// unless the store becomes fenced, which stops the reconciliation; a
+    /// failed step is recorded by its own permit and never replayed.
     async fn reconcile_locked(
         &self,
         mailbox: &MailboxSource,
@@ -990,8 +1021,10 @@ impl Runtime {
         // fresh reading (`thermal_drift::Transition`). The user's startup
         // reconciliation applies over drift, whatever its cause; any resume
         // hold is stamped on this runtime's clock, which the status reading
-        // that settles it reads too.
+        // that settles it reads too. The battery and lighting steps decide
+        // from their own startups (`Started`), so they take the cause's own mode.
         let starting = self.starting(&sid);
+        let caused = mode;
         let mode = if starting {
             thermal_drift::Mode::Overwrite
         } else {
@@ -999,17 +1032,11 @@ impl Runtime {
         };
         let transition =
             thermal_drift::Transition::new(self.drift.clone(), mode, resume, Instant::now());
-        // A convergence attempt runs only the subsystems it declared, so it
-        // never runs the battery boundary's HyperBoost exit.
-        #[cfg(all(
-            feature = "service-hyperboost-v1",
-            feature = "service-thermal-convergence-v1"
-        ))]
+        // A scoped attempt runs only the subsystems it declared, so it never
+        // runs the battery boundary's HyperBoost exit.
+        #[cfg(feature = "service-thermal-convergence-v1")]
         let scoped = scope.is_some();
-        #[cfg(all(
-            feature = "service-hyperboost-v1",
-            not(feature = "service-thermal-convergence-v1")
-        ))]
+        #[cfg(not(feature = "service-thermal-convergence-v1"))]
         let scoped = false;
         #[cfg(feature = "service-thermal-convergence-v1")]
         let transition = transition.scoped(scope);
@@ -1073,7 +1100,9 @@ impl Runtime {
         };
         #[cfg(feature = "service-hyperboost-v1")]
         let boundary = match boundary {
-            Some(exit) if !exit.settled => return Ok(Reconciled::exit_unsettled(exit, storage)),
+            Some(exit) if !exit.settled => {
+                return Ok(Reconciled::exit_unsettled(exit, storage));
+            }
             boundary => boundary,
         };
         for &kind in &order {
@@ -1246,6 +1275,57 @@ impl Runtime {
                 }
             }
         }
+        // Managed `DeviceSubsystemOrder`: the battery policy follows the
+        // thermal subsystems, whatever their own drift excluded. A fenced
+        // store, an unfinished step or low power stops it with the rest.
+        let thermal = steps.len();
+        let declared = transition.declares_battery();
+        let battery = declared && !unfinished && !deferred && !storage.pending();
+        if battery {
+            let followed = self
+                .battery_step(
+                    mailbox,
+                    storage,
+                    bound,
+                    BatteryStep {
+                        caller,
+                        sid: sid.clone(),
+                        request: step_id(&request, "battery"),
+                        classes,
+                        mode: caused,
+                        deadline,
+                    },
+                )
+                .await?;
+            unfinished = followed.unfinished;
+            deferred = followed.step.is_none();
+            steps.extend(followed.step);
+        }
+        // Managed's transition applies the lighting last. It depends on
+        // nothing the battery step wrote, but a fenced store stops it too. A
+        // scoped attempt never declares it.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let lighting = battery && !scoped && !unfinished && !deferred && !storage.pending();
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let drawn = Drawn::default();
+        #[cfg(feature = "service-lighting-restore-v1")]
+        if lighting {
+            let step = LightingStep {
+                sid: sid.clone(),
+                session: caller.session,
+                classes,
+                mode: caused,
+                deadline,
+            };
+            let followed = self
+                .lighting_step(mailbox, storage, bound, step, &drawn)
+                .await?;
+            unfinished = followed.unfinished;
+            deferred = followed.step.is_none();
+            steps.extend(followed.step);
+        }
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
+        let lighting = battery;
         // A starting reconciliation that compared a reading ends startup
         // once the debt it runs for settles (`Runtime::owe`).
         if starting && transition.compared() {
@@ -1270,13 +1350,19 @@ impl Runtime {
         #[cfg(test)]
         self.step_replies
             .replace(steps.iter().map(|(s, _)| s.outcome.clone()).collect());
-        let ran = !unfinished && !deferred && steps.len() == order.len();
+        let ran = !unfinished
+            && !deferred
+            && thermal == order.len()
+            && battery == declared
+            && (lighting || scoped);
         // The convergence outcomes below pair order with its own steps.
         #[cfg(any(
             feature = "service-thermal-convergence-v1",
             feature = "service-diagnostics-export-v1"
         ))]
         let offset = usize::from(exit.is_some());
+        // How many of the steps below come before the battery and lighting steps.
+        let thermal = thermal + usize::from(exit.is_some());
         let steps: Vec<(Stepped, bool)> = exit.into_iter().chain(steps).collect();
         let submitted = steps.iter().any(|(_, possible)| *possible);
         let unchanged = ran && steps.iter().all(|(s, _)| s.unchanged);
@@ -1285,12 +1371,23 @@ impl Runtime {
         let needed: Vec<&(Stepped, bool)> = steps.iter().filter(|(s, _)| !s.unchanged).collect();
         let applied =
             ran && !needed.is_empty() && needed.iter().all(|(s, _)| s.outcome.status == 1);
+        // The battery and lighting steps decide afresh from their own reading,
+        // so a lasting refusal of theirs, such as a policy changed outside
+        // OpenBlade, never holds back a thermal retry; and their own retry
+        // replays no step that may have submitted without confirmation.
+        let ready = |(s, possible): &(Stepped, bool)| {
+            s.outcome.status == 1 || s.unchanged || (s.transient && !possible)
+        };
+        let owed = |(s, possible): &(Stepped, bool)| s.transient && !possible;
+        let (before, after) = steps.split_at(thermal.min(steps.len()));
         let retry = !applied
             && !needed.is_empty()
             && !storage.pending()
-            && needed
-                .iter()
-                .all(|(s, possible)| s.outcome.status == 1 || (s.transient && !possible));
+            && (before.iter().all(ready) && before.iter().any(owed)
+                || after.iter().any(owed)
+                    && steps
+                        .iter()
+                        .all(|(s, possible)| s.outcome.status == 1 || !possible));
         let read = Classes::of(needed.iter().filter_map(|(s, _)| s.class));
         #[cfg(feature = "service-thermal-convergence-v1")]
         let refused_last = needed
@@ -1317,14 +1414,23 @@ impl Runtime {
             .copied()
             .zip(steps.iter().skip(offset).map(|(s, _)| s.outcome.clone()))
             .collect();
+        #[cfg(feature = "service-thermal-convergence-v1")]
+        let battery = after
+            .first()
+            .filter(|_| declared)
+            .map(|(s, _)| s.outcome.clone());
         // Managed `PublishFullTransitionOutcomeAsync` records each
         // subsystem's result (`RecordSubsystemResults`).
         #[cfg(feature = "service-diagnostics-export-v1")]
-        for (step, (stepped, _)) in order.iter().zip(steps.iter().skip(offset)) {
-            let subsystem = match step {
+        for (subsystem, (stepped, _)) in order
+            .iter()
+            .map(|kind| match kind {
                 Step::Performance => "Performance",
                 Step::Fans => "Fans",
-            };
+            })
+            .chain(["Battery", "Lighting"])
+            .zip(steps.iter().skip(offset))
+        {
             if stepped.unchanged {
                 self.diagnostic_history.record_subsystem(
                     subsystem,
@@ -1347,8 +1453,127 @@ impl Runtime {
             refused_last,
             #[cfg(feature = "service-thermal-convergence-v1")]
             outcomes,
+            #[cfg(feature = "service-thermal-convergence-v1")]
+            battery,
             message,
-            snapshot: steps.into_iter().rev().find_map(|(s, _)| s.snapshot),
+            snapshot: {
+                // A battery or lighting step that decided from a reading
+                // publishes through what it left retained, on whatever status
+                // the thermal steps left.
+                let shown = after.iter().any(|(s, _)| s.class.is_some());
+                let snapshot = steps
+                    .into_iter()
+                    .rev()
+                    .find_map(|(s, _)| s.snapshot)
+                    .or_else(|| shown.then_some(status));
+                #[cfg(feature = "service-lighting-restore-v1")]
+                let snapshot = snapshot.map(|snapshot| {
+                    let (brightness, logo) = drawn.reading.get();
+                    snapshot.with_lighting_reading(brightness, logo)
+                });
+                snapshot
+            },
+        })
+    }
+
+    /// The battery step of one reconciliation (`Runtime::follow_battery`).
+    async fn battery_step(
+        &self,
+        mailbox: &MailboxSource,
+        storage: &Storage,
+        bound: Instant,
+        step: BatteryStep,
+    ) -> io::Result<Followed> {
+        let id = step.request.clone();
+        self.following_step(
+            storage,
+            bound,
+            self.follow_battery(mailbox, step),
+            || submission_possible(storage, &id),
+            UNFINISHED_BATTERY,
+        )
+        .await
+    }
+
+    /// The lighting step of one reconciliation (`Runtime::follow_lighting`).
+    /// It journals nothing: a write that may have been submitted sets `sent`,
+    /// or latches the lighting doubt when the bound drops it.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    async fn lighting_step(
+        &self,
+        mailbox: &MailboxSource,
+        storage: &Storage,
+        bound: Instant,
+        step: LightingStep,
+        drawn: &Drawn,
+    ) -> io::Result<Followed> {
+        let doubted = self.lighting_in_doubt();
+        self.following_step(
+            storage,
+            bound,
+            self.follow_lighting(mailbox, step, drawn),
+            || drawn.sent.get() || !doubted && self.lighting_in_doubt(),
+            UNFINISHED_LIGHTING,
+        )
+        .await
+    }
+
+    /// One step after the thermal ones, under their gate, bound and low-power
+    /// rules: the low-power gate defers it before it starts and when it set
+    /// during a step refused with nothing possibly submitted, and a refusal by
+    /// a fence that left the gate in place may be retried. `possible` says,
+    /// after the step, whether it may have submitted; `unfinished` is the
+    /// reply when the bound dropped it before any submission.
+    async fn following_step(
+        &self,
+        storage: &Storage,
+        bound: Instant,
+        step: impl Future<Output = io::Result<Stepped>>,
+        possible: impl Fn() -> bool,
+        unfinished: &str,
+    ) -> io::Result<Followed> {
+        let deferred = Followed {
+            step: None,
+            unfinished: false,
+        };
+        let before = self.gate();
+        if before == Gate::Low {
+            return Ok(deferred);
+        }
+        let epoch = self.admission_epoch();
+        // A step dropped at the bound keeps its worker and permit, as a
+        // thermal step's: the next mutation waits for both.
+        let stepped = timeout_at(bound, step).await;
+        let possible = possible();
+        let unsent = !possible && !storage.pending();
+        let moved = self.gate() != before;
+        let (stepped, unfinished) = match stepped {
+            Ok(stepped) => {
+                let mut stepped = stepped?;
+                if stepped.outcome.status == 2 && !stepped.unchanged && !stepped.excluded && unsent
+                {
+                    if moved {
+                        return Ok(deferred);
+                    }
+                    stepped.transient |= epoch.is_some() && self.admission_epoch() != epoch;
+                }
+                (stepped, false)
+            }
+            Err(_) if unsent && moved => return Ok(deferred),
+            Err(_) if unsent => (Stepped::transient(Outcome::blocked(unfinished)), true),
+            Err(_) => {
+                let reason = if storage.pending() {
+                    storage.pending_reason()?
+                } else {
+                    ""
+                };
+                let message = format!("{UNFINISHED} {reason}").trim_end().to_owned();
+                (Stepped::new(Outcome { status: 3, message }, None), true)
+            }
+        };
+        Ok(Followed {
+            step: Some((stepped, possible)),
+            unfinished,
         })
     }
 
@@ -1454,7 +1679,13 @@ impl Runtime {
         storage: &Storage,
         request: &str,
     ) -> bool {
-        !submission_possible(storage, request) && !storage.pending() && self.gate() != mark.0
+        !submission_possible(storage, request) && !storage.pending() && self.gate_moved(mark)
+    }
+
+    /// Whether the gate set at some time after `mark`, even if it cleared
+    /// again.
+    pub(super) fn gate_moved(&self, mark: GateMark) -> bool {
+        self.gate() != mark.0
     }
 
     /// An explicit request stored new intent while the gate was set: the
@@ -1474,6 +1705,13 @@ impl Runtime {
             Debt::Owed { attempts, .. } => Some(attempts),
             Debt::Settled => None,
         }
+    }
+
+    /// Ends the startup reconciliation a pair without a report owes, so a test
+    /// sees only the debts of its own requests.
+    #[cfg(all(test, feature = "service-hyperboost-v1"))]
+    pub(in super::super) fn settle_debt_for_tests(&self, sid: &str, session: u32) {
+        self.owe((sid.to_owned(), session), Debt::Settled);
     }
 
     /// Records what the pair `key` owes. A settled debt ends its user's
@@ -1512,10 +1750,15 @@ impl Runtime {
     ///
     /// Only captures take this path. A step whose own authorization a
     /// controller refuses inside `reconcile_locked` spends a retry instead.
-    pub(super) fn drop_for_controller(&self, sid: &str, session: u32) {
+    pub(super) fn drop_for_controller(&self, sid: &str, session: u32, error: &io::Error) {
         self.startup
             .borrow_mut()
             .insert(sid.to_owned(), Startup::Ended);
+        self.end_battery_startup(sid);
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.lose_lighting_to_controller(sid, error);
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
+        let _ = error;
         self.owe((sid.to_owned(), session), Debt::Settled);
         #[cfg(feature = "service-power-observation-v1")]
         self.drop_power();

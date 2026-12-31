@@ -21,6 +21,7 @@
     <Using Include="Xunit" />
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v2.json" Link="managed-mailbox-handoff-v2.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v1.json" Link="managed-mailbox-handoff-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Fixtures/Parity/native-handback-record-v2.json" Link="native-handback-record-v2.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="WindowsReplay\v1\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-set-vectors-v29.json" Link="profile-set-vectors-v29.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0581.json" Link="profile-capabilities-rz09-0581.json" CopyToOutputDirectory="PreserveNewest" />
@@ -67,6 +68,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-adapter-power-vectors.json" Link="fan-stop-adapter-power-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-platform-vectors.json" Link="fan-stop-platform-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/capability-record-vectors.json" Link="capability-record-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/src/service_status/reviewed_capabilities.json" Link="reviewed_capabilities.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/display-brightness-hid-vectors.json" Link="display-brightness-hid-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/performance-shortcut-vectors.json" Link="performance-shortcut-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/firmware-version-vectors.json" Link="firmware-version-vectors.json" CopyToOutputDirectory="PreserveNewest" />

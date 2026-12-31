@@ -1,19 +1,21 @@
 # Native exact-model contracts
 
-`openblade-domain::model` holds one contract row for each of the 25 admitted
+`openblade-domain::model` holds one contract row for each of the 40 admitted
 laptops: what each model's reviewed commands are, which values they take and
 what the replies mean. The native Service still writes hardware on exact
-RZ09-0581 (`1532:02E0`) only. Two modules read the rows, and no Service code calls
-either yet: the search for the [control collection](#finding-the-control-collection)
-and the [RZ09-0528 capabilities](#rz09-0528-capabilities-and-profile-rules). Later
-stages add one consumer at a time.
+RZ09-0581 (`1532:02E0`) only. On the 38 source-reviewed laptops it finds the
+[control collection](#finding-the-control-collection) and
+[reads the performance mode and the fans](#reading-the-other-models). No Service
+code calls the [RZ09-0528 capabilities](#rz09-0528-capabilities-and-profile-rules)
+yet. Later stages add one consumer at a time.
 
 ## Layout
 
 | File in `rust/crates/openblade-domain/src/model/` | Area |
 | --- | --- |
-| `../model.rs` | The 25 rows, their identity and support basis, and `find`. |
+| `../model.rs` | The 40 rows, their identity and support basis, and `find`. |
 | `wire.rs` | Transaction range, the profile byte of each getter, and which setters must echo. |
+| `observation.rs` | What one ordinary read of a model established. |
 | `thermal.rs` | Presets and selector bytes, Custom levels, and the 0D/82 decode. |
 | `fans.rs` | Fan range per preset, the live 0D/83 bound, and manual fans per power source. |
 | `power.rs` | Charge limit, temporary full charge and local dimming. |
@@ -65,10 +67,7 @@ other 38 rows are `ControlCollection::FunctionalProbe`: managed
 question and takes the only one that answers. The native port is
 `discovery/hid_lease/performance/functional.rs` in the Windows host, compiled
 with `firmware-performance-compile-check`. The installed read source calls it,
-as [Finding it in the Service](#finding-it-in-the-service) describes. No Service
-status, capability or writer uses the result yet, so these models still report
-several collections as ambiguous. Finding a collection serves nothing:
-`NATIVE_SERVED` does not change.
+as [Finding it in the Service](#finding-it-in-the-service) describes.
 
 `discover` runs in this order:
 
@@ -123,8 +122,9 @@ Service restarts. Probes never take the other half of the range from the session
 Each silent candidate also takes the whole 3 s. With `n` of them, the smallest
 caller limit that can finish is `n` x 3 s + 160 ms, plus the time of `2n + 7`
 host and HID scans and of the transfers. The 160 ms are one settle and the
-130 ms that native requires before it sends a getter. The 3 s limit of the other
-firmware jobs is too short for one silent candidate.
+130 ms that native requires before it sends a getter, beside the two scans that
+belong to that getter. The 3 s limit of the other firmware jobs is too short for
+one silent candidate.
 
 ### Finding it in the Service
 
@@ -132,8 +132,8 @@ The installed reader (`native_read_worker`) opens the reviewed RZ09-0581
 collection first, exactly as before. Only when that open is refused does its job
 turn to `functional/kept.rs`, which reads the host's name and stops there for a
 model with a reviewed usage pair. On the other 38 models the job finds the
-control collection, closes it again and returns no reading. The mutation workers
-never look for a collection.
+control collection, [reads it](#reading-the-other-models) and closes it again.
+The mutation workers never look for a collection.
 
 - **One discovery.** The process keeps which collection answered, not its
   handle. While a fresh complete scan shows the same candidates, a job opens and
@@ -147,11 +147,28 @@ never look for a collection.
   5 minutes. A kept collection that stays silent waits the same way, and the
   others are not asked in its place. An attempt that ends because of a session or
   power notice, a stop or a mutation starts no pause and does not lengthen one.
-- **Time.** Asking the kept collection is an ordinary job with the 3 s limit. A
-  discovery gets 3 s for each candidate, 160 ms, and 375 ms for each of its
-  `2n + 7` scans. Its caller still leaves after 3 s and releases the read lane.
-  The discovery runs on without it on the firmware thread, and other reads are
-  refused until it ends, as beside any running job.
+  Nor does one whose time ran out with every getter answered, unless the attempt
+  before it ended that way too: a host that stays too slow waits like the others.
+  A "Check current state" does not wait for the pause (`Queries::at_once`), and a
+  change's own job would not either. It counts when it fails, and no failure ends
+  a pause early.
+  A completed rejection is an answer, as it is for its ID. Each of the last
+  four candidate sets that failed has its own pause, so a collection that comes
+  and goes cannot reset it.
+- **Time.** Asking the kept collection is an ordinary job with the 3 s limit. It
+  makes four host and HID scans, and five in Custom: the refused RZ09-0581 open,
+  the comparison with the kept candidates, one before the first getter, one after
+  the two selectors and one after the levels. A getter goes out only while 130 ms
+  and one more scan, as long as the last one took, still fit. So a slow host ends
+  a read between two getters, with none left unanswered. The largest read, Custom
+  with maximum fans, completes with scans of up to 550 ms, and one without Custom
+  with up to about 710 ms. On a slower host that state is never read, and nothing
+  of it is published. How long a scan takes on real laptops has not been measured.
+  A discovery gets 3 s for each candidate, 160 ms, and
+  375 ms for each of its `2n + 7` scans. Its caller still leaves after 3 s and
+  releases the read lane. The discovery runs on without it on the firmware thread,
+  and other reads are refused until it ends, as beside any running job. It then
+  sends no further getter, and the next job reads the collection it found.
 - **Stop and suspend.** Everything that stops the reader (Stop, the low-power
   preparation, a mutation) ends a discovery at its next 5 ms poll or after the
   scan it is in, like an ordinary job. Nothing more is sent. In a build without
@@ -172,11 +189,15 @@ therefore run out of IDs sooner when probes were silent.
 - Managed opens every HID interface on the machine and filters by the opened
   attributes. Native opens only the interfaces whose PnP ID names the exact
   product, and refuses when the scan is incomplete, as for its other selections.
-- Before and after every reply, native checks the admission, the host, the
+- Before and after every reply, a discovery checks the admission, the host, the
   complete candidate set and the asked descriptor again. Any change refuses the
   discovery. Managed checks one descriptor once before its probe, skips that
   candidate when it changed, and treats a vanished one as not answering.
-- One of those checks stands between a getter and its reply. Its time is added to
+- A read of the kept collection checks the admission and the open handle's
+  descriptor at those points, and the host and the candidate set only in the
+  scans named above. The handle names the same collection until it is closed, and
+  a change found by the last scan discards the reading.
+- One of these checks stands between a getter and its reply. Its time is added to
   the 3 s limit of the exchange, within the caller's limit, so the candidate has
   as long to answer as in managed.
 - Transaction IDs come from the process pool. Managed starts again at 1 for each
@@ -197,6 +218,131 @@ replays the managed discovery
 [command traces](windows-backend-replay.md#model-command-traces) for all 38
 models. No device was opened for this work, and it
 claims no physical validation on any model.
+
+## Reading the other models
+
+`functional/read.rs` is the ordinary read of the 38 source-reviewed laptops, as
+managed `ExperimentalBladePort.QueryPerformanceFanStateAsync` sends it. It sends
+getters only:
+
+| Order | Getter | When | What it confirms |
+| --- | --- | --- | --- |
+| 1, 2 | `0D/82` for channel 1 and 2 | Always | Performance mode and automatic or manual fans. These two are also the question that finds the collection, so they are not sent twice. |
+| 3, 4 | `0D/87` for CPU and GPU | Mode 4 on a model with Custom | The stored CPU and GPU levels. |
+| 5 | `07/8F` | After 3 and 4 on RZ09-0482, RZ09-0483, RZ09-0484, RZ09-0508, RZ09-0509 and RZ09-0510 | The maximum-fans bit. |
+
+- Each value is decoded with the laptop's own row. A mode, fan byte or level the
+  row does not define rejects the whole read, as in managed.
+- Two channels that disagree reject the read too.
+- A level pair that firmware can hold but the model does not offer keeps Custom
+  confirmed and leaves its levels out.
+- Manual fans are published as Fixed. The mode byte holds no speed, so none is
+  shown.
+- On battery RZ09-0482 and RZ09-0483 report raw mode 6 as Balanced, and otherwise
+  as Battery Balanced. The read asks Windows for the power source and treats an
+  unknown one as external, as managed does.
+
+### What the status shows
+
+A completed read is published like the RZ09-0581's: it verifies the device,
+updates every client and expires after 5 s. On top of it:
+
+- `capabilities` is the laptop's own managed record without write admission,
+  `ExperimentalBladePort.CreateCapabilities(model, enabled: false)`, with the
+  panel mode that RZ09-0529 offers on every panel. It stays while the device is
+  verified, also when no setting is retained.
+- What managed adds on a mini-LED panel is missing, since native does not send
+  the `0D/8F` getter that tells the panel: the panel mode on RZ09-0484 and
+  RZ09-0510, and readable local dimming on RZ09-0509 and RZ09-0510, which stays
+  `ObservedOnly` here. The later read stages are to ask it, R1 on RZ09-0509 and
+  RZ09-0510 and R3 on RZ09-0484, and to add both.
+- `isExperimentalDevice` and `allowExperimentalFeatures` are true,
+  `experimentalWritesPaused` is false, and `experimentalSupportSource` names the
+  model's source.
+- `writesBlocked` stays true, `controlsOffReason` is `ChangesNotSupported` (10)
+  once the first reading completed, and the message says that controls for this
+  laptop are not available yet. `served::NATIVE_SERVED` still lists RZ09-0581
+  only.
+- The battery limit, lighting, logo and fan speeds stay unknown. Nothing is
+  filled in from RZ09-0581.
+
+The Service's own writers keep treating the laptop as unverified: a status with a
+reviewed read gives the reconciliation, the fan curve and Fan Stop no confirmed
+mode, and Driver mode and the special keys are not taken over.
+
+The presence check that keeps a laptop verified expected exactly one candidate
+collection. On these 38 models several are ordinary, so they count as present
+too, and the status no longer calls them ambiguous.
+
+`src/service_status/reviewed_capabilities.json` holds the capability members of
+each model that differ from the unavailable record. To record a managed change,
+run this from the repository root:
+
+```powershell
+$env:OPENBLADE_REGENERATE_NATIVE_REVIEWED_CAPABILITIES = "$PWD\tools\openblade-windows-host\src\service_status"
+dotnet test tests/OpenBlade.Service.Tests --filter "FullyQualifiedName~NativeReviewedCapabilityVectors"
+```
+
+`functional_tests/reading.rs` replays managed's recorded reads of the performance
+mode and the fans (`WindowsModelCommandTraces/state.txt`) for all 38 models and
+compares the getters, their order and the result. Every model has recorded reads,
+so none is left out. No device was opened for this work.
+
+### Transaction IDs on the 1F models
+
+34 of the 38 models count to `1F`, so one Service process has 31 IDs for them.
+RZ09-0328, RZ09-0482, RZ09-0483 and RZ09-0530 count to `FE` and have 254. The
+read sends no more than managed does, but managed starts again at 1 for each
+session and native never reuses an ID whose reply could still arrive.
+
+**Reads per minute.** The Tray asks while its window or dashboard is open, at the
+interval the user chose for live readings, and not at all when they are off:
+
+| Live readings | Reads per minute | `0D/82` only | With Custom levels | With maximum fans |
+| --- | --- | --- | --- | --- |
+| Every second | 60 | 120 getters | 240 getters | 300 getters |
+| Every 2 seconds (default) | 30 | 60 getters | 120 getters | 150 getters |
+| Every 5 seconds | 12 | 24 getters | 48 getters | 60 getters |
+| Every 10 seconds | 6 | 12 getters | 24 getters | 30 getters |
+
+With the Tray closed the Service reads once after a start, a resume and each
+session or power notice. While the laptop is unverified it tries again every
+15 s, 4 times per minute. Profile reconciliation adds no read on these models.
+
+**What comes back.** IDs are taken in pairs. An answered ID is free again as soon
+as the same command is answered once more, so one ID stays held for each command
+in use: one for the mode, two with Custom levels, three with maximum fans. The
+second ID of the `07/8F` pair is never sent and is free when the collection is
+closed. An answered read therefore costs nothing however often it repeats. Its
+largest form has five of the 31 IDs in hand at one time.
+
+**What is lost.** A getter without a completed reply costs its ID until the
+Service restarts. It ends the read, so one failed read of the kept collection
+costs at most one ID. A new discovery costs one for each candidate that stays silent. After any
+failure the next attempt waits 15 s, then 30 s, 60 s, 2 min, 4 min and 5 min for
+each further failure in a row. Four IDs per minute is thus the most a collection
+can lose, when every second attempt succeeds. One that never answers takes 1 hour
+and 48 minutes to lose 26, and 1 hour and 58 minutes to lose 28. A state the model does not define was
+answered, so it costs nothing and starts no pause. A session or power notice or a
+stop that ends a read starts no pause either, but a getter that was out at that
+moment still costs its ID.
+
+**When they run out.** New discoveries stop at 15 lost IDs, half the range. The
+kept collection is read until 26 are lost with maximum fans, 27 with Custom
+levels alone and 28 without Custom. From then on a job ends before its first
+getter. The last settings expire after 5 s, the status says that they are
+unavailable, and only a restart of the Service brings the reads back. RZ09-0581
+pauses its reads by the same steps, from the second unanswered read in a row
+([the pool](windows-rust-development-service.md#phase-10n-ownership-binding)).
+It gets no lost ID back either.
+
+### Not read yet
+
+The battery limit (`07/92`), temporary full charge (`07/8F`), local dimming, the
+adapter (`07/8C`), the startup animation (`0F/98`), keyboard, logo and zone
+lighting (`03/80`, `03/82`, `03/83`, `0F/82`), the fan targets (`0D/81`) and
+their ranges (`0D/83`), and the optional metadata getters above. Every write is
+left for later, too.
 
 ## Source of the values
 
@@ -263,7 +409,7 @@ their values. `rz09_0528.rs` holds those of RZ09-0528.
 `Capabilities::rz09_0528()` gives profile validation what managed admits for
 exact RZ09-0528, as `Capabilities::rz09_0581()` does for RZ09-0581.
 `model::rz09_0528::capability_record()` is managed's complete
-`DeviceCapabilities` record for it, as the v94 status codec writes it. Both start
+`DeviceCapabilities` record for it, as the v95 status codec writes it. Both start
 from the contract row, and the record takes the members they share from
 `Capabilities::rz09_0528()`.
 

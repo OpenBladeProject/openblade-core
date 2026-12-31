@@ -11,7 +11,7 @@ use crate::installed::readiness::thermal_mutation::{
 const VECTORS: &str = include_str!("../../../../../tests/data/thermal-reapply-vectors.json");
 
 fn reapply_request(n: u8) -> Value {
-    json!({"operation":"reapplyChangedSettings","version":94,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")})
+    json!({"operation":"reapplyChangedSettings","version":95,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")})
 }
 async fn reapply(rig: &Rig, n: u8) -> Value {
     let reply = rig.request(reapply_request(n)).await;
@@ -403,7 +403,8 @@ async fn a_performance_reapply_runs_no_fan_step() {
 /// Managed's manual-fan bridge on either power source: manual fans read
 /// back and saved manual fans leave a performance reapply unconfirmable, so
 /// neither subsystem runs, each with managed's reason, and nothing is
-/// written. Fans OpenBlade set manual on battery are its own, so only the
+/// written. A changed battery policy is not part of the bridge and is still
+/// reapplied. Fans OpenBlade set manual on battery are its own, so only the
 /// preset reads as changed there; a Fixed intent under Custom, which no
 /// recipe applied, leaves both.
 #[tokio::test]
@@ -451,6 +452,29 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
             json!({"status":2,"message":format!("OpenBlade could not reapply the changed settings. Still changed: {names}. {reasons}")})
         );
         assert_eq!(writes(&rig), written);
+        let saved = rig.port.state.lock().unwrap().battery_raw;
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            state.battery_raw = 0x80 | 60;
+            state.temporary_raw = 0;
+        }
+        MailboxSource::Reader(rig.reader.clone())
+            .drift()
+            .lock()
+            .unwrap()
+            .keep_battery(0x80 | 60);
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let lighting = rig.port.state.lock().unwrap().lighting_sent.len();
+        let result = reapply(&rig, 2).await;
+        assert_eq!(
+            result,
+            json!({"status":2,"message":format!("OpenBlade reapplied Battery. Still changed: {names}. {reasons}")})
+        );
+        assert_eq!(rig.port.state.lock().unwrap().battery_raw, saved);
+        assert_eq!(writes(&rig), written + 1);
+        // The lighting is no part of it: the keyboard is not even read.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        assert_eq!(rig.port.state.lock().unwrap().lighting_sent.len(), lighting);
         if battery {
             // The owner's selector is gone, so Stop keeps its evidence.
             assert!(rig.drain().await.is_err());
@@ -709,7 +733,7 @@ async fn a_reapply_in_low_power_starts_no_gpu_call() {
 #[tokio::test]
 async fn a_performance_reapply_pauses_armed_automatic_fan_stop() {
     let (rig, _journal) = converging().await;
-    let enable = json!({"operation":"setFanStopSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000090","settings":{"automaticEnabled":true}});
+    let enable = json!({"operation":"setFanStopSettings","version":95,"requestId":"ffffffff-bbbb-cccc-dddd-000000000090","settings":{"automaticEnabled":true}});
     assert_eq!(rig.request(enable).await["result"]["status"], 0);
     let automation = |status: Value| {
         let status = &status["status"]["fanStopStatus"];

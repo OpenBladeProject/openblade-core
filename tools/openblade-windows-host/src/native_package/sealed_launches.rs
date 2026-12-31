@@ -205,6 +205,12 @@ impl Generation {
 pub(super) struct History {
     /// The launches without a drain record. None of them is ever sealed.
     pub(super) undrained: super::Undrained,
+    /// The launch created last, drained or not.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) latest: Option<Process>,
     /// The processes of the sealed launches.
     pub(super) sealed: BTreeSet<Process>,
     pub(super) foldable: Foldable,
@@ -234,6 +240,11 @@ impl History {
     ) -> io::Result<Self> {
         let mut history = Self {
             undrained: super::Undrained(Vec::new()),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            latest: None,
             sealed: BTreeSet::new(),
             foldable: Foldable::default(),
         };
@@ -276,6 +287,15 @@ impl History {
             } else {
                 history.undrained.add(process);
             }
+        }
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        {
+            let launched = launches.keys().filter_map(|name| key_process(name));
+            let all = history.sealed.iter().copied().chain(launched);
+            history.latest = all.max_by_key(|(_, created)| *created);
         }
         Ok(history)
     }

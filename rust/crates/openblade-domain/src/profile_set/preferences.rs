@@ -6,7 +6,9 @@
 //! this reads the two payloads it admitted.
 
 use super::decode;
-use super::document::{self, CURRENT_SCHEMA, contains_member};
+use super::document::{
+    self, CURRENT_SCHEMA, contains_keyboard_effect_control, contains_zone_control,
+};
 use super::encode;
 use super::json::{self, Json, Malformed};
 use super::lighting;
@@ -191,25 +193,12 @@ pub fn read_preferences_document(
             "The current battery preference document contains a legacy setting.",
         ));
     }
-    if schema < 27
-        && contains_member(
-            body,
-            &[
-                "vaporChamberLightingEnabled",
-                "touchpadStatusIndicatorEnabled",
-            ],
-            |value| !value.is_null(),
-        )
-    {
+    if schema < 27 && contains_zone_control(body) {
         return Err(Invalid::new(
             "Lighting zone controls require profile schema 27.",
         ));
     }
-    if schema < 26
-        && contains_member(body, &["controlsKeyboardEffect"], |value| {
-            *value != Json::Bool(false)
-        })
-    {
+    if schema < 26 && contains_keyboard_effect_control(body) {
         return Err(Invalid::new(
             "Keyboard effect control requires the current lighting-intent schema.",
         ));

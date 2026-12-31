@@ -16,7 +16,7 @@ use openblade_platform_windows::snap_tap::{
             self, ENABLE_INPUT_HOOK, ENUM_INPUT_HOOK, ENUM_TERMINAL_ERROR, HookRecord,
             NOTIFICATION, NOTIFICATION_LENGTH, Purpose, SEND_INPUT, SET_INPUT_HOOK, Stroke,
         },
-        session::RecordFailed,
+        session::{Observer as _, RecordFailed},
         transport::{Check, Fault, Io},
     },
     profile::{PROFILES, Profile},
@@ -25,6 +25,7 @@ use openblade_platform_windows::snap_tap::{
 use super::*;
 use crate::session_native::{
     driver_journal::Features,
+    input_release::{Desktop, desktop_released},
     keyboard_driver::{
         admission::{Endpoint, Failure as AdmissionFailure},
         context::{ActionGuard, Cause, Context, Observer, Outcome, Pump},
@@ -144,6 +145,26 @@ fn every_recorded_pause_decision_matches_managed() {
         count += 1;
     }
     assert_eq!(count, 8 + 64 + 256 + 16);
+}
+
+#[test]
+fn every_recorded_setup_decision_matches_managed() {
+    let mut count = 0;
+    for fields in rows("setup") {
+        let display = (fields[1] != "~").then(|| flag(fields[1]));
+        let read = Cell::new(false);
+        let decision = decide_hook_setup(display, || {
+            read.set(true);
+            flag(fields[2])
+        });
+        assert_eq!(
+            (format!("{decision:?}").as_str(), bit(read.get())),
+            (fields[3], fields[4]),
+            "{fields:?}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 6);
 }
 
 #[test]
@@ -375,6 +396,20 @@ struct Sim {
     windows_closed: Cell<usize>,
     admission_times: Cell<usize>,
     window_open: Cell<bool>,
+    /// The worker's own display state once it registered, `None` until
+    /// Windows reports one.
+    display: Cell<Option<bool>>,
+    display_watched: Cell<bool>,
+    /// The registration's Win32 error.
+    display_error: Cell<Option<u32>>,
+    /// A change that lands after this many of the machine's sleeps.
+    at_sleep: Cell<Option<(usize, Change)>>,
+    sleeps: Cell<usize>,
+    heartbeats: Cell<usize>,
+    /// A change that lands while the first owned hook is recorded.
+    on_record: Cell<Option<Change>>,
+    /// The ownership record's write fails.
+    record_fails: Cell<bool>,
 }
 
 fn strokes(text: &str) -> Vec<Stroke> {
@@ -391,6 +426,7 @@ impl Sim {
         let sim = Rc::new(Self::default());
         sim.foreground.set(WINDOW);
         sim.stop_when_drained.set(true);
+        sim.display.set(Some(true));
         sim.packets.borrow_mut().extend(strokes(keys));
         sim
     }
@@ -417,6 +453,7 @@ impl Sim {
                 .iter()
                 .filter(|request| **request == "set")
                 .count(),
+            ENABLE_INPUT_HOOK => 0,
             _ => usize::MAX,
         }
     }
@@ -468,6 +505,7 @@ impl Io for SimIo {
             return Err(Fault::AdmissionChanged);
         }
         let sim = &self.0;
+        assert!(!sim.window_open.get(), "a driver request inside a window");
         if let Some((kind, index, change)) = sim.before_request.get()
             && kind == code
             && index == sim.earlier_requests(code)
@@ -698,6 +736,21 @@ impl Machine for SimMachine {
         assert!(io.admit() && io.admit());
         Ok(io)
     }
+    fn watch_display(&mut self) -> Result<(), Unavailable> {
+        if let Some(code) = self.sim.display_error.get() {
+            return Err(Unavailable {
+                native_error: Some(code),
+            });
+        }
+        self.sim.display_watched.set(true);
+        Ok(())
+    }
+    fn display_on(&self) -> Option<bool> {
+        self.sim
+            .display
+            .get()
+            .filter(|_| self.sim.display_watched.get())
+    }
     fn keyboard_speed(&mut self) -> Option<u32> {
         Some(31)
     }
@@ -711,6 +764,13 @@ impl Machine for SimMachine {
         let sim = &self.sim;
         sim.now
             .set(sim.now.get() + u64::from(milliseconds) * TICKS_PER_MS);
+        sim.sleeps.set(sim.sleeps.get() + 1);
+        assert!(sim.sleeps.get() < 10_000, "the worker never left its wait");
+        if let Some((sleeps, change)) = sim.at_sleep.get()
+            && sleeps == sim.sleeps.get()
+        {
+            change(sim);
+        }
     }
     fn foreground(&self) -> usize {
         self.sim.foreground.get()
@@ -770,8 +830,10 @@ impl Link for SimLink {
         }
         sim.stop.get()
     }
-    fn heartbeat(&self) {}
-    fn admitting(&self, open: bool) {
+    fn heartbeat(&self) {
+        self.0.heartbeats.set(self.0.heartbeats.get() + 1);
+    }
+    fn progress_window(&self, open: bool) {
         let sim = &self.0;
         sim.window_open.set(open);
         if !open {
@@ -779,7 +841,18 @@ impl Link for SimLink {
         }
     }
     fn record_owned(&self, owned: &[HookRecord]) -> Result<(), RecordFailed> {
-        self.0.owned_records.borrow_mut().push(owned.len());
+        let sim = &self.0;
+        assert!(
+            sim.window_open.get(),
+            "an ownership record outside its window"
+        );
+        if let Some(change) = sim.on_record.take() {
+            change(sim);
+        }
+        if sim.record_fails.get() {
+            return Err(RecordFailed);
+        }
+        sim.owned_records.borrow_mut().push(owned.len());
         Ok(())
     }
     fn enter(&self, _stage: &str, _now_ms: i64) {}
@@ -845,13 +918,15 @@ fn run_on(sim: &Rc<Sim>, product_id: &str, features: Features) -> i32 {
 }
 
 #[test]
-fn every_device_admission_of_a_run_opens_the_supervisor_window() {
+fn every_device_admission_and_ownership_record_opens_the_progress_window() {
     let sim = Sim::new("1E+ 20+ 20- 1E-");
     assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN);
     // The open's two admissions, then the hook sets, sends and clears.
     let admissions = sim.admissions.get();
     assert!(admissions > 2, "{admissions}");
-    assert_eq!(sim.windows_closed.get(), admissions);
+    let records = sim.owned_records.borrow().len();
+    assert_eq!(records, 2);
+    assert_eq!(sim.windows_closed.get(), admissions + records);
     assert_eq!(sim.admission_times.get(), admissions);
     assert!(!sim.window_open.get());
 }
@@ -1006,33 +1081,50 @@ fn the_function_row_is_dropped_on_a_model_without_it() {
     assert_eq!(sim.owned_hooks(Purpose::FunctionRow), 0);
 }
 
+/// Every signal of a link, in order; its records fail when told to.
+#[derive(Default)]
+struct Recorder {
+    seen: RefCell<Vec<String>>,
+    record_fails: bool,
+}
+
+impl Link for Recorder {
+    fn should_stop(&self) -> bool {
+        false
+    }
+    fn heartbeat(&self) {
+        self.seen.borrow_mut().push("heartbeat".to_owned());
+    }
+    fn progress_window(&self, open: bool) {
+        self.seen.borrow_mut().push(format!("window {open}"));
+    }
+    fn record_owned(&self, owned: &[HookRecord]) -> Result<(), RecordFailed> {
+        self.seen
+            .borrow_mut()
+            .push(format!("record {}", owned.len()));
+        if self.record_fails {
+            return Err(RecordFailed);
+        }
+        Ok(())
+    }
+    fn enter(&self, _stage: &str, _now_ms: i64) {}
+    fn hooks_set(&self, count: usize) {
+        self.seen.borrow_mut().push(format!("hooks {count}"));
+    }
+    fn admission(&self, elapsed_ms: i64) {
+        self.seen
+            .borrow_mut()
+            .push(format!("admission {elapsed_ms}"));
+    }
+}
+
 #[test]
 fn a_per_mutation_admission_is_bracketed_by_progress() {
-    struct Recorder(RefCell<Vec<String>>);
-    impl Link for Recorder {
-        fn should_stop(&self) -> bool {
-            false
-        }
-        fn heartbeat(&self) {
-            self.0.borrow_mut().push("heartbeat".to_owned());
-        }
-        fn admitting(&self, open: bool) {
-            self.0.borrow_mut().push(format!("window {open}"));
-        }
-        fn record_owned(&self, _owned: &[HookRecord]) -> Result<(), RecordFailed> {
-            Ok(())
-        }
-        fn enter(&self, _stage: &str, _now_ms: i64) {}
-        fn hooks_set(&self, _count: usize) {}
-        fn admission(&self, elapsed_ms: i64) {
-            self.0.borrow_mut().push(format!("admission {elapsed_ms}"));
-        }
-    }
     let sim = Sim::new("");
-    let link = Recorder(RefCell::new(Vec::new()));
+    let link = Recorder::default();
     let admitted = admit_with_progress(
         || {
-            link.0.borrow_mut().push("admit".to_owned());
+            link.seen.borrow_mut().push("admit".to_owned());
             sim.now.set(sim.now.get() + 7 * TICKS_PER_MS);
             false
         },
@@ -1043,7 +1135,7 @@ fn a_per_mutation_admission_is_bracketed_by_progress() {
     // Progress is signalled before the window closes, so the supervisor
     // never sees a closed window with a stale heartbeat.
     assert_eq!(
-        *link.0.borrow(),
+        *link.seen.borrow(),
         [
             "heartbeat",
             "window true",
@@ -1053,6 +1145,51 @@ fn a_per_mutation_admission_is_bracketed_by_progress() {
             "window false"
         ]
     );
+}
+
+#[test]
+fn an_ownership_record_is_bracketed_by_progress_even_when_it_fails() {
+    let sim = Sim::new("");
+    let machine = SimMachine {
+        sim: sim.clone(),
+        endpoint: Ok(profile("02C6")),
+    };
+    for (record_fails, expected) in [
+        (
+            false,
+            &[
+                "heartbeat",
+                "window true",
+                "record 1",
+                "hooks 1",
+                "heartbeat",
+                "window false",
+            ][..],
+        ),
+        (
+            true,
+            &[
+                "heartbeat",
+                "window true",
+                "record 1",
+                "heartbeat",
+                "window false",
+            ][..],
+        ),
+    ] {
+        let link = Recorder {
+            record_fails,
+            ..Recorder::default()
+        };
+        let mut setup = Setup {
+            machine: &machine,
+            link: &link,
+            clock: &sim,
+        };
+        let hook = protocol::encode_hook(0x1E, Purpose::SnapTap).unwrap();
+        assert_eq!(setup.record_ownership(&[hook]).is_err(), record_fails);
+        assert_eq!(*link.seen.borrow(), expected);
+    }
 }
 
 mod runs;

@@ -6,7 +6,13 @@
 //! - **Proven exit first.** Hook records are touched only after the exact
 //!   worker exited: the supervisor asks it to stop, waits, kills it, and
 //!   gives up with `WorkerDidNotExit` (the journal stays latched) when even
-//!   that is not confirmed.
+//!   that is not confirmed. A worker killed for a stall gets longer to prove
+//!   its exit than one a stop ended, and is killed once.
+//! - **Session display.** The supervisor registers for this session's display
+//!   state before it owns a journal and launches a worker only while the
+//!   display is on, waiting outside the watchdog and the rearm budget. A
+//!   state Windows has not reported yet is not on. A display that turns off
+//!   later never ends a working subscription.
 //! - **Owned hooks only.** Reconciliation clears exactly the records the
 //!   worker evidenced, under the mutation gate, each read back
 //!   (`restore::reconcile_hooks`); evidence shrinks before each clear.
@@ -19,8 +25,9 @@
 //!   produces.
 //! - **Rule-6 rearm.** After any proven, reconciled exit but a clean pause,
 //!   the next worker starts only within the rearm budget, after its backoff
-//!   (five seconds at least after uncertain output), on an active console
-//!   with no key or button down, and once the latch is cleared again.
+//!   (five seconds at least after uncertain output), with the display on, on
+//!   an active console with no key or button down, and once the latch is
+//!   cleared again.
 //!   Failed launches take the same budget and backoff.
 //! - **Recovery.** A same-boot journal is released only by an explicit
 //!   retry, or when its own identified supervisor was terminated and that
@@ -40,8 +47,8 @@ use super::{
     files::Store,
     journal,
     policy::{
-        self, KILL_WAIT_MS, LAUNCH_ATTEMPTS, LAUNCH_RETRY_MS, POLL_MS, RETRY_RELEASE_MS,
-        RearmBudget, Refusal, STOP_WAIT_MS, StopOutcome, UNCERTAIN_OUTPUT_QUIET_MS, Wait,
+        self, LAUNCH_ATTEMPTS, LAUNCH_RETRY_MS, POLL_MS, RETRY_RELEASE_MS, RearmBudget, Refusal,
+        STOP_WAIT_MS, StopOutcome, UNCERTAIN_OUTPUT_QUIET_MS, Wait,
     },
 };
 use crate::session_native::{
@@ -77,6 +84,11 @@ pub(crate) trait Machine {
         endpoint: &Endpoint,
         purpose: Purpose,
     ) -> Result<Self::Guardian, Unavailable>;
+    /// Registers for this session's display state (managed `new
+    /// NativeSubscription()`), which `display_on` reads until the run ends.
+    fn watch_display(&mut self) -> Result<(), Unavailable>;
+    /// The display is on or dimmed, or off; `None` until Windows reports it.
+    fn display_on(&self) -> Option<bool>;
     /// The shared hook-table mutation gate.
     fn enter_gate(&mut self) -> Result<Self::Gate, ()>;
     /// Managed `ReadBootIdentity`: the boot time as round-trip UTC text.
@@ -84,7 +96,7 @@ pub(crate) trait Machine {
     /// Managed `IsLiveSince`: a running process with this id started no
     /// later than `not_after`; an unreadable one cannot be ruled out.
     fn is_live_since(&mut self, process_id: i32, not_after: Ticks) -> bool;
-    /// Managed `SnapTapDriverLoop.AllReleased` (`worker::all_released`):
+    /// Managed `SnapTapDriverLoop.AllReleased` (`input_release::all_released`):
     /// this session's input desktop, read before and after the key scan, and
     /// no key or button down.
     fn all_released(&mut self) -> bool;
@@ -95,19 +107,20 @@ pub(crate) trait Machine {
 /// The worker process side: its signals, job and launches.
 pub(crate) trait Workers {
     type Worker: Worker;
-    /// Managed `WorkerInfrastructure`: the heartbeat, admission, start and
-    /// stop signals, the kill-on-close job and the progress record.
+    /// Managed `WorkerInfrastructure`: the heartbeat, progress window, start
+    /// and stop signals, the kill-on-close job and the progress record.
     fn prepare(&mut self) -> Result<(), Unavailable>;
     /// One launch: on success the worker is in the job, waiting on the start
     /// gate; a child that could not be contained has been ended.
     fn launch(&mut self) -> Result<Self::Worker, Unavailable>;
-    /// Closes the start gate, clears the stop, heartbeat and admission
-    /// signals, and resets the progress record.
+    /// Closes the start gate, clears the stop, heartbeat and progress
+    /// window signals, and resets the progress record.
     fn reset(&mut self);
     fn open_start_gate(&mut self);
     fn request_stop(&mut self);
-    /// The worker's admission window is open.
-    fn admitting(&mut self) -> bool;
+    /// The worker's progress window is open: it is in a per-mutation admission
+    /// or an ownership record, which get the extended heartbeat budget.
+    fn progress_window(&mut self) -> bool;
     /// Consumes a heartbeat, waiting up to `wait_ms` for one.
     fn heartbeat(&mut self, wait_ms: u32) -> bool;
 }
@@ -185,23 +198,24 @@ struct Round<W> {
     worker: Option<W>,
     clean: bool,
     rearming: bool,
+    /// The worker was killed: never again, and its exit was already waited
+    /// for.
+    kill_issued: bool,
 }
 
-/// The wait for a rearm, or (`machine` none) for a failed launch's retry.
-struct Rearm<'a, H, M> {
+/// A wait on the host until `ready` or a stop.
+struct Until<'a, H, F> {
     host: &'a mut H,
-    machine: Option<&'a mut M>,
+    ready: F,
 }
 
-impl<H: Host, M: Machine> Wait for Rearm<'_, H, M> {
+impl<H: Host, F: FnMut() -> bool> Wait for Until<'_, H, F> {
     fn should_stop(&mut self) -> bool {
         self.host.should_stop()
     }
 
     fn ready(&mut self) -> bool {
-        self.machine
-            .as_mut()
-            .is_none_or(|machine| machine.active_console() && machine.all_released())
+        (self.ready)()
     }
 
     fn sleep(&mut self, milliseconds: u32) {
@@ -361,6 +375,9 @@ where
                 if orphaned { RECOVERY } else { ADMISSION },
             ));
         }
+        self.stage = "SessionDisplay";
+        self.machine.watch_display()?;
+        self.stage = "OwnershipJournal";
         // Evidence an earlier process with this id left must not outlive
         // the journal this one is about to own.
         self.store.delete(&evidence::name(self.supervisor))?;
@@ -380,6 +397,7 @@ where
                 worker: None,
                 clean: false,
                 rearming: false,
+                kill_issued: false,
             };
             let next = self.round(
                 &mut round,
@@ -607,11 +625,26 @@ where
 
     /// Managed `StartWorker`: a starved system can fail process creation or
     /// job assignment, so a launch is tried three times, a second apart.
-    fn launch(&mut self) -> Result<W::Worker, Unavailable> {
+    /// The session can go dark during that second too, so each attempt waits
+    /// for the display. `None` when a stop ended the wait: no worker ran.
+    fn launch(&mut self) -> Result<Option<W::Worker>, Unavailable> {
         let mut attempt = 1;
         loop {
+            let Self {
+                machine,
+                host,
+                status,
+                ..
+            } = self;
+            let mut wait = Until {
+                host: &mut **host,
+                ready: || machine.display_on() == Some(true),
+            };
+            if !policy::wait_for_display(&mut wait, || status.publish(State::Paused, None)) {
+                return Ok(None);
+            }
             match self.workers.launch() {
-                Ok(worker) => return Ok(worker),
+                Ok(worker) => return Ok(Some(worker)),
                 Err(error) if attempt >= LAUNCH_ATTEMPTS || self.host.should_stop() => {
                     return Err(error);
                 }
@@ -623,6 +656,10 @@ where
         }
     }
 
+    /// Managed `AwaitRecovery`: a rearm needs the display on, an active
+    /// console session and no key or button down. A failed launch's retry
+    /// (`with_input` false) waits for none of them; `launch` waits for the
+    /// display itself.
     fn rearm(
         &mut self,
         budget: &mut RearmBudget,
@@ -636,9 +673,14 @@ where
             status,
             ..
         } = self;
-        let mut wait = Rearm {
+        let mut wait = Until {
             host: &mut **host,
-            machine: with_input.then_some(&mut **machine),
+            ready: || {
+                !with_input
+                    || machine.display_on() == Some(true)
+                        && machine.active_console()
+                        && machine.all_released()
+            },
         };
         policy::await_recovery(
             budget,
@@ -669,9 +711,14 @@ where
         self.stage = "WorkerLaunch";
         let own_evidence = evidence::name(self.supervisor);
         self.store.delete(&own_evidence)?;
-        let started_at = self.host.now();
         let worker = match self.launch() {
-            Ok(worker) => round.worker.insert(worker),
+            Ok(Some(worker)) => round.worker.insert(worker),
+            Ok(None) => {
+                // Stopped before a launch: no worker passed the gate, and
+                // every earlier worker's hooks are already reconciled.
+                round.clean = true;
+                return Ok(Next::Exit(CLEAN));
+            }
             Err(unavailable) => {
                 // No worker ran, and every earlier worker's hooks are already
                 // reconciled, so only the shared budget and backoff apply.
@@ -682,22 +729,28 @@ where
                 return Err(unavailable.into());
             }
         };
+        // After the wait for the display and before the worker can write
+        // anything: older statuses and evidence are not this worker's.
+        let started_at = self.host.now();
         self.workers.open_start_gate();
         let mut last_heartbeat = self.host.now_ms();
         let mut started = false;
         let mut interrupted = false;
         while worker.exit_code().is_none() {
             // The window flag before the heartbeat: the worker signals before
-            // closing it, so a just-finished admission is always followed by
+            // closing it, so a just-finished operation is always followed by
             // a heartbeat consumed in this same pass.
-            let admitting = self.workers.admitting();
+            let progress_window = self.workers.progress_window();
             if self.workers.heartbeat(POLL_MS) {
                 last_heartbeat = self.host.now_ms();
                 started = true;
             }
             let stop = self.host.should_stop();
-            let timed_out =
-                policy::heartbeat_expired(self.host.now_ms() - last_heartbeat, started, admitting);
+            let timed_out = policy::heartbeat_expired(
+                self.host.now_ms() - last_heartbeat,
+                started,
+                progress_window,
+            );
             if stop || timed_out {
                 interrupted = true;
                 if timed_out {
@@ -706,7 +759,12 @@ where
                 self.workers.request_stop();
                 if worker.wait(STOP_WAIT_MS).is_none() {
                     worker.kill();
-                    if worker.wait(KILL_WAIT_MS).is_none() {
+                    round.kill_issued = true;
+                    if !policy::confirm_killed_exit(
+                        |milliseconds| worker.wait(milliseconds).is_some(),
+                        || self.host.should_stop(),
+                        timed_out && !stop,
+                    ) {
                         let failure = self.observed.clone().unwrap_or_else(|| {
                             policy::failure(
                                 "SuperviseWorker",
@@ -903,16 +961,17 @@ where
     }
 
     /// Managed's `finally` of each round: a worker still running is
-    /// stopped, then killed; a clean round closes the journal, and any
-    /// other round that does not rearm leaves it latched.
+    /// stopped, then killed unless it was already; a clean round closes the
+    /// journal, and any other round that does not rearm leaves it latched.
     fn finish(&mut self, round: &mut Round<W::Worker>, journal: &str) -> Result<(), Unexpected> {
         if let Some(mut worker) = round.worker.take()
+            && !round.kill_issued
             && worker.exit_code().is_none()
         {
             self.workers.request_stop();
             if worker.wait(STOP_WAIT_MS).is_none() {
                 worker.kill();
-                let _ = worker.wait(KILL_WAIT_MS);
+                let _ = worker.wait(policy::KILL_WAIT_MS);
             }
         }
         if round.clean {

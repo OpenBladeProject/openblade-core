@@ -42,8 +42,7 @@ fn written(policy: i32, disclosure: i32) -> [Option<Vec<u8>>; 3] {
     let [profile, _, _] = Model::replay("prior");
     let staged = model.storage().thermal_policy().unwrap();
     assert_eq!(staged, saved(policy, disclosure));
-    let (_, validator) = validator();
-    let Committed { preferences, .. } = committed(&model, &validator).unwrap().unwrap();
+    let Committed { preferences, .. } = committed(&model).unwrap().unwrap();
     let preferences = preferences_document(profile_set::CURRENT_SCHEMA, &preferences);
     let marker = commit_marker(
         profile_set::CURRENT_SCHEMA,
@@ -449,42 +448,6 @@ fn an_unreadable_store_fails_the_request_and_writes_nothing() {
 }
 
 #[test]
-fn an_aggregate_the_service_reader_would_refuse_is_not_changed() {
-    // Managed's comparison keeps a dotless i apart from an I, so the
-    // aggregate another writer stores after the open is valid; a coarser
-    // reader would refuse it once rewritten.
-    let model = Model::seeded(with_policy(MAINTAIN, DISCLOSURE_NOT_REQUIRED));
-    let storage = Storage::open_with(Box::new(model.clone()), SID, coarser).unwrap();
-    let [profile, _, _] = aggregate_with(json!([
-        application(0, "C:\\\u{131}\\Game.exe"),
-        application(1, r"C:\I\Game.exe")
-    ]));
-    let [_, preferences, _] = with_policy(MAINTAIN, DISCLOSURE_NOT_REQUIRED);
-    let marker = preferences::commit_marker(
-        profile_set::CURRENT_SCHEMA,
-        &configuration::digest_hex(&profile),
-        &configuration::digest_hex(&preferences),
-    );
-    for (name, bytes) in NAMES.into_iter().zip([profile, preferences, marker]) {
-        model.bytes.lock().unwrap().insert(name.into(), bytes);
-    }
-    let before = model.snapshot();
-
-    assert_eq!(
-        storage.save_thermal_policy(SET_STRICT).unwrap(),
-        PolicySave::Rejected(PREFERENCES_UNREADABLE.into())
-    );
-
-    assert_eq!(model.snapshot(), before);
-    assert_eq!(model.writes.load(Ordering::Acquire), 0);
-    assert!(!storage.pending());
-    assert_eq!(
-        storage.thermal_policy().unwrap(),
-        saved(MAINTAIN, DISCLOSURE_NOT_REQUIRED)
-    );
-}
-
-#[test]
 fn an_aggregate_below_schema_16_migrates_to_maintain_with_the_disclosure_pending() {
     let mut checked = 0;
     let mut survived = 0;
@@ -563,12 +526,15 @@ fn defaults_are_not_written_beside_a_leftover_record() {
         let model = Model::default();
         let left = BTreeMap::from([(name.to_owned(), b"{}".to_vec())]);
         *model.bytes.lock().unwrap() = left.clone();
-        let _ = Storage::open_account(
+        let opened = Storage::open_account(
             Box::new(model.clone()),
             SID,
             str::eq_ignore_ascii_case,
             || panic!("{name}: no default is due"),
         );
+        // The record is a configuration that can't be used, which opens for
+        // the status.
+        assert_eq!(opened.is_ok_and(|store| store.refused()), name == RECORD);
         assert_eq!(model.snapshot(), left, "{name}");
         assert_eq!(model.writes.load(Ordering::Acquire), 0, "{name}");
     }

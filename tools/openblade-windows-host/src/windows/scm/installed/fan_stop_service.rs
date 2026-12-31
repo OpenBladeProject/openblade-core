@@ -389,11 +389,13 @@ impl Service {
     /// its supply: Fan Stop evidence, an available backend, nothing owned
     /// or blocking ordinary writes, and the Service not ending.
     fn stop_possible(&self) -> bool {
+        self.hold.evident() && self.stop_unowned()
+    }
+
+    /// `stop_possible` apart from the evidence.
+    fn stop_unowned(&self) -> bool {
         let view = self.guardian.view();
-        view.backend_available
-            && self.hold.evident()
-            && !view.blocks_ordinary_thermal_writes()
-            && !self.continuity.ended()
+        view.backend_available && !view.blocks_ordinary_thermal_writes() && !self.continuity.ended()
     }
 
     /// The supply `canStop` projects a Stop on: battery when Windows says
@@ -526,6 +528,9 @@ struct Captured<'a> {
     runtime: &'a Runtime,
     reader: &'a ReadSource,
     pair: Option<(&'a str, u32)>,
+    /// An Automatic request reads no saved setting, so a refused saved
+    /// configuration never keeps it from handing an owned Stop back.
+    automatic: bool,
     last: Cell<Option<(Instant, bool)>>,
 }
 
@@ -535,6 +540,7 @@ impl<'a> Captured<'a> {
             runtime,
             reader,
             pair,
+            automatic: false,
             last: Cell::new(None),
         }
     }
@@ -556,9 +562,13 @@ impl<'a> Captured<'a> {
     /// [`CAPTURE_REUSE`]. Only fatal admission evidence is an error.
     fn capture(&self) -> io::Result<Option<PairCapture>> {
         let now = Instant::now();
+        let take = if self.automatic {
+            Runtime::capture_status
+        } else {
+            Runtime::capture
+        };
         let captured = match self.pair {
-            Some((sid, session)) => match self.runtime.capture(sid, session, self.reader.custody())
-            {
+            Some((sid, session)) => match take(self.runtime, sid, session, self.reader.custody()) {
                 Ok((storage, fresh)) => fresh.authorize().is_some().then_some((storage, fresh)),
                 Err(error) if is_fatal_admission(&error) => {
                     self.last.set(Some((now, false)));
@@ -937,10 +947,15 @@ impl Runtime {
         let entry = match self.capture(sid, caller.session, reader.custody()) {
             Ok(captured) => Some(captured),
             Err(error) if is_fatal_admission(&error) => return Err(error),
+            // An Automatic request still hands an owned Stop back.
+            Err(error) if stop && is_configuration_refused(&error) => {
+                self.publish_refusal(reader, (sid, caller.session), &error);
+                return Ok(Outcome::blocked(QUARANTINE_BLOCKED));
+            }
             Err(error) => {
                 #[cfg(feature = "service-profile-triggers-v1")]
                 if is_competing_controller(&error) {
-                    self.drop_for_controller(sid, caller.session);
+                    self.drop_for_controller(sid, caller.session, &error);
                 }
                 let _ = error;
                 None
@@ -974,7 +989,10 @@ impl Runtime {
         }
         let context = Request {
             service,
-            captured: Captured::new(self, reader, Some((sid, caller.session))),
+            captured: Captured {
+                automatic: !stop,
+                ..Captured::new(self, reader, Some((sid, caller.session)))
+            },
             entry,
             status,
             deadline,
@@ -1373,10 +1391,25 @@ impl Runtime {
         store: &Storage,
         fresh: &dyn Fresh,
     ) -> bool {
+        self.fan_stop_service()
+            .is_some_and(|service| service.stop_possible())
+            && self.fan_stop_would_stop(projected, store, fresh)
+    }
+
+    /// `fan_stop_can_stop` apart from the Fan Stop evidence, which a status
+    /// may show clients from its last completed observation
+    /// (`Snapshot::with_retained_fan_stop_offer`). It admits nothing.
+    pub(super) fn fan_stop_would_stop(
+        &self,
+        projected: &Snapshot,
+        store: &Storage,
+        fresh: &dyn Fresh,
+    ) -> bool {
         let Some(service) = self.fan_stop_service() else {
             return false;
         };
-        service.stop_possible()
+        service.stop_unowned()
+            && !store.refused()
             && !store.pending()
             && projected
                 .confirmed_preset()

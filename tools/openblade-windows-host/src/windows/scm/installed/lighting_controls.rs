@@ -25,7 +25,9 @@ use super::stream::ticks;
 use super::*;
 use crate::{
     discovery::performance::StepTarget,
-    installed::readiness::thermal_storage::{Foreground, PreferencesSave, QUARANTINE_BLOCKED},
+    installed::readiness::thermal_storage::{
+        Foreground, PreferencesSave, QUARANTINE_BLOCKED, is_configuration_refused,
+    },
     service_status::LIGHTING_PERSISTENT,
 };
 use openblade_domain::profile_set::LightingSettings;
@@ -205,7 +207,12 @@ impl Runtime {
                 // refuses it before the store.
                 #[cfg(feature = "service-lighting-restore-v1")]
                 self.yield_on_refusal(reader, (&sid, caller.session), &error)?;
-                return done(unavailable(&error));
+                return done(self.refused_capture(
+                    reader,
+                    (&sid, caller.session),
+                    UNAVAILABLE,
+                    &error,
+                ));
             }
         };
         fresh.verify_health()?;
@@ -234,7 +241,6 @@ impl Runtime {
             self.retire_at_boundary();
         }
         let application = self.foreground(&sid, caller.session);
-        let claim = self.lighting.claim();
         let permit = LightingPermit::new(
             self,
             fresh,
@@ -248,6 +254,9 @@ impl Runtime {
                 desired: Mutex::new(None),
             }),
         );
+        let claim = self
+            .lighting
+            .claim(self.doubt_at(None, false), Some(permit.clone()));
         let result = reader.mutate(permit.clone(), deadline).await;
         verify_retained_failure(&self.fatal)?;
         if let Err(error) = result
@@ -397,6 +406,7 @@ impl Runtime {
         let (storage, fresh) = match self.capture_intent(sid, caller.session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) if is_configuration_refused(&error) => return refused(QUARANTINE_BLOCKED),
             Err(_) => return refused(RATE_UNAVAILABLE),
         };
         fresh.verify_health()?;
