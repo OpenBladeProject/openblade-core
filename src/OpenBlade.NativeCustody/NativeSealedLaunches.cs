@@ -15,7 +15,7 @@ internal static class NativeSealedLaunches
     internal const int MaximumFiles = 2048;
     private const string Header = "OpenBlade.NativeDrainedLaunches.v1";
     private const string Ending = "Drained ";
-    private const int MaximumLaunches = 64;
+    internal const int MaximumLaunches = 64;
 
     internal static int? Number(string name) => NativeSealedFileName.Number(name, "launches-");
 

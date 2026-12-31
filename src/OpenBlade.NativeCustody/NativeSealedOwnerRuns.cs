@@ -17,7 +17,7 @@ internal static class NativeSealedOwnerRuns
     internal const int MaximumFiles = 2048;
     private const string Header = "OpenBlade.NativeOwnerRuns.v1";
     private const string Prefix = "owner-runs-";
-    private const int MaximumRuns = 64;
+    internal const int MaximumRuns = 64;
     // How a closed run ended, and the phases of its records: it retired, or it
     // never became Active and is its reservation alone.
     private static string[]? Phases(string ending) => ending switch
