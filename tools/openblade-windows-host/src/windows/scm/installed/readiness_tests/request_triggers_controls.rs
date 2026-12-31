@@ -951,15 +951,14 @@ async fn only_a_control_the_laptop_has_is_applied() {
     // Function key alone is a firmware control; the host manages Gaming Mode.
     status["capabilities"]["oneShotLaptopControls"] = json!([1]);
     status["capabilities"]["hostManagedLaptopControls"] = json!([2]);
-    let mut behaviors = vec![(saved.clone(), 2, synchronized(UNAVAILABLE))];
-    behaviors.push((
-        LaptopBehavior {
-            startup_animation_enabled: None,
-            ..saved
-        },
-        1,
-        applied("function key setting was"),
-    ));
+    let without_startup = LaptopBehavior {
+        startup_animation_enabled: None,
+        ..saved
+    };
+    let behaviors = [
+        (saved, 2, synchronized(UNAVAILABLE)),
+        (without_startup, 1, applied("function key setting was")),
+    ];
     let status: Snapshot = serde_json::from_value(status).unwrap();
     for (saved, expected, reply) in behaviors {
         set_firmware(&rig, AC);
