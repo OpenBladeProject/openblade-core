@@ -88,12 +88,13 @@ public sealed partial class ServiceControlRuntimeTests
     // left behind first when recoveringManagedRun is set.
     private async Task<(TestContext Context, FixedUserConfigurationRepository Repository)> StartProductionHandbackAsync(
         NativeHandbackStore? store, ConfirmedDeviceState confirmed, PowerSource powerSource = PowerSource.PluggedIn,
-        bool recoveringManagedRun = false, Action<TestContext>? arrange = null, HeldBackends? backends = null, ProfileSet? profiles = null)
+        bool recoveringManagedRun = false, Action<TestContext>? arrange = null, HeldBackends? backends = null, ProfileSet? profiles = null,
+        KeyboardLightingControlMode lightingControl = KeyboardLightingControlMode.OpenBlade)
     {
         var repository = new FixedUserConfigurationRepository(
             new BatteryConfiguration(
                 profiles ?? ProfileDefaults.CreateSafeDefaults(),
-                new BatteryAutomationPreferences(ProtectionEnabled: true),
+                new BatteryAutomationPreferences(ProtectionEnabled: true) { KeyboardLightingControlMode = lightingControl },
                 Recovered: false),
             PersistentOverrideState.Empty,
             directory);

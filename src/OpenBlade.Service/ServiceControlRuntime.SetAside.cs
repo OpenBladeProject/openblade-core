@@ -127,10 +127,10 @@ public sealed partial class ServiceControlRuntime
     // confirmation rules hold it. Storing the end afterwards would hide changes
     // that were sent behind a hold, and the next click would send them again.
     //
-    // Once the end is stored, the user has asked for the settings: a client that
-    // goes away (request) no longer stops them, only the Service's own stop
-    // does. Settings that then fail wait for the user while this Service runs. The
-    // stored end stands, so after a clean stop the next start applies the saved
+    // Once the end is stored, a cancelled request no longer stops the settings, only
+    // the Service's own stop does. Over the pipe the two are the same: a client that
+    // goes away cancels nothing. Settings that then fail wait for the user while this
+    // Service runs. The stored end stands, so after a clean stop the next start applies the saved
     // settings as every start does.
     public async Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
         Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop)
@@ -208,13 +208,18 @@ public sealed partial class ServiceControlRuntime
         {
             startupProfileReconciliationPending = false;
         }
-        if (applied.FullyApplied) { return applied.ToOperationResult(); }
+        // A control this laptop does not offer owes nothing, and neither does lighting that
+        // the user gave to Windows. One that is offered and could not be read stays a failure.
+        DeviceCapabilities? capabilities = applied.Subsystems?.Capabilities;
+        applied = applied.OwedOnly(subsystem => SavedSettingsScope.Offers(capabilities, subsystem) != false
+            && !(subsystem == DeviceSubsystem.Lighting && IsKeyboardLightingDelegated));
         pendingTransitionContinuation = null;
         if (applied.Subsystems?.Results.Lighting.Status is not (ControlResultStatus.Applied or ControlResultStatus.Unchanged))
         {
             pendingLightingRestore = null;
             pendingLightingRestoreFromLifecycle = false;
         }
+        if (applied.FullyApplied) { return applied.ToOperationResult(); }
         return new(ControlOperationStatus.Failed, $"{SetAsideEndedUnapplied} {WithoutPromises(applied)}");
     }
 

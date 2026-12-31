@@ -334,8 +334,9 @@ public interface IServiceControlRuntime : IServiceDiagnosticState
             new ControlOperationResult(ControlOperationStatus.Blocked,
                 "Experimental write recovery is unavailable."));
 
-    // A client that goes away (token) stops this only until its end is stored. After
-    // that only the service's own stop does (serviceStop).
+    // A cancelled request (token) stops this only until its end is stored. After that
+    // only the service's own stop does (serviceStop). Over the pipe both are that
+    // stop: a client that goes away cancels no request.
     Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
         Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop) => Task.FromResult(
             new ControlOperationResult(ControlOperationStatus.Blocked,
@@ -17438,16 +17439,12 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 preserveObservedExternalChanges
                     ? GetCoupledAutomaticWriteExclusions()
                     : pendingWriteConfirmations.GetWriteExclusions());
-            if (confirmed.HyperBoostActive != false)
-            {
-                // Unknown activity is excluded exactly like active HyperBoost.
-                // Owned Battery transitions exit HyperBoost before
-                // reaching this resolver. Preserve every other active session:
-                // unowned state is advisory-only, and external-power transitions do
-                // not issue an implicit thermal write.
-                exclusions.Add(DeviceSubsystem.Performance);
-                exclusions.Add(DeviceSubsystem.Fans);
-            }
+            // Owned Battery transitions exit HyperBoost before
+            // reaching this resolver. Preserve every other active session:
+            // unowned state is advisory-only, and external-power transitions do
+            // not issue an implicit thermal write.
+            exclusions.UnionWith(DeviceSubsystemOrder.Default.Where(subsystem => SavedSettingsScope.KeepsCurrent(
+                subsystem, confirmed.HyperBoostActive, preferences.KeyboardLightingControlMode)));
             if (!ConfigurationIsAdmitted)
             {
                 exclusions.Add(DeviceSubsystem.Performance);
@@ -17458,7 +17455,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             {
                 exclusions.Add(DeviceSubsystem.Lighting);
             }
-            if (IsKeyboardLightingDelegated || experimentalLightingResumeAwaitingRequest)
+            if (experimentalLightingResumeAwaitingRequest)
             {
                 exclusions.Add(DeviceSubsystem.Lighting);
             }
@@ -17798,8 +17795,17 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             requests.Add(new(OneShotLaptopControl.StartupAnimation, Enabled: startup));
         }
         var failures = new List<string>();
+        var unoffered = new List<string>();
         bool confirmedWrite = false;
         bool attemptedWrite = false;
+        LaptopControlBatchOutcome Outcome(bool stop)
+        {
+            LaptopControlBatchOutcome From(string[] failed) => new(!stop && failed.Length == 0, stop, confirmedWrite, attemptedWrite,
+                failed.Length == 0 ? null
+                : stop ? string.Join(" ", failed)
+                : $"Laptop behavior could not be synchronized: {string.Join(" ", failed)}");
+            return From([.. failures]) with { OfferedOnly = From([.. failures.Except(unoffered)]) };
+        }
         foreach (ApplyOneShotLaptopControl requested in requests)
         {
             // Host-managed Gaming Mode is a Session Agent preference, not firmware state.
@@ -17810,6 +17816,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             if (capabilities?.OneShotLaptopControls.Contains(requested.Control) != true)
             {
                 failures.Add($"{requested.Control} is unsupported.");
+                // Capabilities that were not read rule nothing out.
+                if (SavedSettingsScope.Offers(capabilities, DeviceSubsystem.Performance) is not null) { unoffered.Add(failures[^1]); }
                 continue;
             }
             ServiceStatusSnapshot current = GetStatus();
@@ -17839,11 +17847,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             }
             if (outcome.StopFurtherWrites)
             {
-                return new(false, true, confirmedWrite, attemptedWrite, string.Join(" ", failures));
+                return Outcome(stop: true);
             }
         }
-        return new(failures.Count == 0, false, confirmedWrite, attemptedWrite,
-            failures.Count == 0 ? null : $"Laptop behavior could not be synchronized: {string.Join(" ", failures)}");
+        return Outcome(stop: false);
     }
     private static ConfirmedDeviceState MergeScopedReadback(
         DeviceSubsystem subsystem,

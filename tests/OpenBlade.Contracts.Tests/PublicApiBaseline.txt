@@ -3204,6 +3204,10 @@ type sealed class OpenBlade.Contracts.Rz090581CapabilityDiagnostics
   property System.Byte MiniLedPanelResolutionRaw { get; init; }
   property System.Byte SkuHardwareConfigurationRaw { get; init; }
   property System.Collections.Generic.IReadOnlyList<System.Byte> ThermalFanIds { get; init; }
+type static class OpenBlade.Contracts.SavedSettingsScope
+  method static System.Boolean Changes(OpenBlade.Contracts.ServiceStatusSnapshot status, OpenBlade.Contracts.DeviceSubsystem subsystem)
+  method static System.Boolean KeepsCurrent(OpenBlade.Contracts.DeviceSubsystem subsystem, System.Nullable<System.Boolean> hyperBoostActive, OpenBlade.Contracts.KeyboardLightingControlMode lightingControl)
+  method static System.Nullable<System.Boolean> Offers(OpenBlade.Contracts.DeviceCapabilities capabilities, OpenBlade.Contracts.DeviceSubsystem subsystem)
 type sealed class OpenBlade.Contracts.SequenceLightingParameters
   base OpenBlade.Contracts.LightingEffectParameters
   interface System.IEquatable<OpenBlade.Contracts.SequenceLightingParameters>

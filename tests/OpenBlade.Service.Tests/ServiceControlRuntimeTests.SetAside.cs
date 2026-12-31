@@ -79,7 +79,8 @@ public sealed partial class ServiceControlRuntimeTests
     // ServiceComposition wires it.
     private async Task<(TestContext Context, List<string> Calls)> StartHeldAsync(
         Action<TestContext>? arrange = null, ConfirmedDeviceState? left = null, bool cleanStop = false,
-        bool ownDevices = true, NativeHandbackStore? store = null, ProfileSet? profiles = null)
+        bool ownDevices = true, NativeHandbackStore? store = null, ProfileSet? profiles = null,
+        KeyboardLightingControlMode lightingControl = KeyboardLightingControlMode.OpenBlade)
     {
         Directory.CreateDirectory(directory);
         File.Delete(Path.Combine(directory, "service-running.json"));
@@ -98,13 +99,18 @@ public sealed partial class ServiceControlRuntimeTests
             };
             arrange?.Invoke(context);
             context.Provider.Device = Recorder<IBladeDevice>.Over(context.Device, calls);
-        }, backends: ownDevices ? backends : null, profiles: profiles);
+        }, backends: ownDevices ? backends : null, profiles: profiles, lightingControl: lightingControl);
         return (context, calls);
     }
 
     private static Task<ControlOperationResult> ApplySettingsAsync(
         TestContext context, Func<bool>? controls = null, CancellationToken client = default, CancellationToken serviceStop = default) =>
         context.Runtime.ApplySettingsAfterSetAsideAsync(controls ?? (() => true), client, serviceStop);
+
+    // 25 of the supported laptops have no battery protection, so nothing reads it.
+    private Task<(TestContext Context, List<string> Calls)> StartHeldWithoutChargeLimitsAsync() => StartHeldAsync(
+        context => context.Device.Capabilities = context.Device.Capabilities with { ChargeLimits = new HashSet<int>() },
+        LeftBehind with { Battery = null });
 
     private void AssertOnlyRead(TestContext context, List<string> calls)
     {
@@ -123,12 +129,14 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Empty(status.UnconfirmedWrites);
     }
 
-    [Fact]
-    public async Task SetAside_NothingIsWrittenOnAnyAutomaticPathOrAtASecondStart()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SetAside_NothingIsWrittenOnAnyAutomaticPathOrAtASecondStart(bool chargeLimits)
     {
         for (int start = 0; start < 2; start++)
         {
-            (TestContext context, List<string> calls) = await StartHeldAsync();
+            (TestContext context, List<string> calls) = chargeLimits ? await StartHeldAsync() : await StartHeldWithoutChargeLimitsAsync();
             ServiceStatusSnapshot first = context.Runtime.GetStatus();
             Assert.Equal((FanMode.Fixed, PerformancePreset.Turbo), (first.ConfirmedState!.Fans, first.ConfirmedState.Performance));
             Assert.Equal(SetAsideHold.Message, first.Message);
@@ -357,10 +365,12 @@ public sealed partial class ServiceControlRuntimeTests
     private static Task<ControlOperationResult> SetFansAutomaticAsync(TestContext context) =>
         context.Runtime.SetFanControlOverrideAsync(new(FanMode.Automatic, OverrideLifetime.Persistent), null, () => true, default);
 
-    [Fact]
-    public async Task SetAside_SetFansToAutomaticIsOneCommandAndTheHoldStays()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SetAside_SetFansToAutomaticIsOneCommandAndTheHoldStays(bool chargeLimits)
     {
-        (TestContext context, _) = await StartHeldAsync();
+        (TestContext context, _) = chargeLimits ? await StartHeldAsync() : await StartHeldWithoutChargeLimitsAsync();
         await ActivateAndTickAsync(context);
         context.Provider.Device = context.Device;
 
@@ -463,6 +473,82 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.DoesNotContain("deferred", applied.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("paused", applied.Message, StringComparison.Ordinal);
         Assert.Equal((0, 0), (SetterCalls(context).Item1, SetterCalls(context).Item2));
+    }
+
+    // A control this laptop does not offer owes nothing, and neither does lighting that
+    // Windows controls. The answer does not name it, and the rest is applied.
+    [Theory]
+    [InlineData("no charge limits", "Battery")]
+    [InlineData("Windows lighting", "ighting")]
+    [InlineData("no Gaming mode", "Gaming")]
+    public async Task SetAside_ApplyOwesNothingForWhatItCannotChange(string missing, string unnamed)
+    {
+        bool windows = missing == "Windows lighting";
+        ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
+        if (missing == "no Gaming mode")
+        {
+            profiles = profiles with { PluggedIn = profiles.PluggedIn with { LaptopBehavior = LaptopBehaviorProfileSettings.Unconfigured() with { GamingModeEnabled = true } } };
+        }
+        (TestContext context, _) = missing == "no charge limits" ? await StartHeldWithoutChargeLimitsAsync()
+            : await StartHeldAsync(profiles: profiles, lightingControl: windows ? KeyboardLightingControlMode.WindowsDynamicLighting : default);
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+
+        ControlOperationResult applied = await ApplySettingsAsync(context);
+
+        Assert.True(applied.Status == ControlOperationStatus.Applied, applied.Message);
+        Assert.DoesNotContain(unnamed, applied.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Performance", applied.Message, StringComparison.Ordinal);
+        Assert.Equal(applied.Message, context.Runtime.GetStatus().Message);
+        ServiceStatusSnapshot status = context.Runtime.GetStatus();
+        Assert.Equal((status.DesiredState.Performance.Value, status.DesiredState.Fans.Value),
+            (context.Device.ConfirmedState.Performance, context.Device.ConfirmedState.Fans));
+        Assert.Equal((missing != "no charge limits", !windows), (SetterCalls(context).Battery > 0, SetterCalls(context).Lighting > 0));
+        int writes = context.Device.TotalSetterCalls;
+        await ActivateAndTickAsync(context);
+        Assert.Equal(writes, context.Device.TotalSetterCalls);
+    }
+
+    // Offered and unread, or not even known to be offered, is no reason to call it applied.
+    [Theory]
+    [InlineData("battery unread", "Battery")]
+    [InlineData("lighting not read", "Lighting")]
+    [InlineData("capabilities not read", "Performance")]
+    public async Task SetAside_ApplyFailsForWhatItCouldNotRead(string missing, string named)
+    {
+        (TestContext context, _) = await StartHeldAsync();
+        await ActivateAndTickAsync(context);
+        context.Provider.Device = context.Device;
+        if (missing == "battery unread") { context.Device.ConfirmedState = context.Device.ConfirmedState with { Battery = null }; }
+        else
+        {
+            context.Device.Capabilities = missing == "capabilities not read" ? DeviceCapabilities.Unavailable()
+                : context.Device.Capabilities with { LightingEffects = new HashSet<LightingEffect>() };
+        }
+
+        ControlOperationResult applied = await ApplySettingsAsync(context);
+
+        Assert.Equal(ControlOperationStatus.Failed, applied.Status);
+        Assert.StartsWith(SetAsideEndedUnapplied, applied.Message, StringComparison.Ordinal);
+        Assert.Contains(named, applied.Message, StringComparison.Ordinal);
+    }
+
+    // The rule reads "none" as "not offered" only where that is a fact about the model.
+    [Fact]
+    public void SetAside_EverySupportedModelOffersAllButBatteryProtection()
+    {
+        Assert.All(ExperimentalBladeModels.All, model =>
+        {
+            DeviceCapabilities offered = ExperimentalBladePort.CreateCapabilities(model, enabled: true);
+            Assert.True(SavedSettingsScope.Offers(offered, DeviceSubsystem.Performance));
+            Assert.True(SavedSettingsScope.Offers(offered, DeviceSubsystem.Fans));
+            Assert.True(SavedSettingsScope.Offers(offered, DeviceSubsystem.Lighting));
+            Assert.Equal(offered.ChargeLimits.Count > 0, SavedSettingsScope.Offers(offered, DeviceSubsystem.Battery));
+            // Paused controls report less, which says nothing about the model.
+            Assert.All(Enum.GetValues<DeviceSubsystem>(), subsystem => Assert.NotEqual(
+                false, SavedSettingsScope.Offers(ExperimentalBladePort.CreateCapabilities(model, enabled: false), subsystem)));
+        });
+        Assert.All(Enum.GetValues<DeviceSubsystem>(), subsystem => Assert.Null(SavedSettingsScope.Offers(DeviceCapabilities.Unavailable(), subsystem)));
     }
 
     // The fans may be Automatic or not. Nothing is sent again without a click,

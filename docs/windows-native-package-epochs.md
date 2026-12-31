@@ -1457,7 +1457,10 @@ and the Dashboard then shows both actions inside its notice, the fans first. The
 other pages and the quick controls show the reason and name the Dashboard. Check
 current state stays, because the user has to see how the fans are set. The
 notice says how the fans read, what Apply my settings changes, and that HyperBoost
-keeps the performance mode and the fans while it is on. A click sends one request.
+keeps the performance mode and the fans while it is on. The Service and the app take
+from one rule (`SavedSettingsScope`) what Apply changes: nothing that this laptop
+does not offer, no performance mode or fans while HyperBoost is on or unread, and no
+keyboard lighting while Windows Dynamic Lighting controls it. A click sends one request.
 Nothing repeats it: the app shows the Service's answer, or says that it got none.
 The app's view permits nothing, because the Service checks every request itself.
 
@@ -1470,7 +1473,9 @@ another ID, means that the hold stands.
 Everything that can refuse **Apply my settings** comes before that file. After it,
 a client that disconnects does not stop the change; only the Service's own stop
 does. If the settings then fail, the hold is still over and the answer asks the
-user to check the settings and choose again any that did not apply. While that
+user to check the settings and choose again any that did not apply. A control that
+this laptop does not offer is no failure and is not named, and neither is lighting
+that Windows controls. One that is offered and could not be read is a failure. While that
 Service runs, it does not try them again. After a clean stop the next start
 applies the saved settings, as every start does.
 

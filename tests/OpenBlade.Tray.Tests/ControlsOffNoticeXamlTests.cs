@@ -75,7 +75,11 @@ public sealed class ControlsOffNoticeXamlTests
             ["{x:Bind ViewModel.SetAsideFansToAutomaticCommand}", "{x:Bind ViewModel.ApplySettingsAfterSetAsideCommand}"],
             buttons.Select(button => Attribute(button, "Command")));
         Assert.All(buttons, button => Assert.Equal("{StaticResource AppCommandButtonStyle}", Attribute(button, "Style")));
-        Assert.Equal("{x:Bind ViewModel.ShowSetAsideFansAction, Mode=OneWay}", Attribute(buttons[0], "Visibility"));
+        Assert.Equal("{x:Bind ViewModel.ShowSetAsideFansAction, Mode=OneWay}", Attribute(buttons[0].Parent!, "Visibility"));
+        // Each button has the progress ring of its own action beside it.
+        Assert.Equal(
+            ["{x:Bind ViewModel.IsSetAsideFansActionInProgress, Mode=OneWay}", "{x:Bind ViewModel.IsSetAsideApplyInProgress, Mode=OneWay}"],
+            buttons.Select(button => Attribute(Assert.Single(button.Parent!.Elements(), element => element.Name.LocalName == "ProgressRing"), "IsActive")));
         Assert.Equal(2, new[] { "MainWindow.xaml", "TrayDashboardWindow.xaml" }.Sum(file => CanonicalLocalizedXaml.Load(file)
             .Descendants().Count(element => Attribute(element, "Command")?.Contains("SetAside", StringComparison.Ordinal) == true)));
 
@@ -94,6 +98,8 @@ public sealed class ControlsOffNoticeXamlTests
             Assert.Equal("Wrap", Attribute(text, "TextWrapping"));
         });
         Assert.Equal("{x:Bind ViewModel.ShowSetAsideHyperBoost, Mode=OneWay}", Attribute(texts[^1], "Visibility"));
+        // The heading ends with "including:", so it does not stand without the list.
+        Assert.All(texts[1..3], text => Assert.Equal("{x:Bind ViewModel.ShowSetAsideSettings, Mode=OneWay}", Attribute(text, "Visibility")));
     }
 
     private static void AssertNotice(XElement notice, string shown, string text)

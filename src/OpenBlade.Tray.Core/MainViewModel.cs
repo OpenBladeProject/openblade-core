@@ -3960,6 +3960,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         if (active)
         {
             NotifyMainDashboardTelemetryValuesChanged();
+            NotifyComputed(nameof(SetAsideFansText), SetAsideFansText);
             Notify(nameof(ShowDashboardLiveReadings));
             Notify(nameof(LiveReadingsRefreshToolTip));
         }

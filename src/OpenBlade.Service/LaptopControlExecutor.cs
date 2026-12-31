@@ -27,7 +27,12 @@ internal sealed record LaptopControlApplyOutcome(
     bool WriteAttempted = false);
 
 internal sealed record LaptopControlBatchOutcome(
-    bool FullyApplied, bool StopFurtherWrites, bool AnyConfirmedWrites, bool AnyWritesAttempted, string? Message);
+    bool FullyApplied, bool StopFurtherWrites, bool AnyConfirmedWrites, bool AnyWritesAttempted, string? Message)
+{
+    // The same result without the controls this laptop does not offer.
+    internal LaptopControlBatchOutcome OfferedOnly { get => offeredOnly ?? this; init => offeredOnly = value; }
+    private readonly LaptopControlBatchOutcome? offeredOnly;
+}
 
 internal sealed class LaptopControlExecutor
 {

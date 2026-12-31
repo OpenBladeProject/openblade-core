@@ -3142,18 +3142,30 @@
                                            Text="{x:Bind ViewModel.SetAsideFansText, Mode=OneWay}"
                                            Style="{StaticResource AppBodyTextStyle}"
                                            TextWrapping="Wrap" />
-                                <Button x:Name="SetAsideFansButton"
-                                        Content="{CustomResource MainWindow_SetAsideFansButton.Content}"
-                                        Style="{StaticResource AppCommandButtonStyle}"
-                                        Command="{x:Bind ViewModel.SetAsideFansToAutomaticCommand}"
-                                        Visibility="{x:Bind ViewModel.ShowSetAsideFansAction, Mode=OneWay}" />
+                                <Grid ColumnSpacing="12"
+                                      Visibility="{x:Bind ViewModel.ShowSetAsideFansAction, Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="SetAsideFansButton"
+                                            Content="{CustomResource MainWindow_SetAsideFansButton.Content}"
+                                            Style="{StaticResource AppCommandButtonStyle}"
+                                            Command="{x:Bind ViewModel.SetAsideFansToAutomaticCommand}" />
+                                    <ProgressRing Grid.Column="1"
+                                                  Style="{StaticResource FirmwareProgressRingStyle}"
+                                                  IsActive="{x:Bind ViewModel.IsSetAsideFansActionInProgress, Mode=OneWay}"
+                                                  Visibility="{x:Bind ViewModel.IsSetAsideFansActionInProgress, Mode=OneWay}" />
+                                </Grid>
                                 <TextBlock Text="{CustomResource MainWindow_SetAsideSettingsText.Text}"
                                            Style="{StaticResource AppBodyTextStyle}"
                                            TextWrapping="Wrap"
+                                           Visibility="{x:Bind ViewModel.ShowSetAsideSettings, Mode=OneWay}"
                                            Margin="0,8,0,0" />
                                 <TextBlock Text="{x:Bind ViewModel.SetAsideSettingsText, Mode=OneWay}"
                                            Style="{StaticResource AppBodyTextStyle}"
-                                           TextWrapping="Wrap" />
+                                           TextWrapping="Wrap"
+                                           Visibility="{x:Bind ViewModel.ShowSetAsideSettings, Mode=OneWay}" />
                                 <TextBlock Text="{x:Bind ViewModel.SetAsideHyperBoostText}"
                                            Style="{StaticResource AppBodyTextStyle}"
                                            TextWrapping="Wrap"
@@ -3169,8 +3181,8 @@
                                             Command="{x:Bind ViewModel.ApplySettingsAfterSetAsideCommand}" />
                                     <ProgressRing Grid.Column="1"
                                                   Style="{StaticResource FirmwareProgressRingStyle}"
-                                                  IsActive="{x:Bind ViewModel.IsSetAsideActionInProgress, Mode=OneWay}"
-                                                  Visibility="{x:Bind ViewModel.IsSetAsideActionInProgress, Mode=OneWay}" />
+                                                  IsActive="{x:Bind ViewModel.IsSetAsideApplyInProgress, Mode=OneWay}"
+                                                  Visibility="{x:Bind ViewModel.IsSetAsideApplyInProgress, Mode=OneWay}" />
                                 </Grid>
                             </StackPanel>
                         </InfoBar>

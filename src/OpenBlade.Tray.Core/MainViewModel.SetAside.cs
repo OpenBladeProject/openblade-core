@@ -11,7 +11,14 @@ namespace OpenBlade.Tray;
 // the service reads the laptop before it changes anything.
 public sealed partial class MainViewModel
 {
-    private bool isSetAsideActionInProgress;
+    private enum SetAsideAction
+    {
+        Fans,
+        Apply,
+    }
+
+    // One for both, so that neither starts while the other runs.
+    private SetAsideAction? runningSetAsideAction;
 
     public bool ShowSetAsideActions => IsConnected && latestStatus is { } status
         && EffectiveControlsOffReason(status) == ControlsOffReason.RecordsSetAside;
@@ -20,16 +27,10 @@ public sealed partial class MainViewModel
     public bool ShowSetAsideFansAction => ShowSetAsideActions
         && latestStatus?.ConfirmedState?.Fans != FanMode.Automatic;
 
-    // One flag for both, so that neither starts while the other runs.
-    public bool IsSetAsideActionInProgress
-    {
-        get => isSetAsideActionInProgress;
-        private set
-        {
-            SetField(ref isSetAsideActionInProgress, value);
-            NotifyCommands();
-        }
-    }
+    // Each button has its own progress ring.
+    public bool IsSetAsideFansActionInProgress => runningSetAsideAction == SetAsideAction.Fans;
+
+    public bool IsSetAsideApplyInProgress => runningSetAsideAction == SetAsideAction.Apply;
 
     public ICommand SetAsideFansToAutomaticCommand { get; }
 
@@ -48,8 +49,10 @@ public sealed partial class MainViewModel
             }.Where(line => line.Length > 0)),
         };
 
-    // What Apply my settings changes. HyperBoost keeps the performance mode and the
-    // fans, so they are not listed while it is on.
+    // What Apply my settings changes, by the service's own rule. Nothing may be left
+    // that has one value to name, and then the list and its heading are not shown.
+    public bool ShowSetAsideSettings => SetAsideSettingsText.Length > 0;
+
     public string SetAsideSettingsText => ShowSetAsideActions && latestStatus is { } status
         ? string.Join('\n', SetAsideSettings(status).Select(
             setting => $"{setting.Label}: {setting.Value}"))
@@ -61,7 +64,7 @@ public sealed partial class MainViewModel
     public string SetAsideHyperBoostText =>
         TrayText.Get("HyperBoost is on. Applying your settings won’t change the performance mode or the fans. To turn HyperBoost off afterwards, choose another performance mode on the Laptop page.");
 
-    private bool CanUseSetAsideActions => ShowSetAsideActions && !IsSetAsideActionInProgress;
+    private bool CanUseSetAsideActions => ShowSetAsideActions && runningSetAsideAction is null;
 
     private string SetAsideFanSpeeds() => string.Join(" · ", new[]
     {
@@ -72,21 +75,32 @@ public sealed partial class MainViewModel
     private static IEnumerable<(string Label, string Value)> SetAsideSettings(ServiceStatusSnapshot status)
     {
         DesiredDeviceState desired = status.DesiredState;
-        if (status.ConfirmedState?.HyperBoostActive != true)
+        if (SavedSettingsScope.Changes(status, DeviceSubsystem.Performance))
         {
             // As on the Dashboard: "Power mode" could be read as the one of Windows.
-            yield return (TrayText.Get("Laptop performance"),
-                PerformancePresetPresentation.Label(desired.Performance.Value, status.ActivePowerSource));
-            yield return (SubsystemLabel(DeviceSubsystem.Fans), FanModePresentation.Label(desired.Fans.Value));
+            yield return (TrayText.Get("Laptop performance"), ProfilePresentationFactory.FormatPerformance(
+                desired.Performance.Value, desired.CustomPerformance, status.ActivePowerSource));
+            // Saved offsets are applied with the performance mode, where this laptop has them.
+            if (desired.GpuClockTuning is { Enabled: true } tuning
+                && status.Capabilities?.GpuOverclock is { Access: DeviceFeatureAccess.ReadWrite })
+            {
+                yield return (TrayText.Get("GPU tuning"), ProfilePresentationFactory.FormatGpuClockOffsets(tuning));
+            }
         }
-        if (status.Capabilities?.ChargeLimits.Count > 0)
+        if (SavedSettingsScope.Changes(status, DeviceSubsystem.Fans))
+        {
+            yield return (SubsystemLabel(DeviceSubsystem.Fans),
+                ProfilePresentationFactory.FormatFanControl(desired.Fans.Value, desired.FanControl));
+        }
+        if (SavedSettingsScope.Changes(status, DeviceSubsystem.Battery))
         {
             yield return (SubsystemLabel(DeviceSubsystem.Battery), desired.Battery.ProtectionEnabled
                 ? TrayText.Format("{0}%", desired.Battery.ConfiguredPolicy.ChargeLimitPercent)
                 : TrayText.Get("Off"));
         }
         // Independent zones have no single effect to name.
-        if (status.Capabilities is { LightingEffects.Count: > 0, SupportsIndependentLightingControls: false })
+        if (SavedSettingsScope.Changes(status, DeviceSubsystem.Lighting)
+            && status.Capabilities is { SupportsIndependentLightingControls: false })
         {
             yield return (SubsystemLabel(DeviceSubsystem.Lighting),
                 LightingPresentation.LightingEffectLabel(desired.Lighting.Value.Effect));
@@ -94,6 +108,7 @@ public sealed partial class MainViewModel
     }
 
     private Task SetAsideFansToAutomaticAsync(CancellationToken token) => RunSetAsideActionAsync(
+        SetAsideAction.Fans,
         cancellationToken => serviceClient.SetFanOverrideAsync(
             new ManualOverride<FanMode>(FanMode.Automatic, OverrideLifetime.UntilPowerSourceChange),
             cancellationToken),
@@ -104,6 +119,7 @@ public sealed partial class MainViewModel
         token);
 
     private Task ApplySettingsAfterSetAsideAsync(CancellationToken token) => RunSetAsideActionAsync(
+        SetAsideAction.Apply,
         serviceClient.ApplySettingsAfterSetAsideAsync,
         reason => TrayText.Format(
             "OpenBlade doesn’t know whether your settings were applied. Check your settings before you try again. Details: {0}",
@@ -116,6 +132,7 @@ public sealed partial class MainViewModel
         token);
 
     private async Task RunSetAsideActionAsync(
+        SetAsideAction action,
         Func<CancellationToken, Task<ControlOperationResult>> send,
         Func<string, string> describeLostAnswer,
         Func<ControlOperationResult, string> adviseAfter,
@@ -126,7 +143,7 @@ public sealed partial class MainViewModel
             return;
         }
 
-        IsSetAsideActionInProgress = true;
+        SetRunningSetAsideAction(action);
         try
         {
             await RunOperationAsync(
@@ -154,8 +171,16 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            IsSetAsideActionInProgress = false;
+            SetRunningSetAsideAction(null);
         }
+    }
+
+    private void SetRunningSetAsideAction(SetAsideAction? action)
+    {
+        runningSetAsideAction = action;
+        Notify(nameof(IsSetAsideFansActionInProgress));
+        Notify(nameof(IsSetAsideApplyInProgress));
+        NotifyCommands();
     }
 
     private void NotifySetAsidePresentation()
@@ -164,6 +189,7 @@ public sealed partial class MainViewModel
         NotifyComputed(nameof(ShowSetAsideFansAction), ShowSetAsideFansAction);
         NotifyComputed(nameof(SetAsideFansText), SetAsideFansText);
         NotifyComputed(nameof(SetAsideSettingsText), SetAsideSettingsText);
+        NotifyComputed(nameof(ShowSetAsideSettings), ShowSetAsideSettings);
         NotifyComputed(nameof(ShowSetAsideHyperBoost), ShowSetAsideHyperBoost);
     }
 }

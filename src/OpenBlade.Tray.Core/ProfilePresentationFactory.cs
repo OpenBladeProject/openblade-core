@@ -27,12 +27,12 @@ public static class ProfilePresentationFactory
         bool? presentedGamingMode = savedLaptopBehavior.GamingModeEnabled
             ?? laptopBehaviorFallback.GamingModeEnabled;
         return new ProfilePresentation(
-            Value(TrayText.Get("Laptop performance"), FormatPerformanceProfile(profile)),
+            Value(TrayText.Get("Laptop performance"), FormatPerformance(profile.Performance, profile.CustomPerformance)),
             Value(
                 TrayText.Get("Windows power mode"),
                 FormatWindowsPowerMode(windowsPowerModes.ForPerformance(profile.Performance))),
-            Value(TrayText.Get("GPU tuning"), FormatGpuClockOffsets(profile)),
-            Value(TrayText.Get("Fans"), FormatFanControl(profile)),
+            Value(TrayText.Get("GPU tuning"), FormatGpuClockOffsets(ProfileGpuClockTuning.Resolve(profile))),
+            Value(TrayText.Get("Fans"), FormatFanControl(profile.Fans, profile.FanControl)),
             Value(
                 TrayText.Get("Battery protection"),
                 FormatOptionalToggle(profile.BatteryProtectionEnabled)),
@@ -123,11 +123,10 @@ public static class ProfilePresentationFactory
         null => TrayText.Get("Not set"),
     };
 
-    private static string FormatFanControl(PowerProfile profile)
+    internal static string FormatFanControl(FanMode fans, FanControlSettings? control)
     {
-        FanControlSettings settings = profile.FanControl
-            ?? FanControlSettings.FromLegacy(profile.Fans);
-        if (profile.Fans == FanMode.Maximum
+        FanControlSettings settings = control ?? FanControlSettings.FromLegacy(fans);
+        if (fans == FanMode.Maximum
             && settings is { Mode: FanMode.Fixed, FixedSpeedRpm: FanControlSettings.MaximumSpeedRpm })
         {
             return FanModePresentation.Label(FanMode.Maximum);
@@ -142,20 +141,18 @@ public static class ProfilePresentationFactory
         };
     }
 
-    private static string FormatPerformanceProfile(PowerProfile profile) =>
-        profile is
-        {
-            Performance: PerformancePreset.Custom,
-            CustomPerformance: { } custom,
-        }
+    internal static string FormatPerformance(
+        PerformancePreset performance, CustomPerformanceSettings? settings, PowerSource? source = null) =>
+        performance == PerformancePreset.Custom && settings is { } custom
             ? TrayText.Format(
                 "Custom, CPU {0}, GPU {1}",
                 CustomPerformanceLevelLabel(custom.Cpu),
                 CustomPerformanceLevelLabel(custom.Gpu))
-            : PerformancePresetPresentation.Label(profile.Performance);
+            : source is { } known ? PerformancePresetPresentation.Label(performance, known)
+            : PerformancePresetPresentation.Label(performance);
 
-    private static string FormatGpuClockOffsets(PowerProfile profile) =>
-        ProfileGpuClockTuning.Resolve(profile) switch
+    internal static string FormatGpuClockOffsets(GpuClockTuningSettings? tuning) =>
+        tuning switch
         {
             { Enabled: true, Offsets: { } offsets } =>
                 TrayText.Format(
@@ -217,7 +214,7 @@ public static class ProfilePresentationFactory
     public static string FormatThermalProfile(PowerProfile profile) =>
         TrayText.Format(
             "{0} | {1} fans",
-            FormatPerformanceProfile(profile),
+            FormatPerformance(profile.Performance, profile.CustomPerformance),
             FanModePresentation.Label(profile.Fans));
 
     public static string FormatPowerProfile(
@@ -225,7 +222,7 @@ public static class ProfilePresentationFactory
         WindowsPowerModeAssociations windowsPowerModes) =>
         TrayText.Format(
             "Laptop performance: {0}{5}Windows power mode: {1}{5}Fans: {2}{5}Lighting: {3}{5}Display: {4}",
-            FormatPerformanceProfile(profile),
+            FormatPerformance(profile.Performance, profile.CustomPerformance),
             FormatWindowsPowerMode(windowsPowerModes.ForPerformance(profile.Performance)),
             FanModePresentation.Label(profile.Fans),
             LightingPresentation.FormatLightingProfile(profile.Lighting),

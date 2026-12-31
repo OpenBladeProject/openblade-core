@@ -317,7 +317,7 @@ public sealed partial class ControlRequestHandlerTests
         Assert.NotNull(response.Status);
     }
 
-    // The runtime needs both: the request ends with its client, the service with its host.
+    // The runtime needs both, because the request can be cancelled without the service.
     [Fact]
     public async Task ApplySettingsAfterSetAside_KeepsTheClientApartFromTheServicesStop()
     {
@@ -349,6 +349,26 @@ public sealed partial class ControlRequestHandlerTests
 
         Assert.False(response.Success);
         Assert.Empty(runtime.Calls);
+    }
+
+    // The session can change while the request waits, so the runtime asks again.
+    [Fact]
+    public async Task ApplySettingsAfterSetAside_GivesTheRuntimeTheLiveSessionCheck()
+    {
+        var runtime = new RecordingRuntime();
+        var authority = new MutableSessionAuthority(4);
+        var handler = new ControlRequestHandler(runtime, new ThrowingArchiveProvider(), NullServiceShutdownSignal.Instance, authority);
+
+        await handler.HandleAsync(
+            new ApplySettingsAfterSetAsideRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+            new ServiceClientContext(new SecurityIdentifier("S-1-5-21-1-2-3-1001"), SessionId: 4, IsAdministrator: false, ServiceClientLogonKind.Interactive),
+            CancellationToken.None);
+
+        Func<bool>? controls = runtime.ApplyControls;
+        Assert.NotNull(controls);
+        Assert.True(controls());
+        authority.SessionId = 5;
+        Assert.False(controls());
     }
 
     [Fact]
@@ -869,11 +889,14 @@ public sealed partial class ControlRequestHandlerTests
 
         public (CancellationToken Request, CancellationToken ServiceStop)? ApplyTokens { get; private set; }
 
+        public Func<bool>? ApplyControls { get; private set; }
+
         public Task<ControlOperationResult> ApplySettingsAfterSetAsideAsync(
             Func<bool> stillControlsSession, CancellationToken token, CancellationToken serviceStop)
         {
             Assert.True(stillControlsSession());
             ApplyTokens = (token, serviceStop);
+            ApplyControls = stillControlsSession;
             return Record("ApplySettingsAfterSetAside");
         }
 
