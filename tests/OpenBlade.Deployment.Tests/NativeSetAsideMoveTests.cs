@@ -175,6 +175,7 @@ public sealed class NativeSetAsideMoveTests : IDisposable
     [InlineData("another file", "Damaged")]
     [InlineData("whole again", "NotProven")]
     [InlineData("another version", "AnotherVersion")]
+    [InlineData("the same file of another version", "AnotherVersion")]
     [InlineData("held", "Held")]
     [InlineData("Fan Stop", "Damaged")]
     [InlineData("Fan Stop unknown", "Damaged")]
@@ -188,6 +189,7 @@ public sealed class NativeSetAsideMoveTests : IDisposable
             case "another file": agreed = "current.bin"; break;
             case "whole again": File.AppendAllText(Of(Damaged), "\n"); break;
             case "another version": store.Publish(Of("root-v2.bin"), "OpenBlade.NativeRoot.v2\n"u8.ToArray()); break;
+            case "the same file of another version": File.WriteAllBytes(Of(Damaged), "OpenBlade.NativeRoot.v2\n"u8.ToArray()); break;
             case "held": held = store.AcquireServiceCustody(Of(Epoch, "attempts", "custody.lock")); break;
             case "Fan Stop": data.CreateFolder(guardian); File.WriteAllBytes(Path.Combine(guardian, "pending.json"), []); break;
             case "Fan Stop unknown":
