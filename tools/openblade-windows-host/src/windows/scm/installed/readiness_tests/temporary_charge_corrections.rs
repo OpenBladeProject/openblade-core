@@ -357,12 +357,12 @@ mod cases {
         let a = enable(&r, 858).await;
         r.port.state.lock().unwrap().actual = 0;
         r.metadata.store(1, Ordering::Release);
-        r.custody.fresh_refuse.store(true, Ordering::Release);
+        r.custody.authentication.store(2, Ordering::Release);
         power_event(&r);
         r.process_power_source().await.unwrap();
         assert_eq!(r.storage.temporary_capacity_for_tests(), (0, None));
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
-        r.custody.fresh_refuse.store(false, Ordering::Release);
+        r.custody.authentication.store(1, Ordering::Release);
         power_event(&r);
         r.process_power_source().await.unwrap();
         assert_eq!(
@@ -522,7 +522,7 @@ mod cases {
         let a = enable(&r, 865).await;
         r.port.state.lock().unwrap().actual = 0;
         r.metadata.store(1, Ordering::Release);
-        r.custody.fresh_refuse.store(true, Ordering::Release);
+        r.custody.authentication.store(2, Ordering::Release);
         r.files.fail_quota_read.store(true, Ordering::Release);
         power_event(&r);
         assert!(
@@ -531,7 +531,7 @@ mod cases {
         );
         assert_eq!(r.storage.temporary_capacity_for_tests().1, Some(origin(&a)));
         r.files.fail_quota_read.store(false, Ordering::Release);
-        r.custody.fresh_refuse.store(false, Ordering::Release);
+        r.custody.authentication.store(1, Ordering::Release);
         power_event(&r);
         r.source.lock().await.process_power_source().await.unwrap();
         assert_eq!(r.storage.temporary_capacity_for_tests(), (0, None));

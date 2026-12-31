@@ -80,18 +80,17 @@ async fn an_automatic_cancel_names_what_blocks_it_as_managed_does() {
         r.port.state.lock().unwrap().temporary_raw = flags(&row);
         let message = unplug(&r).await;
         assert!(message.contains(refusal), "{message}");
-        assert!(!message.contains("cancellation is paused"), "{message}");
+        assert!(message.contains("OpenBlade tries again"), "{message}");
         assert!(!r.storage.pending());
         {
             let mut port = r.port.state.lock().unwrap();
             assert_eq!((port.writes, port.temporary_raw), (1, flags(&row)));
             port.temporary_raw = 0x04;
         }
-        // The refusal ended the charge's ownership, so no later notice
-        // retries. With the other setting off, the user can cancel.
-        unplug(&r).await;
-        assert_eq!(r.port.state.lock().unwrap().writes, 1);
-        assert_eq!(change(&r, 911, json!(false)).await["status"], 1);
+        // With the other setting off, the next notice cancels.
+        let message = unplug(&r).await;
+        assert!(message.contains("canceled on Battery"), "{message}");
+        assert_eq!(r.port.state.lock().unwrap().writes, 2);
         assert_eq!(r.port.state.lock().unwrap().temporary_raw, 0);
         r.stop().await;
     }
@@ -126,15 +125,18 @@ async fn an_automatic_cancel_of_an_ended_charge_refuses_nothing() {
 }
 
 /// Windows reports battery power while the laptop still reports its adapter:
-/// the cancel is blocked, which keeps the pause text.
+/// the cancel is blocked, and names no setting.
 #[tokio::test]
-async fn a_blocked_automatic_cancel_keeps_the_pause_text() {
+async fn a_blocked_automatic_cancel_says_that_it_waits() {
     let r = Rig::new(MemoryFiles::default());
     r.get().await;
     assert_eq!(change(&r, 960, json!(true)).await["status"], 1);
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let message = on_battery_notice(&r).await;
-    assert!(message.contains("cancellation is paused"), "{message}");
+    assert!(
+        message.contains("could not be turned off on battery. OpenBlade tries again"),
+        "{message}"
+    );
     assert_eq!(r.port.state.lock().unwrap().writes, 1);
     r.stop().await;
 }

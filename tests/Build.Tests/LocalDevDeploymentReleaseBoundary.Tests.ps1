@@ -144,6 +144,15 @@ foreach ($leaf in @('OpenBlade.Deployment.csproj', 'OpenBlade.DeploymentBroker.c
         $references[0].Group -eq $localDevCondition) `
         "Only a LocalDev Service build may reference $leaf."
 }
+# A release installs the package readers beside the Service. NativePackagesBoundaryTests
+# holds the built assembly to the same border.
+$readerReferences = @(Get-ProjectReferenceConditions $serviceProject 'OpenBlade.NativePackages.csproj')
+Assert-True ($readerReferences.Count -eq 1 -and $readerReferences[0].Item -eq '' -and $readerReferences[0].Group -eq '') `
+    'Every Service build must carry the native package readers.'
+$readerProject = Read-ProjectXml 'src\OpenBlade.NativePackages\OpenBlade.NativePackages.csproj'
+Assert-True ((@($readerProject.SelectNodes('//ProjectReference') | ForEach-Object { [string]$_.Include }) -join '|') -ceq
+    '../OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj' -and $readerProject.SelectNodes('//Compile').Count -eq 0) `
+    'The native package readers must build on native custody alone, from their own folder.'
 $serviceDefines = @($serviceProject.SelectNodes('//DefineConstants') |
     Where-Object { ([string]$_.InnerText).Contains('OPENBLADE_LOCAL_DEV_DEPLOYMENT') })
 Assert-True ($serviceDefines.Count -eq 1 -and

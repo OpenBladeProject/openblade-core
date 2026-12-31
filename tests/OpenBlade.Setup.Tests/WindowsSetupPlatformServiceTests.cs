@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using OpenBlade.Contracts;
+using OpenBlade.NativeCustody;
 using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
@@ -538,7 +539,7 @@ public sealed class WindowsSetupPlatformServiceTests
     }
 
     // The platform under test throws when it reads the service configuration.
-    // Without a store nothing asks about one either.
+    // It is not asked without a store, and never opens one.
     [Theory]
     [InlineData(true, false, SetupServicePredecessorKind.Managed)]
     [InlineData(false, true, SetupServicePredecessorKind.Absent)]
@@ -549,14 +550,100 @@ public sealed class WindowsSetupPlatformServiceTests
         if (store) { Directory.CreateDirectory(tree.Paths.NativeStoreDirectory); }
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
             new RecordingServiceControl { Exists = service }, paths: tree.Paths);
-        int reads = 0;
-        platform.ReadNativeStore = _ => { reads++; throw new IOException("unreadable"); };
+        platform.ReadNativeStore = _ => throw new InvalidOperationException("The capture opened the native store.");
 
         SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
 
         Assert.Equal(expected, prior.Service.Kind);
-        Assert.Null(prior.Service.ManagedStartRefusal);
-        Assert.Equal(store ? 1 : 0, reads);
+    }
+
+    // What Setup asks after the capture. The default platform finds no store in
+    // its private folder; no test reads the records of this computer.
+    [Theory]
+    [InlineData(null, false, null)]
+    [InlineData(nameof(NativeStorePresence.Absent), false, null)]
+    [InlineData(nameof(NativeStorePresence.Foreign), false, null)]
+    // Its owner is unknown, so only the Service can say what it is.
+    [InlineData(nameof(NativeStorePresence.Unreadable), false, null)]
+    [InlineData(nameof(NativeStorePresence.Present), true, "This version of OpenBlade cannot start on this computer")]
+    [InlineData(nameof(NativeStorePresence.DeletePending), false, "Another program still holds the deleted folder")]
+    public async Task ManagedServiceCheck_OpensOnlyAStoreThatSetupCreated(string? presence, bool read, string? refusal)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(new RecordingServiceControl { Exists = false }, paths: tree.Paths);
+        int looks = 0, reads = 0;
+        if (presence is not null) { platform.ObserveNativeStore = _ => { looks++; return Enum.Parse<NativeStorePresence>(presence); }; }
+        platform.ReadNativeStore = _ => { reads++; throw new IOException("unreadable"); };
+        _ = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Exception? refused = await Record.ExceptionAsync(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None));
+
+        if (refusal is null) { Assert.Null(refused); }
+        else { Assert.StartsWith(refusal, Assert.IsAssignableFrom<InvalidOperationException>(refused).Message, StringComparison.Ordinal); }
+        Assert.Equal(presence is null ? 0 : 1, looks);
+        // The refusal reads the selection once more to choose its text.
+        Assert.Equal(read ? 2 : 0, reads);
+    }
+
+    // A LocalDev Setup without the LocalDev keys cannot judge a history that its
+    // Service can. Only a refused signature is left to that Service.
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task ManagedServiceCheck_LeavesOnlyKeysItDoesNotHaveToTheService(bool serviceTrustsMore, bool signature, bool refuses)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(new RecordingServiceControl { Exists = false }, paths: tree.Paths);
+        platform.ObserveNativeStore = _ => NativeStorePresence.Present;
+        // Only the check itself asks for a signature.
+        platform.ReadNativeStore = _ =>
+        {
+            Exception refusal = signature ? new NativePackageTrustRefusedException("no keys") : new IOException("unreadable");
+            signature = false;
+            throw refusal;
+        };
+        platform.ManagedServiceTrustsMore = serviceTrustsMore;
+        _ = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.Equal(refuses, await Record.ExceptionAsync(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None)) is SetupNativeRecordsRefusedException);
+    }
+
+    // An open can fail with the plain Windows error, which stops the Service.
+    // The text names the setup log only when this run writes one.
+    [Theory]
+    [InlineData(null, "report a problem on GitHub.")]
+    [InlineData("setup.log", "report a problem on GitHub and attach the setup log.")]
+    // Nothing can be appended to a folder.
+    [InlineData("", "report a problem on GitHub.")]
+    public async Task ManagedServiceCheck_ReportsAWindowsErrorAndOnlyALogThatExists(string? log, string ending)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        var setupLog = new SetupLog(log is null ? null : Path.Combine(tree.Root, log));
+        using var progress = new LoggingSetupProgressReporter(new RecordingSetupProgressReporter(), setupLog);
+        setupLog.Write("Started");
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(new RecordingServiceControl { Exists = false }, paths: tree.Paths, progressReporter: progress);
+        platform.ObserveNativeStore = _ => NativeStorePresence.Present;
+        platform.ReadNativeStore = _ => throw new Win32Exception(5);
+        _ = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        string text = (await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None))).Message;
+
+        Assert.StartsWith("This version of OpenBlade cannot start on this computer, because it cannot read the records", text, StringComparison.Ordinal);
+        Assert.EndsWith(ending, text, StringComparison.Ordinal);
+    }
+
+    // A failure that the Service does not take for a fence says nothing about
+    // the records. It ends Setup as it is, before any change.
+    [Fact]
+    public async Task ManagedServiceCheck_DoesNotHideAnUnexpectedFailure()
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(new RecordingServiceControl { Exists = false }, paths: tree.Paths);
+        platform.ObserveNativeStore = _ => NativeStorePresence.Present;
+        platform.ReadNativeStore = _ => throw new NotSupportedException("unexpected");
+        _ = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+        Assert.Equal("unexpected", (await Assert.ThrowsAsync<NotSupportedException>(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None))).Message);
     }
 
     // The Service would wait for the deleted store to go, so an update that
@@ -580,10 +667,11 @@ public sealed class WindowsSetupPlatformServiceTests
 
         Assert.Equal(SetupServicePredecessorKind.Managed, prior.Service.Kind);
         Assert.Equal($"Another program still holds the deleted folder {store} open. The installed version was not changed. "
-            + "Restart the computer, then run Setup again.", prior.Service.ManagedStartRefusal);
+            + "Restart the computer, then run Setup again.",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => platform.RequireManagedServiceCanStartAsync(CancellationToken.None))).Message);
         holder.Dispose();
-        prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
-        Assert.Null(prior.Service.ManagedStartRefusal);
+        _ = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+        await platform.RequireManagedServiceCanStartAsync(CancellationToken.None);
         Assert.Empty(serviceControl.Operations);
     }
 

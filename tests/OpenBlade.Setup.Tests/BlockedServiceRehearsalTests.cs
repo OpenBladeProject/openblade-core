@@ -20,12 +20,34 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
     public static IEnumerable<object[]> With(string first, string second) =>
         from step in new[] { first, second } from answer in EveryAnswer select new object[] { step, answer };
 
-    // The Service that was there comes back and says the same as before.
+    // Setup asks first whether its own Service would start. That one would be
+    // blocked too, so the installed Service is not even stopped.
+    [Theory]
+    [MemberData(nameof(Answers))]
+    public async Task AnUpdateToAVersionThatIsBlockedTooIsRefusedBeforeAnyChange(string answer)
+    {
+        using var computer = await BlockedAsync();
+        computer.Windows.AnswersFromNowOn(answer);
+        var (before, process) = (computer.State(), computer.Windows.RunningProcessId);
+        List<string> steps = [];
+        computer.Windows.Reaching = steps.Add;
+
+        var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 2"));
+
+        Assert.Contains("Nothing was changed. Install the newest OpenBlade version.", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(steps);
+        Assert.Equal(before, computer.State());
+        Assert.Equal((process, true), (computer.Windows.RunningProcessId, computer.Windows.RunsBlocked));
+    }
+
+    // Setup cannot answer that question for a store whose owner it cannot read,
+    // but the Service is blocked beside it. The Service that was there comes back
+    // and says the same as before.
     [Theory]
     [MemberData(nameof(Answers))]
     public async Task AnUpdateThatDoesNotEndTheBlockIsRolledBackAndLeavesTheServiceThatWasThere(string answer)
     {
-        using var computer = await BlockedAsync();
+        using var computer = await BlockedAsync(NativeStorePresence.Unreadable);
         computer.Windows.AnswersFromNowOn(answer);
         var files = computer.InstalledFiles();
 
@@ -41,9 +63,16 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
     [Fact]
     public async Task AnUpdateThatEndsTheBlockSucceeds()
     {
-        using var computer = await BlockedAsync();
-        // The new version can read the record that the old one could not.
-        computer.Windows.Reaching = step => { if (step == "service-stop") { File.Delete(Selection(computer)); } };
+        using var computer = new RehearsedComputer();
+        await computer.InstallNativeAsync('b');
+        Assert.Equal(0, await computer.UninstallAsync());
+        await computer.InstallManagedAsync("managed 1");
+        // The new version has the key of the native one, and the old one has not.
+        INativePackageAuthenticator newer = computer.ManagedTrust;
+        computer.ManagedTrust = RefusingNativePackageAuthenticator.Instance;
+        computer.Windows.Restart();
+        Assert.True(computer.Windows.RunsBlocked);
+        computer.ManagedTrust = newer;
 
         Assert.Equal(0, await computer.InstallManagedAsync("managed 2"));
 
@@ -176,9 +205,9 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
         return computer;
     }
 
-    private static async Task<RehearsedComputer> BlockedAsync()
+    private static async Task<RehearsedComputer> BlockedAsync(NativeStorePresence observed = NativeStorePresence.Present)
     {
-        var computer = new RehearsedComputer();
+        var computer = new RehearsedComputer { ObservedStore = observed };
         await computer.InstallManagedAsync("managed 1");
         File.WriteAllBytes(Selection(computer), [1]);
         computer.Windows.Restart();

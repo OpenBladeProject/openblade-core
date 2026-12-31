@@ -53,13 +53,11 @@ public sealed partial class NativeHandbackTests : IDisposable
     private static byte[] Performance(string nonce, int last, string request = "aaaaaaaa-bbbb-cccc-dddd-000000000001")
     {
         using var stream = new MemoryStream();
-        for (int progress = 0; progress <= last; progress++)
-        {
-            stream.Write(JsonSerializer.SerializeToUtf8Bytes(new { request, owner = nonce, user_sid = "S-1-5-21-111-222-333-1002", caller_pid = 42, session = 7, requested = (object?)null, destination = 1, intent = NativeCanonical.Digest("null"u8), progress }));
-            stream.WriteByte(10);
-        }
+        for (int progress = 0; progress <= last; progress++) { stream.Write(PerformanceRow(nonce, 1, progress, request)); }
         return stream.ToArray();
     }
+    private static byte[] PerformanceRow(string nonce, int destination, int progress, string request) =>
+        [.. JsonSerializer.SerializeToUtf8Bytes(new { request, owner = nonce, user_sid = "S-1-5-21-111-222-333-1002", caller_pid = 42, session = 7, requested = (object?)null, destination, intent = NativeCanonical.Digest("null"u8), progress }), 10];
 
     // Independent oracle over the journal rows, not the production reader.
     private static (int? Pending, int? Owned, bool Live, int? Prepared) Expected(string[] rows)

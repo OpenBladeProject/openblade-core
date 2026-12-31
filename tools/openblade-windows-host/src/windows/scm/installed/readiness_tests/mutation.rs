@@ -71,6 +71,9 @@ mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_blockers.rs"]
 mod temporary_charge_blockers;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "temporary_charge_retry.rs"]
+mod tfc_cancel_retry;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -756,6 +759,10 @@ struct Custody {
     // that asks (`Custody::stall_owned_stop`).
     owned_stop_stall: StdMutex<Option<(usize, std::time::Duration)>>,
     activation_refusal: AtomicU8,
+    /// How many tries to open the owner run meet a file that another program
+    /// has open, from now, and the tries there were.
+    activation_held: AtomicUsize,
+    activation_tries: AtomicUsize,
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
     retired: AtomicBool,
@@ -832,6 +839,8 @@ impl Custody {
             read_refuse_at: AtomicUsize::new(0),
             owned_stop_stall: StdMutex::new(None),
             activation_refusal: AtomicU8::new(0),
+            activation_held: AtomicUsize::new(0),
+            activation_tries: AtomicUsize::new(0),
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             retired: AtomicBool::new(false),
@@ -862,6 +871,10 @@ impl ReadCustody for Custody {
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
         self.laptop.read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_owner(&self) -> io::Result<String> {
+        Ok(self.laptop.owner())
     }
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
@@ -1062,6 +1075,22 @@ impl ReadCustody for Custody {
             "activation before actual fake native port retirement"
         );
         drop(port);
+        self.activation_tries.fetch_add(1, Ordering::AcqRel);
+        if self
+            .activation_held
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(
+                crate::installed::readiness::mailbox_read::ActivationFailure::KnownUnpublished(
+                    io::Error::from_raw_os_error(
+                        windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32,
+                    ),
+                ),
+            );
+        }
         match self.activation_refusal.load(Ordering::Acquire) {
             // 3 is a recovery-only lease, which refuses every activation.
             1 | 3 => {
@@ -3068,9 +3097,19 @@ async fn installed_later_submission_readback_and_custody_failures_never_publish_
                 _ => unreachable!(),
             }
         }
+        // A pause does not hold the write, whose confirmed preread ends it.
+        rig.reader.pause_thermal_reads_for_tests();
         let result = rig.set(1, value(1, 1)).await;
         assert_eq!(result["result"]["status"], 2, "cut {cut}");
         assert!(result["status"].is_null());
+        // The write's readback that got no terminal reply spent an ID, so it
+        // counts towards the pause of ordinary thermal reads; a failed setter
+        // or a lost admission does not (`thermal_pause`).
+        assert_eq!(
+            rig.reader.thermal_read_unanswered_for_tests(),
+            matches!(cut, 1 | 2),
+            "cut {cut}"
+        );
         let status = rig.get().await;
         assert_eq!(status["status"]["writesBlocked"], true);
         assert_eq!(status["status"]["writesBlocked"], true);
@@ -6395,7 +6434,11 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
     r.origin.stop();
     let sent = r.port.state.lock().unwrap().sent.len();
     r.port.state.lock().unwrap().exchange_stall = vec![(sent + 1, Duration::from_millis(400))];
+    r.reader.pause_thermal_reads_for_tests();
     assert!(r.drain().await.is_ok());
+    // The thermal reads' pause does not hold a cleanup, whose own confirmed
+    // read ends it.
+    assert!(!r.reader.thermal_pause_holds_for_tests());
     let state = r.port.state.lock().unwrap();
     assert_ne!(state.sent[sent].0, 0, "the stall is a fan exchange");
     assert_eq!(state.fans, [0, 0]);
@@ -10960,7 +11003,7 @@ async fn tfc_v1_real_service_loop_battery_event_needs_no_subscriber_and_uses_res
 
 #[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
-async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_once() {
+async fn tfc_v1_battery_event_lost_logon_gives_the_cancel_up_and_a_controller_makes_it_wait() {
     for lose_logon in [true, false] {
         let r = Rig::new(MemoryFiles::default());
         r.get().await;
@@ -10981,6 +11024,7 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         );
         r.source.lock().await.process_power_source().await.unwrap();
         assert!(!r.storage.temporary_desired());
+        assert_eq!(r.runtime.temporary_owned_for_tests(), !lose_logon);
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         r.custody.lifecycle.ingress(
             windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
@@ -10989,11 +11033,16 @@ async fn tfc_v1_battery_event_lost_logon_or_controller_clears_intent_and_pauses_
         r.source.lock().await.process_power_source().await.unwrap();
         assert_eq!(r.port.state.lock().unwrap().writes, 1);
         let status = r.get().await;
+        let expected = if lose_logon {
+            "OpenBlade will not try again"
+        } else {
+            "OpenBlade tries again"
+        };
         assert!(
             status["status"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("cancellation is paused"),
+                .contains(expected),
             "{status}"
         );
         r.stop().await;

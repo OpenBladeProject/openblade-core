@@ -14,7 +14,7 @@ public sealed class NativeReleaseTrustTests
     [Fact]
     public void BothDomainsGiveTheSharedVerdictOnEveryInput()
     {
-        Assert.Equal(161, Vectors.Cases.Length);
+        Assert.Equal(179, Vectors.Cases.Length);
         Assert.All(Vectors.Cases, item =>
         {
             string? release = Refusal(() => ReadRelease(item)), localDev = Refusal(() => ReadLocalDev(item));
@@ -49,6 +49,40 @@ public sealed class NativeReleaseTrustTests
                 .Replace(NativeCanonical.Digest(Convert.FromBase64String(spki)), name + "-id", StringComparison.Ordinal);
         }
         return text;
+    }
+
+    // Both readers take the largest sequence, and the order is the signed number.
+    [Fact]
+    public void TheSequenceIsASignedPositiveNumber()
+    {
+        Assert.Equal(long.MaxValue, ReadRelease(Vectors.Case("release, largest sequence")).Manifest.Sequence);
+        Assert.Equal(long.MaxValue, ReadLocalDev(Vectors.Case("LocalDev, largest sequence")).Manifest.Sequence);
+    }
+
+    // It opens kept releases, and no package that is new to the computer.
+    [Fact]
+    public void AKeyForRecordsOnlySignsNothingNew()
+    {
+        foreach (var (name, reason) in new[]
+        {
+            ("release, its key for records only", "UnknownSigningKey"),
+            ("release, spare key for records only", "UnknownSigningKey"),
+            ("release, right key beside a spare for records only", null),
+        })
+        {
+            Assert.Null(Refusal(() => ReadRelease(Vectors.Case(name))));
+            Assert.Equal(reason, Refusal(() => VerifyNew(Vectors.Case(name))));
+        }
+        string signing = Vectors.Keys["signing"], spare = Vectors.Keys["spare"];
+        var release = Vectors.Case("release, right key");
+        OpenBladeVerifiedRelease New(params (string, bool)[] keys) =>
+            OpenBladeSignedReleaseVerifier.VerifyRelease(Encoding.UTF8.GetBytes(release.Manifest), release.Signature, NativeReleaseTrust.ForTests(keys));
+        Assert.Equal("PolicyDisabled", Refusal(() => New((signing, true))));
+        // One key is either for signing or for records, never listed as both.
+        Assert.Equal("Projection", Refusal(() => New((signing, false), (signing, true))));
+        var trust = NativeReleaseTrust.ForTests((signing, false), (spare, true));
+        Assert.Equal([signing, spare], trust.Keys.Select(key => key.Spki));
+        Assert.Equal([signing], trust.IncomingKeys.Select(key => key.Spki));
     }
 
     // A package that has no record yet is checked against the keys alone.
@@ -111,11 +145,11 @@ public sealed class NativeReleaseTrustTests
         var item = Vectors.Case("release, right key");
         var manifest = ReadRelease(item).Manifest;
         Assert.Equal(item.Manifest, Encoding.UTF8.GetString(OpenBladeReleaseManifestCodec.SerializeCanonical(manifest, NativeTrustDomain.Release)));
-        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeReleaseManifestCodec.SerializeCanonical(manifest));
+        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeLocalDevRelease.SerializeCanonical(manifest));
     }
 
     private static NativeReleaseTrust Trust(PackageCase item) =>
-        NativeReleaseTrust.ForTests([.. item.ReleaseKeys.Select(name => Vectors.Keys[name])]);
+        NativeReleaseTrust.ForTests([.. item.ReleaseKeys.Select(name => (Vectors.Keys[name], item.RecordsOnly?.Contains(name) == true))]);
 
     private static OpenBladeVerifiedRelease VerifyNew(PackageCase item) =>
         OpenBladeSignedReleaseVerifier.VerifyRelease(Encoding.UTF8.GetBytes(item.Manifest), item.Signature, Trust(item));
@@ -127,7 +161,7 @@ public sealed class NativeReleaseTrustTests
     private static OpenBladeVerifiedRelease ReadLocalDev(PackageCase item)
     {
         using var enrollment = NativeLocalDevEnrollment.FromProtectedProjection(Encoding.UTF8.GetBytes(item.Projection));
-        var release = OpenBladeSignedReleaseVerifier.Verify(Encoding.UTF8.GetBytes(item.Manifest), item.Signature, enrollment.Policy);
+        var release = OpenBladeLocalDevRelease.Verify(Encoding.UTF8.GetBytes(item.Manifest), item.Signature, enrollment.Policy);
         return release.Manifest.InstallationId == enrollment.InstallationId ? release : throw new InstallationException();
     }
 

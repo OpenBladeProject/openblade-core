@@ -348,6 +348,25 @@ fn a_stop_goes_on_from_a_record_that_failed() {
     }
 }
 
+/// No activation goes on from a record in doubt, a reservation included: it
+/// could be published twice.
+#[test]
+fn an_activation_never_follows_a_record_in_doubt() {
+    for records in 0..2 {
+        let root = OwnerRoot::new(&format!("retire-activation-{records}"));
+        let mut store = failed(&root, records, ("renamed", true));
+        for (there, nonce) in [(true, '4'), (true, '5'), (false, '4')] {
+            if !there {
+                std::fs::remove_file(root.path(&record_name(records as u64 + 1))).unwrap();
+            }
+            let before = on_disk(&root);
+            let failure = store.activate_injected(reservation(nonce)).unwrap_err();
+            assert!(failure.in_doubt);
+            assert!(on_disk(&root) == before);
+        }
+    }
+}
+
 /// A record that may be in place and is not found there stays in doubt for as
 /// long as the process lives: it could still appear. Nothing is published
 /// after it, and only that exact record ends the doubt.
@@ -384,6 +403,8 @@ fn a_record_in_doubt_counts_only_when_it_is_found() {
             };
             std::fs::write(root.path(&name), other.bytes()).unwrap();
             refused(&mut store, &format!("{case} another"));
+            // The process holds what it read last, so only a test can go on.
+            store.last_file.release();
         }
         std::fs::write(root.path(&name), &record).unwrap();
         store.retire_unhurried().unwrap();
@@ -392,14 +413,13 @@ fn a_record_in_doubt_counts_only_when_it_is_found() {
 }
 
 /// What another program has open for a moment, sharing everything but not
-/// what a Service asks for: the journal, the record that ends the history,
-/// and both stages of the next one.
+/// what a Service asks for: the journal and both stages of the next record.
+/// The record that ends the history is in the Service's own hand (`custody`).
 #[test]
 fn a_stop_outlives_a_moments_holder() {
     use std::{os::windows::fs::OpenOptionsExt, time::Duration};
     let rows = Ends::read().rows("confirmed", &"4".repeat(64), 1);
-    let active = record_name(2);
-    for held in [&[JOURNAL][..], &[&active], &RECORD_STAGES] {
+    for held in [&[JOURNAL][..], &RECORD_STAGES] {
         let case = held.join(" ");
         let root = OwnerRoot::new(&format!("retire-moment-{}", held[0]));
         let mut store = root.active('4');
@@ -497,8 +517,8 @@ fn a_stop_outlives_a_moments_holder_of_the_sealed_directory() {
     }
 }
 
-/// A holder of the last owner record that lets go right after the look that
-/// it spoiled was the reason all the same, so the Stop looks again.
+/// A holder of the journal that lets go right after the look that it spoiled
+/// was the reason all the same, so the Stop looks again.
 #[test]
 fn a_stop_looks_again_when_its_holder_has_just_let_go() {
     use std::sync::Mutex;
@@ -510,11 +530,12 @@ fn a_stop_looks_again_when_its_holder_has_just_let_go() {
         .store_verified(Arc::new(move |_| {
             let mut held = held.lock().unwrap();
             if held.is_some() {
-                // The directory and the lock are checked before the record,
-                // so the third check comes after the look that failed.
+                // Each read proves the directory, the lock and the last
+                // record first. The look reads the stage and then the
+                // journal, so the seventh check comes after it failed.
                 let mut count = counted.lock().unwrap();
                 *count += 1;
-                if *count == 3 {
+                if *count == 7 {
                     held.take();
                 }
             }
@@ -523,9 +544,9 @@ fn a_stop_looks_again_when_its_holder_has_just_let_go() {
         .unwrap();
     store.activate_injected(reservation('4')).unwrap();
     append(&store, &Ends::read().rows("confirmed", &"4".repeat(64), 1));
-    *holder.lock().unwrap() = Some(File::open(root.path(&record_name(2))).unwrap());
+    *holder.lock().unwrap() = Some(File::open(root.path(JOURNAL)).unwrap());
     store.retire_unhurried().unwrap();
-    assert_eq!(*checks.lock().unwrap(), 3);
+    assert_eq!(*checks.lock().unwrap(), 7);
     assert_eq!(last_on_disk(&root), Some(Phase::Retired));
 }
 

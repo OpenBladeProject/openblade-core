@@ -77,10 +77,15 @@ internal enum NativeDriverModeFinding { Absent, Clear, Owned, AcquireIntent, Rel
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeDriverModeHistory
 {
-    internal static readonly NativeOwnerStagedRecord Record = new("keyboard-driver-mode.bin", "keyboard Driver-mode", NativeDriverModeRecord.MaxBytes);
+    internal static readonly NativeOwnerStagedRecord Record = new("keyboard-driver-mode.bin", "keyboard Driver-mode", NativeDriverModeRecord.MaxBytes,
+        "service-keyboard-driver-mode-v1", "keyboard-driver-mode-record-v1");
     private readonly byte[]? bytes;
-    private WindowsNativeDriverModeHistory(NativeDriverModeFinding finding, byte[]? bytes = null) { Finding = finding; this.bytes = bytes; }
+    private WindowsNativeDriverModeHistory(NativeDriverModeFinding finding, byte[]? bytes = null, string? owner = null) { Finding = finding; this.bytes = bytes; Owner = owner; }
     internal NativeDriverModeFinding Finding { get; }
+    // The run that wrote the record, null unless it can be read.
+    internal string? Owner { get; }
+    // A setter may have been sent and nobody read the outcome.
+    internal bool Unsettled => Finding is NativeDriverModeFinding.AcquireIntent or NativeDriverModeFinding.ReleaseIntent;
 
     // What managed must know of: Driver mode may be on. The outcome of an intent is
     // unknown and nobody guesses it. Managed reads the keyboard mode before any
@@ -114,7 +119,7 @@ internal sealed class WindowsNativeDriverModeHistory
             NativeDriverModeState.ReleaseIntent => NativeDriverModeFinding.ReleaseIntent,
             NativeDriverModeState.Owned => NativeDriverModeFinding.Owned,
             _ => NativeDriverModeFinding.Clear,
-        }, bytes);
+        }, bytes, record.Owner);
     }
 
     // Retirement, handback and every other owner admission. Each state the record

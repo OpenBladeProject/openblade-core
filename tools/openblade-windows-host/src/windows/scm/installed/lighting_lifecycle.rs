@@ -56,8 +56,42 @@ impl Runtime {
             pair: None,
             settings: None,
             lifecycle: false,
+            change: false,
         });
         self.lighting.ownership.due_now();
+    }
+
+    /// A change another controller kept from its reconciliation: with the
+    /// override policy on, its lighting is the one part OpenBlade applies
+    /// beside that controller (managed excludes the lighting only with the
+    /// policy off, ServiceControlRuntime.cs 17332-17336). The next origin tick
+    /// writes it as any restore. With the policy off nothing is owed. Only
+    /// fatal admission evidence is an error.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(in super::super::super) fn owe_lighting_beside_controller(
+        &self,
+        reader: &crate::installed::readiness::mailbox_read::ReadSource,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<()> {
+        let storage = match self.preferences_storage(sid, session, reader.custody()) {
+            Ok(storage) => storage,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => return Ok(()),
+        };
+        if !super::restore::saved_override(&storage)?.unwrap_or(false) {
+            return Ok(());
+        }
+        let mut pending = self.lighting.pending.borrow_mut();
+        let lifecycle = pending.as_ref().is_some_and(|pending| pending.lifecycle);
+        *pending = Some(Pending {
+            pair: Some((sid.into(), session)),
+            settings: None,
+            lifecycle,
+            change: true,
+        });
+        self.lighting.ownership.due_now();
+        Ok(())
     }
 
     /// Keeps the renderer a boundary ends as the lifecycle candidate (managed
@@ -88,6 +122,7 @@ impl Runtime {
             pair: Some(pair),
             settings: None,
             lifecycle: true,
+            change: false,
         });
     }
 
@@ -98,10 +133,13 @@ impl Runtime {
         if stored.outcome.status != STORED {
             return stored;
         }
+        // The user set the lighting, which is not what was in doubt.
+        self.lighting.doubted.set(None);
         *self.lighting.pending.borrow_mut() = Some(Pending {
             pair: Some((sid.into(), session)),
             settings: None,
             lifecycle: true,
+            change: false,
         });
         Lit {
             outcome: Outcome {
@@ -119,7 +157,8 @@ impl Runtime {
     /// 2. a generation no longer current and suspending (`STALE`);
     /// 3. the renderer ends without a write, kept as the lifecycle
     ///    candidate;
-    /// 4. a delegated keyboard or a latched doubt (`UNAUTHORIZED`);
+    /// 4. a delegated keyboard or an earlier write in doubt (`UNAUTHORIZED`,
+    ///    managed 13667);
     /// 5. the cleanup admission for the generation, which refuses a
     ///    competing controller or a detection warning (`BLOCKED`);
     /// 6. the Off job, within what is left of the share (`EXHAUSTED` when
@@ -180,7 +219,7 @@ impl Runtime {
             return Ok(standby::NO_PORT);
         };
         reader.custody().verify_integrity()?;
-        if self.lighting.latched() || self.standby_delegated(reader)? {
+        if self.lighting.latched() || self.lighting_held(None) || self.standby_delegated(reader)? {
             return Ok(standby::UNAUTHORIZED);
         }
         let scope = CleanupScope::LowPower { generation };
@@ -198,6 +237,7 @@ impl Runtime {
                 // so reading it back later is no external change, and an
                 // earlier one is acknowledged.
                 self.lighting.ownership.confirmed_own_off();
+                self.lighting.confirmed();
                 self.clear_lighting_drift();
                 standby::CONFIRMED
             }

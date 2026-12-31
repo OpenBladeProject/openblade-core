@@ -29,6 +29,13 @@
 //! the speeds they have. A refusal with nothing submitted resets the
 //! filter, and the next run starts over, as managed's does.
 //!
+//! While a step's prereads get no reply, the next steps wait
+//! (`step_spacing`): each unanswered request spends one of the process's
+//! transaction IDs, which a step every second would use up in minutes. The
+//! runs keep sampling meanwhile, so the first step after the device answers
+//! again, at most 15 s later, carries the current target or the fail-safe
+//! maximum. A silent device could not have taken that write either.
+//!
 //! # Deviations
 //!
 //! - Battery runs no curve (`Plan::curve`), and there this loop writes
@@ -43,6 +50,11 @@
 //!   temperature as unavailable, which forces the fail-safe maximum.
 //!   Managed's source always answers, with missing readings where a sensor
 //!   failed.
+//! - Managed tries a target whose preread failed once more after 5 s and then
+//!   drops its fan ownership (`exactFanControlOwnership`), so its curve stays
+//!   stopped until another fan write. Native keeps the owner and tries again
+//!   at the waits above, so the curve and its fail-safe come back by
+//!   themselves.
 //! - Unclassified external power writes nothing: a native reconciliation
 //!   applies saved intent only on a classified class, where managed admits
 //!   the curve with fresh AC presence.
@@ -62,7 +74,10 @@
 //!   the hand-back and the next reconciliation go by.
 use super::super::fan::{CurveOwner, CurveSample, curve_targets};
 use super::*;
-use crate::installed::readiness::mailbox_read::ReadSource;
+use crate::installed::readiness::mailbox_read::{
+    ReadSource,
+    step_spacing::{self, Spacing},
+};
 use openblade_domain::fan_curve::{Filter, Temperatures};
 use std::{
     cell::{Cell, RefCell},
@@ -140,6 +155,8 @@ pub(in super::super) struct Loop {
     /// run writes even targets equal to the record's, the fail-safe maximum
     /// included, as managed writes after `ClearLastFanCurveTargets`.
     stale: Cell<bool>,
+    /// The wait after a step whose prereads got no reply.
+    spacing: Spacing,
 }
 
 impl Loop {
@@ -152,6 +169,7 @@ impl Loop {
             sampled: Cell::new(None),
             halted: RefCell::new(None),
             stale: Cell::new(true),
+            spacing: Spacing::default(),
         }
     }
     /// The reader's workers.
@@ -378,6 +396,9 @@ impl Runtime {
                 message: targets.fail_safe.then(|| fail_safe_message(&raw)),
             });
         }
+        if loop_.spacing.waits(reader.answers(), Instant::now()) {
+            return Ok(Curved::default());
+        }
         let Ok(_serial) = tokio::time::timeout(DECISION_WAIT, self.gate.lock()).await else {
             return Ok(Curved::default());
         };
@@ -413,6 +434,7 @@ impl Runtime {
             )
             .scoped(Some(guard)),
         );
+        let before = reader.answers();
         let deadline = Instant::now() + STEP_BUDGET;
         let step = self.apply_fan_locked(
             mailbox.clone(),
@@ -454,6 +476,7 @@ impl Runtime {
                 .curve_owner()
                 .is_some_and(|owner| owner.request == request);
         if applied {
+            loop_.spacing.answered();
             loop_.stale.set(false);
             return Ok(Curved {
                 snapshot: stepped.and_then(|stepped| stepped.snapshot),
@@ -464,6 +487,13 @@ impl Runtime {
             // Never replayed: the store's fence is reconciled read-only, and
             // only a fresh owner ends the halt.
             *loop_.halted.borrow_mut() = Some([held.request, request]);
+            // A setter goes out only after answered prereads, and no try
+            // follows until then.
+            loop_.spacing.answered();
+        } else {
+            loop_
+                .spacing
+                .failed(step_spacing::LOOP, before, reader.answers(), Instant::now());
         }
         loop_.reset();
         Ok(Curved {

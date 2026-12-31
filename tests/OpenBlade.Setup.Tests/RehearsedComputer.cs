@@ -73,6 +73,20 @@ internal sealed class RehearsedComputer : IDisposable
     // Where a Fan Stop guardian keeps its reservation and its history.
     internal string GuardianStore => Path.Combine(tree.Paths.MachineDataDirectory, "FanStopGuardian");
 
+    // What an ordinary Setup sees of the native records before its first change,
+    // and how often it looks, reads and waits. The store's owner here is the
+    // user who runs the tests, which Setup would take for another program's.
+    internal NativeStorePresence ObservedStore { get; init; } = NativeStorePresence.Present;
+    internal int StoreLooks { get; private set; }
+    internal int RecordReads { get; private set; }
+    internal List<TimeSpan> RecordWaits { get; } = [];
+    internal Action? ReadingRecords { get; set; }
+    internal Action? WaitingForRecords { get; set; }
+    internal bool ScriptsRecordWaits { get; set; } = true;
+    // The keys of the managed Service that the next Setup installs.
+    internal INativePackageAuthenticator ManagedTrust { get; set; } = LocalDevNativePackageTrust.Default;
+    internal IReadOnlyDictionary<string, string> NativeRecords() => Contents(epochs.Root);
+
     // Ends the next Setup run at one of its writes.
     internal SetupInterruption? Interruption
     {
@@ -119,10 +133,10 @@ internal sealed class RehearsedComputer : IDisposable
     // over the laptop. The later ones stay and say so.
     internal const string EndsWhenBlocked = "released ";
 
-    internal Task<int> InstallManagedAsync(string release, SetupBuild setup = SetupBuild.Ordinary)
+    internal Task<int> InstallManagedAsync(string release, SetupBuild setup = SetupBuild.Ordinary, CancellationToken cancellation = default)
     {
         WritePayload(setup == SetupBuild.Released ? EndsWhenBlocked + release : release);
-        return RunAsync(["install"], setup, null);
+        return RunAsync(platform => new SetupCommandRunner(platform).RunAsync(["install"], cancellation), setup, null, null);
     }
 
     internal async Task<int> InstallNativeAsync(char build, Action<NativeEpochBoundary>? preparation = null, bool guardian = false) =>
@@ -143,6 +157,14 @@ internal sealed class RehearsedComputer : IDisposable
     {
         using var packages = await ManagedMailboxCorrectionTests.Packages(mutation: true);
         return await InstallNativeAfterHandoffAsync(packages);
+    }
+
+    // A later native version, taking over from the managed one that followed the
+    // first. build gives its Service the identity that the caller wants.
+    internal async Task<int> InstallLaterNativeAsync(Func<IAuthenticatedNativePackage, IAuthenticatedNativePackage> build)
+    {
+        using var packages = await ManagedMailboxCorrectionTests.Packages(nonce: 'c', mutation: true);
+        return await InstallNativeAfterHandoffAsync(packages, null, platform => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None), 'c', build);
     }
 
     internal Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published = null) =>
@@ -176,37 +198,44 @@ internal sealed class RehearsedComputer : IDisposable
     }
 
     // What the graphical installer runs for the package of one bundle.
-    internal Task<int> InstallBundleAsync(string release, string bundle)
+    internal Task<int> InstallBundleAsync(string release, string bundle, SetupBuild setup = SetupBuild.Ordinary)
     {
         WritePayload(release);
-        return RunBundleAsync("install", bundle);
+        return RunBundleAsync("install", bundle, setup);
     }
 
     // What Burn runs for a package whose install failed, and also what it runs
     // when a user removes the bundle.
-    internal Task<int> UninstallBundleAsync(string bundle) => RunBundleAsync("uninstall", bundle);
+    internal Task<int> UninstallBundleAsync(string bundle, SetupBuild setup = SetupBuild.Ordinary) => RunBundleAsync("uninstall", bundle, setup);
 
-    private Task<int> RunBundleAsync(string command, string bundle)
+    private Task<int> RunBundleAsync(string command, string bundle, SetupBuild setup)
     {
         Windows.RunningBundle = bundle;
-        return RunAsync([command, "--bundle-managed", "--bundle-owner-id", bundle], SetupBuild.Ordinary, null);
+        return RunAsync([command, "--bundle-managed", "--bundle-owner-id", bundle], setup, null);
     }
 
-    private async Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published, Func<ISetupPlatform, Task<int>> run)
+    private async Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published, Func<ISetupPlatform, Task<int>> run,
+        char handoffRequest = HandoffRequest, Func<IAuthenticatedNativePackage, IAuthenticatedNativePackage>? build = null)
     {
         WritePayload("native handoff");
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
-        var package = await SetupNativePackageTransactionTests.OpenPackage(packages.Native, source);
-        Guid request = Guid.ParseExact(new string(HandoffRequest, 32), "N");
-        var mailbox = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        IAuthenticatedNativePackage package = await SetupNativePackageTransactionTests.OpenPackage(packages.Native, source);
+        if (build is not null) { package = build(package); }
+        Guid request = Guid.ParseExact(new string(handoffRequest, 32), "N");
+        var mailbox = new ManagedMailboxRun(new string(handoffRequest == HandoffRequest ? '1' : handoffRequest, 32), handoffRequest == HandoffRequest ? "17:100" : "30:102", new string('2', 64), new string('3', 64), new string('4', 32));
         var store = epochs.RetainFixtureView();
         store.PublishedForTests = published;
-        return await RunAsync(run, SetupBuild.WithNativeSupport, package, payload =>
+        try
         {
-            var native = new SetupNativePackageTransaction(payload, store, package, request, readiness: Windows.Readiness, mailboxStorage: HandoffStorage);
-            native.BindManagedHandoff(ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, mailbox, HandoffRequest));
-            return native;
-        });
+            return await RunAsync(run, SetupBuild.WithNativeSupport, package, payload =>
+            {
+                var native = new SetupNativePackageTransaction(payload, store, package, request, readiness: Windows.Readiness, mailboxStorage: HandoffStorage);
+                native.BindManagedHandoff(ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, mailbox, handoffRequest));
+                return native;
+            });
+        }
+        // A refusal before the payload is staged leaves nobody else to close it.
+        catch { store.Dispose(); throw; }
     }
 
     // A later run of the same package. It has no confirmed handoff, so the
@@ -258,7 +287,16 @@ internal sealed class RehearsedComputer : IDisposable
             : Windows.Readiness.ReadService;
         platform.RetainPredecessorProcess = Windows.RetainServiceProcess;
         platform.IsBlockedServiceProcess = Windows.ShowsThatItIsBlocked;
-        platform.ReadNativeStore = _ => setup == SetupBuild.Released ? throw new IOException("A released Setup does not read the store.") : epochs.RetainFixtureView();
+        // Nor does it know of the store.
+        platform.ObserveNativeStore = _ =>
+        {
+            StoreLooks++;
+            return setup == SetupBuild.Released ? NativeStorePresence.Absent : ObservedStore;
+        };
+        platform.ReadNativeStore = _ => { RecordReads++; ReadingRecords?.Invoke(); return epochs.RetainFixtureView(); };
+        platform.ReadManagedHandoff = HandoffStorage;
+        platform.ManagedServiceTrust = ManagedTrust;
+        if (ScriptsRecordWaits) { platform.NativeRecordsWait = time => { RecordWaits.Add(time); WaitingForRecords?.Invoke(); }; }
         // The same order as Setup's Program: the incoming package, then the
         // existing selection, then the command.
         using var existing = setup == SetupBuild.WithNativeSupport
@@ -284,7 +322,7 @@ internal sealed class RehearsedComputer : IDisposable
     // laptop. It throws when the native store does not let it take control.
     internal ManagedMailboxStartup.Admission StartManaged(INativePackageAuthenticator? trust = null)
     {
-        trust ??= LocalDevNativePackageTrust.Default;
+        trust ??= ManagedTrust;
         return NativeCustodyAdmission.Admit(() => ManagedMailboxStartup.Open(
             () => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()),
             native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, HandoffStorage), _ => null,

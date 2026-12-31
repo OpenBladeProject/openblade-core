@@ -10,7 +10,7 @@
 use super::{continuity::Unclean, history::record_name, *};
 use crate::{
     native_owner_record::sealed::{self, Segment},
-    sealed_files::{Folder, HELD_RETRY},
+    sealed_files::Folder,
 };
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,7 @@ const RECORDS: u64 = sealed::RUNS as u64 * RUN_RECORDS;
 /// up after failed seals and still bounds what a start does.
 const PER_START: usize = 4;
 /// How long a file that another program has open may keep the history from
-/// being read again. A backup program or a virus scanner opens a new file for
-/// a moment, and every open here shares nothing.
+/// being read again. A program that only reads it keeps nobody out.
 const RELOAD_WAIT: Duration = Duration::from_secs(1);
 
 impl Store {
@@ -63,12 +62,11 @@ impl Store {
     /// that last record, whose predecessor digests name every one before.
     pub(super) fn reload(&mut self, last: Option<Record>, until: Instant) -> io::Result<()> {
         let kept = self.kept.take();
-        while let Err(error) = self.load_history() {
-            if error.raw_os_error().is_none() || Instant::now() >= until {
-                return Err(error);
-            }
-            std::thread::sleep(HELD_RETRY);
-        }
+        crate::held_file::while_held(
+            until,
+            |error| error.raw_os_error().is_some(),
+            || self.load_history(),
+        )?;
         if self.last != last {
             return Err(deny());
         }
@@ -105,6 +103,8 @@ impl Store {
     }
 
     fn fold(&self, due: bool, until: Instant) -> io::Result<()> {
+        // The folder opens records without sharing, the last one included.
+        self.last_file.release();
         let folder = Folder {
             directory: &self.root,
             check: &|file| self.check(file, Policy::Record),

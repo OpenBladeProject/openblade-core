@@ -14,6 +14,9 @@ param(
     # Pull-request CI skips Microsoft Store readiness authoring; release and
     # local publication keep producing OpenBlade-Store-Readiness.json.
     [switch]$SkipStoreReadiness,
+    # Adds the native role images and their inventory to the installer. Off for every
+    # release until Setup can install them; see docs/windows-native-package-build.md.
+    [switch]$NativeRoles,
     [ValidateSet('Stable', 'Nightly', 'LocalDev')]
     [string]$BuildChannel = 'Stable',
     [ValidateRange(0, 65535)]
@@ -37,6 +40,7 @@ $artifacts = [IO.Path]::GetFullPath((Join-Path $repository 'artifacts'))
 . (Join-Path $PSScriptRoot 'BuildIdentity.ps1')
 . (Join-Path $PSScriptRoot 'SparsePackageIdentity.ps1')
 . (Join-Path $PSScriptRoot 'NativePayload.ps1')
+if ($NativeRoles) { . (Join-Path $PSScriptRoot 'NativeBundle.ps1') }
 
 & (Join-Path $PSScriptRoot 'Verify-Branding.ps1') -Repository $repository
 if ($LASTEXITCODE -ne 0) {
@@ -52,6 +56,7 @@ $nightlyMetadata = [IO.Path]::GetFullPath((
 $nightlyChecksum = [IO.Path]::GetFullPath((
     Join-Path $artifacts 'win-x64\OpenBlade-Setup.exe.sha256'))
 $developerTools = [IO.Path]::GetFullPath((Join-Path $artifacts 'win-x64\OpenBlade.DeveloperTools'))
+$nativeRecords = [IO.Path]::GetFullPath((Join-Path $artifacts 'win-x64\OpenBlade.NativeRoles'))
 $stagingRoot = [IO.Path]::GetFullPath((Join-Path $artifacts ('.staging\' + [Guid]::NewGuid().ToString('N'))))
 $stagingBundle = Join-Path $stagingRoot 'OpenBlade'
 $stagingDeveloperTools = Join-Path $stagingRoot 'OpenBlade.DeveloperTools'
@@ -69,6 +74,9 @@ $stagingInstaller = Join-Path $stagingInstallerOutput 'OpenBlade-Setup.exe'
 $stagingStoreReadiness = Join-Path $stagingRoot 'OpenBlade-Store-Readiness.json'
 $stagingNightlyMetadata = Join-Path $stagingRoot 'OpenBlade-Nightly.json'
 $stagingNightlyChecksum = Join-Path $stagingRoot 'OpenBlade-Setup.exe.sha256'
+$stagingNativeRecords = Join-Path $stagingRoot 'OpenBlade.NativeRoles'
+# The short name leaves room for the deep paths of the native build.
+$nativeWork = Join-Path $artifacts ('np-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $payload = Join-Path $stagingBundle 'payload'
 
 function Assert-SafeArtifactPath {
@@ -101,6 +109,7 @@ Assert-SafeArtifactPath -Path $storeReadiness
 Assert-SafeArtifactPath -Path $nightlyMetadata
 Assert-SafeArtifactPath -Path $nightlyChecksum
 Assert-SafeArtifactPath -Path $developerTools
+Assert-SafeArtifactPath -Path $nativeRecords
 Assert-SafeArtifactPath -Path $stagingRoot
 
 [xml]$buildProperties = Get-Content -LiteralPath (Join-Path $repository 'Directory.Build.props')
@@ -119,6 +128,15 @@ $buildIdentity = Resolve-OpenBladeBuildIdentity `
 
 if ($SkipStoreReadiness -and $VerifyPrivacyPolicy) {
     throw 'Privacy-policy verification is part of Store readiness and cannot be skipped with it.'
+}
+
+if ($NativeRoles) {
+    if ($buildIdentity.Channel -eq 'LocalDev') { throw 'Use Publish-NativePackage.ps1 for a LocalDev installer with the native roles.' }
+    if ($OfflineInstaller) { throw 'The size of an offline installer with the native roles is not known yet. Leave out -OfflineInstaller.' }
+    if (-not $SkipStoreReadiness) { throw 'The Store package cannot have the native roles yet. Add -SkipStoreReadiness.' }
+    if (-not [string]::IsNullOrWhiteSpace($SigningThumbprint)) { throw 'An installer with the native roles cannot be signed yet. Leave out -SigningThumbprint.' }
+    Assert-OpenBladePublicCheckout -Repository $repository
+    $nativeRevision = Get-OpenBladePackageRevision -Repository $repository
 }
 
 if ($ThermalExternalDriftValidation -and $buildIdentity.Channel -ne 'LocalDev') {
@@ -338,6 +356,14 @@ try {
     }
     & (Join-Path $repository 'tests/Build.Tests/NativePayload.Tests.ps1') -Payload $payload -DeveloperTools $stagingDeveloperTools
 
+    if ($NativeRoles) {
+        # The managed programs above stay those of an ordinary release. How they trust and
+        # install the roles belongs to them, not to this script.
+        Assert-OpenBladeProgramVersions -Bundle $stagingBundle -BuildIdentity $buildIdentity -Revision $nativeRevision
+        $native = Add-OpenBladeNativeRoles -Repository $repository -Work $nativeWork -Bundle $stagingBundle `
+            -BuildIdentity $buildIdentity -Revision $nativeRevision
+    }
+
     New-Item -ItemType Directory -Path $stagingInstallerOutput -Force | Out-Null
     $installerBuildArguments = @(
         'build',
@@ -363,6 +389,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "OpenBlade installer build failed with exit code $LASTEXITCODE"
     }
+    if ($NativeRoles) { $nativeVerified = Assert-OpenBladeNativeBundle -Native $native -Installer $stagingInstaller }
 
     Assert-OpenBladeInstallerBundle `
         -Installer $stagingInstaller `
@@ -421,6 +448,19 @@ try {
             -WorkflowRunId $WorkflowRunId | Out-Null
     }
 
+    if ($NativeRoles) {
+        New-Item -ItemType Directory -Path $stagingNativeRecords | Out-Null
+        Save-OpenBladeNativeRecord -Native $native -Verified $nativeVerified -Installer $stagingInstaller -Directory $stagingNativeRecords
+        if ((Get-OpenBladePackageRevision -Repository $repository) -cne $nativeRevision) { throw 'The source changed during the build.' }
+    }
+
+    # A managed installer must not lie beside the native records of an earlier run. They go first and
+    # in one step: if a file of them is in use, the build stops here and the earlier output is whole.
+    # Move-Item would move the other files one by one.
+    if (Test-Path -LiteralPath $nativeRecords) {
+        [IO.Directory]::Move($nativeRecords, (Join-Path $stagingRoot 'earlier-records'))
+    }
+
     Complete-ValidatedBundleReplacement `
         -StagingBundle $stagingBundle `
         -Bundle $bundle `
@@ -445,6 +485,8 @@ try {
         Move-Item -LiteralPath $stagingStoreReadiness -Destination $storeReadiness
     }
 
+    if ($NativeRoles) { Move-Item -LiteralPath $stagingNativeRecords -Destination $nativeRecords }
+
     foreach ($nightlyArtifact in @($nightlyMetadata, $nightlyChecksum)) {
         if (Test-Path -LiteralPath $nightlyArtifact) {
             Remove-ValidatedPublishPath -Path $nightlyArtifact -PermittedRoot $artifacts
@@ -459,6 +501,7 @@ finally {
     if (Test-Path -LiteralPath $stagingRoot) {
         Remove-ValidatedPublishPath -Path $stagingRoot -PermittedRoot $artifacts
     }
+    if ($NativeRoles -and (Test-Path -LiteralPath $nativeWork)) { Remove-OpenBladePackageWork -Work $nativeWork -Artifacts $artifacts }
 }
 
 Write-Host "Production bundle created at $bundle"
@@ -473,4 +516,8 @@ Write-Host "Self-contained developer tools created at $developerTools"
 if ($buildIdentity.Channel -eq 'Nightly') {
     Write-Host "Nightly build metadata created at $nightlyMetadata"
     Write-Host "Nightly installer checksum created at $nightlyChecksum"
+}
+if ($NativeRoles) {
+    Write-Host "Native role notice, sources and provenance created at $nativeRecords"
+    Write-OpenBladeReaderLimits -Verified $nativeVerified
 }

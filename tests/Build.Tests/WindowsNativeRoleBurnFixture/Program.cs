@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 if (args.Length != 4 || args[0] is not ("write" or "verify"))
 {

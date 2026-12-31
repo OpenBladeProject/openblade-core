@@ -566,6 +566,12 @@ impl LightingJob {
         self.state.lock().map_or(true, |state| state.sent != before)
     }
 
+    /// Whether a setter or a matrix report of this job reached its transfer.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(crate) fn submitted(&self) -> bool {
+        self.sent_since(0)
+    }
+
     /// A matrix report refused before submission: `sending` undone, with the
     /// outcome recorded before it.
     fn unsend(&self, outcome: LightingOutcome) {

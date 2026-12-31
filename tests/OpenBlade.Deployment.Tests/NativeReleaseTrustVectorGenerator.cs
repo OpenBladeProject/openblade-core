@@ -68,8 +68,9 @@ internal sealed class NativeReleaseTrustVectorGenerator : IDisposable
         [
             "\"note\": " + Text("The LocalDev and Release trust domains, replayed by the managed and native readers. "
                 + "NativeReleaseTrustVectorGenerator makes it with throwaway keys; no build may trust them. "
-                + "releaseKeys names the keys a case treats as built in, reason is the managed refusal and nativeReason the native one."),
+                + "releaseKeys names the keys a case treats as built in and recordsOnly those of them that sign nothing new, reason is the managed refusal and nativeReason the native one."),
             "\"builtInKeys\": []",
+            "\"builtInRecordsOnlyKeys\": []",
             "\"installation\": " + Text(Product),
             "\"keys\": " + Text(publicKeys),
             "\"versions\": " + Rows(versions),
@@ -137,7 +138,7 @@ internal sealed class NativeReleaseTrustVectorGenerator : IDisposable
             manifest, signature ?? Sign(KeyOf(domain), domain, manifest), native);
 
     private void Add(string name, string? accepts, string? reason, string record, string manifest, byte[] signature,
-        string? native = null, string[]? builtIn = null) =>
+        string? native = null, string[]? builtIn = null, string[]? recordsOnly = null) =>
         cases.Add(new(name, accepts, reason, native ?? reason switch
         {
             null => null,
@@ -146,7 +147,7 @@ internal sealed class NativeReleaseTrustVectorGenerator : IDisposable
             "UnknownSigningKey" => "Key",
             "SignatureInvalid" or "SignatureLengthInvalid" => "Signature",
             _ => "Manifest",
-        }, builtIn ?? ["signing", "spare"], record, manifest, signature));
+        }, builtIn ?? ["signing", "spare"], recordsOnly, record, manifest, signature));
 
     private void Domains()
     {
@@ -164,6 +165,13 @@ internal sealed class NativeReleaseTrustVectorGenerator : IDisposable
         Add("release, unknown key behind a built-in key's record", Release, other, "UnknownSigningKey", Sign("other", Release, other));
         Add("release, signature of another key", Release, release, "SignatureInvalid", Sign("other", Release, release));
         Add("LocalDev that names another key than its record", LocalDev, Manifest(LocalDev, "other"), "UnknownSigningKey");
+
+        // A key for records only still opens what the computer already holds.
+        Add("release, its key for records only", Release, null, ReleaseRecord("signing"), release, releaseSignature, recordsOnly: ["signing"]);
+        Add("release, spare key for records only", Release, null, ReleaseRecord("spare"), spare, Sign("spare", Release, spare), recordsOnly: ["spare"]);
+        Add("release, right key beside a spare for records only", Release, null, ReleaseRecord("signing"), release, releaseSignature, recordsOnly: ["spare"]);
+        Add("release, changed after its key was for records only", null, "SignatureInvalid", ReleaseRecord("signing"), release,
+            Sign("other", Release, release), recordsOnly: ["signing"]);
 
         foreach (var (name, builtIn) in new (string, string[])[]
         {
@@ -255,7 +263,7 @@ internal sealed class NativeReleaseTrustVectorGenerator : IDisposable
     {
         string manifest = Manifest(domain, KeyOf(domain)), revision = new('a', 40), digest = NativeCanonical.Digest(Installer);
         byte[] signature = Sign(KeyOf(domain), domain, manifest);
-        void Case(string what, string reason, string from, string to, byte[]? signed = null)
+        void Case(string what, string? reason, string from, string to, byte[]? signed = null)
         {
             Assert.True(from.Length == 0 || manifest.Contains(from, StringComparison.Ordinal));
             string text = from.Length == 0 ? to : manifest.Replace(from, to, StringComparison.Ordinal);
@@ -278,6 +286,9 @@ internal sealed class NativeReleaseTrustVectorGenerator : IDisposable
         Case("largest size but not canonical", "ManifestNotCanonical", "", manifest.PadRight(4096));
         Case("empty manifest", "ManifestSizeInvalid", "", "");
         Case("sequence zero", "ManifestInvalid", sequence, "\"sequence\":0,");
+        Case("largest sequence", null, sequence, "\"sequence\":9223372036854775807,");
+        foreach (string value in new[] { "9223372036854775808", "-1", "1.0", "1e0", "\"1\"", "null" })
+        { Case("sequence " + value, "ManifestInvalid", sequence, $"\"sequence\":{value},"); }
         Case("installer size zero", "ManifestInvalid", size, "\"installerSize\":0");
         Case("installer over 1 GiB", "ManifestInvalid", size, "\"installerSize\":1073741825");
         Case("revision with a line break", "ManifestInvalid", revision, revision + "\\n");

@@ -346,10 +346,10 @@ try {
     # The managed programs of each release channel, from what ManagedBuild.ps1 passes to the build and what
     # the build makes of it. BuildIdentity.ps1 alone does not say: Stable takes the SDK's own text.
     # Publish.ps1 and NativePackage.ps1 take the arguments from there and may not add to them.
-    $rules = @('ManagedBuild', 'Publish', 'NativePackage' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repository "build/$_.ps1")) })
+    $rules = @('ManagedBuild', 'Publish', 'NativePackage', 'NativeBundle' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repository "build/$_.ps1")) })
     foreach ($property in @('InformationalVersion', '(IncludeSourceRevisionInInformationalVersion|SourceRevisionId)')) {
         $found = @($rules | ForEach-Object { [regex]::Matches($_, "\b$property=").Count })
-        Assert-True (($found -join ' ') -ceq '1 0 0') "Only ManagedBuild.ps1 may set $property, and once; found $found."
+        Assert-True (($found -join ' ') -ceq '1 0 0 0') "Only ManagedBuild.ps1 may set $property, and once; found $found."
     }
     $head = & git -C $repository rev-parse HEAD
     [xml]$properties = Get-Content -LiteralPath (Join-Path $repository 'Directory.Build.props') -Raw
@@ -365,7 +365,7 @@ try {
 
     # CI: the list reaches the managed reader's tests, and this suite covers the recipe.
     $deployment = 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj'
-    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1', 'build/Publish.ps1', 'build/NativePackage.ps1', 'build/ManagedBuild.ps1')) {
+    foreach ($path in @('build/NativeRoleFeatures.json', 'build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/BuildIdentity.ps1', 'build/Publish.ps1', 'build/NativePackage.ps1', 'build/NativeBundle.ps1', 'build/ManagedBuild.ps1')) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($path)
         Assert-True ($plan.Mode -cne 'full' -and $plan.ContractTests -ccontains 'tests/Build.Tests/NativeRoles.Tests.ps1') "$path must select this suite."
         Assert-True (($plan.TestProjects -ccontains $deployment) -eq ($path -like '*.json')) "$path selects the wrong managed tests."
@@ -378,9 +378,9 @@ try {
         })
     Assert-True ($lists.Count -eq 2 -and ($lists[0] -join "`n") -ceq ($lists[1] -join "`n")) 'Pushes and pull requests must watch the same paths.'
     $watched = $lists[0]
-    # The managed package writer and its custody also start the Rust reader's tests.
+    # The managed package reader and writer and their custody also start the Rust reader's tests.
     foreach ($path in @('build/NativeRoles.ps1', 'build/Build-NativeRoles.ps1', 'build/NativeRoleFeatures.json', 'src/OpenBlade.NativeCustody/**',
-            'build/development-deployment/*.cs')) {
+            'src/OpenBlade.NativePackages/**')) {
         Assert-True ($watched -ccontains $path) "rust.yml must watch $path."
     }
     $sources = @(& git -C $repository ls-files -- 'rust/*.rs' 'tools/openblade-windows-host/*.rs' 'tools/openblade-discovery/*.rs')

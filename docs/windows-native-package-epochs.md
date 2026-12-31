@@ -55,7 +55,8 @@ recipe and their existing admission, rather than inheriting another backend.
 
 C# and Rust know a second domain for signed releases, Release. Its list of
 built-in public keys is empty in both languages, so every Release package is
-refused, and no Service, Setup or tool asks for the domain yet.
+refused. `ReleaseNativePackageTrust` is the C# code that will open them once a key is
+listed. No Service, Setup or tool uses it yet.
 
 | | LocalDev | Release |
 |---|---|---|
@@ -83,7 +84,11 @@ message that names both. Rust reads either domain, so it does the same when the
 manifest is of another domain than its record.
 
 The key list can hold a spare next to the signing key. Keys may only be added:
-the records of a removed key could never be read again. A malformed or repeated key
+the records of a removed key could never be read again. A key that must sign nothing
+more, for example because it leaked, is marked for records only in the C# list. It
+still opens the kept history and the installed package, and no package that is new to
+the computer. The Rust list has no mark, because Rust opens only packages that Setup
+already admitted. The mark changes no stored record. A malformed or repeated key
 makes the whole list untrusted and leaves LocalDev alone. Tests use throwaway keys
 that product builds cannot reach: the C# test factory is compiled only with
 OPENBLADE_NATIVE_PACKAGE_TESTS, and the Rust production reader passes only its
@@ -91,6 +96,54 @@ constant list. `native-release-trust-v1.json` holds the inputs, verdicts and rea
 that both languages replay. `NativeReleaseTrustVectorGenerator` in
 OpenBlade.Deployment.Tests makes the whole file with new throwaway keys, whose private
 halves are never stored; its comment says how to run it.
+
+Which keys count depends on where C# finds the package:
+
+| Package | Release keys that count |
+|---|---|
+| New to the computer, native or managed | Every key that is not for records only |
+| The cached managed version that the Service enrolls when it starts | The same |
+| The managed version that already ran, which a native one follows | Every key |
+| Kept with a `verification.bin` or a run history | The one key that the record names |
+
+Without such a record the key is the one whose signature the package carries, looked up
+in the list. The `verification.bin` of that key is then kept with the package. LocalDev
+takes the one enrolled key in every case.
+
+The installer registers the version words: X.Y.Z for a stable release and X.Y.Z.N for a
+nightly one. A package whose installer registers another version than its manifest signs
+is refused.
+
+Managed history is read by its shape in either domain, and one history never holds
+both. The trust domain that opens it then authenticates the packages behind it, so a
+LocalDev build still refuses the history of a release. For LocalDev the record of a
+managed version must also equal that of the native version that followed it. For
+releases the two may name different keys, because each must be in the built-in list: a
+native version can follow a managed one that the spare signed.
+
+### The order of packages
+
+The `sequence` in the manifest is the only order. For a release it is the time of
+signing in UTC seconds, one order for Stable and Nightly. The step that signs a release
+must refuse a value that is not above the newest published one, and one well above the
+current time, because a computer that ran it refuses every later release. A LocalDev
+build takes the larger of the last value plus one and the current time in .NET ticks.
+Version words are not compared.
+
+A native package never starts below the highest `sequence` that ran in the store,
+because the journals there can be newer than it can read. An equal `sequence` is a
+repair and must have the same signed manifest. Setup checks this before it changes
+anything, and the preparation of the epoch checks it again before it reserves one.
+Setup of a managed version is not part of this order.
+
+What ran comes from the store itself. An epoch may have run when it has a submission,
+a Committed record or an entry in `attempts` besides its lock, or when it was selected
+and has no `attempts` folder. For each one Setup follows the digests from the selection
+and `origin.bin` to `package.bin` and `release.json` and checks the signature in its
+own trust domain. An epoch that was prepared and never started does not count.
+
+When any of this is missing, changed, unreadable or of the other domain, Setup refuses
+every native package, also a newer one, and changes nothing.
 
 ## Records and publication
 
@@ -191,9 +244,11 @@ authenticate. When all owner records and all journal rows of a run are lost,
 nothing here notices it, although its launch may still have no drain. A
 journal in doubt is reported before an open run, because it says more.
 
-A read that fails counts as an unclean end, also when another program only had
-the file open at that moment. Such a process stays recovery-only until the
-Service starts again, and the next start reads the same history afresh. The
+A read that fails counts as an unclean end. A file that another program has
+open is read again for up to three seconds first (`sealed_files::START_TIME`),
+because the process looks only once. A process that still cannot read it stays
+recovery-only until the Service starts again, and the next start reads the
+same history afresh. The
 rule is the same for the first process of a generation and for every later
 one. The decision writes
 nothing, and only a clean end is followed by sealing. A recovery-only process
@@ -204,7 +259,15 @@ status of such a process reports `writesBlocked` and adds to
 `message` that the controls are off, why, and what to do (`Unclean::message`).
 A process that cannot read an owner record gets no reader
 (`MailboxSource::NoReader`). Its status reports `writesBlocked` too and says
-that OpenBlade could not start reading the laptop.
+that OpenBlade could not start reading the laptop. Opening the managed handoff
+and the owner history changes nothing, so a holder of one of those files is
+waited for in the same way (`Handoff::open`).
+
+From then on the process keeps the record that ends the owner history open
+(`owner_custody.rs`). It proves that record before every authorization, and a
+proof that fails denies the process for as long as it lives. Other programs
+can read the file meanwhile. None can write, rename or delete it, and a program
+that locks its bytes does not stop the proof (`Unlocked`).
 
 The Tray does not read these texts, which stay for logs. It reads
 `ServiceStatusSnapshot.ControlsOffReason` (protocol 95) and shows its own
@@ -320,9 +383,9 @@ whose owner had exited, the history still ends in that owner's open run, so
 processes of every later native generation stay recovery-only too.
 
 The Driver-mode record and the one-shot pending record are not part of the
-rule. They name no owner run, each pauses its own writer in every process,
-and the process that owns the writer resolves them with its existing
-read-only step. Setup hands back what they still hold, after a clean Stop too
+rule. They name the run that wrote them, which need not be the open one. Each
+pauses its own writer in every process, and the process that owns the writer
+resolves them with its existing read-only step. Setup hands back what they still hold, after a clean Stop too
 ([standing state](windows-rust-thermal-history.md#native-to-managed-handback)).
 
 ### How a process ends
@@ -409,25 +472,42 @@ the next publication replaces it.
 A publication that fails before its rename took effect left the history as it
 was. When Active, Retiring or Retired fails later than that, the record may be
 in place (`Unpublished::in_doubt`), and the process publishes no other owner
-record. Its Stop reads the history again. If that ends in exactly the record
-in question, the Stop goes on from there: an Active record of this process is
-retired, although the process never wrote after an activation that failed. If
-it does not, the record could still appear, so the run stays open and the
-process does not drain.
+record. The same holds for Reserved, which opened nothing: the Stop has nothing
+to do for it. After one of the others the Stop reads the history again. If that
+ends in exactly the record in question, the Stop goes on from there: an Active
+record of this process is retired, although the process never wrote after an
+activation that failed. If it does not, the record could still appear, so the
+run stays open and the process does not drain.
 
-A publication waits for whoever holds its stage as a fold does (`held_file`,
-Sealed runs below), one second for each holder. While its stage is held, the
-record goes through the stage of the sealed files beside it instead,
-`owner-runs.pending` or `launches.pending`, which no reader takes as evidence
-either and which nothing else uses at that moment. While both are held it
-tries them in turn. A record has three seconds for all of that
+The first change opens the owner run: Reserved, Active, and then the open
+handle on the Active record. The read thread does not wait in these steps for
+another program that has a stage or the record open: each step tries both
+stages once, and the request sleeps between the tries, for one second at most
+(`ReadSource::activate`, `ACTIVATION_WAIT`). Every try needs the admission
+afresh, so a Stop or a suspend ends the wait. One try waits a second for a
+holder of an oplock, and has three seconds for both records. A step that certainly published
+nothing is taken again, and one that is done is not (`Store::activate_bound`).
+If the holder outlasts that, the change is refused, nothing was sent to the
+laptop, and the next change goes on from the same step. The same holds, without
+the wait, for a step that failed for another reason and certainly published
+nothing, such as a full disk. A run that a process leaves Reserved was never
+opened. Only a record in doubt ends this for the
+process (`ActivationFailure::Uncertain`, value 9 above): no later try
+publishes anything.
+
+Any other publication waits for whoever holds its stage as a fold does
+(`held_file`, Sealed runs below), one second for each holder. While its stage
+is held, the record goes through the stage of the sealed files beside it
+instead, `owner-runs.pending` or `launches.pending`, which no reader takes as
+evidence either and which nothing else uses at that moment. While both are held
+it tries them in turn. A record has three seconds for all of that
 (`sealed_files::RECORD_TIME`). A record is never written in place: a cut there
 would leave part of it under its own name, which both readers refuse for good.
 
 The records of a Stop share one end instead (`Origin::records_end`): Retiring,
 Retired, the read-run retirement and the drain, and the look at the journal
-before them, which is tried again while another program has the journal, the
-`thermal-history` directory or the last owner record open. They come after the
+before them, which is tried again while another program has the journal or the
+`thermal-history` directory open. They come after the
 keyboard release and the fan handback and get what those left of the source
 drain's 2.9 seconds, or of its 2 seconds without the keyboard, and 0.1 seconds
 more (`drain_plan::STOP_RECORDS`). In a build with the cooling pad, the drain's
@@ -977,14 +1057,15 @@ epoch. Any other Setup asks one question before it changes the installed
 version: when the store exists, does the installed Service run an image inside
 it? RunsFromStore gives the answer from the path alone. Setup puts native images
 nowhere else, and the Tray applies the same rule. When the answer is no, an
-ordinary Setup reads `current.bin` to know whether its own Service could start,
-and nothing else in the store.
+install asks a second question: will its own managed Service start? See
+[the check before a managed install](#the-check-before-a-managed-install).
 
 | Installed Service | Ordinary Setup |
 | --- | --- |
-| None, or no store on the computer | As before, except for the third and fourth rows. The service configuration is not read. |
+| None, or no store on the computer | As before, except for the next three rows. The service configuration is not read. |
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
-| None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. A store that cannot be read does not stop the install. |
+| None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. |
+| None or outside the store, and the managed Service could not accept the records | Install stops and asks the user to install the newest version. Uninstall works as before. |
 | None or outside the store, and the store was deleted but a program still holds it open | Install stops and asks for a restart, because the managed Service could not start before the store is gone. Uninstall works as before. |
 | Inside the store, running or stopped | Install and uninstall stop, say that this installer cannot replace or remove the installed version, and name the installer that can. |
 | Its configuration cannot be read, and a store exists | Setup stops before it changes the installed version, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
@@ -1009,6 +1090,64 @@ argument either, and Setup must not disagree with it.
 The refusal comes after the check that ignores a superseded bundle's uninstall.
 Burn runs that uninstall after a native bundle replaced a managed one, and it
 must still succeed.
+
+#### The check before a managed install
+
+The managed Service reads the native records before it takes control, and only
+says so when it cannot accept them
+([A managed Service that may not take over](#a-managed-service-that-may-not-take-over)).
+Before this check, Setup replaced the
+installed version, waited for a Service that refused, and put everything back.
+Now Setup asks first, after it has read the installed state and before its first
+change. It covers a first install, an update and a repair, from the command line
+and in the graphical installer.
+
+Setup does not interpret the records itself.
+`ManagedMailboxStartup.RequireAdmissible` is the question. It runs
+`ManagedMailboxStartup.Open`, the Service's own start, in the same order and with
+the same code for the store, for the handoffs in `ManagedHandoff` and for those
+in the older mailbox folder. Only the opens are ones that change nothing. Where
+the Service would publish a record, Setup only checks that no different one is
+there, so a handoff that the Service will finish by itself is accepted. The
+question writes nothing and creates no missing lock. Tests compare both answers,
+and the folders before and after, for every kind of record and for damaged
+locks. One runs an installed Setup's own opens on a private folder in place of
+`ProgramData`.
+
+- The check uses the trust of the managed Service that this Setup installs. A
+  released one trusts no key, so it refuses the history of a local-development
+  native version, also after that version was removed.
+- A lock that another process holds is not an unreadable record. Setup waits
+  for it exactly as long as the Service does, about six seconds in six tries,
+  and then says that a program is using the records.
+- It takes the writer locks that the Service takes, in the store and in
+  `ManagedHandoff`. A writer lock in `ManagedHandoff` or its parent folder that
+  cannot be taken, but that nobody holds, makes that folder unavailable. The
+  Service then starts without it, and Setup accepts that. Neither takes the
+  writer lock of the older mailbox folder.
+- It does not take the two exclusion locks of the managed Service. The version
+  that Setup is about to replace still runs and holds them. Setup checks that
+  each is a plain file with the owner and access that the Service requires,
+  through an open that no holder refuses and that keeps nobody out.
+- It still differs from the Service in three ways. It does not notice an
+  exclusion lock that a program other than the managed Service holds; that
+  Service then waits and fails to start. It judges only what is there now, and
+  the Service can fail later when it writes, for example on a full disk. It does
+  not start an enrolled run of a LocalDev Service, which that Service starts
+  without when it fails.
+- Without a store, or with an entry of that name that Setup did not create, no
+  record is opened and Setup takes the same steps as before. The older store
+  location is looked at only when the store exists.
+- An entry whose owner nobody can read is left to the Service.
+- A Setup that installs a native version, or that opened the store to retire
+  one, does not ask. It reads the records for its own work.
+- An uninstall starts no Service and does not ask. It leaves the records alone.
+- A LocalDev Setup without native support has no LocalDev keys, but its Service
+  has them. When only the signature is refused, that Setup goes on, and the
+  health check decides as before.
+- The reason is in the setup log. The message to the user does not contain it,
+  and names that log only when this run writes one. A run of the graphical
+  installer does. The command-line Setup on its own does not.
 
 Setups that were released before this check do not have it. Their install points
 the Service at the managed version and fails; their uninstall removes the
@@ -1182,6 +1321,17 @@ Windows shows such a Service as Running, so Setup does not go by that state:
 - Setup does not ask a blocked Service for a mailbox handoff and does not stop it
   for one.
 
+The installed Service answers for its own version, and
+[the check before a managed install](#the-check-before-a-managed-install) for the
+incoming one. They can differ:
+
+| Installed Service | Check before the install | What the user sees |
+| --- | --- | --- |
+| Blocked | Refuses | The refusal. Nothing is stopped or changed, and the installed Service goes on saying why it is blocked. |
+| Blocked | Accepts | The update goes through, because the new version can confirm the records. |
+| Takes control | Refuses | The refusal. The installed version goes on controlling the laptop. |
+| Any | Cannot tell, or the records change afterwards | Setup installs and checks the new Service. If that one is blocked, the previous version comes back and Setup says that OpenBlade cannot control this laptop. |
+
 #### An abandoned preparation
 
 A crash or a power loss before the frontier leaves an epoch folder that nothing
@@ -1306,7 +1456,9 @@ What Setup reports:
 | "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
 | "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
 | "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
-| "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
+| "This installer's version of OpenBlade cannot start on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
+| "This version of OpenBlade cannot start on this computer" | The managed Service could not accept the native records: they are damaged, unfinished, from a later version, or signed with a key that this version does not have. Nothing was changed. Install the newest version. If it says the same, keep the store and read the reason in the setup log. |
+| "Setup could not check the records of another OpenBlade version" | Another program held the native records for about six seconds. Nothing was changed. Run the installer again. If that does not help, restart the computer and try again. |
 | "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
 | "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |
 | "Setup does not expect this file of the OpenBlade service" | The epoch is Retired, and Windows names another image in the store. The Service was not changed. Report the message. |
@@ -1322,8 +1474,8 @@ Limits:
 - After an abandoned preparation or an interrupted creation of the store, the
   laptop controls of the managed version stay off until the native installer or
   its uninstall runs. The Tray says why.
-- An ordinary Setup does not clear an abandoned preparation. Its install ends in
-  the health check and puts the previous files back.
+- An ordinary Setup does not clear an abandoned preparation. Its install stops
+  before it changes anything and asks for the newest version.
 - A store that ever selected an epoch keeps its older rules. An abandoned folder
   beside a selection stays and fences the managed Service, also after the
   selection is Retired. A native install continues.

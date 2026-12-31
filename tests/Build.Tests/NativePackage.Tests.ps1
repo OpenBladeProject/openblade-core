@@ -138,7 +138,7 @@ try {
                 })
             foreach ($name in @('NOTICE.txt', 'source.zip', 'crates.zip')) { Write-Fixture (Join-Path $Output "OpenBlade.NativeRoles.$name") $name }
             Write-Fixture (Join-Path $Output 'OpenBlade.NativeRoles.provenance.json') (ConvertTo-Json -Depth 5 -InputObject ([ordered]@{
-                        sourceRevision = & git -C $Repository rev-parse HEAD; buildNonce = 'nonce'; compiler = @('rustc'); roles = $roles }))
+                        productVersion = 'stated'; sourceRevision = & git -C $Repository rev-parse HEAD; buildNonce = 'nonce'; compiler = @('rustc'); roles = $roles }))
             if ($case.ContainsKey('OnRoles')) { & $case.OnRoles $Output }
         }
         function Invoke-OpenBladeNativeRoleReader {
@@ -147,8 +147,8 @@ try {
             foreach ($role in $case.Roles) { Write-Fixture (Join-Path $Images "$role.record") 'record' }
         }
         function Assert-OpenBladeNativeRoleImage {
-            param([psobject]$Role, [string]$Images, [string]$Revision, [string]$Nonce, [string]$Compiler, [string[]]$PrivatePath)
-            Assert-True ($Revision -ceq $fixture.Revision -and $Nonce -ceq 'nonce' -and $Compiler -ceq 'rustc' -and
+            param([psobject]$Role, [string]$Images, [string]$Revision, [string]$Nonce, [string]$ProductVersion, [string]$Compiler, [string[]]$PrivatePath)
+            Assert-True ($Revision -ceq $fixture.Revision -and $Nonce -ceq 'nonce' -and $ProductVersion -ceq 'stated' -and $Compiler -ceq 'rustc' -and
                 ($PrivatePath -join '|') -ceq "$repo|$env:USERPROFILE") 'A signed role must be checked against its own provenance.'
             $steps.Add("check signed $($Role.role)")
         }
@@ -185,6 +185,10 @@ try {
                     Write-Fixture (Join-Path $output 'OpenBlade.Contracts.dll') "contracts localDev=$localDev"
                     foreach ($extension in @('exe', 'dll', 'deps.json', 'runtimeconfig.json')) { Write-Fixture (Join-Path $output "$name.$extension") "$name $extension" }
                     switch ($name) {
+                        { $_ -in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian') } {
+                            # The package readers are in every build of the Service.
+                            Write-Fixture (Join-Path $output 'OpenBlade.NativePackages.dll') "readers localDev=$localDev"
+                        }
                         { $_ -in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian') -and $localDev } {
                             foreach ($file in @('OpenBlade.Deployment.dll', "$broker.dll", "$broker.exe", "$broker.deps.json", "$broker.runtimeconfig.json")) { Write-Fixture (Join-Path $output $file) $file }
                         }
@@ -231,6 +235,9 @@ try {
                 '^run ' {
                     $separator = [Array]::IndexOf($args, '--')
                     Assert-Same $args[0..2] @('run', '--project', "$repo\build\tools\OpenBlade.LocalDevDeployment.Tool\OpenBlade.LocalDevDeployment.Tool.csproj") 'Another tool stages the package.'
+                    foreach ($option in @('--property:DebugType=None', '--property:DebugSymbols=false')) {
+                        if ($args[0..$separator] -cnotcontains $option) { throw "The staging tool must build the shared assemblies as a release does, with $option." }
+                    }
                     Assert-Same $args[($separator + 1)..($args.Count - 1)] @('stage', '--installer', $fixture.Installer, '--version', $version,
                         '--source-revision', $fixture.Revision, '--key-name', 'fixture-key') 'The staging command changed.'
                     Assert-Same (& $packageFiles (Split-Path -Leaf (Split-Path -Parent $fixture.Installer))) $expectedFiles 'Only a complete package may be staged.'
@@ -285,7 +292,7 @@ try {
         & $assertClean
         Assert-True ($removed.Count -eq 1 -and $removed[0] -clike "$artifacts\np-???????? in $artifacts") 'Only the work folder may be removed, by the function that checks its path.'
         Assert-Same @($checkedVersions | Sort-Object) @(@(@('CpuTemperature', 'FanStop.Guardian', 'Service', 'SessionAgent', 'Tray') | ForEach-Object { "payload\OpenBlade.$_.dll"; "payload\OpenBlade.$_.exe" }
-            @('Contracts', 'Deployment', 'DeploymentBroker') | ForEach-Object { "payload\OpenBlade.$_.dll" }
+            @('Contracts', 'Deployment', 'DeploymentBroker', 'NativePackages') | ForEach-Object { "payload\OpenBlade.$_.dll" }
             'OpenBlade.Setup.exe', 'payload\openblade_ffi.dll', 'payload\zh-CN\OpenBlade.Tray.Core.resources.dll') | Sort-Object) 'The version of every OpenBlade program file must be checked.'
         Assert-Same (& $packageFiles 'unsigned') $expectedFiles 'The package files changed.'
         Assert-Same @(Get-ChildItem -LiteralPath $parent | ForEach-Object { $_.Name }) @('unsigned') 'Only the package may appear beside other packages.'
@@ -298,13 +305,15 @@ try {
                 "$_ $(Get-OpenBladeLowerSha256 (Join-Path $parent "unsigned\$_"))" }) 'The package provenance must name every other file.'
 
         # The options are those of Publish.ps1, so the managed app is the one that ships. ManagedBuild.Tests.ps1
-        # has the common ones; here are those that only one of the two scripts gives.
+        # has the common ones; here are those that only one of the two scripts gives. The debug options are
+        # those of ManagedBuild.ps1, for the tools that build the same assemblies.
         $publishSource = [IO.File]::ReadAllText((Join-Path $repository 'build/Publish.ps1'))
-        $packageSource = [IO.File]::ReadAllText((Join-Path $repository 'build/NativePackage.ps1'))
+        $packageSource = @('NativePackage', 'NativeBundle' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repository "build/$_.ps1")) }) -join "`n"
         $propertiesOf = { param([string]$Source) @([regex]::Matches($Source.ToLowerInvariant(), '--property:[a-z]+=[^''"\s]+') | ForEach-Object { $_.Value.Replace('$($signer.', '$(') } | Sort-Object -Unique) }
         $published = & $propertiesOf $publishSource
         $packaged = & $propertiesOf $packageSource
         Assert-Same @($packaged | Where-Object { $_ -cnotin $published }) @(
+            '--property:debugsymbols=false', '--property:debugtype=none',
             '--property:openbladebundle=$bundle', '--property:openbladeembeddotnetruntime=no', '--property:openbladeinstallerui=$installerui',
             '--property:openbladenativestatusintegration=true', '--property:openbladeprerequisites=$prerequisites',
             '--property:openbladesigningthumbprint=$(thumbprint)', '--property:openbladesigntool=$(signtool)', '--property:openbladetimestampurl=$(timestampurl)',
@@ -386,7 +395,7 @@ try {
         $case = @{ Roles = @('service', 'agent') }
         & $build 'signed' @{ ImageSignerThumbprint = $thumbprint; SignTool = $signTool; ManifestSigner = 'LocalDev'; TpmKeyName = 'fixture-key' }
         $programs = @('CpuTemperature', 'FanStop.Guardian', 'Service', 'SessionAgent', 'Tray') | ForEach-Object { "OpenBlade.$_.dll"; "OpenBlade.$_.exe" }
-        $signedFiles = @('LibreHardwareMonitorLib.dll', 'OpenBlade.Contracts.dll', 'OpenBlade.Deployment.dll', "$broker.dll", 'zh-CN\OpenBlade.Tray.Core.resources.dll') + $programs
+        $signedFiles = @('LibreHardwareMonitorLib.dll', 'OpenBlade.Contracts.dll', 'OpenBlade.Deployment.dll', 'OpenBlade.NativePackages.dll', "$broker.dll", 'zh-CN\OpenBlade.Tray.Core.resources.dll') + $programs
         Assert-Same @($steps | Where-Object { $_ -like 'sign bundle*' } | Sort-Object) @(@('sign bundle\OpenBlade.Setup.exe') + @($signedFiles | ForEach-Object { "sign bundle\payload\$_" }) | Sort-Object) `
             'The signer must reach every OpenBlade program file and no other.'
         Assert-Same @($steps | Where-Object { $_ -notlike 'sign bundle*' }) (@("prerequisite VC_redist ''", "prerequisite .NET ''", "build openblade_ffi.dll $version",
@@ -581,17 +590,17 @@ try {
     }
 
     # CI: the scripts select this suite.
-    foreach ($path in @('build/NativePackage.ps1', 'build/Publish-NativePackage.ps1', 'build/ManagedBuild.ps1', 'build/NativeRoles.ps1', 'build/Publish.ps1')) {
+    foreach ($path in @('build/NativePackage.ps1', 'build/NativeBundle.ps1', 'build/Publish-NativePackage.ps1', 'build/ManagedBuild.ps1', 'build/NativeRoles.ps1', 'build/Publish.ps1')) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($path)
         Assert-True ($plan.ContractTests -ccontains 'tests/Build.Tests/NativePackage.Tests.ps1') "$path must select this suite."
     }
     $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @('build/tools/OpenBlade.NativeInventory.Tool/BundleLimits.cs')
     Assert-True ($plan.TestProjects -ccontains 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj') 'The inventory tool must select its tests.'
-    # OpenBlade.Deployment compiles the package reader from another folder.
+    # OpenBlade.Deployment compiles the role proof from another folder.
     $rules = (Get-Content -LiteralPath (Join-Path $repository 'build/CiImpactManifest.json') -Raw | ConvertFrom-Json).testInputRules
     $rule = @($rules | Where-Object { $_.patterns -ccontains 'src/OpenBlade.Deployment/*' })
     $sources = [regex]::Matches([IO.File]::ReadAllText((Join-Path $repository 'src/OpenBlade.Deployment/OpenBlade.Deployment.csproj')), 'Include="(\.\./)+(?<path>build/development-deployment/[^"]+)"')
-    Assert-True ($rule.Count -eq 1 -and $sources.Count -gt 0) 'The package reader or the rule for its tests was not found.'
+    Assert-True ($rule.Count -eq 1 -and $sources.Count -gt 0) 'The role proof or the rule for its tests was not found.'
     foreach ($source in $sources) {
         $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($source.Groups['path'].Value)
         $missing = @($rule.testProjects | Where-Object { $_ -cnotin $plan.TestProjects })

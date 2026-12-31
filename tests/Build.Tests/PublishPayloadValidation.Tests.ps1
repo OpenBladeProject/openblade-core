@@ -149,6 +149,7 @@ function Write-ValidServicePayload {
             'PawnIO-NOTICE.txt',
             'licenses\LibreHardwareMonitor-source.zip',
             'OpenBlade.Platform.dll',
+            'OpenBlade.NativePackages.dll',
             'OpenBlade.FanStop.Core.dll',
             'OpenBlade.FanStop.Guardian.exe',
             'OpenBlade.FanStop.Guardian.dll',
@@ -454,6 +455,12 @@ try {
         -ExistingBundle $missingSessionAgent.ExistingBundle `
         -ExpectedError 'missing required session agent file' `
         -CaseName 'A missing required session agent executable'
+
+    $missingReaders = New-TestBundlePair -PermittedRoot $permittedRoot -CaseName 'missing-package-readers' -AssemblySources $assemblySources
+    Remove-Item -LiteralPath (Join-Path $missingReaders.Payload 'OpenBlade.NativePackages.dll')
+    Assert-RejectedAndPreserved -PermittedRoot $permittedRoot -StagingBundle $missingReaders.StagingBundle `
+        -ExistingBundle $missingReaders.ExistingBundle -ExpectedError 'missing required .*OpenBlade\.NativePackages\.dll' `
+        -CaseName 'Missing native package readers'
 
     $staleInputAgent = New-TestBundlePair `
         -PermittedRoot $permittedRoot `

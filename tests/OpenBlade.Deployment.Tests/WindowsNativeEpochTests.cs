@@ -89,17 +89,22 @@ public sealed class WindowsNativeEpochTests : IDisposable
         }
     }
 
-    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 1, int schema = 1, bool mailbox = false, string? sourceRevision = null, bool mutation = false) =>
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 1, int schema = 1, bool mailbox = false, string? sourceRevision = null, bool mutation = false, long? sequence = null) =>
         Package(files, Image("service", nonce, marker, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation),
-            Image("agent", nonce, 2, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation), sourceRevision);
+            Image("agent", nonce, 2, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation), sourceRevision, sequence);
 
-    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null) =>
-        Open(files, WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision), sourceRevision);
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null, long? sequence = null) =>
+        Open(files, WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision), sourceRevision, sequence);
 
-    internal static async Task<WindowsNativePackage> Open(WindowsNativeEpochFiles files, byte[] bytes, string? sourceRevision = null)
+    // Each package is newer than those made before it, unless a test says otherwise.
+    private static long lastSequence;
+    internal static long NextSequence() => Interlocked.Increment(ref lastSequence);
+
+    internal static async Task<WindowsNativePackage> Open(WindowsNativeEpochFiles files, byte[] bytes, string? sourceRevision = null, long? sequence = null)
     {
-        using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40));
-        var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+        using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40),
+            sequence: sequence ?? NextSequence());
+        var release = OpenBladeLocalDevRelease.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
         return await OpenSigned(files, bytes, signed.ManifestBytes, signed.SignatureBytes,
             NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy));
     }
@@ -112,7 +117,7 @@ public sealed class WindowsNativeEpochTests : IDisposable
         var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(source.Root, "package.exe");
         File.WriteAllBytes(path, bytes);
-        return WindowsNativePackage.OpenLocalDevAsync(source.OpenFile(path), source, manifest, signature, enrollment, CancellationToken.None);
+        return LocalDevNativePackages.OpenNativeAsync(source.OpenFile(path), source, manifest, signature, enrollment, CancellationToken.None);
     }
 
     [Fact]
@@ -2117,9 +2122,9 @@ public sealed class WindowsNativeEpochTests : IDisposable
         byte[] Bytes(string name) => Convert.FromBase64String(vector.RootElement.GetProperty(name).GetString()!);
         byte[] spki = Bytes("spki");
         var policy = new OpenBladeReleaseTrustPolicy(true, [new(NativeCanonical.Digest(spki), Convert.ToBase64String(spki))]);
-        var release = OpenBladeSignedReleaseVerifier.Verify(Bytes("manifest"), Bytes("signature"), policy);
+        var release = OpenBladeLocalDevRelease.Verify(Bytes("manifest"), Bytes("signature"), policy);
         Assert.Equal("LocalDev", release.Manifest.Channel);
-        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeSignedReleaseVerifier.Verify(Bytes("manifest"), Bytes("wrongDomain"), policy));
+        Assert.Throws<OpenBladeReleaseVerificationException>(() => OpenBladeLocalDevRelease.Verify(Bytes("manifest"), Bytes("wrongDomain"), policy));
         Assert.Equal(Bytes("serviceRecord"), NativeArtifact.Inspect([.. Bytes("serviceImage")], "service", release.Manifest.SourceRevision).Encode());
         Assert.Equal(Bytes("agentRecord"), NativeArtifact.Inspect([.. Bytes("agentImage")], "agent", release.Manifest.SourceRevision).Encode());
     }

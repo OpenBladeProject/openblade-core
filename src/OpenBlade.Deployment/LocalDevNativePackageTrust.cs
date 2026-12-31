@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using OpenBlade.NativeCustody;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.Deployment;
 
@@ -22,21 +23,25 @@ internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
         NativeLocalDevEnrollment enrollment;
         try { enrollment = NativeLocalDevEnrollment.FromProtectedProjection(projection); }
         catch { package.Dispose(); throw; }
-        return await WindowsNativePackage.OpenLocalDevAsync(package, NoLease.Instance, manifest, signature, enrollment, this, token)
+        return await LocalDevNativePackages.OpenNativeAsync(package, new HeldPackageResources(), manifest, signature, enrollment, this, token)
             .ConfigureAwait(false);
     }
 
+    public NativeSignedRelease AuthenticateKeptRelease(byte[] manifest, byte[] signature, byte[] projection)
+    {
+        using var enrollment = NativeLocalDevEnrollment.FromProtectedProjection(projection);
+        var release = LocalDevNativePackages.Verify(manifest, signature, enrollment).Manifest;
+        return new(release.InstallationId.ToString("N"), release.Sequence, manifest);
+    }
+
     public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
-        WindowsManagedMailboxPackage.OpenCached(files, digest, acquireEnrollment);
+        LocalDevNativePackages.OpenCachedManaged(files, digest, acquireEnrollment);
+
+    // One enrollment serves both: it names the only key this computer trusts.
+    public IAuthenticatedManagedPackage OpenEnrolledManaged(WindowsNativeEpochFiles files, string digest) => OpenCachedManaged(files, digest);
 
     public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
-        WindowsManagedMailboxPackage.OpenCachedHistorical(files, digest, projection);
+        LocalDevNativePackages.OpenCachedManagedHistorical(files, digest, projection);
 
     public bool IsAuthenticationFailure(Exception error) => error is OpenBladeReleaseVerificationException;
-
-    private sealed class NoLease : IDisposable
-    {
-        internal static NoLease Instance { get; } = new();
-        public void Dispose() { }
-    }
 }
