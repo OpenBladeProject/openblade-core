@@ -291,7 +291,8 @@ from having to read it:
 
 - After a cut change, Setup commits to the rows that stay once the change is
   finished, not to the ones that it was taking out. Both are read from the same
-  files, and whoever finishes the change later finds the same commitment.
+  files, and the process that began the change leaves the same commitment when it
+  finishes it.
 - A split roll repeats the live rows at the start of the new journal and writes down
   their length and digest. That can be compared until a compaction takes some of them
   out. From then on the digest in the roll file only says what they once were. The
@@ -394,7 +395,7 @@ are exactly the rows of the old journal, and the generation commitment follows
 the rows, not the files. A compaction takes rows out of its own run only, so the
 commitment of a run that ended does not change. Beside a cut compaction Setup
 commits to the rows that finishing it leaves, so its proof holds before and after.
-Today only the process that began it finishes it. Files that break any of the rules
+Only the process that began it finishes it. Files that break any of the rules
 above refuse everywhere and stay as they are, with the reason that they are files of
 a roll that the journal does not explain. A stage named thermal-mutation.journal.pending always preserves
 possible firmware-submission ambiguity; no roll starts beside it, consumes it,
