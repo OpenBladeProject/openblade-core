@@ -3016,6 +3016,9 @@ them. This happens with valid and with refused files alike:
 - at the battery boundary, a display-off, a suspend and Stop;
 - at a request to turn HyperBoost off that finds it off.
 
+The rows take the exit's place, so they may use the 64 KiB of the journal that a
+change of another kind leaves free for it (`EXIT_RESERVE`). They roll nothing.
+
 The rows name the process that writes them, and the owner store ends the Service
 over a row of a process that never activated its write lease. So a process
 settles an earlier process's entry only under that lease. It takes the lease as

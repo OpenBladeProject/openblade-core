@@ -400,6 +400,82 @@ async fn settling_an_ended_ownership_rolls_nothing() {
     stop(&rig).await.unwrap();
 }
 
+/// A reading finds that firmware left the owned HyperBoost, after the largest
+/// change that is accepted beside the entry. It left the exit's space whole, so
+/// the Stop settles the entry in the same segment, once the fans that
+/// change took are returned. A settlement is two rows of at most 16 KiB.
+#[tokio::test]
+async fn a_settlement_always_fits_after_an_accepted_change() {
+    const { assert!(2 * crate::thermal_history::ROW <= RESERVE) };
+    async fn change(rig: &Rig, family: usize) {
+        let reply = match family {
+            0 => limit(rig, 901, 70).await,
+            1 => full_charge(rig, 901, true).await,
+            _ => rig.request(manual(180)).await,
+        };
+        assert!(confirmed(&reply), "{family}: {reply}");
+    }
+    for family in 0..3 {
+        let measured = restarted_with(RESERVE * 2, SELECTOR_BALANCED).await;
+        change(&measured, family).await;
+        let needed = reservation(&measured);
+        let rig = restarted_with(RESERVE + needed, SELECTOR_BALANCED).await;
+        change(&rig, family).await;
+        if family == 2 {
+            let back = rig.request(fan_request(190, None, 0)).await;
+            assert!(confirmed(&back), "{back}");
+        }
+        let rows = journal(&rig).len();
+        observed(&rig, 95).await;
+        assert!(owns(&rig), "{family}");
+        stop(&rig).await.unwrap();
+        // The charge's cancel is no performance row.
+        let settled = rows_after(&rig, rows)
+            .into_iter()
+            .filter(|row| row.0 == 100);
+        assert_eq!(
+            settled.collect::<Vec<_>>(),
+            [(100, 0), (100, 6)],
+            "{family}"
+        );
+        assert!(!owns(&rig) && !rolled(&rig) && !pending(&rig), "{family}");
+    }
+}
+
+/// The settlement takes the exit's place, so it may use the exit's space to
+/// the last byte that a live charge's reserved cancel leaves. One byte short
+/// it records nothing, rolls nothing and leaves the store usable.
+#[tokio::test]
+async fn a_settlement_uses_the_exits_space_to_the_last_byte() {
+    let id = "aaaaaaaa-bbbb-cccc-dddd-000000000096";
+    let entered = owned().await;
+    let files = entered.files.clone();
+    entered.stop_in_hyperboost().await;
+    files.roll_settled.store(true, Ordering::Release);
+    let journal = files.read(JOURNAL).unwrap().unwrap();
+    let with = |length: usize| {
+        let mut bytes = journal.clone();
+        bytes.extend(settled_rows(length - journal.len()));
+        files.bytes.lock().unwrap().insert(JOURNAL.into(), bytes);
+        Storage::open(Box::new(files.clone()), SID).unwrap()
+    };
+    let length = || files.read(JOURNAL).unwrap().unwrap().len();
+    assert!(with(SEGMENT / 2).settle_hyperboost(id).unwrap());
+    let rows = length() - SEGMENT / 2;
+    for reserved in [0, 1400] {
+        let limit = SEGMENT - reserved;
+        for (used, fits) in [(limit - rows, true), (limit - rows + 1, false)] {
+            let storage = with(used);
+            storage.reserve_for_tests(reserved);
+            assert_eq!(storage.settle_hyperboost(id).unwrap(), fits, "{reserved}");
+            assert_eq!(length(), if fits { limit } else { used });
+            assert_eq!(storage.owns_hyperboost(), !fits);
+            assert!(!storage.pending());
+            assert!(!files.bytes.lock().unwrap().contains_key("retained-segment"));
+        }
+    }
+}
+
 /// Firmware left the owned HyperBoost outside OpenBlade, and the user takes
 /// manual fans. The entry keeps its space until the journal settles it, so the
 /// fans are refused one byte short of it. Fans that were accepted may only

@@ -273,7 +273,8 @@ fn unreadable(files: &MemoryFiles) {
 /// A record that cannot be read may hide a claim, so the Stop reads the mode
 /// itself, once, and never writes it. Normal leaves nothing to hand back.
 /// Driver, a failed read and a refused one fail the Stop with the reason. The
-/// file stays as it is, for Setup and the person who clears it.
+/// file stays as it is, for Setup. The reading neither waits for the pause after
+/// unanswered thermal reads nor counts as one (`thermal_pause`).
 #[tokio::test]
 async fn a_stop_beside_an_unread_record_reads_the_mode_and_writes_nothing() {
     type Arrange = fn(&Rig);
@@ -298,7 +299,7 @@ async fn a_stop_beside_an_unread_record_reads_the_mode_and_writes_nothing() {
             &[],
         ),
     ];
-    for damage in [STORES[0].2, unknown_member()] {
+    for (damage, paused) in [(STORES[0].2, false), (unknown_member(), true)] {
         for (case, arrange, release, sent) in cases {
             let files = claimed(damage).await;
             unreadable(&files);
@@ -314,9 +315,15 @@ async fn a_stop_beside_an_unread_record_reads_the_mode_and_writes_nothing() {
             assert!(keyboard(&rig).is_empty(), "{case}");
             rig.port.state.lock().unwrap().device_mode = NORMAL;
             arrange(&rig);
+            if paused {
+                rig.reader.pause_thermal_reads_for_tests();
+            }
             let left = (release != Release::NotDriver).then(|| UNREAD.to_string());
             assert_eq!(stop(&rig).await, (Some(release), left), "{case}");
             assert_eq!(commands(&rig, 0), sent, "{case}");
+            assert_eq!(rig.reader.thermal_pause_holds_for_tests(), paused, "{case}");
+            let unanswered = rig.reader.thermal_read_unanswered_for_tests();
+            assert_eq!(unanswered, paused, "{case}");
             assert_eq!(rig.files.read(RECORD).unwrap(), Some(UNREADABLE.to_vec()));
         }
     }
