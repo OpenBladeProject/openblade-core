@@ -976,6 +976,8 @@ pub fn settle_hyperboost(
     let mut row = hyperboost_owner(bytes)?.ok_or_else(deny)?;
     row.request = request.into();
     row.owner = owner.into();
+    // The reading of a look that proved the entry is not these rows'.
+    row.reconciled = None;
     let mut settled = bytes.to_vec();
     for progress in [Progress::Prepared, Progress::KnownNotSubmitted] {
         row.progress = progress as u8;

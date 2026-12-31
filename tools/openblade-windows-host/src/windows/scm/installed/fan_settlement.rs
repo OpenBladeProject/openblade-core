@@ -19,9 +19,14 @@
 //! HyperBoost read after an entry makes this process its owner only where every
 //! setter was acknowledged, no controller ran, and no reading since the entry's
 //! first setter showed the laptop out of HyperBoost (`Tracker::left_since_submission`):
-//! what appears after such a reading somebody else may have turned on. The row
-//! then stays open, since a closed one would name an owner, until HyperBoost is
-//! off. The readings before the entry do not count.
+//! what appears after such a reading, or beside a controller, somebody else may
+//! have turned on. The laptop's state is known then and only its owner is not, so
+//! the row closes with the settlement that ends the ownership it would name, in
+//! one append (`Storage::reconcile_unowned`): OpenBlade leaves that HyperBoost
+//! alone, and the user can still end it. The readings before the entry do not
+//! count, and two fans that differ say nothing. After a setter without an
+//! acknowledgement no reader admits a row for HyperBoost, so that one stays open
+//! until HyperBoost is off.
 //!
 //! A charge limit can read as the earlier one for a while after its setter, so
 //! a look closes its row as unchanged only when the time the change's own
@@ -119,6 +124,11 @@ const MODE_DIFFERENT: &str = unsettled!(
     "The laptop reports neither the new mode nor the earlier one with automatic fans."
 );
 const HYPERBOOST_UNOWNED: &str = "OpenBlade's last performance change was interrupted. HyperBoost is on, but OpenBlade cannot tell that its own change turned it on. OpenBlade sends no performance, fan or battery commands until HyperBoost is off.";
+/// Whether this build can close a row on HyperBoost that is not OpenBlade's.
+const SETTLES_UNOWNED: bool = cfg!(all(
+    feature = "service-hyperboost-v1",
+    feature = "service-profile-triggers-v1"
+));
 const LIMIT_UNREAD: &str = "OpenBlade's last charge limit change was interrupted, and the limit could not be read reliably. Until it can, OpenBlade sends no performance, fan or battery commands.";
 const LIMIT_DIFFERENT: &str = unsettled!(
     "charge limit",
@@ -412,6 +422,7 @@ impl LookPermit {
         };
         let stage = closed.stage();
         let mut own = None;
+        let mut unowned = false;
         let open = match &target.change {
             Change::Performance { from, destination } => {
                 let from = *from.lock().map_err(|_| io::ErrorKind::Other)?;
@@ -423,15 +434,14 @@ impl LookPermit {
                     && performance == Some(ObservedPerformance::HyperBoostObserved);
                 own = performance
                     .and_then(|seen| Some((seen, written(seen, from, destination, self.of)?)));
+                unowned = entered
+                    && (target.contested.load(Ordering::Acquire)
+                        || self.left_since_submission(&closed.request));
                 let known = own.is_some()
                     || performance
                         .zip(from)
                         .is_some_and(|(seen, from)| unchanged(seen, from, destination));
-                if entered
-                    && (stage.is_none()
-                        || target.contested.load(Ordering::Acquire)
-                        || self.left_since_submission(&closed.request))
-                {
+                if entered && (stage.is_none() || unowned && !SETTLES_UNOWNED) {
                     Some(HYPERBOOST_UNOWNED)
                 } else {
                     (!known || stage.is_none()).then_some(MODE_DIFFERENT)
@@ -448,6 +458,25 @@ impl LookPermit {
         if let Some(reason) = open {
             target.storage.row_says(reason);
             return Ok(());
+        }
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if unowned {
+            let closed = target.storage.reconcile_unowned(
+                closed,
+                &hyperboost::settlement_request(),
+                self.admission.scope(),
+            );
+            return match closed {
+                // The entry reserved more than these rows need.
+                Err(error) if crate::thermal_history::known_capacity_refusal(&error) => {
+                    target.storage.row_says(HYPERBOOST_UNOWNED);
+                    Ok(())
+                }
+                closed => closed,
+            };
         }
         #[cfg(all(
             feature = "service-hyperboost-v1",

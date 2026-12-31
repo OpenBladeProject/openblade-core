@@ -757,7 +757,7 @@ mod tests {
         let read = |bytes: &[u8]| crate::thermal_history::rows(bytes, |_, _| Ok(()));
         let known = |case: &Value| case.get("needs").is_none() || cfg!(feature = "hyperboost");
         let accepted = v["accepted"].as_array().unwrap();
-        assert!(accepted.len() >= 37);
+        assert!(accepted.len() >= 39);
         for case in accepted {
             let bytes = journal(case);
             if !known(case) {
@@ -784,8 +784,34 @@ mod tests {
                 assert_eq!(serde_json::to_vec(&entry).unwrap(), line[..line.len() - 1]);
             }
         }
+        // The Service writes an unowned entry's last three rows at once.
+        #[cfg(feature = "hyperboost")]
+        {
+            let case = accepted
+                .iter()
+                .find(|case| {
+                    case["name"] == "HyperBoost that may be somebody else's after an entry"
+                })
+                .unwrap();
+            let bytes = journal(case);
+            let lines: Vec<&[u8]> = bytes.split_inclusive(|b| *b == b'\n').collect();
+            let [closed @ .., _, settled] = &lines[..] else {
+                unreachable!()
+            };
+            let settled: crate::thermal_history::Entry = serde_json::from_slice(settled).unwrap();
+            assert_eq!(
+                crate::thermal_history::settle_hyperboost(
+                    &closed.concat(),
+                    &settled.request,
+                    &settled.owner,
+                    bytes.len(),
+                )
+                .unwrap(),
+                bytes
+            );
+        }
         let refused = v["refused"].as_array().unwrap();
-        assert!(refused.len() >= 54);
+        assert!(refused.len() >= 55);
         for case in refused.iter().filter(|case| known(case)) {
             let bytes = journal(case);
             assert!(read(&bytes).is_err(), "{}", case["name"]);

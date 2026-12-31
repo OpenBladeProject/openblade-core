@@ -264,6 +264,13 @@ const HYPERBOOST_ROOM: usize = crate::thermal_history::SEGMENT / 4;
 /// first setter leaves two rows, 0.6 KB for a preset, so about a hundred of
 /// those still leave room for the next one.
 const EXIT_RESERVE: usize = 64 * 1024;
+/// An entry's own rows, the last at the width of a Reconciled one, and the two
+/// that may end the ownership that one names (`Storage::reconcile_unowned`):
+/// each entry reserves `HYPERBOOST_ROOM`, or its rows and `EXIT_RESERVE`.
+const _: () = {
+    const ROW: usize = crate::thermal_history::ROW;
+    assert!((6 + 2) * ROW <= HYPERBOOST_ROOM && 2 * ROW <= EXIT_RESERVE);
+};
 /// Why `keep_exit_reserve` refuses a change. The journal can still name an
 /// entry whose HyperBoost something else already turned off, so the text does
 /// not say that it is on, and its steps end the entry either way: a performance
@@ -1883,6 +1890,40 @@ impl Storage {
         row: Entry,
         cleanup: Option<CleanupScope>,
     ) -> io::Result<()> {
+        self.close_row(row, cleanup, |bytes, _| Ok(bytes))
+    }
+    /// The same for an entry's row that reads HyperBoost which may be somebody
+    /// else's: with the settlement of the ownership that row would name, under
+    /// `request` (`thermal_history::settle_hyperboost`). One append holds all
+    /// three rows, so whatever ends this process, the journal has the open row
+    /// or no owner. The entry's reservation covers them (`EXIT_RESERVE`); past
+    /// the segment, or the room of a live temporary charge, they are a
+    /// `capacity_refusal` and nothing is written.
+    #[cfg(all(
+        feature = "service-fan-mutation-v2",
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn reconcile_unowned(
+        &self,
+        row: Entry,
+        request: &str,
+        cleanup: Option<CleanupScope>,
+    ) -> io::Result<()> {
+        let owner = row.owner.clone();
+        self.close_row(row, cleanup, |bytes, limit| {
+            crate::thermal_history::settle_hyperboost(&bytes, request, &owner, limit)
+        })
+    }
+    /// Appends `row` and what `settle` adds to the journal that holds it, given
+    /// the most bytes it may have.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn close_row(
+        &self,
+        row: Entry,
+        cleanup: Option<CleanupScope>,
+        settle: impl FnOnce(Vec<u8>, usize) -> io::Result<Vec<u8>>,
+    ) -> io::Result<()> {
         let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined || row.reconciled.is_none() {
@@ -1891,8 +1932,10 @@ impl Storage {
         let mut bytes = s.journal.clone().unwrap_or_default();
         bytes.extend(serde_json::to_vec(&row)?);
         bytes.push(b'\n');
+        let limit = crate::thermal_history::SEGMENT.saturating_sub(s.temporary_capacity);
+        let bytes = settle(bytes, limit)?;
         // The reader every later process uses admits it after the open row.
-        crate::thermal_history::rows(&bytes, |_, _| Ok(()))?;
+        let last = crate::thermal_history::rows(&bytes, |_, _| Ok(()))?.1;
         let expected = s.journal.as_deref();
         let result = match cleanup {
             Some(scope) => self.files.replace_cleanup(JOURNAL, scope, expected, &bytes),
@@ -1904,7 +1947,7 @@ impl Storage {
         }
         s.look = None;
         s.journal = Some(bytes);
-        s.last = Some(row);
+        s.last = last;
         s.appends.record(started.elapsed());
         Ok(())
     }

@@ -838,6 +838,12 @@ pub(super) struct LifecycleExit {
 /// The journal step name of a lifecycle exit (`triggers::step_id`).
 #[cfg(feature = "service-profile-triggers-v1")]
 const EXIT_STEP: &str = "hyperboost";
+/// A fresh request for the rows that end an ownership without a setter
+/// (`thermal_history::settle_hyperboost`).
+#[cfg(feature = "service-profile-triggers-v1")]
+pub(super) fn settlement_request() -> String {
+    triggers::step_id(&triggers::lifecycle::lifecycle_request(), EXIT_STEP)
+}
 
 #[cfg(feature = "service-profile-triggers-v1")]
 impl Runtime {
@@ -1026,7 +1032,7 @@ impl Runtime {
         if !self.left_entry(&entry) {
             return Ok(false);
         }
-        let id = triggers::step_id(&triggers::lifecycle::lifecycle_request(), EXIT_STEP);
+        let id = settlement_request();
         match storage.settle_hyperboost(&entry, &id) {
             Err(error) if !is_fatal_admission(&error) => Ok(false),
             result => result,

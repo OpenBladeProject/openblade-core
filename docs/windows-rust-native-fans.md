@@ -601,6 +601,8 @@ twice, 250 ms apart, for a limit. It sends no setter.
 | Performance, or a setter of the restore before a battery preset | The new mode or the earlier one, with Automatic fans. Custom needs both levels, unless the change left Custom | Closed |
 | The restore before a battery preset, once both of its setters may have been sent | The Balanced it writes, with Automatic fans | Closed. OpenBlade no longer owns HyperBoost. The next power change or request applies its mode |
 | HyperBoost, both setters acknowledged | HyperBoost, no other Razer controller was met, and no reading since the first setter showed another mode | Closed. OpenBlade owns it, so its exits apply |
+| HyperBoost, both setters acknowledged | HyperBoost, but another Razer controller was met or a reading since the first setter showed another mode | Closed. OpenBlade does not own it: it leaves HyperBoost on, and the user can turn it off |
+| HyperBoost, a setter without an acknowledgement | HyperBoost | Open until HyperBoost is off |
 | HyperBoost | The earlier mode | Closed. OpenBlade owns none |
 | Exit from HyperBoost | The new mode, or HyperBoost still on | Closed. The ownership ends, or stays |
 | Charge limit or battery protection | The new policy | Closed, and handled as a confirmed change |
@@ -611,8 +613,12 @@ A mode that a look reads as OpenBlade's own counts as one a change confirmed: it
 is no change outside OpenBlade, and HyperBoost is left at Stop, a suspend, an
 unplug and a display-off with the same setters and rows. Readings from before the
 first setter of a HyperBoost entry say nothing about it. One after it that shows
-another mode does: the HyperBoost found later may be somebody else's. The row
-then stays open until HyperBoost is off, and no exit of OpenBlade's touches it.
+another mode does: the HyperBoost found later may be somebody else's. The mode is
+known then and only its owner is not, so the row closes together with an unsent
+HyperBoost request (rows 0 and 6) that ends the ownership it names. The three
+rows are one append, so no crash leaves the first one alone
+(`Storage::reconcile_unowned`). No exit of OpenBlade's touches that HyperBoost,
+in this process or a later one. Two fans that differ are not another mode.
 `Tracker::submit_entry` starts this at the journaled intent of the setter. The
 entry's own last read, a status reading and either reading of a look count.
 
