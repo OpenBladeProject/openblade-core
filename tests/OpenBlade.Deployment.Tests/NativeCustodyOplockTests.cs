@@ -342,10 +342,15 @@ public sealed partial class ManagedMailboxCorrectionTests
     }
 
     // Runs one admission open on its own thread and fails if it waits for the
-    // holder. A stalled open is released when the holder is disposed.
+    // holder. A stalled open is released when the holder is disposed. A
+    // publication in it has the product's wait, not the test host's.
     private static Exception? HeldOpen(Action open)
     {
-        var task = Task.Run(() => Record.Exception(open));
+        var task = Task.Run(() =>
+        {
+            WindowsNativeEpochFiles.PublicationWaitForTests.Value = WindowsNativeEpochFiles.PublicationOplockWait;
+            return Record.Exception(open);
+        });
         Assert.True(task.Wait(HeldOpenBound), "The admission open waited for its holder.");
         return task.Result;
     }

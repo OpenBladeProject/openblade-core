@@ -34,8 +34,6 @@ internal sealed class RehearsedComputer : IDisposable
 
     internal RehearsedComputer()
     {
-        // A rehearsal is about Setup's steps, not the publication's oplock wait.
-        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = TimeSpan.FromSeconds(30);
         epochs = CreateNativeStore(tree.Paths);
         Windows = new RehearsedWindows(tree.Paths, epochs, AdmitsManaged);
         // Windows always has these folders, and Setup deletes old shortcuts from it.
@@ -400,7 +398,6 @@ internal sealed class RehearsedComputer : IDisposable
 
     public void Dispose()
     {
-        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
         handoff.Dispose();
         foreach (var store in stores) { store.Dispose(); }
         epochs.Dispose();

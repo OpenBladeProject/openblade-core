@@ -54,6 +54,15 @@ public sealed class NativeStoreDiskTests : IDisposable
         Assert.Equal([5, 6], File.ReadAllBytes(At("private.bin")));
     }
 
+    // Only the oplock tests keep the product's bound. Anything else here fails
+    // on it when the disk of a busy computer takes longer for one rename.
+    [Fact]
+    public void AFixtureWaitsLongerForARenameThanTheProduct()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1), WindowsNativeEpochFiles.PublicationOplockWait);
+        Assert.Equal(TimeSpan.FromSeconds(30), WindowsNativeEpochFiles.PublicationWait);
+    }
+
     [Fact]
     public void EveryFileOfANewHandoffStoreIsFlushedOnce()
     {

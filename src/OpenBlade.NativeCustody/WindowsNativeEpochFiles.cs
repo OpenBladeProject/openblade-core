@@ -57,10 +57,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // here tells the two apart, so the failure names both.
     internal static readonly TimeSpan PublicationOplockWait = TimeSpan.FromSeconds(1);
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
-    // A test of something else, on a busy host, may wait longer; the oplock
-    // tests keep the product wait above.
-    internal static AsyncLocal<TimeSpan?> PublicationOplockWaitForTests { get; } = new();
-    private static TimeSpan PublicationWait => PublicationOplockWaitForTests.Value ?? PublicationOplockWait;
+    // The disk of a busy test host can take longer than the product wait. A
+    // test host may set a longer one for all its tests; the oplock tests then
+    // ask for the product's again.
+    internal static TimeSpan? HostPublicationWaitForTests { get; set; }
+    internal static AsyncLocal<TimeSpan?> PublicationWaitForTests { get; } = new();
+    internal static TimeSpan PublicationWait => PublicationWaitForTests.Value ?? HostPublicationWaitForTests ?? PublicationOplockWait;
 #else
     private static TimeSpan PublicationWait => PublicationOplockWait;
 #endif

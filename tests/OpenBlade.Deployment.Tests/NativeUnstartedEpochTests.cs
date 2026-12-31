@@ -10,14 +10,7 @@ public sealed class NativeUnstartedEpochTests : IDisposable
 {
     private readonly NativeFixtureRoots fixtures = new();
 
-    // These cases count the files a publication leaves, not its oplock wait.
-    public NativeUnstartedEpochTests() =>
-        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = TimeSpan.FromSeconds(30);
-    public void Dispose()
-    {
-        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
-        fixtures.Dispose();
-    }
+    public void Dispose() => fixtures.Dispose();
 
     private static readonly LocalDevNativePackageTrust Trust = LocalDevNativePackageTrust.Default;
     private static readonly string[] Entries =

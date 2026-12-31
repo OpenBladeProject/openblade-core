@@ -27,13 +27,10 @@ internal sealed class SuppliedFixtureStores : IDisposable
         if (root is null) { throw new InvalidOperationException("Explicit fixture root required."); }
         if (sid is null) { throw new InvalidOperationException("Explicit supplied own SID required."); }
         if (!Path.IsPathFullyQualified(root)) { throw new InvalidOperationException("Absolute fixture root required."); }
-        // The oplock tests cover the product's bound; a busy host may need longer.
-        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = TimeSpan.FromSeconds(30);
         WindowsNativeEpochFiles.FixtureFactoryForTests.Value = () => WindowsNativeEpochFiles.CreateSuppliedPrivateFixture(Path.Combine(root, "OpenBlade.NativeEpochFixture-" + Guid.NewGuid().ToString("N")), sid);
     }
     public void Dispose()
     {
-        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
         WindowsNativeEpochFiles.FixtureFactoryForTests.Value = null;
         fixtures.Dispose();
         if (ownedRoot is null) { return; }
