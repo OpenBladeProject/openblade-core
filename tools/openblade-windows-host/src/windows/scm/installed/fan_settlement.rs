@@ -478,6 +478,11 @@ impl LookPermit {
                 closed => closed,
             };
         }
+        #[cfg(not(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )))]
+        let _ = unowned;
         #[cfg(all(
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"
