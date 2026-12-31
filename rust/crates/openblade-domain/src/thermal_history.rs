@@ -2468,7 +2468,7 @@ mod tests {
         assert!(changed[0] > 10 && changed[1] > 5, "{changed:?}");
         assert_eq!(compacted_first, 1);
         // Neither alone is enough: the compaction, and then the roll.
-        let both = v["operations"].as_array().unwrap().iter();
+        let both = admitted(&v, "operations").into_iter();
         let more = Room::Beside(SEGMENT);
         let mut both = both.filter(|case| {
             let b = holding(&files_of(&v, &case["before"]));
