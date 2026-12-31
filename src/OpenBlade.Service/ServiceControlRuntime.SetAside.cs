@@ -12,9 +12,9 @@ namespace OpenBlade.Service;
 // user actions in this file use the real provider.
 public sealed partial class ServiceControlRuntime
 {
-    private const string SetAsideEnded = "OpenBlade can change this laptop again. Use the controls as usual.";
+    private const string SetAsideEnded = "OpenBlade can control this laptop again. Use the controls as usual.";
     private const string SetAsideEndedUnapplied =
-        "OpenBlade can change this laptop again, but not all of your settings were applied. Choose them again.";
+        "OpenBlade can control this laptop again, but not all of your settings were applied. Check your settings and choose again any that did not apply.";
     private const string SetAsideFansUnread =
         "OpenBlade cannot read the fans. Save your work and shut down if the laptop gets hot.";
     private readonly string? setAsideReleasePath;

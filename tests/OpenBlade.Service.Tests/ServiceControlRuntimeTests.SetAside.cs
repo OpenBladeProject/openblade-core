@@ -527,9 +527,9 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.False(context.Runtime.GetStatus().WritesBlocked);
     }
 
-    private const string SetAsideEnded = "OpenBlade can change this laptop again. Use the controls as usual.";
+    private const string SetAsideEnded = "OpenBlade can control this laptop again. Use the controls as usual.";
     private const string SetAsideEndedUnapplied =
-        "OpenBlade can change this laptop again, but not all of your settings were applied. Choose them again.";
+        "OpenBlade can control this laptop again, but not all of your settings were applied. Check your settings and choose again any that did not apply.";
 
     // The hold closes writes. It is not an unresolved transaction, so Fan Stop
     // is refused and not fenced, and both actions and a normal stop still work.

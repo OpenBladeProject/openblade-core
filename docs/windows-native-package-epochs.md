@@ -1270,7 +1270,8 @@ another ID, means that the hold stands.
 Everything that can refuse **Apply my settings** comes before that file. After it,
 a client that disconnects does not stop the change; only the Service's own stop
 does. If the settings then fail, the hold is still over, nothing is applied later
-by itself, and the answer says that the user must choose the settings again.
+by itself, and the answer asks the user to check the settings and choose again
+any that did not apply.
 
 #### Folders in Program Files
 
