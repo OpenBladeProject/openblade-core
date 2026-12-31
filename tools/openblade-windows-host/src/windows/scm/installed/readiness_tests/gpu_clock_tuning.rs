@@ -373,6 +373,47 @@ async fn an_observation_ends_the_block_of_a_submission_in_doubt() {
     }
 }
 
+/// No GPU call runs in low power, the observation's read for a submission in
+/// doubt and the activity read before it included, also while the dGPU is
+/// active: the block waits for the resume.
+#[tokio::test]
+async fn an_observation_in_low_power_reads_no_gpu_for_a_submission_in_doubt() {
+    let fake = Fake::new(0, 0);
+    let unread = Arc::new(AtomicU64::new(0));
+    let (rig, _, gate, power) = rig_active(
+        MemoryFiles::default(),
+        0,
+        &fake,
+        unread.clone(),
+        Arc::new(AtomicBool::new(true)),
+    );
+    super::fresh_observe(&rig).await;
+    doubted_submission(&rig, &fake).await;
+    fake.with(|d| {
+        d.sets_fail = false;
+        d.queries_fail = false;
+        d.lose_on_set = false;
+    });
+    let calls = || (fake.inits(), fake.queries(), fake.sets());
+    let before = calls();
+    // The next activity read takes this to zero.
+    unread.store(1, Ordering::Release);
+    gate.fetch_add(1, Ordering::AcqRel);
+    // A power change would allow the one query that ignores the activity.
+    power.fetch_add(1, Ordering::AcqRel);
+    for _ in 0..2 {
+        assert_eq!(super::fresh_observe(&rig).await["success"], true);
+        assert_eq!(write_doubts::shown(&rig).await, IN_DOUBT());
+    }
+    assert_eq!(calls(), before);
+    assert_eq!(unread.load(Ordering::Acquire), 1, "the activity was read");
+    gate.fetch_add(1, Ordering::AcqRel);
+    assert_eq!(super::fresh_observe(&rig).await["success"], true);
+    assert_eq!(write_doubts::shown(&rig).await, write_doubts::open());
+    assert_eq!(fake.sets(), before.2, "replayed");
+    rig.stop().await;
+}
+
 /// Managed refuses a one-shot control while any thermal write is in doubt,
 /// and nothing is sent for it.
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
