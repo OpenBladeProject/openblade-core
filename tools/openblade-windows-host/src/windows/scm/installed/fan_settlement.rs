@@ -11,10 +11,27 @@
 //! A performance or battery row closes on the new or the old value, as managed
 //! releases an unconfirmed write (`PendingWriteConfirmationTracker`). Managed
 //! releases it on any other value too, as an external change; here that value
-//! may be the change half made, so the row stays open. HyperBoost read after an
-//! entry makes this process its owner only where every setter was acknowledged
-//! and no controller ran. A temporary full charge is not looked at: an enable
-//! read as On would need an owner for its automatic cancel.
+//! may be the change half made, so the row stays open. The one other value that
+//! closes a row is the Balanced an exit from HyperBoost writes before a battery
+//! mode (`written`). A mode read as OpenBlade's own is handled as after
+//! a confirmed change (`Tracker::own_performance_read`).
+//!
+//! HyperBoost read after an entry makes this process its owner only where every
+//! setter was acknowledged, no controller ran, and no reading since the entry's
+//! first setter showed the laptop out of HyperBoost (`Tracker::left_hyperboost`):
+//! what appears after such a reading somebody else may have turned on. The row
+//! then stays open, since a closed one would name an owner, until HyperBoost is
+//! off. The readings before the entry do not count.
+//!
+//! A charge limit can read as the earlier one for a while after its setter, so
+//! a look closes its row as unchanged only when the time the change's own
+//! confirmation allows has passed (`BatteryPermit::stale_until`). The modes
+//! and the fans have no such time: their confirmation believes its first
+//! reading, and a look's two readings are as far apart as a fan state's setter
+//! and readback.
+//!
+//! A temporary full charge is not looked at: an enable read as On would need an
+//! owner for its automatic cancel.
 //!
 //! A fan row:
 //!
@@ -164,6 +181,27 @@ pub(in super::super) enum Change {
     },
     Battery(Arc<super::battery::BatteryPermit>),
 }
+/// The destination that `seen` shows a performance change wrote: its own, or
+/// the Balanced with Automatic fans that leaves HyperBoost before a battery
+/// mode, once both of its setters may have been submitted. `of` is the row's
+/// progress.
+fn written(
+    seen: ObservedPerformance,
+    from: Option<ObservedPerformance>,
+    destination: Destination,
+    of: u8,
+) -> Option<Destination> {
+    let base = Destination::Preset(Preset::Balanced);
+    if confirms(seen, destination) {
+        return Some(destination);
+    }
+    // 80 and 81 are the first of the two (`Progress::RestoreFirstIntent`).
+    (from == Some(ObservedPerformance::HyperBoostObserved)
+        && destination.is_battery()
+        && !matches!(of, 80 | 81)
+        && confirms(seen, base))
+    .then_some(base)
+}
 
 /// The request whose open row a look may close.
 #[derive(Clone)]
@@ -219,6 +257,16 @@ impl Target {
             _ => Settles::Fans,
         }
     }
+    /// When a reading of the earlier value counts (`BatteryPermit::stale_until`).
+    fn stale_until(&self) -> Option<Instant> {
+        match self {
+            Self::Row(row) => match &row.change {
+                Change::Battery(limit) => limit.stale_until(),
+                Change::Performance { .. } => None,
+            },
+            Self::Fan(_) => None,
+        }
+    }
     /// What the refusals say when a look got no answer.
     fn unread(&self) -> &'static str {
         match self {
@@ -232,11 +280,11 @@ impl Target {
 }
 
 /// The last look of the origin tick at an open row: its lifecycle epoch, and
-/// when.
+/// when the next one at that epoch is due.
 #[derive(Clone, Copy)]
 pub(in super::super) struct Look {
     epoch: Option<u64>,
-    at: Instant,
+    next: Instant,
 }
 
 /// The fresh admission one look runs under.
@@ -273,10 +321,14 @@ struct LookPermit {
     target: Target,
     fatal: Arc<Mutex<Option<&'static str>>>,
     pins: Arc<SettledPins>,
+    #[cfg(feature = "service-profile-triggers-v1")]
+    drift: Arc<Mutex<thermal_drift::Tracker>>,
     admission: Admission,
     proof: ReadAdmission,
     /// The progress of the open row.
     of: u8,
+    /// A charge limit it reads may be the earlier one, not yet replaced.
+    stale: bool,
     /// The reader handed over a reading, whatever it proved.
     looked: AtomicBool,
 }
@@ -306,9 +358,14 @@ impl LookPermit {
             target: target.clone(),
             fatal: runtime.fatal.clone(),
             pins: runtime.settled_pins.clone(),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            drift: runtime.drift.clone(),
             admission,
             proof,
             of,
+            stale: target
+                .stale_until()
+                .is_some_and(|until| Instant::now() < until),
             looked: AtomicBool::new(false),
         }))
     }
@@ -319,12 +376,17 @@ impl LookPermit {
         observed: [[u8; 2]; 2],
         performance: Option<ObservedPerformance>,
     ) -> io::Result<()> {
+        // One that moved on since the look began is refused with the row that
+        // names its old progress (`Storage::reconcile_row`).
         let row = self
             .target
             .open_row()
-            .filter(|row| row.progress == self.of)
             .ok_or(io::ErrorKind::PermissionDenied)?;
         self.looked.store(true, Ordering::Release);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if let Some(seen) = performance {
+            self.drift()?.observe(seen);
+        }
         let reading = Reconciled {
             of: self.of,
             observed,
@@ -349,6 +411,7 @@ impl LookPermit {
             ..row
         };
         let stage = closed.stage();
+        let mut own = None;
         let open = match &target.change {
             Change::Performance { from, destination } => {
                 let from = *from.lock().map_err(|_| io::ErrorKind::Other)?;
@@ -358,11 +421,17 @@ impl LookPermit {
                     .ok_or(io::ErrorKind::PermissionDenied)?;
                 let entered = confirms(ObservedPerformance::HyperBoostObserved, destination)
                     && performance == Some(ObservedPerformance::HyperBoostObserved);
-                let known = performance.is_some_and(|seen| {
-                    confirms(seen, destination)
-                        || from.is_some_and(|from| unchanged(seen, from, destination))
-                });
-                if entered && (stage.is_none() || target.contested.load(Ordering::Acquire)) {
+                own = performance
+                    .and_then(|seen| Some((seen, written(seen, from, destination, self.of)?)));
+                let known = own.is_some()
+                    || performance
+                        .zip(from)
+                        .is_some_and(|(seen, from)| unchanged(seen, from, destination));
+                if entered
+                    && (stage.is_none()
+                        || target.contested.load(Ordering::Acquire)
+                        || self.left_hyperboost())
+                {
                     Some(HYPERBOOST_UNOWNED)
                 } else {
                     (!known || stage.is_none()).then_some(MODE_DIFFERENT)
@@ -370,6 +439,9 @@ impl LookPermit {
             }
             Change::Battery(limit) => {
                 limit.observe_battery_policy(policy);
+                if stage == Some(6) && self.stale {
+                    return Ok(());
+                }
                 stage.is_none().then_some(LIMIT_DIFFERENT)
             }
         };
@@ -380,10 +452,33 @@ impl LookPermit {
         target
             .storage
             .reconcile_row(closed, self.admission.scope())?;
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if let Some((seen, destination)) = own {
+            self.drift()?.own_performance_read(seen, destination);
+        }
+        #[cfg(not(feature = "service-profile-triggers-v1"))]
+        let _ = own;
         match (&target.change, stage) {
             (Change::Battery(limit), Some(62)) => limit.landed(),
             _ => Ok(()),
         }
+    }
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn drift(&self) -> io::Result<std::sync::MutexGuard<'_, thermal_drift::Tracker>> {
+        self.drift.lock().map_err(|_| io::ErrorKind::Other.into())
+    }
+    /// `Runtime::left_hyperboost`.
+    fn left_hyperboost(&self) -> bool {
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        return self.drift().map_or(true, |drift| drift.left_hyperboost());
+        #[cfg(not(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )))]
+        false
     }
     fn settle_fans(&self, target: &Arc<FanPermit>, reading: Reconciled) -> io::Result<()> {
         let record = self.fan_record().ok_or(io::ErrorKind::PermissionDenied)?;
@@ -441,6 +536,15 @@ impl Permit for LookPermit {
         self.settle(observed, performance)
             .inspect_err(|e| remember_failure(&self.fatal, e))
     }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn unconfirmed(&self, observed: ObservedPerformance) {
+        if let Ok(mut drift) = self.drift() {
+            drift.contradict_hyperboost(observed);
+        }
+    }
     fn cleanup(&self) -> bool {
         self.admission.scope().is_some()
     }
@@ -492,7 +596,8 @@ impl Runtime {
 
     /// The origin tick's look at an interrupted change: at once, then
     /// when the lifecycle's write epoch has moved, as a resume, a power
-    /// change or an unlock moves it, or after `PACE`. In low power, with the
+    /// change or an unlock moves it, or after `PACE`, or as soon as an earlier
+    /// charge limit counts (`Target::stale_until`). In low power, with the
     /// operation gate held, or without an open row it reads nothing. True
     /// when it closed the row or found another state, which is published.
     /// Only fatal admission evidence is an error.
@@ -530,9 +635,10 @@ impl Runtime {
         if open
             && (reader.thermal_reads_paused()
                 || self.row_spacing.waits(before, now)
-                || self.row_look.get().is_some_and(|look| {
-                    look.epoch == epoch && now.saturating_duration_since(look.at) < PACE
-                }))
+                || self
+                    .row_look
+                    .get()
+                    .is_some_and(|look| look.epoch == epoch && now < look.next))
         {
             return Ok(false);
         }
@@ -540,7 +646,8 @@ impl Runtime {
             return Ok(false);
         };
         let deadline = now + crate::service_frame::FRAME_TIMEOUT;
-        self.row_look.set(Some(Look { epoch, at: now }));
+        let next = now + PACE;
+        self.row_look.set(Some(Look { epoch, next }));
         // A look dropped at its bound leaves its job in flight; the next
         // drain retires it, and its row, if it wrote one, stands.
         let Ok(looked) = tokio::time::timeout_at(deadline, self.look(reader, deadline)).await
@@ -548,8 +655,15 @@ impl Runtime {
             return Ok(false);
         };
         let at = Instant::now();
-        let open = self.open_request().is_some();
-        self.row_look.set(open.then_some(Look { epoch, at }));
+        self.row_look.set(self.open_request().map(|open| {
+            Look {
+                epoch,
+                next: open
+                    .stale_until()
+                    .filter(|until| at < *until)
+                    .unwrap_or(at + PACE),
+            }
+        }));
         self.row_spacing
             .failed(step_spacing::PERIODIC, before, reader.answers(), at);
         looked
@@ -707,15 +821,21 @@ impl Runtime {
         self.retry_lifecycle();
     }
 
-    /// Moves the origin tick's last look `by` into the past.
+    /// Moves the origin tick's last look, and a charge limit's setter, `by`
+    /// into the past.
     #[cfg(test)]
     pub(in super::super::super) fn age_row_look(&self, by: std::time::Duration) {
         self.row_spacing.age_for_tests(by);
         if let Some(look) = self.row_look.get() {
             self.row_look.set(Some(Look {
-                at: look.at.checked_sub(by).expect("an aged look"),
+                next: look.next.checked_sub(by).expect("an aged look"),
                 ..look
             }));
+        }
+        if let Some(row) = self.row_request.borrow().as_ref()
+            && let Change::Battery(limit) = &row.change
+        {
+            limit.age_setter(by);
         }
     }
 }

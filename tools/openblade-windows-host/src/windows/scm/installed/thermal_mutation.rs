@@ -2588,9 +2588,10 @@ impl Runtime {
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?,
         ) {
-            let mut drift = self.drift.lock().map_err(|_| io::ErrorKind::Other)?;
-            drift.observe(*readback);
-            drift.own_performance(destination);
+            self.drift
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .own_performance_read(*readback, destination);
         }
         // A `setGpuClockTuning` request writes no firmware, so it owns nothing
         // it read: its reading is observed, as every reading is
@@ -3930,6 +3931,15 @@ impl Permit for RequestPermit {
     }
     fn failed(&self, error: &io::Error) {
         self.remember_failure(error);
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn unconfirmed(&self, observed: ObservedPerformance) {
+        if let Ok(mut drift) = self.drift.lock() {
+            drift.contradict_hyperboost(observed);
+        }
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.verify_failure().ok()?;

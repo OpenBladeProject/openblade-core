@@ -138,6 +138,9 @@
   "r5d3p0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
   "r5d3p80": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":80}",
   "r5d3p90of80read7070": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":80,\"observed\":[[7,0],[7,0]]}}",
+  "r5d3p90of82read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":82,\"observed\":[[0,0],[0,0]]}}",
+  "r5d3p90of83read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":83,\"observed\":[[0,0],[0,0]]}}",
+  "r5d3p90of1read0000": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":90,\"reconciled\":{\"of\":1,\"observed\":[[0,0],[0,0]]}}",
   "r5d3p81": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":81}",
   "r5d3p82": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":82}",
   "r5d3p83": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000005\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":3,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":83}",
@@ -350,6 +353,27 @@
    "needs": "hyperboost",
    "owned": false,
    "hyperBoost": true
+  },
+  {
+   "name": "an exit cut in the restore's last setter, under the restore's Balanced",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d3p0", "r5d3p80", "r5d3p81", "r5d3p82", "r5d3p90of82read0000"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "an exit cut after the restore, under the restore's Balanced",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d3p0", "r5d3p80", "r5d3p81", "r5d3p82", "r5d3p83", "r5d3p90of83read0000"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false
+  },
+  {
+   "name": "an exit cut in the battery preset's first setter, under the restore's Balanced",
+   "rows": ["r4d100p0", "r4d100p1", "r4d100p2", "r4d100p3", "r4d100p4", "r4d100p5", "r5d3p0", "r5d3p80", "r5d3p81", "r5d3p82", "r5d3p83", "r5d3p1", "r5d3p90of1read0000"],
+   "needs": "hyperboost",
+   "owned": false,
+   "hyperBoost": false
   },
   {
    "name": "an exit after a restore, under the battery preset",

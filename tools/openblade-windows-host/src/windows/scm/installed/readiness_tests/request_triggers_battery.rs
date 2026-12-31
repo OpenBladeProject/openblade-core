@@ -578,6 +578,9 @@ async fn a_look_settles_an_interrupted_policy_step() {
         assert!(rig.storage.pending() && policy(&rig) == OFF);
         if !landed {
             set_policy(&rig, before);
+            // The earlier policy counts once the laptop cannot report it over
+            // a setter that landed.
+            rig.runtime.age_row_look(Duration::from_millis(2250));
         }
         assert_eq!(external(&rig).await, json!([]));
         fan_settlement::look(&rig).await;

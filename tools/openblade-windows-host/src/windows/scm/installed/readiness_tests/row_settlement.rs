@@ -242,6 +242,127 @@ async fn a_performance_look_needs_the_admission_of_the_change() {
     needs_its_own_admission(&cut(BALANCED, value(2, 1), 2).await).await;
 }
 
+/// A change from manual fans reads its starting state again: both readings
+/// agree, but a performance row closes on Automatic fans only.
+#[tokio::test]
+async fn the_manual_fans_a_performance_change_started_from_leave_it_open() {
+    let rig = fan_rig(BALANCED, 1);
+    rig.port.state.lock().unwrap().corrupt_ack = Some(1);
+    let out = rig.set(1, value(2, 1)).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    let rows = fan_rows(&rig);
+    assert_eq!(chain(&rig, 1), [0, 1]);
+    fans(&rig, [BALANCED; 2], [1; 2]);
+    look(&rig).await;
+    assert_eq!(fan_rows(&rig), rows);
+    assert!(reason(&rig).ends_with(MODE_HELD), "{}", reason(&rig));
+    fans(&rig, [PERFORMANCE; 2], [0; 2]);
+    look_again(&rig).await;
+    assert!(!rig.storage.pending());
+    rig.stop().await;
+}
+
+/// The store writes only a row the journal's readers admit after the open one,
+/// whatever its caller judged.
+#[tokio::test]
+async fn the_store_refuses_a_closing_row_its_readers_would() {
+    use openblade_domain::fan_history::Reconciled;
+    let rig = cut(BALANCED, value(2, 1), 2).await;
+    let rows = fan_rows(&rig);
+    let open = rig.storage.open_row().unwrap();
+    assert_eq!(open.progress, 3);
+    let closing = |of, observed| crate::thermal_history::Entry {
+        progress: 90,
+        reconciled: Some(Reconciled { of, observed }),
+        ..open.clone()
+    };
+    // Another progress than the open row's, manual fans, two readings.
+    for (of, observed) in [
+        (1, [[PERFORMANCE, 0]; 2]),
+        (4, [[PERFORMANCE, 0]; 2]),
+        (3, [[PERFORMANCE, 1]; 2]),
+        (3, [[PERFORMANCE, 0], [BALANCED, 0]]),
+    ] {
+        assert!(
+            rig.storage
+                .reconcile_row(closing(of, observed), None)
+                .is_err(),
+            "{of} {observed:?}"
+        );
+        assert_eq!(fan_rows(&rig), rows, "{of} {observed:?}");
+    }
+    let row = closing(3, [[PERFORMANCE, 0]; 2]);
+    rig.storage.reconcile_row(row, None).unwrap();
+    assert!(!rig.storage.pending());
+    rig.stop().await;
+}
+
+/// A look joins the change's own job first. While the driver still holds its
+/// setter nothing is read, written or said, though the setter may land later.
+#[tokio::test]
+async fn a_look_waits_for_the_setter_the_driver_still_holds() {
+    let rig = fan_rig(BALANCED, 0);
+    let release = Arc::new(AtomicBool::new(false));
+    rig.port.state.lock().unwrap().held_write = Some((1, release.clone()));
+    {
+        let request = rig.set(1, value(2, 1));
+        tokio::pin!(request);
+        let entered = async {
+            while rig.port.state.lock().unwrap().writes != 1 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            _ = &mut request => panic!("the held setter completed"),
+            entered = tokio::time::timeout(HANG_GUARD, entered) => entered.unwrap(),
+        }
+    }
+    let (rows, from, said) = (fan_rows(&rig), sent(&rig), reason(&rig));
+    look(&rig).await;
+    assert_eq!((fan_rows(&rig), sent(&rig)), (rows, from));
+    assert_eq!(reason(&rig), said);
+    release.store(true, Ordering::Release);
+    rig.port.state.lock().unwrap().held_write = None;
+    fans(&rig, [PERFORMANCE; 2], [0; 2]);
+    look_again(&rig).await;
+    assert_eq!(last(&rig)["progress"], 90);
+    assert!(!rig.storage.pending());
+    rig.stop().await;
+}
+
+/// A notice as the last reply of a look is read: nothing follows that reply
+/// but the row, so the look's last check is what keeps it from being written
+/// over the change.
+async fn a_notice_at_the_last_reply_writes_nothing(rig: &Rig, requests: usize) {
+    let (rows, said) = (fan_rows(rig), reason(rig));
+    let last = sent(rig) + requests;
+    let custody = Arc::downgrade(&rig.custody);
+    rig.port.state.lock().unwrap().on_reply = Some(Arc::new(move |sent| {
+        if sent == last {
+            custody.upgrade().unwrap().lifecycle.notice(14, 8, None);
+        }
+    }));
+    look(rig).await;
+    rig.port.state.lock().unwrap().on_reply = None;
+    assert_eq!(sent(rig), last);
+    assert_eq!(fan_rows(rig), rows);
+    assert_eq!(reason(rig), said);
+    look_again(rig).await;
+    assert_eq!(fan_rows(rig).len(), rows.len() + 1);
+    assert!(!rig.storage.pending());
+}
+#[tokio::test]
+async fn a_notice_at_the_last_reply_leaves_a_performance_change_open() {
+    let rig = cut(BALANCED, value(2, 1), 2).await;
+    a_notice_at_the_last_reply_writes_nothing(&rig, 4).await;
+    rig.stop().await;
+    // Custom is read with its two levels, after both fans.
+    let rig = cut(CUSTOM, value(2, 1), 1).await;
+    fans(&rig, [CUSTOM; 2], [0; 2]);
+    a_notice_at_the_last_reply_writes_nothing(&rig, 6).await;
+    rig.stop().await;
+}
+
 /// HyperBoost read after a change makes this process its owner only where
 /// every setter of an entry was acknowledged. Read after an exit, the earlier
 /// owner stays; read as another mode, no one owns it.
@@ -279,18 +400,31 @@ mod hyperboost {
 
     #[tokio::test]
     async fn an_acknowledged_entry_read_as_hyperboost_is_owned() {
-        let rig = entry(None).await;
-        let progress = |row: &Value| row["progress"].as_u64().unwrap();
-        let rows: Vec<u64> = fan_rows(&rig).iter().map(progress).collect();
-        assert_eq!(rows, [0, 1, 2, 3, 4]);
-        look(&rig).await;
-        assert_eq!(last(&rig)["reconciled"], reading(4, [[HYPERBOOST, 0]; 2]));
-        assert!(rig.storage.owns_hyperboost());
-        // The ordinary exit applies to it.
-        let out = switch(&rig, 2, false).await;
-        assert_eq!(out["result"]["status"], 1, "{out}");
-        assert!(!rig.storage.owns_hyperboost());
-        rig.stop().await;
+        for stops in [false, true] {
+            let rig = entry(None).await;
+            let progress = |row: &Value| row["progress"].as_u64().unwrap();
+            let rows: Vec<u64> = fan_rows(&rig).iter().map(progress).collect();
+            assert_eq!(rows, [0, 1, 2, 3, 4]);
+            look(&rig).await;
+            assert_eq!(last(&rig)["reconciled"], reading(4, [[HYPERBOOST, 0]; 2]));
+            assert!(rig.storage.owns_hyperboost());
+            // Both the user's exit and the Service's own apply to it, though
+            // this process read another mode before the entry. The other
+            // boundaries are in `hyperboost_look`.
+            if stops {
+                let custody = rig.custody.clone();
+                rig.runtime.read_cleanup(move |passed, scope| {
+                    capture_cleanup(custody.clone(), passed, scope)
+                });
+                rig.origin.stop();
+            } else {
+                let out = switch(&rig, 2, false).await;
+                assert_eq!(out["result"]["status"], 1, "{out}");
+            }
+            rig.stop().await;
+            assert!(!rig.storage.owns_hyperboost(), "{stops}");
+            assert_eq!(rig.port.state.lock().unwrap().selectors, [BALANCED; 2]);
+        }
     }
 
     #[tokio::test]
@@ -371,6 +505,9 @@ mod battery {
         assert!(rig.storage.pending() && new != old);
         (rig, [old, new])
     }
+    /// As long as the change's own confirmation reads on: nine times, 250 ms
+    /// apart.
+    const WINDOW: std::time::Duration = std::time::Duration::from_millis(2250);
     fn saved(rig: &Rig) -> Desired {
         rig.storage.desired_battery(0).unwrap()
     }
@@ -383,6 +520,10 @@ mod battery {
             let read = values[usize::from(landed)];
             rig.port.state.lock().unwrap().battery_raw = read;
             let from = sent(&rig);
+            // The new value counts at once.
+            if !landed {
+                rig.runtime.age_row_look(WINDOW);
+            }
             look(&rig).await;
             let looked: Vec<(u8, u8)> = rig.port.state.lock().unwrap().sent[from..]
                 .iter()
@@ -408,6 +549,47 @@ mod battery {
             assert_eq!(out["result"]["status"], 1, "{out}");
             rig.stop().await;
         }
+    }
+
+    /// The laptop can report the earlier limit for up to two seconds after a
+    /// setter that landed. A look then concludes and says nothing, and the
+    /// next one comes when that time has passed, without the usual wait.
+    #[tokio::test]
+    async fn the_earlier_charge_limit_counts_only_after_the_confirmation_window() {
+        for landed in [true, false] {
+            let before = Instant::now();
+            let (rig, [old, new]) = cut().await;
+            let (rows, said) = (fan_rows(&rig), reason(&rig));
+            rig.port.state.lock().unwrap().battery_raw = old;
+            look(&rig).await;
+            // A host too slow to look in time has nothing to show here.
+            if before.elapsed() < WINDOW {
+                assert_eq!((fan_rows(&rig), reason(&rig)), (rows, said), "{landed}");
+                assert_eq!(controls_off(&rig).await, 0);
+                assert_eq!(saved(&rig).limit, 60);
+                let from = sent(&rig);
+                look(&rig).await;
+                if before.elapsed() < WINDOW {
+                    assert_eq!(sent(&rig), from, "looked again at once");
+                }
+                rig.runtime.age_row_look(WINDOW);
+            }
+            let read = if landed { new } else { old };
+            rig.port.state.lock().unwrap().battery_raw = read;
+            look(&rig).await;
+            assert_eq!(last(&rig)["reconciled"], reading(60, [[read, 0]; 2]));
+            assert!(!rig.storage.pending(), "{landed}");
+            assert_eq!(saved(&rig).limit, if landed { 70 } else { 60 });
+            rig.stop().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_notice_at_the_last_reply_leaves_a_charge_limit_open() {
+        let (rig, [_, new]) = cut().await;
+        rig.port.state.lock().unwrap().battery_raw = new;
+        a_notice_at_the_last_reply_writes_nothing(&rig, 2).await;
+        rig.stop().await;
     }
 
     #[tokio::test]

@@ -425,9 +425,9 @@ pub fn valid_progress(destination: i32, progress: u8) -> bool {
 /// destination `destination` stands for, from the open row it closes and what
 /// both fans read: one selector with Automatic fans, or `None`, and the row
 /// stays open. It says only who owns HyperBoost afterwards, the one thing a
-/// later row takes from it. That the pair is the change's new or old value is
-/// checked where the row is written (the Service's look, `fan::settlement`),
-/// which knows both.
+/// later row takes from it. That the pair is the change's new or old value, or
+/// the Balanced an exit from HyperBoost wrote on its way, is checked where the
+/// row is written (the Service's look, `fan::settlement`), which knows them.
 ///
 /// - Any other mode: Confirmed. HyperBoost is not on, so an owner of it ends.
 ///   For a HyperBoost entry, KnownNotSubmitted: the entry left nothing.

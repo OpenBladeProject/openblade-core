@@ -757,7 +757,7 @@ mod tests {
         let read = |bytes: &[u8]| crate::thermal_history::rows(bytes, |_, _| Ok(()));
         let known = |case: &Value| case.get("needs").is_none() || cfg!(feature = "hyperboost");
         let accepted = v["accepted"].as_array().unwrap();
-        assert!(accepted.len() >= 34);
+        assert!(accepted.len() >= 37);
         for case in accepted {
             let bytes = journal(case);
             if !known(case) {

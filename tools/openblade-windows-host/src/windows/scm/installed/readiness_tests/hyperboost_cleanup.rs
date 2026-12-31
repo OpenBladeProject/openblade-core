@@ -1689,6 +1689,13 @@ async fn a_look_closes_a_suspend_exit_that_stopped() {
 #[path = "hyperboost_exit_reserve.rs"]
 mod exit_reserve;
 
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+#[path = "hyperboost_look.rs"]
+mod look;
+
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "hyperboost_display_off.rs"]
 mod display_off;

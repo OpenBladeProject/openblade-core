@@ -1,0 +1,302 @@
+//! HyperBoost whose open row a look closed (`fan::settlement`): an entry it
+//! proved leaves at every boundary as a confirmed one does, unless a reading
+//! since the entry showed the laptop out of HyperBoost, and an exit that
+//! stopped at the Balanced it writes before a battery mode closes there.
+use super::*;
+
+/// The request `entered` and `unread_entry` send.
+const ENTRY: &str = "aaaaaaaa-bbbb-cccc-eeee-000000000001";
+/// An entry whose setters were all acknowledged and whose final read got no
+/// reply. Every reading before it showed another mode.
+async fn unread_entry() -> Rig {
+    let rig = applied_game().await;
+    cleanup(&rig);
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.writes = 0;
+        state.final_read_timeout = true;
+    }
+    let out = hyperboost(&rig, 1, true).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    rig.port.state.lock().unwrap().final_read_timeout = false;
+    left_open(&rig, 4);
+    assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+    rig
+}
+fn left_open(rig: &Rig, progress: u64) {
+    assert_eq!(journal(rig).last().unwrap()["progress"], progress);
+    assert!(pending(rig));
+}
+async fn look(rig: &Rig) {
+    let settle = rig.source.lock().await.settle_open_row().unwrap();
+    rig.held(HeldClock::Keep, settle).await.unwrap();
+}
+async fn look_again(rig: &Rig) {
+    rig.runtime
+        .age_row_look(crate::installed::readiness::thermal_mutation::ROW_LOOK_PACE);
+    look(rig).await;
+}
+/// Owned HyperBoost, by a look or by the entry's own final read.
+pub(super) async fn entered(looked: bool) -> Rig {
+    if !looked {
+        return owned_with_cleanup().await;
+    }
+    let rig = unread_entry().await;
+    look(&rig).await;
+    let last = journal(&rig).pop().unwrap();
+    assert_eq!(last["progress"], 90, "{last}");
+    assert_eq!(last["reconciled"]["of"], 4, "{last}");
+    assert!(!pending(&rig) && owns(&rig));
+    rig
+}
+/// What a boundary left: the modes, the setters and rows since `(sent, rows)`,
+/// and whether HyperBoost is owned, a row open or a reconciliation owed.
+#[derive(Debug, PartialEq)]
+pub(super) struct Left {
+    selectors: [u8; 2],
+    setters: Vec<Vec<u8>>,
+    rows: Vec<(i64, u64)>,
+    owns: bool,
+    pending: bool,
+    owed: bool,
+}
+pub(super) fn left(rig: &Rig, (from, rows): (usize, usize)) -> Left {
+    Left {
+        selectors: selectors(rig),
+        setters: mode_setters(rig, from),
+        rows: rows_after(rig, rows),
+        owns: owns(rig),
+        pending: pending(rig),
+        owed: owed(rig).is_some(),
+    }
+}
+
+/// The readings before an entry say nothing about it, so the HyperBoost a look
+/// proved is left at the Stop, a suspend and an unplug with the setters and
+/// rows of a confirmed entry (`display_off` has the fourth).
+#[tokio::test]
+async fn an_entry_a_look_proved_is_left_as_a_confirmed_one() {
+    for boundary in ["stop", "suspend", "unplug"] {
+        let mut both = Vec::new();
+        for looked in [false, true] {
+            let rig = entered(looked).await;
+            let at = (sent(&rig), journal(&rig).len());
+            match boundary {
+                "stop" => stop(&rig).await.unwrap(),
+                "suspend" => {
+                    suspend(&rig);
+                    exit_for_suspend(&rig).await;
+                }
+                _ => {
+                    unplug(&rig);
+                    tick(&rig).await;
+                }
+            }
+            let left = left(&rig, at);
+            assert_ne!(left.selectors, [SELECTOR_HYPERBOOST; 2], "{boundary}");
+            assert!(!left.owns && !left.pending, "{boundary} {looked}");
+            assert!(left.setters.len() >= 2, "{boundary} {looked}");
+            both.push(left);
+        }
+        assert_eq!(both[0], both[1], "{boundary}");
+    }
+}
+
+/// The journal of a process whose look proved the entry names the owner to
+/// the next one, whose own Stop leaves HyperBoost.
+#[tokio::test]
+async fn the_next_start_owns_an_entry_a_look_proved() {
+    let rig = entered(true).await;
+    let restarted = restarted_at(rig.files.clone(), SELECTOR_HYPERBOOST).await;
+    assert!(owns(&restarted));
+    let from = sent(&restarted);
+    stop(&restarted).await.unwrap();
+    assert_eq!(
+        mode_setters(&restarted, from),
+        BALANCED_PAIR.map(|pair| pair.to_vec())
+    );
+    assert!(!owns(&restarted));
+}
+
+/// How firmware showed itself out of HyperBoost after an entry's setters,
+/// before a look found HyperBoost on.
+#[derive(Clone, Copy, Debug)]
+enum Seen {
+    /// The entry's own final read.
+    FinalRead,
+    /// A published reading.
+    Status,
+    /// A look that found another mode.
+    Look,
+    /// The first of a look's two readings.
+    FirstOfALook,
+}
+
+/// HyperBoost that appears after a reading showed the laptop out of it may be
+/// somebody else's, so a look makes no owner of it: the row stays open, says
+/// so, and no boundary leaves it. Once it is off the row closes and nothing
+/// was owned.
+#[tokio::test]
+async fn an_entry_read_as_off_in_between_makes_no_owner() {
+    for seen in [
+        Seen::FinalRead,
+        Seen::Status,
+        Seen::Look,
+        Seen::FirstOfALook,
+    ] {
+        for stops in [false, true] {
+            let rig = if let Seen::FinalRead = seen {
+                let rig = applied_game().await;
+                cleanup(&rig);
+                {
+                    let mut state = rig.port.state.lock().unwrap();
+                    state.reads_after = Some((state.writes + 2, SELECTOR_BALANCED, 0));
+                }
+                let out = hyperboost(&rig, 1, true).await;
+                assert_eq!(out["result"]["status"], 2, "{out}");
+                rig.port.state.lock().unwrap().reads_after = None;
+                left_open(&rig, 4);
+                rig
+            } else {
+                unread_entry().await
+            };
+            let show = |selector| rig.port.state.lock().unwrap().selectors = [selector; 2];
+            match seen {
+                Seen::FinalRead => {}
+                Seen::Status => {
+                    show(SELECTOR_BALANCED);
+                    observed(&rig, 1).await;
+                }
+                Seen::Look => {
+                    // The entry started from Performance.
+                    show(SELECTOR_BALANCED);
+                    look(&rig).await;
+                }
+                Seen::FirstOfALook => {
+                    rig.port.state.lock().unwrap().zone_replies =
+                        [[SELECTOR_BALANCED, 0]; 2].into();
+                    look(&rig).await;
+                }
+            }
+            left_open(&rig, 4);
+            show(SELECTOR_HYPERBOOST);
+            look_again(&rig).await;
+            left_open(&rig, 4);
+            assert!(!owns(&rig), "{seen:?}");
+            let reason = rig.storage.pending_reason().unwrap();
+            assert!(
+                reason.contains("HyperBoost is on, but OpenBlade cannot tell"),
+                "{seen:?}: {reason}"
+            );
+            let (from, rows) = (sent(&rig), journal(&rig).len());
+            if stops {
+                // The Stop leaves it on; the row stays open for the next start.
+                let _ = stop(&rig).await;
+                assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{seen:?}");
+                assert_eq!(journal(&rig).len(), rows, "{seen:?}");
+            } else {
+                show(SELECTOR_PERFORMANCE);
+                look_again(&rig).await;
+                let last = journal(&rig).pop().unwrap();
+                assert_eq!(
+                    (&last["request"], &last["progress"]),
+                    (&json!(ENTRY), &json!(90))
+                );
+                assert!(!pending(&rig) && !owns(&rig), "{seen:?}");
+            }
+            assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new(), "{seen:?}");
+        }
+    }
+}
+
+/// The battery boundary's exit writes Balanced before the battery mode. One
+/// that stopped once both of those setters may have been sent closes on that
+/// Balanced, as OpenBlade's own: HyperBoost is left, nothing counts as changed
+/// outside OpenBlade, and the next power changes apply their modes again. After
+/// the first setter alone Balanced on both fans is not OpenBlade's.
+#[tokio::test]
+async fn an_exit_cut_on_its_way_to_a_battery_mode_closes_at_its_balanced() {
+    for (cut, progress, closes) in [(1, 80, false), (2, 82, true), (3, 1, true), (4, 3, true)] {
+        let rig = owned_with_cleanup().await;
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            state.fail_write = Some(state.writes + cut);
+        }
+        let external = rig.port.state.lock().unwrap().actual;
+        unplug(&rig);
+        tick(&rig).await;
+        left_open(&rig, progress);
+        {
+            // The setter without an acknowledgement did not land.
+            let mut state = rig.port.state.lock().unwrap();
+            (state.fail_write, state.selectors) = (None, [SELECTOR_BALANCED; 2]);
+        }
+        let from = sent(&rig);
+        look(&rig).await;
+        assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new(), "{cut}");
+        assert_eq!(pending(&rig), !closes, "{cut}");
+        assert_eq!(owns(&rig), !closes, "{cut}");
+        if closes {
+            let last = journal(&rig).pop().unwrap();
+            assert_eq!(
+                last["reconciled"],
+                json!({"of": progress, "observed": [[SELECTOR_BALANCED, 0], [SELECTOR_BALANCED, 0]]})
+            );
+            let status = observed(&rig, 1).await;
+            assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+            // Every later process admits the row.
+            assert!(
+                !Storage::open(Box::new(rig.files.clone()), SID)
+                    .unwrap()
+                    .pending()
+            );
+            tick(&rig).await;
+            assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new(), "{cut}");
+            replug(&rig, external);
+            tick(&rig).await;
+            assert_eq!(selectors(&rig), [SELECTOR_PERFORMANCE; 2], "{cut}");
+            unplug(&rig);
+            tick(&rig).await;
+            assert_eq!(
+                performance(&rig.get().await),
+                &saved_battery_performance(&rig),
+                "{cut}"
+            );
+            assert!(!pending(&rig), "{cut}");
+        } else {
+            let reason = rig.storage.pending_reason().unwrap();
+            assert!(
+                reason.contains("neither the new mode nor the earlier one"),
+                "{reason}"
+            );
+        }
+    }
+}
+
+/// A look at another request's row owes nothing for an earlier exit of the
+/// Service's own, here one that found HyperBoost already off and settled that.
+#[tokio::test]
+async fn a_look_owes_nothing_for_an_earlier_finished_exit() {
+    let rig = owned_with_cleanup().await;
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+    suspend(&rig);
+    exit_for_suspend(&rig).await;
+    assert!(!owns(&rig) && !pending(&rig));
+    resume(&rig);
+    assert_eq!(owed(&rig), None);
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.corrupt_ack = Some(state.writes + 1);
+    }
+    let out = rig.request(fan_request(9, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    assert!(pending(&rig));
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        (state.corrupt_ack, state.fans) = (None, [0; 2]);
+    }
+    look(&rig).await;
+    assert_eq!(journal(&rig).last().unwrap()["progress"], 90);
+    assert!(!pending(&rig));
+    assert_eq!(owed(&rig), None);
+}

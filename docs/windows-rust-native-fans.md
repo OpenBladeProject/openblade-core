@@ -599,12 +599,31 @@ twice, 250 ms apart, for a limit. It sends no setter.
 | Last row | The laptop reports | Result |
 | --- | --- | --- |
 | Performance, or a setter of the restore before a battery preset | The new mode or the earlier one, with Automatic fans. Custom needs both levels, unless the change left Custom | Closed |
-| HyperBoost, both setters acknowledged | HyperBoost, and no other Razer controller was met | Closed. OpenBlade owns it, so its exits apply |
+| The restore before a battery preset, once both of its setters may have been sent | The Balanced it writes, with Automatic fans | Closed. OpenBlade no longer owns HyperBoost. The next power change or request applies its mode |
+| HyperBoost, both setters acknowledged | HyperBoost, no other Razer controller was met, and no reading since the first setter showed another mode | Closed. OpenBlade owns it, so its exits apply |
 | HyperBoost | The earlier mode | Closed. OpenBlade owns none |
 | Exit from HyperBoost | The new mode, or HyperBoost still on | Closed. The ownership ends, or stays |
 | Charge limit or battery protection | The new policy | Closed, and handled as a confirmed change |
 | Charge limit or battery protection | The earlier policy | Closed. Nothing changed |
 | Any of these | Anything else, or no reliable reading | Open, with a message that says what was read |
+
+A mode that a look reads as OpenBlade's own counts as one a change confirmed: it
+is no change outside OpenBlade, and HyperBoost is left at Stop, a suspend, an
+unplug and a display-off with the same setters and rows. Readings from before the
+first setter of a HyperBoost entry say nothing about it. One after it that shows
+another mode does: the HyperBoost found later may be somebody else's. The row
+then stays open until HyperBoost is off, and no exit of OpenBlade's touches it.
+`Tracker::submitted` starts this at the journaled intent of the setter. The
+entry's own last read, a status reading and either reading of a look count.
+
+The laptop can report the earlier charge limit for up to two seconds after a
+setter that landed, and the change's own confirmation reads on for 2.25 s. A look
+closes the row on the earlier policy only when that time has passed since the
+setter can last have been sent. Until then it concludes and reports nothing, and
+the next look comes when the time is over. The new policy counts at once. A
+change of the mode or the fans has no such time: its confirmation believes its
+first reading, which for a fan state comes 210 ms after the setter, and the two
+readings of a look are that far apart.
 
 Managed's `PendingWriteConfirmationTracker` releases such a change on any
 reading and calls a third value an external change. Here a third value may be the

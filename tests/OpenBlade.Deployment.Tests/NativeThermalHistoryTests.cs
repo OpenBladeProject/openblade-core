@@ -625,7 +625,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] active = Owner(files, record, new string('7', 64));
         var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         var accepted = v.GetProperty("accepted").EnumerateArray().ToArray();
-        Assert.True(accepted.Length >= 34);
+        Assert.True(accepted.Length >= 37);
         foreach (var c in accepted)
         {
             string name = c.GetProperty("name").GetString()!;

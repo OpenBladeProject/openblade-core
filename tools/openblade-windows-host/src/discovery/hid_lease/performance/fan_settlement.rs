@@ -84,14 +84,19 @@ impl<P: Port> Reader<P, ReadAdmission> {
         let second = attempt
             .read_channels(&mut authorize, admission, limit, pairs[1])
             .await?;
+        let state = |[(selector, flag), other]: [(u8, u8); 2]| {
+            (other == (selector, flag))
+                .then(|| thermal_state(selector, flag))
+                .flatten()
+        };
         if first != second {
             attempt.completed = true;
+            for seen in [first, second].into_iter().filter_map(state) {
+                permit.unconfirmed(seen);
+            }
             return None;
         }
-        let [(selector, flag), other] = second;
-        let mut performance = (other == second[0])
-            .then(|| thermal_state(selector, flag))
-            .flatten();
+        let mut performance = state(second);
         // Custom is a complete preset only with its levels.
         if let Some(ObservedPerformance::Custom { levels, .. }) = &mut performance {
             let [cpu, gpu] = attempt.reader.reserve_pair()?;

@@ -204,6 +204,10 @@ pub(super) struct BatteryPermit {
     drift: Arc<Mutex<thermal_drift::Tracker>>,
     prepared: AtomicBool,
     confirmed: AtomicBool,
+    // When the limit's setter was last known not to have ended: its journaled
+    // intent, its acknowledgement, or the worker's end without one.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    setter_at: Mutex<Option<Instant>>,
     joined: AtomicBool,
     registered: AtomicBool,
     // Whether every ID of this attempt is still unsent: until the worker
@@ -247,6 +251,28 @@ impl BatteryPermit {
         #[cfg(feature = "service-profile-triggers-v1")]
         self.record_drift(62);
         self.adopt(source, desired, true)
+    }
+    /// Until when a look may still read the limit from before the setter: as
+    /// long as the setter's own confirmation waits for the new one
+    /// (`apply_battery`), after its last possible submission.
+    #[cfg(feature = "service-fan-mutation-v2")]
+    pub(super) fn stale_until(&self) -> Option<Instant> {
+        const WINDOW: std::time::Duration = std::time::Duration::from_millis(
+            openblade_protocol::battery::CONFIRMATION_INTERVAL_MS
+                * openblade_protocol::battery::CONFIRMATION_READS as u64,
+        );
+        Some((*self.setter_at.lock().ok()?)? + WINDOW)
+    }
+    #[cfg(feature = "service-fan-mutation-v2")]
+    fn note_setter(&self) {
+        if let Ok(mut at) = self.setter_at.lock() {
+            *at = Some(Instant::now());
+        }
+    }
+    #[cfg(all(test, feature = "service-fan-mutation-v2"))]
+    pub(super) fn age_setter(&self, by: std::time::Duration) {
+        let mut at = self.setter_at.lock().unwrap();
+        *at = at.map(|at| at.checked_sub(by).expect("an aged setter"));
     }
     /// What the Service keeps of a change whose confirmed row is stored:
     /// `desired`, and for a `policy` the end of the user's battery startup.
@@ -607,6 +633,10 @@ impl Permit for BatteryPermit {
         if progress == 0 {
             self.prepared.store(true, Ordering::Release);
         }
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if matches!(progress, 60 | 61) {
+            self.note_setter();
+        }
         #[cfg(feature = "service-profile-triggers-v1")]
         self.record_drift(progress);
         if matches!(progress, 62 | 63 | 72 | 73) {
@@ -675,6 +705,11 @@ impl Permit for BatteryPermit {
         });
     }
     fn retired(&self) -> io::Result<Settlement> {
+        // An unacknowledged setter may have reached the device until now.
+        #[cfg(feature = "service-fan-mutation-v2")]
+        if self.storage.progress() == Some(60) {
+            self.note_setter();
+        }
         self.joined.store(true, Ordering::Release);
         verify_retained_failure(&self.fatal)?;
         self.fresh.verify_health()?;
@@ -1253,6 +1288,8 @@ impl Runtime {
                 drift: self.drift.clone(),
                 prepared: AtomicBool::new(false),
                 confirmed: AtomicBool::new(false),
+                #[cfg(feature = "service-fan-mutation-v2")]
+                setter_at: Mutex::new(None),
                 joined: AtomicBool::new(false),
                 registered: AtomicBool::new(false),
                 unsent: AtomicBool::new(true),
@@ -1480,6 +1517,8 @@ impl Runtime {
             drift: self.drift.clone(),
             prepared: AtomicBool::new(false),
             confirmed: AtomicBool::new(false),
+            #[cfg(feature = "service-fan-mutation-v2")]
+            setter_at: Mutex::new(None),
             joined: AtomicBool::new(false),
             registered: AtomicBool::new(false),
             unsent: AtomicBool::new(true),

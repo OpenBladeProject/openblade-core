@@ -126,6 +126,29 @@ async fn a_display_off_exits_then_suppresses_then_reapplies_the_saved_intent_onc
     rig.stop().await;
 }
 
+/// HyperBoost that a look proved is left at the display-off with the setters
+/// and rows of a confirmed entry (`look`).
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+#[tokio::test]
+async fn a_display_off_leaves_an_entry_a_look_proved_as_a_confirmed_one() {
+    let mut both = Vec::new();
+    for looked in [false, true] {
+        let rig = look::entered(looked).await;
+        lit(&rig).await;
+        let at = (sent(&rig), journal(&rig).len());
+        display(&rig, 0);
+        lighting_tick(&rig).await;
+        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2], "{looked}");
+        assert_eq!(rows_after(&rig, at.1), EXIT_ROWS, "{looked}");
+        assert!(keyboard_off(&rig), "{looked}");
+        both.push(look::left(&rig, at));
+    }
+    assert_eq!(both[0], both[1]);
+}
+
 /// A saved Balanced is what the exit left: the owed reconciliation finds it
 /// in place and writes nothing more.
 #[tokio::test]

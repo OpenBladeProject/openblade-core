@@ -337,6 +337,11 @@ impl Permit for ExitPermit {
         }
         Ok(())
     }
+    fn unconfirmed(&self, observed: ObservedPerformance) {
+        if let Ok(mut drift) = self.drift.lock() {
+            drift.contradict_hyperboost(observed);
+        }
+    }
     fn failed(&self, error: &io::Error) {
         remember_failure(&self.fatal, error);
     }
@@ -533,10 +538,10 @@ impl Runtime {
             && storage.last_request().as_deref() == Some(&permit.request)
             && storage.progress() == Some(Progress::Confirmed as u8)
         {
-            let mut drift = self.drift.lock().map_err(|_| io::ErrorKind::Other)?;
-            drift.observe(readback);
-            drift.own_performance(RESTORE_BASE);
-            drop(drift);
+            self.drift
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .own_performance_read(readback, RESTORE_BASE);
             // The saved intent was not applied, so the session that entered
             // owes its reconciliation, as after intent stored in low power
             // (`owe_stored_intent`): the tick after the boundary that clears

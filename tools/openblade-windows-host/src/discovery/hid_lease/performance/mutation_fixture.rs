@@ -41,6 +41,8 @@ pub(crate) struct State {
     pub(crate) final_read_timeout: bool,
     pub(crate) final_read_malformed: bool,
     pub(crate) on_power: Option<Arc<dyn Fn(usize) + Send + Sync>>,
+    /// Called as a reply is read, with how many requests were sent.
+    pub(crate) on_reply: Option<Arc<dyn Fn(usize) + Send + Sync>>,
     pub(crate) on_mutation_retired: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(crate) mutation_worker_error: Option<Arc<dyn Fn() -> io::Error + Send + Sync>>,
     // The next this many write jobs fail to open their port, before any
@@ -753,6 +755,12 @@ impl Port for MemoryPort {
         let mutation = matches!(transfer, Transfer::SendMutation(_));
         match transfer {
             Transfer::ReceiveReply => {
+                {
+                    let s = self.fixture.state.lock().unwrap();
+                    if let Some(hook) = &s.on_reply {
+                        self.fixture.hooked(|| hook(s.sent.len()));
+                    }
+                }
                 if self.reply_timeout {
                     self.completion_error = Some(io::ErrorKind::TimedOut);
                     self.reply_timeout = false;

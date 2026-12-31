@@ -78,6 +78,9 @@ pub(crate) trait Permit: Send + Sync {
         Err(io::ErrorKind::PermissionDenied.into())
     }
     fn observe_battery_policy(&self, _raw: u8) {}
+    /// A whole reading after this recipe's setters, or one of a look's two
+    /// different ones, that settles nothing.
+    fn unconfirmed(&self, _observed: ObservedPerformance) {}
     fn observe_battery_temporary(&self, _temporary: bool) {}
     /// Called with `false` before a temporary-charge operation may send its
     /// IDs, and again once it stops, with whether the transaction pool proves
@@ -759,6 +762,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 .read_reserved_pair(&mut authorize, admission, limit, restore.read, false)
                 .await?;
             if !restored(observed) {
+                permit.unconfirmed(observed);
                 return None;
             }
         }
@@ -796,6 +800,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             }
         };
         if !confirms(observed, destination) {
+            permit.unconfirmed(observed);
             return None;
         }
         attempt.checkpoint(&mut authorize, admission, limit).ok()?;
