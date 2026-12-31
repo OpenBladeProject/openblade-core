@@ -68,6 +68,8 @@ public sealed class InstallerRecordsStepTests
             Assert.Equal(1L, engine.Numbers[InstallerRecordsStep.RunVariable]);
             Assert.Equal([RequestState.None, RequestState.None, RequestState.None, RequestState.Present], Packages.Select(package => engine.PlanPackage(application, package)));
             Assert.Equal((RequestState.None, RelatedBundlePlanType.None), engine.PlanRelatedBundle(application));
+            engine.Report(application, Wire(InstallerSetupProgressCode.RecordsMoved, @"C:\kept"));
+            Assert.Equal(@"C:\kept", RecordingEngine.Get(application, "recordsFolder"));
 
             // Another action clears the state and leaves Burn's own choices.
             RecordingEngine.Set(application, "dotNetDesktopRuntimeSufficient", true);
