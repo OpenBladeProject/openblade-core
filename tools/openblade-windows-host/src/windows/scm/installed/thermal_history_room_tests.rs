@@ -192,6 +192,13 @@ fn a_change_cut_at_every_step_keeps_every_owner_and_is_finished() {
                 assert_eq!(made.unwrap().as_ref(), Some(&new), "{what}");
                 drop(store);
                 assert_eq!(on_disk(&root), after, "{what}");
+                // One that needs more than the split roll left is held to the
+                // rule of a full one.
+                let (_root, store) = interrupted();
+                match store.journal_reserve_again(Some(&old), SEGMENT, later().unwrap()) {
+                    Ok(rows) => assert_eq!(rows, Some(vec![]), "{what}"),
+                    Err(error) => assert!(history::known_capacity_refusal(&error), "{what}"),
+                }
             }
 
             let (root, store) = interrupted();
