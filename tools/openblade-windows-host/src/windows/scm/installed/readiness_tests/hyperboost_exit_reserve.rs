@@ -419,6 +419,35 @@ async fn a_return_may_use_the_exit_s_space() {
     assert!(!owns(&rig));
 }
 
+/// The curve loop's own return is not free to use it: its refused attempts could
+/// take what the exit needs, so they leave the exit's 64 KiB beside the space
+/// of the user's return.
+#[cfg(feature = "service-fan-curve-v1")]
+#[tokio::test]
+async fn the_loop_s_attempts_leave_the_exit_s_space() {
+    let rig = restarted_with(RESERVE * 5 / 2, SELECTOR_BALANCED).await;
+    let fan = rig.request(manual(180)).await;
+    assert!(confirmed(&fan), "{fan}");
+    let fits = |first| rig.storage.another_return_fits(first).unwrap();
+    assert!(fits(true) && fits(false));
+    let mut n = 190;
+    while fits(false) {
+        assert!(stopped_return(&rig, fan_request(n, None, 0)).await);
+        n += 1;
+        assert!(n < 500);
+    }
+    // The last attempt it allowed left both.
+    assert!(left(&rig) >= RESERVE + RESERVE / 2 && fits(true));
+    while fits(true) {
+        assert!(stopped_return(&rig, fan_request(n, None, 0)).await);
+        n += 1;
+        assert!(n < 500);
+    }
+    assert!(left(&rig) >= RESERVE + 12_000, "{}", left(&rig));
+    stop(&rig).await.unwrap();
+    assert!(!owns(&rig));
+}
+
 /// Automatic is a return only of fans OpenBlade holds. Fans something else
 /// made manual are not, and with no held fans the journal could roll, so that
 /// request leaves the reserve as any other does.

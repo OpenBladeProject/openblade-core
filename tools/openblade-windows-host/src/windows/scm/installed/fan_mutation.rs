@@ -46,10 +46,10 @@ pub(super) enum FanStep {
     /// replies to that step alone.
     Return(Destination),
     /// The curve loop's return of the fans its owner holds, once the change
-    /// record has no room for that owner's next step
-    /// (`curve_loop::Runtime::hand_back_curve`): Automatic fans under the
-    /// selector they run, whatever fans are saved, as managed
-    /// `RestoreOwnedAutomaticFansCoreAsync`. It stores nothing.
+    /// record has no room for that owner's next step or for the setting that
+    /// replaces it (`curve_loop::Runtime::hand_back_curve`): Automatic fans,
+    /// whatever fans are saved, as managed `RestoreOwnedAutomaticFansCoreAsync`,
+    /// with the saved performance mode, as every return. It stores nothing.
     #[cfg(feature = "service-fan-curve-v1")]
     HandBack,
 }
@@ -60,10 +60,11 @@ impl FanStep {
             Self::Request => None,
             Self::Reconcile(classes) => Some(classes),
             Self::Return(_) => Some(Classes(1 << BATTERY)),
-            // The classes a curve steps at: on battery the power source's own
-            // reconciliation returns the fans.
+            // Battery too, where no curve steps. The unplug's own reconciliation
+            // returns the fans only where the battery profile saves Automatic:
+            // its fixed speed or Maximum may find no room over the held curve.
             #[cfg(feature = "service-fan-curve-v1")]
-            Self::HandBack => Some(Classes::of([0, 2])),
+            Self::HandBack => Some(Classes::of([0, 2, BATTERY])),
         }
     }
     /// The preset a `Return` writes.
@@ -997,10 +998,14 @@ impl Permit for FanPermit {
             return Ok(None);
         }
         if self.hand_back {
+            // A mode chosen over held fans waits for their return. One that
+            // native cannot apply is `None`, and the fans return without it.
+            let performance = self.saved_preset(power, profile)?;
             self.returning.store(true, Ordering::Release);
+            *self.performance.lock().map_err(|_| io::ErrorKind::Other)? = performance;
             *self.selected.lock().map_err(|_| io::ErrorKind::Other)? =
                 Some((power, settings.unwrap_or(Value::Null)));
-            return Ok(FanIntent::checked(0, 3700).map(|intent| (intent, None)));
+            return Ok(FanIntent::checked(0, 3700).map(|intent| (intent, performance)));
         }
         let Some(settings) = settings else {
             return Ok(None);
