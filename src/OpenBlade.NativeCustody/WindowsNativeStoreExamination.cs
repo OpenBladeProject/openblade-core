@@ -13,8 +13,9 @@ namespace OpenBlade.NativeCustody;
 // accept. This goes on, because a sign of another version in the last file
 // outweighs damage in the first.
 //
-// It takes the store's own locks for that time, as far as they exist, so it
-// never takes a record that is being written for a broken one.
+// It takes the store's own locks for that time, as far as they exist, and lists
+// a folder only under its lock, so it never takes a record that is being written
+// for a broken one.
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeStoreExamination : IDisposable
 {
@@ -37,7 +38,8 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
     private string[]? lastOwner;
     private readonly HashSet<string> exits = new(StringComparer.Ordinal);
     private bool unselectedRun;
-    // Set while it looks at a version that Setup never finished preparing.
+    // Set while it looks at what a crash can leave half written: a version that Setup
+    // never finished preparing, and files of the thermal history that no whole link names.
     private bool unfinished;
 
     private WindowsNativeStoreExamination(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) { this.files = files; this.trust = trust; }
@@ -113,6 +115,11 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
     private string PathOf(string file) => Path.Combine(files.Root, file);
     private static string Number(ulong value) => value.ToString(CultureInfo.InvariantCulture);
 
+    // False when the lock is there and cannot be taken. Without it a writer of this
+    // version may be writing.
+    private bool Lock(string file, Func<FileStream> take) =>
+        Try(file, () => { if (WindowsNativeEpochFiles.Present(PathOf(file))) { held.Add(take()); } });
+
     // The names in a folder, in one order for every look. The folder stays
     // pinned, so none of them can be replaced by another file.
     private List<string> Names(string folder)
@@ -185,8 +192,8 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
 
     private void Root()
     {
+        if (!Lock("writer.lock", () => files.AcquireExistingWriter()!)) { return; }
         var names = Names("");
-        if (names.Contains("writer.lock") && !Try("writer.lock", () => held.Add(files.AcquireExistingWriter()!))) { return; }
         var epochs = new SortedSet<string>(StringComparer.Ordinal);
         foreach (string name in names)
         {
@@ -244,12 +251,11 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
     {
         string At(string name) => Path.Combine(epoch, name);
         if (!there.Contains(epoch)) { See(At("package.bin"), NativeSight.Gone); return; }
-        var names = Names(epoch);
-        var attempts = names.Contains(Attempts) ? Names(At(Attempts)) : [];
         string custody = At(Path.Combine(Attempts, "custody.lock"));
         FileStream? custodyLock = null;
-        // Without it a native Service of this version may be writing.
-        if (attempts.Contains("custody.lock") && !Try(custody, () => held.Add(custodyLock = files.AcquireServiceCustody(PathOf(custody))))) { return; }
+        if (!Lock(custody, () => custodyLock = files.AcquireServiceCustody(PathOf(custody)))) { return; }
+        var names = Names(epoch);
+        var attempts = names.Contains(Attempts) ? Names(At(Attempts)) : [];
         // Nothing starts before it is selected, and a crash can leave anything
         // that Setup was still writing.
         bool started = selected.Count != 0 || names.Exists(name => !WindowsNativeRecoveryState.IsPreparationEntry(name) && name is not ("preparation.bin" or "managed-handoff.bin"))
@@ -301,6 +307,9 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
         if (package is not { Whole: true })
         {
             if (Find(At("verification.bin"), [], "NativeVerification") is { Whole: true } alone) { _ = Known(alone.Fields[1], "D", alone.Fields[3], alone.File); }
+            // Without the record nothing can judge these, but one can be in use.
+            foreach (string name in (string[])["roles.bin", "package.exe", "release.json", "release.sig", .. NativePackageRecipe.KnownImages.Select(image => image.Entry)])
+            { if (there.Contains(At(name))) { _ = Try(At(name), () => files.OpenFile(PathOf(At(name))).Dispose()); } }
             return;
         }
         string[] f = package.Fields;
@@ -404,9 +413,9 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
 
     private void OwnerHistory()
     {
-        var names = Names(Owner);
         string At(string name) => Path.Combine(Owner, name);
-        if (names.Contains("writer.lock") && !Try(At("writer.lock"), () => held.Add(files.AcquireOwnerWriter()))) { return; }
+        if (!Lock(At("writer.lock"), files.AcquireOwnerWriter)) { return; }
+        var names = Names(Owner);
         // Every record by its sequence: from a sealed file, or its own. Null is one
         // that is there but not whole.
         var chain = new SortedDictionary<ulong, (string File, string? Digest, string[] Fields)>();
@@ -463,34 +472,39 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
         ulong sequence = 0;
         string head = NoDigest;
         if (owner.Contains(Path.GetFileName(Journal)) && Read(Journal, WindowsNativeThermalHistory.SegmentBytes + 2048) is { } journal) { (sequence, head) = JournalHead(journal); }
-        var known = new Dictionary<string, ulong>(StringComparer.Ordinal);
+        var left = new HashSet<string>(StringComparer.Ordinal);
         foreach (string name in owner.Contains(Path.GetFileName(History)) ? Names(History) : [])
         {
-            if ((Numbered(name, "segment-") ?? Numbered(name, "checkpoint-") ?? Numbered(name, "roll-")) is { } number) { known.Add(name, number); }
+            if ((Numbered(name, "segment-") ?? Numbered(name, "checkpoint-") ?? Numbered(name, "roll-")) is not null) { left.Add(Path.Combine(History, name)); }
             else { See(Path.Combine(History, name), NativeSight.UnknownName); }
         }
         // The journal names its last checkpoint, and each checkpoint its segment
-        // and the one before it.
+        // and the one before it. This proves damage, so it ends where a link is not whole.
         for (ulong n = sequence; n > 0; n--)
         {
             string At(string kind) => Path.Combine(History, WindowsNativeThermalHistory.Name(kind, n));
             if (Find(At("checkpoint"), [head], "ThermalCheckpoint") is not { Whole: true } checkpoint) { break; }
             if (Fits(checkpoint, f => f[0] == Number(n)) is not { Whole: true }) { break; }
+            _ = left.Remove(checkpoint.File);
             string segment = At("segment");
-            if (Matches(segment, checkpoint.Fields[2], checkpoint.Fields[3]) && Read(segment, WindowsNativeThermalHistory.SegmentBytes) is { } rows) { Rows(segment, rows); }
+            if (Matches(segment, checkpoint.Fields[2], checkpoint.Fields[3]) && left.Remove(segment) && Read(segment, WindowsNativeThermalHistory.SegmentBytes) is { } rows) { Rows(segment, rows); }
+            _ = left.Remove(At("roll"));
             var roll = Find(At("roll"), [], "ThermalRoll");
             if (roll is { Whole: true } && roll.Fields[2] != checkpoint.Digest) { See(roll.File, NativeSight.Differs); }
-            foreach (string kind in new[] { "checkpoint", "segment", "roll" }) { known.Remove(WindowsNativeThermalHistory.Name(kind, n)); }
             head = checkpoint.Fields[1];
         }
-        // What is left belongs to a roll that a crash cut, or to a history whose
-        // damage is seen above. Only another version's first line still counts.
-        foreach (var (name, _) in known.Where(entry => !entry.Key.StartsWith("segment-", StringComparison.Ordinal)))
+        // What is left belongs to a roll that a crash cut, or is damaged or behind the
+        // damage seen above. It proves no more damage, but each can hold a sign of
+        // another version. A digest does not count here: the head that starts the
+        // chain has none itself, so it can be the one that changed.
+        unfinished = true;
+        foreach (string file in left.Order(StringComparer.Ordinal))
         {
-            string file = Path.Combine(History, name);
-            if (Read(file) is { } bytes && NativeRecordFormat.FirstLine(bytes, name.StartsWith("roll-", StringComparison.Ordinal) ? "ThermalRoll" : "ThermalCheckpoint") == NativeSight.UnknownFormat)
-            { See(file, NativeSight.UnknownFormat); }
+            string name = Path.GetFileName(file);
+            if (!name.StartsWith("segment-", StringComparison.Ordinal)) { _ = Look(file, [], name.StartsWith("roll-", StringComparison.Ordinal) ? "ThermalRoll" : "ThermalCheckpoint"); }
+            else if (Read(file, WindowsNativeThermalHistory.SegmentBytes) is { } rows) { Rows(file, rows); }
         }
+        unfinished = false;
     }
 
     // The journal starts with its first row until the first roll, and with the
@@ -501,9 +515,14 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
         if (journal is [(byte)'{', ..]) { Rows(Journal, journal); return none; }
         int split = journal.AsSpan().IndexOf("\n\n"u8);
         // Without the empty line the record is cut, wherever its bytes end.
-        var record = Look(Journal, split < 0 ? [.. journal.Take(NativeCanonical.MaximumRecordBytes - 1), 0] : journal[..(split + 1)], [], "ThermalActive");
-        if (!record.Whole) { return none; }
-        if (record.Fields[0] == "0") { See(Journal, NativeSight.Broken); return none; }
+        var record = Fits(Look(Journal, split < 0 ? [.. journal.Take(NativeCanonical.MaximumRecordBytes - 1), 0] : journal[..(split + 1)], [], "ThermalActive"), f => f[0] != "0")!;
+        if (!record.Whole)
+        {
+            // Its rows can still be another version's.
+            int row = journal.AsSpan().IndexOf("\n{"u8);
+            if (row >= 0) { Rows(Journal, journal[(row + 1)..]); }
+            return none;
+        }
         Rows(Journal, journal[(split + 2)..]);
         return (ulong.Parse(record.Fields[0], CultureInfo.InvariantCulture), record.Fields[1]);
     }
