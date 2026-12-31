@@ -67,7 +67,8 @@ try
         SetupProgressReporter.Create(invocation.ProgressPipeName),
         log);
     var platformOptions = new WindowsSetupPlatformOptions(Paths: paths, ProgressReporter: progress,
-        BundleOwnerId: invocation.BundleOwnerId, CurrentUserSid: enrolledUserSid);
+        BundleOwnerId: invocation.BundleOwnerId, CurrentUserSid: enrolledUserSid,
+        BundlePath: invocation.BundlePath);
     WindowsSetupPlatform platform;
 #if OPENBLADE_NATIVE_STATUS_INTEGRATION
     OpenBlade.NativePackages.WindowsNativePackage? incomingNative = null;

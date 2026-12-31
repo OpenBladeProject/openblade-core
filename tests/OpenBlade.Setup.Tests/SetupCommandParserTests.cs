@@ -104,6 +104,20 @@ public sealed class SetupCommandParserTests
         Assert.Equal(@"C:\Logs\OpenBlade_000_OpenBladeSetup.log", invocation.LogPath);
     }
 
+    // Setup can install without the started file, so no text in its place stops an install.
+    [Theory]
+    [InlineData(@"C:\Users\owner\Downloads\OpenBlade-Setup.exe")]
+    [InlineData("relative.exe")]
+    [InlineData("--log")]
+    [InlineData(" ")]
+    [InlineData("")]
+    public void TryParseInvocation_AcceptsAnyStartedFileOfAnInstall(string path)
+    {
+        Assert.True(SetupCommandParser.TryParseInvocation(["install", "--bundle-managed", "--bundle-path", path, "--bundle-owner-id",
+            "01234567-89ab-cdef-0123-456789abcdef", "--log", @"C:\a.log"], out SetupInvocation invocation));
+        Assert.Equal((path, @"C:\a.log", SetupCommand.Install), (invocation.BundlePath, invocation.LogPath, invocation.Command));
+    }
+
     [Fact]
     public void InteractiveMarker_IsLimitedToExactUserFacingUninstallInvocation()
     {
@@ -137,6 +151,10 @@ public sealed class SetupCommandParserTests
     [InlineData("install", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef", "--log", "")]
     [InlineData("install", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef", "--log", @"C:\a.log", "--log", @"C:\b.log")]
     [InlineData("install", "--log", @"C:\setup.log")]
+    [InlineData("install", "--bundle-path", @"C:\setup.exe")]
+    [InlineData("install", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef", "--bundle-path")]
+    [InlineData("install", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef", "--bundle-path", @"C:\a.exe", "--bundle-path", @"C:\b.exe")]
+    [InlineData("uninstall", "--bundle-managed", "--bundle-owner-id", "01234567-89ab-cdef-0123-456789abcdef", "--bundle-path", @"C:\a.exe")]
     [InlineData("remove")]
     public void TryParseInvocation_RejectsUnknownFlagsExtraArgumentsAndDuplicateOptions(
         params string[] arguments)

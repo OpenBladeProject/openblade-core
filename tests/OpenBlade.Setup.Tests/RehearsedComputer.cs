@@ -85,6 +85,17 @@ internal sealed class RehearsedComputer : IDisposable
     internal bool ScriptsRecordWaits { get; set; } = true;
     // The keys of the managed Service that the next Setup installs.
     internal INativePackageAuthenticator ManagedTrust { get; set; } = LocalDevNativePackageTrust.Default;
+    // The file that the user started, which Burn names to Setup.
+    internal string? StartedFile { get; set; }
+    // The managed Service's files in the payload, where a test needs those of its package.
+    internal IReadOnlyDictionary<string, byte[]> ServiceFiles { get; set; } = new Dictionary<string, byte[]>();
+    // How often Setup opened the handoff store to keep its own package or to select the previous one again.
+    internal int PackageStoreOpens { get; private set; }
+    internal Action? OpeningPackageStore { get; set; }
+    // Another program holds the handoff store's lock for the whole rehearsal.
+    internal bool ManagedStartsUnasked { get; set; }
+    internal WindowsNativeEpochFiles Handoff => handoff;
+    internal string Root => tree.Root;
     internal IReadOnlyDictionary<string, string> NativeRecords() => Contents(epochs.Root);
 
     // Ends the next Setup run at one of its writes.
@@ -127,6 +138,7 @@ internal sealed class RehearsedComputer : IDisposable
         tree.CreateCompletePayload();
         foreach (string file in new[] { "OpenBlade.Service.exe", "OpenBlade.SessionAgent.exe", "OpenBlade.Tray.exe" })
         { File.WriteAllText(Path.Combine(tree.Payload, file), release + " " + file); }
+        foreach (var (file, bytes) in ServiceFiles) { File.WriteAllBytes(Path.Combine(tree.Payload, file), bytes); }
     }
 
     internal Task<int> InstallManagedAsync(string release, SetupBuild setup = SetupBuild.Ordinary, CancellationToken cancellation = default)
@@ -207,7 +219,8 @@ internal sealed class RehearsedComputer : IDisposable
     private Task<int> RunBundleAsync(string command, string bundle, SetupBuild setup)
     {
         Windows.RunningBundle = bundle;
-        return RunAsync([command, "--bundle-managed", "--bundle-owner-id", bundle], setup, null);
+        string[] started = StartedFile is null || command != "install" ? [] : ["--bundle-path", StartedFile];
+        return RunAsync([command, "--bundle-managed", "--bundle-owner-id", bundle, .. started], setup, null);
     }
 
     private async Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published, Func<ISetupPlatform, Task<int>> run,
@@ -273,10 +286,13 @@ internal sealed class RehearsedComputer : IDisposable
             payloadFileSystem: Interruption?.PayloadFiles,
             guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(tree.Paths, Windows, File.GetAttributes),
             guardianExitTimeout: GuardianExitTimeout,
-            nativePackage: selected, nativeRequest: selected is null ? default : Guid.NewGuid());
+            nativePackage: selected, nativeRequest: selected is null ? default : Guid.NewGuid(),
+            bundlePath: StartedFile);
         platform.NativeReadiness = Windows.Readiness;
         platform.OpenNativeProductStore = epochs.RetainFixtureView;
         platform.OpenManagedHandoffStore = handoff.RetainFixtureView;
+        platform.CreateManagedHandoffStore = () => { PackageStoreOpens++; OpeningPackageStore?.Invoke(); return handoff.RetainFixtureView(); };
+        if (ManagedTrust is ReleaseNativePackageTrust) { platform.OpenProtectedFolder = PrivateCopy; }
         // A released Setup does not look at where the Service's image is.
         platform.ReadPredecessorService = setup == SetupBuild.Released
             ? async token => await Windows.Readiness.ReadService(token) with { CommandLine = string.Empty }
@@ -320,12 +336,27 @@ internal sealed class RehearsedComputer : IDisposable
         trust ??= ManagedTrust;
         return NativeCustodyAdmission.Admit(() => ManagedMailboxStartup.Open(
             () => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()),
-            native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, HandoffStorage), _ => null,
+            native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, HandoffStorage), Enroll,
             native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, HandoffStorage)), trust, _ => { });
+    }
+
+    // The Service's own enrollment. Its files are read where they are installed, not from the process that runs the tests.
+    private WindowsManagedMailboxRun? Enroll(ManagedMailboxNativeCustody native) => native.PackageTrust is ReleaseNativePackageTrust
+        ? WindowsManagedMailboxRun.Start(handoff.RetainFixtureView(), native, incoming: null,
+            package => ((WindowsManagedMailboxPackage)package).AuthenticateInstalled(PrivateCopy(tree.Install)))
+        : null;
+
+    // Custody reads only folders whose access is exactly the one it expects.
+    private WindowsNativeEpochFiles PrivateCopy(string folder)
+    {
+        var copy = WindowsNativeEpochFiles.CreatePrivateFixture();
+        foreach (string file in Directory.GetFiles(folder)) { File.WriteAllBytes(Path.Combine(copy.Root, Path.GetFileName(file)), File.ReadAllBytes(file)); }
+        return copy;
     }
 
     private bool AdmitsManaged()
     {
+        if (ManagedStartsUnasked) { return true; }
         try { StartManaged().Dispose(); return true; }
         catch (NativeCustodyFenceException) { return false; }
     }

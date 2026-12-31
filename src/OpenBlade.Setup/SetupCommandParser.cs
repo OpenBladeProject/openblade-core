@@ -13,7 +13,8 @@ public readonly record struct SetupInvocation(
     bool RecoverOrphanedBundle = false,
     string? ProgressPipeName = null,
     string? BundleOwnerId = null,
-    string? LogPath = null);
+    string? LogPath = null,
+    string? BundlePath = null);
 
 public static class SetupCommandParser
 {
@@ -35,14 +36,16 @@ public static class SetupCommandParser
                 out _,
                 out string? installProgressPipe,
                 out string? installBundleOwnerId,
-                out string? installLogPath))
+                out string? installLogPath,
+                out string? installBundlePath))
         {
             invocation = new(
                 SetupCommand.Install,
                 BundleManaged: true,
                 ProgressPipeName: installProgressPipe,
                 BundleOwnerId: installBundleOwnerId,
-                LogPath: installLogPath);
+                LogPath: installLogPath,
+                BundlePath: installBundlePath);
             return true;
         }
 
@@ -66,7 +69,8 @@ public static class SetupCommandParser
                 out bool purge,
                 out string? uninstallProgressPipe,
                 out string? uninstallBundleOwnerId,
-                out string? uninstallLogPath))
+                out string? uninstallLogPath,
+                out _))
         {
             invocation = new(
                 purge ? SetupCommand.UninstallAndPurge : SetupCommand.Uninstall,
@@ -115,12 +119,14 @@ public static class SetupCommandParser
         out bool purge,
         out string? progressPipeName,
         out string? bundleOwnerId,
-        out string? logPath)
+        out string? logPath,
+        out string? bundlePath)
     {
         purge = false;
         progressPipeName = null;
         bundleOwnerId = null;
         logPath = null;
+        bundlePath = null;
         if (arguments.Count < 2
             || !string.Equals(arguments[0], command, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(
@@ -173,6 +179,18 @@ public static class SetupCommandParser
                 && Path.IsPathFullyQualified(arguments[index + 1]))
             {
                 logPath = arguments[index + 1];
+                index += 2;
+                continue;
+            }
+
+            // The installer that was started. An install does not need it, so no value of it is refused here.
+            // An uninstall starts no Service and does not get it.
+            if (!allowPurge
+                && bundlePath is null
+                && string.Equals(option, "--bundle-path", StringComparison.OrdinalIgnoreCase)
+                && index + 1 < arguments.Count)
+            {
+                bundlePath = arguments[index + 1];
                 index += 2;
                 continue;
             }

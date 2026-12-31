@@ -176,6 +176,11 @@
             InstallArgument="--log &quot;[WixBundleLog_OpenBladeSetup]&quot;"
             RepairArgument="--log &quot;[WixBundleLog_OpenBladeSetup]&quot;"
             UninstallArgument="--log &quot;[WixBundleLog_OpenBladeSetup]&quot;" />
+        <!-- The file the user started. Burn's cached copy does not have the release signature behind it. -->
+        <CommandLine
+            Condition="WixBundleSourceProcessPath"
+            InstallArgument="--bundle-path &quot;[WixBundleSourceProcessPath]&quot;"
+            RepairArgument="--bundle-path &quot;[WixBundleSourceProcessPath]&quot;" />
         <Payloads Include="!(bindpath.OpenBladeBundle)\**">
           <Exclude Files="!(bindpath.OpenBladeBundle)\OpenBlade.Setup.exe" />
         </Payloads>

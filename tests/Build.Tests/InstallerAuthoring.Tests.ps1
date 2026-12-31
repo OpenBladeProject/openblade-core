@@ -257,6 +257,19 @@ foreach ($argument in @('InstallArgument', 'RepairArgument', 'UninstallArgument'
         "The setup package $argument must append its package log path."
 }
 
+# An uninstall starts no Service and does not need the file that the user started.
+$startedFileCommandLine = $package.SelectSingleNode(
+    "*[local-name()='CommandLine'][@Condition='WixBundleSourceProcessPath']")
+Assert-True ($null -ne $startedFileCommandLine) `
+    'The setup package must receive the path of the installer that the user started.'
+foreach ($argument in @('InstallArgument', 'RepairArgument')) {
+    Assert-True ($startedFileCommandLine.GetAttribute($argument) -ceq
+            '--bundle-path "[WixBundleSourceProcessPath]"') `
+        "The setup package $argument must append the started installer's path."
+}
+Assert-True (-not $startedFileCommandLine.HasAttribute('UninstallArgument')) `
+    'The uninstall command must not receive the started installer.'
+
 foreach ($commandLine in $package.SelectNodes("*[local-name()='CommandLine']")) {
     foreach ($attribute in @(
             'Condition',

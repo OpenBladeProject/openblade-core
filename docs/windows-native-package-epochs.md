@@ -55,8 +55,12 @@ recipe and their existing admission, rather than inheriting another backend.
 
 C# and Rust know a second domain for signed releases, Release. Its list of
 built-in public keys is empty in both languages, so every Release package is
-refused. `ReleaseNativePackageTrust` is the C# code that will open them once a key is
-listed. No Service, Setup or tool uses it yet.
+refused. `ReleaseNativePackageTrust` is the C# code that opens them once a key is
+listed. The Service and the Setup of every build that is not LocalDev ask
+`ReleaseNativePackageTrust.Product` for their trust. Without a key the answer is
+`RefusingNativePackageAuthenticator`, so today a release acts as one without a trust
+domain. The build channel decides this, and `-NativeRoles` does not change it. No
+release can install or start a native package yet.
 
 | | LocalDev | Release |
 |---|---|---|
