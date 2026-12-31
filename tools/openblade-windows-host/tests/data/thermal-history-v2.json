@@ -158,8 +158,10 @@
   "step-1:42": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"bfffa99eaceb25958ac35f6e7b11eeb0e8163bb65ac89f9b77983743e235f847\",\"progress\":42,\"fan\":{\"contract\":\"service-fan-curve-v1/rz09-0581-fan-linked-v4\",\"requested\":{\"settings\":null,\"value\":null},\"intent\":{\"mode\":2,\"rpm\":5400},\"selector\":0,\"entry\":false,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10]],\"cleanup\":[[11,12],[13,14],[15,16],[17,18],[19,20]],\"targets\":[3400,2600]}}",
   "step-1:43": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"bfffa99eaceb25958ac35f6e7b11eeb0e8163bb65ac89f9b77983743e235f847\",\"progress\":43,\"fan\":{\"contract\":\"service-fan-curve-v1/rz09-0581-fan-linked-v4\",\"requested\":{\"settings\":null,\"value\":null},\"intent\":{\"mode\":2,\"rpm\":5400},\"selector\":0,\"entry\":false,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10]],\"cleanup\":[[11,12],[13,14],[15,16],[17,18],[19,20]],\"targets\":[3400,2600]}}",
   "step-1:50": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000004\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"bfffa99eaceb25958ac35f6e7b11eeb0e8163bb65ac89f9b77983743e235f847\",\"progress\":50,\"fan\":{\"contract\":\"service-fan-curve-v1/rz09-0581-fan-linked-v4\",\"requested\":{\"settings\":null,\"value\":null},\"intent\":{\"mode\":2,\"rpm\":5400},\"selector\":0,\"entry\":false,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10]],\"cleanup\":[[11,12],[13,14],[15,16],[17,18],[19,20]],\"targets\":[3400,2600]}}",
-  "open:0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000024\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
-  "open:1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000024\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}"
+  "entry-unsent:0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000024\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"06e5060b22b44bfe8797fadbea68b22d68daa37d22e4713d0a054c978908f738\",\"progress\":0,\"fan\":{\"contract\":\"service-fan-curve-v1/rz09-0581-fan-linked-v4\",\"requested\":{\"settings\":null,\"value\":null},\"intent\":{\"mode\":2,\"rpm\":5400},\"selector\":0,\"entry\":true,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10],[11,12],[13,14]],\"cleanup\":[[15,16],[17,18],[19,20],[21,22],[23,24]],\"targets\":[5400,5400]}}",
+  "entry-unsent:6": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000024\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":0,\"intent\":\"06e5060b22b44bfe8797fadbea68b22d68daa37d22e4713d0a054c978908f738\",\"progress\":6,\"fan\":{\"contract\":\"service-fan-curve-v1/rz09-0581-fan-linked-v4\",\"requested\":{\"settings\":null,\"value\":null},\"intent\":{\"mode\":2,\"rpm\":5400},\"selector\":0,\"entry\":true,\"source\":0,\"preflight\":[[1,2],[3,4]],\"ids\":[[5,6],[7,8],[9,10],[11,12],[13,14]],\"cleanup\":[[15,16],[17,18],[19,20],[21,22],[23,24]],\"targets\":[5400,5400]}}",
+  "open:0": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000025\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":0}",
+  "open:1": "{\"request\":\"aaaaaaaa-bbbb-cccc-dddd-000000000025\",\"owner\":\"7777777777777777777777777777777777777777777777777777777777777777\",\"user_sid\":\"S-1-5-21-111-222-333-1002\",\"caller_pid\":42,\"session\":7,\"requested\":null,\"destination\":1,\"intent\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"progress\":1}"
  },
  "operations": [
   {
@@ -1241,6 +1243,63 @@
     ]
    },
    "dropped": 2
+  },
+  {
+   "name": "an entry that was not sent",
+   "kind": "compaction",
+   "before": {
+    "thermal-mutation.journal": [
+     "",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "entry-unsent:0",
+     "entry-unsent:6",
+     "step-1:0",
+     "step-1:10",
+     "step-1:11",
+     "step-1:12",
+     "step-1:13",
+     "step-1:30",
+     "step-2:0",
+     "step-2:10",
+     "step-2:11",
+     "step-2:12",
+     "step-2:13",
+     "step-2:30"
+    ]
+   },
+   "after": {
+    "thermal-mutation.journal": [
+     "OpenBlade.ThermalActive.v2\n0\n0000000000000000000000000000000000000000000000000000000000000000\n1\n7bd89128c17cb927e560d8ad954267057bc0f58493c9a2668deee4b56bddc6d1\nservice-thermal-mutation-v1/rows-v1\n\n",
+     "entry:0",
+     "entry:10",
+     "entry:11",
+     "entry:12",
+     "entry:13",
+     "entry:14",
+     "entry:15",
+     "entry:16",
+     "entry:17",
+     "entry:30",
+     "entry-unsent:0",
+     "entry-unsent:6",
+     "step-2:0",
+     "step-2:10",
+     "step-2:11",
+     "step-2:12",
+     "step-2:13",
+     "step-2:30"
+    ]
+   },
+   "dropped": 1
   },
   {
    "name": "only older than the owner",
