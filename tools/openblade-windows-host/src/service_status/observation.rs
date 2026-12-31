@@ -1,9 +1,9 @@
 //! The status members managed publishes about its own observation:
 //! `firmwareCompatibility`, `unconfirmedWrites`, `observationReason` and
 //! `externalPowerPresent` (`PublishStatusUpdateWithPowerBlock`,
-//! ServiceControlRuntime.cs 22640), and `controlsOffReason`, which only native
-//! gives a reason. Each is projected from evidence native
-//! holds; a member no evidence projects stays absent, and an absent member
+//! ServiceControlRuntime.cs 22640), and `controlsOffReason`, which managed gives
+//! a reason only when it did not take over the laptop. Each is projected from
+//! evidence native holds; a member no evidence projects stays absent, and an absent member
 //! decodes as managed's default. `tests/data/status-observation-vectors.json`
 //! records managed's values.
 use super::Snapshot;
@@ -53,8 +53,10 @@ pub(crate) mod subsystem {
 }
 
 /// The contract's `ControlsOffReason`, for `controlsOffReason`: why every
-/// laptop control stays off until this process ends. Managed has no such state
-/// and always publishes 0.
+/// laptop control stays off until this process ends. A managed Service that
+/// runs the laptop publishes 0. One that may not take it over publishes 11
+/// (`TakeoverRefused`) or 12 (`TakeoverRecordsUnavailable`), which no native
+/// Service does: it does not start then.
 #[cfg(feature = "service-mailbox-observation-v1")]
 #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -18,6 +18,7 @@ internal sealed record NativeHandbackAdoption(IReadOnlyList<NativeHandbackObliga
     NativeHandbackInheritance? Inheritance = null)
 {
     internal static readonly NativeHandbackAdoption None = new([], null);
+    internal NativeSetAsideNote? SetAside { get; init; }
     internal bool RequiresRecovery => Failure is not null || Obligations.Count > 0;
 }
 
@@ -55,6 +56,7 @@ internal sealed class NativeHandbackStore(Func<NativeHandbackBinding> binding)
         lock (gate)
         {
             NativeHandbackBinding bound = binding();
+            if (bound.SetAside is { } note) { return NativeHandbackAdoption.None with { SetAside = note }; }
             if (bound.Commitments.Count == 0) { return NativeHandbackAdoption.None; }
             try
             {

@@ -1,29 +1,40 @@
+using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Service;
 
 // NativeCustody classified the admission failure as a fence: retained history
 // needs a trust domain this build does not have, or custody evidence is
-// structurally unresolved. A restart reads the same evidence, so the host stops
-// deliberately. Lock contention is not a fence; NativeCustody retries it and
-// then fails startup so SCM's restart actions apply.
+// structurally unresolved. A restart reads the same evidence, so the Service does
+// not take over the laptop and stays running only to say why (BlockedService).
+// Lock contention is not a fence; NativeCustody retries it and then fails startup
+// so SCM's restart actions apply.
 internal sealed class ServiceCustodyFencedException(Exception cause) : Exception(Describe(cause), cause)
 {
+    // Only a refusal that is about the records blames them, and so the version
+    // that wrote them.
+    internal ControlsOffReason Reason { get; } = NativeCustodyAdmission.IsAccessFailure(cause)
+        ? ControlsOffReason.TakeoverRecordsUnavailable : ControlsOffReason.TakeoverRefused;
+
     private static string Describe(Exception cause) => (cause is NativePackageTrustRefusedException
-        ? "OpenBlade Service stopped without taking control: this PC keeps native or handoff history from a developer (LocalDev) build, and this build cannot verify it. The service stays stopped until a LocalDev build resolves that history."
-        : "OpenBlade Service stopped without taking control: its native handoff records could not be confirmed safe.")
+        ? "OpenBlade Service did not take control of the laptop: this PC keeps native or handoff history from a developer (LocalDev) build, and this build cannot verify it. The laptop controls stay off until a LocalDev build resolves that history."
+        : NativeCustodyAdmission.IsAccessFailure(cause)
+        ? "OpenBlade Service did not take control of the laptop: it could not check its records on this computer."
+        : "OpenBlade Service did not take control of the laptop: its native handoff records could not be confirmed safe.")
         + " Detail: " + NativeCustodyAdmission.Detail(cause);
 }
 
 internal static class ServiceHostRun
 {
-    // Runs the host as IHost.Run does. A custody fence is reported once and the
-    // host then stops through its lifetime, so WindowsServiceLifetime reports
+    // Runs the host as IHost.Run does. A custody fence is reported once. Then
+    // explain answers the pipe until something stops the Service, and the host
+    // stops through its lifetime, so WindowsServiceLifetime reports
     // SERVICE_STOPPED with exit code 0. Setup's restart actions (failure flag 1,
     // WindowsSetupPlatform.ConfigureServiceAsync) act only on a crash or a
     // nonzero exit code, so they do not restart a fenced Service.
     // Returns false when startup was fenced.
-    internal static bool Run(IHost host, Action<ServiceCustodyFencedException> report)
+    internal static bool Run(IHost host, Action<ServiceCustodyFencedException> report,
+        Func<IHost, ServiceCustodyFencedException, Task> explain)
     {
         try
         {
@@ -31,7 +42,8 @@ internal static class ServiceHostRun
             catch (ServiceCustodyFencedException fence)
             {
                 report(fence);
-                StopFenced(host);
+                try { explain(host, fence).GetAwaiter().GetResult(); }
+                finally { StopFenced(host); }
                 return false;
             }
             host.WaitForShutdown();

@@ -6,7 +6,7 @@ use super::tfc_release::{
 };
 use super::*;
 
-const WAITING: &str = "OpenBlade tries again while the laptop runs on battery.";
+const WAITING: &str = "OpenBlade will try again while the laptop stays on battery.";
 const GIVEN_UP: &str = "OpenBlade will not try again.";
 
 /// Every cancel names the enable it ends. That is what tells it from the
@@ -117,8 +117,7 @@ async fn a_waiting_cancel_is_repeated_at_its_pace_and_warns_once() {
     let text = view["message"].as_str().unwrap();
     assert!(text.contains(WAITING), "{view}");
     assert!(
-        text.contains("Close other laptop control apps")
-            && text.contains("turn off temporary full charge yourself"),
+        text.contains("turn off temporary full charge yourself"),
         "it says what the user can do: {view}"
     );
     assert_eq!(view["fullChargeOverride"], false);
@@ -142,6 +141,53 @@ async fn a_waiting_cancel_is_repeated_at_its_pace_and_warns_once() {
     paced_tick(&r).await;
     assert_canceled_once(&r, before).await;
     assert!(!message(&r).await.contains(WAITING));
+    r.stop().await;
+}
+/// The advice to close other control apps comes only with one that was found.
+#[tokio::test]
+async fn a_waiting_cancel_names_a_controller_only_where_one_refused_it() {
+    const ADVICE: &str = "Close other laptop control apps";
+    let r = scoped_rig();
+    policy_and_enable(&r, 1005).await;
+    let before = writes(&r);
+    r.custody.controller.store(true, Ordering::Release);
+    source_battery(&r);
+    origin_tick(&r).await;
+    let text = message(&r).await;
+    assert!(text.contains(WAITING) && text.contains(ADVICE), "{text}");
+    r.custody.controller.store(false, Ordering::Release);
+    r.custody.fresh_refuse.store(true, Ordering::Release);
+    paced_tick(&r).await;
+    let text = message(&r).await;
+    assert!(text.contains(WAITING) && !text.contains(ADVICE), "{text}");
+    r.custody.fresh_refuse.store(false, Ordering::Release);
+    source_battery(&r);
+    assert_canceled_once(&r, before).await;
+    r.stop().await;
+}
+/// A cancel without journal space says so, and what makes space.
+#[tokio::test]
+async fn a_cancel_without_journal_space_names_the_full_record() {
+    let r = scoped_rig();
+    policy_and_enable(&r, 1076).await;
+    let before = writes(&r);
+    r.files.capacity_refuse.store(true, Ordering::Release);
+    source_battery(&r);
+    origin_tick(&r).await;
+    let text = message(&r).await;
+    assert!(
+        text.contains("does not have enough room to record the change. Set the fans to Automatic"),
+        "{text}"
+    );
+    assert!(
+        text.contains(WAITING) && !text.contains("Close other laptop control apps"),
+        "{text}"
+    );
+    assert_eq!(writes(&r), before);
+    assert!(r.runtime.temporary_owned_for_tests());
+    r.files.capacity_refuse.store(false, Ordering::Release);
+    source_battery(&r);
+    assert_canceled_once(&r, before).await;
     r.stop().await;
 }
 #[tokio::test]
@@ -493,4 +539,291 @@ async fn a_stop_or_a_restart_leaves_the_charge_of_a_waiting_cancel_to_the_user()
     assert_eq!(next.request(off).await["result"]["status"], 1);
     assert_eq!(next.port.state.lock().unwrap().temporary_raw, 0);
     next.stop().await;
+}
+
+/// Puts `sid` in `session` at the console, with a logon of its own.
+fn console(r: &Rig, session: u32, sid: &str) {
+    r.custody
+        .current_session
+        .store(session as usize, Ordering::Release);
+    let logon = if session == 7 { 1 } else { 2 };
+    r.custody.authentication.store(logon, Ordering::Release);
+    *r.custody.current_sid.lock().unwrap() = sid.into();
+}
+fn caller(session: u32) -> Caller {
+    Caller {
+        pid: Some(43),
+        session,
+        control_session: Some(session),
+        ..USER
+    }
+}
+/// A charge limit of `sid`, at the console in session 8 for the second user.
+async fn limit(r: &Rig, n: u32, sid: &str, percent: u8) -> Value {
+    let session = if sid == SID { 7 } else { 8 };
+    console(r, session, sid);
+    let policy = battery_request(n, "setBatteryPolicy", json!({"chargeLimitPercent":percent}));
+    r.request_as(policy, caller(session), sid).await["result"].clone()
+}
+async fn own_off(r: &Rig, n: u32) -> Value {
+    console(r, 7, SID);
+    let off = battery_request(n, "setFullChargeOverride", json!(false));
+    r.request(off).await["result"].clone()
+}
+fn opens(r: &Rig) -> Vec<String> {
+    r.custody.store_opens.lock().unwrap().clone()
+}
+/// A rig that also serves `SECOND_SID` from the returned documents, whose
+/// first user's cancel waits.
+async fn second_user_beside_a_waiting_cancel(n: u32) -> (Rig, MemoryFiles) {
+    let r = scoped_rig();
+    let second = MemoryFiles::default();
+    *r.custody.second_user.lock().unwrap() = Some(second.clone());
+    policy_and_enable(&r, n).await;
+    refused_unplug(&r).await;
+    r.custody.fresh_refuse.store(false, Ordering::Release);
+    assert!(r.runtime.temporary_owned_for_tests());
+    (r, second)
+}
+/// Every user's store reads one journal, so a store that something still acts
+/// through is never dropped for one that does not open.
+#[tokio::test]
+async fn another_users_store_that_does_not_open_leaves_the_first_users_in_use() {
+    const RECOVERY: &str = "manual-overrides.json.pending";
+    let (r, second) = second_user_beside_a_waiting_cancel(1044).await;
+    let before = writes(&r);
+    second.put(RECOVERY, json!({}));
+    let refused = limit(&r, 1046, SECOND_SID, 60).await;
+    assert_eq!(refused["status"], 2, "{refused}");
+    assert_eq!(opens(&r), [SECOND_SID]);
+    assert!(!r.runtime.temporary_owned_for_tests(), "the wait is over");
+    assert_eq!(r.storage.temporary_capacity_for_tests(), (0, None));
+    for _ in 0..3 {
+        source_battery(&r);
+        paced_tick(&r).await;
+    }
+    assert_eq!(writes(&r), before);
+    // What the warning asks for works, in the same store.
+    assert_eq!(own_off(&r, 1048).await["status"], 1);
+    assert_eq!(writes(&r) - before, 1);
+    assert_eq!(opens(&r), [SECOND_SID]);
+    // Both users write over the journal the other one left.
+    second.bytes.lock().unwrap().remove(RECOVERY);
+    assert_eq!(limit(&r, 1050, SECOND_SID, 60).await["status"], 1);
+    assert_eq!(limit(&r, 1052, SID, 75).await["status"], 1);
+    assert_eq!(opens(&r), [SECOND_SID, SECOND_SID, SID]);
+    origin_tick(&r).await;
+    r.stop().await;
+}
+/// The charge is one of the laptop, so another user may turn it off. Theirs is
+/// the one setter: the first user's cancel is given up before it.
+#[tokio::test]
+async fn another_users_off_ends_the_charge_and_the_wait() {
+    let (r, _second) = second_user_beside_a_waiting_cancel(1070).await;
+    let before = writes(&r);
+    console(&r, 8, SECOND_SID);
+    let off = battery_request(1072, "setFullChargeOverride", json!(false));
+    let reply = r.request_as(off, caller(8), SECOND_SID).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(opens(&r), [SECOND_SID]);
+    assert!(!r.runtime.temporary_owned_for_tests());
+    console(&r, 7, SID);
+    for _ in 0..3 {
+        source_battery(&r);
+        paced_tick(&r).await;
+    }
+    assert_eq!(writes(&r) - before, 1);
+    assert_eq!(r.port.state.lock().unwrap().temporary_raw, 0);
+    r.stop().await;
+}
+/// The wait's journal room is released through its own user's store, before
+/// that store can be replaced.
+#[tokio::test]
+async fn a_wait_that_cannot_be_released_keeps_its_users_store() {
+    let (r, _second) = second_user_beside_a_waiting_cancel(1054).await;
+    let before = writes(&r);
+    r.files.release_fault.store(1, Ordering::Release);
+    let refused = limit(&r, 1056, SECOND_SID, 60).await;
+    assert_eq!(refused["status"], 2, "{refused}");
+    assert!(opens(&r).is_empty());
+    for _ in 0..3 {
+        source_battery(&r);
+        paced_tick(&r).await;
+    }
+    r.files.release_fault.store(0, Ordering::Release);
+    assert_eq!(own_off(&r, 1058).await["status"], 1);
+    assert_eq!(writes(&r) - before, 1);
+    assert!(opens(&r).is_empty());
+    assert_eq!(limit(&r, 1060, SECOND_SID, 60).await["status"], 1);
+    r.stop().await;
+}
+/// A write in doubt refuses every user, so the wait is not given up for one.
+#[tokio::test]
+async fn a_wait_beside_a_write_in_doubt_yields_to_nobody() {
+    for quarantined in [false, true] {
+        let (r, _second) = second_user_beside_a_waiting_cancel(1062).await;
+        if quarantined {
+            r.storage.quarantine_settlement().unwrap();
+        } else {
+            {
+                let mut port = r.port.state.lock().unwrap();
+                port.mismatch_after = Some(port.writes + 2);
+            }
+            r.set(38, value(4, 1)).await;
+        }
+        assert!(r.storage.pending(), "{quarantined}");
+        let before = writes(&r);
+        let refused = limit(&r, 1064, SECOND_SID, 60).await;
+        assert_eq!(refused["status"], 2, "{refused}");
+        assert!(opens(&r).is_empty(), "{quarantined}");
+        assert!(r.runtime.temporary_owned_for_tests(), "{quarantined}");
+        assert!(!r.runtime.release_only_for_tests(), "{quarantined}");
+        assert_eq!(own_off(&r, 1066).await["status"], 2, "{quarantined}");
+        for _ in 0..3 {
+            source_battery(&r);
+            paced_tick(&r).await;
+        }
+        assert_eq!(writes(&r), before, "{quarantined}");
+        assert!(r.runtime.temporary_owned_for_tests(), "{quarantined}");
+        let reason = r.storage.pending_reason().unwrap();
+        assert!(message(&r).await.contains(reason), "{quarantined}");
+        r.stop().await;
+    }
+}
+
+const ID: &str = "aaaaaaaa-bbbb-cccc-eeee-000000001100";
+/// `operation` with the members `rest` adds.
+fn sent_by_the_other(operation: &str, rest: Value) -> Value {
+    let mut request = json!({
+        "operation": operation,
+        "version": PROTOCOL_VERSION,
+        "requestId": ID,
+    });
+    let members = request.as_object_mut().unwrap();
+    members.extend(rest.as_object().unwrap().clone());
+    request
+}
+/// A waiting cancel on external power, with another session at the console.
+async fn other_session_beside_a_waiting_cancel(n: u32) -> Rig {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    files.commit_configuration();
+    let r = scoped_rig_with(files);
+    // The other session's saved settings are the ones a status shows.
+    r.get().await;
+    console(&r, 8, SID);
+    let performance = sent_by_the_other("setPerformanceOverride", json!({"value": value(1, 1)}));
+    r.request_as(performance, caller(8), SID).await;
+    console(&r, 7, SID);
+    policy_and_enable(&r, n).await;
+    refused_unplug(&r).await;
+    r.custody.fresh_refuse.store(false, Ordering::Release);
+    plug_in(&r);
+    console(&r, 8, SID);
+    r
+}
+#[tokio::test]
+async fn only_a_request_that_writes_ends_another_sessions_wait() {
+    #[cfg(feature = "service-profiles-v1")]
+    let profiles = {
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        files.document("profiles.json")["profiles"].clone()
+    };
+    // The smallest builds add no row.
+    #[allow(unused_mut)]
+    let mut writing = vec![
+        ("setPerformanceOverride", json!({"value": value(1, 1)})),
+        ("setFanOverride", json!({"value": null, "settings": null})),
+        ("setFullChargeOverride", json!({"enabled": false})),
+    ];
+    #[allow(unused_mut)]
+    let mut saving = vec![("getStatus", json!({}))];
+    #[cfg(feature = "service-profiles-v1")]
+    writing.push(("updateProfiles", json!({"profiles": profiles})));
+    #[cfg(feature = "service-hyperboost-v1")]
+    writing.push(("setHyperBoost", json!({"enabled": false})));
+    #[cfg(feature = "service-lighting-v1")]
+    writing.push(("setLightingOverride", json!({"value": null})));
+    #[cfg(all(feature = "service-lighting-v1", feature = "service-profiles-v1"))]
+    writing.push((
+        "stepKeyboardBrightness",
+        json!({"direction": 1, "lifetime": 1}),
+    ));
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    writing.push((
+        "applyOneShotLaptopControl",
+        json!({"value": {"control": 0, "enabled": true, "functionKeyMode": null}}),
+    ));
+    // `setGpuClockTuning` captures in `apply_locked`, as the performance request
+    // does. Without a GPU here it is refused before that.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    writing.push(("setFanStopMode", json!({"mode": 0})));
+    #[cfg(feature = "service-profile-triggers-v1")]
+    {
+        writing.push(("reapplyChangedSettings", json!({})));
+        saving.push((
+            "reportApplicationContext",
+            json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000003", "sequence": 1, "executablePath": null}),
+        ));
+    }
+    #[cfg(feature = "service-thermal-convergence-v1")]
+    saving.push(("setThermalControlPolicy", json!({"policy": 0})));
+    #[cfg(feature = "service-lighting-policy-v1")]
+    saving.push(("setLightingRefreshRate", json!({"refreshRate": 1})));
+    #[cfg(feature = "service-fan-stop-v1")]
+    saving.push((
+        "setFanStopSettings",
+        json!({"settings": {"automaticEnabled": false, "endMode": 1, "secondsBelowLimits": 3}}),
+    ));
+    let writing = writing.into_iter().map(|row| (row, false));
+    let rows = writing.chain(saving.into_iter().map(|row| (row, true)));
+    for ((operation, rest), waits) in rows {
+        let r = other_session_beside_a_waiting_cancel(1068).await;
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if operation == "setFanStopMode" {
+            fan_stop_guardian::compose(&r);
+        }
+        let before = r.port.state.lock().unwrap().temporary_raw;
+        assert_eq!(before, 4);
+        let reply = r
+            .request_as(sent_by_the_other(operation, rest), caller(8), SID)
+            .await;
+        assert_eq!(
+            r.runtime.temporary_owned_for_tests(),
+            waits,
+            "{operation}: {reply}"
+        );
+        if waits {
+            // The session that enabled the charge returns on battery.
+            console(&r, 7, SID);
+            let before = writes(&r);
+            source_battery(&r);
+            assert_canceled_once(&r, before).await;
+        }
+        r.stop().await;
+    }
+}
+/// A request in low power only stores its value (`capture_intent_for`), so it
+/// ends no wait either.
+#[tokio::test]
+async fn a_request_in_low_power_leaves_the_wait() {
+    let r = other_session_beside_a_waiting_cancel(1074).await;
+    #[cfg(feature = "service-profile-triggers-v1")]
+    {
+        let custody = r.custody.clone();
+        r.runtime
+            .read_low_power(move || custody.lifecycle.low_power());
+    }
+    notice(&r, openblade_domain::power_setting::PBT_APMSUSPEND);
+    let performance = sent_by_the_other("setPerformanceOverride", json!({"value": value(1, 1)}));
+    let reply = r.request_as(performance, caller(8), SID).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert!(r.runtime.temporary_owned_for_tests());
+    notice(&r, openblade_domain::power_setting::PBT_APMRESUMEAUTOMATIC);
+    console(&r, 7, SID);
+    let before = writes(&r);
+    source_battery(&r);
+    assert_canceled_once(&r, before).await;
+    r.stop().await;
 }

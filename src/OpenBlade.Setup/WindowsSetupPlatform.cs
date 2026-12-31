@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Security.Principal;
 using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
@@ -90,6 +91,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // running process.
     internal Func<CancellationToken, Task<SetupCandidateServiceObservation>> ReadPredecessorService { get; set; } = WindowsSetupCandidateService.ReadAsync;
     internal Func<SetupCandidateServiceObservation, string, string, ISetupOriginalManagedProcess> RetainPredecessorProcess { get; set; } = WindowsSetupRetainedNativeLaunch.Capture;
+    internal Func<int, bool> IsBlockedServiceProcess { get; set; } = BlockedServiceSign.IsShownBy;
     // Tests substitute private fixtures for the machine native and handoff stores.
     internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
     internal Func<string, NativeStorePresence> ObserveNativeStore { get; set; } = root => WindowsNativeEpochFiles.ObserveStore(root, NativeStoreDeniedOwner.Setup);
@@ -304,6 +306,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         return new(
             new(state is not null, state == SetupServiceState.Running)
             {
+                WasBlocked = state == SetupServiceState.Running && await IsServiceBlockedAsync(cancellationToken),
                 Kind = priorNativeSelection is not null ? SetupServicePredecessorKind.Native
                     : state is null ? SetupServicePredecessorKind.Absent
                     : nativeService ? SetupServicePredecessorKind.UnopenedNative
@@ -329,6 +332,34 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         };
     }
 
+    // Whether the Service runs only to say that it did not take over the laptop.
+    // Its process shows that to a Setup of every version, and nothing is asked of
+    // the Service. What cannot be read does not say so, and Setup goes on as with
+    // any other Service.
+    private async Task<bool> IsServiceBlockedAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await serviceControl.GetStatusAsync(ServiceName, cancellationToken) is { State: SetupServiceState.Running, ProcessId: { } process }
+                && IsBlockedServiceProcess(process);
+        }
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(IsServiceBlockedAsync), failure);
+            return false;
+        }
+    }
+
+    // Beside an open epoch the managed Service runs only to say that it may not
+    // take over. It never had the laptop, so there is no stop to prove and no
+    // handoff to ask it for. Stopped here, this run goes on as it does when that
+    // Service is not running.
+    private async Task StopBlockedServiceAsync(CancellationToken cancellationToken)
+    {
+        if (priorNativeSelection is null or { Record.Phase: NativeEpochPhase.Retired } || !await IsServiceBlockedAsync(cancellationToken)) { return; }
+        await StopServiceAndWaitForExitAsync(cancellationToken);
+    }
+
     // Recognizes a native Service by where its image is, and nothing else, so
     // a managed one that was reconfigured by hand is still replaced.
     private async Task<bool> IsNativeServiceAsync(CancellationToken cancellationToken) =>
@@ -347,7 +378,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     }
 
     // The managed Service reads the native records before it takes control, and
-    // does not start when it cannot accept them. Setup asks the same reader
+    // only says so when it cannot accept them. Setup asks the same reader
     // first (ManagedMailboxStartup.RequireAdmissible), so that it does not
     // replace a version only to put it back. It stays out of three cases:
     // without a store there is nothing to read; a store that Setup did not
@@ -433,6 +464,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
     {
+        await StopBlockedServiceAsync(cancellationToken);
         long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
         SetupServiceState? state = await serviceControl.GetStateAsync(ServiceName, cancellationToken);
@@ -513,6 +545,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         if (priorNativeSelection is { Record.Phase: not NativeEpochPhase.Retired })
         { throw new IOException("Native mailbox observation requires a running handoff-capable managed upgrade first."); }
+        // It has no run that it could hand over.
+        if (await IsServiceBlockedAsync(token)) { throw new SetupServiceBlockedException(); }
         if (state != SetupServiceState.Running)
         {
             throw new InvalidOperationException("This installer takes over from a running version of OpenBlade, and OpenBlade is not running. "
@@ -589,7 +623,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         { throw new NativeRecoveryException(NativeRecoveryReason.PreStartTransitionInterrupted, "Native predecessor retirement requires explicit recovery; a retired or unprepared service path cannot be restored."); }
         if (priorState.Kind == SetupServicePredecessorKind.Native)
         {
-            await RestoreNativeServiceAsync(priorNativeSelection!, priorState.WasRunning, cancellationToken);
+            await RestoreNativeServiceAsync(priorNativeSelection!, priorState, cancellationToken);
             return;
         }
         if (!priorState.Existed)
@@ -608,7 +642,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             }
             if (stopped) { await StartInstalledServiceAgainAsync(paths.InstallDirectory, cancellationToken); }
 
-            await VerifyServiceHealthAsync("rollback", cancellationToken);
+            await VerifyRestoredManagedServiceAsync(priorState, cancellationToken);
             return;
         }
 
@@ -622,18 +656,37 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
     }
 
-    // For an epoch that Setup did not change. Windows still names its Service.
-    private async Task RestoreNativeServiceAsync(WindowsNativeInstalledSelection selection, bool wasRunning, CancellationToken cancellationToken)
+    // One that did not control the laptop before is back when it says so again. It
+    // can be of a version whose answer this Setup does not understand, so its sign
+    // is enough. It shows the sign before it answers anything.
+    private async Task VerifyRestoredManagedServiceAsync(SetupServiceInstallState priorState, CancellationToken cancellationToken)
+    {
+        ExceptionDispatchInfo? unhealthy = null;
+        try { await VerifyServiceHealthAsync("rollback", cancellationToken); }
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested) { unhealthy = ExceptionDispatchInfo.Capture(failure); }
+        bool saysSo = unhealthy?.SourceException is SetupServiceBlockedException;
+        if (saysSo || await IsServiceBlockedAsync(cancellationToken))
+        {
+            if (priorState.WasBlocked) { return; }
+            if (!saysSo) { throw new SetupServiceBlockedException(); }
+        }
+        unhealthy?.Throw();
+    }
+
+    // For an epoch that Setup did not change. Windows still names its Service, or
+    // the managed one that the epoch blocks.
+    private async Task RestoreNativeServiceAsync(WindowsNativeInstalledSelection selection, SetupServiceInstallState priorState, CancellationToken cancellationToken)
     {
         selection.RequireCurrent();
-        if (!wasRunning) { return; }
+        if (!priorState.WasRunning) { return; }
         bool running = await ReadSettledServiceStateAsync(cancellationToken) == SetupServiceState.Running;
-        var (image, digest) = (selection.ServicePath, selection.ServiceSha256);
+        var (image, digest) = (priorState.WasBlocked ? ManagedServicePath : selection.ServicePath, selection.ServiceSha256);
         if ((await ReadPredecessorService(cancellationToken)).CommandLine != $"\"{image}\"")
         { throw new InvalidDataException("Windows names another file for the OpenBlade service, so Setup did not start it."); }
         // The Service starts as it does with Windows, when no Setup holds its files.
         selection.Dispose();
         if (!running) { await StartInstalledServiceAgainAsync(Path.GetDirectoryName(image)!, cancellationToken); }
+        if (priorState.WasBlocked) { await VerifyRestoredManagedServiceAsync(priorState, cancellationToken); return; }
         await VerifyServiceHealthAsync("rollback", cancellationToken,
             (token, _) => NativeReadiness.VerifyRunningAsync(image, digest, token), ServiceHealthTimeout);
     }
@@ -1059,6 +1112,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     public async Task RemoveServiceAsync(CancellationToken cancellationToken)
     {
+        await StopBlockedServiceAsync(cancellationToken);
         long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
         await StopPredecessorServiceAsync(nativeStop, [ServiceDoesNotExist, ServiceNotActive], cancellationToken);

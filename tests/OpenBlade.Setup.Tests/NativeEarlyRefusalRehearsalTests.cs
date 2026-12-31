@@ -187,9 +187,10 @@ public sealed class NativeEarlyRefusalRehearsalTests : IDisposable
         List<string> life = [];
         computer.Windows.Reaching = life.Add;
         string folder = Path.GetDirectoryName(computer.ProgramFiles)!;
+        // The rehearsal marks the Service of a released Setup in its content.
         void Record(int result) => life.AddRange([$"exit {result}", .. computer.State().OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(entry => entry.Key + " " + (entry.Key == "Windows" ? entry.Value : Encoding.UTF8.GetString(Convert.FromHexString(entry.Value)))
-                .Replace(bundle, "bundle", StringComparison.Ordinal).Replace(folder, "computer", StringComparison.Ordinal))]);
+                .Replace(RehearsedComputer.EndsWhenBlocked, string.Empty, StringComparison.Ordinal).Replace(bundle, "bundle", StringComparison.Ordinal).Replace(folder, "computer", StringComparison.Ordinal))]);
         Record(await computer.InstallManagedAsync("managed 1", setup));
         Record(await computer.InstallManagedAsync("managed 2", setup));
         Record(await computer.InstallManagedAsync("managed 2", setup));
