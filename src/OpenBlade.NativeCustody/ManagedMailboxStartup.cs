@@ -17,6 +17,14 @@ internal static class ManagedMailboxStartup
             finally { try { unenrolled?.Dispose(); } finally { legacy?.Dispose(); } }
         }
     }
+    // Setup's question before it changes anything: will the managed Service
+    // that Setup is about to install be admitted? It is that Service's own Open
+    // with readers that write nothing. It leaves out enrollment, whose failure
+    // Open skips, and it judges the exclusion locks without taking them, since
+    // a managed Service that Setup has not stopped yet still holds them.
+    internal static void RequireAdmissible(Func<ManagedMailboxNativeCustody> acquireNative, ManagedMailboxStorage storage) =>
+        Open(acquireNative, native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, storage, readOnly: true), static _ => null,
+            native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, storage, readOnly: true)).Dispose();
     internal static Admission Open(Func<ManagedMailboxNativeCustody> acquireNative, Func<ManagedMailboxNativeCustody, IDisposable?> acquireLegacy,
         Func<ManagedMailboxNativeCustody, IManagedMailboxRun?> enroll, Func<ManagedMailboxNativeCustody, IDisposable?> unenrolled)
     {

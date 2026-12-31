@@ -207,6 +207,17 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
         Assert.Equal(own, owner == identity.User || owner == identity.Owner);
     }
 
+    // Setup asks for it as an administrator.
+    [Fact]
+    public void SetupReadsADeniedOwnerOnlyAsAnAdministrator()
+    {
+        using var entry = Create("unreadable-folder");
+        using var identity = WindowsIdentity.GetCurrent();
+        bool administrator = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        Assert.Equal(administrator, NativeStoreDeniedOwner.Setup.Read(entry.Path) is not null);
+        Assert.Null(WindowsIdentity.GetCurrent(ifImpersonating: true));
+    }
+
     [Fact]
     public void TheProductReaderDoesNothingForAnotherAccount()
     {

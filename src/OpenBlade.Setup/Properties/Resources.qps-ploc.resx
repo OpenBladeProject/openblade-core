@@ -63,4 +63,19 @@ Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>[!! {0} Nóthíng wás chángéd. ~~~~~~ !!]</value>
   </data>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
+    <value>[!! Sétúp cóúld nót chéck thé récórds óf ánóthér OpenBlade vérsíón, bécáúsé á prógrám ís úsíng thém. Nóthíng wás chángéd. Rún thís ínstállér ágáín. Íf thís háppéns ágáín, réstárt thé cómpútér ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
+    <value>[!! Thís ínstállér's vérsíón óf OpenBlade cánnót stárt ón thís cómpútér, bécáúsé á látér vérsíón wás nót rémóvéd cómplétélý. Nóthíng wás chángéd. Rún thé ínstállér óf thé látér vérsíón ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>[!! Thís vérsíón óf OpenBlade cánnót stárt ón thís cómpútér, bécáúsé ít cánnót réád thé récórds thát ánóthér vérsíón léft héré. Nóthíng wás chángéd. Ínstáll thé néwést OpenBlade vérsíón. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ón GitHub ánd áttách thé sétúp lóg. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>[!! Thís vérsíón óf OpenBlade cánnót stárt ón thís cómpútér, bécáúsé ít cánnót réád thé récórds thát ánóthér vérsíón léft héré. Nóthíng wás chángéd. Ínstáll thé néwést OpenBlade vérsíón. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ón GitHub. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again." xml:space="preserve">
+    <value>[!! Ánóthér prógrám stíll hólds thé délétéd fóldér {0} ópén. Thé ínstálléd vérsíón wás nót chángéd. Réstárt thé cómpútér, thén rún Sétúp ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

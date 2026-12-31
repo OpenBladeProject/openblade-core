@@ -260,9 +260,9 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
 
         // This version's ordinary Setup knows that its Service could not run.
         var (files, service) = (computer.InstalledFiles(), computer.Windows.ServicePath);
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 3"));
-        Assert.Equal("This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. "
-            + "Nothing was installed. Run the installer of that later version again.", refused.Message);
+        var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 3"));
+        Assert.Equal("This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. "
+            + "Nothing was changed. Run the installer of the later version again.", refused.Message);
         Assert.Equal(files, computer.InstalledFiles());
         Assert.Equal(service, computer.Windows.ServicePath);
         Assert.Equal(files.Count == 0 ? [] : ["OpenBlade"], computer.ProgramFilesEntries());
@@ -272,18 +272,23 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
         computer.RequireSavedDataUntouched();
     }
 
-    // Only a selection that can be read says that a managed Service would not
-    // start. Otherwise the install goes on, and its own check decides.
+    // A selection that nobody can read names no version whose installer could
+    // help, so Setup sends the user to the newest one. NativeEarlyRefusal-
+    // RehearsalTests covers the other records.
     [Fact]
-    public async Task AnUnreadableSelectionDoesNotStopAnOrdinarySetupBeforeItsOwnCheck()
+    public async Task AnUnreadableSelectionStopsAnOrdinarySetupBeforeAnyChange()
     {
         using var computer = new RehearsedComputer();
         await computer.InstallNativeAsync('b');
         computer.Windows.Stop();
         Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released));
         File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "current.bin"), [1]);
+        var before = computer.State();
 
-        await Assert.ThrowsAsync<TimeoutException>(() => computer.InstallManagedAsync("managed 2"));
+        var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 2"));
+
+        Assert.Contains("Install the newest OpenBlade version.", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(before, computer.State());
     }
 
     // The later version may have a kind of package that this one does not admit.
@@ -304,9 +309,9 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
         NativePackageRecipe.AdmitGuardianForTest(false);
         File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "current.bin"), later);
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 2"));
+        var refused = await Assert.ThrowsAsync<SetupNativeRecordsRefusedException>(() => computer.InstallManagedAsync("managed 2"));
 
-        Assert.StartsWith("This installer cannot start OpenBlade on this computer.", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith("This installer's version of OpenBlade cannot start on this computer", refused.Message, StringComparison.Ordinal);
         Assert.Empty(computer.ProgramFilesEntries());
         Assert.Null(computer.Windows.ServicePath);
         Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged());
@@ -382,8 +387,8 @@ public sealed class NativeLifecycleRehearsalTests : IDisposable
         Assert.Equal(recordsOpen ? managed : native, computer.Windows.ServicePath);
         Assert.Null(computer.Windows.RunningImage);
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 1"));
-        Assert.Contains(recordsOpen ? "Run the installer of that later version again." : "To update it, use its own installer.", refused.Message, StringComparison.Ordinal);
+        var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 1"));
+        Assert.Contains(recordsOpen ? "Run the installer of the later version again." : "To update it, use its own installer.", refused.Message, StringComparison.Ordinal);
 
         if (!recordsOpen)
         {

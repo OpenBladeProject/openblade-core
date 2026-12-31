@@ -1055,14 +1055,15 @@ epoch. Any other Setup asks one question before it changes the installed
 version: when the store exists, does the installed Service run an image inside
 it? RunsFromStore gives the answer from the path alone. Setup puts native images
 nowhere else, and the Tray applies the same rule. When the answer is no, an
-ordinary Setup reads `current.bin` to know whether its own Service could start,
-and nothing else in the store.
+install asks a second question: will its own managed Service start? See
+[the check before a managed install](#the-check-before-a-managed-install).
 
 | Installed Service | Ordinary Setup |
 | --- | --- |
-| None, or no store on the computer | As before, except for the third and fourth rows. The service configuration is not read. |
+| None, or no store on the computer | As before, except for the next three rows. The service configuration is not read. |
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
-| None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. A store that cannot be read does not stop the install. |
+| None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. |
+| None or outside the store, and the managed Service could not accept the records | Install stops and asks the user to install the newest version. Uninstall works as before. |
 | None or outside the store, and the store was deleted but a program still holds it open | Install stops and asks for a restart, because the managed Service could not start before the store is gone. Uninstall works as before. |
 | Inside the store, running or stopped | Install and uninstall stop, say that this installer cannot replace or remove the installed version, and name the installer that can. |
 | Its configuration cannot be read, and a store exists | Setup stops before it changes the installed version, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
@@ -1087,6 +1088,62 @@ argument either, and Setup must not disagree with it.
 The refusal comes after the check that ignores a superseded bundle's uninstall.
 Burn runs that uninstall after a native bundle replaced a managed one, and it
 must still succeed.
+
+#### The check before a managed install
+
+The managed Service reads the native records before it takes control, and does
+not start when it cannot accept them. Before this check, Setup replaced the
+installed version, waited for a Service that refused, and put everything back.
+Now Setup asks first, after it has read the installed state and before its first
+change. It covers a first install, an update and a repair, from the command line
+and in the graphical installer.
+
+Setup does not interpret the records itself.
+`ManagedMailboxStartup.RequireAdmissible` is the question. It runs
+`ManagedMailboxStartup.Open`, the Service's own start, in the same order and with
+the same code for the store, for the handoffs in `ManagedHandoff` and for those
+in the older mailbox folder. Only the opens are ones that change nothing. Where
+the Service would publish a record, Setup only checks that no different one is
+there, so a handoff that the Service will finish by itself is accepted. The
+question writes nothing and creates no missing lock. Tests compare both answers,
+and the folders before and after, for every kind of record and for damaged
+locks. One runs an installed Setup's own opens on a private folder in place of
+`ProgramData`.
+
+- The check uses the trust of the managed Service that this Setup installs. A
+  released one trusts no key, so it refuses the history of a local-development
+  native version, also after that version was removed.
+- A lock that another process holds is not an unreadable record. Setup waits
+  for it exactly as long as the Service does, about six seconds in six tries,
+  and then says that a program is using the records.
+- It takes the writer locks that the Service takes, in the store and in
+  `ManagedHandoff`. A writer lock in `ManagedHandoff` or its parent folder that
+  cannot be taken, but that nobody holds, makes that folder unavailable. The
+  Service then starts without it, and Setup accepts that. Neither takes the
+  writer lock of the older mailbox folder.
+- It does not take the two exclusion locks of the managed Service. The version
+  that Setup is about to replace still runs and holds them. Setup checks that
+  each is a plain file with the owner and access that the Service requires,
+  through an open that no holder refuses and that keeps nobody out.
+- It still differs from the Service in three ways. It does not notice an
+  exclusion lock that a program other than the managed Service holds; that
+  Service then waits and fails to start. It judges only what is there now, and
+  the Service can fail later when it writes, for example on a full disk. It does
+  not start an enrolled run of a LocalDev Service, which that Service starts
+  without when it fails.
+- Without a store, or with an entry of that name that Setup did not create, no
+  record is opened and Setup takes the same steps as before. The older store
+  location is looked at only when the store exists.
+- An entry whose owner nobody can read is left to the Service.
+- A Setup that installs a native version, or that opened the store to retire
+  one, does not ask. It reads the records for its own work.
+- An uninstall starts no Service and does not ask. It leaves the records alone.
+- A LocalDev Setup without native support has no LocalDev keys, but its Service
+  has them. When only the signature is refused, that Setup goes on, and the
+  health check decides as before.
+- The reason is in the setup log. The message to the user does not contain it,
+  and names that log only when this run writes one. A run of the graphical
+  installer does. The command-line Setup on its own does not.
 
 Setups that were released before this check do not have it. Their install points
 the Service at the managed version and fails; their uninstall removes the
@@ -1319,7 +1376,9 @@ What Setup reports:
 | "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
 | "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
 | "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
-| "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
+| "This installer's version of OpenBlade cannot start on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
+| "This version of OpenBlade cannot start on this computer" | The managed Service could not accept the native records: they are damaged, unfinished, from a later version, or signed with a key that this version does not have. Nothing was changed. Install the newest version. If it says the same, keep the store and read the reason in the setup log. |
+| "Setup could not check the records of another OpenBlade version" | Another program held the native records for about six seconds. Nothing was changed. Run the installer again. If that does not help, restart the computer and try again. |
 | "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
 | "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |
 | "Setup does not expect this file of the OpenBlade service" | The epoch is Retired, and Windows names another image in the store. The Service was not changed. Report the message. |
@@ -1335,8 +1394,8 @@ Limits:
 - After an abandoned preparation or an interrupted creation of the store, the
   managed Service stays stopped until the native installer or its uninstall
   runs. No message is shown when the computer lost power.
-- An ordinary Setup does not clear an abandoned preparation. Its install ends in
-  the health check and puts the previous files back.
+- An ordinary Setup does not clear an abandoned preparation. Its install stops
+  before it changes anything and asks for the newest version.
 - A store that ever selected an epoch keeps its older rules. An abandoned folder
   beside a selection stays and fences the managed Service, also after the
   selection is Retired. A native install continues.
