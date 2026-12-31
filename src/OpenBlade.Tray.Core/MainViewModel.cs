@@ -9124,6 +9124,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         {
             appliedBatteryProtection = (source, enabled);
             batteryDraftRevision.Protection++;
+            if (!HasProfileSource)
+            {
+                // The profile's drafts are kept until its source is known again.
+                activeProfileDraft.ClearBatteryProtection();
+                activeProfileDraft.RestageBatteryProtection(Profiles, source, enabled);
+                NotifyActiveProfileDraft();
+                return;
+            }
         }
         MarkActiveProfileDraft(source, batteryProtectionEnabled: enabled);
     }

@@ -625,6 +625,68 @@ public sealed partial class MainViewModelTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ProtectionResultDuringAnUnclassifiedPowerSource_UpdatesTheRetainedDraft(
+        bool returnsToSavedValue)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot status = CreateStatus(verified: true, blocked: false);
+        client.Publish(status);
+        await WaitUntilAsync(() => viewModel.CanChangeBatteryProtection);
+        AsyncRelayCommand toggleCommand =
+            Assert.IsType<AsyncRelayCommand>(viewModel.ToggleBatteryProtectionCommand);
+        if (returnsToSavedValue)
+        {
+            await toggleCommand.ExecuteAsync(null);
+            Assert.True(viewModel.HasBatteryProtectionProfileDraft);
+            status = status with
+            {
+                Revision = status.Revision + 1,
+                DesiredState = status.DesiredState with
+                {
+                    Battery = new DesiredBatteryState(BatteryPolicy.Create(80), false, false),
+                },
+                ConfirmedState = status.ConfirmedState! with
+                {
+                    Battery = new ConfirmedBatteryState(false, null, false),
+                },
+                BatteryProtectionOverride = false,
+            };
+            client.Publish(status);
+            await WaitUntilAsync(() => !viewModel.BatteryProtectionEnabled);
+        }
+
+        int calls = client.MutationCalls;
+        client.BatteryProtectionReply = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        Task toggle = toggleCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => client.MutationCalls == calls + 1);
+        client.Publish(status with
+        {
+            Revision = status.Revision + 1,
+            ActivePowerSource = PowerSource.ExternalUnknown,
+        });
+        await WaitUntilAsync(() => viewModel.ProfilePowerSource == PowerSource.ExternalUnknown);
+        client.BatteryProtectionReply.TrySetResult();
+        await toggle;
+
+        Assert.Equal(!returnsToSavedValue, viewModel.HasBatteryProtectionProfileDraft);
+        client.Publish(status with { Revision = status.Revision + 2 });
+        await WaitUntilAsync(() => viewModel.ProfilePowerSource == PowerSource.PluggedIn);
+        Assert.Equal(!returnsToSavedValue, viewModel.HasBatteryProtectionProfileDraft);
+        if (!returnsToSavedValue)
+        {
+            await Assert.IsType<AsyncRelayCommand>(viewModel.SaveLaptopProfileDraftCommand)
+                .ExecuteAsync(null);
+            Assert.False(client.LastProfiles?.PluggedIn.EffectiveBatteryProtectionEnabled);
+            Assert.False(viewModel.HasBatteryProtectionProfileDraft);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task DiscardThatFailsElsewhere_StillSettlesTheRestoredBatterySettings(bool dashboard)
     {
         var client = new FakeServiceClient();
