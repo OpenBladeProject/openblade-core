@@ -77,6 +77,10 @@
       [
         "TakeoverRefused",
         11
+      ],
+      [
+        "TakeoverRecordsUnavailable",
+        12
       ]
     ],
     "CustomPerformanceLevel": [

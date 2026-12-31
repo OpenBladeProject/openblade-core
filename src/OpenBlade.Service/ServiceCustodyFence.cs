@@ -1,3 +1,4 @@
+using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Service;
@@ -10,8 +11,15 @@ namespace OpenBlade.Service;
 // so SCM's restart actions apply.
 internal sealed class ServiceCustodyFencedException(Exception cause) : Exception(Describe(cause), cause)
 {
+    // Only a refusal that is about the records blames them, and so the version
+    // that wrote them.
+    internal ControlsOffReason Reason { get; } = NativeCustodyAdmission.IsAccessFailure(cause)
+        ? ControlsOffReason.TakeoverRecordsUnavailable : ControlsOffReason.TakeoverRefused;
+
     private static string Describe(Exception cause) => (cause is NativePackageTrustRefusedException
         ? "OpenBlade Service did not take control of the laptop: this PC keeps native or handoff history from a developer (LocalDev) build, and this build cannot verify it. The laptop controls stay off until a LocalDev build resolves that history."
+        : NativeCustodyAdmission.IsAccessFailure(cause)
+        ? "OpenBlade Service did not take control of the laptop: it could not check its records on this computer."
         : "OpenBlade Service did not take control of the laptop: its native handoff records could not be confirmed safe.")
         + " Detail: " + NativeCustodyAdmission.Detail(cause);
 }
@@ -25,7 +33,8 @@ internal static class ServiceHostRun
     // WindowsSetupPlatform.ConfigureServiceAsync) act only on a crash or a
     // nonzero exit code, so they do not restart a fenced Service.
     // Returns false when startup was fenced.
-    internal static bool Run(IHost host, Action<ServiceCustodyFencedException> report, Func<IHost, Task> explain)
+    internal static bool Run(IHost host, Action<ServiceCustodyFencedException> report,
+        Func<IHost, ServiceCustodyFencedException, Task> explain)
     {
         try
         {
@@ -33,7 +42,7 @@ internal static class ServiceHostRun
             catch (ServiceCustodyFencedException fence)
             {
                 report(fence);
-                try { explain(host).GetAwaiter().GetResult(); }
+                try { explain(host, fence).GetAwaiter().GetResult(); }
                 finally { StopFenced(host); }
                 return false;
             }

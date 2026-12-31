@@ -257,6 +257,7 @@ internal sealed class RehearsedComputer : IDisposable
             ? async token => await Windows.Readiness.ReadService(token) with { CommandLine = string.Empty }
             : Windows.Readiness.ReadService;
         platform.RetainPredecessorProcess = Windows.RetainServiceProcess;
+        platform.IsBlockedServiceProcess = Windows.ShowsThatItIsBlocked;
         platform.ReadNativeStore = _ => setup == SetupBuild.Released ? throw new IOException("A released Setup does not read the store.") : epochs.RetainFixtureView();
         // The same order as Setup's Program: the incoming package, then the
         // existing selection, then the command.
@@ -472,6 +473,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal string? CommandLine => ServicePath is null ? null : $"\"{ServicePath}\"";
     internal string? RunningImage => process?.Image;
     internal bool RunsBlocked => process?.Blocked ?? false;
+    internal bool ShowsThatItIsBlocked(int id) => process is { Blocked: true } running && running.Id == id;
     internal uint? RunningProcessId => process?.Id;
     internal DateTime? RunningSinceUtc => process is null ? null : DateTime.FromFileTimeUtc(process.Created);
     internal string? SignInAgent => tasks.GetValueOrDefault(SignInTaskNames.SessionAgent)?.ExecutablePath;
@@ -675,16 +677,23 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     Task ISetupServiceHealthProbe.VerifyAsync(CancellationToken cancellationToken)
     { Step("health"); return AnswerAsync(); }
 
-    // The question before Setup changes anything. It is no step that can fail:
-    // only one answer to it counts.
-    Task ISetupServiceHealthProbe.VerifyWithTimingAsync(CancellationToken cancellationToken, SetupServiceHealthTiming timing)
+    // What Setup gets from the version that runs now, also after a rollback. A
+    // Setup of another version speaks another protocol, or gets nothing in time.
+    internal void AnswersFromNowOn(string answer) => answers = (File.ReadAllText(process!.Image), answer switch
     {
-        return timing.Purpose == "capture" ? AnswerAsync() : ((ISetupServiceHealthProbe)this).VerifyAsync(cancellationToken);
-    }
+        "blocked" => () => new SetupServiceBlockedException(recordsUnconfirmed: true),
+        "another protocol" => () => new OpenBlade.Contracts.IpcProtocolVersionMismatchException(94, 95),
+        "nothing" => () => new TaskCanceledException(),
+        _ => throw new ArgumentOutOfRangeException(nameof(answer)),
+    });
+    // The version's own Setup understands it again.
+    internal void AnswersNormally() => answers = null;
+    private (string Version, Func<Exception> Answer)? answers;
 
-    private Task AnswerAsync() => NeverAnswers ? Task.FromCanceled(new(canceled: true))
+    private Task AnswerAsync() => process is not null && answers is { } old && File.ReadAllText(process.Image) == old.Version ? Task.FromException(old.Answer())
+        : NeverAnswers ? Task.FromCanceled(new(canceled: true))
         : process is null ? Task.FromException(new TimeoutException("The Service did not answer."))
-        : process.Blocked ? Task.FromException(new SetupServiceBlockedException()) : Task.CompletedTask;
+        : process.Blocked ? Task.FromException(new SetupServiceBlockedException(recordsUnconfirmed: true)) : Task.CompletedTask;
 
     public SignInTaskState GetState(string taskName) => tasks.ContainsKey(taskName) ? SignInTaskState.Enabled : SignInTaskState.Missing;
     public void Register(SignInTaskDefinition definition) { Step(definition.TaskName); tasks[definition.TaskName] = definition; }

@@ -69,6 +69,19 @@ internal static class NativeCustodyAdmission
         return false;
     }
 
+    // Windows did not let this process read the records, or their folders do not
+    // have the permissions that they need. The refusal then says nothing about
+    // the records themselves, and it can end with a restart. Runtime I/O errors
+    // carry a Win32 code as HRESULT; custody's own have none.
+    internal static bool IsAccessFailure(Exception error)
+    {
+        for (Exception? current = error; current is not null; current = current.InnerException)
+        {
+            if (current is UnauthorizedAccessException or Win32Exception || current is IOException && current.HResult >>> 16 == 0x8007) { return true; }
+        }
+        return false;
+    }
+
     // The chain's distinct messages, outermost first, plus its first Win32
     // error code, so a wrapped open keeps the path it could not retain. The
     // Win32 system text says no more than its code.

@@ -191,6 +191,7 @@ public sealed class SetupServiceHealthProbeTests
     [InlineData(ControlsOffReason.None)]
     [InlineData(ControlsOffReason.FansNotReturned)]
     [InlineData(ControlsOffReason.TakeoverRefused)]
+    [InlineData(ControlsOffReason.TakeoverRecordsUnavailable)]
     public async Task SetupHealthCheck_RefusesAServiceThatDidNotTakeOverTheLaptop(ControlsOffReason reason)
     {
         GetStatusRequest request = new(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());
@@ -208,7 +209,14 @@ public sealed class SetupServiceHealthProbeTests
 
         Exception? failure = await Record.ExceptionAsync(() => platform.VerifyServiceHealthAsync(CancellationToken.None));
 
-        Assert.Equal(reason == ControlsOffReason.TakeoverRefused ? typeof(SetupServiceBlockedException) : null, failure?.GetType());
+        string? expected = reason switch
+        {
+            ControlsOffReason.TakeoverRefused => new SetupServiceBlockedException(recordsUnconfirmed: true).Message,
+            ControlsOffReason.TakeoverRecordsUnavailable => new SetupServiceBlockedException().Message,
+            _ => null,
+        };
+        Assert.Equal(expected, failure?.Message);
+        Assert.True(failure is null or SetupServiceBlockedException);
         Assert.Equal(1, connections);
     }
 

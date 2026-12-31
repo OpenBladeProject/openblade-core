@@ -1830,7 +1830,7 @@ public partial class App
             ApplyExperimentalLightingSnapshotState(window, state == "blade18-wave");
             return;
         }
-        if (state is not ("read-failure" or "controls-off" or "takeover-refused" or "controller-blocked" or "battery" or "unsupported"
+        if (state is not ("read-failure" or "controls-off" or "takeover-refused" or "takeover-unavailable" or "controller-blocked" or "battery" or "unsupported"
             or "direct-manual" or "battery-drift" or "keyboard" or "labs-lighting"
             or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"
             or "display-modes" or "display-modes-gpu-only" or "display-modes-unknown"))
@@ -1853,7 +1853,7 @@ public partial class App
         bool controllerBlocked = state == "controller-blocked";
         bool controlsOff = state == "controls-off";
         // What a managed Service that did not take over the laptop publishes.
-        bool takeoverRefused = state == "takeover-refused";
+        bool takeoverRefused = state is "takeover-refused" or "takeover-unavailable";
         bool blocked = state == "read-failure" || controllerBlocked || unsupported || takeoverRefused;
         ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
         if (hostFunctionRow)
@@ -1928,6 +1928,7 @@ public partial class App
             ObservationReason = state == "one-shot-checking"
                 ? DeviceObservationReason.RefreshingControls : DeviceObservationReason.None,
             ControlsOffReason = controlsOff ? ControlsOffReason.FansNotReturned
+                : state == "takeover-unavailable" ? ControlsOffReason.TakeoverRecordsUnavailable
                 : takeoverRefused ? ControlsOffReason.TakeoverRefused : ControlsOffReason.None,
             StartupAnimationEnabled = oneShotConfirmed ? true : null,
             FunctionKeyPrimary = keyboard && !hostFunctionRow && (!oneShot || oneShotConfirmed)

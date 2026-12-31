@@ -15,8 +15,10 @@ public interface ISetupServiceHealthProbe
 // The Service runs and answers, but only to say that it did not take over the
 // laptop. An install that ends there did not work, so this is a failed check. It
 // is no IOException, which the check would repeat: asking again changes nothing.
-internal sealed class SetupServiceBlockedException() : InvalidOperationException(SetupStrings.Get(
-    "OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem and attach the setup log."));
+// Only the Service's own answer can say that it is about the records.
+internal sealed class SetupServiceBlockedException(bool recordsUnconfirmed = false) : InvalidOperationException(recordsUnconfirmed
+    ? SetupStrings.Get("OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem on GitHub and attach the setup log.")
+    : SetupStrings.Get("OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log."));
 
 public sealed class SetupServiceHealthProbe : ISetupServiceHealthProbe
 {
@@ -132,7 +134,8 @@ public sealed class SetupServiceHealthProbe : ISetupServiceHealthProbe
             throw new InvalidDataException("Service health check did not return a status snapshot.");
         }
 
-        if (response.Status.ControlsOffReason == ControlsOffReason.TakeoverRefused) { throw new SetupServiceBlockedException(); }
+        if (response.Status.ControlsOffReason is ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable)
+        { throw new SetupServiceBlockedException(response.Status.ControlsOffReason == ControlsOffReason.TakeoverRefused); }
     }
 
     private static async ValueTask<Stream> ConnectAsync(

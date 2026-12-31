@@ -54,22 +54,28 @@ public sealed class SetupFailureDetailsTests
 
     // The sentence that says what to do comes last, so it must not be cut.
     [Theory]
-    [InlineData("en-US")]
-    [InlineData("ru-RU")]
-    [InlineData("zh-CN")]
-    [InlineData("qps-ploc")]
-    public void ABlockedServiceIsReportedWithTheNextStep(string culture)
+    [InlineData("en-US", true)]
+    [InlineData("ru-RU", true)]
+    [InlineData("zh-CN", true)]
+    [InlineData("qps-ploc", true)]
+    [InlineData("en-US", false)]
+    [InlineData("ru-RU", false)]
+    [InlineData("zh-CN", false)]
+    [InlineData("qps-ploc", false)]
+    public void ABlockedServiceIsReportedWithTheNextStep(string culture, bool recordsUnconfirmed)
     {
         CultureInfo before = CultureInfo.CurrentUICulture;
         try
         {
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
-            var blocked = new SetupServiceBlockedException();
+            var blocked = new SetupServiceBlockedException(recordsUnconfirmed);
 
             SetupProgressEvent failure = SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.InstallService), blocked);
 
             Assert.Equal(blocked.Message, failure.Arguments[2]);
-            Assert.Equal(culture == "en-US", blocked.Message.EndsWith("report a problem and attach the setup log.", StringComparison.Ordinal));
+            Assert.Equal(culture == "en-US", blocked.Message.EndsWith("report a problem on GitHub and attach the setup log.", StringComparison.Ordinal));
+            Assert.Equal(culture == "en-US" && recordsUnconfirmed, blocked.Message.Contains("another version", StringComparison.Ordinal));
+            Assert.Equal(culture == "en-US" && !recordsUnconfirmed, blocked.Message.Contains("Restart the computer", StringComparison.Ordinal));
         }
         finally { CultureInfo.CurrentUICulture = before; }
     }

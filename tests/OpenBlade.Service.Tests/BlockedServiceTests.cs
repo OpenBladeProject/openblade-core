@@ -23,8 +23,10 @@ public sealed class BlockedServiceTests
 
     // The registrations of the product, started with records that it may not
     // take over from. Every registration records its construction.
-    [Fact]
-    public async Task TheRealServiceConstructsNothingThatReachesTheLaptopAndAnswersItsPipeUntilItIsStopped()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheRealServiceConstructsNothingThatReachesTheLaptopAndAnswersItsPipeUntilItIsStopped(bool canShowItsSign)
     {
         string pipe = $"OpenBlade.Tests.{Guid.NewGuid():N}";
         List<string> constructed = [];
@@ -35,9 +37,11 @@ public sealed class BlockedServiceTests
         using IHost host = builder.Build();
         var application = host.Services.GetRequiredService<IHostApplicationLifetime>();
         List<ServiceCustodyFencedException> reports = [];
+        var sign = new Sign();
 
         Task<bool> run = Task.Run(() => ServiceHostRun.Run(host, reports.Add,
-            blocked => BlockedService.RunAsync(blocked, pipe, new FixedClient(ServiceClientContext.TrustedTestClient), Session)));
+            (blocked, fence) => BlockedService.RunAsync(blocked, fence.Reason, pipe, new FixedClient(ServiceClientContext.TrustedTestClient), Session,
+                (out string? failure) => { failure = canShowItsSign ? null : "taken"; sign.Shown = true; return canShowItsSign ? sign : null; })));
 
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(30));
         var status = await AskAsync(pipe, new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()), deadline.Token);
@@ -45,7 +49,7 @@ public sealed class BlockedServiceTests
             (status.Status!.DeviceVerified, status.Status.WritesBlocked, status.Status.ControlsOffReason, status.Status.ControlAccess));
         var refused = await AskAsync(pipe, new SetPerformanceOverrideRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(),
             null), deadline.Token);
-        Assert.Equal((ControlOperationStatus.Blocked, BlockedService.Message), (refused.Result!.Status, refused.Result.Message));
+        Assert.Equal((ControlOperationStatus.Blocked, BlockedService.Message(ControlsOffReason.TakeoverRefused)), (refused.Result!.Status, refused.Result.Message));
         var exported = await AskAsync(pipe, new ExportDiagnosticsRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), false), deadline.Token);
         Assert.NotEmpty(exported.Archive!.ZipBytes);
         // A client that listens for changes does not hold the stop back.
@@ -53,10 +57,13 @@ public sealed class BlockedServiceTests
         await IpcMessageCodec.WriteRequestAsync(listening, new SubscribeStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()), deadline.Token);
         Assert.IsType<ServiceResponse>(await IpcMessageCodec.ReadServerFrameAsync(listening, deadline.Token));
         Assert.False(run.IsCompleted);
+        // Setup may look as soon as it has an answer of any kind, and as long as the Service runs.
+        Assert.Equal((true, false), (sign.Shown, sign.Ended));
 
         application.StopApplication();
 
         Assert.False(await run.WaitAsync(deadline.Token));
+        Assert.Equal(canShowItsSign, sign.Ended);
         Assert.Single(reports);
         Assert.True(application.ApplicationStopped.IsCancellationRequested);
         Assert.Equal(["DiagnosticHistory", "ILoggerProvider", "ServiceMailboxCustodyStartup", "ServiceMailboxHandoff"],
@@ -64,6 +71,39 @@ public sealed class BlockedServiceTests
         // The recorder sees the registrations that this is about.
         Assert.Superset(new HashSet<string>(["IVerifiedBladeDeviceProvider", "IServiceControlRuntime", "IProductionBatteryPortFactory", "CpuTuningController", "Worker"]),
             registered.Select(Name).ToHashSet());
+    }
+
+    // What the tests above and below cannot start: the product's own entry, with
+    // the pipe and the sign that only the installed Service may use.
+    [Fact]
+    public void TheProductStartsItWithTheInstalledPipeAndSign()
+    {
+        string directory = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(directory, "OpenBlade.slnx"))) { directory = Path.GetDirectoryName(directory)!; }
+        string Read(string file) => string.Join(' ', File.ReadAllText(Path.Combine(directory, "src", "OpenBlade.Service", file)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        Assert.Contains("startupTiming.QueueReport(\"custody-fenced\"); }, BlockedService.RunAsync);", Read("Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("RunAsync(IHost host, ServiceCustodyFencedException fence) => RunAsync(host, fence.Reason, OpenBladeIpc.PipeName, "
+            + "new WindowsServiceClientContextResolver(), new WindowsInteractiveSessionAuthority(), BlockedServiceSign.Show);", Read("BlockedService.cs"), StringComparison.Ordinal);
+    }
+
+    // The registrations that moved out of Program. What a constructor or a factory
+    // asks the container for has to be registered. Nothing is constructed here.
+    [Fact]
+    public void EveryServiceThatARegistrationAsksForIsRegistered()
+    {
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Services.AddOpenBladeService(new ServiceStartupTiming(0, _ => { }));
+        using ServiceProvider provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+        var registered = provider.GetRequiredService<IServiceProviderIsService>();
+
+        Type composition = typeof(ServiceComposition);
+        HashSet<Type> asked = [.. composition.GetNestedTypes(BindingFlags.NonPublic).Append(composition)
+            .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            .SelectMany(RequiredServices)];
+
+        Assert.Superset(new HashSet<Type>([typeof(LowPowerGate), typeof(IVerifiedBladeDeviceProvider)]), asked);
+        Assert.All(asked, type => Assert.True(registered.IsService(type), type.FullName));
     }
 
     // Every object that the pipe of such a Service holds. A new one has to be
@@ -74,7 +114,7 @@ public sealed class BlockedServiceTests
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.Services.AddSingleton<DiagnosticHistory>();
         using IHost host = builder.Build();
-        var server = BlockedService.CreateServer(host.Services, "unused", new WindowsServiceClientContextResolver(), new WindowsInteractiveSessionAuthority());
+        var server = BlockedService.CreateServer(host.Services, ControlsOffReason.TakeoverRefused, "unused", new WindowsServiceClientContextResolver(), new WindowsInteractiveSessionAuthority());
 
         Assert.Equal(
         [
@@ -112,8 +152,14 @@ public sealed class BlockedServiceTests
             case nameof(ShutdownOpenBladeRequest):
                 Assert.Equal(ControlOperationStatus.Stored, response.Result!.Status);
                 break;
+            // This one asks to end a suppression. There is none.
+            case nameof(SetLightingSuppressionRequest):
+                Assert.Equal(ControlOperationStatus.Stored, response.Result!.Status);
+                var suppress = (SetLightingSuppressionRequest)request with { Suppressed = true };
+                Assert.Equal(ControlOperationStatus.Blocked, (await services.Handler.HandleAsync(suppress, ServiceClientContext.TrustedTestClient, CancellationToken.None)).Result!.Status);
+                break;
             default:
-                Assert.Equal(new ControlOperationResult(ControlOperationStatus.Blocked, BlockedService.Message), response.Result);
+                Assert.Equal(new ControlOperationResult(ControlOperationStatus.Blocked, BlockedService.Message(ControlsOffReason.TakeoverRefused)), response.Result);
                 break;
         }
         Assert.Equal(type == nameof(ShutdownOpenBladeRequest) ? 1 : 0, services.Stops);
@@ -148,8 +194,10 @@ public sealed class BlockedServiceTests
     [Fact]
     public void TheStatusClaimsNothingAboutTheLaptop()
     {
-        ServiceStatusSnapshot status = BlockedService.CreateStatus();
+        ServiceStatusSnapshot status = BlockedService.CreateStatus(ControlsOffReason.TakeoverRefused);
 
+        // The Session Agent then has no suppression to ask for.
+        Assert.Equal(LightingPowerPolicy.Disabled, status.Profiles.LightingPowerPolicyFor(PowerSourcePolicy.ProfileSource(status)));
         Assert.Equal((false, true, PowerSource.ExternalUnknown, false, false),
             (status.DeviceVerified, status.WritesBlocked, status.ActivePowerSource, status.ExternalPowerPresent, status.UnsupportedLaptop));
         Assert.Null(status.ConfirmedState);
@@ -169,7 +217,7 @@ public sealed class BlockedServiceTests
         host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBlade.NativeCustody").LogCritical("{NativeCustodyFence}", fence.Message);
         string pipe = $"OpenBlade.Tests.{Guid.NewGuid():N}";
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(30));
-        Task serving = BlockedService.CreateServer(host.Services, pipe, new FixedClient(ServiceClientContext.TrustedTestClient), Session).ServeOnceAsync(deadline.Token);
+        Task serving = BlockedService.CreateServer(host.Services, fence.Reason, pipe, new FixedClient(ServiceClientContext.TrustedTestClient), Session).ServeOnceAsync(deadline.Token);
 
         var exported = await AskAsync(pipe, new ExportDiagnosticsRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), false), deadline.Token);
         await serving;
@@ -178,6 +226,21 @@ public sealed class BlockedServiceTests
         string Read(ZipArchiveEntry entry) { using var reader = new StreamReader(entry.Open()); return reader.ReadToEnd(); }
         Assert.Contains("TakeoverRefused", Read(archive.GetEntry("configuration.json")!), StringComparison.OrdinalIgnoreCase);
         Assert.Contains(archive.Entries, entry => Read(entry).Contains("Native epoch differs from the issued record.", StringComparison.Ordinal));
+    }
+
+    // The T of every GetRequiredService<T> that the compiled method calls. A byte
+    // of an operand can look like a call, so what does not resolve is none.
+    private static IEnumerable<Type> RequiredServices(MethodInfo method)
+    {
+        byte[] code = method.GetMethodBody()?.GetILAsByteArray() ?? [];
+        for (int i = 0; i + 4 < code.Length; i++)
+        {
+            if (code[i] is not (0x28 or 0x6F) || code[i + 4] != 0x2B) { continue; }
+            MethodBase? called = null;
+            try { called = method.Module.ResolveMethod(BitConverter.ToInt32(code, i + 1), method.DeclaringType!.GetGenericArguments(), method.GetGenericArguments()); }
+            catch (ArgumentException) { }
+            if (called?.Name == nameof(ServiceProviderServiceExtensions.GetRequiredService)) { yield return called.GetGenericArguments()[0]; }
+        }
     }
 
     private static string Name(ServiceDescriptor service) =>
@@ -249,9 +312,16 @@ public sealed class BlockedServiceTests
         internal DiagnosticArchive Archive { get; } = new("diagnostics.zip", [1]);
         internal int Stops { get; private set; }
         internal int Exports { get; private set; }
-        internal Services() => Handler = new(BlockedService.CreateStatus(), this, this, Session);
+        internal Services() => Handler = new(BlockedService.CreateStatus(ControlsOffReason.TakeoverRefused), this, this, Session);
         public Task<DiagnosticArchive> CreateAsync(bool liveReadingsEnabled, CancellationToken cancellationToken) { Exports++; return Task.FromResult(Archive); }
         public void RequestShutdownAfterResponse() => Stops++;
+    }
+
+    private sealed class Sign : IDisposable
+    {
+        internal bool Shown { get; set; }
+        internal bool Ended { get; private set; }
+        public void Dispose() => Ended = true;
     }
 
     private sealed class FixedSession(int id) : IInteractiveSessionAuthority { public int? GetControlSessionId() => id; }

@@ -21,6 +21,7 @@ public sealed partial class MainViewModelTests
     [InlineData(6, true)]
     [InlineData(7, true)]
     [InlineData(9, true)]
+    [InlineData(12, true)]
     public void ControlsOffMessage_SaysWhyAndWhatToDo(int value, bool restartCanHelp)
     {
         using var culture = new CultureScope("en-US");
@@ -177,7 +178,7 @@ public sealed partial class MainViewModelTests
         string path = Path.Combine(AppContext.BaseDirectory, "controls-off-native-frames.json");
         JsonArray frames = JsonNode.Parse(await File.ReadAllTextAsync(path))!["frames"]!.AsArray();
         Assert.Equal(
-            Enum.GetValues<ControlsOffReason>().Where(reason => reason != ControlsOffReason.TakeoverRefused),
+            Enum.GetValues<ControlsOffReason>().Where(reason => reason is not (ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable)),
             frames.Select(frame => (ControlsOffReason)(int)frame!["reason"]!));
 
         foreach (JsonNode? frame in frames)

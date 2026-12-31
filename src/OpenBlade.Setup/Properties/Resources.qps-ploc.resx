@@ -63,7 +63,10 @@ Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value
   <data name="{0} Nothing was changed." xml:space="preserve">
     <value>[!! {0} Nóthíng wás chángéd. ~~~~~~ !!]</value>
   </data>
-  <data name="OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem and attach the setup log." xml:space="preserve">
-    <value>[!! OpenBlade cánnót cóntról thís láptóp, bécáúsé thé récórds thát ánóthér vérsíón óf OpenBlade léft ón thís cómpútér cóúld nót bé cónfírméd. Ínstáll thé néwést vérsíón óf OpenBlade. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ánd áttách thé sétúp lóg. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>[!! OpenBlade cánnót cóntról thís láptóp, bécáúsé thé récórds thát ánóthér vérsíón óf OpenBlade léft ón thís cómpútér cóúld nót bé cónfírméd. Ínstáll thé néwést vérsíón óf OpenBlade. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ón GitHub ánd áttách thé sétúp lóg. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>[!! OpenBlade cánnót cóntról thís láptóp, bécáúsé ít cóúld nót chéck íts récórds ón thís cómpútér. Réstárt thé cómpútér, thén rún thís ínstállér ágáín. Íf thís háppéns ágáín, répórt á próblém ón GitHub ánd áttách thé sétúp lóg. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
 </root>

@@ -13,11 +13,20 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
     private readonly NativeFixtureRoots fixtures = new();
     public void Dispose() => fixtures.Dispose();
 
+    // What this Setup gets when it asks the Service that was there. It is blocked in
+    // every case, and shows that to a Setup of any version.
+    private static readonly string[] EveryAnswer = ["blocked", "another protocol", "nothing"];
+    public static TheoryData<string> Answers => [.. EveryAnswer];
+    public static IEnumerable<object[]> With(string first, string second) =>
+        from step in new[] { first, second } from answer in EveryAnswer select new object[] { step, answer };
+
     // The Service that was there comes back and says the same as before.
-    [Fact]
-    public async Task AnUpdateThatDoesNotEndTheBlockIsRolledBackAndLeavesTheServiceThatWasThere()
+    [Theory]
+    [MemberData(nameof(Answers))]
+    public async Task AnUpdateThatDoesNotEndTheBlockIsRolledBackAndLeavesTheServiceThatWasThere(string answer)
     {
         using var computer = await BlockedAsync();
+        computer.Windows.AnswersFromNowOn(answer);
         var files = computer.InstalledFiles();
 
         await Assert.ThrowsAsync<SetupServiceBlockedException>(() => computer.InstallManagedAsync("managed 2"));
@@ -44,11 +53,13 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
 
     // It controlled the laptop before this run and does not any more, so the
     // previous version is not back.
-    [Fact]
-    public async Task AServiceThatIsBlockedOnlyAfterTheRollbackIsReported()
+    [Theory]
+    [MemberData(nameof(Answers))]
+    public async Task AServiceThatIsBlockedOnlyAfterTheRollbackIsReported(string answer)
     {
         using var computer = new RehearsedComputer();
         await computer.InstallManagedAsync("managed 1");
+        computer.Windows.AnswersFromNowOn(answer);
         computer.Windows.Reaching = step => { if (step == "service-stop") { File.WriteAllBytes(Selection(computer), [1]); } };
 
         var reported = await Assert.ThrowsAsync<SetupRestoreIncompleteException>(() => computer.InstallManagedAsync("managed 2"));
@@ -61,12 +72,12 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
     // started the managed Service, which says that it is blocked. The run that
     // closes the records finds a running Service now, and used to find none.
     [Theory]
-    [InlineData("install")]
-    [InlineData("uninstall")]
-    public async Task AnOpenEpochIsClosedAlthoughTheBlockedServiceRuns(string command)
+    [MemberData(nameof(With), "install", "uninstall")]
+    public async Task AnOpenEpochIsClosedAlthoughTheBlockedServiceRuns(string command, string answer)
     {
         using var packages = await ManagedMailboxCorrectionTests.Packages();
         using var computer = await BlockedBehindOpenEpochAsync(packages);
+        computer.Windows.AnswersFromNowOn(answer);
 
         if (command == "uninstall")
         {
@@ -82,6 +93,8 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
         }
 
         Assert.Equal(NativeEpochPhase.Retired, computer.Selected!.Phase);
+        // The previous version's own installer.
+        computer.Windows.AnswersNormally();
         Assert.Equal(0, await computer.InstallManagedAsync("managed 1"));
         computer.RequireOwner(LaptopOwner.Managed);
         computer.RequireSavedDataUntouched();
@@ -89,11 +102,11 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
 
     // Refused before the epoch is touched, the blocked Service is what comes back.
     [Theory]
-    [InlineData("service-stop")]
-    [InlineData("guardian")]
-    public async Task ARefusalBesideAnOpenEpochBringsTheBlockedServiceBack(string refusal)
+    [MemberData(nameof(With), "service-stop", "guardian")]
+    public async Task ARefusalBesideAnOpenEpochBringsTheBlockedServiceBack(string refusal, string answer)
     {
         using var computer = await BlockedBesideCommittedEpochAsync();
+        computer.Windows.AnswersFromNowOn(answer);
         if (refusal == "guardian")
         {
             computer.GuardianExitTimeout = TimeSpan.Zero;
@@ -114,15 +127,23 @@ public sealed class BlockedServiceRehearsalTests : IDisposable
         Assert.Equal(NativeEpochPhase.Retired, computer.Selected!.Phase);
     }
 
-    // The native installer takes such a computer back as well.
-    [Fact]
-    public async Task ANativeInstallReplacesTheBlockedServiceBesideACommittedEpoch()
+    // The native installer takes such a computer back as well, and an uninstall
+    // ends with nothing installed.
+    [Theory]
+    [MemberData(nameof(With), "install", "uninstall")]
+    public async Task ACommittedEpochIsReplacedOrRetiredAlthoughTheBlockedServiceRuns(string command, string answer)
     {
         using var computer = await BlockedBesideCommittedEpochAsync();
+        computer.Windows.AnswersFromNowOn(answer);
 
-        Assert.Equal(0, await computer.InstallNativeAsync('c'));
+        Assert.Equal(0, await (command == "install" ? computer.InstallNativeAsync('c') : computer.UninstallAsync()));
 
-        computer.RequireOwner(LaptopOwner.Native);
+        if (command == "install") { computer.RequireOwner(LaptopOwner.Native); }
+        else
+        {
+            computer.RequireOwner(LaptopOwner.None, running: false);
+            Assert.Equal(NativeEpochPhase.Retired, computer.Selected!.Phase);
+        }
         computer.RequireSavedDataUntouched();
     }
 

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
 using OpenBlade.Testing;
 
@@ -45,6 +46,42 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         Assert.EndsWith(" Detail: " + fence.Message, reports[0].Message, StringComparison.Ordinal);
     }
 
+    // Records that could not be read say nothing about another version, and a
+    // restart can help. These are the failures as Windows and custody throw them.
+    [Theory]
+    [InlineData("refused", ControlsOffReason.TakeoverRefused)]
+    [InlineData("structural", ControlsOffReason.TakeoverRefused)]
+    [InlineData("record", ControlsOffReason.TakeoverRefused)]
+    [InlineData("missing", ControlsOffReason.TakeoverRefused)]
+    [InlineData("permissions", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("denied", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("denied record", ControlsOffReason.TakeoverRecordsUnavailable)]
+    [InlineData("disk", ControlsOffReason.TakeoverRecordsUnavailable)]
+    public void OnlyARefusalThatIsAboutTheRecordsBlamesThem(string kind, ControlsOffReason reason)
+    {
+        Exception cause = kind switch
+        {
+            "refused" => new NativePackageTrustRefusedException(RefusingNativePackageAuthenticator.Message),
+            "structural" => new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "Native startup custody is unresolved."),
+            "record" => new InvalidDataException("Native epoch differs from the issued record."),
+            "missing" => new IOException("Required immutable transfer evidence is missing."),
+            "permissions" => new UnauthorizedAccessException("Native epoch owner or DACL is untrusted."),
+            "denied" => new IOException("The native epoch path could not be retained: C:\\custody", new Win32Exception(5)),
+            "denied record" => new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "Native startup custody is unresolved.", new UnauthorizedAccessException()),
+            _ => new IOException("The device is not ready.", unchecked((int)0x80070015)),
+        };
+
+        var fence = new ServiceCustodyFencedException(cause);
+
+        Assert.Equal(reason, fence.Reason);
+        ServiceStatusSnapshot status = BlockedService.CreateStatus(fence.Reason);
+        Assert.Equal((reason, BlockedService.Message(reason)), (status.ControlsOffReason, status.Message));
+        bool blames = reason == ControlsOffReason.TakeoverRefused;
+        Assert.Equal(blames, BlockedService.Message(fence.Reason).Contains("another version of OpenBlade", StringComparison.Ordinal));
+        Assert.Equal(!blames, BlockedService.Message(fence.Reason).Contains("Restart the computer.", StringComparison.Ordinal));
+        Assert.Equal(!blames, fence.Message.Contains("it could not check its records on this computer.", StringComparison.Ordinal));
+    }
+
     // Other startup failures keep their crash behavior and are never reported
     // or stopped as a deliberate fence.
     [Fact]
@@ -66,7 +103,7 @@ public sealed class ServiceCustodyFenceTests : IDisposable
         using IHost host = Build(events, new InvalidDataException("unreadable"));
         var failure = new InvalidOperationException("no pipe");
 
-        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), _ => throw failure)));
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ServiceHostRun.Run(host, _ => events.Add("report"), (_, _) => throw failure)));
         Assert.Equal(["start", "report", "stop"], events);
     }
 
@@ -153,7 +190,7 @@ public sealed class ServiceCustodyFenceTests : IDisposable
     }
 #endif
 
-    private static Func<IHost, Task> Explain(List<string> events) => _ => { events.Add("explain"); return Task.CompletedTask; };
+    private static Func<IHost, ServiceCustodyFencedException, Task> Explain(List<string> events) => (_, _) => { events.Add("explain"); return Task.CompletedTask; };
 
     private static IHost Build(List<string> events, Exception admission) => Build(events, () => throw admission);
 

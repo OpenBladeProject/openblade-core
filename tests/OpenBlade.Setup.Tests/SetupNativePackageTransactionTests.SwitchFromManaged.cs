@@ -141,7 +141,7 @@ public sealed partial class SetupNativePackageTransactionTests
         await Assert.ThrowsAsync<SetupServiceBlockedException>(() => world.Platform.PrepareServiceForInstallAsync(CancellationToken.None));
 
         Assert.Empty(world.Scm.Commands);
-        Assert.Equal((SetupServiceState.Running, SetupServiceTransition.Unchanged), (world.Scm.State, world.Platform.ServiceTransition));
+        Assert.Equal((SetupServiceState.Running, SetupServiceTransition.Unchanged, 0), (world.Scm.State, world.Platform.ServiceTransition, world.HealthChecks));
     }
 
     // A computer that runs a managed Service and receives a mailbox package.
@@ -160,13 +160,8 @@ public sealed partial class SetupNativePackageTransactionTests
         internal WindowsSetupPlatform Platform { get; private set; } = null!;
         internal int RecordReads { get; private set; }
         internal int HealthChecks { get; private set; }
-        // The Service says that native records do not let it take over.
-        internal bool IsBlocked { get; private set; }
-        internal void Block()
-        {
-            Directory.CreateDirectory(Path.Combine(tree.Paths.MachineDataRoot, "OpenBlade.ManagedHandoff"));
-            IsBlocked = true;
-        }
+        // Its process shows that native records do not let it take over.
+        internal void Block() => Platform.IsBlockedServiceProcess = process => process == 17;
         // Runs when the old process ends, which is later than its Stopped state.
         internal Action? OnExit { get; set; }
         internal static (string File, byte[] Bytes) Record(string row) => row == "laptop-control"
@@ -204,7 +199,7 @@ public sealed partial class SetupNativePackageTransactionTests
                 : new Incoming(await OpenPackage(packages.Native, world.source), new Trust(packages.Managed, run));
             var platform = world.Platform = WindowsSetupPlatformTestFactory.Create(serviceControl: world.Scm, paths: tree.Paths, payloadDirectory: tree.Payload,
                 fileOperations: new InertNativeFiles(), nativePackage: incoming, nativeRequest: Guid.NewGuid(),
-                healthProbe: new InertNativeHealth { Verified = () => { world.HealthChecks++; if (world.IsBlocked) { throw new SetupServiceBlockedException(); } } });
+                healthProbe: new InertNativeHealth { Verified = () => world.HealthChecks++ });
             platform.OpenNativeProductStore = world.Epochs.RetainFixtureView;
             platform.OpenManagedHandoffStore = world.Handoff.RetainFixtureView;
             platform.OpenProtectedFolder = folder =>
