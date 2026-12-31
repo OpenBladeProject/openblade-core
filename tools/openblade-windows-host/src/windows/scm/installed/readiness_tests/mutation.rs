@@ -1864,6 +1864,8 @@ struct Rig {
         feature = "service-one-shot-laptop-controls-v1"
     ))]
     runtime: Runtime,
+    /// The captures taken, without the ones that only show saved settings
+    /// (`Capture::View`): any status may take those.
     #[cfg(any(
         feature = "service-fan-mutation-v2",
         feature = "service-one-shot-laptop-controls-v1"
@@ -2041,7 +2043,9 @@ impl Rig {
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         let (guard_custody, guard_capture) = (fresh.clone(), capture.clone());
         let runtime = Runtime::injected(&mailbox, move |sid, session, _, admission| {
-            calls.fetch_add(1, Ordering::AcqRel);
+            if admission != crate::installed::readiness::thermal_mutation::Capture::View {
+                calls.fetch_add(1, Ordering::AcqRel);
+            }
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             if unrooted.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::PermissionDenied.into());
