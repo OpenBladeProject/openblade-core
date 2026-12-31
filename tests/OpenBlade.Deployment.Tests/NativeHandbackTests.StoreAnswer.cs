@@ -100,6 +100,14 @@ public sealed partial class NativeHandbackTests
         AssertAnswer("NotProven   Ended", Examine(ended.Epochs));
         Assert.Equal(before, StoreSnapshot(ended.Epochs));
         Assert.Null(ReaderRefuses(ended));
+        // What a power loss leaves of a file that never got its name.
+        foreach (string folder in new[] { "", "owner", ended.Record.Epoch, Path.Combine(ended.Record.Epoch, "attempts") })
+        {
+            string temporary = Path.Combine(ended.Epochs.Root, folder, "receipt-" + new string('e', 32) + ".tmp");
+            File.WriteAllBytes(temporary, "OpenBl"u8.ToArray());
+            AssertAnswer("NotProven   Ended", Examine(ended.Epochs), folder);
+            File.Delete(temporary);
+        }
 
         // The versions of these records that this store does not have, from the ones
         // it has: every format is looked at once.
@@ -422,6 +430,15 @@ public sealed partial class NativeHandbackTests
         Directory.CreateDirectory(Path.Combine(PrivateMachineData.Anchor, "FanStopGuardian"));
         File.WriteAllBytes(Path.Combine(PrivateMachineData.Anchor, "FanStopGuardian", "pending.json"), []);
         Assert.Equal((NativeStoreVerdict.Damaged, NativeFanStopReservation.Open), (Ask().Verdict, Ask().FanStop));
+        // An error that nobody expected leaves here as well.
+        string epoch = Path.Combine(PrivateMachineData.Store, new string('d', 32));
+        using (var store = PrivateMachineData.OpenStore())
+        {
+            store.CreateDirectoryOnce(epoch);
+            store.Publish(Path.Combine(epoch, "verification.bin"), NativeCanonical.Lines("OpenBlade.NativeVerification.v1", nameof(NativeTrustDomain.LocalDev), Guid.Empty.ToString("D"), "key", new string('1', 64), "AAAA", new string('2', 64)));
+        }
+        Assert.Equal(NativeStoreVerdict.UnknownRelease, Ask().Verdict);
+        Assert.Throws<NotSupportedException>(() => WindowsNativeStoreExamination.Examine(new Trust(trust) { Knows = () => throw new NotSupportedException() }));
         // An older store beside it makes the location itself uncertain.
         data.CreateFolder(WindowsNativeEpochFiles.LegacyProductRoot);
         Assert.Equal(NativeStoreVerdict.Unreadable, Ask().Verdict);
