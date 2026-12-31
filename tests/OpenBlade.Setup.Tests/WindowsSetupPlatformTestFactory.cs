@@ -30,7 +30,8 @@ internal static class WindowsSetupPlatformTestFactory
         ISetupGuardianQuiescenceGuard? guardianQuiescenceGuard = null,
         TimeSpan? guardianExitTimeout = null,
         IAuthenticatedNativePackage? nativePackage = null,
-        Guid nativeRequest = default)
+        Guid nativeRequest = default,
+        string? bundlePath = null)
     {
         paths ??= PrivatePaths();
         WindowsSetupPlatform platform = Construct(
@@ -59,12 +60,14 @@ internal static class WindowsSetupPlatformTestFactory
                 // enumerate real helpers. Guardian behavior tests inject their
                 // own guard with controlled paths and process observations.
                 GuardianQuiescenceGuard: guardianQuiescenceGuard ?? AcceptingGuardianQuiescenceGuard.Instance,
-                GuardianExitTimeout: guardianExitTimeout), nativePackage, nativeRequest);
+                GuardianExitTimeout: guardianExitTimeout,
+                BundlePath: bundlePath), nativePackage, nativeRequest);
         platform.ReadPredecessorService = _ => throw NotScripted("the service configuration");
         platform.RetainPredecessorProcess = (_, _, _) => throw NotScripted("the Service's process");
         platform.IsBlockedServiceProcess = _ => false;
         platform.OpenNativeProductStore = () => throw NotScripted("the native store");
         platform.OpenManagedHandoffStore = () => throw NotScripted("the handoff store");
+        platform.CreateManagedHandoffStore = () => throw NotScripted("the handoff store");
         platform.OpenProtectedFolder = folder => throw NotScripted(folder);
         return platform;
     }

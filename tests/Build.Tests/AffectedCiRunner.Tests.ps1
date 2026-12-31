@@ -155,7 +155,7 @@ try {
     $lifecycleFilter = $lifecycleTest[[Array]::IndexOf($lifecycleTest, '--filter') + 1]
     Assert-Equal ('FullyQualifiedName~.BlockedServiceRehearsalTests.|FullyQualifiedName~.NativeEarlyRefusalDefaultsTests.|FullyQualifiedName~.NativeEarlyRefusalRehearsalTests.|FullyQualifiedName~.NativeGuardianRehearsalTests.|' +
         'FullyQualifiedName~.NativeLifecycleRehearsalTests.|FullyQualifiedName~.NativeStandingRehearsalTests.|' +
-        'FullyQualifiedName~.SetupHistoryCompatibilityTests.|FullyQualifiedName~.SetupNativePackageTransactionTests.|FullyQualifiedName~.SetupRestorationRehearsalTests.') $lifecycleFilter `
+        'FullyQualifiedName~.SetupHistoryCompatibilityTests.|FullyQualifiedName~.SetupNativePackageTransactionTests.|FullyQualifiedName~.SetupReleasePackageTests.|FullyQualifiedName~.SetupRestorationRehearsalTests.') $lifecycleFilter `
         'Only the tests that need the native package fixtures may run a second time.'
     # The script takes a class name from each file name. A name that no such
     # file declares would select nothing, and its tests would never run.

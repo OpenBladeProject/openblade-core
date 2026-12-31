@@ -935,6 +935,37 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         finally { alongside?.Dispose(); }
     }
 
+    // A new, empty file that only this handle can read or write, for bytes that
+    // are not evidence yet. It is gone when the handle closes, also when the
+    // process ends early. A power loss can leave it, and the next call with the
+    // same name replaces it. Only for a private store: closing it would wait for
+    // a holder's oplock, and in a private store nobody else can open an entry.
+    internal FileStream CreateTransientFile(string path)
+    {
+        RequireInRoot(path);
+        using var directory = PinDirectory(Path.GetDirectoryName(path)!);
+        var file = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+        try { VerifyHeldFile(file, path); return file; }
+        catch { file.Dispose(); throw; }
+    }
+
+    internal void RemoveFile(string path)
+    {
+        RequireInRoot(path);
+        DeleteUnpublished(path);
+    }
+
+    // Removes the files of one folder of this store, the marker first. The marker
+    // says that the others are whole, so an interruption never leaves it alone.
+    internal void EmptyDirectory(string path, string marker)
+    {
+        RequireInRoot(path);
+        using var pinned = PinDirectory(path);
+        string first = Path.Combine(path, marker);
+        if (Present(first)) { DeleteUnpublished(first); }
+        foreach (string file in Directory.EnumerateFiles(path)) { DeleteUnpublished(file); }
+    }
+
     // The same checks on the leaf of a directory lease the caller holds.
     internal void VerifyHeldDirectory(DirectoryLease lease, string path)
     {

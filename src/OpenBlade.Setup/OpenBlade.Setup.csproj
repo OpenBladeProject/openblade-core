@@ -49,6 +49,7 @@
   </Target>
   <ItemGroup>
     <ProjectReference Include="../OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj" />
+    <ProjectReference Include="../OpenBlade.NativePackages/OpenBlade.NativePackages.csproj" />
   </ItemGroup>
   <!-- The LocalDev trust domain is only for installed native status and the
        offline receipt and package-proof fixtures; other Setup builds omit it. -->

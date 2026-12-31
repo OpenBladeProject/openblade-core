@@ -320,6 +320,19 @@ function Assert-OpenBladeInstallerBundle {
             throw "The extracted installer does not forward its private progress channel."
         }
 
+        # Setup keeps the signed package of the file the user started. It is not in Burn's cached copy.
+        $startedFileCommandLine = $package.SelectSingleNode(
+            'burn:CommandLine[@Condition="WixBundleSourceProcessPath"]',
+            $namespaces)
+        if (($null -eq $startedFileCommandLine) -or
+            ($startedFileCommandLine.GetAttribute('InstallArgument') -ne
+                '--bundle-path "[WixBundleSourceProcessPath]"') -or
+            ($startedFileCommandLine.GetAttribute('RepairArgument') -ne
+                '--bundle-path "[WixBundleSourceProcessPath]"') -or
+            ($startedFileCommandLine.GetAttribute('UninstallArgument') -ne '')) {
+            throw "The installer does not give Setup the file that the user started."
+        }
+
         $search = $manifest.SelectSingleNode(
             '/burn:BurnManifest/burn:RegistrySearch[@Id="OpenBladeBundleOwnershipSearch"]',
             $namespaces)

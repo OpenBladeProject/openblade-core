@@ -5,6 +5,7 @@ using System.Runtime.ExceptionServices;
 using System.Security.Principal;
 using OpenBlade.Contracts;
 using OpenBlade.NativeCustody;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.Setup;
 
@@ -43,7 +44,8 @@ public sealed record WindowsSetupPlatformOptions(
     string? CurrentUserSid = null,
     ISetupGuardianQuiescenceGuard? GuardianQuiescenceGuard = null,
     IPawnIoPrerequisite? PawnIoPrerequisite = null,
-    TimeSpan? GuardianExitTimeout = null);
+    TimeSpan? GuardianExitTimeout = null,
+    string? BundlePath = null);
 
 public sealed class WindowsSetupPlatform : ISetupPlatform
 {
@@ -77,6 +79,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private readonly IPawnIoPrerequisite pawnIoPrerequisite;
     private readonly string setupExecutablePath;
     private readonly string currentUserSid;
+    private readonly string? bundlePath;
+    private SetupReleasePackage? releasePackage;
     private IAuthenticatedNativePackage? selectedNativePackage;
     private Guid nativeRequest;
     private SetupNativePackageTransaction? selectedNativeTransaction;
@@ -106,8 +110,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal INativePackageAuthenticator ManagedServiceTrust { get; set; } =
 #if OPENBLADE_NATIVE_STATUS_INTEGRATION
         OpenBlade.Deployment.LocalDevNativePackageTrust.Default;
-#else
+#elif OPENBLADE_LOCAL_DEV_DEPLOYMENT
         RefusingNativePackageAuthenticator.Instance;
+#else
+        ReleaseNativePackageTrust.Product;
 #endif
     // A LocalDev Service has the LocalDev trust domain, and an ordinary LocalDev
     // Setup does not. There a refused signature says nothing about the Service.
@@ -122,6 +128,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
         () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
+    internal Func<WindowsNativeEpochFiles> CreateManagedHandoffStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenManagedHandoff;
     // The installation and the machine data, which only administrators may change.
     internal Func<string, WindowsNativeEpochFiles> OpenProtectedFolder { get; set; } = WindowsNativeEpochFiles.OpenProtected;
     private SetupSwitchFromManaged SwitchFromManaged => new(paths.MachineDataDirectory, OpenProtectedFolder, SetupOwnerAccount.Windows);
@@ -215,6 +222,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             ?? Environment.ProcessPath
             ?? throw new InvalidOperationException("The OpenBlade setup executable path is unavailable.");
         currentUserSid = ResolveCurrentUserSid(options.CurrentUserSid);
+        bundlePath = options.BundlePath;
     }
 
     public string CurrentUserSid => currentUserSid;
@@ -626,6 +634,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(priorState);
+        releasePackage?.Restore();
         if (selectedNativeTransaction?.RequiresExplicitNativeRecovery == true
             || priorState.Kind == SetupServicePredecessorKind.Native && priorNativeSelection is null
             || ServiceTransition is SetupServiceTransition.NativeRetirementPossible or SetupServiceTransition.NativeRetired)
@@ -768,6 +777,12 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         // Do not re-own existing descendants: that could grant trust to an
         // untrusted recovery record. Subsystems still validate their own state.
         await ProtectMachineDataAsync(cancellationToken, includeDescendants: false);
+        // The managed Service is stopped and its new files are in place. It enrolls when it starts below.
+        if (selectedNativePackage is null && selectedNativeTransaction is null && ManagedServiceTrust is ReleaseNativePackageTrust release)
+        {
+            releasePackage = new(release, CreateManagedHandoffStore);
+            await releasePackage.KeepAsync(bundlePath, () => OpenProtectedFolder(paths.InstallDirectory), cancellationToken);
+        }
         guardianQuiescenceGuard.EnsureClear();
         await ConfigureServiceAsync(startService: true, cancellationToken);
     }
@@ -1137,6 +1152,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         ServiceTransition = SetupServiceTransition.RemovalPossible;
         await serviceControl.RunAsync(["delete", ServiceName], [ServiceDoesNotExist], cancellationToken);
         await serviceControl.WaitForDeletionAsync(ServiceName, TimeSpan.FromSeconds(30), cancellationToken);
+        // Only a first install that failed has one here.
+        releasePackage?.Restore();
     }
 
     // The guardian of a stopped Service returns the fans to Automatic and ends

@@ -48,7 +48,7 @@ public sealed class NativePackagesBoundaryTests : IDisposable
     public void ItReachesNoKeyOfItsOwn()
     {
         Assert.Equal([nameof(NativeVerificationProjection.ParseRelease)], Used(nameof(NativeVerificationProjection)));
-        Assert.Equal(["Projection", "get_IncomingKeys", "get_Keys"], Used(nameof(NativeReleaseTrust)));
+        Assert.Equal(["Projection", "get_BuiltIn", "get_IncomingKeys", "get_Keys"], Used(nameof(NativeReleaseTrust)));
         Assert.Equal(["Create", "VerifyHash"], Used("ECDsa"));
         Assert.DoesNotContain(Used("Environment"), name => name is "GetFolderPath" or "GetEnvironmentVariable" or "ExpandEnvironmentVariables");
 

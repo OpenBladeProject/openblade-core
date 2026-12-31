@@ -17,7 +17,7 @@ internal sealed class ServiceCustodyFencedException(Exception cause) : Exception
         ? ControlsOffReason.TakeoverRecordsUnavailable : ControlsOffReason.TakeoverRefused;
 
     private static string Describe(Exception cause) => (cause is NativePackageTrustRefusedException
-        ? "OpenBlade Service did not take control of the laptop: this PC keeps native or handoff history from a developer (LocalDev) build, and this build cannot verify it. The laptop controls stay off until a LocalDev build resolves that history."
+        ? "OpenBlade Service did not take control of the laptop: this PC keeps native or handoff history from a developer (LocalDev) build, and this build cannot verify it. The laptop controls stay off for as long as that history is there. A LocalDev build can still use it."
         : NativeCustodyAdmission.IsAccessFailure(cause)
         ? "OpenBlade Service did not take control of the laptop: it could not check its records on this computer."
         : "OpenBlade Service did not take control of the laptop: its native handoff records could not be confirmed safe.")

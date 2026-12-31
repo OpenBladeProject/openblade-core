@@ -51,6 +51,15 @@ public sealed class ServiceMailboxHandoffTests : IDisposable
         Assert.Throws<IOException>(() => coordinator.Lifetime.Reserve());
     }
 
+    // Without a release key the Service never looks for a kept package, so it starts as it did before.
+    [Fact]
+    public void ABuildWithoutAReleaseKeyDoesNotEnroll()
+    {
+        Assert.False(ServiceMailboxHandoff.EnrollsWith(OpenBlade.NativePackages.ReleaseNativePackageTrust.Product));
+        Assert.False(ServiceMailboxHandoff.EnrollsWith(RefusingNativePackageAuthenticator.Instance));
+        Assert.True(ServiceMailboxHandoff.EnrollsWith(new OpenBlade.NativePackages.ReleaseNativePackageTrust(NativeReleaseTrust.BuiltIn)));
+    }
+
     [Fact]
     public async Task StoredFirmwareUncertaintyDoesNotReplaceRealResourceDrain()
     {

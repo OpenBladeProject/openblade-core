@@ -7,21 +7,30 @@ namespace OpenBlade.NativePackages;
 // The Release trust domain for native custody. A package's key comes from the
 // built-in list and never from the computer: the signed manifest of a package
 // that is new here names a key that may sign one, and a kept record names the
-// key it was made with. The product's list is empty, so this opens nothing in a
-// product build, and nothing in the product uses it yet.
+// key it was made with. A release's Service and Setup use it as soon as the
+// product's list has a key. The list is empty, so today they do not.
 [SupportedOSPlatform("windows")]
 internal sealed class ReleaseNativePackageTrust(NativeReleaseTrust releaseTrust) : INativePackageAuthenticator
 {
     private readonly NativeReleaseTrust trust = releaseTrust;
 
+    public NativeTrustDomain Domain => NativeTrustDomain.Release;
+
+    // The trust of every build that is not LocalDev, in its Service and in its Setup.
+    internal static INativePackageAuthenticator Product => For(NativeReleaseTrust.BuiltIn);
+
+    // Without a key a build has no trust domain, and it refuses as such a build always did.
+    internal static INativePackageAuthenticator For(NativeReleaseTrust trust) =>
+        trust.Keys.IsEmpty ? RefusingNativePackageAuthenticator.Instance : new ReleaseNativePackageTrust(trust);
+
     // A native package that is new to this computer. Takes ownership of the
     // package and the lease.
-    internal Task<WindowsNativePackage> OpenIncomingNativeAsync(FileStream package, IDisposable lease, byte[] manifest, byte[] signature,
+    internal Task<WindowsNativePackage> OpenIncomingNativeAsync(Stream package, IDisposable lease, byte[] manifest, byte[] signature,
         CancellationToken token) =>
         WindowsNativePackage.OpenAsync(package, lease, manifest, signature, () => Incoming(manifest, signature), this, token);
 
     // The managed part of a package that is new to this computer, before its cache exists.
-    internal Task<WindowsManagedMailboxPackage> OpenIncomingManagedAsync(FileStream package, IDisposable lease, byte[] manifest, byte[] signature,
+    internal Task<WindowsManagedMailboxPackage> OpenIncomingManagedAsync(Stream package, IDisposable lease, byte[] manifest, byte[] signature,
         CancellationToken token) =>
         WindowsManagedMailboxPackage.OpenAsync(package, lease, manifest, signature, () => Incoming(manifest, signature), token);
 

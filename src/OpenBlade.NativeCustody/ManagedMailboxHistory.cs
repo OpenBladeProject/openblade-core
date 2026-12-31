@@ -29,10 +29,27 @@ internal static class ManagedMailboxHistory
         ValidateEntries(files.Root, Directory.EnumerateFileSystemEntries(files.Root, Prefix + "*"), selected,
             path => ManagedMailboxRecovery.ReadOptional(files, path));
 
+    // The rule of a build that is about to record a run, and of a Setup that is
+    // about to keep a package for one. A history of two trust domains stops every
+    // Service, so a build of another domain adds nothing and runs unenrolled.
+    // One run names the domain: ValidateNamespace refuses a history of two. A run
+    // that cannot be read refuses as well, and is never taken for no history.
+    internal static void RequireDomain(WindowsNativeEpochFiles files, NativeTrustDomain domain)
+    {
+        var kept = ValidateEntries(files.Root, Directory.EnumerateFileSystemEntries(files.Root, Prefix + "run-*").Take(1),
+            new Dictionary<string, ManagedMailboxSelection>(), path => ManagedMailboxRecovery.ReadOptional(files, path));
+        if (kept is { } other && other != domain)
+        {
+            throw new IOException($"This computer keeps the managed history of the {other} trust domain, and this version is of the {domain} trust domain. "
+                + "OpenBlade never mixes the two on one computer, so this version adds nothing to that history and runs without an enrollment.");
+        }
+    }
+
     // Every retained run is inspected. Only the separately bounded transfer
     // lookup and one record's inputs are retained, regardless of run count.
     // The injected reader also exercises these exact streaming mechanics offline.
-    internal static void ValidateEntries(string root, IEnumerable<string> entries,
+    // Returns the one trust domain of the entries, or null without entries.
+    internal static NativeTrustDomain? ValidateEntries(string root, IEnumerable<string> entries,
         IReadOnlyDictionary<string, ManagedMailboxSelection> selected, Func<string, byte[]?> read)
     {
         byte[] Required(string path) => read(path) ?? throw new IOException("Historical record is missing.");
@@ -72,6 +89,7 @@ internal static class ManagedMailboxHistory
             }
             else { throw new IOException("Unmatched additive mailbox history was preserved."); }
         }
+        return domain;
     }
     private static byte[] ValidateRun(string root, Func<string, byte[]?> read, byte[] run, byte[] history)
     {

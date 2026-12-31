@@ -42,6 +42,11 @@ public sealed class ProductReleaseTrustTests : IDisposable
         Assert.Equal(NativeReleaseTrust.Installation, Vectors.Installation);
     }
 
+    // A release's Service and Setup take their trust from here. Without a key they refuse as they always did.
+    [Fact]
+    public void WithoutAKeyTheProductUsesTheRefusingAuthenticator() =>
+        Assert.Same(RefusingNativePackageAuthenticator.Instance, ReleaseNativePackageTrust.Product);
+
     // The authenticators a product build has. None opens a release's records.
     [Fact]
     public void NoProductAuthenticatorOpensAKeptRelease()

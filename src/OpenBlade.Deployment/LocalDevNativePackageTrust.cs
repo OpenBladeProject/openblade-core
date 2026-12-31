@@ -17,6 +17,8 @@ internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
     internal LocalDevNativePackageTrust(Func<NativeLocalDevEnrollment>? acquireEnrollment = null)
     { this.acquireEnrollment = acquireEnrollment; }
 
+    public NativeTrustDomain Domain => NativeTrustDomain.LocalDev;
+
     public async Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest,
         byte[] signature, byte[] projection, CancellationToken token)
     {

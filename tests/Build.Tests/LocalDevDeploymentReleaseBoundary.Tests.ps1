@@ -196,11 +196,16 @@ foreach ($localDevToken in @('OpenBlade.DeploymentBroker', 'OpenBlade.Deployment
         "The Service may name '$localDevToken' only in its LocalDev mailbox admission."
 }
 $ordinaryAdmission = $handoffSource.Substring($localDevElse, $localDevEnd - $localDevElse)
-Assert-True ($ordinaryAdmission.Contains('ProductTrust => RefusingNativePackageAuthenticator.Instance;') -and
-    $ordinaryAdmission.Contains('OpenProductAdmission(ProductTrust, _ => null)')) `
-    'Ordinary Service builds must use the refusing native package authenticator and never enroll.'
-Assert-True (-not $ordinaryAdmission.Contains('WindowsManagedMailboxRun.Start')) `
-    'Ordinary Service builds must not start an enrolled managed mailbox run.'
+# The Release trust domain takes its keys from the program only. Without one it is the refusing
+# authenticator, and the Service does not look for a package to enroll with.
+Assert-True ($ordinaryAdmission.Contains('ProductTrust { get; } = OpenBlade.NativePackages.ReleaseNativePackageTrust.Product;') -and
+    $ordinaryAdmission.Contains('native => EnrollsWith(native.PackageTrust) && WindowsManagedMailboxRun.IsEnrolledImage') -and
+    $ordinaryAdmission.Contains('? WindowsManagedMailboxRun.Start(incoming: null, native) : null)')) `
+    'Ordinary Service builds must use the Release trust domain and enroll only with the package that Setup kept.'
+$setupPlatformSource = [IO.File]::ReadAllText((Join-Path $repository 'src\OpenBlade.Setup\WindowsSetupPlatform.cs')) -replace '\s+', ' '
+Assert-True ($setupPlatformSource.Contains(
+        '#elif OPENBLADE_LOCAL_DEV_DEPLOYMENT RefusingNativePackageAuthenticator.Instance; #else ReleaseNativePackageTrust.Product; #endif')) `
+    'Setup must use the trust domain of its channel, and an ordinary LocalDev Setup none.'
 Assert-True (
     $setupProgramSource.Contains('#if OPENBLADE_LOCAL_DEV_DEPLOYMENT') -and
     $setupProgramSource.Contains('LocalDevRelatedBundleCompatibility.PrepareCachedSetupEnvironment()') -and

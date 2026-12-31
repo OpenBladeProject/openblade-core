@@ -209,7 +209,9 @@ is enough. The three parts follow the installer (the "bundle") that WiX built:
 | Footer: `OPENBLADE-REL`, CR, LF, `1A` | 16 bytes |
 
 The manifest describes the bundle without these parts. `Publish-NativePackage.ps1`
-and `Publish.ps1` do not add them, and no installer reads them yet.
+and `Publish.ps1` do not add them. Setup reads them only when the program has a release
+key, and it has none yet. See
+[The package that a release keeps](windows-native-origin-status.md#the-package-that-a-release-keeps).
 
 ### Read it
 

@@ -64,14 +64,17 @@ internal sealed class ServiceMailboxHandoff : IDisposable
             return WindowsManagedMailboxRun.Start(upgrade, native);
         });
 #else
-    // Other builds have no trust domain and no broker. They never enroll: a
-    // build-current selection is enrollment evidence, not ownership evidence,
-    // and LocalDev also runs unenrolled when it cannot authenticate that build.
-    // The unenrolled exclusion still resolves every retained epoch, transfer
-    // and legacy history, which refuses and fences startup when it needs trust.
-    private static INativePackageAuthenticator ProductTrust => RefusingNativePackageAuthenticator.Instance;
+    // Other builds have the Release trust domain and no broker. Setup keeps the
+    // signed package that it installed this Service from, and the Service
+    // enrolls with that. Without a release key there is no trust domain and
+    // nothing enrolls. A Service that does not enroll runs all the same: the
+    // unenrolled exclusion still resolves every retained epoch, transfer and
+    // legacy history, which refuses and fences startup when it needs trust.
+    private static INativePackageAuthenticator ProductTrust { get; } = OpenBlade.NativePackages.ReleaseNativePackageTrust.Product;
     private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
-        OpenProductAdmission(ProductTrust, _ => null);
+        OpenProductAdmission(ProductTrust, native => EnrollsWith(native.PackageTrust) && WindowsManagedMailboxRun.IsEnrolledImage
+            ? WindowsManagedMailboxRun.Start(incoming: null, native) : null);
+    internal static bool EnrollsWith(INativePackageAuthenticator trust) => trust is OpenBlade.NativePackages.ReleaseNativePackageTrust;
 #endif
 
     private static ManagedMailboxStartup.Admission OpenProductAdmission(INativePackageAuthenticator trust,
