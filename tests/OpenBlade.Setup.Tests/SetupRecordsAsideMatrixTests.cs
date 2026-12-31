@@ -6,7 +6,8 @@ using OpenBlade.NativeCustody;
 namespace OpenBlade.Setup.Tests;
 
 // What every run of Setup does in every state of damaged records. The cells say
-// how the run ends, the start type of the Service, and where the records are.
+// how the run ends, the start type of the Service, where the records are, and
+// whether the request is still there.
 public sealed class SetupRecordsAsideMatrixTests
 {
     // refused: with the text about the records. moved, refused: the run moved
@@ -18,24 +19,24 @@ public sealed class SetupRecordsAsideMatrixTests
           update       refused | auto     | store
           uninstall    done    | gone     | store
           remove all   done    | gone     | store, settings removed
-          move         asks    | disabled | store
+          move         asks    | disabled | store, asked
           move, silent no one  | auto     | store
         request
-          install      refused | disabled | store
-          repair       refused | disabled | store
-          update       refused | disabled | store
+          install      refused | disabled | store, asked
+          repair       refused | disabled | store, asked
+          update       refused | disabled | store, asked
           uninstall    done    | gone     | store
           remove all   done    | gone     | store, settings removed
-          move         asks    | disabled | store
-          move, silent no one  | disabled | store
+          move         asks    | disabled | store, asked
+          move, silent no one  | disabled | store, asked
         request after a restart
-          install      refused | disabled | store
-          repair       refused | disabled | store
-          update       refused | disabled | store
+          install      refused | disabled | store, asked
+          repair       refused | disabled | store, asked
+          update       refused | disabled | store, asked
           uninstall    done    | gone     | store
           remove all   done    | gone     | store, settings removed
           move         moved   | disabled | kept
-          move, silent no one  | disabled | store
+          move, silent no one  | disabled | store, asked
         begun
           install      moved, then went on | disabled | kept
           repair       moved, then went on | disabled | kept
@@ -43,7 +44,7 @@ public sealed class SetupRecordsAsideMatrixTests
           uninstall    done    | gone     | kept
           remove all   done    | gone     | kept
           move         moved   | disabled | kept
-          move, silent no one  | disabled | both
+          move, silent no one  | disabled | both, asked
         done
           install      went on | disabled | kept
           repair       went on | disabled | kept
@@ -79,9 +80,9 @@ public sealed class SetupRecordsAsideMatrixTests
 
     // Every entry of the store is where a move can stop.
     [Theory]
-    [InlineData("wrote set-aside.bin", "store")]
-    [InlineData("moved root.bin", "both")]
-    [InlineData("moved writer.lock", "kept")]
+    [InlineData("wrote set-aside.bin", "store, asked")]
+    [InlineData("moved root.bin", "both, asked")]
+    [InlineData("moved writer.lock", "kept, asked")]
     public async Task ABegunMoveIsFinishedFromEveryEntry(string step, string before)
     {
         Assert.EndsWith(before, await CellAsync("begun", "move, silent", step), StringComparison.Ordinal);
@@ -132,7 +133,7 @@ public sealed class SetupRecordsAsideMatrixTests
         // A silent run changes nothing.
         if (command == "move, silent") { Assert.Empty(computer.Steps); }
         string service = computer.Command is null ? "gone" : computer.StartType switch { 2 => "auto", 4 => "disabled", var other => $"{other}" };
-        return $"{end,-7} | {service,-8} | {Where(computer)}";
+        return $"{end,-7} | {service,-8} | {Where(computer)}{(File.Exists(RecordsAsideComputer.RequestPath) ? ", asked" : "")}";
     }
 
     // Nothing is ever lost, except that "remove all" removes OpenBlade's own

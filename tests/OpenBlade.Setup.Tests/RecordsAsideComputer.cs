@@ -288,8 +288,8 @@ internal sealed class RecordsAsideComputer : IDisposable, ISetupServiceControl, 
     Task IMachineDataDirectorySecurity.ProtectAsync(string directory, CancellationToken cancellationToken, bool includeDescendants)
     {
         if (directory != PrivateMachineData.Anchor) { throw Unexpected(directory); }
-        if (!Directory.Exists(directory)) { data.CreateFolder(directory); }
         Reach("protected its folder");
+        if (!Directory.Exists(directory)) { data.CreateFolder(directory); }
         return Task.CompletedTask;
     }
 

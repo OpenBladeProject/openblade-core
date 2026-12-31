@@ -720,6 +720,7 @@ public sealed class SetupRecordsAsideTests : IDisposable
         Directory.Delete(PrivateMachineData.Anchor, recursive: true);
         File.WriteAllText(PrivateMachineData.Anchor, "not a folder");
         _ = await InstallRefusedAsync();
+        Assert.Empty(computer.Steps);
         File.Delete(PrivateMachineData.Anchor);
         AssertPassed(await computer.InstallAsync());
         Assert.Equal([NativeSetAsideNote.DoneFileName, NativeSetAsideNote.FileName], Directory.EnumerateFileSystemEntries(RecordsAsideComputer.Store).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal));
@@ -738,6 +739,7 @@ public sealed class SetupRecordsAsideTests : IDisposable
         computer.Reached = step =>
         {
             if (step != question) { return; }
+            computer.Reached = null;
             foreach (string[] command in (string[][])[["set-records-aside"], ["install"], ["uninstall"]])
             { refusals.Add(Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(computer.CreatePlatform(), computer).RunAsync(command, CancellationToken.None)).GetAwaiter().GetResult().Message); }
         };
@@ -745,8 +747,21 @@ public sealed class SetupRecordsAsideTests : IDisposable
         Assert.Equal(3, refusals.Count);
         Assert.All(refusals, refusal => Assert.StartsWith("Another OpenBlade Setup is running.", refusal, StringComparison.Ordinal));
         // It is over with the run that held it.
-        computer.Reached = null;
         Assert.IsNotType<InvalidOperationException>(await computer.InstallAsync());
+    }
+
+    // The native build takes the lock before it opens the native store.
+    [Fact]
+    public async Task ARunThatHoldsTheLockAlreadyGoesOn()
+    {
+        var platform = computer.CreatePlatform();
+        using (platform.EnterRun())
+        {
+            Assert.Equal(SetupRecordsAside.RestartNeeded, await new SetupCommandRunner(platform).RunAsync(["set-records-aside"], CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => computer.RunAsync());
+        }
+        computer.Restart();
+        Assert.Equal(0, await computer.RunAsync());
     }
 
     // --- Remove settings ---
