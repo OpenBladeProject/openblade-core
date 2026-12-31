@@ -490,6 +490,7 @@ impl LookPermit {
             feature = "service-profile-triggers-v1"
         )))]
         let _ = unowned;
+        #[cfg(feature = "service-hyperboost-v1")]
         if matches!(own, Some((_, Destination::HyperBoost))) && stage != Some(OWNED) {
             return target.storage.reconcile_row(closed, self.admission.scope());
         }
