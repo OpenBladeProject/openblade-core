@@ -87,6 +87,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // Where Setup keeps the epoch folders it moved out of the store, outside
     // Root for the same reason as ProductStaging.
     internal string Abandoned => IsPrivateFixture ? Root + ".abandoned" : Path.Combine(ManagedHandoffAnchor, "NativeAbandoned");
+    // Where Setup keeps the records it set aside. It stands beside the store and
+    // not in OpenBlade's own folder, which "remove settings" deletes whole.
+    internal string SetAside(string id) => Path.Combine(Path.GetDirectoryName(Root)!, SetAsidePrefix + id);
+    internal const string SetAsidePrefix = "OpenBlade.NativeSetAside-";
     internal bool IsPrivateFixture => owner is not null;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     internal NativeFileBoundary? CrashBoundaryForTests { get; set; }
@@ -492,7 +496,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // The installer-protected machine-data namespace is the creation anchor.
     // Never create a migration leaf directly under writable ProgramData.
     internal static string ManagedHandoffAnchor => Path.Combine(MachineData, "OpenBlade");
-    internal static string ManagedHandoffRoot => Path.Combine(ManagedHandoffAnchor, "ManagedHandoff");
+    internal static string ManagedHandoffRoot => Path.Combine(ManagedHandoffAnchor, HandoffFolder);
+    private const string HandoffFolder = "ManagedHandoff", HandoffIntent = "managed-handoff-bootstrap-v2.bin", HandoffCompleted = "managed-handoff-complete-v2.bin";
+    // Everything of the handoff store that stands in OpenBlade's own folder.
+    internal static IReadOnlyList<string> ManagedHandoffEntries => [ManagedHandoffRoot, Path.Combine(ManagedHandoffAnchor, HandoffIntent), Path.Combine(ManagedHandoffAnchor, HandoffCompleted)];
     internal static string LegacyManagedHandoffRoot => Path.Combine(MachineData, "OpenBlade.ManagedHandoff");
     internal static WindowsNativeEpochFiles CreateOrOpenManagedHandoff()
     {
@@ -519,9 +526,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     {
         using var anchor = RetainDirectory(Root);
         using var writer = AcquireExistingWriter();
-        string child = Path.Combine(Root, "ManagedHandoff");
-        using (var held = OpenFile(Path.Combine(Root, "managed-handoff-bootstrap-v2.bin"))) { RequireExact(held, HandoffCreation); }
-        using (var held = OpenFile(Path.Combine(Root, "managed-handoff-complete-v2.bin"))) { RequireExact(held, HandoffComplete); }
+        string child = Path.Combine(Root, HandoffFolder);
+        using (var held = OpenFile(Path.Combine(Root, HandoffIntent))) { RequireExact(held, HandoffCreation); }
+        using (var held = OpenFile(Path.Combine(Root, HandoffCompleted))) { RequireExact(held, HandoffComplete); }
         var files = new WindowsNativeEpochFiles(child, owner, staging: null);
         try
         {
@@ -536,9 +543,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     {
         using var anchor = RetainDirectory(Root);
         using var writer = AcquireWriter();
-        string child = Path.Combine(Root, "ManagedHandoff");
-        string intent = Path.Combine(Root, "managed-handoff-bootstrap-v2.bin");
-        string completed = Path.Combine(Root, "managed-handoff-complete-v2.bin");
+        string child = Path.Combine(Root, HandoffFolder);
+        string intent = Path.Combine(Root, HandoffIntent);
+        string completed = Path.Combine(Root, HandoffCompleted);
         byte[] creation = HandoffCreation;
         byte[] complete = HandoffComplete;
         if (!Present(intent))
@@ -1573,6 +1580,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         if (!IsPrivateFixture) { EnsureMachineData(); }
         return RetainPrivateFolder(Abandoned, records);
     }
+
+    // The folder for the records of one set-aside move.
+    internal DirectoryLease RetainSetAside(string id, DirectoryLease records) => RetainPrivateFolder(SetAside(id), records);
 
     // A folder outside Root with the private recipe, on the volume of records so
     // that a rename between the two is one step. It is created when absent.

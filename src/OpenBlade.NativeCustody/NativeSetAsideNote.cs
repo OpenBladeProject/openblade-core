@@ -13,6 +13,8 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
     private const string Header = "OpenBlade.NativeSetAside.v1", DoneHeader = "OpenBlade.NativeSetAsideDone.v1";
     private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
+    internal static NativeSetAsideNote Create(string id, DateTimeOffset now, string reason) =>
+        new(id, now.UtcDateTime.ToString(TimeFormat, CultureInfo.InvariantCulture), reason);
     internal static bool IsTime(string value) => DateTime.TryParseExact(value, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     internal byte[] Encode() => NativeCanonical.Lines(Header, Id, Time, Reason);
     internal byte[] EncodeDone() => NativeCanonical.Lines(DoneHeader, Id, NativeCanonical.Digest(Encode()));
@@ -26,6 +28,20 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
         if (begun is null && done is null) { return null; }
         if (begun is null || done is null || Directory.EnumerateFileSystemEntries(files.Root).Take(3).Count() != 2)
         { throw new NativeSetAsideUnfinishedException(); }
+        var note = Decode(begun);
+        return done.AsSpan().SequenceEqual(note.EncodeDone()) ? note : throw new NativeSetAsideUnfinishedException();
+    }
+
+    // The first note of a move that Setup began and did not finish. Null when
+    // none was begun, or when it was finished.
+    internal static NativeSetAsideNote? ReadUnfinished(WindowsNativeEpochFiles files)
+    {
+        byte[]? begun = ManagedMailboxRecovery.ReadOptional(files, Path.Combine(files.Root, FileName));
+        return begun is null || WindowsNativeEpochFiles.Present(Path.Combine(files.Root, DoneFileName)) ? null : Decode(begun);
+    }
+
+    private static NativeSetAsideNote Decode(byte[] begun)
+    {
         NativeSetAsideNote note;
         try
         {
@@ -33,11 +49,8 @@ internal sealed record NativeSetAsideNote(string Id, string Time, string Reason)
             note = new(fields[0], fields[1], fields[2]);
         }
         catch (InvalidDataException error) { throw new NativeSetAsideUnfinishedException(error); }
-        if (!NativeCanonical.IsHex(note.Id, 32) || string.IsNullOrWhiteSpace(note.Reason)
-            || !IsTime(note.Time)
-            || !done.AsSpan().SequenceEqual(note.EncodeDone()))
-        { throw new NativeSetAsideUnfinishedException(); }
-        return note;
+        return NativeCanonical.IsHex(note.Id, 32) && !string.IsNullOrWhiteSpace(note.Reason) && IsTime(note.Time)
+            ? note : throw new NativeSetAsideUnfinishedException();
     }
 }
 

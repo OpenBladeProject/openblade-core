@@ -45,7 +45,7 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
     // The installed store.
     internal static NativeStoreAnswer Examine(INativePackageAuthenticator trust, NativeStoreDeniedOwner? deniedOwner = null)
     {
-        string root = WindowsNativeEpochFiles.ProductRoot, fanStop = Path.Combine(WindowsNativeEpochFiles.ManagedHandoffAnchor, "FanStopGuardian", "pending.json");
+        string root = WindowsNativeEpochFiles.ProductRoot, fanStop = FanStopReservation;
         NativeStoreAnswer Unopened(NativeStoreSight? sight) => NativeStoreAnswer.Judge(sight is null ? [] : [sight], sight is null ? NativeRunState.None : NativeRunState.Unknown, FanStop(fanStop));
         try
         {
@@ -63,10 +63,26 @@ internal sealed class WindowsNativeStoreExamination : IDisposable
 
     internal static NativeStoreAnswer Examine(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, string fanStopReservation)
     {
-        using var examination = new WindowsNativeStoreExamination(files, trust);
-        examination.Root();
-        return NativeStoreAnswer.Judge(examination.sights, examination.Run(), FanStop(fanStopReservation));
+        using var examination = Hold(files, trust, fanStopReservation);
+        return examination.Answer;
     }
+
+    // The same look for whoever acts on it: until this is disposed, the locks
+    // stay taken and every folder stays pinned, so the answer stays true.
+    internal static WindowsNativeStoreExamination Hold(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, string fanStopReservation)
+    {
+        var examination = new WindowsNativeStoreExamination(files, trust);
+        try
+        {
+            examination.Root();
+            examination.Answer = NativeStoreAnswer.Judge(examination.sights, examination.Run(), FanStop(fanStopReservation));
+            return examination;
+        }
+        catch { examination.Dispose(); throw; }
+    }
+
+    internal NativeStoreAnswer Answer { get; private set; } = null!;
+    internal static string FanStopReservation => Path.Combine(WindowsNativeEpochFiles.ManagedHandoffAnchor, "FanStopGuardian", "pending.json");
 
     public void Dispose()
     {
