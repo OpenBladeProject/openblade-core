@@ -705,9 +705,10 @@ impl SaveIntent {
         application_context::intent_changed(&view(self), &view(next))
     }
     /// Whether the change reaches what a reconciliation applies: the active
-    /// id, or the performance, fan or battery members, and the lighting where
-    /// the lighting step is composed. A save that changes nothing else, such as
-    /// laptop behaviour, has nothing to apply and replies Stored.
+    /// id, or the performance, fan or battery members, and the lighting and
+    /// the laptop controls where their steps are composed. A save that changes
+    /// nothing else, such as the Gaming Mode key policy, has nothing to apply
+    /// and replies Stored.
     pub(super) fn applied_changed(&self, next: &Self) -> bool {
         self.changed(next) && self.applied() != next.applied()
     }
@@ -716,6 +717,16 @@ impl SaveIntent {
         let lighting = &self.lighting;
         #[cfg(not(feature = "service-lighting-restore-v1"))]
         let lighting = ();
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let controls = self.laptop_behavior.as_ref().map(|b| {
+            (
+                b.function_key_primary,
+                b.gaming_mode_enabled,
+                b.startup_animation_enabled,
+            )
+        });
+        #[cfg(not(feature = "service-one-shot-laptop-controls-v1"))]
+        let controls = ();
         (
             self.application_profile_id.as_deref(),
             self.desired.as_ref().map(|d| {
@@ -730,6 +741,7 @@ impl SaveIntent {
             }),
             self.battery,
             lighting,
+            controls,
         )
     }
 }

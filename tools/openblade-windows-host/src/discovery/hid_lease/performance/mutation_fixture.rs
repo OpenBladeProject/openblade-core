@@ -102,6 +102,9 @@ pub(crate) struct State {
     pub(crate) power_timeout: Option<usize>,
     pub(crate) held_read: Option<Arc<AtomicBool>>,
     pub(crate) held_write: Option<(usize, Arc<AtomicBool>)>,
+    /// The reply of each getter of this class and command holds on real time
+    /// until released.
+    pub(crate) held_getter: Option<(u8, u8, Arc<AtomicBool>)>,
     /// Notified each time a held read or write begins to hold.
     pub(crate) holding: Arc<tokio::sync::Notify>,
     /// Called with each setter's number (1-based) as it is sent, with the
@@ -557,6 +560,7 @@ impl Fixture {
                     let paused = (latency || permit.is_none() || thermal)
                         && s.held_read.is_none()
                         && s.held_write.is_none()
+                        && s.held_getter.is_none()
                         && lighting_unheld(&s)
                         && !real;
                     let arrival = if !paused {
@@ -1172,6 +1176,12 @@ impl Port for MemoryPort {
                     .any(|(at, of, from)| (*at, *of) == (class, command) && count >= *from)
                 {
                     self.reply_timeout = true;
+                }
+                if let Some((at, of, release)) = &s.held_getter
+                    && (*at, *of) == (class, command)
+                {
+                    self.held = Some(release.clone());
+                    s.holding.notify_one();
                 }
                 self.reply = Some(reply);
                 self.pending = Some((0, frame));

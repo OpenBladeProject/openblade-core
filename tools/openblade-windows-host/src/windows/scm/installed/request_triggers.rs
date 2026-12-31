@@ -34,6 +34,8 @@ use super::battery::step::BatteryStep;
 use super::fan::FanRequest;
 #[cfg(feature = "service-lighting-restore-v1")]
 use super::lighting::{Drawn, LightingStep};
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+use super::one_shot::step as controls;
 use super::profiles::Updated;
 use super::*;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -75,6 +77,10 @@ const UNFINISHED_BATTERY: &str = "The saved battery settings were not applied wi
 #[cfg(feature = "service-lighting-restore-v1")]
 const UNFINISHED_LIGHTING: &str =
     "The saved lighting was not applied in time; nothing was sent to the keyboard.";
+/// A laptop-control step dropped at the same bound with nothing submitted.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+const UNFINISHED_CONTROLS: &str =
+    "The saved laptop controls were not applied in time, so none of them was changed.";
 /// A pair whose reconciliation was refused for a cause that may clear by
 /// itself, before any submission (`Stepped::transient`), stays owed and is
 /// retried on later reports, at most this many times: one change reads
@@ -372,6 +378,27 @@ enum Step {
     Performance,
     Fans,
 }
+/// The subsystem a step of a reconciliation belongs to (`Ran`).
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Subsystem {
+    Thermal(Step),
+    Battery,
+    #[cfg(feature = "service-lighting-restore-v1")]
+    Lighting,
+}
+impl Subsystem {
+    /// Managed `DeviceSubsystem`'s name in the diagnostic history.
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    fn name(self) -> &'static str {
+        match self {
+            Self::Thermal(Step::Performance) => "Performance",
+            Self::Thermal(Step::Fans) => "Fans",
+            Self::Battery => "Battery",
+            #[cfg(feature = "service-lighting-restore-v1")]
+            Self::Lighting => "Lighting",
+        }
+    }
+}
 /// The journal id of one step of the trigger `request`. The journal keeps
 /// one row chain per id, so the two steps of one trigger need distinct ids.
 /// A step id is the first 16 bytes of SHA-256 over a fixed domain, the
@@ -430,10 +457,45 @@ struct Reconcile<'a> {
     // (`thermal_drift`).
     mode: thermal_drift::Mode,
     resume: bool,
+    // The user's own save, not a trigger that repeats by itself.
+    #[cfg_attr(not(feature = "service-one-shot-laptop-controls-v1"), allow(dead_code))]
+    explicit: bool,
     // A convergence attempt's scope: only its declared subsystems run, and
     // each write is admitted by its reservation (`convergence_loop`).
     #[cfg(feature = "service-thermal-convergence-v1")]
     scope: Option<Arc<dyn thermal_drift::Scope>>,
+}
+/// One step of a reconciliation that ran, or that the low-power gate stopped.
+struct Ran {
+    /// None for what managed counts as no subsystem: the battery boundary's
+    /// HyperBoost exit and the laptop behavior. Readers go by it and not by
+    /// the step's position, since a step that did not run leaves no gap.
+    #[cfg_attr(
+        not(any(
+            feature = "service-thermal-convergence-v1",
+            feature = "service-diagnostics-export-v1"
+        )),
+        allow(dead_code)
+    )]
+    subsystem: Option<Subsystem>,
+    stepped: Stepped,
+    /// Whether it may have submitted.
+    possible: bool,
+}
+impl Ran {
+    fn new(subsystem: Option<Subsystem>, stepped: Stepped, possible: bool) -> Self {
+        Self {
+            subsystem,
+            stepped,
+            possible,
+        }
+    }
+    /// The step the low-power gate stopped. It submitted nothing and may run
+    /// once the gate clears; it reports managed's per-write low-power refusal.
+    fn deferred(subsystem: Option<Subsystem>) -> Self {
+        let refused = Stepped::transient(Outcome::blocked(LOW_POWER_STEP));
+        Self::new(subsystem, refused, false)
+    }
 }
 /// How a step after the thermal ones ended (`Runtime::following_step`).
 struct Followed {
@@ -442,6 +504,21 @@ struct Followed {
     step: Option<(Stepped, bool)>,
     /// It had not finished at the bound: its worker may still submit.
     unfinished: bool,
+}
+impl Followed {
+    /// The step of `subsystem`, added to `steps`, or `stopped` when the gate
+    /// stopped it.
+    fn into_steps(
+        self,
+        subsystem: Option<Subsystem>,
+        steps: &mut Vec<Ran>,
+        stopped: &mut Option<Ran>,
+    ) {
+        match self.step {
+            Some((stepped, possible)) => steps.push(Ran::new(subsystem, stepped, possible)),
+            None => *stopped = Some(Ran::deferred(subsystem)),
+        }
+    }
 }
 /// What one reconciliation did, managed `ServiceTransitionApplicationOutcome`.
 struct Reconciled {
@@ -774,6 +851,7 @@ impl Runtime {
                     status,
                     mode,
                     resume: false,
+                    explicit: false,
                     #[cfg(feature = "service-thermal-convergence-v1")]
                     scope: None,
                 },
@@ -961,6 +1039,7 @@ impl Runtime {
                     status,
                     mode,
                     resume: false,
+                    explicit: true,
                     #[cfg(feature = "service-thermal-convergence-v1")]
                     scope: None,
                 },
@@ -1004,8 +1083,9 @@ impl Runtime {
     /// fans are manual and every class returns them to Automatic
     /// (`DeviceSubsystemOrder.ForTransition`); that return carries the saved
     /// preset in the same pair (`FanPermit`). Otherwise performance goes first,
-    /// and the battery step (`battery_step`) and then the lighting step
-    /// (`lighting_step`, with the restore slice) follow both. Every step runs
+    /// and the battery step (`battery_step`), then the lighting step
+    /// (`lighting_step`, with the restore slice) and then the laptop-control
+    /// step (`controls_step`, with the one-shot slice) follow both. Every step runs
     /// unless the store becomes fenced, which stops the reconciliation; a
     /// failed step is recorded by its own permit and never replayed.
     async fn reconcile_locked(
@@ -1023,9 +1103,15 @@ impl Runtime {
             status,
             mode,
             resume,
+            explicit,
             #[cfg(feature = "service-thermal-convergence-v1")]
             scope,
         } = step;
+        #[cfg(not(feature = "service-one-shot-laptop-controls-v1"))]
+        let _ = explicit;
+        // What the device left unanswered before the first step.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let unanswered = mailbox.unanswered_jobs();
         // One drift decision for both steps, from the first step's own
         // fresh reading (`thermal_drift::Transition`). The user's startup
         // reconciliation applies over drift, whatever its cause; any resume
@@ -1075,10 +1161,10 @@ impl Runtime {
         // The trigger answers by this bound even when a step's transfer has
         // not retired (`RECONCILE_MARGIN`).
         let bound = deadline + crate::service_frame::RECONCILE_MARGIN;
-        // Each step, and whether it may have submitted.
-        let mut steps: Vec<(Stepped, bool)> = Vec::with_capacity(order.len());
+        let mut steps: Vec<Ran> = Vec::with_capacity(order.len());
         let mut unfinished = false;
-        let mut deferred = false;
+        // The step the low-power gate stopped.
+        let mut stopped: Option<Ran> = None;
         // Managed `ApplyFullTransitionAsync` on Battery with owned HyperBoost
         // (`pendingOwnedHyperBoostPowerBoundaryExit`): the exit runs first,
         // from a fresh reading, and the transition goes on only once it
@@ -1115,6 +1201,7 @@ impl Runtime {
             boundary => boundary,
         };
         for &kind in &order {
+            let subsystem = Some(Subsystem::Thermal(kind));
             if storage.pending() {
                 break;
             }
@@ -1124,7 +1211,7 @@ impl Runtime {
             // check is the refusal itself; nothing of the step ran.
             let before = self.gate();
             if before == Gate::Low {
-                deferred = true;
+                stopped = Some(Ran::deferred(subsystem));
                 break;
             }
             let epoch = self.admission_epoch();
@@ -1197,14 +1284,15 @@ impl Runtime {
                     if stepped.excluded {
                         let class = stepped.class;
                         let rest = steps.len() + 1;
-                        steps.push((stepped, possible));
+                        steps.push(Ran::new(subsystem, stepped, possible));
                         if let Some(exclusion) = transition.exclusion() {
                             for kind in &order[rest..] {
                                 let message = exclusion.message(match kind {
                                     Step::Performance => "Performance",
                                     Step::Fans => "Fans",
                                 });
-                                steps.push((
+                                steps.push(Ran::new(
+                                    Some(Subsystem::Thermal(*kind)),
                                     Stepped {
                                         class,
                                         excluded: true,
@@ -1230,7 +1318,7 @@ impl Runtime {
                         && !storage.pending()
                         && self.gate() != before
                     {
-                        deferred = true;
+                        stopped = Some(Ran::deferred(subsystem));
                         break;
                     }
                     // A refusal by a fence that left the gate generation in
@@ -1251,7 +1339,7 @@ impl Runtime {
                     {
                         stepped.transient = true;
                     }
-                    steps.push((stepped, possible));
+                    steps.push(Ran::new(subsystem, stepped, possible));
                 }
                 Err(_) => {
                     // A step the gate interrupted that cannot have submitted
@@ -1259,7 +1347,7 @@ impl Runtime {
                     // no retry, and it replies as the pre-step deferral does,
                     // not as an unfinished step that may still submit.
                     if !possible && !storage.pending() && self.gate() != before {
-                        deferred = true;
+                        stopped = Some(Ran::deferred(subsystem));
                         break;
                     }
                     unfinished = true;
@@ -1279,7 +1367,7 @@ impl Runtime {
                     } else {
                         Stepped::transient(Outcome::blocked(UNFINISHED_UNSUBMITTED))
                     };
-                    steps.push((stepped, possible));
+                    steps.push(Ran::new(subsystem, stepped, possible));
                     break;
                 }
             }
@@ -1289,7 +1377,7 @@ impl Runtime {
         // store, an unfinished step or low power stops it with the rest.
         let thermal = steps.len();
         let declared = transition.declares_battery();
-        let battery = declared && !unfinished && !deferred && !storage.pending();
+        let battery = declared && !unfinished && stopped.is_none() && !storage.pending();
         if battery {
             let followed = self
                 .battery_step(
@@ -1307,14 +1395,13 @@ impl Runtime {
                 )
                 .await?;
             unfinished = followed.unfinished;
-            deferred = followed.step.is_none();
-            steps.extend(followed.step);
+            followed.into_steps(Some(Subsystem::Battery), &mut steps, &mut stopped);
         }
         // Managed's transition applies the lighting last. It depends on
         // nothing the battery step wrote, but a fenced store stops it too. A
         // scoped attempt never declares it.
         #[cfg(feature = "service-lighting-restore-v1")]
-        let lighting = battery && !scoped && !unfinished && !deferred && !storage.pending();
+        let lighting = battery && !scoped && !unfinished && stopped.is_none() && !storage.pending();
         #[cfg(feature = "service-lighting-restore-v1")]
         let drawn = Drawn::default();
         #[cfg(feature = "service-lighting-restore-v1")]
@@ -1330,11 +1417,103 @@ impl Runtime {
                 .lighting_step(mailbox, storage, bound, step, &drawn)
                 .await?;
             unfinished = followed.unfinished;
-            deferred = followed.step.is_none();
-            steps.extend(followed.step);
+            followed.into_steps(Some(Subsystem::Lighting), &mut steps, &mut stopped);
         }
         #[cfg(not(feature = "service-lighting-restore-v1"))]
         let lighting = battery;
+        // Managed applies the profile's laptop behavior once its transition
+        // is done, and only if every step before it ended safely. A step the
+        // bound cut leaves no time for it.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let written = controls::Written::default();
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        if !scoped
+            && !unfinished
+            && stopped.is_none()
+            && let MailboxSource::Reader(reader) = mailbox
+        {
+            // Managed's aggregate read ends with `DeviceAccessFailed` at the
+            // first getter without an answer, and with it the transition.
+            let answered = mailbox.unanswered_jobs() == unanswered;
+            let safe = answered
+                && steps
+                    .iter()
+                    .all(|r| r.stepped.outcome.status == 1 || !r.possible);
+            // Managed's status blocks writes for as long as a lighting write
+            // is unconfirmed (17178-17185).
+            #[cfg(feature = "service-lighting-restore-v1")]
+            let safe = safe && !self.lighting_unconfirmed();
+            // The class the last step that read one found. A device that did
+            // not answer may have left none: the reply then still says that a
+            // control saved for a class of this trigger was left alone.
+            let class = steps.iter().rev().find_map(|r| r.stepped.class);
+            let sources: Vec<i32> = match class {
+                Some(class) => vec![class],
+                None if !answered => (0..=2).filter(|class| classes.contains(*class)).collect(),
+                None => Vec::new(),
+            };
+            // The status a step's own reading confirmed, or else the
+            // trigger's: its record says which controls the laptop has.
+            let status = steps
+                .iter()
+                .rev()
+                .find_map(|r| r.stepped.snapshot.as_ref())
+                .unwrap_or(&status);
+            let wanted = if sources.is_empty() {
+                Ok(Vec::new())
+            } else {
+                storage
+                    .profile_layer(&self.foreground(&sid, caller.session))
+                    .and_then(|layer| {
+                        for source in &sources {
+                            let wanted = layer.at(*source)?.map_or_else(Vec::new, |resolved| {
+                                controls::wanted(&resolved.laptop_behavior, status)
+                            });
+                            if !wanted.is_empty() {
+                                return Ok(wanted);
+                            }
+                        }
+                        Ok(Vec::new())
+                    })
+            };
+            match (wanted, class) {
+                (Ok(wanted), _) if wanted.is_empty() => {}
+                (Ok(wanted), Some(class)) if safe => {
+                    let step = controls::ControlsStep {
+                        sid: sid.clone(),
+                        session: caller.session,
+                        class,
+                        wanted,
+                        status: status.clone(),
+                        explicit,
+                        deadline,
+                    };
+                    let followed = self
+                        .following_step(
+                            storage,
+                            bound,
+                            self.follow_controls(reader, step, &written),
+                            || written.uncertain.get(),
+                            UNFINISHED_CONTROLS,
+                        )
+                        .await?;
+                    unfinished = followed.unfinished;
+                    followed.into_steps(None, &mut steps, &mut stopped);
+                }
+                (Ok(_), class) => {
+                    steps.push(Ran::new(None, controls::unsafe_predecessor(class), false));
+                }
+                (Err(error), _) if is_fatal_admission(&error) => return Err(error),
+                // In a thermal step's words, so one cause of both is said once.
+                (Err(error), _) => steps.push(Ran::new(
+                    None,
+                    Stepped::transient(Outcome::blocked(format!(
+                        "Saved thermal configuration or fresh admission is unavailable: {error}"
+                    ))),
+                    false,
+                )),
+            }
+        }
         // A starting reconciliation that compared a reading ends startup
         // once the debt it runs for settles (`Runtime::owe`).
         if starting && transition.compared() {
@@ -1343,51 +1522,46 @@ impl Runtime {
                 .entry(sid)
                 .or_insert(Startup::Compared);
         }
-        // The deferred step submitted nothing and may run once the gate
-        // clears; it reports managed's per-write low-power refusal. It did
-        // not run, so the reconciliation did not run every step.
-        if deferred {
-            steps.push((Stepped::transient(Outcome::blocked(LOW_POWER_STEP)), false));
-        }
+        // A deferred step did not run, so the reconciliation did not run
+        // every step.
+        let deferred = stopped.is_some();
+        steps.extend(stopped);
         // A settled boundary exit counts as a step that ran before the
         // others: one that wrote needed a change and was confirmed, and one
         // that settled read-only changed nothing (`Stepped::unchanged`).
         #[cfg(feature = "service-hyperboost-v1")]
-        let exit: Option<(Stepped, bool)> = boundary.map(|exit| (exit.stepped, exit.possible));
+        let exit = boundary.map(|exit| Ran::new(None, exit.stepped, exit.possible));
         #[cfg(not(feature = "service-hyperboost-v1"))]
-        let exit: Option<(Stepped, bool)> = None;
+        let exit: Option<Ran> = None;
         #[cfg(test)]
         self.step_replies
-            .replace(steps.iter().map(|(s, _)| s.outcome.clone()).collect());
+            .replace(steps.iter().map(|r| r.stepped.outcome.clone()).collect());
         let ran = !unfinished
             && !deferred
             && thermal == order.len()
             && battery == declared
             && (lighting || scoped);
-        // The convergence outcomes below pair order with its own steps.
-        #[cfg(any(
-            feature = "service-thermal-convergence-v1",
-            feature = "service-diagnostics-export-v1"
-        ))]
-        let offset = usize::from(exit.is_some());
-        // How many of the steps below come before the battery and lighting steps.
+        // How many of the steps below come before the battery step and those
+        // after it.
         let thermal = thermal + usize::from(exit.is_some());
-        let steps: Vec<(Stepped, bool)> = exit.into_iter().chain(steps).collect();
-        let submitted = steps.iter().any(|(_, possible)| *possible);
-        let unchanged = ran && steps.iter().all(|(s, _)| s.unchanged);
+        let steps: Vec<Ran> = exit.into_iter().chain(steps).collect();
+        let submitted = steps.iter().any(|r| r.possible);
+        // A confirmed laptop control is submitted too, but its step may still
+        // be retried: the next reading finds it equal.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let submitted = submitted || written.confirmed.get();
+        let unchanged = ran && steps.iter().all(|r| r.stepped.unchanged);
         // A step whose class did not change needed nothing; every other step
         // must be confirmed.
-        let needed: Vec<&(Stepped, bool)> = steps.iter().filter(|(s, _)| !s.unchanged).collect();
+        let needed: Vec<&Ran> = steps.iter().filter(|r| !r.stepped.unchanged).collect();
         let applied =
-            ran && !needed.is_empty() && needed.iter().all(|(s, _)| s.outcome.status == 1);
-        // The battery and lighting steps decide afresh from their own reading,
+            ran && !needed.is_empty() && needed.iter().all(|r| r.stepped.outcome.status == 1);
+        // The steps after the thermal ones decide afresh from their own reading,
         // so a lasting refusal of theirs, such as a policy changed outside
         // OpenBlade, never holds back a thermal retry; and their own retry
         // replays no step that may have submitted without confirmation.
-        let ready = |(s, possible): &(Stepped, bool)| {
-            s.outcome.status == 1 || s.unchanged || (s.transient && !possible)
-        };
-        let owed = |(s, possible): &(Stepped, bool)| s.transient && !possible;
+        let owed = |r: &Ran| r.stepped.transient && !r.possible;
+        let ready = |r: &Ran| r.stepped.outcome.status == 1 || r.stepped.unchanged || owed(r);
         let (before, after) = steps.split_at(thermal.min(steps.len()));
         let retry = !applied
             && !needed.is_empty()
@@ -1396,15 +1570,15 @@ impl Runtime {
                 || after.iter().any(owed)
                     && steps
                         .iter()
-                        .all(|(s, possible)| s.outcome.status == 1 || !possible));
-        let read = Classes::of(needed.iter().filter_map(|(s, _)| s.class));
+                        .all(|r| r.stepped.outcome.status == 1 || !r.possible));
+        let read = Classes::of(needed.iter().filter_map(|r| r.stepped.class));
         #[cfg(feature = "service-thermal-convergence-v1")]
         let refused_last = needed
             .last()
-            .is_some_and(|(s, possible)| s.outcome.status != 1 && !possible);
+            .is_some_and(|r| r.stepped.outcome.status != 1 && !r.possible);
         // Both steps can refuse for one cause, which is said once.
         let mut said: Vec<&str> = Vec::with_capacity(steps.len());
-        for (stepped, _) in if needed.is_empty() {
+        for Ran { stepped, .. } in if needed.is_empty() {
             steps.iter().collect()
         } else {
             needed
@@ -1414,40 +1588,37 @@ impl Runtime {
             }
         }
         let message = said.join(" ");
-        // Each step is pushed in `order`: a step that breaks the loop before
-        // it runs pushes nothing, and the deferral pushed after the loop is
-        // the step the gate stopped.
         #[cfg(feature = "service-thermal-convergence-v1")]
-        let outcomes = order
+        let outcomes = steps
             .iter()
-            .copied()
-            .zip(steps.iter().skip(offset).map(|(s, _)| s.outcome.clone()))
-            .collect();
-        #[cfg(feature = "service-thermal-convergence-v1")]
-        let battery = after
-            .first()
-            .filter(|_| declared)
-            .map(|(s, _)| s.outcome.clone());
-        // Managed `PublishFullTransitionOutcomeAsync` records each
-        // subsystem's result (`RecordSubsystemResults`).
-        #[cfg(feature = "service-diagnostics-export-v1")]
-        for (subsystem, (stepped, _)) in order
-            .iter()
-            .map(|kind| match kind {
-                Step::Performance => "Performance",
-                Step::Fans => "Fans",
+            .filter_map(|r| match r.subsystem {
+                Some(Subsystem::Thermal(step)) => Some((step, r.stepped.outcome.clone())),
+                _ => None,
             })
-            .chain(["Battery", "Lighting"])
-            .zip(steps.iter().skip(offset))
-        {
-            if stepped.unchanged {
-                self.diagnostic_history.record_subsystem(
-                    subsystem,
-                    "Unchanged",
-                    &stepped.outcome.message,
-                );
+            .collect();
+        // A deferral is the last step, and it is the battery's reply too when
+        // it stopped a step before that one.
+        #[cfg(feature = "service-thermal-convergence-v1")]
+        let battery = steps
+            .iter()
+            .find(|r| r.subsystem == Some(Subsystem::Battery))
+            .or_else(|| steps.last().filter(|_| deferred))
+            .filter(|_| declared)
+            .map(|r| r.stepped.outcome.clone());
+        // Managed `PublishFullTransitionOutcomeAsync` records each
+        // subsystem's result (`RecordSubsystemResults`). What the laptop
+        // behavior could not apply is in the trigger's own summary.
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        for ran in &steps {
+            let Some(subsystem) = ran.subsystem.map(Subsystem::name) else {
+                continue;
+            };
+            let outcome = &ran.stepped.outcome;
+            if ran.stepped.unchanged {
+                self.diagnostic_history
+                    .record_subsystem(subsystem, "Unchanged", &outcome.message);
             } else {
-                self.record_request(Some(subsystem), &stepped.outcome);
+                self.record_request(Some(subsystem), outcome);
             }
         }
         Ok(Reconciled {
@@ -1466,14 +1637,14 @@ impl Runtime {
             battery,
             message,
             snapshot: {
-                // A battery or lighting step that decided from a reading
+                // A step after the thermal ones that decided from a reading
                 // publishes through what it left retained, on whatever status
                 // the thermal steps left.
-                let shown = after.iter().any(|(s, _)| s.class.is_some());
+                let shown = after.iter().any(|r| r.stepped.class.is_some());
                 let snapshot = steps
                     .into_iter()
                     .rev()
-                    .find_map(|(s, _)| s.snapshot)
+                    .find_map(|r| r.stepped.snapshot)
                     .or_else(|| shown.then_some(status));
                 #[cfg(feature = "service-lighting-restore-v1")]
                 let snapshot = snapshot.map(|snapshot| {

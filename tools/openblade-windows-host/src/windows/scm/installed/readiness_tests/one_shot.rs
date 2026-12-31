@@ -15,14 +15,14 @@ const LATER_OWNER: &str = "88888888888888888888888888888888888888888888888888888
 const ACTIVE_USER: &str = "The active interactive Windows user is required.";
 const UNAVAILABLE: &str = "This laptop control is unavailable right now.";
 const AUTHORITY_CHANGED: &str = "Laptop-control write authority changed before submission.";
-const NOT_APPLIED: &str = "The battery write was definitively not applied.";
+const NOT_APPLIED: &str = "The laptop control was not applied.";
 const INDETERMINATE: &str =
-    "The laptop-control write is unconfirmed: The battery write outcome is indeterminate.";
+    "The laptop-control write is unconfirmed: The laptop control may or may not have been applied.";
 const MISACKNOWLEDGED: &str = "The laptop-control write is unconfirmed: The acknowledged payload did not match the admitted command response.";
 const MISMATCH: &str = "The laptop control did not match the requested setting.";
 const PENDING: &str =
     "OpenBlade must read the pending laptop-control state before further control writes.";
-const MICROPHONE_INDETERMINATE: &str = "The microphone mute indicator update is unconfirmed: The battery write outcome is indeterminate.";
+const MICROPHONE_INDETERMINATE: &str = "The microphone mute indicator update is unconfirmed: The laptop control may or may not have been applied.";
 const MICROPHONE_MISACKNOWLEDGED: &str = "The microphone mute indicator update is unconfirmed: The acknowledged payload did not match the admitted command response.";
 const RECONCILED: &str = "Laptop-control state was read. An unconfirmed request will not be replayed automatically; use its explicit control to request it again.";
 const RECOVERED: &str = "Laptop-control recovery was read and reconciled without writes. Unconfirmed intent will not be replayed automatically; use the explicit laptop control to request it again.";
@@ -1501,6 +1501,21 @@ fn hold_after_the_job(
     (signal, release)
 }
 
+/// A microphone-indicator request of an observed rig, dropped after its job
+/// was acknowledged and before its completion is saved.
+pub(super) async fn drop_acknowledged_microphone(rig: &Rig) {
+    let (reached, release) = hold_after_the_job(rig);
+    serve_until(
+        rig,
+        &request(1, 3, Some(true), None),
+        async move { reached.await.unwrap() },
+        move || release.send(()).unwrap(),
+        Ends::Drop,
+    )
+    .await;
+    assert_eq!(entries(rig), [(3, json!(true), Value::Null, false)]);
+}
+
 /// A microphone-indicator request dropped after its job was acknowledged,
 /// as its deadline can drop it while the worker retires: once it retires, the
 /// next observation saves the completion the request's reply would have,
@@ -1509,16 +1524,7 @@ fn hold_after_the_job(
 #[tokio::test]
 async fn a_dropped_acknowledged_microphone_request_saves_its_completion_when_read() {
     let rig = observed_thermal().await;
-    let (reached, release) = hold_after_the_job(&rig);
-    serve_until(
-        &rig,
-        &request(1, 3, Some(true), None),
-        async move { reached.await.unwrap() },
-        move || release.send(()).unwrap(),
-        Ends::Drop,
-    )
-    .await;
-    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, false)]);
+    drop_acknowledged_microphone(&rig).await;
     status(&rig).await;
     assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
     assert_eq!(sent(&rig), [(0x18, 0x04, true)], "nothing replayed");

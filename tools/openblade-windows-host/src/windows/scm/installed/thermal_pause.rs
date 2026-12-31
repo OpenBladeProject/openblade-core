@@ -89,7 +89,11 @@ impl ThermalPause {
         feature = "service-fan-curve-v1",
         feature = "service-keyboard-driver-mode-v1",
         feature = "service-lighting-restore-v1",
-        all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+        all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"),
+        all(
+            feature = "service-profile-triggers-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        )
     ))]
     pub(super) fn unanswered_jobs(&self) -> u64 {
         self.unanswered_jobs.any()

@@ -326,7 +326,11 @@ client's observation. A getter whose
 exchange did not complete waits 10, 20, 40, 80 and 160 seconds, and after six in
 a row it is not sent again until the next session, power or suspend notice or a
 new device proof: each one keeps its transaction ID out of the pool. Managed
-retries every ten seconds without an end. Five answered getters take three
+retries every ten seconds without an end. A laptop-control getter that the
+[profile triggers](windows-native-thermal-mutation.md#request-driven-reconciliation)
+asked shares this wait and this count: a trigger does not ask before the wait
+ends, and an answer to any request ends it. An explicit request, and the
+user's own profile save, always ask. Five answered getters take three
 reserved pairs per job and return them, so repeated reads burn no ID.
 
 The laptop-control values belong to the verified device: a device that is no
@@ -1886,7 +1890,11 @@ frame stream, the keyboard Driver-mode owner's maintenance and release, and
 the owned HyperBoost exit at Stop, a suspend, a display-off and after the
 cooling pad left.
 A paused lifecycle cause runs once the pause clears, and a paused report's
-reconciliation stays owed for the next report. The fan
+reconciliation stays owed for the next report. With
+`service-profile-triggers-v1` too, the saved function-key mode, Gaming Mode and
+startup animation follow the power source, the application rules, the saved
+profiles and the signed-in user
+([Request-driven reconciliation](windows-native-thermal-mutation.md#request-driven-reconciliation)). The fan
 handback at Stop still runs, unlike managed's: native reaches that firmware
 handoff directly, and its writes touch none of the one-shot controls.
 

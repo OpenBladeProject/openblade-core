@@ -286,6 +286,14 @@ impl Runtime {
         self.lighting.latched()
     }
 
+    /// Whether the status names a lighting write as unconfirmed
+    /// (`Session::unconfirmed`), which is as long as it holds automatic
+    /// lighting back.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(in super::super::super) fn lighting_unconfirmed(&self) -> bool {
+        self.lighting.unconfirmed(self.lighting_generation())
+    }
+
     /// Leaves what a job confirmed for the statuses, and the renderer's
     /// ownership for the next origin step to publish.
     fn show_lighting(&self, reader: &ReadSource, drawn: &Drawn, lit: &Lit) {

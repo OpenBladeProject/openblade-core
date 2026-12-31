@@ -1651,6 +1651,17 @@ impl MailboxSource {
     pub(super) fn confirmed_manual_fans(&self) -> bool {
         matches!(self, Self::Reader(reader) if reader.confirmed_manual_fans())
     }
+    /// `ReadSource::unanswered_jobs`; without a reader, no job ran.
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    pub(super) fn unanswered_jobs(&self) -> u64 {
+        match self {
+            Self::Reader(reader) => reader.unanswered_jobs(),
+            Self::NoReader { .. } => 0,
+        }
+    }
     /// Publishes `lane` in every status the reader projects
     /// (`ReadSource::project_beside_thermal`); without a reader there is no
     /// confirmed state to publish it in.
@@ -3822,6 +3833,7 @@ impl ReadSource {
         let mut status = self.one_shot.borrow_mut();
         for reading in readings {
             status.confirm(*reading);
+            self.controls.answered(*reading);
         }
         *self.one_shot_pause.borrow_mut() = Some(pause);
     }

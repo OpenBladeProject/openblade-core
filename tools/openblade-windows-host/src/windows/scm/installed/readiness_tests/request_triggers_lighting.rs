@@ -24,11 +24,11 @@ const RED: u8 = 200;
 const GREEN: u8 = 71;
 const BLUE: u8 = 1;
 
-fn lighting(red: u8) -> Value {
+pub(super) fn lighting(red: u8) -> Value {
     let color = json!({"red":red,"green":9,"blue":5});
     json!({"effect":1,"color":color,"brightness":10,"parameters":{"kind":"static","color":color},"logoMode":null})
 }
-fn unlit() -> Value {
+pub(super) fn unlit() -> Value {
     let color = json!({"red":0,"green":0,"blue":0});
     json!({"effect":0,"color":color,"brightness":0,"parameters":{"kind":"off"},"logoMode":null})
 }
@@ -52,7 +52,7 @@ fn text(value: &Value) -> String {
         other => other.to_string(),
     }
 }
-fn put_profiles(files: &MemoryFiles, profiles: Value) {
+pub(super) fn put_profiles(files: &MemoryFiles, profiles: Value) {
     let mut document = files.document("profiles.json");
     document["profiles"] = profiles;
     files
@@ -117,7 +117,7 @@ async fn choose(rig: &Rig, n: u8, red: u8, lifetime: u8) {
     let set = lighting_override::set(rig, n, Some(&settings), lifetime).await;
     assert_eq!(set, (1, RENDERED.into()));
 }
-async fn save(rig: &Rig, n: u8, profiles: &Value) -> (i64, String) {
+pub(super) async fn save(rig: &Rig, n: u8, profiles: &Value) -> (i64, String) {
     let payload = text(&update(n, profiles)).into_bytes();
     let saved = rig
         .request_payload("updateProfiles", payload, USER, SID)

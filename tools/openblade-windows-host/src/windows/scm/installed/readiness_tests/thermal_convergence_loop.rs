@@ -31,7 +31,7 @@ const WTS_SESSION_LOCK: u32 = 7;
 /// read, `Some(None)` is an absent file.
 type Journal = Arc<Shared<Option<Option<Vec<u8>>>>>;
 
-fn run_loop(rig: &Rig) -> Journal {
+pub(super) fn run_loop(rig: &Rig) -> Journal {
     glitching(rig).0
 }
 /// `run_loop` with a flag that makes the next journal read, and only that
@@ -52,7 +52,7 @@ fn glitching(rig: &Rig) -> (Journal, Arc<AtomicBool>) {
     (journal, glitch)
 }
 /// Selects thermal policy `policy`; the fixture saves Maintain.
-async fn select(rig: &Rig, policy: u8) {
+pub(super) async fn select(rig: &Rig, policy: u8) {
     let reply = rig
         .request(json!({"operation":"setThermalControlPolicy","version":95,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-0000000000c{policy}"),"policy":policy}))
         .await;
@@ -65,7 +65,7 @@ fn ledger(rig: &Rig) -> Value {
     rig.files.document(LEDGER)["state"].clone()
 }
 /// Another controller changes the preset, which the next reading sees.
-async fn drift(rig: &Rig, n: u8) -> Value {
+pub(super) async fn drift(rig: &Rig, n: u8) -> Value {
     moved(rig, EXTERNAL, 0);
     observe(rig, n).await
 }

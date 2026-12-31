@@ -145,10 +145,21 @@ impl super::Snapshot {
     /// verified device, unblocked writes and fresh direct-control power
     /// context.
     pub(crate) fn one_shot_admitted(&self, setting: Setting) -> bool {
+        self.lists("oneShotLaptopControls", setting)
+    }
+
+    /// Whether the published `hostManagedLaptopControls` name the control of
+    /// `setting`: it is a Session Agent preference and not firmware state.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(crate) fn host_manages(&self, setting: Setting) -> bool {
+        self.lists("hostManagedLaptopControls", setting)
+    }
+
+    fn lists(&self, member: &str, setting: Setting) -> bool {
         let control = OneShotLaptopControl::of(setting).control;
         self.capabilities
             .as_ref()
-            .and_then(|capabilities| capabilities.get("oneShotLaptopControls"))
+            .and_then(|capabilities| capabilities.get(member))
             .and_then(serde_json::Value::as_array)
             .is_some_and(|controls| controls.contains(&serde_json::Value::from(control)))
     }

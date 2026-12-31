@@ -15,7 +15,10 @@
 //! getter that failed. A getter whose exchange did not complete spent a
 //! transaction ID that is never issued again, so it backs off, and after
 //! `FAILURES` in a row it is not asked again until a new admission. Another
-//! getter's slot is untouched. A slot moves on only once its reading was
+//! getter's slot is untouched. The laptop-control step of a reconciliation
+//! (`one_shot::step`) asks through the same slots, so a trigger that repeats
+//! does not ask a silent getter each time; the user's own save asks at once,
+//! and counts the same. A slot moves on only once its reading was
 //! accepted, so one that never reached the status is asked for again.
 //! A device the presence probe withdraws loses its answers, so the next job
 //! reads every one again, as managed's full observation of a returned device
@@ -24,6 +27,8 @@ use super::{ReadAdmission, ReadSource};
 use crate::discovery::performance::{
     Control, ControlQueries, ControlRead, ControlReads, ControlValue,
 };
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+use openblade_protocol::laptop_control::{Readable, Setting};
 use std::{cell::RefCell, time::Duration};
 use tokio::time::Instant;
 
@@ -175,10 +180,7 @@ impl Cadence {
                 )
             });
             if incomplete && asked.queries.sent(control) {
-                let slot = slot(&mut slots[control as usize], asked.admission, now);
-                slot.failures += 1;
-                slot.due = (slot.failures < FAILURES)
-                    .then(|| now + INTERVAL * 2u32.pow(slot.failures - 1));
+                slot(&mut slots[control as usize], asked.admission, now).unanswered(now);
             }
         }
     }
@@ -202,6 +204,29 @@ impl Cadence {
     }
 }
 
+impl Slot {
+    /// Its exchange did not complete at `now`.
+    fn unanswered(&mut self, now: Instant) {
+        self.failures += 1;
+        self.due = (self.failures < FAILURES).then(|| now + INTERVAL * 2u32.pow(self.failures - 1));
+    }
+}
+
+/// What the laptop-control requests ask and learn beside the read job.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+impl Cadence {
+    /// A request read `setting` back: its getter answers again.
+    pub(super) fn answered(&self, setting: Setting) {
+        if let Some(readable) = setting.readable()
+            && let Some(slot) = &mut self.slots.borrow_mut()[of(readable) as usize]
+            && slot.failures > 0
+        {
+            slot.failures = 0;
+            slot.due = Some(Instant::now());
+        }
+    }
+}
+
 /// The slot of `admission`, fresh when it holds another's.
 fn slot(held: &mut Option<Slot>, admission: ReadAdmission, now: Instant) -> &mut Slot {
     if held.is_some_and(|slot| slot.admission != admission) {
@@ -213,6 +238,16 @@ fn slot(held: &mut Option<Slot>, admission: ReadAdmission, now: Instant) -> &mut
         failures: 0,
         answered: false,
     })
+}
+
+/// The getter of a laptop control a request reads.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+fn of(readable: Readable) -> Control {
+    match readable {
+        Readable::StartupAnimation => Control::StartupAnimation,
+        Readable::FunctionKeyPrimary => Control::FunctionKeyPrimary,
+        Readable::GamingMode => Control::GamingMode,
+    }
 }
 
 /// What one accepted read says of `control`: nothing when it was not sent.
@@ -255,19 +290,57 @@ impl ReadSource {
         }
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
         {
-            use openblade_protocol::laptop_control::Readable;
             let mut status = self.one_shot.borrow_mut();
-            for (control, readable) in [
-                (Control::StartupAnimation, Readable::StartupAnimation),
-                (Control::FunctionKeyPrimary, Readable::FunctionKeyPrimary),
-                (Control::GamingMode, Readable::GamingMode),
+            for readable in [
+                Readable::StartupAnimation,
+                Readable::FunctionKeyPrimary,
+                Readable::GamingMode,
             ] {
-                match learned(reads, control) {
+                match learned(reads, of(readable)) {
                     None => {}
                     Some(Some(ControlValue::Setting(setting))) => status.confirm(setting),
                     Some(_) => status.forget(readable),
                 }
             }
+        }
+    }
+
+    /// How many mutation jobs so far ended with a request unanswered
+    /// (`ThermalPause::unanswered_jobs`).
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    pub(in super::super) fn unanswered_jobs(&self) -> u64 {
+        self.thermal_pause.unanswered_jobs()
+    }
+
+    /// Whether the getter of `readable` still waits after exchanges that did
+    /// not complete under the current admission.
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    pub(in super::super) fn control_waits(&self, readable: Readable) -> bool {
+        let now = Instant::now();
+        self.controls.slots.borrow()[of(readable) as usize].is_some_and(|slot| {
+            slot.failures > 0
+                && Some(slot.admission) == self.lease.authorize()
+                && slot.due.is_none_or(|due| now < due)
+        })
+    }
+
+    /// The laptop-control step sent the getter of `readable` and it was not
+    /// answered.
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    pub(in super::super) fn control_unanswered(&self, readable: Readable) {
+        if let Some(admission) = self.lease.authorize() {
+            let now = Instant::now();
+            let mut slots = self.controls.slots.borrow_mut();
+            slot(&mut slots[of(readable) as usize], admission, now).unanswered(now);
         }
     }
 

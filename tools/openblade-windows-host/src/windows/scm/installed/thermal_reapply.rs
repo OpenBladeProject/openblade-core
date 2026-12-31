@@ -323,6 +323,7 @@ impl Runtime {
                     status,
                     mode: thermal_drift::Mode::Overwrite,
                     resume: false,
+                    explicit: false,
                     scope: Some(Arc::new(Drifted {
                         performance: performance && !bridged,
                         fans: targets.contains(&FANS) && !bridged,
