@@ -452,7 +452,7 @@ public sealed class SetupRecordsAsideTests : IDisposable
         Trace.Listeners.Add(log);
         try { await computer.CreatePlatform().RemoveDataAsync(CancellationToken.None); }
         finally { Trace.Listeners.Remove(log); }
-        Assert.Contains($"The damaged records of OpenBlade were not removed. They are in this folder: {kept}.", log.Lines);
+        Assert.Contains($"The damaged records of OpenBlade were kept in this folder: {kept}.", log.Lines);
         Assert.False(Directory.Exists(PrivateMachineData.Anchor));
         Assert.True(Directory.EnumerateFiles(kept, "*", SearchOption.AllDirectories).Any());
     }

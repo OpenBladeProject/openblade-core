@@ -122,7 +122,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             await TakeBackAsync(request, token);
-            throw new SetupRecordsAsideException(SetupStrings.Get("Setup could not turn OpenBlade off, so it did not set the records aside. Nothing was changed. Restart Windows and try again."), cause: failure);
+            throw new SetupRecordsAsideException(SetupStrings.Get("Setup could not turn OpenBlade off, so it did not move the records. Nothing was changed. Restart Windows and try again."), cause: failure);
         }
         await service.StopIfItStopsAsync(token);
         if (window.AskToRestart()) { return RestartNeeded; }
@@ -150,12 +150,12 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         catch (SetupRecordsAsideException refused) when (!refused.MayPass)
         {
             await TakeBackAsync(request, token);
-            throw new SetupRecordsAsideException(refused.Message + " " + SetupStrings.Get("OpenBlade starts with Windows as before."), cause: refused);
+            throw new SetupRecordsAsideException(SetupStrings.Format("{0} OpenBlade starts with Windows as before.", refused.Message), cause: refused);
         }
         catch (SetupRecordsAsideException refused)
         {
-            throw new SetupRecordsAsideException(refused.Message + " " + SetupStrings.Get(ReadNotes().Begun ? "OpenBlade stays off until then."
-                : "OpenBlade stays off until then. To leave the records where they are and turn OpenBlade on again, run an OpenBlade installer."), mayPass: true, refused);
+            throw new SetupRecordsAsideException(SetupStrings.Format(ReadNotes().Begun ? "{0} OpenBlade stays off until then."
+                : "{0} OpenBlade stays off until then. To leave the records where they are and turn OpenBlade on again, run an OpenBlade installer.", refused.Message), mayPass: true, refused);
         }
         await CompleteAsync(kept, token);
         window.ShowMoved(kept);
@@ -210,7 +210,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
     }
 
     private static SetupRecordsAsideException Later(Exception? cause = null) =>
-        new(SetupStrings.Get("Setup could not set the records aside now, because a program is using them. Restart Windows and try again."), mayPass: true, cause);
+        new(SetupStrings.Get("Setup could not move the records now, because a program is using them. Restart Windows and try again."), mayPass: true, cause);
 
     // After the move. A Service whose program was in the store can never start
     // again. A managed one stays off until an installer configures it.
@@ -276,8 +276,8 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
         { Verdict: NativeStoreVerdict.Held } => Later(answer.Error),
         { Verdict: NativeStoreVerdict.Unreadable } => new(SetupStrings.Get("Windows could not read the records, so Setup cannot tell whether they are damaged. Setup did not move them. Restart Windows. If this message returns, check the disk for errors."), cause: answer.Error),
         { Verdict: not NativeStoreVerdict.Damaged } => new(SetupStrings.Get("Setup found no damaged records and did not move anything.")),
-        { FanStop: not NativeFanStopReservation.None } => new(SetupStrings.Get("Fan Stop has not finished, so Setup did not move the records. Restart Windows. If this message returns, report it on GitHub.")),
-        _ when agreed is not null && answer.File != agreed => new(SetupStrings.Get("The records changed since you agreed, so Setup did not move them. Start again if you still want to set them aside.")),
+        { FanStop: not NativeFanStopReservation.None } => new(SetupStrings.Get("The Stop fans feature has not finished, so Setup did not move the records. Restart Windows. If this message returns, report it on GitHub.")),
+        _ when agreed is not null && answer.File != agreed => new(SetupStrings.Get("The records changed since you agreed, so Setup did not move them. Start again if you still want to move them.")),
         _ => null,
     };
 
@@ -327,7 +327,7 @@ internal sealed class SetupRecordsAside(SetupRecordsAsideParts parts)
     internal static void ReportKept(SetupPaths paths)
     {
         foreach (string kept in Directory.Exists(paths.MachineDataRoot) ? Directory.EnumerateDirectories(paths.MachineDataRoot, WindowsNativeEpochFiles.SetAsidePrefix + "*") : [])
-        { Report(SetupStrings.Format("The damaged records of OpenBlade were not removed. They are in this folder: {0}.", kept)); }
+        { Report(SetupStrings.Format("The damaged records of OpenBlade were kept in this folder: {0}.", kept)); }
     }
 
     // The graphical installer keeps only the log.

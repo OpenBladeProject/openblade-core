@@ -135,7 +135,7 @@ public sealed class SetupFailureDetailsTests
         foreach (string english in (string[])[
             "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.",
             "Setup has not finished setting aside the damaged records of another OpenBlade version. Nothing was changed. Run this installer again.",
-            "Setup could not set the records aside now, because a program is using them. Restart Windows and try again.",
+            "Setup could not move the records now, because a program is using them. Restart Windows and try again.",
             "OpenBlade is still running, so Setup did not move the records. Restart Windows and try again.",
             "The records were moved, but Setup could not finish. Restart Windows and try again.",
             "This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again.",

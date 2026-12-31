@@ -88,14 +88,14 @@ Do you want to continue?</value>
   <data name="Set damaged records aside" xml:space="preserve">
     <value>Set damaged records aside</value>
   </data>
-  <data name="OpenBlade cannot read its records of what it last changed on this laptop. The file {0} is damaged.&#xA;&#xA;If a newer OpenBlade version exists, install that first.&#xA;&#xA;If you continue, OpenBlade stops until you restart Windows and start this step again. It then moves the records to a separate folder and keeps them. Your profiles stay.&#xA;&#xA;Afterwards OpenBlade does not know how the fans, charge limit and other settings were left. It changes nothing until you do. Check the fans first. Do not install an older OpenBlade version afterwards.&#xA;&#xA;Do you want to continue?" xml:space="preserve">
-    <value>OpenBlade cannot read its records of what it last changed on this laptop. The file {0} is damaged.&#xA;&#xA;If a newer OpenBlade version exists, install that first.&#xA;&#xA;If you continue, OpenBlade stops until you restart Windows and start this step again. It then moves the records to a separate folder and keeps them. Your profiles stay.&#xA;&#xA;Afterwards OpenBlade does not know how the fans, charge limit and other settings were left. It changes nothing until you do. Check the fans first. Do not install an older OpenBlade version afterwards.&#xA;&#xA;Do you want to continue?</value>
+  <data name="OpenBlade cannot read its records of what it last changed on this laptop. The file {0} is damaged.&#xA;&#xA;If a newer OpenBlade version exists, install that first.&#xA;&#xA;If you continue, OpenBlade stops until you restart Windows and start this step again. Setup then moves the records to a separate folder and keeps them. Nothing is deleted, and your profiles stay. To turn OpenBlade on again after that, run the newest OpenBlade installer.&#xA;&#xA;Afterwards OpenBlade does not know how the fans, charge limit and other settings were left. It changes nothing until you tell it to. When it is on again, check the fans first. Do not install an older OpenBlade version afterwards.&#xA;&#xA;Do you want to continue?" xml:space="preserve">
+    <value>OpenBlade cannot read its records of what it last changed on this laptop. The file {0} is damaged.&#xA;&#xA;If a newer OpenBlade version exists, install that first.&#xA;&#xA;If you continue, OpenBlade stops until you restart Windows and start this step again. Setup then moves the records to a separate folder and keeps them. Nothing is deleted, and your profiles stay. To turn OpenBlade on again after that, run the newest OpenBlade installer.&#xA;&#xA;Afterwards OpenBlade does not know how the fans, charge limit and other settings were left. It changes nothing until you tell it to. When it is on again, check the fans first. Do not install an older OpenBlade version afterwards.&#xA;&#xA;Do you want to continue?</value>
   </data>
-  <data name="OpenBlade is off. Restart Windows now. Choose Restart, not Shut down. Then start this step again.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
-    <value>OpenBlade is off. Restart Windows now. Choose Restart, not Shut down. Then start this step again.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel.</value>
+  <data name="OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. After that, start this step again.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel." xml:space="preserve">
+    <value>OpenBlade is off. Choose OK, then restart Windows. Use Restart, not Shut down. After that, start this step again.&#xA;&#xA;To leave the records where they are and turn OpenBlade on again, choose Cancel.</value>
   </data>
-  <data name="Windows has restarted. Setup can now move the damaged records to a separate folder and keep them.&#xA;&#xA;Afterwards OpenBlade changes nothing on this laptop until you do. Check the fans first.&#xA;&#xA;Do you want to move the records?" xml:space="preserve">
-    <value>Windows has restarted. Setup can now move the damaged records to a separate folder and keep them.&#xA;&#xA;Afterwards OpenBlade changes nothing on this laptop until you do. Check the fans first.&#xA;&#xA;Do you want to move the records?</value>
+  <data name="Windows has restarted. Setup can now move the damaged records to a separate folder and keep them. Nothing is deleted.&#xA;&#xA;Afterwards OpenBlade changes nothing on this laptop until you tell it to. When it is on again, check the fans first.&#xA;&#xA;Do you want to move the records?" xml:space="preserve">
+    <value>Windows has restarted. Setup can now move the damaged records to a separate folder and keep them. Nothing is deleted.&#xA;&#xA;Afterwards OpenBlade changes nothing on this laptop until you tell it to. When it is on again, check the fans first.&#xA;&#xA;Do you want to move the records?</value>
   </data>
   <data name="The damaged records are now in this folder:&#xA;{0}&#xA;&#xA;Nothing was deleted.&#xA;&#xA;OpenBlade is still off. To use it again, run the newest OpenBlade installer. Do not install an older version." xml:space="preserve">
     <value>The damaged records are now in this folder:&#xA;{0}&#xA;&#xA;Nothing was deleted.&#xA;&#xA;OpenBlade is still off. To use it again, run the newest OpenBlade installer. Do not install an older version.</value>
@@ -103,20 +103,20 @@ Do you want to continue?</value>
   <data name="The records were not moved. OpenBlade starts with Windows as before." xml:space="preserve">
     <value>The records were not moved. OpenBlade starts with Windows as before.</value>
   </data>
-  <data name="OpenBlade starts with Windows as before." xml:space="preserve">
-    <value>OpenBlade starts with Windows as before.</value>
+  <data name="{0} OpenBlade starts with Windows as before." xml:space="preserve">
+    <value>{0} OpenBlade starts with Windows as before.</value>
   </data>
-  <data name="OpenBlade stays off until then." xml:space="preserve">
-    <value>OpenBlade stays off until then.</value>
+  <data name="{0} OpenBlade stays off until then." xml:space="preserve">
+    <value>{0} OpenBlade stays off until then.</value>
   </data>
-  <data name="OpenBlade stays off until then. To leave the records where they are and turn OpenBlade on again, run an OpenBlade installer." xml:space="preserve">
-    <value>OpenBlade stays off until then. To leave the records where they are and turn OpenBlade on again, run an OpenBlade installer.</value>
+  <data name="{0} OpenBlade stays off until then. To leave the records where they are and turn OpenBlade on again, run an OpenBlade installer." xml:space="preserve">
+    <value>{0} OpenBlade stays off until then. To leave the records where they are and turn OpenBlade on again, run an OpenBlade installer.</value>
   </data>
   <data name="Setup does not know the start type of the OpenBlade service. Nothing was changed. Run an OpenBlade installer first." xml:space="preserve">
     <value>Setup does not know the start type of the OpenBlade service. Nothing was changed. Run an OpenBlade installer first.</value>
   </data>
-  <data name="Setup could not turn OpenBlade off, so it did not set the records aside. Nothing was changed. Restart Windows and try again." xml:space="preserve">
-    <value>Setup could not turn OpenBlade off, so it did not set the records aside. Nothing was changed. Restart Windows and try again.</value>
+  <data name="Setup could not turn OpenBlade off, so it did not move the records. Nothing was changed. Restart Windows and try again." xml:space="preserve">
+    <value>Setup could not turn OpenBlade off, so it did not move the records. Nothing was changed. Restart Windows and try again.</value>
   </data>
   <data name="The records were not moved, but Setup could not turn OpenBlade on again. Run this installer again. If this message returns, open Windows Services and set the startup type of &quot;OpenBlade Service&quot; to Automatic." xml:space="preserve">
     <value>The records were not moved, but Setup could not turn OpenBlade on again. Run this installer again. If this message returns, open Windows Services and set the startup type of "OpenBlade Service" to Automatic.</value>
@@ -124,8 +124,8 @@ Do you want to continue?</value>
   <data name="The damaged records of OpenBlade are now in this folder: {0}. Nothing was deleted." xml:space="preserve">
     <value>The damaged records of OpenBlade are now in this folder: {0}. Nothing was deleted.</value>
   </data>
-  <data name="The damaged records of OpenBlade were not removed. They are in this folder: {0}." xml:space="preserve">
-    <value>The damaged records of OpenBlade were not removed. They are in this folder: {0}.</value>
+  <data name="The damaged records of OpenBlade were kept in this folder: {0}." xml:space="preserve">
+    <value>The damaged records of OpenBlade were kept in this folder: {0}.</value>
   </data>
   <data name="The records were moved, but Setup could not finish. Restart Windows and try again." xml:space="preserve">
     <value>The records were moved, but Setup could not finish. Restart Windows and try again.</value>
@@ -133,8 +133,8 @@ Do you want to continue?</value>
   <data name="Setup could not move this record: {0}. The records that were moved already are safe. Restart Windows and try again." xml:space="preserve">
     <value>Setup could not move this record: {0}. The records that were moved already are safe. Restart Windows and try again.</value>
   </data>
-  <data name="Setup could not set the records aside now, because a program is using them. Restart Windows and try again." xml:space="preserve">
-    <value>Setup could not set the records aside now, because a program is using them. Restart Windows and try again.</value>
+  <data name="Setup could not move the records now, because a program is using them. Restart Windows and try again." xml:space="preserve">
+    <value>Setup could not move the records now, because a program is using them. Restart Windows and try again.</value>
   </data>
   <data name="OpenBlade is still running, so Setup did not move the records. Restart Windows and try again." xml:space="preserve">
     <value>OpenBlade is still running, so Setup did not move the records. Restart Windows and try again.</value>
@@ -154,11 +154,11 @@ Do you want to continue?</value>
   <data name="Setup found no damaged records and did not move anything." xml:space="preserve">
     <value>Setup found no damaged records and did not move anything.</value>
   </data>
-  <data name="Fan Stop has not finished, so Setup did not move the records. Restart Windows. If this message returns, report it on GitHub." xml:space="preserve">
-    <value>Fan Stop has not finished, so Setup did not move the records. Restart Windows. If this message returns, report it on GitHub.</value>
+  <data name="The Stop fans feature has not finished, so Setup did not move the records. Restart Windows. If this message returns, report it on GitHub." xml:space="preserve">
+    <value>The Stop fans feature has not finished, so Setup did not move the records. Restart Windows. If this message returns, report it on GitHub.</value>
   </data>
-  <data name="The records changed since you agreed, so Setup did not move them. Start again if you still want to set them aside." xml:space="preserve">
-    <value>The records changed since you agreed, so Setup did not move them. Start again if you still want to set them aside.</value>
+  <data name="The records changed since you agreed, so Setup did not move them. Start again if you still want to move them." xml:space="preserve">
+    <value>The records changed since you agreed, so Setup did not move them. Start again if you still want to move them.</value>
   </data>
   <data name="OpenBlade {0} was installed on this computer, and this installer is older. Setup did not move the records. Use the newest OpenBlade installer." xml:space="preserve">
     <value>OpenBlade {0} was installed on this computer, and this installer is older. Setup did not move the records. Use the newest OpenBlade installer.</value>
