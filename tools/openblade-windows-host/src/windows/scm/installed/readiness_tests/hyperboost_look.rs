@@ -1,11 +1,9 @@
 //! HyperBoost whose open row a look closed (`fan::settlement`): an entry it
 //! proved leaves at every boundary as a confirmed one does, unless a reading
-//! since the entry showed the laptop out of HyperBoost, and an exit that
-//! stopped at the Balanced it writes before a battery mode closes there.
+//! since the entry showed the laptop out of HyperBoost, which leaves it to the
+//! user, and an exit that stopped at the Balanced it writes before a battery mode closes there.
 use super::*;
 
-/// The request `entered` and `unread_entry` send.
-const ENTRY: &str = "aaaaaaaa-bbbb-cccc-eeee-000000000001";
 /// An entry whose setters were all acknowledged and whose final read got no
 /// reply. Every reading before it showed another mode.
 async fn unread_entry() -> Rig {
@@ -102,6 +100,23 @@ async fn an_entry_a_look_proved_is_left_as_a_confirmed_one() {
     }
 }
 
+/// An entry a look proved, which the laptop then left outside OpenBlade, is
+/// settled as a confirmed one is: the store stays usable.
+#[tokio::test]
+async fn an_entry_a_look_proved_is_settled_once_the_laptop_left_it() {
+    for looked in [false, true] {
+        let rig = entered(looked).await;
+        let rows = journal(&rig).len();
+        rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+        suspend(&rig);
+        exit_for_suspend(&rig).await;
+        assert_eq!(rows_after(&rig, rows), UNOWNED[1..], "{looked}");
+        assert!(!owns(&rig) && !pending(&rig), "{looked}");
+        assert!(!rig.storage.pending(), "{looked}");
+        stop(&rig).await.unwrap();
+    }
+}
+
 /// The journal of a process whose look proved the entry names the owner to
 /// the next one, whose own Stop leaves HyperBoost.
 #[tokio::test]
@@ -143,9 +158,9 @@ const CROSSED: &[Option<(&str, Change)>] = &[
 ];
 
 /// HyperBoost that appears after a reading showed the laptop out of it may be
-/// somebody else's, so a look makes no owner of it: the row stays open, says
-/// so, and no boundary leaves it (`Tracker::left_since_submission`). Once it is
-/// off the row closes and nothing was owned.
+/// somebody else's, so a look makes no owner of it: the row closes with the end
+/// of the ownership it would name, no boundary, no Stop and no later process
+/// leaves that HyperBoost, and the user can (`Tracker::left_since_submission`).
 #[tokio::test]
 async fn an_entry_read_as_off_in_between_makes_no_owner() {
     for seen in [
@@ -190,14 +205,11 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
             }
             left_open(&rig, 4);
             show(SELECTOR_HYPERBOOST);
+            let rows = journal(&rig).len();
             look_again(&rig).await;
-            left_open(&rig, 4);
-            assert!(!owns(&rig), "{seen:?}");
-            let reason = rig.storage.pending_reason().unwrap();
-            assert!(
-                reason.contains("HyperBoost is on, but OpenBlade cannot tell"),
-                "{seen:?}: {reason}"
-            );
+            assert_eq!(rows_after(&rig, rows), UNOWNED, "{seen:?}");
+            assert!(!pending(&rig) && !owns(&rig), "{seen:?}");
+            assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
             let (from, rows) = (sent(&rig), journal(&rig).len());
             if let Some((boundary, cross)) = crossed {
                 let case = format!("{seen:?}, {boundary}");
@@ -206,23 +218,199 @@ async fn an_entry_read_as_off_in_between_makes_no_owner() {
                 cross(&rig);
                 super::settlement::ticks(&rig).await;
                 assert_eq!(journal(&rig).len(), rows, "{case}");
-                // Neither does the Stop: the row stays open for the next start.
-                let _ = stop(&rig).await;
+                stop(&rig).await.unwrap();
                 assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{case}");
                 assert_eq!(journal(&rig).len(), rows, "{case}");
                 assert!(!owns(&rig), "{case}");
+                // The next process finds it on and leaves it, too.
+                let next = restarted_at(rig.files.clone(), SELECTOR_HYPERBOOST).await;
+                super::settlement::ticks(&next).await;
+                assert!(!owns(&next) && !pending(&next), "{case}");
+                let from = sent(&next);
+                stop(&next).await.unwrap();
+                assert_eq!(mode_setters(&next, from), Vec::<Vec<u8>>::new(), "{case}");
+                assert_eq!(selectors(&next), [SELECTOR_HYPERBOOST; 2], "{case}");
             } else {
-                show(SELECTOR_PERFORMANCE);
-                look_again(&rig).await;
-                let last = journal(&rig).pop().unwrap();
-                assert_eq!(
-                    (&last["request"], &last["progress"]),
-                    (&json!(ENTRY), &json!(90))
-                );
+                // The user's own exit, as from any HyperBoost.
+                let out = hyperboost(&rig, 9, false).await;
+                assert_eq!(out["result"]["status"], 1, "{seen:?}: {out}");
+                assert_eq!(selectors(&rig), [SELECTOR_PERFORMANCE; 2], "{seen:?}");
                 assert!(!pending(&rig) && !owns(&rig), "{seen:?}");
+                continue;
             }
             assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new(), "{seen:?}");
         }
+    }
+}
+/// The rows that close such an entry: its Reconciled one, and an end of the
+/// ownership it names.
+const UNOWNED: [(i64, u64); 3] = [(100, 90), (100, 0), (100, 6)];
+/// An acknowledged entry, a reading out of HyperBoost, then HyperBoost.
+async fn contradicted() -> Rig {
+    let rig = unread_entry().await;
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+    observed(&rig, 1).await;
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_HYPERBOOST; 2];
+    rig
+}
+
+/// Two fans that differ are no state of the laptop's: an entry in the middle of
+/// its work reads like that, and nobody left it. The final read, a status
+/// reading and either reading of a look do not count then.
+#[tokio::test]
+async fn fans_that_differ_are_no_reading_out_of_hyperboost() {
+    const MIXED: [[u8; 2]; 2] = [[SELECTOR_HYPERBOOST, 0], [SELECTOR_BALANCED, 0]];
+    // The channels an entry reads before its final read.
+    let before = {
+        let rig = applied_game().await;
+        let from = sent(&rig);
+        assert_eq!(hyperboost(&rig, 1, true).await["result"]["status"], 1);
+        let state = rig.port.state.lock().unwrap();
+        let read = state.sent[from..]
+            .iter()
+            .filter(|s| (s.0, s.1) == (13, 0x82));
+        read.count() - 2
+    };
+    for seen in [
+        Seen::FinalRead,
+        Seen::Status,
+        Seen::Look,
+        Seen::FirstOfALook,
+    ] {
+        let rig = if let Seen::FinalRead = seen {
+            let rig = applied_game().await;
+            cleanup(&rig);
+            {
+                let mut state = rig.port.state.lock().unwrap();
+                let selector = state.selectors[0];
+                state.zone_replies = vec![[selector, 0]; before].into();
+                state.zone_replies.extend(MIXED);
+            }
+            let out = hyperboost(&rig, 1, true).await;
+            assert_eq!(out["result"]["status"], 2, "{out}");
+            left_open(&rig, 4);
+            rig
+        } else {
+            unread_entry().await
+        };
+        match seen {
+            Seen::FinalRead => {}
+            Seen::Status => {
+                rig.port.state.lock().unwrap().zone_replies = MIXED.into();
+                rig.request(json!({"operation":"observeState","version":95,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+                    .await;
+            }
+            Seen::Look => {
+                rig.port.state.lock().unwrap().zone_replies = [MIXED, MIXED].concat().into();
+                look(&rig).await;
+            }
+            Seen::FirstOfALook => {
+                rig.port.state.lock().unwrap().zone_replies = MIXED.into();
+                look(&rig).await;
+            }
+        }
+        assert!(rig.port.state.lock().unwrap().zone_replies.is_empty());
+        left_open(&rig, 4);
+        look_again(&rig).await;
+        assert_eq!(journal(&rig).last().unwrap()["progress"], 90, "{seen:?}");
+        assert!(owns(&rig) && !pending(&rig), "{seen:?}");
+        stop(&rig).await.unwrap();
+        assert_ne!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{seen:?}");
+    }
+}
+
+/// The three rows are one append, so a process that ends at any byte of it
+/// leaves the open row or no owner, never a row that names one: a cut stage is
+/// beside the journal it did not replace, and no reader takes a cut row. A
+/// failed append leaves the same open row.
+#[tokio::test]
+async fn an_unowned_entry_closes_in_one_append() {
+    use crate::installed::readiness::ownership::durable::fixture::OwnerRoot;
+    const JOURNAL: &str = "thermal-mutation.journal";
+    let read = |rig: &Rig| rig.files.read(JOURNAL).unwrap().unwrap();
+    let rig = contradicted().await;
+    let open = read(&rig);
+    // Any last row but the settlement's would be another append.
+    rig.files.fail_row.store(6, Ordering::Release);
+    look_again(&rig).await;
+    assert_eq!(read(&rig), open);
+    assert!(rig.storage.pending() && pending(&rig) && !owns(&rig));
+    let rig = contradicted().await;
+    let open = read(&rig);
+    look_again(&rig).await;
+    let closed = read(&rig);
+    let reserved = rig.files.last_reservation.load(Ordering::Acquire);
+    assert!(reserved >= closed.len(), "{reserved}");
+    assert!(closed.starts_with(&open));
+    let mut ends = Vec::new();
+    for cut in open.len()..=closed.len() {
+        let bytes = &closed[..cut];
+        match crate::thermal_history::hyperboost_owned(bytes) {
+            Ok(_) => ends.push(cut),
+            Err(_) => assert_ne!(bytes.last(), Some(&b'\n'), "{cut}"),
+        }
+        let files = MemoryFiles::default();
+        let mut stored = files.bytes.lock().unwrap();
+        stored.insert(JOURNAL.into(), open.clone());
+        stored.insert(format!("{JOURNAL}.pending"), bytes.to_vec());
+        drop(stored);
+        assert!(Storage::open(Box::new(files), SID).is_err(), "{cut}");
+    }
+    assert_eq!(ends.len(), 4);
+    // The owner store on files takes them as one append.
+    let root = OwnerRoot::new("hyperboost-unowned");
+    let mut store = root.store().unwrap();
+    let run = crate::installed::readiness::tests::mutation::run_of(&[7; 32]);
+    store.activate_injected(run).unwrap();
+    store.journal_replace(None, &open).unwrap();
+    store.journal_replace(Some(&open), &closed).unwrap();
+    assert_eq!(store.journal_read(false).unwrap().unwrap(), closed);
+    store.retire_unhurried().unwrap();
+}
+
+/// Without room the row stays open and says why; a live charge's room is not
+/// for these rows. The entry reserved more, so only a test meets this.
+#[tokio::test]
+async fn an_unowned_entry_without_room_stays_open() {
+    let rig = contradicted().await;
+    let rows = journal(&rig).len();
+    rig.storage
+        .reserve_for_tests(crate::thermal_history::SEGMENT);
+    look_again(&rig).await;
+    assert_eq!(journal(&rig).len(), rows);
+    let reason = rig.storage.pending_reason().unwrap();
+    assert!(
+        reason.contains("HyperBoost is on, but OpenBlade cannot tell"),
+        "{reason}"
+    );
+    rig.storage.reserve_for_tests(0);
+    look_again(&rig).await;
+    assert_eq!(rows_after(&rig, rows), UNOWNED);
+}
+
+/// A Stop that comes as the look reads its last reply: the look writes nothing,
+/// and the Stop's own look closes the row and sends no setter.
+#[tokio::test]
+async fn a_stop_during_the_look_leaves_unowned_hyperboost_on() {
+    for during in [false, true] {
+        let rig = contradicted().await;
+        let (from, rows) = (sent(&rig), journal(&rig).len());
+        if during {
+            let origin = rig.origin.clone();
+            rig.port.state.lock().unwrap().on_reply = Some(Arc::new(move |sent| {
+                if sent == from + 4 {
+                    origin.stop();
+                }
+            }));
+            look_again(&rig).await;
+            rig.port.state.lock().unwrap().on_reply = None;
+            assert_eq!((sent(&rig), journal(&rig).len()), (from + 4, rows));
+        }
+        stop(&rig).await.unwrap();
+        assert_eq!(rows_after(&rig, rows), UNOWNED, "{during}");
+        assert_eq!(mode_setters(&rig, from), Vec::<Vec<u8>>::new());
+        assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+        assert!(!pending(&rig) && !owns(&rig));
     }
 }
 

@@ -427,25 +427,43 @@ mod hyperboost {
         }
     }
 
+    /// A controller may have turned on what an acknowledged entry finds, so the
+    /// row closes with an end of the ownership it names.
     #[tokio::test]
-    async fn an_unacknowledged_or_contested_entry_owns_nothing() {
-        for n in [Some(1), Some(2), None] {
-            let rig = entry(n).await;
+    async fn a_contested_entry_closes_without_an_owner() {
+        let rig = entry(None).await;
+        rig.custody.controller.store(true, Ordering::Release);
+        look(&rig).await;
+        rig.custody.controller.store(false, Ordering::Release);
+        assert!(rig.storage.pending());
+        fans(&rig, [HYPERBOOST; 2], [0; 2]);
+        look_again(&rig).await;
+        let rows: Vec<Value> = fan_rows(&rig)[4..].to_vec();
+        let rows: Vec<u64> = rows
+            .iter()
+            .map(|r| r["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(rows, [4, 90, 0, 6]);
+        assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
+        let out = switch(&rig, 2, false).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        rig.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_unacknowledged_entry_owns_nothing() {
+        for n in [1, 2] {
+            let rig = entry(Some(n)).await;
             let rows = fan_rows(&rig);
-            if n.is_none() {
-                rig.custody.controller.store(true, Ordering::Release);
-                look(&rig).await;
-                rig.custody.controller.store(false, Ordering::Release);
-            }
             fans(&rig, [HYPERBOOST; 2], [0; 2]);
             look_again(&rig).await;
-            assert_eq!(fan_rows(&rig), rows, "{n:?}");
+            assert_eq!(fan_rows(&rig), rows, "{n}");
             assert!(reason(&rig).ends_with(UNOWNED), "{}", reason(&rig));
-            assert!(!rig.storage.owns_hyperboost(), "{n:?}");
+            assert!(!rig.storage.owns_hyperboost(), "{n}");
             // Off again, the entry left nothing.
             fans(&rig, [BALANCED; 2], [0; 2]);
             look_again(&rig).await;
-            assert_eq!(last(&rig)["progress"], 90, "{n:?}");
+            assert_eq!(last(&rig)["progress"], 90, "{n}");
             assert!(!rig.storage.pending() && !rig.storage.owns_hyperboost());
             rig.stop().await;
         }
