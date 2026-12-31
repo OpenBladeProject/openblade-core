@@ -43,6 +43,7 @@ internal static class ManagedMailboxStartup
             catch (Exception error) when (!NativeCustodyAdmission.IsContention(error)
                 && (error is IOException or InvalidDataException or UnauthorizedAccessException
                 or System.Security.Cryptography.CryptographicException
+                or System.ComponentModel.Win32Exception
                 or System.Text.Json.JsonException or FormatException || native.PackageTrust.IsAuthenticationFailure(error)))
             { System.Diagnostics.Trace.TraceWarning("Optional managed mailbox enrollment unavailable: {0}", error.Message); }
             if (run is null) { ordinary = unenrolled(native); }

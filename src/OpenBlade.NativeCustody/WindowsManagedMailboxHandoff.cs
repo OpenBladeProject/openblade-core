@@ -182,8 +182,14 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
     {
         string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenBlade");
         if (!IsEnrolledImage) { throw new IOException("Managed handoff requires its installed Service image."); }
-        var files = OpenOptionalStorage(native);
-        if (files is null) { return null; }
+        return OpenOptionalStorage(native) is { } files
+            ? Start(files, native, incoming, package => package.AuthenticateLoadedService(directory)) : null;
+    }
+
+    // Takes ownership of files. `authenticate` proves that a package holds the running Service.
+    internal static WindowsManagedMailboxRun? Start(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
+        IAuthenticatedManagedPackage? incoming, Func<IAuthenticatedManagedPackage, ManagedServiceBuildIdentity> authenticate)
+    {
         FileStream? exclusion = null;
         IAuthenticatedManagedPackage? authenticated = null;
         try
@@ -191,12 +197,12 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
             exclusion = AcquireRunExclusion(files, native);
             if (incoming is not null)
             {
-                _ = incoming.AuthenticateLoadedService(directory);
+                _ = authenticate(incoming);
                 incoming.Preserve(files);
             }
             authenticated = OpenSelectedBuild(files, native);
             if (authenticated is null) { exclusion.Dispose(); files.Dispose(); return null; }
-            var identity = authenticated.AuthenticateLoadedService(directory);
+            var identity = authenticate(authenticated);
             using var process = Process.GetCurrentProcess();
             var record = new ManagedMailboxRun(Guid.NewGuid().ToString("N"), process.Id.ToString(CultureInfo.InvariantCulture) + ":" + process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(CultureInfo.InvariantCulture), identity.Executable, identity.Closure, identity.Module);
             var binding = new ManagedMailboxBuildBinding(NativeCanonical.Digest(record.Encode()), authenticated.Installation,
@@ -208,15 +214,8 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
 
     // The preserved build selection names the cached upgrade a run enrolls
     // with. Only the custody's trust domain can authenticate that package.
-    internal static IAuthenticatedManagedPackage? OpenSelectedBuild(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native)
-    {
-        string selection = Path.Combine(files.Root, "build-current.bin");
-        try { _ = File.GetAttributes(selection); }
-        catch (FileNotFoundException) { return null; }
-        using var selected = files.OpenFile(selection);
-        var f = NativeCanonical.ParseLines(WindowsNativeEpochFiles.ReadBounded(selected), "OpenBlade.ManagedMailboxBuildSelection.v1", 2);
-        return native.PackageTrust.OpenCachedManaged(files, f[0]);
-    }
+    internal static IAuthenticatedManagedPackage? OpenSelectedBuild(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native) =>
+        ManagedMailboxKeptPackages.Selected(files) is { } digest ? native.PackageTrust.OpenCachedManaged(files, digest) : null;
 
     private static FileStream AcquireRunExclusion(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody? native = null)
     {

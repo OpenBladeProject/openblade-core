@@ -8,8 +8,8 @@ namespace OpenBlade.NativeCustody;
 // Native custody authenticates packages only through an injected trust domain.
 // This assembly names both domains and holds the Release domain's built-in key
 // list, which is empty. The Release authenticator lives in OpenBlade.NativePackages
-// and the LocalDev one in OpenBlade.Deployment. A release build still uses the
-// refusing one.
+// and the LocalDev one in OpenBlade.Deployment. A release build uses the
+// refusing one as long as that list is empty.
 
 // A native package whose signed release a trust domain authenticated.
 [SupportedOSPlatform("windows")]

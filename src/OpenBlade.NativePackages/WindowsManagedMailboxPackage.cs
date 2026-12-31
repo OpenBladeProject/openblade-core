@@ -14,25 +14,27 @@ namespace OpenBlade.NativePackages;
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackage
 {
-    private readonly FileStream package;
+    private readonly Stream package;
     private readonly IDisposable leases;
     private readonly NativeVerifiedRelease release;
     private readonly byte[] manifest, signature;
     private readonly ImmutableArray<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> declarations;
     private readonly List<IDisposable> installed = [];
+    private const string PackageFile = "package.exe", ManifestFile = "release.json", SignatureFile = "release.sig";
+    private const string MarkerHeader = "OpenBlade.ManagedMailboxPackage.v1";
     internal OpenBladeVerifiedRelease Release => release.Verified;
     public string PackageDigest => release.Manifest.InstallerSha256;
     public string Installation => release.Manifest.InstallationId.ToString("N");
     public string EnrollmentDigest => NativeCanonical.Digest(release.Projection);
     public byte[] VerificationProjection => (byte[])release.Projection.Clone();
 
-    private WindowsManagedMailboxPackage(FileStream package, IDisposable leases, byte[] manifest, byte[] signature,
+    private WindowsManagedMailboxPackage(Stream package, IDisposable leases, byte[] manifest, byte[] signature,
         NativeVerifiedRelease release, ImmutableArray<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> declarations)
     { this.package = package; this.leases = leases; this.manifest = manifest; this.signature = signature; this.release = release; this.declarations = declarations; }
 
     // Takes ownership of the package and the leases. `verify` is the trust
     // domain's own check of the signed manifest, before any other byte is read.
-    internal static async Task<WindowsManagedMailboxPackage> OpenAsync(FileStream package, IDisposable leases,
+    internal static async Task<WindowsManagedMailboxPackage> OpenAsync(Stream package, IDisposable leases,
         byte[] manifest, byte[] signature, Func<NativeVerifiedRelease> verify, CancellationToken token)
     {
         try
@@ -48,7 +50,10 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
     }
 
     public ManagedServiceBuildIdentity AuthenticateInstalled(string directory) =>
-        AuthenticateCore(WindowsNativeEpochFiles.OpenProtected(directory)).Identity;
+        AuthenticateInstalled(WindowsNativeEpochFiles.OpenProtected(directory));
+
+    // Takes ownership of the installation's view, until ReleaseInstalledPins.
+    internal ManagedServiceBuildIdentity AuthenticateInstalled(WindowsNativeEpochFiles installation) => AuthenticateCore(installation).Identity;
 
     // Also proves that the running Service loaded exactly that closure. It compares
     // each loaded assembly's file origin, which only the framework-dependent Service
@@ -77,10 +82,6 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
         }
         return identity;
     }
-
-#if OPENBLADE_NATIVE_PACKAGE_TESTS
-    internal ManagedServiceBuildIdentity AuthenticateFixture(WindowsNativeEpochFiles files) => AuthenticateCore(files).Identity;
-#endif
 
     private (ManagedServiceBuildIdentity Identity, IReadOnlyCollection<string> Closure, Guid Module) AuthenticateCore(WindowsNativeEpochFiles files)
     {
@@ -159,44 +160,67 @@ internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackag
 
     public void Preserve(WindowsNativeEpochFiles files)
     {
-        string directory = Path.Combine(files.Root, "build-" + PackageDigest);
-        if (!WindowsNativeEpochFiles.IsPresentDirectory(directory))
+        string directory = ManagedMailboxKeptPackages.DirectoryOf(files, PackageDigest);
+        if (!IsKeptWhole(files, directory))
         {
-            files.CreateDirectoryOnce(directory);
+            files.CompleteDirectoryOnce(directory);
             using var pinned = files.RetainDirectory(directory);
+            files.EmptyDirectory(directory, ManagedMailboxKeptPackages.Marker);
             package.Position = 0;
-            files.WriteEvidence(Path.Combine(directory, "package.exe"), package);
-            files.Publish(Path.Combine(directory, "release.json"), manifest);
+            files.WriteEvidence(Path.Combine(directory, PackageFile), package);
+            files.Publish(Path.Combine(directory, ManifestFile), manifest);
             using var bytes = new MemoryStream(signature, false);
-            files.WriteEvidence(Path.Combine(directory, "release.sig"), bytes);
-            files.Publish(Path.Combine(directory, "verified.bin"), CacheBinding());
+            files.WriteEvidence(Path.Combine(directory, SignatureFile), bytes);
+            files.Publish(Path.Combine(directory, ManagedMailboxKeptPackages.Marker), CacheBinding(NativeCanonical.Digest(signature)));
         }
-        using var marker = files.OpenFile(Path.Combine(directory, "verified.bin"));
-        WindowsNativeEpochFiles.RequireExact(marker, CacheBinding());
-        files.Publish(Path.Combine(files.Root, "build-current.bin"), NativeCanonical.Lines("OpenBlade.ManagedMailboxBuildSelection.v1", PackageDigest), replace: true);
+        ManagedMailboxKeptPackages.Select(files, PackageDigest);
     }
-    private byte[] CacheBinding() => NativeCanonical.Lines("OpenBlade.ManagedMailboxPackage.v1", Installation, PackageDigest,
-        NativeCanonical.Digest(manifest), NativeCanonical.Digest(signature), EnrollmentDigest);
+
+    // The marker is written last. Without it, or with a file that does not match it, the folder is written again: a power
+    // loss or a full disk left it, or the disk damaged it. A release is known by its manifest, so the kept signature may
+    // have other bytes: one manifest has more than one valid signature, and OpenCached checks the kept one. A folder of
+    // another manifest or enrollment is never replaced, because a kept record may need it.
+    private bool IsKeptWhole(WindowsNativeEpochFiles files, string directory)
+    {
+        string marker = Path.Combine(directory, ManagedMailboxKeptPackages.Marker);
+        if (!WindowsNativeEpochFiles.Present(marker)) { return false; }
+        byte[] kept;
+        using (var file = files.OpenFile(marker)) { kept = WindowsNativeEpochFiles.ReadBounded(file); }
+        string keptSignature = NativeCanonical.ParseLines(kept, MarkerHeader, 6)[3];
+        if (!kept.AsSpan().SequenceEqual(CacheBinding(keptSignature)))
+        { throw new IOException("The kept managed package belongs to another release."); }
+        return Matches(ManifestFile, NativeCanonical.Digest(manifest)) && Matches(SignatureFile, keptSignature) && Matches(PackageFile, PackageDigest);
+
+        bool Matches(string name, string digest)
+        {
+            string path = Path.Combine(directory, name);
+            if (!WindowsNativeEpochFiles.Present(path)) { return false; }
+            using var file = files.OpenFile(path);
+            return Convert.ToHexStringLower(SHA256.HashData(file)) == digest;
+        }
+    }
+    private byte[] CacheBinding(string signatureDigest) => NativeCanonical.Lines(MarkerHeader, Installation, PackageDigest,
+        NativeCanonical.Digest(manifest), signatureDigest, EnrollmentDigest);
 
     // Opens the cached package under `verify`, the trust domain's own check of
     // its signed manifest, and takes ownership of the leases.
     internal static WindowsManagedMailboxPackage OpenCached(WindowsNativeEpochFiles files, string digest, HeldPackageResources leases,
         Func<byte[], byte[], NativeVerifiedRelease> verify)
     {
-        FileStream? package = null;
+        Stream? package = null;
         try
         {
             if (!NativeCanonical.IsHex(digest, 64)) { throw new InvalidDataException("Managed cached package identity differs."); }
-            string directory = Path.Combine(files.Root, "build-" + digest);
+            string directory = ManagedMailboxKeptPackages.DirectoryOf(files, digest);
             leases.Add(files.RetainDirectory(directory));
-            var manifestFile = files.OpenFile(Path.Combine(directory, "release.json")); leases.Add(manifestFile);
-            var signatureFile = files.OpenFile(Path.Combine(directory, "release.sig")); leases.Add(signatureFile);
-            package = files.OpenFile(Path.Combine(directory, "package.exe"));
+            var manifestFile = files.OpenFile(Path.Combine(directory, ManifestFile)); leases.Add(manifestFile);
+            var signatureFile = files.OpenFile(Path.Combine(directory, SignatureFile)); leases.Add(signatureFile);
+            package = files.OpenFile(Path.Combine(directory, PackageFile));
             byte[] manifest = WindowsNativeEpochFiles.ReadBounded(manifestFile), signature = WindowsNativeEpochFiles.ReadBounded(signatureFile);
             var value = OpenAsync(package, leases, manifest, signature, () => verify(manifest, signature), CancellationToken.None).GetAwaiter().GetResult();
             if (value.PackageDigest != digest) { value.Dispose(); throw new IOException("Managed cache package was substituted."); }
-            using var marker = files.OpenFile(Path.Combine(directory, "verified.bin"));
-            WindowsNativeEpochFiles.RequireExact(marker, value.CacheBinding());
+            using var marker = files.OpenFile(Path.Combine(directory, ManagedMailboxKeptPackages.Marker));
+            WindowsNativeEpochFiles.RequireExact(marker, value.CacheBinding(NativeCanonical.Digest(signature)));
             return value;
         }
         catch { package?.Dispose(); leases.Dispose(); throw; }

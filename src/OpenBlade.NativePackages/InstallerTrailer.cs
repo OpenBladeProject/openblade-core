@@ -15,7 +15,7 @@ internal sealed record InstallerTrailer(Stream Bundle, byte[] Manifest, byte[] S
     private const int SignatureBytes = OpenBladeSignedReleaseVerifier.P1363SignatureBytes;
     private const int MagicOffset = 16;
     private const int CertificateAlignment = 8;
-    private const int MaximumFileBytes = WindowsNativeInventoryBurnExtractor.MaxBundle
+    internal const int MaximumFileBytes = WindowsNativeInventoryBurnExtractor.MaxBundle
         + OpenBladeReleaseManifestCodec.MaximumManifestBytes + SignatureBytes + FooterBytes;
 
     internal static ReadOnlySpan<byte> Magic => "OPENBLADE-REL\r\n\x1a"u8;

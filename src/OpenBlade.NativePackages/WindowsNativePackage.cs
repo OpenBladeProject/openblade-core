@@ -25,7 +25,7 @@ internal sealed class HeldPackageResources(params IDisposable[] first) : IDispos
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
 {
-    private readonly FileStream snapshot;
+    private readonly Stream snapshot;
     private readonly IDisposable leases;
     private readonly byte[] projection;
     private readonly byte[] manifest;
@@ -50,7 +50,7 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
     public NativeArtifact Agent { get; }
     public NativeArtifact? Guardian { get; }
 
-    private WindowsNativePackage(FileStream snapshot, IDisposable leases, byte[] manifest, byte[] signature,
+    private WindowsNativePackage(Stream snapshot, IDisposable leases, byte[] manifest, byte[] signature,
         NativeVerifiedRelease release, WindowsNativeInventoryBurnExtractor.RoleExtraction extracted, INativePackageAuthenticator trust)
     {
         Authenticator = trust;
@@ -90,7 +90,7 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
 
     // Takes ownership of the package and the leases. `verify` is the trust
     // domain's own check of the signed manifest, before any other byte is read.
-    internal static async Task<WindowsNativePackage> OpenAsync(FileStream heldPackage, IDisposable leases, byte[] manifest, byte[] signature,
+    internal static async Task<WindowsNativePackage> OpenAsync(Stream heldPackage, IDisposable leases, byte[] manifest, byte[] signature,
         Func<NativeVerifiedRelease> verify, INativePackageAuthenticator trust, CancellationToken cancellationToken)
     {
         try

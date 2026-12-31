@@ -700,14 +700,14 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         File.WriteAllBytes(Path.Combine(installation.Root, "OpenBlade.Service.exe"), "service"u8.ToArray());
         File.WriteAllBytes(Path.Combine(installation.Root, "OpenBlade.SessionAgent.exe"), "agent"u8.ToArray());
         foreach (var (name, bytes) in managed) { File.WriteAllBytes(Path.Combine(installation.Root, name), bytes); }
-        var identity = package.AuthenticateFixture(installation.RetainFixtureView());
+        var identity = package.AuthenticateInstalled(installation.RetainFixtureView());
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData("service"u8)), identity.Executable);
         Assert.Equal("12345678123412341234123456789abc", identity.Module);
         package.Preserve(files);
         Assert.True(File.Exists(Path.Combine(files.Root, "build-" + signed.InstallerSha256, "verified.bin")));
         // An unrelated UI update neither changes nor pins the Service closure.
         File.WriteAllBytes(Path.Combine(installation.Root, "OpenBlade.Tray.dll"), [1]);
-        Assert.Equal(identity, package.AuthenticateFixture(installation.RetainFixtureView()));
+        Assert.Equal(identity, package.AuthenticateInstalled(installation.RetainFixtureView()));
         File.WriteAllBytes(Path.Combine(installation.Root, "OpenBlade.Tray.dll"), [2]);
         package.ReleaseInstalledPins();
         string directory = installation.Root;
@@ -715,7 +715,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         Directory.Move(directory, directory + "-activation-proof");
         Directory.Move(directory + "-activation-proof", directory);
         File.WriteAllBytes(Path.Combine(directory, "OpenBlade.Service.runtimeconfig.json"), "changed"u8.ToArray());
-        Assert.Throws<IOException>(() => package.AuthenticateFixture(installation.RetainFixtureView()));
+        Assert.Throws<IOException>(() => package.AuthenticateInstalled(installation.RetainFixtureView()));
     }
 
     [Fact]
@@ -739,7 +739,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
             NativeLocalDevEnrollment.ForAlgorithmTests(new Guid("11111111-1111-1111-1111-111111111111"), signed.Policy), default));
     }
 
-    private static byte[] ManagedModule()
+    internal static byte[] ManagedModule()
     {
         var metadata = new System.Reflection.Metadata.Ecma335.MetadataBuilder();
         metadata.AddModule(0, metadata.GetOrAddString("OpenBlade.Service.dll"),
@@ -775,7 +775,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         File.WriteAllBytes(Path.Combine(install.Root, "OpenBlade.Service.exe"), apphost);
         foreach (var (name, value) in managed)
         { string destination = Path.Combine(install.Root, name); Directory.CreateDirectory(Path.GetDirectoryName(destination)!); File.WriteAllBytes(destination, value); }
-        var identity = package.AuthenticateFixture(install.RetainFixtureView());
+        var identity = package.AuthenticateInstalled(install.RetainFixtureView());
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(apphost)), identity.Executable);
         Assert.Equal(64, identity.Closure.Length);
         package.ReleaseInstalledPins();
@@ -833,8 +833,8 @@ public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
         }
     }
 
-    internal static byte[] ManagedOnlyBundle(IReadOnlyDictionary<string, byte[]> managedFiles) =>
-        Bundle(Resource(), includeRoles: true, authored: true, managedFiles: managedFiles, omitInventory: true);
+    internal static byte[] ManagedOnlyBundle(IReadOnlyDictionary<string, byte[]> managedFiles, Action<XElement>? editManifest = null) =>
+        Bundle(Resource(), editManifest: editManifest, includeRoles: true, authored: true, managedFiles: managedFiles, omitInventory: true);
 
     internal static byte[] SharedBundle(byte[] inventory, IReadOnlyDictionary<string, byte[]> managedFiles) =>
         Bundle(inventory, includeRoles: true, authored: true, managedFiles: managedFiles);
