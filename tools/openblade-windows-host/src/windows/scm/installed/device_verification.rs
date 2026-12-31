@@ -31,7 +31,9 @@
 //! fails ([`Cadence::transient`]), which blocks writes until one does
 //! ([`Cadence::reads_failed`]). A write job whose own reading the device left
 //! unanswered counts as one (`Cadence::mutations_unanswered`), so changes
-//! requested of a silent device do not hold that block back.
+//! requested of a silent device do not hold that block back. So does an
+//! observation that its deadline ends while it waits for a worker that does not
+//! stop (`Cadence::draining`): it could read nothing either.
 //!
 //! The read source owes the origin tick one read under each new read
 //! admission, as managed observes after its lifecycle notices. While the
@@ -58,6 +60,11 @@ pub(in super::super) const BUDGET: Duration = Duration::from_secs(4);
 /// The least time between the reads an unverified device is owed: managed's
 /// Driver-mode maintenance interval.
 pub(super) const RETRY: Duration = Duration::from_secs(15);
+/// The least time an observation has waited for a stopping worker when its
+/// deadline tells that the worker is stuck. A canceled job ends within
+/// milliseconds, so one that had less time left was only late itself.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(in super::super) const STUCK: Duration = Duration::from_millis(500);
 
 /// The read source's device verification.
 #[derive(Default)]
@@ -115,6 +122,23 @@ impl Cadence {
     pub(super) fn mutations_unanswered(&self, total: u64) {
         if self.unanswered_mutations.replace(total) != total {
             self.failed();
+        }
+    }
+
+    /// An observation begins to wait for a stopping worker, until `deadline` at
+    /// the latest. The caller keeps the answer while it waits.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn draining<A: Fn() -> Option<ReadAdmission>>(
+        &self,
+        deadline: Instant,
+        admitted: A,
+    ) -> Draining<'_, A> {
+        Draining {
+            cadence: self,
+            admission: admitted(),
+            admitted,
+            began: Instant::now(),
+            deadline,
         }
     }
 
@@ -219,6 +243,45 @@ impl Cadence {
     pub(super) fn age(&self, by: Duration) {
         if let Some((admission, at)) = self.started.get() {
             self.started.set(Some((admission, at - by)));
+        }
+    }
+}
+
+/// An observation that waits for a stopping worker (`Cadence::draining`).
+/// Dropped at its deadline after a wait of [`STUCK`], under the admission it
+/// began with, it counts as a failed reading, and as the start of one, so the
+/// source's own next read keeps its pace. Any other end counts nothing: the
+/// worker stopped, its caller left, or it had too little time.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[must_use]
+pub(super) struct Draining<'a, A: Fn() -> Option<ReadAdmission>> {
+    cadence: &'a Cadence,
+    admission: Option<ReadAdmission>,
+    admitted: A,
+    began: Instant,
+    deadline: Instant,
+}
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl<A: Fn() -> Option<ReadAdmission>> Draining<'_, A> {
+    /// The wait ended: the worker stopped, or failed to.
+    pub(super) fn ended(mut self) {
+        self.admission = None;
+    }
+}
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl<A: Fn() -> Option<ReadAdmission>> Drop for Draining<'_, A> {
+    fn drop(&mut self) {
+        let Some(admission) = self.admission else {
+            return;
+        };
+        if Instant::now() >= self.deadline
+            && self.deadline.saturating_duration_since(self.began) >= STUCK
+            && (self.admitted)() == Some(admission)
+        {
+            self.cadence.started(admission, self.began);
+            self.cadence.failed();
         }
     }
 }
