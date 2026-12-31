@@ -158,6 +158,10 @@ pub(in crate::installed) struct Lasting {
     pub(in crate::installed) installation_lost: bool,
     /// A read job ended in an error and the reader was given up.
     pub(in crate::installed) reader_lost: bool,
+    /// A write job ended in an error, so nothing confirms that its worker let
+    /// the laptop go, and no reading follows it. A row it left is named beside
+    /// this (`unconfirmedWrites`).
+    pub(in crate::installed) writer_lost: bool,
     /// The process found an unclean end before it.
     pub(in crate::installed) unclean: Option<Unclean>,
     /// This process left the journal's last row unsettled and runs no write
@@ -187,7 +191,7 @@ impl Lasting {
         if self.installation_lost {
             return Some(ControlsOff::InstallationUnverified);
         }
-        if self.reader_lost {
+        if self.reader_lost || self.writer_lost {
             return Some(ControlsOff::LaptopReadUnavailable);
         }
         match self.unclean {

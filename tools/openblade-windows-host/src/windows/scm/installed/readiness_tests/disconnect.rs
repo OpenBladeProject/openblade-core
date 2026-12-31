@@ -47,7 +47,7 @@ pub(super) async fn serve_disconnected(
 }
 
 /// A performance request that holds its first setter until released.
-fn held_performance(rig: &Rig) -> (Vec<u8>, Arc<tokio::sync::Notify>, Arc<AtomicBool>) {
+pub(super) fn held_performance(rig: &Rig) -> (Vec<u8>, Arc<tokio::sync::Notify>, Arc<AtomicBool>) {
     let release = Arc::new(AtomicBool::new(false));
     let holding = {
         let mut state = rig.port.state.lock().unwrap();

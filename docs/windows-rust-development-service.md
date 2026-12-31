@@ -1399,15 +1399,13 @@ Known differences from managed:
 - Under Custom the dashboard still lists Fixed and Maximum, and choosing one
   reverts without a message
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
-  command cannot run). This is reachable now that native derives
-  `writesBlocked` and reports it false on a healthy read, after a write as well.
+  command cannot run).
 - The record stays identified while the device is verified or a confirmed
   state is retained, as managed keeps its last record. The confirmed state is retained for 5 seconds
   after the last completed read (`RETENTION_WINDOW` in `mailbox_read.rs`); a
   status refresh does not renew it. After that a verified status keeps the
-  identified record with `confirmedState` null and writes blocked, and the
-  tray shows the "current settings unavailable" message it shows for
-  managed's unknown confirmed state. Only a withdrawn verification returns
+  identified record with `confirmedState` null and writes open, and the tray
+  keeps its controls usable beside the last settings it was shown. Only a withdrawn verification returns
   the Unavailable record.
 - The special-key pair follows the Service's confirmed Driver mode and the
   device verification, applied to every publication
@@ -2342,7 +2340,7 @@ projections are in `service_status/observation.rs`.
 | `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build states the version that the package scripts name, with a Nightly's channel; another build has neither a channel nor a revision to state. The build fails when the element is missing or repeated, or when a bound build names no version of this product and revision |
 | `firmwareCompatibility` | `Tested` (1) for a BIOS version in `ValidatedBiosVersions`, else `ModelScoped` (4) | Diagnostics; only `UntestedBlocked` and `UntestedAllowed` change the Tray | The same list for RZ09-0581, from the BIOS version the host check read. Any other host is `Unknown` (0). It admits nothing |
 | `unconfirmedWrites` | The subsystems with a write that may have been submitted and that no read confirmed | The Tray's "State not confirmed" and, without a `controlsOffReason`, "Check current state"; the Agent's profile roles hold | See below |
-| `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`). 3 needs `service-power-observation-v1` |
+| `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`), a write job whose own reading the laptop left unanswered included. 3 needs `service-power-observation-v1` |
 | `externalPowerPresent` | Windows AC, while the device is verified, no transient reason stands and the caller holds the controls | The Tray's power label under an unclassified adapter | The same rule over the Windows power each publication carries |
 
 `unconfirmedWrites` comes from the evidence native keeps:
@@ -2353,14 +2351,18 @@ projections are in `service_status/observation.rs`.
   read at start, so a restarted Service names it from its first status.
 - An intent row whose save could not be confirmed, a journal that cannot be
   read and files of a roll that it does not explain name all three.
-- An uncertain GPU clock submission names Performance.
+- A GPU clock submission that is not confirmed, or whose request ended before it
+  did, names Performance and blocks writes until a read of the driver ends the
+  doubt ([Writes blocked](windows-native-thermal-mutation.md#writes-blocked)).
 - A lighting write in doubt names Lighting (3) for as long as it holds
   automatic lighting back, also after a read
   ([A lighting write in doubt](windows-native-lighting.md#a-lighting-write-in-doubt)).
   It blocks nothing. The Agent's Windows power mode waits only for Performance
   and its performance shortcut only for Performance and Fans, as managed's do.
-- A write that is still running, a failed save and a failed preparation name
-  nothing: none is a submission in doubt. Writes stay blocked for the last two.
+- A write that its request or step still waits for, a failed save and a failed
+  preparation name nothing: none is a submission in doubt. Writes stay blocked
+  for the last two. A write whose request was dropped at its deadline names its
+  row at once.
 
 Four more members carry the user's saved automation, as managed
 `ProfileAutomationState` holds it, from the user's first admitted step on:
@@ -2391,8 +2393,10 @@ Differences from managed:
 - Managed counts a read failure at its next observation, which the tray or the
   periodic loop asks for. A verified native device whose read failed owes the
   next one when the pause after a failed read ends, until one succeeds or the
-  third fails. With an unanswering device that is about 45 to 55 s, where
-  managed's third failed poll takes a few seconds.
+  third fails. With an unanswering device that is about 45 to 55 s, or 18 s
+  while a client polls every 2 s, where managed's third failed poll takes a few
+  seconds. Writes stay open until then
+  ([Writes blocked](windows-native-thermal-mutation.md#writes-blocked)).
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
 - `serviceVersion` is managed's for a Stable package (`X.Y.Z+<rev>`) and a Nightly
@@ -2426,15 +2430,17 @@ names each function that may add to the view or send a status to a client.
 | `potentialControllers`, `controllerDetectionWarning` | As last observed, as in managed: a reply to `observeState` then shows no warning that the controllers are unknown now, and the Service still refuses what needs that check. A controller named there also shows convergence paused |
 | `unsupportedLaptop`, `displayBrightnessHidAvailability`, HyperBoost eligibility and its blocking controllers | As last observed |
 | `fanStopStatus` | As last observed, with the guardian's current state. `canStop` follows everything a Stop needs now except the late evidence |
-| `writesBlocked` | Always the current status's own |
-| `controlsOffReason` | Always the current status's own, like the write block it explains |
+| `writesBlocked` | The current status's own blocks, over the power facts shown here: battery, or external power that Windows still confirms, blocks nothing by itself |
+| `controlsOffReason` | Always the current status's own |
 
 Where a client can still see a difference from managed:
 
 - While a refresh is late on battery, convergence shows that power is not
   settled where managed keeps its last state.
 - A Stop that is offered is refused until the next completed refresh.
-- `writesBlocked` can be true where managed's is false, so what waits for it
+- Once the last observation is 30 s old, or when the Service's own Windows
+  reading fails, an unnamed charger is unconfirmed and `writesBlocked` is true,
+  where managed keeps its flag until its next observation. What waits for it
   (automatic THX settings, the performance shortcut, the mute lights and Fn
   input) waits for the next refresh.
 - Without a Windows reading, a completed refresh on AC shows an unknown source

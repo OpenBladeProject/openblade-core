@@ -128,13 +128,6 @@ impl super::Snapshot {
         self
     }
 
-    /// `WritesBlocked` while the pending record requires reconciliation
-    /// (`paused`; managed `GetStatus`, ServiceControlRuntime.cs 1252-1272).
-    pub(crate) fn with_one_shot_pause(mut self, paused: bool) -> Self {
-        self.writes_blocked |= paused;
-        self
-    }
-
     /// Managed `PublishIfChanged(GetStatus() with { Message = result.Message })`
     /// after a one-shot request.
     pub(crate) fn with_one_shot_message(mut self, message: &str) -> Self {
@@ -144,10 +137,9 @@ impl super::Snapshot {
 
     /// Managed `ApplyVerifiedOneShotLaptopControlAsync`'s status gate,
     /// reduced to the control in the published `oneShotLaptopControls`: the
-    /// identified record only an exact confirmed read publishes. Native's
-    /// `deviceVerified` holds only while a read is fresh, and its
-    /// `writesBlocked` folds blocks the gate does not judge
-    /// (`with_derived_writes_blocked`), so neither is this gate's. The
+    /// identified record only an exact confirmed read publishes. The published
+    /// `deviceVerified` and `writesBlocked` are for clients and never this
+    /// gate's: they stay between readings (`write_block`). The
     /// fresh exact-device write capture and admission that follow, and the
     /// checkpoint before the setter, stand for managed's
     /// verified device, unblocked writes and fresh direct-control power

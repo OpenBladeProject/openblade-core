@@ -523,6 +523,23 @@ async fn a_fenced_startup_publishes_recovery_and_observes_nothing() {
     }
 }
 
+/// A recovery blocks writes on a laptop that was read and is verified too.
+#[tokio::test]
+async fn a_recovery_blocks_writes_on_a_verified_laptop() {
+    let rig = Rig::new(files_with(&json!({})));
+    fresh_observe(&rig).await;
+    for (startup, blocked) in [
+        (StartupDisposition::Clear, false),
+        (StartupDisposition::Unresolved, true),
+    ] {
+        fence(&rig, startup);
+        let status = rig.get().await["status"].clone();
+        assert_eq!(status["deviceVerified"], true);
+        assert_eq!(status["writesBlocked"], blocked, "{status}");
+    }
+    rig.stop().await;
+}
+
 /// A Clear startup keeps today's status and observation.
 #[tokio::test]
 async fn a_clear_startup_changes_nothing() {

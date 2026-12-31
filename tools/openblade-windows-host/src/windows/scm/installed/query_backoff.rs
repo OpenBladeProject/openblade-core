@@ -87,6 +87,15 @@ impl Backoff {
         }
     }
 
+    /// The same failures `by` later.
+    #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+    pub(super) fn aged(self, by: Duration) -> Self {
+        Self {
+            until: self.until.map(|until| until - by),
+            ..self
+        }
+    }
+
     /// The same failures with the pause over.
     #[cfg(test)]
     pub(super) fn ended(self) -> Self {

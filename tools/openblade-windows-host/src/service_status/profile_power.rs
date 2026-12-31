@@ -1,5 +1,5 @@
-//! The power source whose saved preferences the Agent follows (managed
-//! `PowerSourcePolicy.ProfileSource`).
+//! The power source whose saved preferences the Agent and the Service's
+//! cooling pad follow (managed `PowerSourcePolicy.ProfileSource`).
 use super::Snapshot;
 use serde_json::Value;
 
@@ -20,7 +20,9 @@ impl Snapshot {
     /// It selects saved preferences, never a firmware power class.
     pub(crate) fn profile_power_source(&self) -> i32 {
         let member = |name: &str| self.feature_fields.get(name);
-        // Managed's default for an absent reason; its readers refuse another.
+        // Managed's default for an absent reason. A value of another kind
+        // confirms no external power. A classified source is returned all the
+        // same, and refusing such a status is each reader's own.
         let reason = member("observationReason").map_or(Some(NONE), Value::as_i64);
         if self.active_power_source != EXTERNAL_UNKNOWN && reason != Some(RETAINED_POWER_SOURCE) {
             return self.active_power_source;

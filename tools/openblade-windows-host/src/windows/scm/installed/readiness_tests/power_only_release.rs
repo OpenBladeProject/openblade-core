@@ -6,27 +6,26 @@
 //! origin tick as the serving loop runs it: `process_power_source`, then the
 //! lifecycle reconciliation.
 //!
-//! Native holds no block to release. Every step reads 07/8C fresh, and a
-//! reading that conflicts with Windows power (a battery class under Windows
-//! AC, or an unclassified one without Windows AC presence) refuses that step
-//! with nothing submitted and nothing published. The cause stays owed, so
-//! the next lifecycle epoch's classified reading applies the destination.
+//! Native holds no block to release: `writesBlocked` is derived at every
+//! publication. Every step reads 07/8C fresh, and a reading that conflicts with
+//! Windows power (a battery class under Windows AC, or an unclassified one
+//! without Windows AC presence) refuses that step with nothing submitted.
+//! `service-power-observation-v1` keeps the contradiction, so the status blocks
+//! writes and shows the class it held as retained until a reading classifies
+//! the charger again. The cause stays owed, so the next lifecycle epoch's
+//! classified reading applies the destination.
 //! What the port adds is the source: the tick observes Windows power once
 //! per epoch, before it reconciles, so the destination's publication carries
 //! the new source instead of the source of the last 2 s metadata refresh.
 //!
-//! At-rest publications carry no fresh read witness, so they report the flag
-//! set whatever the row holds; the rows below compare the flag on a status that
-//! carries a read, and the one deviation on the observation reply.
-//!
 //! Deviations from managed, each pinned below:
 //! - After the destination submission was unresolved, an independent readback
-//!   does not settle the saved row, so the observation reply keeps
-//!   `writesBlocked` true where managed reports false.
-//! - The refused step publishes nothing, so the source shown during the
-//!   conflict is the Windows one (3, any external power) where managed
-//!   retains PluggedIn (0), unless `service-power-observation-v1` publishes
-//!   the class an earlier step read.
+//!   does not settle the saved row, so `writesBlocked` stays true where
+//!   managed reports false.
+//! - The refused step publishes nothing itself: the conflict shows at the next
+//!   status refresh. Without `service-power-observation-v1` nothing keeps it, so
+//!   the source is the Windows one (3, any external power) and writes stay
+//!   open.
 //! - Managed's two release cases differ only in a transient reason their
 //!   probe leaves, so both replay the same native case.
 //! - The block another owner holds is a store fenced by an earlier submission
@@ -126,13 +125,14 @@ async fn blocked(fence: bool) -> Rig {
     wired(&rig).await;
     assert_eq!(writes(&rig), before.0);
     assert_eq!(owed(&rig), Some(if fence { 0 } else { 1 }));
-    let status = published(&rig).await;
-    assert_eq!(status["revision"], before.1, "{status}");
-    assert_eq!(status["writesBlocked"], true);
-    // The class the fenced request's step read is the current one until the
-    // conflict is a completed classification of its own.
-    let classified = fence && cfg!(feature = "service-power-observation-v1");
-    assert_eq!(status["activePowerSource"], if classified { 0 } else { 3 });
+    assert_eq!(published(&rig).await["revision"], before.1);
+    // The next refresh shows managed's recorded block. A fenced step is refused
+    // before it reads the adapter, so the class an earlier step read stays.
+    let status = rig.get().await["status"].clone();
+    let kept = cfg!(feature = "service-power-observation-v1");
+    assert_eq!(status["writesBlocked"], kept || fence, "{status}");
+    let source = if kept && fence { 0 } else { 3 };
+    assert_eq!(status["activePowerSource"], source, "{status}");
     rig.port.state.lock().unwrap().windows_on_battery = None;
     rig
 }
@@ -219,8 +219,6 @@ async fn an_unresolved_destination_submission_is_never_replayed() {
     origin_tick(&rig).await;
     assert_eq!(writes(&rig), written);
     assert_status(&published(&rig).await, recovered);
-    // The deviation is on the observation: a read carries the fence the saved row
-    // holds, where the retained publication above is blocked for want of a read.
     let reply = rig
         .request(json!({"operation":"observeState","version":95,"requestId":"dddddddd-bbbb-cccc-dddd-000000000903","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;

@@ -147,9 +147,7 @@ fn run<A: ObservationProof>(
                 admission,
                 &job,
             );
-            if let Ok(observation) = runtime.block_on(read)? {
-                query.publish(observation);
-            }
+            query.end(runtime.block_on(read)?);
         }
         return Ok(None);
     };
@@ -519,5 +517,5 @@ fn only_the_installed_reader_looks_for_a_collection() {
     assert!(refused < read && read < opened);
     assert_eq!(code.matches("functional::read(").count(), 1);
     // An unconfirmed retirement must fail the job, which keeps `OCCUPIED`.
-    assert!(run.contains("if let Ok(observation) = runtime.block_on(read)? {"));
+    assert!(run.contains("query.end(runtime.block_on(read)?);"));
 }

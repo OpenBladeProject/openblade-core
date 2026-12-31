@@ -1684,54 +1684,94 @@ Native differs from managed here in these ways:
 
 #### Writes blocked
 
-Managed folds every block owner into `WritesBlocked` in one publish step
-(`PublishStatusUpdateWithPowerBlock`, `ServiceControlRuntime.cs` 22597-22610,
-and the periodic observe, 18513; the owners that stand for a write that may
-have been submitted are `HasWriteUncertaintyOwner` in
-`ServiceControlRuntime.UnclassifiedExternalPower.cs`). Native derives the flag
-once, in `Snapshot::with_derived_writes_blocked`, which assigns it from the
-status's own evidence. `ReadSource::derive_writes_blocked` applies it last
-among the folds in `project_beside_thermal` and on the battery publications,
-so no earlier stage's value survives it: stripping private members
-(`without_private_policy`), a rebase and a written read leave the flag alone.
-The one-shot and Fan Stop blocks add to it afterwards. The flag is a
-presentation fact for the Tray and the Agents. No native write admission reads
-it: every write keeps its own fresh exact-device, read, lease, power and
-journal checks, a test refuses a stale lease and an unverified device with the
-flag false, and a guard test fails when a write path names the flag.
+Managed folds every owner of a block into `WritesBlocked` in one publish step
+(`PublishStatusUpdateWithPowerBlock`, `ServiceControlRuntime.cs` 22757) and
+keeps the published flag until something else changes it. Time alone never
+blocks: a healthy laptop read a minute ago has the flag false, so the Tray's
+controls stay usable between readings. Native publishes the same.
+
+Native derives the flag in one place, `service_status/write_block.rs`. The read
+source gathers what only it knows (`WriteBlocks`) as the last step of every
+publication, after the device verification (`ReadSource::project_device`), and
+`Snapshot::blocks_writes` decides from that and from the status's own facts. The
+few later steps that change such a fact derive the flag again: a view for
+another caller, a saved family that could not be read, and the client's view
+while a refresh is late. Nothing else assigns it. A status that no read source
+projected, or a composition without a writer, stays blocked.
+
+The flag tells the Tray and the Agents whether to offer a change, and it is one
+of the facts that choose the saved settings a client follows on an unnamed
+charger (`Snapshot::profile_power_source`, managed
+`PowerSourcePolicy.ProfileSource`): the cooling pad, among others, moves to the
+plugged-in settings there only while the flag is false. No native write
+admission reads it: every write keeps its own fresh exact-device, read, lease,
+power, session, controller and journal checks. A test refuses a stale lease and
+an unverified device with the flag false, and a guard test fails when a write
+path names the flag.
 
 The flag is true when any of these holds:
 
 | Managed owner | Native condition |
 |---|---|
 | Device not verified (`DeviceVerified`) | `deviceVerified` false |
-| Read retained or failed | no fresh read witness (`has_fresh_mailbox_read`); `retained_mailbox` and `unavailable_mailbox` also force it, and a composition without a writer keeps a read blocked |
-| Pending write confirmations (`pendingWriteConfirmations`), `HasWriteUncertaintyOwner` | a mutation record is Fenced or its permit is unsettled (`ReadSource::settled`), or a saved thermal or battery row is unsettled (`Storage::pending`, read through `ReadSource::write_fence`) |
+| Third failed reading in a row of a present device (`PublishVerifiedDeviceObservationFailure`, 18662) | the same count (`Cadence::reads_failed`), until a reading succeeds. The first two only give a transient reason, and a read that the pause after unanswered reads skips is no reading. A write job whose own reading the laptop left unanswered is a failed reading too, once for each job; one that was refused, was canceled or sent nothing is none, and an unanswered setter leaves its row in doubt instead |
+| Pending write confirmations (`pendingWriteConfirmations`), `HasWriteUncertaintyOwner` | a mutation record is Fenced or its permit is unsettled (`ReadSource::settled`), or a saved thermal or battery row is unsettled (`Storage::pending`, read through `ReadSource::write_fence`), or a GPU clock submission is not confirmed (`write_doubt::Unrecorded`). A row that its own running job keeps open is not in doubt yet, for as long as the request or step that started the job waits for it: once that is dropped at its deadline the row blocks, also while the job is still in the driver |
 | `hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending` | managed's journal is not absent or Relinquished, or cannot be read (`HyperBoostStatus::journal_blocked`, `restore_pending`); an unreadable journal keeps the last answer, or blocks with none |
-| `laptopControlExecutor.RequiresReconciliation` | a pending one-shot record (`with_one_shot`) |
-| Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`with_fan_stop_writes_blocked`) |
-| Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3, or a retained class, without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
-| Owned HyperBoost on external power (18513-18515, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3 or a retained class, with or without presence |
-| Conflicting adapter classes (`IsUnclassifiedExternalContext` false) | the last round's samples differed ([Periodic adapter classification](#periodic-adapter-classification)) |
-| None: managed keeps no owner history | the process is recovery-only (`with_recovery_only`, [restart continuity](windows-native-package-epochs.md#restart-continuity)); it stays true for the life of the process |
+| `laptopControlExecutor.RequiresReconciliation` | a pending one-shot record (`ReadSource::one_shot_control_pause`) |
+| Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`ReadSource::fan_stop_fenced`) |
+| Unconfirmed power, unless unclassified external with fresh presence (18577, 12982) | `activePowerSource` 3, or a retained class, without Windows AC online (`with_external_power_presence`) |
+| Unclassified charger beside a transient reason (`PublishCompletedUnresolvedPowerClassification`, 13030) | an adapter round found no class while a missed probe or an earlier failed reading was being repeated, until the laptop is observed again (`Cadence::classless`). The failure of the round's own reading is a new reason, and does not count there |
+| Owned HyperBoost on external power (18577-18584, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3 or a retained class, with or without presence |
+| Conflicting adapter classes (`IsUnclassifiedExternalContext` false) | the last round's samples differed ([Periodic adapter classification](#periodic-adapter-classification)), or a step's reading gave a battery class that Windows contradicts (`retain_contradicted_power`) |
+| None: managed opens the device anew for each step | a read or write worker did not confirm its stop, so nothing reads or writes the laptop again in this process (`Lasting::reader_lost`, `Lasting::writer_lost`): `controlsOffReason` 6, beside the subsystem of a row that is still open |
+| None: managed keeps no owner history | `controlsOffReason` names a cause that lasts for the process, a recovery-only one and a laptop without a native writer included ([restart continuity](windows-native-package-epochs.md#restart-continuity)) |
+| None | the caller is another account of the active session, or a saved private family could not be read |
 
-Still forced true: the initial and unavailable statuses, a retained read, a
-status stripped of its read witness, a status redacted for another caller
-(`redact_private`), an unavailable private family
-(`private_policy_unavailable`) and an inactive session's mutation reply.
+An inactive session's view keeps the Service's own flag, as managed's
+`ControlRequestHandler.ProjectStatus` does: its `controlAccess` already says that
+it cannot change anything.
 
-Deviations: native has no experimental write pause, so there is nothing to map.
-A failed read or probe publishes managed's transient reason
-([Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)),
-but its status is retained or unavailable, which is blocked, where managed
-leaves the flag open for the first two. Windows AC presence changes
-the published `writesBlocked`, so unknown versus unclassified external power is
-a new status revision (it was not before). Managed's `HasFreshExternalPowerPresence`
-has a freshness window and no low-power gate; native uses the Windows AC state
-of the latest status, with no window. A saved row stays pending until the
-handback, where managed clears its unconfirmed write at an independent
-readback, so the flag stays true longer than managed's after an unresolved
-submission. Battery publications read the same fence live.
+Differences from managed:
+
+- Native has no experimental write pause, so there is nothing to map.
+- In low power, and once the laptop's control device is opened anew, native
+  withdraws the device verification, so the status is blocked until the next
+  reading. Managed keeps its last status there, flag included. A session, power
+  or suspend notice alone keeps the verification and the flag.
+- Without a Windows power reading an unnamed charger blocks at once. Managed
+  waits for its next classification.
+- A saved row stays pending until the handback, where managed clears its
+  unconfirmed write at an independent readback, so the flag stays true longer
+  than managed's after an unresolved submission.
+- The third failed reading comes later, since native [pauses](windows-rust-development-service.md#phase-10n-ownership-binding)
+  its reads for 15 s after the second. With a client that polls every 2 s,
+  managed blocks at second 4 of a silent laptop and native at about second 18.
+  A change requested in between still takes its own readings, which fail.
+- The block also ends later. Managed's next poll reads the laptop that answers
+  again. Native's waits for the end of the pause, which after a long silence is
+  up to 5 minutes, or for an explicit check of the current state. One or two
+  missed replies never block, in either.
+- No adapter round is taken during that pause, so a doubt about the charger
+  that blocks writes stays until the first round after it.
+- An unconfirmed lighting write does not block
+  ([Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)).
+  So the one-shot laptop controls also run beside one, where managed refuses
+  them. They touch no lighting state.
+- A battery request is admitted while only a GPU clock submission is in doubt,
+  as in managed; both block the controls that send it.
+
+A GPU clock submission in doubt has no journal row. Each observation first
+tries to end it with the read a thermal writer's fence makes: read-only, at most
+one second, beside the laptop's own reading. As in managed, that read wakes no
+idle GPU. It runs once after the submission and once after each power change,
+and otherwise only while the GPU is active. So the block ends at the next
+observation with an active GPU, at a power change, or with the process, which
+keeps the doubt in memory only. The submission is never sent again.
+`write_doubt.rs` is the one place that decides whether a doubt without a row
+blocks.
+
+Windows AC presence changes the published flag, so unknown versus unclassified
+external power is a new status revision.
 
 Before the first capture, the fence answers from the durable journal, read
 once at composition beside the transaction seed and kept, since nothing in the
@@ -1754,13 +1794,16 @@ user is known, so they are not part of the pre-capture answer.
 Managed latches a power-only write block when a reading's adapter classes
 conflict with Windows power, and a classified power change releases it,
 applies the destination and publishes the classified source (`1a03e358`,
-`3f7b3838`, `ChangePowerSourceCore`). Native latches nothing. Every step
-reads 07/8C fresh, and a reading that conflicts with Windows power (a battery
-class under Windows AC, or an unclassified one without Windows AC presence)
-refuses that step with nothing submitted and nothing published. The cause
-stays owed, so the next lifecycle epoch's classified reading applies the
-destination as any power-kind change does (see
-[Lifecycle reconciliation](#lifecycle-reconciliation)).
+`3f7b3838`, `ChangePowerSourceCore`). Every native step reads 07/8C fresh, and
+a reading that conflicts with Windows power (a battery class under Windows AC,
+or an unclassified one without Windows AC presence) refuses that step with
+nothing submitted. With `service-power-observation-v1` the contradiction is
+kept, as a conflicting round's is, until a reading classifies the charger
+again: the status shows the class it held as retained, with writes blocked.
+The cause stays owed, so the next classified reading applies the destination
+as any power-kind change does (see
+[Lifecycle reconciliation](#lifecycle-reconciliation)). There is no block to
+release: the flag is derived again at each publication.
 
 The native port is the published source. Each origin tick's
 `process_power_source` observes Windows power once per lifecycle epoch, before
@@ -1787,11 +1830,8 @@ debt's retry pace has passed.
 managed transitions, and `readiness_tests/power_only_release.rs` replays them.
 Differences from managed:
 
-- `writesBlocked` stays true in these publications: they carry no fresh read
-  witness, so the fold in [Writes blocked](#writes-blocked) blocks them, where
-  managed reports false after the release. The flag is never write authority.
-- The refused step publishes nothing, so during the conflict status shows the
-  Windows source (3), where managed retains PluggedIn (0).
+- The refused step publishes nothing itself, so the conflict shows at the next
+  status refresh, within 2 s, where managed publishes it at once.
 - Managed's two release cases differ only in a transient reason their probe
   leaves, so both replay the same native case.
 - The block another owner holds is a store fenced by an earlier submission
@@ -1840,7 +1880,9 @@ The origin tick runs it just before the lifecycle reconciliation
   makes a parked cause due again.
 - A round without a class writes nothing. The last class stays published with
   `observationReason` 3, thermal convergence sees no current class
-  (`Storage::observed_power`), and a conflict also sets `writesBlocked`.
+  (`Storage::observed_power`). A conflict also sets `writesBlocked`, and so
+  does a round without a class while a missed probe or a failed reading is
+  being repeated ([Writes blocked](#writes-blocked)).
 - With no class read under the current generation the status keeps source 3 and
   reason 0.
 
@@ -2270,8 +2312,10 @@ GPU-only setters (`WindowsVerifiedBladeDeviceProvider.cs:1780-2050`):
   committed `Performance override intent was stored. Hardware result: `
   prefix (`ServiceControlRuntime.cs:14989-14991`).
 - While a GPU submission is uncertain, or an NVML call that outlived its request
-  is still running, every native thermal writer refuses before any row or setter
-  (managed `PendingWriteConfirmationTracker.Blocks`). With
+  is still running, every native thermal writer and one-shot laptop control
+  refuses before any row or setter (managed
+  `PendingWriteConfirmationTracker.Blocks`), and
+  [the status is blocked](#writes-blocked). With
   `service-thermal-hyperboost-exit-v1`, the restore recipe that leaves
   HyperBoost for a battery preset is refused with them, before its first row,
   and its battery destination takes the GPU half a direct step to it would. An
@@ -2290,7 +2334,8 @@ GPU-only setters (`WindowsVerifiedBladeDeviceProvider.cs:1780-2050`):
   and retires a due retry Blocked unrun, and `reapplyChangedSettings` replies
   its pending-confirmation block (`:3842`). In low power a trigger's fence
   starts no GPU call and fences on the recorded state alone, as managed's
-  tracker is in memory. Once a read resolves the management, the next report or
+  tracker is in memory. Once a read resolves the management, an observation's own
+  included, the next report or
   lifecycle retry applies the owed intent. A resume withdraws a confirmed reset,
   and a power change or a change between classified sources (PluggedIn and
   USB-C, `ServiceControlRuntime.cs:18684`) allows one more ungated query
@@ -5614,14 +5659,11 @@ Deviations from managed:
     afresh under fresh admission.
   - Open deviation. Managed's 1 s loop keeps its status verified, so its
     tray offers Stop whatever its refresh setting. Here, with automatic
-    Stop off, nothing refreshes the class for a client: a subscription
-    status is read-only for the tray (`writesBlocked` true while retained,
-    `deviceVerified` only while the retained read's admission holds,
-    `supportsFanStop` false once expired), so a refresh for a subscriber could not change what it
-    offers. With the tray's refresh at 10 s or Off, it offers Stop only
-    after its own observation, and `canStop` ages out with the class 15 s
-    after its query. Closing this needs a status-model or tray change
-    outside this slice.
+    Stop off, nothing refreshes the class for a client. The status itself
+    stays verified and unblocked between readings, but `canStop` ages out
+    with the class 15 s after its query. With the tray's refresh at 10 s or
+    Off, it offers Stop only after its own observation. Closing this needs a
+    `canStop` supply read for a subscriber, outside this slice.
   - Skip conditions. Managed skips the maintenance while automatic Fan Stop
     is off, nothing is owned, and the backend or the Fan Stop evidence is
     missing (260-266). Here the query is sent only where a Stop could be

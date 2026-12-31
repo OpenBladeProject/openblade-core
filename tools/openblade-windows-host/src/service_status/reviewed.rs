@@ -5,7 +5,7 @@
 //! Native has no writer for these laptops (`model::served::NATIVE_SERVED`), so
 //! the record is managed's without write admission
 //! (`ExperimentalBladePort.CreateCapabilities(model, enabled: false)`) and
-//! every status blocks writes. The managed generator
+//! every status blocks writes (`ControlsOff::ChangesNotSupported`). The managed generator
 //! (`ServiceControlRuntimeTests.NativeReviewedCapabilityVectors`) writes
 //! `reviewed_capabilities.json`: for each model the members that differ from
 //! managed's unavailable record.
@@ -81,7 +81,6 @@ impl Snapshot {
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
         self.feature_fields
             .insert("keyboardDriverModeActive".into(), Value::Null);
-        self.writes_blocked = true;
         self.set_public_message(
             "Performance and fan settings read. Controls for this laptop are not available yet.",
         );
@@ -96,11 +95,11 @@ impl Snapshot {
         self.reviewed
     }
 
-    /// The last step of every publication (`ReadSource::project_device`), after
-    /// every other member was decided. While the read source verifies `model`,
-    /// or this status still carries its state, the capability record and the
-    /// support basis are that laptop's and writes stay blocked. Any other
-    /// status names no reviewed basis.
+    /// The last member of every publication (`ReadSource::project_device`),
+    /// after every other one was decided. While the read source verifies
+    /// `model`, or this status still carries its state, the capability record
+    /// and the support basis are that laptop's. Any other status names no
+    /// reviewed basis.
     #[cfg(feature = "service-mailbox-observation-v1")]
     pub(crate) fn with_reviewed_model(mut self, model: Option<&'static ModelContract>) -> Self {
         let Some(contract) = model.filter(|_| self.device_verified).or(self.reviewed) else {
@@ -110,7 +109,6 @@ impl Snapshot {
             return self;
         };
         self.capabilities = Some(record(contract));
-        self.writes_blocked = true;
         // The GPU clock lane's offsets belong to the capability it replaced.
         if let Some(state) = self.confirmed_state.as_mut() {
             state.insert("gpuClockOffsets".into(), Value::Null);

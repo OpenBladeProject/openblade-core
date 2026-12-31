@@ -723,10 +723,12 @@ async fn an_ambiguous_submission_stops_further_writes_until_read() {
             "{fault_kind:?}"
         );
         assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
+        assert_eq!(rig.get().await["status"]["writesBlocked"], true);
         // The next observation reconciles the pending entry read-only,
         // before its own read. Managed publishes the reading with its message
         // before the observation publishes its own status.
         let latest = status(&rig).await;
+        assert_eq!(latest["writesBlocked"], false);
         assert_eq!(setters(&rig), 1, "{fault_kind:?}: nothing replayed");
         assert_eq!(sent(&rig).last(), Some(&(0x0f, 0x98, false)));
         let applied = fault_kind != OneShotFault::Fail;

@@ -3,14 +3,17 @@
 //! a scripted reading. The reading itself is `functional_tests::reading`'s.
 use super::driver_mode_rig::{Custody, Rig, status};
 use super::*;
-use crate::{discovery::performance::reviewed_worker, service_status::capability_record};
+use crate::{
+    discovery::performance::{ReviewedQuery, reviewed_worker},
+    service_status::capability_record,
+};
 use openblade_domain::model::{
     self, ControlCollection,
     observation::ModelObservation,
     thermal::{Mode, Preset, Reading},
 };
 use serde_json::Value;
-use std::time::Duration;
+use std::{sync::atomic::AtomicBool, time::Duration};
 
 type Script = Arc<Mutex<Option<ModelObservation>>>;
 
@@ -26,13 +29,15 @@ fn observation(contract: &'static ModelContract) -> ModelObservation {
 }
 
 /// A rig whose jobs read `script`'s laptop, after `during` ran.
-fn rig(script: &Script, during: impl Fn(&Custody) + Send + Sync + 'static) -> Rig {
+fn rig(script: &Script, during: impl Fn(&Custody, &ReviewedQuery) + Send + Sync + 'static) -> Rig {
     let custody = Arc::new(Custody::new());
     let (script, owner) = (Arc::clone(script), Arc::clone(&custody));
     let source = ReadSource::compose(custody.clone(), move |_| {
-        reviewed_worker(move || {
-            during(&owner);
-            *script.lock().unwrap()
+        reviewed_worker(move |query| {
+            during(&owner, query);
+            if let Some(observation) = *script.lock().unwrap() {
+                query.publish(observation);
+            }
         })
     });
     Rig {
@@ -44,7 +49,7 @@ fn rig(script: &Script, during: impl Fn(&Custody) + Send + Sync + 'static) -> Ri
 
 fn read_of(contract: &'static ModelContract) -> (Rig, Script) {
     let script = Arc::new(Mutex::new(Some(observation(contract))));
-    (rig(&script, |_| {}), script)
+    (rig(&script, |_, _| {}), script)
 }
 
 fn refreshed(rig: &Rig) -> [Value; 2] {
@@ -130,8 +135,9 @@ async fn an_unverified_reviewed_laptop_names_no_basis() {
 }
 
 /// A late refresh shows clients the last observation's battery power
-/// (`service_status::client_view`). Why the controls are off and that writes
-/// are blocked stay this laptop's own, and none of it is the exact model's.
+/// (`service_status::client_view`). Why the controls are off and what blocks
+/// writes stay this laptop's own, and none of it is the exact model's, whose
+/// controls stay usable there.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[tokio::test]
 async fn a_late_refresh_keeps_the_laptops_own_reason() {
@@ -148,8 +154,11 @@ async fn a_late_refresh_keeps_the_laptops_own_reason() {
     ] {
         rig.source.probed(true);
         rig.observe().await;
-        let late =
-            |access| status(access).with_retained_observation(battery(access, observed), false);
+        let late = |access| {
+            status(access)
+                .with_external_power_presence(false)
+                .with_retained_observation(battery(access, observed), false)
+        };
         let late = Arc::new(Publication {
             active: late(0),
             inactive: late(1),
@@ -159,9 +168,10 @@ async fn a_late_refresh_keeps_the_laptops_own_reason() {
         for view in [&published.active, &published.inactive] {
             let shown = serde_json::to_value(ClientStatus::of(view.clone())).unwrap();
             assert_eq!(shown["activePowerSource"], 1, "{shown}");
-            for status in [&shown, &serde_json::to_value(view).unwrap()] {
+            let strict = serde_json::to_value(view).unwrap();
+            for (status, blocked) in [(&shown, reason == 10), (&strict, true)] {
                 assert_eq!(status["controlsOffReason"], reason, "{status}");
-                assert_eq!(status["writesBlocked"], true, "{status}");
+                assert_eq!(status["writesBlocked"], blocked, "{status}");
             }
             if reason == 10 {
                 assert_reviewed(&shown, contract);
@@ -219,12 +229,51 @@ async fn a_failed_reviewed_read_keeps_the_last_one() {
     }
 }
 
+/// Readings that fail, and reads that the kept collection's pause skips, leave
+/// every model blocked for its own reason. Only a reading that failed counts
+/// towards managed's third, which ends the transient reason: a skipped one sent
+/// nothing.
+#[tokio::test]
+async fn a_failed_or_paused_read_keeps_every_model_blocked_for_its_own_reason() {
+    for contract in model::ALL
+        .iter()
+        .filter(|row| row.control == ControlCollection::FunctionalProbe)
+    {
+        let script = Arc::new(Mutex::new(Some(observation(contract))));
+        let paused = Arc::new(AtomicBool::new(false));
+        let pausing = Arc::clone(&paused);
+        let rig = rig(&script, move |_, query| {
+            if pausing.load(Ordering::Acquire) {
+                query.wait();
+            }
+        });
+        rig.observe().await.unwrap();
+        script.lock().unwrap().take();
+        for (skipped, reason) in [
+            (false, 2),
+            (true, 2),
+            (true, 2),
+            (false, 2),
+            (true, 2),
+            (false, 0),
+            (true, 0),
+        ] {
+            paused.store(skipped, Ordering::Release);
+            assert!(rig.observe().await.is_none());
+            for status in rig.published().iter().chain(&refreshed(&rig)) {
+                assert_reviewed(status, contract);
+                assert_eq!(status["observationReason"], reason, "{status}");
+            }
+        }
+    }
+}
+
 /// A reading whose admission changed under the job is not published, and
 /// verifies nothing.
 #[tokio::test]
 async fn a_reading_under_a_lost_admission_is_dropped() {
     let script = Arc::new(Mutex::new(Some(observation(model::ALL.last().unwrap()))));
-    let rig = rig(&script, |custody| {
+    let rig = rig(&script, |custody, _| {
         custody.lifecycle.fetch_add(1, Ordering::AcqRel);
     });
     assert!(rig.observe().await.is_none());

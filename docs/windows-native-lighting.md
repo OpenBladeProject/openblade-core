@@ -678,14 +678,10 @@ replayed by `service_status/lighting_ops_tests.rs` and
   closed without a reply, as every native mutation is
   (`advisory/lost-session`).
 - The uniform ladder reads the delegation and the controls from the latest
-  published status, as managed reads its cached status. Native publishes
-  `deviceVerified` while a retained read and its admission hold, and every
-  native status is write-blocked between fresh reads, since each write takes
-  fresh admission. A uniform frame therefore stops at the controls step
-  ("blocked while laptop controls are unavailable") where managed's unblocked
-  cache reaches the capability
-  (`uniform/color` in the verified scenario); both are Blocked before any
-  device. Native publishes the saved mode only in the owner's private
+  published status, as managed reads its cached status. A verified native
+  status is not write-blocked between reads, so on battery or a named charger
+  a uniform frame passes the controls step as managed's does and is refused at
+  the capability; both are Blocked before any device. Native publishes the saved mode only in the owner's private
   projection, so a delegated keyboard without one is refused as unavailable
   controls rather than as delegated. Native's metadata publishes every
   external power, classified or not, as unknown (3), so any external power
@@ -1163,8 +1159,7 @@ once.
   writes. The stored frame draws with the next push.
 - The input ladders read the laptop-control pause, which holds the Fan Stop
   block (a frame also checks the block itself after the gate wait), but
-  not a cached verification: every native status is write-blocked between
-  reads, so reading it would refuse every frame. An unverified device reaches
+  not the published status, which is for clients. An unverified device reaches
   the renderer check, and the frame admission is the hardware gate
   (`readiness_tests/lighting_policy.rs` documents the four affected replies).
 - The capability record publishes `supportsPlaybackMuteIndicator`; a verified

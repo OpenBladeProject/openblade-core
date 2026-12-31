@@ -79,6 +79,8 @@ impl Runtime {
         };
         // The sample may take most of the gap a sleep is told by.
         self.running();
+        // The job is a whole read of its own, so its failure is a new reason.
+        let stood = reader.in_doubt();
         let (deadline, read) = reader.power_class_read(publisher, generation);
         if let Ok(Err(error)) = timeout_at(deadline, read).await
             && is_fatal_admission(&error)
@@ -89,6 +91,7 @@ impl Runtime {
             return Ok(());
         };
         let held = storage.power_class(generation)?;
+        let mut doubted = false;
         match verdict {
             Verdict::Classified(class) => {
                 storage.observe_power(class, generation)?;
@@ -107,11 +110,14 @@ impl Runtime {
                     recovered: news.recovered || held.1 != PowerClass::Confirmed,
                 });
             }
-            Verdict::Unclassified => storage.retain_power(generation, PowerClass::Retained)?,
+            Verdict::Unclassified => {
+                doubted = reader.found_no_class(stood);
+                storage.retain_power(generation, PowerClass::Retained)?;
+            }
             Verdict::Conflicting => storage.retain_power(generation, PowerClass::Conflicting)?,
         }
         // The read job has published what an unchanged class projects.
-        if storage.power_class(generation)? != held {
+        if doubted || storage.power_class(generation)? != held {
             reader.republish(publisher)?;
         }
         Ok(())

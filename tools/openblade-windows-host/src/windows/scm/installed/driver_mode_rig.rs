@@ -76,11 +76,26 @@ impl ReadCustody for Custody {
     fn confirm_drained(&self) -> io::Result<()> {
         Ok(())
     }
+    /// An empty journal.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn journal_read_release(&self, _: bool) -> io::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+    /// No one-shot control is pending.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
 }
 
+/// A metadata status on an unnamed charger that Windows confirms.
 pub(super) fn status(access: i32) -> Snapshot {
     Snapshot::observed_read_only(0, access, false, false, vec![], None, "Awaiting.".into())
+        .with_external_power_presence(true)
 }
+/// Whether writes are published as blocked on a verified laptop that nothing
+/// blocks: a composition without a writer keeps every status so.
+pub(super) const HEALTHY_BLOCKED: bool = !cfg!(feature = "service-thermal-mutation-v1");
 
 pub(super) struct Rig {
     pub(super) io: Arc<KeyboardIo>,

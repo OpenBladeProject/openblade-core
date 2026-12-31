@@ -1598,7 +1598,11 @@ jobs:
               ($specialKeys + 'driver_mode'),
               # A temporary full charge's automatic cancel that sent no setter:
               # its wait, its pace and its bound.
-              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'cancel_retry'))) {
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'cancel_retry'),
+              # The fan stop and one-shot blocks that hold the pad's settings.
+              ($complete + 'cooling_pad::tests'),
+              # The recorded Tray input between readings and for each write block.
+              ($specialKeysRecorded + 'write_block_frames'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

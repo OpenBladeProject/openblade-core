@@ -45,6 +45,10 @@ pub(crate) mod cooling_pad;
 pub(crate) mod fan_stop;
 #[path = "service_status/observation.rs"]
 pub(crate) mod observation;
+#[path = "service_status/write_block.rs"]
+mod write_block;
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(crate) use write_block::WriteBlocks;
 #[cfg(feature = "installed-service-candidate")]
 #[cfg_attr(
     not(feature = "service-mailbox-observation-v1"),
@@ -91,6 +95,7 @@ mod lighting_reactive;
     feature = "agent-lighting-policy-v1",
     feature = "agent-power-mode-automation-v1",
     feature = "agent-thx-audio-v1",
+    feature = "service-cooling-pad-v1",
     all(
         feature = "agent-function-row-v1",
         feature = "agent-snap-tap-driver-v1"
@@ -1844,9 +1849,13 @@ pub(crate) struct Snapshot {
     private_user_sid: Option<String>,
     #[serde(skip)]
     diagnostics: Diagnostics,
-    // Local evidence that decides `writes_blocked` (`with_derived_writes_blocked`),
-    // never wire JSON: Windows reports AC online, and managed's HyperBoost
-    // journal is not safe to write beside.
+    // What the read source knows of the blocks on writes, never wire JSON. None
+    // before one projected this status (`write_block`).
+    #[serde(skip)]
+    write_blocks: Option<write_block::WriteBlocks>,
+    // Facts `writes_blocked` follows beside those, also never wire JSON: Windows
+    // reports AC online, and managed's HyperBoost journal is not safe to write
+    // beside.
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     external_power_present: bool,
@@ -1867,15 +1876,6 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_journal_blocked: bool,
-    // A saved-store row of a thermal or battery write is unsettled (`Storage::pending`),
-    // and native owns HyperBoost (`Storage::owns_hyperboost`): managed
-    // `HasWriteUncertaintyOwner` and its owned-HyperBoost power term.
-    #[serde(skip)]
-    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
-    write_pending: bool,
-    #[serde(skip)]
-    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
-    hyperboost_owned: bool,
     // What clients are shown of the last completed observation while the
     // current refresh is late (`client_view`). No decision reads it.
     #[cfg(feature = "installed-service-candidate")]
@@ -1884,7 +1884,7 @@ pub(crate) struct Snapshot {
     // The cooling pad profile of the user this status is bound to.
     #[cfg(feature = "service-cooling-pad-v1")]
     #[serde(skip)]
-    cooling_pad_profile: Option<cooling_pad::PadProfile>,
+    cooling_pad_settings: Option<cooling_pad::SavedPadSettings>,
     revision: i64,
     device_verified: bool,
     writes_blocked: bool,
@@ -1973,7 +1973,7 @@ pub(crate) struct ConfirmedThermal {
 impl Snapshot {
     /// Windows AC-online evidence (managed `HasFreshExternalPowerPresence`),
     /// which lets an unclassified external source stay unblocked
-    /// (`with_derived_writes_blocked`).
+    /// (`write_block`).
     pub(crate) fn with_external_power_presence(mut self, present: bool) -> Self {
         self.external_power_present = present;
         self
@@ -2090,16 +2090,15 @@ impl Snapshot {
                 public: message.clone(),
                 ..Diagnostics::default()
             },
+            write_blocks: None,
             external_power_present: false,
             unoffered_custom: false,
             reviewed: None,
             power_class: observation::PowerClass::Confirmed,
             hyperboost_journal_blocked: false,
-            write_pending: false,
-            hyperboost_owned: false,
             retained: None,
             #[cfg(feature = "service-cooling-pad-v1")]
-            cooling_pad_profile: None,
+            cooling_pad_settings: None,
             revision,
             device_verified: false,
             writes_blocked: true,
@@ -2311,11 +2310,6 @@ impl Snapshot {
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
         self.feature_fields
             .insert("keyboardDriverModeActive".into(), Value::Null);
-        // A composition with a writer derives the flag once, when the status is
-        // projected (`with_derived_writes_blocked`): the read itself blocks
-        // nothing. One without a writer has nothing to authorise, so its read
-        // stays blocked.
-        self.writes_blocked = !cfg!(feature = "service-thermal-mutation-v1");
         self.set_public_message("Thermal settings read.");
         self.read_confirmation = Some(confirmation);
         self
@@ -2415,18 +2409,15 @@ impl Snapshot {
     /// verification outlasts its observation. Any other status,
     /// whatever base it was built from, is unverified.
     ///
-    /// Verifying never touches `writesBlocked`, which its own derivation
-    /// decides (`with_derived_writes_blocked`), so a verification that comes
-    /// after it cannot clear a block. Withdrawing blocks writes and the
-    /// Driver mode, as managed's unverified status does
-    /// (`PublishObservationUnavailable`).
+    /// `writesBlocked` follows this answer and is derived after it
+    /// (`write_block`). Withdrawing makes the Driver mode unknown, as
+    /// managed's unverified status does (`PublishObservationUnavailable`).
     #[cfg(feature = "service-mailbox-observation-v1")]
     pub(crate) fn with_device_verification(mut self, retained_verified: bool) -> Self {
         let own_read = self.device_verified && self.has_fresh_mailbox_read();
         self.device_verified = own_read || retained_verified;
+        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
         if !self.device_verified {
-            self.writes_blocked = true;
-            #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             self.feature_fields
                 .insert("keyboardDriverModeActive".into(), Value::Null);
         }
@@ -2686,7 +2677,6 @@ impl Snapshot {
         let mut retained = self.clone();
         retained.read_confirmation = None;
         retained.confirm_as(thermal);
-        retained.writes_blocked = true;
         retained.revision = revision;
         retained.append_public_message(
             " Last confirmed thermal settings retained; no fresh read is confirmed.",
@@ -2711,7 +2701,6 @@ impl Snapshot {
         if identified {
             unavailable.capabilities = Some(capability_record::compiled(true));
         }
-        unavailable.writes_blocked = true;
         unavailable.revision = revision;
         unavailable.append_public_message(reason);
         unavailable
@@ -3219,7 +3208,7 @@ impl Snapshot {
         result.withhold_external_power();
         #[cfg(feature = "service-thermal-mutation-v1")]
         result.withhold_saved_settings_reason();
-        result.writes_blocked = true;
+        result.derive_writes_blocked();
         result.render_message();
         result
     }
@@ -3247,7 +3236,7 @@ impl Snapshot {
         result.feature_fields.remove("thermalConvergence");
         #[cfg(feature = "service-cooling-pad-v1")]
         {
-            result.cooling_pad_profile = None;
+            result.cooling_pad_settings = None;
         }
         for member in observation::PRIVATE_AUTOMATION {
             result.feature_fields.remove(member);
@@ -3428,55 +3417,6 @@ impl Snapshot {
         }
         self
     }
-    /// Managed folds every `WritesBlocked` owner in one publish step
-    /// (`PublishStatusUpdateWithPowerBlock`, ServiceControlRuntime.cs
-    /// 22597-22610, and the periodic observe, 18513). The native fold is this
-    /// method: it assigns the flag from the status's own evidence, so no
-    /// earlier stage's value survives it, and `ReadSource::project_beside_thermal`
-    /// and the battery publications apply it last among the folds. The flag is
-    /// a presentation fact for the Tray and the Agents: no native write
-    /// admission reads it, and each write keeps its own fresh exact-device,
-    /// read, lease, power and journal checks.
-    ///
-    /// Blocked when any of these holds:
-    /// - the device is not verified;
-    /// - the read is retained or unavailable (no fresh read witness);
-    /// - a mutation record is Fenced or unsettled (`unsettled`; managed
-    ///   `pendingWriteConfirmations`, `HasWriteUncertaintyOwner`), or a saved
-    ///   row of a thermal or battery write is unsettled (`Storage::pending`);
-    /// - managed's HyperBoost journal is unsafe or a restore is pending
-    ///   (`hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending`);
-    /// - the power source is unconfirmed (`activePowerSource` 3) and Windows
-    ///   reports no AC (18513, `PublishCompletedUnresolvedPowerClassification`),
-    ///   or native owns HyperBoost on that power (18513-18515,
-    ///   UnclassifiedExternalPower.cs 180-183);
-    /// - the status is redacted for another caller or a private family is
-    ///   unavailable;
-    /// - the process is recovery-only (`with_recovery_only`).
-    ///
-    /// A pending one-shot and Fan Stop recovery add their own blocks after it.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(crate) fn with_derived_writes_blocked(mut self, unsettled: bool) -> Self {
-        const EXTERNAL_UNKNOWN: i32 = 3;
-        // A retained class admits what an unknown one does.
-        let external = self.active_power_source == EXTERNAL_UNKNOWN
-            || self.power_class != observation::PowerClass::Confirmed;
-        self.writes_blocked = !self.device_verified
-            || self.power_class == observation::PowerClass::Conflicting
-            || !self.has_fresh_mailbox_read()
-            || unsettled
-            || self.write_pending
-            || self.diagnostics.recovery_only.is_some()
-            || self.hyperboost_journal_blocked
-            || (external && (self.hyperboost_owned || !self.external_power_present))
-            || self.diagnostics.caller_denied
-            || self
-                .diagnostics
-                .private_unavailable
-                .iter()
-                .any(|down| *down);
-        self
-    }
     /// Why this process is recovery-only, `None` when it is not: it found an
     /// unclean end before it and never writes (`ReadCustody::unclean_end`).
     /// The text joins the message.
@@ -3486,14 +3426,6 @@ impl Snapshot {
             self.diagnostics.recovery_only = reason;
             self.render_message();
         }
-        self
-    }
-    /// The write fence the saved store holds for this status: an unsettled
-    /// row, and native-owned HyperBoost (`ReadSource::write_fence`).
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(crate) fn with_write_fence(mut self, pending: bool, owned: bool) -> Self {
-        self.write_pending = pending;
-        self.hyperboost_owned = owned;
         self
     }
     pub(crate) fn private_policy_reconciling(mut self, family: PrivatePolicyFamily) -> Self {
@@ -3506,7 +3438,7 @@ impl Snapshot {
     pub(crate) fn private_policy_unavailable(&self, family: PrivatePolicyFamily) -> Self {
         let mut value = self.without_private_policy();
         value.diagnostics.private_unavailable[family as usize] = true;
-        value.writes_blocked = true;
+        value.derive_writes_blocked();
         value.render_message();
         value
     }
@@ -3527,7 +3459,6 @@ impl Snapshot {
     /// Only this operation's independent result may attach a new witness.
     pub(crate) fn without_thermal_observation(mut self) -> Self {
         self.read_confirmation = None;
-        self.writes_blocked = true;
         self
     }
     /// The result of a request whose HyperBoost exit was confirmed: a reading
@@ -3577,7 +3508,7 @@ impl Snapshot {
         result.carry_fan_stop_automation(self);
         #[cfg(feature = "service-cooling-pad-v1")]
         {
-            result.cooling_pad_profile = self.cooling_pad_profile.clone();
+            result.cooling_pad_settings = self.cooling_pad_settings.clone();
         }
         // The custom destination travels with the performance member.
         for member in ["fanControl", "customPerformance"] {
@@ -3634,7 +3565,7 @@ impl Snapshot {
         value.control_access = 1;
         value.withhold_external_power();
         value.read_confirmation = None;
-        value.writes_blocked = true;
+        value.derive_writes_blocked();
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(None);
         value

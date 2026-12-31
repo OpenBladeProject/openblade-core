@@ -10,7 +10,7 @@
 //! under a new read admission, and while the device is unverified and the
 //! probe finds it, at most once per `RETRY`.
 use super::device_verification::{BUDGET, MISSES, RETRY};
-use super::driver_mode_rig::{DRIVER, Rig, status};
+use super::driver_mode_rig::{DRIVER, HEALTHY_BLOCKED, Rig, status};
 use super::*;
 use crate::service_status::capability_record;
 use serde_json::{Value, json};
@@ -101,7 +101,7 @@ fn sent(rig: &Rig) -> usize {
 }
 
 #[tokio::test]
-async fn a_confirmed_read_verifies_every_refresh_and_never_opens_writes() {
+async fn a_confirmed_read_verifies_every_refresh_and_blocks_nothing_between_reads() {
     let rig = Rig::new();
     assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
     read(&rig).await;
@@ -111,8 +111,8 @@ async fn a_confirmed_read_verifies_every_refresh_and_never_opens_writes() {
         for status in &statuses {
             assert_eq!(status["deviceVerified"], true, "{status}");
             assert!(!status["confirmedState"].is_null(), "{status}");
-            // A refresh carries no fresh read, so its writes stay blocked.
-            assert_eq!(status["writesBlocked"], true, "{status}");
+            // A refresh carries no fresh read, and none is asked for here.
+            assert_eq!(status["writesBlocked"], HEALTHY_BLOCKED, "{status}");
         }
     }
     rig.assert_reads_only();
@@ -122,8 +122,8 @@ async fn a_confirmed_read_verifies_every_refresh_and_never_opens_writes() {
 /// retention for as long as the probe finds the device: minutes of
 /// subscription refreshes owe no read and send nothing. Past the retention
 /// the status keeps the identified capability record with no confirmed
-/// state and its writes blocked, as managed's verified status keeps its
-/// record between observations.
+/// state and its writes open, as managed's verified status keeps both
+/// between observations.
 #[tokio::test]
 async fn the_verification_holds_for_minutes_with_no_client_read() {
     let rig = Rig::new();
@@ -144,7 +144,10 @@ async fn the_verification_holds_for_minutes_with_no_client_read() {
                 assert!(status["confirmedState"].is_null(), "{refresh}: {status}");
                 assert_eq!(status["capabilities"], identified, "{refresh}: {status}");
             }
-            assert_eq!(status["writesBlocked"], true, "{refresh}: {status}");
+            assert_eq!(
+                status["writesBlocked"], HEALTHY_BLOCKED,
+                "{refresh}: {status}"
+            );
         }
     }
     assert_eq!(sent(&rig), commands);
@@ -400,10 +403,6 @@ async fn failed_probes_and_reads_publish_managed_s_reasons() {
             continue;
         }
         let rig = Rig::new();
-        rig.publisher.send_replace(Arc::new(Publication {
-            active: status(0).with_external_power_presence(true),
-            inactive: status(1).with_external_power_presence(true),
-        }));
         read(&rig).await;
         for step in steps {
             match step["step"].as_str().unwrap() {
@@ -422,6 +421,8 @@ async fn failed_probes_and_reads_publish_managed_s_reasons() {
                 "deviceVerified",
                 "observationReason",
                 "externalPowerPresent",
+                #[cfg(feature = "service-thermal-mutation-v1")]
+                "writesBlocked",
             ] {
                 assert_eq!(active[member], step[member], "{member} {step}");
             }
@@ -434,6 +435,34 @@ async fn failed_probes_and_reads_publish_managed_s_reasons() {
         rig.assert_reads_only();
     }
     assert_eq!(replayed, 8);
+}
+
+/// An adapter round that finds no class blocks only beside a reason that stood
+/// before its own job, until the device is observed again. A reason that comes
+/// later adds nothing, and neither does a new one after the first ended.
+#[cfg(all(
+    feature = "service-thermal-mutation-v1",
+    feature = "service-power-observation-v1"
+))]
+#[tokio::test]
+async fn a_round_without_a_class_blocks_only_beside_a_standing_reason() {
+    let rig = Rig::new();
+    let blocked = |statuses: [Value; 2]| statuses[0]["writesBlocked"].clone();
+    read(&rig).await;
+    rig.source.found_no_class(rig.source.in_doubt());
+    assert_eq!(blocked(probed(&rig, false)), false);
+    // The round's own job missed: nothing stood before it.
+    rig.source.found_no_class(false);
+    assert_eq!(blocked(rig.published()), false);
+    rig.source.found_no_class(rig.source.in_doubt());
+    assert_eq!(blocked(probed(&rig, false)), true);
+    assert_eq!(blocked(probed(&rig, true)), false);
+    assert_eq!(blocked(probed(&rig, false)), false);
+    rig.source.found_no_class(rig.source.in_doubt());
+    read(&rig).await;
+    unanswered_read(&rig).await;
+    assert_eq!(rig.published()[0]["observationReason"], 2);
+    assert_eq!(blocked(rig.published()), false);
 }
 
 /// A verified device whose read failed owes the next read at `RETRY`, so the

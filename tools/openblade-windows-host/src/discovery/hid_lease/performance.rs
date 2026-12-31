@@ -115,7 +115,7 @@ pub(crate) use functional::ReviewedQuery;
 pub(crate) use functional::reviewed_worker;
 #[cfg(feature = "service-mailbox-observation-v1")]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
-pub(crate) use thermal_reads::ThermalReads;
+pub(crate) use thermal_reads::{ThermalReads, UnansweredJobs};
 #[cfg(any(test, feature = "firmware-performance-compile-check"))]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use worker::Queries;

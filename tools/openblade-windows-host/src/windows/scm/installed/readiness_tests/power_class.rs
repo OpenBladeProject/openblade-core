@@ -97,8 +97,7 @@ pub(super) async fn round(rig: &Rig) {
         refreshed(rig).await;
     }
 }
-/// The status an ObserveState answers with, which alone carries a fresh read
-/// (every publication projects a retained one, whose writes are blocked).
+/// The status an ObserveState answers with, which alone carries a fresh read.
 async fn replied(rig: &Rig) -> Value {
     refreshed(rig).await;
     let reply = rig.request(json!({"operation":"observeState","version":95,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
@@ -120,6 +119,89 @@ fn writes(rig: &Rig) -> usize {
 }
 fn samples(rig: &Rig) -> u64 {
     observer(rig).sends_for_tests()
+}
+
+/// Managed `CoolingPadChoosesAcOnly...` through the Service's own publication:
+/// a charger the adapter query cannot name, over a retained USB-C class, moves
+/// the pad to the plugged-in settings.
+#[cfg(feature = "service-cooling-pad-v1")]
+#[tokio::test]
+async fn an_unnamed_charger_moves_the_pad_to_the_plugged_in_settings() {
+    use openblade_domain::profile_set::PowerSource;
+    let files = MemoryFiles::default();
+    files.profiles_with(1, Some(0));
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+    document["profiles"]["usbC"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 1500});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 0);
+    adapter(&rig, Some(USB_C));
+    wired(&rig).await;
+    refreshed(&rig).await;
+    tick(&rig).await;
+    compose(&rig);
+    // The published source, and the source and speed the pad follows on it.
+    let followed = || {
+        let source = rig.source.try_lock().unwrap();
+        let active = source.publications().unwrap().borrow().active.clone();
+        let (pad, settings) = active.cooling_pad_policy(SID).unwrap().profile.unwrap();
+        (
+            active.thermal_power_source(),
+            pad,
+            settings.unwrap().fixed_rpm,
+        )
+    };
+    round(&rig).await;
+    assert_eq!(followed(), (2, PowerSource::UsbC, 1500));
+    // A read verifies the laptop.
+    replied(&rig).await;
+    adapter(&rig, None);
+    round(&rig).await;
+    assert_eq!(status(&rig)["observationReason"], 3);
+    assert_eq!(followed(), (2, PowerSource::PluggedIn, 900));
+    rig.stop().await;
+}
+
+/// A change that nobody waits for any more blocks writes, and the pad then
+/// keeps the settings of the source it last followed, as in managed: an
+/// unnamed charger moves it to the plugged-in ones on a writable laptop only.
+#[cfg(feature = "service-cooling-pad-v1")]
+#[tokio::test]
+async fn a_cut_change_keeps_the_pad_from_the_plugged_in_settings() {
+    use openblade_domain::profile_set::PowerSource;
+    let files = MemoryFiles::default();
+    files.profiles_with(1, Some(0));
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+    document["profiles"]["usbC"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 1500});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 0);
+    adapter(&rig, Some(USB_C));
+    wired(&rig).await;
+    refreshed(&rig).await;
+    tick(&rig).await;
+    compose(&rig);
+    round(&rig).await;
+    replied(&rig).await;
+    let followed = || {
+        let source = rig.source.try_lock().unwrap();
+        let active = source.publications().unwrap().borrow().active.clone();
+        active.cooling_pad_policy(SID).unwrap().profile.map(|p| p.0)
+    };
+    // The pair's second setter, so that later readings succeed.
+    let release = write_doubts::cut(&rig, 2, rig.set(1, value(1, 1))).await;
+    write_doubts::let_go(&rig, &release).await;
+    replied(&rig).await;
+    adapter(&rig, None);
+    round(&rig).await;
+    let shown = status(&rig);
+    assert_eq!(shown["observationReason"], 3, "{shown}");
+    assert_eq!(shown["writesBlocked"], true, "{shown}");
+    assert_ne!(followed(), Some(PowerSource::PluggedIn));
+    // Stop reports the change in doubt.
+    assert!(rig.drain().await.is_err());
 }
 
 /// Every classification managed recorded gives the same status, and starts a
@@ -166,9 +248,7 @@ async fn classifications_publish_and_apply_as_managed_recorded() {
                 "externalPowerPresent",
             ] {
                 assert_eq!(active[member], step[member], "{member} {sequence}\n{step}");
-                if member != "writesBlocked" {
-                    assert_eq!(published[member], step[member], "{member} {step}");
-                }
+                assert_eq!(published[member], step[member], "{member} {step}");
             }
             assert_eq!(
                 inactive["externalPowerPresent"],
@@ -183,6 +263,80 @@ async fn classifications_publish_and_apply_as_managed_recorded() {
         rig.stop().await;
     }
     assert_eq!(replayed, 11);
+}
+
+/// One round whose own reading of the laptop fails, which ends it without a
+/// class.
+async fn lost_round(rig: &Rig) {
+    rig.port.state.lock().unwrap().zone_replies = [[0xff; 2]; 8].into();
+    observer(rig).age_for_tests(INTERVAL, true);
+    tick(rig).await;
+    rig.port.state.lock().unwrap().zone_replies.clear();
+}
+
+/// A round that finds no class blocks nothing while the laptop answers, and
+/// neither does one missed reply in its own reading. While that reading is in
+/// doubt already, both are, which blocks writes until a reading succeeds, with
+/// the charger still unnamed. The pause of the thermal reads takes no round, so
+/// it changes neither.
+#[tokio::test]
+async fn a_round_without_a_class_beside_a_failed_reading_blocks_writes() {
+    let rig = observed().await;
+    replied(&rig).await;
+    adapter(&rig, None);
+    round(&rig).await;
+    assert_eq!(status(&rig)["writesBlocked"], false);
+    for blocked in [false, true] {
+        lost_round(&rig).await;
+        for status in [status(&rig), refreshed(&rig).await] {
+            assert_eq!(status["observationReason"], 2, "{status}");
+            assert_eq!(status["writesBlocked"], blocked, "{status}");
+        }
+    }
+    rig.reader.pause_thermal_reads_for_tests();
+    let taken = samples(&rig);
+    round(&rig).await;
+    assert_eq!(samples(&rig), taken);
+    assert_eq!(status(&rig)["observationReason"], 2);
+    assert_eq!(status(&rig)["writesBlocked"], true);
+    assert_eq!(replied(&rig).await["writesBlocked"], false);
+    assert_eq!(status(&rig)["observationReason"], 3);
+    rig.stop().await;
+}
+
+/// A request whose own reading gives a battery class while Windows confirms
+/// external power is refused, and the status says that writes are blocked
+/// until a round names the charger again (managed `PublishScopedUnavailable`).
+#[tokio::test]
+async fn a_step_windows_contradicts_blocks_writes_until_the_charger_is_named() {
+    for fans in [false, true] {
+        let rig = observed().await;
+        replied(&rig).await;
+        assert_eq!(status(&rig)["writesBlocked"], false);
+        {
+            let mut port = rig.port.state.lock().unwrap();
+            port.windows_on_battery = Some(Some(false));
+            port.actual = 0;
+        }
+        let before = writes(&rig);
+        let refused = if fans {
+            rig.request(fan_request(1, Some(1), 3700)).await
+        } else {
+            rig.set(1, value(2, 0)).await
+        };
+        assert_ne!(refused["result"]["status"], 1, "{refused}");
+        assert_eq!(writes(&rig), before);
+        assert_eq!(refreshed(&rig).await["writesBlocked"], true, "fans {fans}");
+        adapter(&rig, Some(FULL));
+        // No round is taken while the thermal reads pause, so the doubt stays.
+        rig.reader.pause_thermal_reads_for_tests();
+        round(&rig).await;
+        assert_eq!(status(&rig)["writesBlocked"], true, "fans {fans}");
+        rig.reader.end_thermal_pause_for_tests();
+        round(&rig).await;
+        assert_eq!(status(&rig)["writesBlocked"], false, "fans {fans}");
+        rig.stop().await;
+    }
 }
 
 /// An unchanged adapter costs two samples a round and no write, and the

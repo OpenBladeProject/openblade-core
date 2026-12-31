@@ -37,7 +37,7 @@ use super::lighting::{Drawn, LightingStep};
 use super::profiles::Updated;
 use super::*;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
-use crate::installed::readiness::mailbox_read::GpuClockPublication;
+use crate::installed::readiness::mailbox_read::{GpuClockLane, GpuClockPublication};
 use crate::installed::readiness::thermal_storage::ProfileSave;
 use openblade_domain::profile_set::ProfileSet;
 use tokio::time::timeout_at;
@@ -82,6 +82,24 @@ const UNFINISHED_LIGHTING: &str =
 /// so an unbounded debt would read firmware, and draw transaction pairs, on
 /// each one.
 const RETRIES: u8 = 2;
+
+/// The lifecycle a GPU clock step is admitted under
+/// (`thermal_gpu::Boundary`): the gate's clear generation, which a
+/// suspend and resume move, and the Windows power generation. Neither
+/// admits anything; the lane only compares them with what it last saw.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+fn gpu_boundary(
+    low_power: &std::cell::OnceCell<LowPowerProbe>,
+    power: &std::cell::OnceCell<PowerProbe>,
+) -> super::thermal_gpu::Boundary {
+    super::thermal_gpu::Boundary {
+        gate: Gate::read(low_power).generation(),
+        power: power.get().and_then(|read| read()),
+        // The class the step resolves (`RequestPermit::prepare_gpu`); a
+        // writer's fence resolves none, which keeps the class last seen.
+        source: None,
+    }
+}
 
 /// A trigger's admission before any firmware read or transaction pair
 /// (`admit_trigger`).
@@ -1577,19 +1595,10 @@ impl Runtime {
         Gate::read(&self.low_power)
     }
 
-    /// The lifecycle a GPU clock step is admitted under
-    /// (`thermal_gpu::Boundary`): the gate's clear generation, which a
-    /// suspend and resume move, and the Windows power generation. Neither
-    /// admits anything; the lane only compares them with what it last saw.
+    /// The lifecycle a GPU clock step admitted now runs under (`gpu_boundary`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn gpu_boundary(&self) -> super::thermal_gpu::Boundary {
-        super::thermal_gpu::Boundary {
-            gate: self.gate().generation(),
-            power: self.power_generation.get().and_then(|read| read()),
-            // The class the step resolves (`RequestPermit::prepare_gpu`); a
-            // writer's fence resolves none, which keeps the class last seen.
-            source: None,
-        }
+        gpu_boundary(&self.low_power, &self.power_generation)
     }
 
     /// Publishes the GPU clock lane in `mailbox`'s statuses
@@ -1599,17 +1608,30 @@ impl Runtime {
     /// the gate generation each publication reads
     /// (`thermal_gpu::Lane::published`).
     /// The lane and the gate are read at each publication, so a lane or a
-    /// gate composed after this is published too.
+    /// gate composed after this is published too. An observation gets the fence
+    /// of a submission in doubt, to read the driver for it as a writer would.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn publish_gpu_clock_lane(&self, mailbox: &MailboxSource) {
         let (gpu, low_power) = (self.gpu.clone(), self.low_power.clone());
-        mailbox.publish_gpu_clock_lane(Rc::new(move || {
+        let published = move || {
             let lane = gpu.get()?;
             Some(GpuClockPublication {
                 writable: lane.writable(),
                 confirmed: lane.published(Gate::read(&low_power).generation()),
             })
-        }));
+        };
+        let gpu = self.gpu.clone();
+        let (low_power, power) = (self.low_power.clone(), self.power_generation.clone());
+        let doubt = move || {
+            let lane = gpu.get().filter(|lane| lane.in_doubt())?;
+            let boundary = gpu_boundary(&low_power, &power);
+            // As in `gpu_fenced`: no GPU call runs in low power.
+            boundary.gate.is_some().then(|| lane.fence(boundary))
+        };
+        mailbox.publish_gpu_clock_lane(GpuClockLane {
+            published: Box::new(published),
+            doubt: Box::new(doubt),
+        });
     }
 
     /// Whether the GPU clock lane fences every native thermal writer now

@@ -57,7 +57,7 @@ use crate::{
     service_frame::{encode, write_payload},
     service_status::{
         StatusRequest, StatusResponse,
-        cooling_pad::{PadProfile, UserPolicy, decode_settings},
+        cooling_pad::{PadProfile, SavedPadSettings, UserPolicy, decode_settings},
     },
 };
 
@@ -239,28 +239,29 @@ fn temperature_source(gate: Arc<Gate>, requests: mpsc::Sender<Reading>) -> Tempe
     })
 }
 
-/// Managed `ActiveCoolingPadProfile` for the class `power` resolves: the
-/// active application's settings, else that class's, and None while the source
-/// is not classified. An entry that managed would refuse is none, so an
-/// accessory's saved entry never fails a laptop request; `laptop` records the
-/// first.
-pub(super) fn profile(
+/// The pad settings of managed `ResolveCoolingPadProfile` for every
+/// classified source: the active application's, else that source's. The status
+/// picks the source (`Snapshot::cooling_pad_policy`). An entry that managed
+/// would refuse is none, so an accessory's saved entry never fails a laptop
+/// request; `laptop` records the first.
+pub(super) fn saved_settings(
     layer: &ProfileLayer,
-    power: i32,
     laptop: &Laptop,
-) -> io::Result<Option<PadProfile>> {
-    let Some(source) = super::thermal_storage::power_source(power) else {
-        return Ok(None);
-    };
-    let entries = layer.cooling_pad_entries(power)?;
-    let settings = entries.into_iter().flatten().find_map(|entry| match entry {
-        CoolingPad::Typed(settings) if settings.is_profile_entry() => Some((**settings).clone()),
-        _ => {
-            laptop.refuse_pad_profile();
-            None
-        }
-    });
-    Ok(Some((source, settings)))
+) -> io::Result<SavedPadSettings> {
+    let mut saved = SavedPadSettings::default();
+    for (source, settings) in (0..).zip(&mut saved) {
+        let entries = layer.cooling_pad_entries(source)?;
+        *settings = entries.into_iter().flatten().find_map(|entry| match entry {
+            CoolingPad::Typed(settings) if settings.is_profile_entry() => {
+                Some((**settings).clone())
+            }
+            _ => {
+                laptop.refuse_pad_profile();
+                None
+            }
+        });
+    }
+    Ok(saved)
 }
 
 pub(super) struct Pad {

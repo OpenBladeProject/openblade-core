@@ -6,12 +6,40 @@
 //! preread and readback share `Attempt::read_reserved`, so both report here.
 //! A mutation's job also counts itself when it ends with any request
 //! unanswered, its 07/8C adapter query included, for a loop that would
-//! repeat it at once (`step_spacing`).
+//! repeat it at once (`step_spacing`), and apart from that when the request was
+//! a reading, which tells that the laptop gave none (`device_verification`).
 use super::*;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
+
+/// The mutation jobs that ended with a request unanswered.
+#[derive(Default)]
+pub(crate) struct UnansweredJobs {
+    any: AtomicU64,
+    readings: AtomicU64,
+}
+
+#[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
+impl UnansweredJobs {
+    /// Counts one, whose request was a reading or a setter.
+    pub(crate) fn record(&self, reading: bool) {
+        self.any.fetch_add(1, Ordering::AcqRel);
+        if reading {
+            self.readings.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    pub(crate) fn any(&self) -> u64 {
+        self.any.load(Ordering::Acquire)
+    }
+
+    /// Those that a reading ended.
+    pub(crate) fn readings(&self) -> u64 {
+        self.readings.load(Ordering::Acquire)
+    }
+}
 
 /// Hears `true` for a confirmed read and `false` for one that spent an ID.
 #[derive(Clone)]
@@ -19,12 +47,12 @@ pub(crate) struct ThermalReads {
     ended: Arc<dyn Fn(bool) + Send + Sync>,
     // Counted by mutation jobs alone.
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
-    unanswered_jobs: Arc<AtomicU64>,
+    unanswered_jobs: Arc<UnansweredJobs>,
 }
 
 impl ThermalReads {
     pub(crate) fn new(
-        unanswered_jobs: Arc<AtomicU64>,
+        unanswered_jobs: Arc<UnansweredJobs>,
         ended: impl Fn(bool) + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -66,7 +94,9 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
         if let Some(reads) = &self.thermal_reads
             && self.unanswered(authorize, self.admission, limit)
         {
-            reads.unanswered_jobs.fetch_add(1, Ordering::AcqRel);
+            // The high bit of a command's ID marks a getter.
+            let reading = self.request.is_some_and(|frame| frame[8] & 0x80 != 0);
+            reads.unanswered_jobs.record(reading);
         }
     }
 

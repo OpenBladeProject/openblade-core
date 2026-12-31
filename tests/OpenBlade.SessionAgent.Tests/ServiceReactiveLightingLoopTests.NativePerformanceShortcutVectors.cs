@@ -216,9 +216,9 @@ public sealed partial class ServiceReactiveLightingLoopTests
     {
         string subscription = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, NativeSpecialKeyFrames));
         string baseFrame = (string)JsonNode.Parse(subscription)!["frames"]![0]!["frame"]!;
-        // The recorded status is writes-blocked on unclassified power; every
-        // row starts from a writable, plugged-in status with Driver mode
-        // active, Balanced desired and confirmed, on Automatic fans.
+        // The recorded status is on unclassified power; every row starts from a
+        // writable, plugged-in status with Driver mode active, Balanced desired
+        // and confirmed, on Automatic fans.
         const string Writable =
             "{'writesBlocked':false,'activePowerSource':0,'keyboardDriverModeActive':true,'externalPowerPresent':false,"
             + "'hyperBoostRestorePending':false,'unconfirmedWrites':[],'observationReason':0,"

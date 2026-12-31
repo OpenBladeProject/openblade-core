@@ -1,4 +1,9 @@
 //! One installed request composition. No fake or scenario transport is imported.
+#[cfg(any(
+    feature = "service-gpu-clock-tuning-v1",
+    feature = "service-lighting-v1"
+))]
+use super::mailbox_read::write_doubt::Unrecorded;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_drift;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -20,7 +25,7 @@ use super::thermal_native::StorageGuard;
 use super::thermal_native::{CustodialFiles, ProtectedFiles};
 use super::{
     Caller, Logon,
-    mailbox_read::{CleanupScope, MailboxSource, ReadCustody},
+    mailbox_read::{CleanupScope, MailboxSource, ReadCustody, write_doubt::Doubts},
     thermal_native::{SettleGuard, WindowsGuard},
     thermal_storage::{Foreground, Override, ProfileLayer, Storage},
 };
@@ -1462,7 +1467,7 @@ impl Runtime {
             )))]
             let owns_hyperboost = false;
             #[allow(unused_mut)]
-            let mut in_doubt = 0;
+            let mut in_doubt = Doubts::NONE;
             #[cfg(feature = "service-lighting-v1")]
             {
                 #[cfg(feature = "service-profile-triggers-v1")]
@@ -1470,13 +1475,12 @@ impl Runtime {
                 #[cfg(not(feature = "service-profile-triggers-v1"))]
                 let generation = None;
                 if lighting.unconfirmed(generation) {
-                    in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+                    in_doubt = in_doubt.with(Unrecorded::Lighting);
                 }
             }
-            // Managed's pending GPU clock confirmation is Performance's.
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
-            if gpu.get().is_some_and(|lane| lane.uncertain()) {
-                in_doubt |= crate::service_status::observation::subsystem::PERFORMANCE;
+            if gpu.get().is_some_and(|lane| lane.in_doubt()) {
+                in_doubt = in_doubt.with(Unrecorded::GpuClock);
             }
             Some(super::mailbox_read::WriteFence {
                 pending: store.pending(),
@@ -2111,8 +2115,9 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             #[cfg(feature = "service-cooling-pad-v1")]
-            let projected = projected
-                .with_cooling_pad_profile(super::cooling_pad::profile(&layer, class, &runtime)?);
+            let projected = projected.with_cooling_pad_settings(Some(
+                super::cooling_pad::saved_settings(&layer, &runtime)?,
+            ));
             runtime.project_saved_members(
                 projected,
                 &store,
@@ -2234,7 +2239,10 @@ impl Runtime {
                 let profile = layer.at(BATTERY)?;
                 let desired = store.desired(BATTERY, profile.as_ref())?;
                 let battery = battery
-                    .with_write_fence(store.pending(), false)
+                    .with_write_blocks(crate::service_status::WriteBlocks {
+                        unsettled: store.pending(),
+                        ..Default::default()
+                    })
                     .thermal_intent(
                         store.current_override(BATTERY)?.as_ref(),
                         desired.map(|(value, _)| value),
@@ -3093,10 +3101,18 @@ impl Runtime {
     pub(super) fn gpu_fence(&self) -> GpuFence {
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         if let Some(lane) = self.gpu.get().cloned() {
-            let boundary = self.gpu_boundary();
-            return Some(Arc::new(move |budget| lane.fenced(boundary, budget)));
+            return Some(lane.fence(self.gpu_boundary()));
         }
         None
+    }
+    /// Whether a GPU clock submission may have reached the driver and is not
+    /// confirmed, which managed's one-shot controls find in `WritesBlocked`.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) fn gpu_in_doubt(&self) -> bool {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        return self.gpu.get().is_some_and(|lane| lane.in_doubt());
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        false
     }
 }
 /// A request's override (`None` clears it) and the digest its journal
@@ -3672,6 +3688,19 @@ impl RequestPermit {
 pub(super) fn battery_reading_contradicts_windows(power: i32, fresh: &dyn Fresh) -> bool {
     power == 1 && fresh.on_battery() != Some(true)
 }
+/// Keeps the contradiction a step refused on, as an adapter round does
+/// (`power_class`), until a reading classifies the charger again: the status
+/// says that writes are blocked (managed `PublishScopedUnavailable`) and
+/// convergence waits.
+#[cfg_attr(not(feature = "service-power-observation-v1"), allow(unused_variables))]
+pub(super) fn retain_contradicted_power(storage: &Storage, fresh: &dyn Fresh) -> io::Result<()> {
+    #[cfg(feature = "service-power-observation-v1")]
+    if let Some(generation) = fresh.power_generation() {
+        use crate::service_status::observation::PowerClass;
+        storage.retain_power(generation, PowerClass::Conflicting)?;
+    }
+    Ok(())
+}
 /// Managed's `Automation.PowerSource` for classified reading `power`, as
 /// `ResolveCurrentPowerSourceAsync` resolves it: Battery whenever Windows
 /// reports battery, without sampling the adapter, and otherwise the adapter's
@@ -4044,6 +4073,7 @@ impl Permit for RequestPermit {
                 return Ok(None);
             }
             if battery_reading_contradicts_windows(power, self.fresh.as_ref()) {
+                retain_contradicted_power(&self.storage, self.fresh.as_ref())?;
                 self.set_cause(self.unclassified_blocked());
                 return Ok(None);
             }

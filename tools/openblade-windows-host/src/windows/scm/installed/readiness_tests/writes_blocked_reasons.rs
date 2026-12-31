@@ -4,7 +4,7 @@
 use super::super::super::Publication;
 use super::*;
 use crate::installed::readiness::ownership::durable::continuity::{Lasting, rows_in_doubt};
-use crate::service_status::{Snapshot, observation::ControlsOff};
+use crate::service_status::{Snapshot, WriteBlocks, observation::ControlsOff};
 use tokio::sync::watch;
 
 /// The status a client reads after an observation, which may be refused.
@@ -92,7 +92,7 @@ async fn statuses() -> Vec<(&'static str, Snapshot)> {
     rig.stop().await;
     // This rig reads the RZ09-0581, which has a writer, so the mapping is
     // projected on a healthy status. `reviewed_model_tests` derives the reason
-    // from a reading of each laptop without one (`derive_writes_blocked`).
+    // from a reading of each laptop without one (`with_write_blocks`).
     let no_writer = Lasting {
         no_writer: true,
         ..Lasting::default()
@@ -102,7 +102,10 @@ async fn statuses() -> Vec<(&'static str, Snapshot)> {
         healthy()
             .await
             .with_controls_off(no_writer.reason())
-            .with_derived_writes_blocked(true),
+            .with_write_blocks(WriteBlocks {
+                controls_off: true,
+                ..Default::default()
+            }),
     ));
     all
 }

@@ -15,7 +15,7 @@ use crate::{
         thermal_convergence::{DISCLOSURE_NOT_REQUIRED, MAINTAIN, ThermalConvergence},
     },
 };
-use openblade_domain::{cooling_pad::Settings, profile_set::PowerSource};
+use openblade_domain::cooling_pad::Settings;
 use serde_json::{Value, json};
 use std::sync::Mutex as StdMutex;
 
@@ -137,7 +137,8 @@ fn status(sid: &str, settings: Option<Settings>) -> Snapshot {
     Snapshot::observed_read_only(1, 0, false, false, vec![], None, String::new())
         .bind_private_user(sid)
         .with_thermal_convergence(Some(convergence))
-        .with_cooling_pad_profile(Some((PowerSource::PluggedIn, settings)))
+        .thermal_intent(None, None, "", Some(0))
+        .with_cooling_pad_settings(Some([settings, None, None]))
 }
 
 struct Bench {

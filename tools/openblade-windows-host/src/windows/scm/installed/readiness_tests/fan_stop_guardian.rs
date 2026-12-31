@@ -637,7 +637,7 @@ async fn a_late_status_refresh_shows_the_host_and_admits_no_stop() {
         .fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
     let late = guarded.rig.get().await;
     assert_eq!(host(&late), (true, json!(1)));
-    assert_eq!(late["status"]["writesBlocked"], true);
+    assert_eq!(late["status"]["writesBlocked"], false);
     assert_eq!(
         late["status"]["fanStopStatus"],
         shown["status"]["fanStopStatus"]
@@ -1340,9 +1340,8 @@ async fn a_stop_delegates_the_hardware_until_the_owner_s_release() {
     assert_eq!(guarded.mailbox_exchanges(), exchanges);
     let status = guarded.rig.get().await["status"].clone();
     assert_eq!(status["fanStopStatus"]["state"], 2);
-    // Delegation alone is not managed's `WritesBlocked` reason; the native
-    // status sets it because no fresh read is confirmed.
-    assert_eq!(status["writesBlocked"], true);
+    // Delegation alone is no block, as in managed.
+    assert_eq!(status["writesBlocked"], false);
     // Every writer's predicate pauses with managed's delegation message.
     assert_eq!(
         guarded.rig.reader.laptop_control_pause().as_deref(),

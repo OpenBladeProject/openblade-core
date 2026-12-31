@@ -104,11 +104,19 @@ The loop runs every 50 ms while Windows is awake, as
    published that one. Another publication can carry a state that began and
    ended between two ticks, and this replaces it.
 
-The user's status carries what the pad follows: the class and pad settings of
-the effective profile, the "If settings change outside OpenBlade" choice, whose
-upgrade notice must have been seen, and the lighting ownership choice. They are
-read from the user's store with the thermal policy, and never leave the
-Service.
+The user's status carries what the pad follows: the pad settings each power
+source's effective profile names, the "If settings change outside OpenBlade"
+choice, whose upgrade notice must have been seen, and the lighting ownership
+choice. They are read from the user's store with the thermal policy, and never
+leave the Service.
+
+The status that carries them also decides the power source, as managed
+`PowerSourcePolicy.ProfileSource` does. A charger Windows cannot name, or a
+source the Service only retained, takes the plugged-in settings while Windows
+confirms external power, the laptop is verified, writes are not blocked and the
+session has control. Otherwise the pad follows no profile. This chooses saved
+pad settings only. The laptop's performance, fan and HyperBoost requests still
+select no profile on an unnamed charger.
 
 An entry that managed `CoolingPadSettings.IsProfileEntry` refuses counts as no
 entry, in a power profile and in an application's settings alike. That is one

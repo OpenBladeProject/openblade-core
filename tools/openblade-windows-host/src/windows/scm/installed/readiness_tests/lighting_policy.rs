@@ -12,10 +12,11 @@
 //! unverified status again. Before any mutation, after the first refresh,
 //! it is managed's unverified scenario; a policy request before that first
 //! publication is refused as every status-dependent request is. A Balanced
-//! performance override (`verify`) is the rig's verifying mutation. Every
-//! native published status is write-blocked between fresh reads, so the
-//! uniform ladder, which reads that status as managed reads its cache, stops
-//! at the controls step (`CONTROLS_UNAVAILABLE`).
+//! performance override (`verify`) is the rig's verifying mutation. The uniform
+//! ladder reads the published status as managed reads its cache, so it passes
+//! the controls step while the laptop is verified, nothing blocks writes and
+//! the charger has a name, which only a build with the power observation
+//! publishes (`CONTROLS_UNAVAILABLE`).
 use super::*;
 
 const VECTORS: &str = include_str!("../../../../../tests/data/lighting-policy-vectors.json");
@@ -35,6 +36,7 @@ const UNAVAILABLE_WDL: &str = "Windows Dynamic Lighting is not available for thi
 const MISMATCH: &str = "The Windows Dynamic Lighting report does not match the verified laptop.";
 const CONTROLS_UNAVAILABLE: &str =
     "Uniform lighting is blocked while laptop controls are unavailable.";
+const UNIFORM_UNAVAILABLE: &str = "Uniform host-rendered lighting is unavailable for this laptop.";
 const DELEGATED: &str = "Keyboard lighting is delegated to Windows Dynamic Lighting. OpenBlade did not write the keyboard.";
 /// The reply rows each scenario replays: eight policy requests and, with the
 /// host lighting input, its pulse, ambient frame and mute.
@@ -299,10 +301,9 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
             // The host lighting input (L4d) documents these deviations (four rows): native
             // publishes the playback mute capability, so a verified mute is
             // kept as the flag (`MUTE_KEPT`), and native reads no cached
-            // verification for the input ladders (every published status is
-            // write-blocked between reads, which would refuse every frame), so an
-            // unverified device reaches the renderer check instead of managed's
-            // controls-unavailable refusal; the frame admission is the hardware gate.
+            // status for the input ladders, so an unverified device reaches the
+            // renderer check instead of managed's controls-unavailable refusal;
+            // the frame admission is the hardware gate.
             let (status, expected) = match (name, scenario) {
                 ("mute/muted", "verified") => (1, MUTE_KEPT),
                 ("mute/muted", "unverified") => (1, MUTE_KEPT),
@@ -522,7 +523,8 @@ async fn the_renderer_ownership_survives_a_status_refresh() {
 /// Managed reads the delegation from its cached status, so a delegated
 /// keyboard refuses a uniform frame with the delegation reply; taking the
 /// keyboard back saves the mode, keeps the other preferences, publishes it,
-/// and survives a restart.
+/// and survives a restart. A uniform frame is then judged as managed's: this
+/// laptop does not have it.
 #[tokio::test]
 async fn the_openblade_mode_is_saved_published_and_kept_across_a_restart() {
     let files = files_with(1, true, 1);
@@ -543,7 +545,12 @@ async fn the_openblade_mode_is_saved_published_and_kept_across_a_restart() {
     let status = rig.get().await;
     assert_eq!(status["status"]["keyboardLightingControlMode"], 0);
     let uniform = rig.request(named(3, "uniform/color")).await;
-    assert_eq!(reply(&uniform), (2, CONTROLS_UNAVAILABLE));
+    let refusal = if cfg!(feature = "service-power-observation-v1") {
+        UNIFORM_UNAVAILABLE
+    } else {
+        CONTROLS_UNAVAILABLE
+    };
+    assert_eq!(reply(&uniform), (2, refusal));
     assert_eq!(written(&rig), before);
     rig.stop().await;
 

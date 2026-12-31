@@ -32,8 +32,8 @@
 //! caller has left by then is counted too. A read that sent nothing, was
 //! canceled before its deadline or lost its admission changes nothing.
 use super::{ReadCustody, query_backoff::Backoff};
-use crate::discovery::performance::{ReadAdmission, ThermalReads};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64};
+use crate::discovery::performance::{ReadAdmission, ThermalReads, UnansweredJobs};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::time::Instant;
 
 /// The unanswered reads in a row.
@@ -51,7 +51,7 @@ struct State {
 pub(super) struct ThermalPause {
     state: Arc<Mutex<State>>,
     /// The mutation jobs that ended with a request unanswered (`ThermalReads`).
-    unanswered_jobs: Arc<AtomicU64>,
+    unanswered_jobs: Arc<UnansweredJobs>,
 }
 
 impl ThermalPause {
@@ -84,6 +84,7 @@ impl ThermalPause {
         self.state().unanswered
     }
 
+    /// How many mutation jobs have ended with a request unanswered.
     #[cfg(any(
         feature = "service-fan-curve-v1",
         feature = "service-keyboard-driver-mode-v1",
@@ -91,8 +92,13 @@ impl ThermalPause {
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn unanswered_jobs(&self) -> u64 {
-        self.unanswered_jobs
-            .load(std::sync::atomic::Ordering::Acquire)
+        self.unanswered_jobs.any()
+    }
+
+    /// How many of those a reading ended.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn unanswered_readings(&self) -> u64 {
+        self.unanswered_jobs.readings()
     }
 
     #[cfg(test)]
@@ -103,8 +109,7 @@ impl ThermalPause {
         all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
     ))]
     pub(super) fn count_unanswered_job_for_tests(&self) {
-        self.unanswered_jobs
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.unanswered_jobs.record(true);
     }
 
     /// A thermal read ended at `now` under `admission`: confirmed, or with a
@@ -156,6 +161,12 @@ impl super::ReadSource {
             self.thermal_pause
                 .ended(false, self.lease.authorize(), Instant::now());
         }
+    }
+    /// The pause `by` later.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn age_thermal_pause_for_tests(&self, by: std::time::Duration) {
+        let mut state = self.thermal_pause.state();
+        state.backoff = state.backoff.aged(by);
     }
     /// `ThermalPause::end_for_tests` on this source.
     pub(in super::super) fn end_thermal_pause_for_tests(&self) {

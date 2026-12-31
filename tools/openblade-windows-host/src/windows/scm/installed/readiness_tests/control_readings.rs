@@ -89,7 +89,7 @@ async fn a_fresh_service_publishes_every_value_before_any_request() {
         [&json!(false), &json!(1), &json!(true)],
         "{status}"
     );
-    assert_eq!(status["writesBlocked"], true, "a refresh opens no writes");
+    assert_eq!(status["writesBlocked"], false, "{status}");
     reads_only(&rig);
     // Nothing is owed to the steady state.
     assert!(rig.source.lock().await.verify_device().is_none());
@@ -107,7 +107,8 @@ async fn a_fresh_service_publishes_every_value_before_any_request() {
 /// A getter that gave no value leaves its member unknown, as managed's null.
 /// The battery needs both of its getters: either one unknown drops it, also
 /// while the policy is read again and the temporary charge still backs off. A
-/// control that was read before loses its reading.
+/// control that was read before loses its reading. None of it is a reading of
+/// the laptop's state that failed, so it blocks no write.
 #[tokio::test]
 async fn a_getter_without_a_value_leaves_its_member_unknown() {
     let rig = Rig::new(MemoryFiles::default());
@@ -122,6 +123,7 @@ async fn a_getter_without_a_value_leaves_its_member_unknown() {
     assert!(battery(&status).is_null(), "{status}");
     assert_eq!(controls(&status), [&Value::Null; 3], "{status}");
     assert!(!status["confirmedState"].is_null(), "{status}");
+    assert_eq!(status["writesBlocked"], false, "{status}");
     {
         let mut s = rig.port.state.lock().unwrap();
         s.battery_raw = 0x80 | 65;
@@ -133,6 +135,7 @@ async fn a_getter_without_a_value_leaves_its_member_unknown() {
         let status = observed(&rig, INTERVAL).await;
         assert!(battery(&status).is_null(), "{status}");
         assert!(!status["confirmedState"].is_null(), "{status}");
+        assert_eq!(status["writesBlocked"], false, "{status}");
     }
     let reads = {
         let mut s = rig.port.state.lock().unwrap();
@@ -176,7 +179,8 @@ async fn the_battery_is_retired_with_the_confirmed_state() {
 }
 
 /// A reading that shows what an unresolved battery setter asked for settles
-/// nothing: the row stays pending, and the next request is still refused.
+/// nothing: the row stays pending, the status stays blocked, and the next
+/// request is still refused.
 #[tokio::test]
 async fn a_reading_does_not_settle_a_pending_battery_write() {
     let rig = Rig::new(MemoryFiles::default());
@@ -194,6 +198,7 @@ async fn a_reading_does_not_settle_a_pending_battery_write() {
     let row = rig.files.read("thermal-mutation.journal").unwrap();
     let status = observed(&rig, INTERVAL).await;
     assert_eq!(battery(&status)["chargeLimitPercent"], 70, "{status}");
+    assert_eq!(status["writesBlocked"], true, "{status}");
     // The setter landed: its value is OpenBlade's own, not an external change.
     assert_eq!(status["externalChanges"], json!([]), "{status}");
     assert!(rig.storage.pending());
@@ -298,6 +303,7 @@ async fn a_reading_does_not_settle_a_pending_laptop_control() {
     rig.custody.lifecycle.ingress(14, 3);
     let status = started(&rig).await;
     assert_eq!(controls(&status)[2], &json!(false), "{status}");
+    assert_eq!(status["writesBlocked"], true, "{status}");
     assert_eq!(rig.files.read(RECORD).unwrap().unwrap(), record);
     assert_eq!(
         rig.reader.one_shot_control_pause().as_deref(),
@@ -323,6 +329,7 @@ async fn a_battery_change_outside_openblade_is_an_external_change() {
     let status = observed(&rig, INTERVAL).await;
     assert_eq!(battery(&status)["protectionEnabled"], false, "{status}");
     assert_eq!(status["externalChanges"], json!([2]), "{status}");
+    assert_eq!(status["writesBlocked"], false, "{status}");
     // Reported until OpenBlade confirms its own value again.
     let status = observed(&rig, INTERVAL).await;
     assert_eq!(status["externalChanges"], json!([2]), "{status}");

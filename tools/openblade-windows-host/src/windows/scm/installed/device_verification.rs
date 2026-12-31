@@ -28,7 +28,10 @@
 //! Probes are not counted while reads are not admitted. A read failure counts
 //! nothing towards the withdrawal, but the first and second in a row publish
 //! managed's `RefreshingControls` until a read confirms the device or a third
-//! fails ([`Cadence::transient`]).
+//! fails ([`Cadence::transient`]), which blocks writes until one does
+//! ([`Cadence::reads_failed`]). A write job whose own reading the device left
+//! unanswered counts as one (`Cadence::mutations_unanswered`), so changes
+//! requested of a silent device do not hold that block back.
 //!
 //! The read source owes the origin tick one read under each new read
 //! admission, as managed observes after its lifecycle notices. While the
@@ -65,8 +68,15 @@ pub(super) struct Cadence {
     started: Cell<Option<(ReadAdmission, Instant)>>,
     /// Consecutive presence probes that did not find the device.
     misses: Cell<u8>,
-    /// Consecutive read jobs that brought back no reading.
+    /// Consecutive read jobs that brought back no reading, and write jobs whose
+    /// own reading the laptop left unanswered.
     failures: Cell<u8>,
+    /// The write jobs counted so far (`mutations_unanswered`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    unanswered_mutations: Cell<u64>,
+    /// The last adapter round found no class while the device was in doubt.
+    #[cfg(feature = "service-power-observation-v1")]
+    classless: Cell<bool>,
     /// The probe withdrew the verification; only a confirmed read restores it.
     withdrawn: Cell<bool>,
     /// Whether the last counted probe found the device.
@@ -85,12 +95,27 @@ impl Cadence {
         self.misses.set(0);
         self.failures.set(0);
         self.withdrawn.set(false);
+        #[cfg(feature = "service-power-observation-v1")]
+        self.classless.set(false);
     }
 
     /// A started read job brought back no reading while reads stayed
     /// admitted (managed `consecutiveReadFailures`).
     pub(super) fn failed(&self) {
         self.failures.set(self.failures.get().saturating_add(1));
+    }
+
+    /// A write job's worker has stopped, and `total` write jobs have ended with
+    /// a reading the present laptop did not answer (`ThermalReads`). Each is a
+    /// failed reading like an observation's, counted once however many requests
+    /// it sent, so that clicking on a silent laptop brings the block nearer. A
+    /// job that sent nothing, or was refused or canceled, is none, and an
+    /// unanswered setter leaves its row in doubt instead.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn mutations_unanswered(&self, total: u64) {
+        if self.unanswered_mutations.replace(total) != total {
+            self.failed();
+        }
     }
 
     /// Managed's reason while a verified device is in doubt: probe misses one
@@ -108,11 +133,45 @@ impl Cadence {
         }
     }
 
+    /// An adapter round ended without a class. Beside a reason that `stood`
+    /// before its last job and still stands, managed blocks writes for it until
+    /// the device is observed again
+    /// (`PublishCompletedUnresolvedPowerClassification`). A reason that comes
+    /// after the round does not, and neither does the one this round's own job
+    /// gives: managed's samples are no observation, so one missed reply there
+    /// blocks nothing. Returns whether that is news.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn found_no_class(&self, stood: bool) -> bool {
+        let doubted = stood && self.transient().is_some();
+        self.classless.replace(doubted) != doubted
+    }
+
+    /// Whether a round found no class beside the reason that still stands
+    /// ([`Self::found_no_class`]).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn classless(&self) -> bool {
+        #[cfg(feature = "service-power-observation-v1")]
+        return self.classless.get() && self.transient().is_some();
+        #[cfg(not(feature = "service-power-observation-v1"))]
+        false
+    }
+
+    /// Whether the third read in a row, or a later one, failed on the present
+    /// device: it stays verified, and writes are blocked until a read confirms
+    /// it (managed `PublishVerifiedDeviceObservationFailure`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn reads_failed(&self) -> bool {
+        self.failures.get() >= MISSES
+    }
+
     /// One completed presence probe, taken while reads are admitted.
     pub(super) fn probed(&self, present: bool) {
         self.found.set(present);
         if present {
             self.misses.set(0);
+            #[cfg(feature = "service-power-observation-v1")]
+            self.classless
+                .set(self.classless.get() && self.transient().is_some());
             return;
         }
         let misses = self.misses.get().saturating_add(1);

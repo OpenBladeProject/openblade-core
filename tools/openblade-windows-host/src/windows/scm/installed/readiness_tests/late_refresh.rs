@@ -30,11 +30,15 @@ fn decided(rig: &Rig) -> Value {
 }
 
 /// From now on no observation completes within its budget.
-fn stall(rig: &Rig) {
+pub(super) fn stall(rig: &Rig) {
     rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
 }
 
-fn windows(rig: &Rig, battery: Option<bool>) {
+fn assert_open(status: &Value) {
+    assert_eq!(status["writesBlocked"], false, "{status}");
+}
+
+pub(super) fn windows(rig: &Rig, battery: Option<bool>) {
     rig.port.state.lock().unwrap().windows_on_battery = Some(battery);
 }
 
@@ -44,7 +48,7 @@ fn writes(rig: &Rig) -> usize {
 
 /// A verified device whose completed observation found battery power or AC,
 /// after a request that bound its user's projection to every status.
-async fn observed(battery: bool) -> Rig {
+pub(super) async fn observed(battery: bool) -> Rig {
     let files = MemoryFiles::default();
     files.profiles(1);
     // Not the public default, so that a view shows whose intent it carries.
@@ -69,13 +73,19 @@ async fn a_late_observation_keeps_the_external_power_its_capture_does_not_deny()
     let completed = shown(&rig).await;
     let written = writes(&rig);
     assert_eq!(completed["externalPowerPresent"], true, "{completed}");
+    assert_open(&completed);
     stall(&rig);
     let late = shown(&rig).await;
     assert_eq!(late["externalPowerPresent"], true);
     assert_eq!(late["activePowerSource"], completed["activePowerSource"]);
-    assert_eq!(late["writesBlocked"], true);
+    // The controls stay usable, as on managed's published status, while the
+    // status the Service decides from has no presence, which only a class the
+    // adapter gave replaces.
+    assert_open(&late);
     let decided = decided(&rig);
     assert_eq!(decided["externalPowerPresent"], false);
+    let unnamed = decided["activePowerSource"] == 3;
+    assert_eq!(decided["writesBlocked"], unnamed, "{decided}");
     for battery in [None, Some(true)] {
         windows(&rig, battery);
         let late = shown(&rig).await;
@@ -127,9 +137,10 @@ async fn a_late_observation_keeps_the_battery_source_and_its_intent_for_clients(
         changed.retain(|name| name != "thermalConvergence");
     }
     assert_eq!(changed, [""; 0]);
-    assert_eq!(late["writesBlocked"], true);
+    assert_open(&late);
     let strict = decided(&rig);
     assert_eq!(strict["activePowerSource"], 3);
+    assert_eq!(strict["writesBlocked"], true);
     assert_ne!(
         strict["desiredState"]["performance"],
         completed["desiredState"]["performance"]
@@ -200,7 +211,7 @@ async fn the_published_events_carry_the_retained_battery_source() {
 /// While battery power stays shown from the last observation, why the
 /// controls are off is what holds now: a reason that came since is shown, one
 /// that changed is replaced and one that ended is gone, each with its own
-/// message and beside blocked writes.
+/// message. Writes are blocked while there is one.
 #[tokio::test]
 async fn a_late_observation_shows_why_the_controls_are_off_now() {
     let rig = observed(true).await;
@@ -220,7 +231,11 @@ async fn a_late_observation_shows_why_the_controls_are_off_now() {
         let late = shown(&rig).await;
         assert_eq!(late["activePowerSource"], 1, "{late}");
         assert_eq!(late["controlsOffReason"], reason, "{late}");
-        assert_eq!(late["writesBlocked"], true, "{late}");
+        if reason == 0 {
+            assert_open(&late);
+        } else {
+            assert_eq!(late["writesBlocked"], true, "{late}");
+        }
         assert_eq!(decided(&rig)["controlsOffReason"], reason);
         let message = late["message"].as_str().unwrap();
         for other in [

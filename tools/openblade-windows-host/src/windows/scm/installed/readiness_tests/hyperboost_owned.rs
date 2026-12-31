@@ -839,7 +839,7 @@ async fn a_pending_one_shot_record_pauses_hyperboost_until_read() {
 }
 
 /// Owned HyperBoost blocks the flag on external power without a confirmed
-/// class, whatever else reads open (`Snapshot::with_derived_writes_blocked`;
+/// class, whatever else reads open (`Snapshot::with_write_blocks`;
 /// the flag is never write authority). The entry's own reading confirms the
 /// class, which only a build with the power observation publishes: managed
 /// blocks there no more (`PublishVerifiedDeviceObservation`,

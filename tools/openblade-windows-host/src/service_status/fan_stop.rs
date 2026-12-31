@@ -166,7 +166,8 @@ impl Snapshot {
 
     /// Managed `FanStopController.GetStatus` in `RecoveryRequired`, which it
     /// publishes on any device while the guardian reservation read at start
-    /// is not Clear (`recovery`), with managed's `WritesBlocked`.
+    /// is not Clear (`recovery`). The write block that goes with it is
+    /// `WriteBlocks::fan_stop_recovery`.
     pub(crate) fn with_fan_stop_recovery(mut self, recovery: bool) -> Self {
         if recovery {
             let status = self.fan_stop_mut();
@@ -178,13 +179,6 @@ impl Snapshot {
             status["normalFanControl"] = Value::Null;
             status["message"] = RECOVERY.into();
         }
-        self.with_fan_stop_writes_blocked(recovery)
-    }
-
-    /// Managed `ProjectFanStopStatus`'s `WritesBlocked`, which recovery
-    /// sets whatever every other projection decided.
-    pub(crate) fn with_fan_stop_writes_blocked(mut self, recovery: bool) -> Self {
-        self.writes_blocked |= recovery;
         self
     }
 

@@ -295,7 +295,7 @@ hidden while it shows, because it cannot help. A reason always comes with
 | 3 | `SessionRecordFull` | `Unclean::OwnerBudget` |
 | 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled`, or a journal row this process left unsettled (`Storage::row_left_open`) |
 | 5 | `FansNotReturned` | `Unclean::FanOwned` |
-| 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read job ended in an error |
+| 6 | `LaptopReadUnavailable` | The process has no reader (`MailboxSource::NoReader`), or it gave its reader up after a read or write job ended in an error or did not confirm its stop |
 | 7 | `SavedSettingsUnreadable` | The saved settings could not be stored, could not be read after a recorded change, or another program changed them (`Storage::configuration_held`) |
 | 8 | `InstallationUnverified` | The installed package no longer verified while the process held it (`INSTALLATION_LOST`) |
 | 9 | `ChangeNotRecorded` | The journal record that goes with a change could not be stored, and nothing known was left behind (`Storage::journal_held`). The owner run's record, which the first change opens, may not have been stored (`ActivationFailure::Uncertain`) |
@@ -309,16 +309,17 @@ this process left unsettled, then 7 before 9, and 10 last.
 
 Value 10 is the one reason where nothing went wrong. The Tray keeps Check
 current state for it, because the check still reads the laptop.
-`ReadSource::derive_writes_blocked` sets `no_writer` when the last reading is of
-a model without a served write area (`served::serves_any`). Such a status reports
-`writesBlocked` as well (`Snapshot::with_reviewed_model`), because the Tray shows
-no reason without that.
+`ReadSource::with_write_blocks` sets `no_writer` when the last reading is of a
+model without a served write area (`served::serves_any`). Any reason sets
+`writesBlocked` there as well, because the Tray shows no reason without that.
 
 Only a cause that stays until the process ends gives a reason. These block
 writes without one:
 
-- A read that failed or is too old, low power, a locked or remote session and
-  another controller. Each ends by itself or with the next read.
+- The third read in a row that failed and low power, which end the block with
+  the next read, and an unnamed charger that Windows does
+  not confirm. A read that is only old blocks nothing, and another controller
+  is shown by its own warning.
 - Saved settings that could not be opened. The same refusal comes from a
   session change or a file that is open for a moment, and the next request
   opens them again.

@@ -208,10 +208,14 @@ impl Snapshot {
 /// settings its effective profile names, if any.
 pub(crate) type PadProfile = (PowerSource, Option<Settings>);
 
+/// The pad settings each classified source's effective profile names, by the
+/// source's managed `PowerSource` wire value.
+pub(crate) type SavedPadSettings = [Option<Settings>; 3];
+
 /// What a user's saved preferences and profiles decide for the pad.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct UserPolicy {
-    /// None while the power source is not classified.
+    /// None while the status follows no power source.
     pub(crate) profile: Option<PadProfile>,
     /// Managed `CoolingPadRestoresOutsideChanges`.
     pub(crate) restore: bool,
@@ -220,11 +224,25 @@ pub(crate) struct UserPolicy {
 }
 
 impl Snapshot {
-    /// Binds the profile the user's store resolved to this status, with that
-    /// user's other private members.
-    pub(crate) fn with_cooling_pad_profile(mut self, profile: Option<PadProfile>) -> Self {
-        self.cooling_pad_profile = profile;
+    /// Binds the pad settings the user's store resolved to this status, with
+    /// that user's other private members.
+    pub(crate) fn with_cooling_pad_settings(mut self, saved: Option<SavedPadSettings>) -> Self {
+        self.cooling_pad_settings = saved;
         self
+    }
+
+    /// Managed `ResolveCoolingPadProfile`: the settings saved for the source
+    /// this status follows (`profile_power_source`), and None while it follows
+    /// none. It is decided as the status is read, so every fact is this one's.
+    fn cooling_pad_profile(&self) -> Option<PadProfile> {
+        const SOURCES: [PowerSource; 3] = [
+            PowerSource::PluggedIn,
+            PowerSource::Battery,
+            PowerSource::UsbC,
+        ];
+        let saved = self.cooling_pad_settings.as_ref()?;
+        let wire = usize::try_from(self.profile_power_source()).ok()?;
+        Some((*SOURCES.get(wire)?, saved.get(wire)?.clone()))
     }
 
     /// The pad policy this status carries for `user`. None while it is
@@ -239,7 +257,7 @@ impl Snapshot {
             .feature_fields
             .get("alwaysOverrideExternalLightingChanges");
         Some(UserPolicy {
-            profile: self.cooling_pad_profile.clone(),
+            profile: self.cooling_pad_profile(),
             restore: choice("policy") == Some(MAINTAIN.into())
                 && choice("disclosure") != Some(DISCLOSURE_PENDING.into()),
             restore_lighting: lighting.and_then(Value::as_bool) == Some(true),

@@ -234,6 +234,119 @@ async fn a_paused_poll_keeps_the_confirmed_state_and_counts_no_failure() {
     assert_eq!(rig.published()[0]["deviceVerified"], true);
 }
 
+/// Polls as a tray does, every 2 s from now for `seconds`, and gives each
+/// second at which the published reason or write block changed. The clocks
+/// stand still while what they are compared with ages: the worker has its own,
+/// which each unanswered read moves on by its deadline.
+#[cfg(feature = "service-thermal-mutation-v1")]
+async fn polled(rig: &Rig, seconds: u64) -> Vec<(u64, u64, bool)> {
+    let shown = || {
+        let [status, _] = rig.published();
+        assert_eq!(status["deviceVerified"], true, "{status}");
+        assert_eq!(status["controlsOffReason"], 0, "{status}");
+        let reason = status["observationReason"].as_u64().unwrap();
+        (reason, status["writesBlocked"].as_bool().unwrap())
+    };
+    let mut changes = Vec::new();
+    let mut last = shown();
+    for second in (0..=seconds).step_by(2) {
+        if second > 0 {
+            let passed = Duration::from_secs(2);
+            rig.source.age_thermal_pause_for_tests(passed);
+            rig.source.age_verification_for_tests(passed);
+            rig.source.age_retained_for_tests(passed);
+        }
+        serve(rig, 2).await;
+        if shown() != last {
+            last = shown();
+            changes.push((second, last.0, last.1));
+        }
+    }
+    changes
+}
+
+/// What a client that polls every 2 s sees. A laptop that stops answering has
+/// its first two polls read and fail, which name the reason and block nothing.
+/// The pause then skips the polls for 15 s from the end of the second, and a
+/// skipped one is no third failure. The first poll after it is, and blocks writes until a reading
+/// succeeds, however long the pauses grow. Managed blocks at its third poll,
+/// second 4.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[tokio::test]
+async fn a_silent_laptop_is_blocked_at_the_third_read_it_was_sent() {
+    let rig = Rig::new();
+    rig.reply(DRIVER);
+    assert!(check(&rig).await.is_some());
+    assert_eq!(rig.published()[0]["writesBlocked"], false);
+    silent(&rig, true);
+    let changes = polled(&rig, 120).await;
+    assert!(
+        matches!(changes[..], [(0, 2, false), (18..=26, 0, true)]),
+        "{changes:?}"
+    );
+    // The laptop answers again: no poll reads it before the pause ends, and an
+    // explicit check does at once.
+    silent(&rig, false);
+    assert_eq!(polled(&rig, 4).await, []);
+    assert!(check(&rig).await.is_some());
+    assert_eq!(rig.published()[0]["writesBlocked"], false);
+    rig.assert_reads_only();
+}
+
+/// Change requests the laptop leaves unanswered hold back no block: each one
+/// that sent a request is a failed reading, like the polls it starts a longer
+/// pause for. With none to four of them after the first poll the block comes no
+/// later than without them.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[tokio::test]
+async fn unanswered_change_requests_postpone_no_block() {
+    let mut without = None;
+    for requests in 0..=4u64 {
+        let rig = Rig::new();
+        rig.reply(DRIVER);
+        assert!(check(&rig).await.is_some());
+        silent(&rig, true);
+        assert_eq!(polled(&rig, 0).await, [(0, 2, false)]);
+        for total in 1..=requests {
+            // What a write job that ended unanswered leaves (`mutation_ended`,
+            // `drain_mutation`).
+            let now = Instant::now();
+            rig.source.thermal_pause.ended(false, admission(1), now);
+            rig.source.verification.mutations_unanswered(total);
+        }
+        let changes = polled(&rig, 60).await;
+        let blocked = match changes[..] {
+            // The status a poll publishes shows what the requests counted.
+            [.., (second, 0, true)] => second,
+            _ => panic!("{requests} {changes:?}"),
+        };
+        let bound = *without.get_or_insert(blocked);
+        assert!(blocked <= bound, "{requests}: {blocked} after {bound}");
+    }
+}
+
+/// One or two missed replies block nothing at any second. After one the next
+/// poll reads; after two the first poll past the 15 s pause does.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[tokio::test]
+async fn one_or_two_missed_replies_block_no_write() {
+    for misses in [1, 2] {
+        let rig = Rig::new();
+        rig.reply(DRIVER);
+        assert!(check(&rig).await.is_some());
+        silent(&rig, true);
+        assert_eq!(polled(&rig, 2 * (misses - 1)).await, [(0, 2, false)]);
+        silent(&rig, false);
+        // Counted from the last miss, after which the laptop answers.
+        let changes = polled(&rig, 30).await;
+        let answered = if misses == 1 { 0..=0 } else { 16..=24 };
+        assert!(
+            matches!(changes[..], [(at, 0, false)] if answered.contains(&at)),
+            "{misses} {changes:?}"
+        );
+    }
+}
+
 /// A paused poll asks for no Driver mode, however old the cached one is, so
 /// the next read asks for it at once. One that was asked for and not read
 /// stays unknown for an interval.

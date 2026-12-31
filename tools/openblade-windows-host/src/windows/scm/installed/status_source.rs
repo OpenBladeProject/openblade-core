@@ -99,7 +99,11 @@ fn host_presentation(device: Option<&DeviceMetadata>) -> HostPresentation {
                 HidMetadata::Ambiguous => "ambiguous control HID metadata",
                 HidMetadata::Unavailable => "control HID metadata unavailable",
             };
-            if cfg!(feature = "service-mailbox-observation-v1") {
+            if cfg!(feature = "service-thermal-mutation-v1") {
+                format!(
+                    "Matched {model} host ({detail}). Request a thermal observation to read its settings."
+                )
+            } else if cfg!(feature = "service-mailbox-observation-v1") {
                 format!(
                     "Matched {model} host ({detail}). Request a thermal observation to read its settings. Native controls remain unavailable."
                 )
@@ -521,7 +525,7 @@ impl ObservedStatus {
         let (host, retained) = self.present_host(presented, &fields);
         // Keep one revision across caller projections. Evidence the status
         // does not show creates no new revision. Windows AC presence is shown
-        // (`writesBlocked`, `with_external_power_presence`), so unknown
+        // (`writesBlocked`, `externalPowerPresent`), so unknown
         // versus unclassified external power is a new revision.
         let revision = match &self.last {
             Some(last)
@@ -987,9 +991,9 @@ impl GuardedStatus {
 }
 /// The status a battery result publishes: the update, already applied to the latest
 /// publication, with the public facts as they are now
-/// (`ReadSource::project_public`), the derived write block and the device
-/// verification and special-key capability (`ReadSource::project_device`), at
-/// the next revision. The battery request's reply and the lifecycle's battery
+/// (`ReadSource::project_public`), and the device verification, the
+/// special-key capability and the write block (`ReadSource::project_device`),
+/// at the next revision. The battery request's reply and the lifecycle's battery
 /// notices both publish through this one step, so neither can skip a
 /// projection. It does not pass `project_beside_thermal`: the update carries
 /// its own saved Battery family.
@@ -1002,10 +1006,6 @@ fn rebased_battery_status(
     let mut status = applied;
     if let super::mailbox_read::MailboxSource::Reader(reader) = mailbox {
         status = reader.project_public(status);
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        {
-            status = reader.derive_writes_blocked(status);
-        }
         status = reader.project_device(status);
     }
     status.set_observation_revision(

@@ -279,8 +279,12 @@ async fn the_status_carries_the_users_pad_policy() {
     rig.get().await;
     let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
     assert!(policy.restore);
-    // External power no step has classified yet names no profile.
+    // No read has verified the laptop yet, so the unnamed power names no profile.
     assert_eq!(policy.profile, None);
+    thermal_policy::observed(&rig, 1).await;
+    let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
+    let plugged_in = openblade_domain::profile_set::PowerSource::PluggedIn;
+    assert_eq!(policy.profile, Some((plugged_in, None)));
     thermal_policy::on_battery(&rig, 3);
     thermal_policy::observed(&rig, 2).await;
     let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
@@ -340,6 +344,43 @@ async fn the_active_profile_names_its_pad_settings() {
         rig.get().await;
         let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
         let (_, settings) = policy.profile.unwrap();
+        assert_eq!(settings.unwrap().fixed_rpm, rpm, "{path:?}");
+    }
+    rig.stop().await;
+}
+
+/// A charger Windows cannot name moves the pad to the plugged-in settings, the
+/// active application's first. A build that classifies the adapter covers its
+/// own unnamed charger in `power_class`.
+#[cfg(not(feature = "service-power-observation-v1"))]
+#[tokio::test]
+async fn an_unnamed_charger_takes_the_plugged_in_pad_settings() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let mut document = files.document("profiles.json");
+    let profiles = &mut document["profiles"];
+    profiles["pluggedIn"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+    profiles["battery"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 1200});
+    profiles["applicationProfiles"][0]["overrides"] =
+        json!({"pluggedIn": {"coolingPad": {"fanMode": 2, "fixedRpm": 1500}}});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = Rig::new(files);
+    rig.get().await;
+    let policy = request("setThermalControlPolicy", json!({"policy": 0}));
+    assert_eq!(rig.request(policy).await["success"], true);
+    for (sequence, path, rpm) in [(1, None, 900), (2, Some(r"C:\Games\Game.exe"), 1500)] {
+        let report = json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000004", "sequence": sequence, "executablePath": path});
+        rig.request(request("reportApplicationContext", report))
+            .await;
+        rig.get().await;
+        let status = rig.active().await;
+        assert_eq!(status.thermal_power_source(), 3);
+        let (source, settings) = status.cooling_pad_policy(SID).unwrap().profile.unwrap();
+        assert_eq!(
+            source,
+            openblade_domain::profile_set::PowerSource::PluggedIn
+        );
         assert_eq!(settings.unwrap().fixed_rpm, rpm, "{path:?}");
     }
     rig.stop().await;
