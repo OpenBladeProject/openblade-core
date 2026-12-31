@@ -274,7 +274,7 @@ async fn an_unrecorded_settlement_under_the_lease_passes_no_hyperboost_on() {
         clean_end, hyperboost_disowned,
     };
     use crate::native_package::Undrained;
-    let forms: [(&str, fn(&Rig)); 3] = [
+    let forms: [(&str, Change); 3] = [
         ("no room", |rig| {
             rig.runtime.captured_for_tests().reserve_for_tests(SEGMENT);
         }),

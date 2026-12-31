@@ -66,6 +66,8 @@ fn cleanup(rig: &Rig) {
     rig.runtime
         .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
+/// What a table of cases does to its rig.
+type Change = fn(&Rig);
 /// SCM STOP as production delivers it: the origin is revoked, then the
 /// source drains within its own bound.
 async fn stop(rig: &Rig) -> io::Result<()> {

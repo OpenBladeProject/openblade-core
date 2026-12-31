@@ -124,7 +124,7 @@ fn mark(rig: &Rig) -> (usize, usize) {
 
 #[tokio::test]
 async fn every_boundary_exits_an_entry_whose_caller_was_dropped() {
-    let boundaries: [(&str, fn(&Rig)); 4] = [
+    let boundaries: [(&str, Change); 4] = [
         ("Stop", |_| {}),
         ("unplug", |rig| unplug(rig)),
         ("suspend", |rig| suspend(rig)),
@@ -173,7 +173,7 @@ async fn a_reading_after_a_dropped_entry_still_ends_it() {
 /// writes anything after it, neither an exit nor the end of an ownership.
 #[tokio::test]
 async fn no_boundary_writes_after_an_entry_that_stopped_between_its_setters() {
-    for boundary in [None, Some(unplug as fn(&Rig)), Some(suspend)] {
+    for boundary in [None, Some(unplug as Change), Some(suspend)] {
         let rig = applied_game().await;
         cleanup(&rig);
         observed(&rig, 41).await;
