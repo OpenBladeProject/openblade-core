@@ -725,7 +725,7 @@ public partial class App
                 "profiles-applications" or "profiles-applications-empty"
                 or "profiles-application-editor" or "profiles-application-editor-controls" or "profiles-application-discovery"
                 or "profiles-application-discovery-empty" or "telemetry-empty" or "telemetry-disabled"
-                or "laptop-gpu-block"
+                or "laptop-gpu-block" or "laptop-gpu-park"
                 or "display-brightness-known"
                 or "display-brightness-unavailable";
             bool captureSnapTapFailure = string.Equals(
@@ -887,7 +887,7 @@ public partial class App
                         "fan-stop" => "home",
 
                         "display-brightness-known" or "display-brightness-unavailable" => "display",
-                        "laptop-gpu-block" => "laptop",
+                        "laptop-gpu-block" or "laptop-gpu-park" => "laptop",
                         _ when captureCoolingPad => "home",
                         _ when captureSnapTap => "laptop",
                         _ when destination.StartsWith("thx-audio", StringComparison.Ordinal) => "thx-audio",
@@ -960,12 +960,13 @@ public partial class App
                             await snapshotMainWindow.ViewModel.SetTelemetryEnabledAsync(
                                 !captureBatteryReport && destination != "telemetry-disabled");
                         }
-                        if (destination == "laptop-gpu-block")
+                        if (destination is "laptop-gpu-block" or "laptop-gpu-park")
                         {
                             snapshotMainWindow.ShowDiscreteGpuBlockSnapshot(
                                 FindPerformanceSmokeDescendant<Microsoft.UI.Xaml.Controls.Expander>(
                                     snapshotMainWindow.Content, "DiscreteGpuBlockExpander")
-                                ?? throw new InvalidOperationException("The GPU block row was not realized."));
+                                ?? throw new InvalidOperationException("The GPU block row was not realized."),
+                                park: destination == "laptop-gpu-park");
                         }
                         else
                         {

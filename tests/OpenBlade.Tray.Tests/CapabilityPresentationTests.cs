@@ -1554,6 +1554,7 @@ public sealed class CapabilityPresentationTests
             "Update channel",
             "Update check interval",
             "Firmware update check interval",
+            "How to save power with the NVIDIA GPU",
             "Cooling-pad fan mode",
             "Cooling-pad temperature source",
             "Cooling-pad lighting effect",

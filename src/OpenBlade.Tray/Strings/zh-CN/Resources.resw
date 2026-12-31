@@ -3160,6 +3160,57 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>移除</value>
   </data>
   <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
-    <value>独显 休眠 续航 核显 集成显卡</value>
+    <value>独显 休眠 停放 续航 核显 集成显卡</value>
+  </data>
+  <data name="GpuPark_Title.Text" xml:space="preserve">
+    <value>停放 NVIDIA GPU</value>
+  </data>
+  <data name="GpuPark_Method.Text" xml:space="preserve">
+    <value>省电方式</value>
+  </data>
+  <data name="GpuPark_MethodPicker.AccessibleName" xml:space="preserve">
+    <value>NVIDIA GPU 省电方式</value>
+  </data>
+  <data name="GpuPark_Description.Text" xml:space="preserve">
+    <value>实验性功能。通过替换驱动程序关闭 NVIDIA GPU。在您恢复 GPU 或重启 Windows 之前，任何程序都无法使用它。请先试用，测量停放 GPU 能否让这台笔记本更省电。</value>
+  </data>
+  <data name="GpuPark_Try.Content" xml:space="preserve">
+    <value>试用</value>
+  </data>
+  <data name="GpuPark_Park.Content" xml:space="preserve">
+    <value>立即停放</value>
+  </data>
+  <data name="GpuPark_Restore.Content" xml:space="preserve">
+    <value>恢复 GPU</value>
+  </data>
+  <data name="GpuPark_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>正在更改 NVIDIA GPU</value>
+  </data>
+  <data name="GpuPark_TryTitle" xml:space="preserve">
+    <value>要试用停放 NVIDIA GPU 吗？</value>
+  </data>
+  <data name="GpuPark_TryBody" xml:space="preserve">
+    <value>OpenBlade 会比较停放前后的耗电情况。整个过程约需 6 分钟，之后 NVIDIA GPU 会恢复。
+
+请先保存工作并关闭其他应用。试用期间请使用电池供电，并且不要操作笔记本。</value>
+  </data>
+  <data name="GpuPark_TryButton" xml:space="preserve">
+    <value>开始试用</value>
+  </data>
+  <data name="GpuPark_ParkTitle" xml:space="preserve">
+    <value>要停放 NVIDIA GPU 吗？</value>
+  </data>
+  <data name="GpuPark_ParkBody" xml:space="preserve">
+    <value>在您恢复 GPU 或重启 Windows 之前，需要 NVIDIA GPU 的游戏、显示器等都无法使用。
+
+请先保存工作，并关闭正在使用 NVIDIA GPU 的应用。</value>
+  </data>
+  <data name="GpuPark_ParkButton" xml:space="preserve">
+    <value>停放 GPU</value>
+  </data>
+  <data name="GpuPark_Risk" xml:space="preserve">
+    <value>更换驱动程序可能会导致 Windows 卡死。如果发生这种情况，请按住电源按钮直到笔记本关机。再次开机后，NVIDIA GPU 会恢复。
+
+OpenBlade 会在这台电脑上为其驱动程序签名，因此在驱动程序安装期间，Windows 会信任在本机创建的证书。该证书会随驱动程序一起移除。</value>
   </data>
 </root>

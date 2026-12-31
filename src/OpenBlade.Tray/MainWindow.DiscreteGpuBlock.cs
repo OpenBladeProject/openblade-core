@@ -39,6 +39,64 @@ public sealed partial class MainWindow
         toggle.IsOn = block.IsOn;
     }
 
+    private async void OnDiscreteGpuMethodChanged(object? sender, ResponsiveChoiceSelectionChangedEventArgs args)
+    {
+        DiscreteGpuBlockViewModel block = ViewModel.DiscreteGpuBlock;
+        if (localizationSnapshotMode || Volatile.Read(ref disposed) != 0 || !block.CanChooseMethod
+            || sender is not ResponsiveChoiceSelector picker
+            || args.SelectedItem is not DiscreteGpuMethodOption method || method == block.SelectedMethod)
+        {
+            return;
+        }
+        await RunHandlerAsync(() => block.SetMethodAsync(method.Value), nameof(OnDiscreteGpuMethodChanged));
+        picker.SelectedItem = block.SelectedMethod;
+    }
+
+    private async void OnTryDiscreteGpuPark(object sender, RoutedEventArgs args) => await ConfirmParkAsync(
+        LocalizedResources.Get("GpuPark_TryTitle", "Try parking the NVIDIA GPU?"),
+        LocalizedResources.Get("GpuPark_TryBody",
+            "OpenBlade compares battery use with and without parking. This takes about 6 minutes, then the NVIDIA GPU comes back.\n\nSave your work and close other apps first. Leave the laptop on battery and don't use it during the trial."),
+        LocalizedResources.Get("GpuPark_TryButton", "Start trial"),
+        ViewModel.DiscreteGpuBlock.TryParkAsync, nameof(OnTryDiscreteGpuPark));
+
+    private async void OnParkDiscreteGpu(object sender, RoutedEventArgs args) => await ConfirmParkAsync(
+        LocalizedResources.Get("GpuPark_ParkTitle", "Park the NVIDIA GPU?"),
+        LocalizedResources.Get("GpuPark_ParkBody",
+            "Games, displays and other things that need the NVIDIA GPU won't work until you bring it back or restart Windows.\n\nSave your work and close apps that use the NVIDIA GPU first."),
+        LocalizedResources.Get("GpuPark_ParkButton", "Park the GPU"),
+        ViewModel.DiscreteGpuBlock.ParkAsync, nameof(OnParkDiscreteGpu));
+
+    // Bringing the driver back needs no question beyond the administrator prompt.
+    private async void OnBringDiscreteGpuBack(object sender, RoutedEventArgs args)
+    {
+        if (localizationSnapshotMode || Volatile.Read(ref disposed) != 0) { return; }
+        await RunHandlerAsync(ViewModel.DiscreteGpuBlock.BringGpuBackAsync, nameof(OnBringDiscreteGpuBack));
+    }
+
+    private async Task ConfirmParkAsync(string title, string body, string action, Func<Task> run, string source)
+    {
+        if (localizationSnapshotMode || Volatile.Read(ref disposed) != 0) { return; }
+        await RunHandlerAsync(async () =>
+        {
+            var message = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = body + "\n\n" + LocalizedResources.Get("GpuPark_Risk",
+                    "Changing the driver can freeze Windows. If that happens, hold the power button until the laptop turns off. The NVIDIA GPU comes back when you start it again.\n\nOpenBlade signs its driver on this PC, so Windows trusts a certificate made here while the driver is installed. The certificate goes away with the driver."),
+            };
+            AppTypography.Apply(message, AppTypography.Body);
+            ContentDialogResult? answer = await ShowContentDialogAsync(new ContentDialog
+            {
+                Title = title,
+                Content = new ScrollViewer { Content = message },
+                PrimaryButtonText = action,
+                CloseButtonText = LocalizedResources.Get("Common_Cancel", "Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            });
+            if (answer == ContentDialogResult.Primary) { await run(); }
+        }, source);
+    }
+
     private async void OnAddDiscreteGpuAllowedApp(object sender, RoutedEventArgs args)
     {
         if (localizationSnapshotMode || Volatile.Read(ref disposed) != 0)

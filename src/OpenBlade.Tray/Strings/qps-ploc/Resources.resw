@@ -3209,6 +3209,57 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
     <value>[!! Rémóvé ~~~ !!]</value>
   </data>
   <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
-    <value>[!! dGPÚ sléép báttérý lífé íntégrátéd gráphícs ~~~~~~~~~~~~~~ !!]</value>
+    <value>[!! dGPÚ sléép párk báttérý lífé íntégrátéd gráphícs ~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_Title.Text" xml:space="preserve">
+    <value>[!! Párk thé NVIDIA GPÚ ~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_Method.Text" xml:space="preserve">
+    <value>[!! Hów tó sávé pówér ~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_MethodPicker.AccessibleName" xml:space="preserve">
+    <value>[!! Hów tó sávé pówér wíth thé NVIDIA GPÚ ~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_Description.Text" xml:space="preserve">
+    <value>[!! Éxpéríméntál. Túrns thé NVIDIA GPÚ óff bý réplácíng íts drívér. Nóthíng cán úsé ít úntíl ýóú bríng ít báck ór réstárt Windows. Stárt wíth Trý ít: ít méásúrés whéthér párkíng sávés pówér ón thís láptóp. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_Try.Content" xml:space="preserve">
+    <value>[!! Trý ít ~~ !!]</value>
+  </data>
+  <data name="GpuPark_Park.Content" xml:space="preserve">
+    <value>[!! Párk nów ~~~ !!]</value>
+  </data>
+  <data name="GpuPark_Restore.Content" xml:space="preserve">
+    <value>[!! Bríng thé GPÚ báck ~~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>[!! Chángíng thé NVIDIA GPÚ ~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_TryTitle" xml:space="preserve">
+    <value>[!! Trý párkíng thé NVIDIA GPÚ? ~~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_TryBody" xml:space="preserve">
+    <value>[!! OpenBlade cómpárés báttérý úsé wíth ánd wíthóút párkíng. Thís tákés ábóút 6 mínútés, thén thé NVIDIA GPÚ cómés báck.
+
+Sávé ýóúr wórk ánd clósé óthér ápps fírst. Léávé thé láptóp ón báttérý ánd dón't úsé ít dúríng thé tríál. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_TryButton" xml:space="preserve">
+    <value>[!! Stárt tríál ~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_ParkTitle" xml:space="preserve">
+    <value>[!! Párk thé NVIDIA GPÚ? ~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_ParkBody" xml:space="preserve">
+    <value>[!! Gámés, díspláýs ánd óthér thíngs thát nééd thé NVIDIA GPÚ wón't wórk úntíl ýóú bríng ít báck ór réstárt Windows.
+
+Sávé ýóúr wórk ánd clósé ápps thát úsé thé NVIDIA GPÚ fírst. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_ParkButton" xml:space="preserve">
+    <value>[!! Párk thé GPÚ ~~~~ !!]</value>
+  </data>
+  <data name="GpuPark_Risk" xml:space="preserve">
+    <value>[!! Chángíng thé drívér cán fréézé Windows. Íf thát háppéns, hóld thé pówér búttón úntíl thé láptóp túrns óff. Thé NVIDIA GPÚ cómés báck whén ýóú stárt ít ágáín.
+
+OpenBlade sígns íts drívér ón thís PC, só Windows trústs á cértífícáté mádé héré whílé thé drívér ís ínstálléd. Thé cértífícáté góés áwáý wíth thé drívér. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
 </root>

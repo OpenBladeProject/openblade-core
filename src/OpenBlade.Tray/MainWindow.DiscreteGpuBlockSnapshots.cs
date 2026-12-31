@@ -6,7 +6,7 @@ namespace OpenBlade.Tray;
 
 public sealed partial class MainWindow
 {
-    internal void ShowDiscreteGpuBlockSnapshot(Expander row)
+    internal void ShowDiscreteGpuBlockSnapshot(Expander row, bool park)
     {
         if (!localizationSnapshotMode)
         {
@@ -14,8 +14,16 @@ public sealed partial class MainWindow
         }
         string[] apps = [@"C:\Games\Example Game\Binaries\Win64\ExampleGame.exe", @"C:\Program Files\Example\Editor.exe"];
         ViewModel.DiscreteGpuBlock.ApplyStatus(new DiscreteGpuBlockStatus(
-            new DiscreteGpuBlockSettings { Enabled = true, AllowedApps = apps },
-            DiscreteGpuBlockState.Blocking));
+            new DiscreteGpuBlockSettings
+            {
+                Enabled = true,
+                AllowedApps = apps,
+                Method = park ? DiscreteGpuMethod.Park : DiscreteGpuMethod.BlockApps,
+            },
+            park ? DiscreteGpuBlockState.Off : DiscreteGpuBlockState.Blocking)
+        {
+            Park = DiscreteGpuParkState.Ready,
+        });
         row.IsExpanded = true;
         BringLocalizationSnapshotSectionIntoView(BatteryCard);
     }
