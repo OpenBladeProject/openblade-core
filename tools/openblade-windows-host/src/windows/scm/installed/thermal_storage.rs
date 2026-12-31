@@ -866,7 +866,8 @@ struct State {
     /// The journal beside a refused configuration could not be read, so what
     /// native owns is unknown (`Storage::ownership_unknown`).
     journal_unread: bool,
-    /// The Confirmed row of a HyperBoost entry was not stored for certain:
+    /// The Confirmed row of a HyperBoost entry, or a look's row that proves
+    /// one, was not stored for certain:
     /// OpenBlade turned HyperBoost on, and `journal` does not name the entry
     /// (`Storage::ownership_unknown`).
     #[cfg(all(
@@ -1959,6 +1960,16 @@ impl Storage {
         };
         if let Err(error) = result {
             s.quarantined = true;
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            {
+                // A Confirmed row is an entry's, or ends every ownership.
+                s.entry_unrecorded = row.stage() == Some(Progress::Confirmed as u8)
+                    && crate::thermal_history::hyperboost_owner(&bytes)
+                        .is_ok_and(|owner| owner.is_some());
+            }
             return Err(error);
         }
         s.look = None;

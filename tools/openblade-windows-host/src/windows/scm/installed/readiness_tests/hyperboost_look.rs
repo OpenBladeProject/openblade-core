@@ -385,6 +385,45 @@ async fn fans_that_differ_are_no_reading_out_of_hyperboost() {
     }
 }
 
+/// A look's row that was not stored for certain leaves the ownership unknown
+/// where it proves OpenBlade's own entry, as the entry's own last row would, and
+/// not where it names no owner. Nothing is sent after it, and the Stop fails.
+#[tokio::test]
+async fn a_look_whose_row_was_not_stored_leaves_an_entry_in_doubt() {
+    for (owned, last) in [(true, 90), (false, 6)] {
+        for published in [false, true] {
+            let case = format!("owned {owned}, published {published}");
+            let rig = if owned {
+                unread_entry().await
+            } else {
+                contradicted().await
+            };
+            let before = rig.files.read("thermal-mutation.journal").unwrap();
+            let from = sent(&rig);
+            let row = if published { ROW_PUBLISHED } else { 0 } + last;
+            rig.files.fail_row.store(row, Ordering::Release);
+            for _ in 0..5 {
+                look_again(&rig).await;
+                if rig.storage.journal_held() {
+                    break;
+                }
+            }
+            rig.files.fail_row.store(0, Ordering::Release);
+            let after = rig.files.read("thermal-mutation.journal").unwrap();
+            assert_eq!(after != before, published, "{case}");
+            assert_eq!(rig.storage.ownership_unknown(), owned, "{case}");
+            let names = crate::thermal_history::hyperboost_owned(&after.unwrap()).unwrap();
+            assert_eq!(names, owned && published, "{case}");
+            unplug(&rig);
+            tick(&rig).await;
+            let stopped = stop(&rig).await;
+            assert!(stopped.is_err(), "{case}");
+            assert!(mode_setters(&rig, from).is_empty(), "{case}");
+            assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{case}");
+        }
+    }
+}
+
 /// The three rows are one append, so a process that ends at any byte of it
 /// leaves the open row or no owner, never a row that names one: a cut stage is
 /// beside the journal it did not replace, and no reader takes a cut row. A
