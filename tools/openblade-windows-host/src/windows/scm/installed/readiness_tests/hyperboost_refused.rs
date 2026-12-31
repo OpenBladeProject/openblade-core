@@ -17,7 +17,7 @@ const REFUSED: &str = "OpenBlade preserved an unsupported or invalid configurati
 const DEFAULTS_SHOWN: &str =
     "The saved profiles can't be read, so the profiles shown are OpenBlade's defaults.";
 const STAGE: &str = "thermal-mutation.journal.pending";
-const UNREAD: &str = "HyperBoost was not exited at Stop: the journal that says whether OpenBlade turned it on can't be read; evidence is retained.";
+const UNREAD: &str = "HyperBoost was not exited at Stop: the journal can't say whether OpenBlade turned it on; evidence is retained.";
 
 fn store(files: &MemoryFiles) -> Arc<Storage> {
     Storage::open_with(Box::new(files.clone()), SID, str::eq_ignore_ascii_case).unwrap()

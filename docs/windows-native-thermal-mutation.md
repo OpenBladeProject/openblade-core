@@ -2996,9 +2996,11 @@ opens the store with `refused` set, and the store admits no request.
   keyboard's Driver mode, or both.
 - If the journal can't be read either, native does not know whose HyperBoost it
   is. It writes nothing, and Stop fails with `HyperBoost was not exited at
-  Stop: the journal that says whether OpenBlade turned it on can't be read;
-  evidence is retained.` A reading that already showed HyperBoost off ends that
-  doubt.
+  Stop: the journal can't say whether OpenBlade turned it on; evidence is
+  retained.` A reading that already showed HyperBoost off ends that doubt. The
+  same holds, whatever the configuration is, when the last row of an entry was
+  not stored for certain. The next start then takes the entry over if the row
+  did reach the file, and is recovery-only if it did not.
 - A file that cannot be read is an I/O error, not a refused configuration, and
   the next request opens the store again.
 
@@ -3026,8 +3028,10 @@ it does for a handback, also when the laptop has already left HyperBoost. Where
 it can't, because it is recovery-only, Fan Stop holds the reader, or activation
 is refused, the settlement is skipped without an error and the Service goes on.
 The same holds under the lease when the rows have no room, an earlier journal
-write is in doubt, or the write itself fails. Stop then succeeds, because nothing
-was left on.
+write is in doubt, or the write itself fails. The HyperBoost step of a Stop then
+succeeds, because nothing was left on. The Stop as a whole still fails over a
+journal write in doubt once the process has run a fan step, as a process that
+reconciled its user outside HyperBoost has.
 
 A reading ends only the entry the journal named, as confirmed, when the reading
 was taken (`Tracker::left_hyperboost`). The job that confirms an entry says so on
@@ -3042,12 +3046,16 @@ as every Stop does that leaves OpenBlade's own HyperBoost on. A Stop that
 succeeded left none on, whatever the journal still names. After any other start
 the next process leaves HyperBoost alone and settles the entry
 (`continuity::hyperboost_disowned`). That start and its drain record are found
-in the launch records of the generation. A skipped settlement whose Stop fails
-for another reason is the one case that still passes the entry on. The cost is that a HyperBoost OpenBlade
-turned on stays on after a Service that could not take the lease; that Service's
-Stop fails and names it, and says that the next start leaves it on. Launches are
-ordered by their creation time alone. After the clock was set back, a process
-launched later can therefore count as the earlier one, or none as the last.
+in the launch records of the generation. A skipped settlement whose Stop
+fails is the one case that still passes the entry on: for the same journal write
+in doubt, or for any other reason. If somebody else turned HyperBoost on after
+the last reading, the next process then exits it. Managed has that window too.
+
+The cost is that a HyperBoost OpenBlade turned on stays on after a Service that
+could not take the lease; that Service's Stop fails and names it, and says that
+the next start leaves it on. Launches are ordered by their creation time alone.
+After the clock was set back, a process launched later can therefore count as
+the earlier one, or none as the last.
 
 Differences from managed: native also refuses lighting, battery and one-shot
 requests, where managed's quarantine blocks thermal and lighting ones only, and

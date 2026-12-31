@@ -57,8 +57,8 @@
 //! (`!ConfigurationIsAdmitted && !ownedLifecycleRestore`, 6983) and restores
 //! the entry's own journaled intent, or `BalancedAutomatic` where it holds
 //! none (7147-7149); native's journal holds no such intent. When the journal
-//! itself cannot be read, nothing is exited and a Stop reports it
-//! (`CleanupExit::Unknown`).
+//! itself cannot be read, or the row that names the entry was not stored for
+//! certain, nothing is exited and a Stop reports it (`CleanupExit::Unknown`).
 //!
 //! The rows are journaled for the session that entered, which the owning
 //! entry row names (`Storage::hyperboost_owner`): the Service has no caller
@@ -80,11 +80,11 @@ mod display_off;
 ///
 /// Stop, shutdown and suspend admit any entry the journal owns. A display-off
 /// and a pad that left admit only this process's own. An earlier process's
-/// ownership can reach this one only through a completed drain, so HyperBoost
-/// still on under it was left on by that Stop, which managed never adopts at an
-/// ordinary start, or was entered outside OpenBlade while the Service was down.
-/// Nothing durable tells those apart, so the exit could undo the user's own
-/// choice.
+/// ownership reaches this one only when that process's Stop failed
+/// (`continuity::hyperboost_disowned`), so HyperBoost still on under it was left
+/// on by that Stop, which managed never adopts at an ordinary start, or was
+/// entered outside OpenBlade since that process last read it. Nothing durable
+/// tells those apart, so the exit could undo the user's own choice.
 fn admits_entry(scope: CleanupScope, entered: &str, current: &str) -> bool {
     !scope.exits_own_entry_only() || entered == current
 }
@@ -135,10 +135,11 @@ pub(in super::super::super) enum CleanupExit {
     /// submitted unconfirmed, or an earlier row already fenced the store.
     /// Nothing more is written and nothing is replayed.
     Unresolved,
-    /// The journal could not be read, beside a refused configuration
-    /// (`Storage::ownership_unknown`) or at a Stop before any capture, and no
-    /// reading showed firmware out of HyperBoost: whether native owns one is
-    /// not known. Nothing was read from firmware or sent.
+    /// The journal could not be read, beside a refused configuration or at a
+    /// Stop before any capture, or the row that names an entry was not stored
+    /// for certain (`Storage::ownership_unknown`), and no reading showed firmware
+    /// out of HyperBoost: whether native owns one is not known. Nothing was read
+    /// from firmware or sent.
     Unknown,
 }
 
@@ -566,7 +567,7 @@ impl Runtime {
         )
     }
 
-    /// Whether native may own a HyperBoost its unread journal cannot confirm.
+    /// Whether native may own a HyperBoost its journal cannot confirm.
     /// A reading that showed firmware out of HyperBoost leaves nothing in
     /// doubt.
     fn hyperboost_unknown(&self, storage: &Storage) -> bool {
@@ -659,7 +660,7 @@ impl Runtime {
                 }))
             }
             CleanupExit::Unknown => Err(io::Error::other(
-                "HyperBoost was not exited at Stop: the journal that says whether OpenBlade turned it on can't be read; evidence is retained.",
+                "HyperBoost was not exited at Stop: the journal can't say whether OpenBlade turned it on; evidence is retained.",
             )),
         }
     }

@@ -64,7 +64,7 @@ impl Runtime {
             ),
             CleanupExit::Unknown => (
                 "Blocked",
-                "HyperBoost was not exited at the display-off safety boundary: the journal that says whether OpenBlade turned it on can't be read.",
+                "HyperBoost was not exited at the display-off safety boundary: the journal can't say whether OpenBlade turned it on.",
             ),
             CleanupExit::Unresolved => (
                 "Failed",
