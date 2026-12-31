@@ -62,7 +62,7 @@ foreach ($requiredContract in @(
 
 $global:OpenBladeMockDotNetCalls = [Collections.Generic.List[object]]::new()
 $global:OpenBladeMockDotNetFailure = ''
-$global:OpenBladeMockExecutedTests = 170
+$global:OpenBladeMockExecutedTests = 550
 function global:dotnet {
     $global:OpenBladeMockDotNetCalls.Add([string[]]$args)
     $global:LASTEXITCODE = if ($args[0] -eq $global:OpenBladeMockDotNetFailure) { 5 } else { 0 }
@@ -185,7 +185,7 @@ try {
     Assert-Equal 'FullyQualifiedName~.ServiceCustodyFenceTests.|FullyQualifiedName~.ServiceMailboxHandoffTests.' `
         $serviceTest[[Array]::IndexOf($serviceTest, '--filter') + 1] `
         'The Service run must select the classes with native package tests.'
-    foreach ($floor in @(@{ Suite = 'Setup'; Minimum = 170 }, @{ Suite = 'Service'; Minimum = 16 })) {
+    foreach ($floor in @(@{ Suite = 'Setup'; Minimum = 550 }, @{ Suite = 'Service'; Minimum = 33 })) {
         $global:OpenBladeMockExecutedTests = $floor.Minimum
         & $lifecycleScript -Suite $floor.Suite
         $global:OpenBladeMockExecutedTests = $floor.Minimum - 1
@@ -193,7 +193,7 @@ try {
             -Message "Too few native $($floor.Suite) package tests must fail." `
             -Action { & $lifecycleScript -Suite $floor.Suite }
     }
-    $global:OpenBladeMockExecutedTests = 170
+    $global:OpenBladeMockExecutedTests = 550
     foreach ($verb in @('restore', 'build', 'test')) {
         $global:OpenBladeMockDotNetFailure = $verb
         Assert-ThrowsLike -Pattern "*package $(if ($verb -eq 'test') { 'tests' } else { $verb }) failed with exit code 5*" -Message `
