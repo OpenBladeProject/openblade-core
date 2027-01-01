@@ -413,6 +413,59 @@ public sealed class GpuParkOperationTests : IDisposable
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
         AssertRestored();
         Assert.Equal(0, platform.Removals);
+        Assert.Equal(present ? 0 : 1, platform.Scans);
+    }
+
+    [Fact]
+    public void Restore_LooksAgainForADeviceThatTheFirmwareHid()
+    {
+        PassTrial();
+        Create().Park();
+        platform.Devices[Audio].Present = false;
+        platform.BeforeScan = () => platform.Devices[Audio].Present = true;
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        Assert.True(platform.Devices[Audio].Present);
+        AssertRestored();
+    }
+
+    [Theory]
+    [InlineData(true, false)] // given another driver that does not work
+    [InlineData(false, true)] // still parked, by a package whose name changed
+    public void Restore_DoesNotAcceptAChangedDeviceThatDoesNotWork(bool broken, bool parked)
+    {
+        PassTrial();
+        Create().Park();
+        FakeDevice audio = platform.Devices[Audio];
+        (audio.Inf, audio.Broken, audio.Parked) = ("oem5.inf", broken, parked);
+        platform.PackageStays = parked;
+
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        Assert.True(store.Read().OwnsGpu);
+    }
+
+    [Fact]
+    public void Restore_WithoutARecordDoesNotOverlookAMissingGpu()
+    {
+        PassTrial();
+        Create().Park();
+        File.WriteAllText(Path.Combine(directory, "journal.json"), "{");
+        platform.Devices[Gpu].Present = false;
+
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        Assert.True(store.Read().OwnsGpu);
+    }
+
+    [Fact]
+    public void Restore_RemovesTheCertificateEvenWhenOnlyARestartHelps()
+    {
+        PassTrial();
+        Create().Park();
+        platform.SignPackage();
+        platform.UnfinishedCall = true;
+
+        Assert.Equal(GpuParkOutcome.RestartRequired, Create().Restore(fromTask: false));
+        Assert.False(platform.Certificates);
     }
 
     [Fact]
@@ -548,6 +601,7 @@ public sealed class GpuParkOperationTests : IDisposable
         public Exception? TaskFailure { get; set; }
         public Action? BeforeInstall { get; set; }
         public Action? BeforeReinstall { get; set; }
+        public Action? BeforeScan { get; set; }
         public Exception? PackagesFailure { get; set; }
         public Func<string, GpuParkInstallResult> InstallResult { get; set; } = _ => GpuParkInstallResult.Done;
         public Func<GpuParkPhase?>? ReadPhase { get; set; }
@@ -577,7 +631,7 @@ public sealed class GpuParkOperationTests : IDisposable
         public string ReadBiosVersion() => BiosVersion;
         public GpuParkBattery? ReadBattery() => new(OnBattery && !(PlugInWhenParked && AllParked), energy, Percent);
 
-        public IReadOnlyList<GpuParkFunction> FindCard() => [.. Devices.Select(entry => new GpuParkFunction(
+        public IReadOnlyList<GpuParkFunction> FindCard() => [.. Devices.Where(entry => entry.Value.Present).Select(entry => new GpuParkFunction(
             entry.Key, entry.Key, entry.Key == Gpu, Port, entry.Value.Inf, entry.Value.Service,
             !entry.Value.Broken, entry.Value.PackageStored))];
 
@@ -636,7 +690,7 @@ public sealed class GpuParkOperationTests : IDisposable
         public IReadOnlyList<string> FindParkedPackages() =>
             PackagesFailure is null ? [.. Packages] : throw PackagesFailure;
 
-        public IReadOnlyList<GpuParkDevice> FindParkedDevices() => [.. Devices.Where(entry => entry.Value.Parked)
+        public IReadOnlyList<GpuParkDevice> FindParkedDevices() => [.. Devices.Where(entry => entry.Value is { Present: true, Parked: true })
             .Select(entry => new GpuParkDevice(entry.Key, entry.Key, entry.Key == Gpu, "", "", [], []))];
 
         public void RestoreD3ColdKeys(GpuParkDevice device)
@@ -662,6 +716,7 @@ public sealed class GpuParkOperationTests : IDisposable
 
         public GpuParkInstallResult ScanForDevices()
         {
+            BeforeScan?.Invoke();
             Scans++;
             return GpuParkInstallResult.Done;
         }

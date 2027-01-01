@@ -404,10 +404,31 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
 
     public IReadOnlyList<string> FindParkedPackages() =>
         // Reads the INF files, because the output of Windows' own tool is translated.
-        [.. Directory.EnumerateFiles(InfPath(string.Empty), "oem*.inf").Where(IsParkedInf)
+        [.. Directory.EnumerateFiles(InfPath(string.Empty), "oem*.inf")
+            .Where(path => IsParkedInf(path, DeviceNodes.FindStoredPackage))
             .Select(path => Path.GetFileName(path)!)];
 
-    private static bool IsParkedInf(string path)
+    /// <summary>
+    /// Any program may have one of these files open without sharing it, and that must not stop the way back. Then the
+    /// driver store decides: there the file still has the name that it was added with.
+    /// </summary>
+    internal static bool IsParkedInf(string path, Func<string, string> findStored)
+    {
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try { return NamesParkedCatalog(path); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(50);
+            }
+        }
+        bool parked = Path.GetFileName(findStored(path)).Equals(DriverName + ".inf", StringComparison.OrdinalIgnoreCase);
+        Trace.TraceWarning("{0} is in use. By its name in the driver store it is {1}the parked driver.",
+            Path.GetFileName(path), parked ? string.Empty : "not ");
+        return parked;
+    }
+
+    private static bool NamesParkedCatalog(string path)
     {
         try
         {

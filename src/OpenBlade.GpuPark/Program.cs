@@ -14,8 +14,6 @@ internal static class Program
     internal const string Restore = "--restore";
     internal const string RestoreFromTask = "--restore-from-task";
 
-    private const string MutexName = @"Global\OpenBlade.GpuPark";
-
     private static int Main(string[] args)
     {
         if (args is not [Trial or Park or Restore or RestoreFromTask])
@@ -30,13 +28,12 @@ internal static class Program
         var platform = new WindowsGpuParkPlatform(new GpuParkLocations(Path.Combine(install, "gpu-park-driver"),
             GpuParkStore.DefaultDirectory, Environment.ProcessPath!));
         var operation = new GpuParkOperation(platform, new GpuParkStore(GpuParkStore.DefaultDirectory));
-        using Mutex? mutex = CreateMutex();
-        if (mutex is null) { return (int)GpuParkOutcome.AlreadyRunning; }
-        TimeSpan wait = fromTask ? TimeSpan.FromMinutes(20) : TimeSpan.FromSeconds(2);
-        bool owned;
-        try { owned = mutex.WaitOne(wait); }
-        catch (AbandonedMutexException) { owned = true; }
-        if (!owned) { return (int)GpuParkOutcome.AlreadyRunning; }
+        // Windows ends the task after 30 minutes. That must not happen during a driver change, so both waits together
+        // leave half of it for the work.
+        TimeSpan wait = fromTask ? TimeSpan.FromMinutes(15) : TimeSpan.FromSeconds(2);
+        var clock = Stopwatch.StartNew();
+        using FileStream? running = GpuParkLock.TryTake(install, wait);
+        if (running is null) { return (int)GpuParkOutcome.AlreadyRunning; }
         try
         {
             if (WindowsGpuParkPlatform.AreRecordsProtected(GpuParkStore.DefaultDirectory))
@@ -44,7 +41,8 @@ internal static class Program
                 GpuParkLog.Start(GpuParkStore.DefaultDirectory);
             }
             Trace.TraceInformation("GPU park helper: {0}.", args[0]);
-            using OtherGpuTools? others = OtherGpuTools.TryTake(wait, bringingBack: args[0] is Restore or RestoreFromTask);
+            using OtherGpuTools? others = OtherGpuTools.TryTake(wait - clock.Elapsed,
+                bringingBack: args[0] is Restore or RestoreFromTask);
             if (others is null)
             {
                 Trace.TraceWarning("GPU Valet or BladeEco is changing the NVIDIA driver.");
@@ -68,7 +66,6 @@ internal static class Program
         finally
         {
             Trace.Flush();
-            mutex.ReleaseMutex();
         }
     }
 
@@ -82,14 +79,4 @@ internal static class Program
     private static bool IsInstalled(string directory) => string.Equals(directory,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenBlade"),
         StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Null when another program holds the name.</summary>
-    private static Mutex? CreateMutex()
-    {
-        try { return MutexAcl.Create(initiallyOwned: false, MutexName, out _, OtherGpuTools.AdministratorsOnly()); }
-        catch (Exception exception) when (exception is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
-        {
-            return null;
-        }
-    }
 }

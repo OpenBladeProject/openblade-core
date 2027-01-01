@@ -10,15 +10,16 @@ namespace OpenBlade.GpuPark;
 internal sealed class OtherGpuTools : IDisposable
 {
     private static readonly string[] Names = [@"Global\GpuValetEngineLock", @"Global\BladeEcoEngineLock"];
-    private static readonly TimeSpan Patience = TimeSpan.FromMinutes(2);
+    // Shorter than the parked driver keeps the GPU on after a start, so that it is still on for the restore task.
+    private static readonly TimeSpan Patience = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Turn = TimeSpan.FromMilliseconds(250);
 
     private readonly List<Mutex> held = [];
 
     /// <summary>
     /// Null if one of them is at work for longer than <paramref name="wait"/>. Any program can make a lock with such a
-    /// name, though, and must not keep the GPU off: bringing it back goes on after two minutes without a lock that
-    /// administrators do not own.
+    /// name, though, and must not keep the GPU off: bringing it back goes on after a minute without a lock that
+    /// administrators do not own. Both times count for all locks together.
     /// </summary>
     internal static OtherGpuTools? TryTake(TimeSpan wait, bool bringingBack) =>
         TryTake(Names, wait, bringingBack, Patience, IsOwnedByAdministrators);
@@ -27,18 +28,19 @@ internal sealed class OtherGpuTools : IDisposable
         TimeSpan patience, Func<Mutex, bool> isTrusted)
     {
         var tools = new OtherGpuTools();
+        var clock = Stopwatch.StartNew();
         foreach (string name in names)
         {
-            if (tools.TryTakeOne(name, wait, bringingBack, patience, isTrusted)) { continue; }
+            if (tools.TryTakeOne(name, clock, wait, bringingBack, patience, isTrusted)) { continue; }
             tools.Dispose();
             return null;
         }
         return tools;
     }
 
-    private bool TryTakeOne(string name, TimeSpan wait, bool bringingBack, TimeSpan patience, Func<Mutex, bool> isTrusted)
+    private bool TryTakeOne(string name, Stopwatch clock, TimeSpan wait, bool bringingBack, TimeSpan patience,
+        Func<Mutex, bool> isTrusted)
     {
-        var clock = Stopwatch.StartNew();
         while (true)
         {
             // Opened again each time: whoever made it may be gone by now.
@@ -78,7 +80,7 @@ internal sealed class OtherGpuTools : IDisposable
         }
     }
 
-    internal static MutexSecurity AdministratorsOnly()
+    private static MutexSecurity AdministratorsOnly()
     {
         var security = new MutexSecurity();
         foreach (WellKnownSidType sid in (WellKnownSidType[])
@@ -92,14 +94,14 @@ internal sealed class OtherGpuTools : IDisposable
 
     private static bool IsOwnedByAdministrators(Mutex mutex)
     {
-        try
-        {
-            return mutex.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
-                && (owner.IsWellKnown(WellKnownSidType.LocalSystemSid)
-                    || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid));
-        }
+        try { return IsOwnedByAdministrators(mutex.GetAccessControl()); }
         catch (UnauthorizedAccessException) { return false; }
     }
+
+    internal static bool IsOwnedByAdministrators(MutexSecurity security) =>
+        security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
+        && (owner.IsWellKnown(WellKnownSidType.LocalSystemSid)
+            || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid));
 
     public void Dispose()
     {

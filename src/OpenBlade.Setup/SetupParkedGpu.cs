@@ -58,6 +58,9 @@ internal sealed class SetupParkedGpu(
             case GpuParkOutcome.RestartRequired:
                 throw new InvalidOperationException(
                     "Restart Windows to finish bringing the NVIDIA driver back, then remove OpenBlade again.");
+            case GpuParkOutcome.AlreadyRunning:
+                throw new InvalidOperationException(
+                    "The NVIDIA driver is already being changed. Wait until that has finished, then remove OpenBlade again.");
             default:
                 throw new InvalidOperationException(
                     "The NVIDIA driver could not be brought back, so OpenBlade was not removed. "

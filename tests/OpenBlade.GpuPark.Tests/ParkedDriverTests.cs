@@ -98,6 +98,22 @@ public sealed class ParkedDriverTests
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
         AssertRestored();
 
+        // The locks with their real names and owner: nobody else gets them, not even to bring the GPU back.
+        using (OtherGpuTools.TryTake(TimeSpan.Zero, bringingBack: false))
+        {
+            bool? got = null;
+            var other = new Thread(() =>
+            {
+                using OtherGpuTools? second = OtherGpuTools.TryTake(TimeSpan.Zero, bringingBack: true);
+                got = second is not null;
+            });
+            other.Start();
+            other.Join();
+            Assert.False(got);
+        }
+        string lockFolder = Directory.CreateTempSubdirectory("openblade-park-lock-").FullName;
+        using (FileStream? running = GpuParkLock.TryTake(lockFolder, TimeSpan.Zero)) { Assert.NotNull(running); }
+
         // As on a laptop that does not wake up from the deepest sleep.
         SetD3Cold(0);
         Assert.Equal(GpuParkOutcome.Completed, Create().Park());

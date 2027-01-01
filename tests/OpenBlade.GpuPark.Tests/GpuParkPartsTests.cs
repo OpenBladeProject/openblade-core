@@ -289,6 +289,83 @@ public sealed class GpuParkPartsTests
     }
 
     [Fact]
+    public void OtherGpuTools_ShareOneWait()
+    {
+        string[] names = [.. Enumerable.Range(0, 2).Select(_ => @"Local\OpenBladeTest-" + Guid.NewGuid().ToString("N"))];
+        // Events with these names: a mutex cannot be opened there at all.
+        using var first = new EventWaitHandle(false, EventResetMode.ManualReset, names[0]);
+        using var second = new EventWaitHandle(false, EventResetMode.ManualReset, names[1]);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        using OtherGpuTools? tools = OtherGpuTools.TryTake(names, TimeSpan.Zero, bringingBack: true,
+            TimeSpan.FromSeconds(3), _ => true);
+
+        Assert.NotNull(tools);
+        Assert.InRange(clock.Elapsed.TotalSeconds, 2.9, 5);
+        Assert.Null(OtherGpuTools.TryTake(names, TimeSpan.Zero, bringingBack: false, TimeSpan.Zero, _ => true));
+    }
+
+    [Fact]
+    public void OtherGpuTools_TakeTheLockOfAToolThatCrashed()
+    {
+        string name = @"Local\OpenBladeTest-" + Guid.NewGuid().ToString("N");
+        using var mutex = new Mutex(false, name);
+        var crashed = new Thread(() => mutex.WaitOne());
+        crashed.Start();
+        crashed.Join();
+
+        using OtherGpuTools? tools = OtherGpuTools.TryTake([name], TimeSpan.Zero, bringingBack: false, TimeSpan.Zero, _ => true);
+        Assert.NotNull(tools);
+    }
+
+    [Theory]
+    [InlineData("S-1-5-18", true)]
+    [InlineData("S-1-5-32-544", true)]
+    [InlineData("S-1-5-32-545", false)]
+    [InlineData("S-1-5-21-1-2-3-1001", false)]
+    public void OtherGpuTools_TrustOnlyAdministrators(string owner, bool expected)
+    {
+        var security = new System.Security.AccessControl.MutexSecurity();
+        security.SetOwner(new System.Security.Principal.SecurityIdentifier(owner));
+        Assert.Equal(expected, OtherGpuTools.IsOwnedByAdministrators(security));
+    }
+
+    [Fact]
+    public void Lock_KeepsASecondHelperOutUntilTheFirstEnds()
+    {
+        string folder = Directory.CreateTempSubdirectory("openblade-park-lock-").FullName;
+        try
+        {
+            using (FileStream? first = GpuParkLock.TryTake(folder, TimeSpan.Zero, security: null))
+            {
+                Assert.NotNull(first);
+                Assert.Null(GpuParkLock.TryTake(folder, TimeSpan.FromMilliseconds(200), security: null));
+            }
+            Assert.Empty(Directory.GetFiles(folder));
+            using FileStream? next = GpuParkLock.TryTake(folder, TimeSpan.Zero, security: null);
+            Assert.NotNull(next);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(@"C:\store\openbladegpupark.inf_amd64_1\OpenBladeGpuPark.inf", true)]
+    [InlineData(@"C:\store\nv_dispi.inf_amd64_1\nv_dispi.inf", false)]
+    [InlineData("", false)]
+    public void IsParkedInf_AsksTheDriverStoreWhileTheFileIsInUse(string stored, bool expected)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "[Version]\r\nCatalogFile = OpenBladeGpuPark.cat\r\n");
+            Assert.True(WindowsGpuParkPlatform.IsParkedInf(path, _ => throw new InvalidOperationException("not needed")));
+            using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            Assert.Equal(expected, WindowsGpuParkPlatform.IsParkedInf(path, _ => stored));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void OtherGpuTools_AreKeptOutWhileTheLockIsHeld()
     {
         string name = @"Local\OpenBladeTest-" + Guid.NewGuid().ToString("N");

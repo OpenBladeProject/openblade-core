@@ -46,6 +46,7 @@ public sealed class SetupParkedGpuTests : IDisposable
 
     [Theory]
     [InlineData(GpuParkOutcome.RestartRequired, "Restart Windows to finish")]
+    [InlineData(GpuParkOutcome.AlreadyRunning, "Wait until that has finished")]
     [InlineData(GpuParkOutcome.RecoveryRequired, "could not be brought back")]
     [InlineData(GpuParkOutcome.Unavailable, "could not be brought back")]
     public async Task Restore_StopsTheRemovalUntilTheDriverIsBack(GpuParkOutcome outcome, string message)

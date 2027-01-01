@@ -315,6 +315,8 @@ internal sealed class GpuParkOperation(
         {
             // Nothing about the records may stop the way back.
             if (owned && !TryProtectRecords()) { (journal, devices) = (null, []); }
+            // Only installing needs the certificate. An earlier run may have been cut off before it removed this.
+            _ = TryRemoveCertificates();
             if (platform.HasUnfinishedDriverCall())
             {
                 Trace.TraceWarning("A driver change did not finish since Windows started. Only a restart helps.");
@@ -327,10 +329,15 @@ internal sealed class GpuParkOperation(
                 owned = true;
                 _ = TryProtectRecords();
             }
+            bool recordLost = false;
             // An operation that ended before its first change has nothing to put back.
             if (packages.Count == 0
                 && journal?.Phase is GpuParkPhase.Preparing or GpuParkPhase.MeasuringNormal) { devices = []; }
-            else if (owned && devices.Count == 0) { devices = FindDevicesWithoutRecord(packages); }
+            else if (owned && devices.Count == 0)
+            {
+                recordLost = true;
+                devices = FindDevicesWithoutRecord(packages);
+            }
             if (owned)
             {
                 try
@@ -344,16 +351,21 @@ internal sealed class GpuParkOperation(
                     Trace.TraceError("GPU park could not record the restore: {0}", exception);
                 }
             }
-            // Only installing needs the certificate. An earlier run may have been cut off before it removed this.
-            _ = TryRemoveCertificates();
             HashSet<string> changed = FindChangedByOthers(devices);
             if (devices.Count > 0) { platform.BeginRestore(); }
             bool IsBack(GpuParkDevice device) => platform.HasOriginalDriver(device)
                 || changed.Contains(device.InstanceId) && (!platform.IsPresent(device.InstanceId)
                     || platform.HasOriginalDriver(device with { OriginalService = string.Empty }));
             bool restart = PutBack(devices, packages, IsBack);
+            if (!restart && changed.Any(id => !platform.IsPresent(id)))
+            {
+                // With the GPU on again, the firmware may show the device again.
+                _ = Change(platform.ScanForDevices);
+                _ = WaitUntil(() => changed.All(platform.IsPresent) && devices.All(IsBack), TimeSpan.FromSeconds(20));
+            }
             bool settings = TryRestoreD3ColdKeys(devices);
-            bool back = devices.All(IsBack);
+            // Without a record, a GPU that is missing could not be noticed otherwise.
+            bool back = devices.All(IsBack) && (!recordLost || platform.FindCard().Any(function => function.IsGpu));
             bool gone = platform.FindParkedPackages().Count == 0;
             _ = TryRemoveCertificates();
             if (restart) { return Leave(GpuParkPhase.RestartRequired, devices, GpuParkOutcome.RestartRequired); }

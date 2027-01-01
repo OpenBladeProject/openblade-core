@@ -546,7 +546,9 @@ remaining uncertainty.
        with a key that exists only in memory, and removes the certificate right
        after the driver change. Never sign with a stored or shared key, turn on
        test signing, or change Smart App Control or Secure Boot.
-     - Hold the locks of GPU Valet and BladeEco during every driver change.
+     - Hold the locks of GPU Valet and BladeEco during every driver change. Only
+       bringing the GPU back may go on without one, after a minute, and only if
+       administrators do not own it.
      - The committed package must match its source through its provenance file.
        Only the driver workflow builds it, and only a throw-away hosted runner
        may install it during development. Another model needs its own reviewed
