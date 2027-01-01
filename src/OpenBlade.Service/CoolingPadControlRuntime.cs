@@ -39,11 +39,14 @@ internal sealed class CoolingPadControlRuntime(
     private DateTimeOffset closeDiscoveryUntil;
     private static readonly TimeSpan DiscoveryInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CloseDiscoveryInterval = TimeSpan.FromMilliseconds(250);
-    // Automatic starts whose own write was uncertain. Bounded, so a pad that drops off USB at
-    // every write is not written again at each reconnection.
+    // Automatic starts followed at once by an uncertain write, their own or the first updates
+    // after them. Bounded, so a pad that drops off USB when written is not written again at each
+    // reconnection. Guarded by its own lock: the limit is checked outside the serial gate.
     internal const int UncertainStartLimit = 3;
+    internal static readonly TimeSpan UncertainStartSettling = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan UncertainStartWindow = TimeSpan.FromMinutes(10);
     private readonly Queue<DateTimeOffset> uncertainStarts = new();
+    private DateTimeOffset? automaticStart;
     private long? lastTemperatureTimestamp;
     private bool resumeIntent;
     // The settings page's saved settings. A profile's settings run without replacing them.
@@ -265,7 +268,8 @@ internal sealed class CoolingPadControlRuntime(
                 // It replaces a start still waiting to be applied, unless control ended meanwhile.
                 if (status.Active || result.Status == ControlOperationStatus.Stored) { ServeStarts(); }
                 outsideRestorations.Clear();
-                uncertainStarts.Clear();
+                automaticStart = null;
+                lock (uncertainStarts) { uncertainStarts.Clear(); }
                 LightingKept = false;
                 // While the power source is unknown, the last profile stays the one followed.
                 followedProfile = profile;
@@ -1029,9 +1033,7 @@ internal sealed class CoolingPadControlRuntime(
             // Unplugging the pad can interrupt a write, so its return needs the same read the page
             // makes while it is open. The read writes nothing and the start below is a fresh apply.
             if (!FollowNeeded(user, profile)) { return; }
-            while (uncertainStarts.Count != 0 && clock.GetUtcNow() - uncertainStarts.Peek() >= UncertainStartWindow)
-            { uncertainStarts.Dequeue(); }
-            if (uncertainStarts.Count >= UncertainStartLimit) { return; }
+            if (UncertainStartLimitReached()) { return; }
             await ReadAsync(token, automatic: true).ConfigureAwait(false);
             if (Status.WritesPaused)
             {
@@ -1056,9 +1058,9 @@ internal sealed class CoolingPadControlRuntime(
                 followedProfile = profile;
                 return;
             }
+            if (start) { automaticStart = clock.GetUtcNow(); }
             ControlOperationResult result = await ApplyCoreAsync(target, admission, token, continuedOwnership,
                 start ? ApplyKind.Start : ApplyKind.Switch, !start && LightingKept).ConfigureAwait(false);
-            if (start && status.WritesPaused) { uncertainStarts.Enqueue(clock.GetUtcNow()); }
             // Control that ended during the final read leaves the start waiting for the next one.
             if (result.Status == ControlOperationStatus.Applied && status.Active
                 || result.Status == ControlOperationStatus.Stored)
@@ -1089,6 +1091,16 @@ internal sealed class CoolingPadControlRuntime(
             }
         }
         finally { await FinishOperationAsync().ConfigureAwait(false); }
+    }
+
+    private bool UncertainStartLimitReached()
+    {
+        lock (uncertainStarts)
+        {
+            while (uncertainStarts.Count != 0 && clock.GetUtcNow() - uncertainStarts.Peek() >= UncertainStartWindow)
+            { uncertainStarts.Dequeue(); }
+            return uncertainStarts.Count >= UncertainStartLimit;
+        }
     }
 
     private void DelayNextAttempt()
@@ -1220,6 +1232,12 @@ internal sealed class CoolingPadControlRuntime(
             ? operation.SubmissionUnknown : submitted;
         nextDiscovery = DateTimeOffset.MinValue;
         closeDiscoveryUntil = clock.GetUtcNow() + DiscoveryInterval;
+        if (uncertain && automaticStart is { } started)
+        {
+            automaticStart = null;
+            if (clock.GetUtcNow() - started < UncertainStartSettling)
+            { lock (uncertainStarts) { uncertainStarts.Enqueue(clock.GetUtcNow()); } }
+        }
         if (uncertain) { Pause("Cooling pad submission is uncertain. Read its configuration before continuing."); }
         else { Revoke(); UpdateStatus(previous => previous with { RecoveryRequired = ownership is not null || configurationFailure, Message = BoundMessage(exception.Message) }); }
         return Result(ControlOperationStatus.Failed);
