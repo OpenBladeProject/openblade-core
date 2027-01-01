@@ -4016,7 +4016,7 @@
                                         Command="{x:Bind ViewModel.SaveLaptopProfileDraftCommand}" />
                                 <Button Content="{CustomResource MainWindow_ButtonUseProfileSettings2.Content}"
                                         Style="{StaticResource PageHeaderSecondaryButtonStyle}"
-                                        Visibility="{x:Bind ViewModel.HasLaptopPageProfileDifference, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.HasLaptopPageProfileRestoreOpportunity, Mode=OneWay}"
                                         Command="{x:Bind ViewModel.DiscardLaptopProfileDraftCommand}" />
                             </StackPanel>
                             <Button

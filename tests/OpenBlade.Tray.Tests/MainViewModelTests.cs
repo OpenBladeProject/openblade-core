@@ -12811,6 +12811,7 @@ public sealed partial class MainViewModelTests
             CancellationToken token)
         {
             BatteryPolicy = value;
+            MutationOperations.Add($"battery-policy:{value.ChargeLimitPercent}");
             if (CurrentStatus is not null)
             {
                 CurrentStatus = CurrentStatus with
@@ -12828,6 +12829,7 @@ public sealed partial class MainViewModelTests
             CancellationToken token)
         {
             BatteryProtectionEnabled = enabled;
+            MutationOperations.Add(enabled ? "battery-protection:on" : "battery-protection:off");
             if (CurrentStatus is not null)
             {
                 PowerProfile active = CurrentStatus.ActivePowerSource switch
@@ -12844,7 +12846,21 @@ public sealed partial class MainViewModelTests
                             : enabled,
                 };
             }
-            return MutateAsync(token);
+            return BatteryProtectionReply is { } reply
+                ? ReplyAfterAsync(reply.Task, MutateAsync(token), token)
+                : MutateAsync(token);
+        }
+
+        // Holds only the protection reply, so it can arrive after other operations.
+        public TaskCompletionSource? BatteryProtectionReply { get; set; }
+
+        private static async Task<ControlOperationResult> ReplyAfterAsync(
+            Task reply,
+            Task<ControlOperationResult> operation,
+            CancellationToken token)
+        {
+            await reply.WaitAsync(token);
+            return await operation;
         }
 
         public override Task<ControlOperationResult> SetFullChargeOverrideAsync(

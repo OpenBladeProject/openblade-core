@@ -35,7 +35,8 @@ when you unplug it, switch to battery power and choose a mode under
 ## Stop charging at 80%
 
 Under **Laptop → Battery**, turn on **Battery protection** and set **Charge limit**
-to 80% if your model offers it. The percentage is shared across power profiles.
+to 80% if your model offers it. To keep the new limit after a restart, use the
+save button at the top of the page. The percentage is shared across power profiles.
 You can switch protection on or off separately for each one.
 
 **Need a full charge for a trip?** With protection on and the charger connected, look under
