@@ -101,7 +101,7 @@ internal sealed class GpuParkOperation(
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
     // From before this process waited for another one. The clock cannot tell: it may be wrong after a restart.
-    private readonly GpuParkJournal? recordAtStart = store.Read().Journal;
+    private readonly GpuParkRecords recordsAtStart = store.Read();
     private bool recordsUsable = true;
 
     internal GpuParkOutcome Trial() => Run(trial: true);
@@ -274,7 +274,9 @@ internal sealed class GpuParkOperation(
     internal GpuParkOutcome Restore(bool fromTask)
     {
         if (fromTask && store.Read().Journal is { Phase: GpuParkPhase.Parked } journal
-            && (recordAtStart?.Phase != journal.Phase || recordAtStart.UpdatedAt != journal.UpdatedAt))
+            // A record that could not be read then may have been this one.
+            && !recordsAtStart.JournalUnreadable
+            && (recordsAtStart.Journal?.Phase != journal.Phase || recordsAtStart.Journal.UpdatedAt != journal.UpdatedAt))
         {
             return GpuParkOutcome.Completed;
         }
@@ -364,7 +366,7 @@ internal sealed class GpuParkOperation(
         // Without a parked package, a damaged record may still mean that the original driver is missing.
         IEnumerable<GpuParkDevice> found = packages.Count > 0 ? platform.FindParkedDevices()
             : platform.FindCard().Select(function => new GpuParkDevice(function.InstanceId, function.HardwareId,
-                function.IsGpu, string.Empty, string.Empty, []));
+                function.IsGpu, string.Empty, string.Empty, platform.ReadD3ColdKeys(function.InstanceId)));
         return [.. found.Select(device => device.IsGpu ? device with { OriginalService = gpuService } : device)];
     }
 

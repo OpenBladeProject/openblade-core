@@ -109,9 +109,18 @@ public sealed class GpuParkStore(string directory)
 
     public string Directory { get; } = directory;
 
-    private string JournalPath => Path.Combine(Directory, "journal.json");
+    private const string JournalName = "journal.json";
+    private const string TrialName = "trial.json";
 
-    private string TrialPath => Path.Combine(Directory, "trial.json");
+    /// <summary>Every file this store writes, the temporary ones included.</summary>
+    public static IReadOnlyList<string> FileNames { get; } =
+        [JournalName, TrialName, TemporaryName(JournalName), TemporaryName(TrialName)];
+
+    private string JournalPath => Path.Combine(Directory, JournalName);
+
+    private string TrialPath => Path.Combine(Directory, TrialName);
+
+    private static string TemporaryName(string name) => $".{name}.tmp";
 
     public GpuParkRecords Read()
     {
@@ -164,7 +173,7 @@ public sealed class GpuParkStore(string directory)
     private void Write<T>(string path, T value)
     {
         // A crash leaves the previous record or the new one, never half of one.
-        string temporary = Path.Combine(Directory, $".{Path.GetFileName(path)}.tmp");
+        string temporary = Path.Combine(Directory, TemporaryName(Path.GetFileName(path)));
         using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
                    4096, FileOptions.WriteThrough))
         {

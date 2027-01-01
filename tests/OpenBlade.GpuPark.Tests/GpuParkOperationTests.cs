@@ -244,6 +244,21 @@ public sealed class GpuParkOperationTests : IDisposable
     }
 
     [Fact]
+    public void RestoreTask_BringsTheGpuBackWhenTheRecordWasBusyAtFirst()
+    {
+        PassTrial();
+        Create().Park();
+        GpuParkOperation task;
+        using (File.Open(Path.Combine(directory, "journal.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            task = Create();
+        }
+
+        Assert.Equal(GpuParkOutcome.Completed, task.Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
     public void Restore_ByThePersonAlsoRunsAtTheNextSignInIfItIsCutOff()
     {
         PassTrial();
@@ -310,8 +325,11 @@ public sealed class GpuParkOperationTests : IDisposable
     {
         File.WriteAllText(Path.Combine(directory, "journal.json"), "{");
         platform.Devices[Gpu].Broken = true;
+        platform.D3ColdKeys = ["D3ColdSupported"];
 
         Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        // Nothing shows that parking added them.
+        Assert.All(store.Read().Journal!.Devices, device => Assert.Equal(["D3ColdSupported"], device.OriginalD3ColdKeys));
 
         platform.Devices[Gpu].Broken = false;
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
@@ -451,7 +469,8 @@ public sealed class GpuParkOperationTests : IDisposable
             : Devices[instanceId].Parked ? 3 : 0;
 
         public bool AreDriverFilesFree() => DriverFilesFree;
-        public IReadOnlyList<string> ReadD3ColdKeys(string instanceId) => [];
+        public IReadOnlyList<string> ReadD3ColdKeys(string instanceId) => D3ColdKeys;
+        public IReadOnlyList<string> D3ColdKeys { get; set; } = [];
         public void WakeGpu(string gpuId) { }
         public Func<bool> Protect { get; set; } = () => true;
         public bool ProtectRecords() => Protect();

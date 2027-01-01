@@ -5,7 +5,6 @@ namespace OpenBlade.GpuPark;
 /// <summary>Every step of a driver change, for a report when something goes wrong.</summary>
 internal static class GpuParkLog
 {
-    internal const string FileName = "park.log";
     private const long MaximumBytes = 512 * 1024;
     private static TextWriterTraceListener? listener;
 
@@ -13,7 +12,7 @@ internal static class GpuParkLog
     internal static void Start(string directory)
     {
         if (listener is not null) { return; }
-        string path = Path.Combine(directory, FileName);
+        string path = Path.Combine(directory, "park.log");
         try
         {
             if (File.Exists(path) && new FileInfo(path).Length > MaximumBytes)
@@ -28,13 +27,5 @@ internal static class GpuParkLog
         {
             // The change matters more than its log.
         }
-    }
-
-    internal static void Stop()
-    {
-        if (listener is null) { return; }
-        Trace.Listeners.Remove(listener);
-        listener.Dispose();
-        listener = null;
     }
 }

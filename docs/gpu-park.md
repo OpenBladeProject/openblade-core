@@ -45,8 +45,12 @@ You need a new trial after a BIOS update or a GPU change.
    at startup, even if you don't open OpenBlade. It can take a few minutes.
 2. If the Battery card still says the GPU is not back, choose **Bring the GPU back**.
 3. If that does not help, install the NVIDIA driver again and
-   [export diagnostics](README.md). Add `C:\ProgramData\OpenBlade\GpuPark\park.log` to your
-   report: it shows each step. Windows asks for permission to open that folder.
+   [export diagnostics](README.md). Add the parking log to your report. To copy it to your
+   desktop, open Terminal as administrator and run:
+
+   ```powershell
+   Copy-Item "$env:ProgramData\OpenBlade\GpuPark\park.log" "$HOME\Desktop"
+   ```
 
 ## How it works
 

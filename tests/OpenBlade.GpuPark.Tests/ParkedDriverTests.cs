@@ -91,14 +91,15 @@ public sealed class ParkedDriverTests
         Assert.Equal(GpuParkOutcome.RestartRequired, Create().Restore(fromTask: false));
         Assert.All([audio, gpu], id => Assert.True(platform.RunsParkedDriver(id)));
         platform.EndDriverCall();
-        // Explorer lets a person read the folder. That must not stop the way back.
+        // Someone who may read the folder must not stop the way back.
         Grant(FileSystemRights.ReadAndExecute);
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
         AssertRestored();
         Assert.NotNull(store.Read().Trial);
 
         Assert.Equal(GpuParkOutcome.Completed, Create().Park());
-        Grant(FileSystemRights.Modify);
+        // What Explorer does for a person who opens the folder and confirms.
+        Grant(FileSystemRights.FullControl);
         Assert.False(WindowsGpuParkPlatform.AreRecordsProtected(GpuParkStore.DefaultDirectory));
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
         AssertRestored();

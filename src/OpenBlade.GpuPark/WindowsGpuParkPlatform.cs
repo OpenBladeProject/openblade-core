@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using OpenBlade.Platform;
 
 namespace OpenBlade.GpuPark;
@@ -23,7 +24,9 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
     private const string EnumKey = @"SYSTEM\CurrentControlSet\Enum\";
     private static readonly StoreName[] CertificateStores = [StoreName.Root, StoreName.TrustedPublisher];
 
-    private string SignedPackage => Path.Combine(locations.RecordsDirectory, "signed");
+    private const string SignedPrefix = "signed-";
+    // A new name each time, so that nobody can have prepared the folder.
+    private readonly string signedPackage = Path.Combine(locations.RecordsDirectory, SignedPrefix + Guid.NewGuid().ToString("N"));
 
     public virtual DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
 
@@ -168,42 +171,34 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         // The restore task runs as the system and trusts what is here, so only administrators may write to it.
         string parent = Path.GetDirectoryName(locations.RecordsDirectory)!;
         if (!Directory.Exists(parent)) { throw new DirectoryNotFoundException("The machine data folder is missing."); }
-        DirectorySecurity owned = AdministratorsOnly();
-        owned.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-        new DirectoryInfo(locations.RecordsDirectory).Create(owned); // Leaves an existing folder as it is.
-        RequireOwnFolder(locations.RecordsDirectory);
-        bool kept = true;
-        foreach (string path in (string[])[parent, locations.RecordsDirectory])
+        new DirectoryInfo(locations.RecordsDirectory).Create(AdministratorsOnly()); // Leaves an existing folder as it is.
+        // While these are open, nobody can put another folder or a link in their place.
+        using SafeFileHandle parentPin = Pin(parent);
+        using SafeFileHandle recordsPin = Pin(locations.RecordsDirectory);
+        RequireNoRedirect(locations.RecordsDirectory);
+        string[] open = [.. ((string[])[parent, locations.RecordsDirectory]).Where(IsOpenToOthers)];
+        if (open.Length > 0)
         {
-            if (!LetsOthersWrite(ReadSecurity(path))) { continue; }
-            Trace.TraceWarning("Others could write to {0}. It is limited to administrators again.", path);
-            new DirectoryInfo(path).SetAccessControl(AdministratorsOnly());
-            kept = false;
-        }
-        if (!kept)
-        {
-            GpuParkLog.Stop();
+            // Before the folder looks protected: if a record stays, the next run must not trust it either.
+            ClearRecords(locations.RecordsDirectory);
+            foreach (string path in open)
+            {
+                Trace.TraceWarning("Others could change {0}. It is limited to administrators again.", path);
+                new DirectoryInfo(path).SetAccessControl(AdministratorsOnly());
+            }
             ClearRecords(locations.RecordsDirectory);
         }
         GpuParkLog.Start(locations.RecordsDirectory);
-        return kept;
+        return open.Length == 0;
     }
 
-    /// <summary>Whoever could write here may have written the records.</summary>
+    /// <summary>
+    /// Whoever could write here may have written the records. This deletes only files that OpenBlade names, as
+    /// someone else may still control what is below this folder.
+    /// </summary>
     internal static void ClearRecords(string directory)
     {
-        foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
-        {
-            try
-            {
-                if (entry is DirectoryInfo folder) { folder.Delete(recursive: true); }
-                else { entry.Delete(); }
-            }
-            catch (IOException) when (entry.Name.StartsWith(GpuParkLog.FileName, StringComparison.OrdinalIgnoreCase))
-            {
-                // Someone has the log open. Nothing trusts what it says.
-            }
-        }
+        foreach (string name in GpuParkStore.FileNames) { File.Delete(Path.Combine(directory, name)); }
     }
 
     /// <summary>Whether the folder can be written to as it is. Changes nothing.</summary>
@@ -212,9 +207,8 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         if (!Directory.Exists(directory)) { return false; }
         try
         {
-            RequireOwnFolder(directory);
-            return !LetsOthersWrite(ReadSecurity(directory))
-                && !LetsOthersWrite(ReadSecurity(Path.GetDirectoryName(directory)!));
+            RequireNoRedirect(directory);
+            return !IsOpenToOthers(directory) && !IsOpenToOthers(Path.GetDirectoryName(directory)!);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -222,7 +216,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         }
     }
 
-    private static void RequireOwnFolder(string directory)
+    private static void RequireNoRedirect(string directory)
     {
         for (string? path = directory; path is not null; path = Path.GetDirectoryName(path))
         {
@@ -231,13 +225,23 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
                 throw new InvalidDataException("The machine data folder is redirected.");
             }
         }
-        foreach (string path in (string[])[directory, Path.GetDirectoryName(directory)!])
-        {
-            if (!IsTrusted(ReadSecurity(path).GetOwner(typeof(SecurityIdentifier))))
-            {
-                throw new UnauthorizedAccessException("The machine data folder does not belong to administrators.");
-            }
-        }
+    }
+
+    /// <summary>Keeps a folder from being renamed, deleted or replaced. Does not follow a link.</summary>
+    internal static SafeFileHandle Pin(string directory)
+    {
+        SafeFileHandle handle = CreateFileW(directory, 0x1 /* FILE_LIST_DIRECTORY */, FileShare.ReadWrite, 0,
+            3 /* OPEN_EXISTING */, 0x02200000 /* FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT */, 0);
+        if (!handle.IsInvalid) { return handle; }
+        int error = Marshal.GetLastPInvokeError();
+        handle.Dispose();
+        throw new IOException($"The machine data folder cannot be kept in place (error {error}).");
+    }
+
+    private static bool IsOpenToOthers(string path)
+    {
+        DirectorySecurity security = ReadSecurity(path);
+        return !IsTrusted(security.GetOwner(typeof(SecurityIdentifier))) || LetsOthersWrite(security);
     }
 
     private static DirectorySecurity ReadSecurity(string path) => new DirectoryInfo(path).GetAccessControl(
@@ -246,6 +250,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
     private static DirectorySecurity AdministratorsOnly()
     {
         var security = new DirectorySecurity();
+        security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         foreach (WellKnownSidType sid in (WellKnownSidType[])
             [WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid])
@@ -261,7 +266,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         && (sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid));
 
     /// <summary>
-    /// Reading is harmless, and Explorer grants it to a person who opens the folder and confirms.
+    /// Reading is harmless. Explorer grants full control to a person who opens the folder and confirms.
     /// </summary>
     internal static bool LetsOthersWrite(DirectorySecurity security)
     {
@@ -275,18 +280,18 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
     public void SignPackage()
     {
         RemoveCertificates();
-        if (Directory.Exists(SignedPackage)) { Directory.Delete(SignedPackage, recursive: true); }
-        Directory.CreateDirectory(SignedPackage);
+        DeleteSignedPackages();
+        Directory.CreateDirectory(signedPackage);
         foreach (string extension in (string[])[".dll", ".inf"])
         {
             File.Copy(Path.Combine(locations.PackageDirectory, DriverName + extension),
-                Path.Combine(SignedPackage, DriverName + extension));
+                Path.Combine(signedPackage, DriverName + extension));
         }
         (byte[] catalog, X509Certificate2 certificate) = GpuParkCatalogSigner.Sign(
             File.ReadAllBytes(Path.Combine(locations.PackageDirectory, DriverName + ".cat")), UtcNow);
         using (certificate)
         {
-            string path = Path.Combine(SignedPackage, DriverName + ".cat");
+            string path = Path.Combine(signedPackage, DriverName + ".cat");
             File.WriteAllBytes(path, catalog);
             foreach (StoreName name in CertificateStores)
             {
@@ -304,6 +309,30 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
                     throw new InvalidOperationException($"Windows does not accept the driver's signature (0x{status:X8}).");
                 }
                 Thread.Sleep(250);
+            }
+        }
+    }
+
+    /// <summary>Windows keeps its own copy of an installed package. These are only what it was installed from.</summary>
+    private void DeleteSignedPackages()
+    {
+        foreach (string folder in Directory.EnumerateDirectories(locations.RecordsDirectory, SignedPrefix + "*"))
+        {
+            try
+            {
+                using (Pin(folder))
+                {
+                    if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0 || IsOpenToOthers(folder)) { continue; }
+                    foreach (string extension in (string[])[".dll", ".inf", ".cat"])
+                    {
+                        File.Delete(Path.Combine(folder, DriverName + extension));
+                    }
+                }
+                Directory.Delete(folder);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("An old copy of the driver stays: {0}", exception.Message);
             }
         }
     }
@@ -335,7 +364,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         string.Equals(certificate.Subject, GpuParkCatalogSigner.SubjectName, StringComparison.Ordinal);
 
     public GpuParkInstallResult InstallParkedDriver(GpuParkDevice device) =>
-        DeviceNodes.Install(device.HardwareId, Path.Combine(SignedPackage, DriverName + ".inf"), DriverChangeLimit);
+        DeviceNodes.Install(device.HardwareId, Path.Combine(signedPackage, DriverName + ".inf"), DriverChangeLimit);
 
     public bool RunsParkedDriver(string instanceId) => FindParkedPackages()
         .Contains(DeviceNodes.ReadString(instanceId, DeviceNodes.DriverInf), StringComparer.OrdinalIgnoreCase);
@@ -535,6 +564,9 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
 
     [DllImport("kernel32.dll")]
     private static extern uint SetThreadExecutionState(uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, nint security,
+        uint disposition, uint flags, nint template);
     [DllImport("powrprof.dll")]
     private static extern int CallNtPowerInformation(int level, nint input, int inputSize, out BatteryState output, int outputSize);
     [DllImport("wintrust.dll")]

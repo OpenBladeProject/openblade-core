@@ -191,26 +191,46 @@ public sealed class GpuParkPartsTests
     }
 
     [Fact]
-    public void Records_AreClearedEvenWhileSomeoneReadsTheLog()
+    public void Records_AreClearedByNameOnly()
     {
         string folder = Directory.CreateTempSubdirectory("openblade-gpu-park-").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(folder, "journal.json"), "{}");
-            File.WriteAllText(Path.Combine(folder, "trial.json"), "{}");
-            Directory.CreateDirectory(Path.Combine(folder, "signed"));
-            using (new FileStream(Path.Combine(folder, "park.log"), FileMode.Create, FileAccess.ReadWrite, FileShare.Read))
-            {
-                WindowsGpuParkPlatform.ClearRecords(folder);
-                Assert.Equal(["park.log"], Directory.GetFileSystemEntries(folder).Select(Path.GetFileName));
-            }
+            foreach (string name in GpuParkStore.FileNames) { File.WriteAllText(Path.Combine(folder, name), "{}"); }
+            Directory.CreateDirectory(Path.Combine(folder, "other"));
+            File.WriteAllText(Path.Combine(folder, "other", "journal.json"), "{}");
+            WindowsGpuParkPlatform.ClearRecords(folder);
+            Assert.Equal([Path.Combine(folder, "other", "journal.json")],
+                Directory.GetFiles(folder, "*", SearchOption.AllDirectories));
+
             // A record that stays could be trusted later, so that is an error.
-            using (new FileStream(Path.Combine(folder, "trial.json"), FileMode.Create, FileAccess.ReadWrite, FileShare.Read))
-            {
-                Assert.Throws<IOException>(() => WindowsGpuParkPlatform.ClearRecords(folder));
-            }
+            string trial = Path.Combine(folder, "trial.json");
+            File.WriteAllText(trial, "{}");
+            File.SetAttributes(trial, FileAttributes.ReadOnly);
+            Assert.Throws<UnauthorizedAccessException>(() => WindowsGpuParkPlatform.ClearRecords(folder));
+            File.SetAttributes(trial, FileAttributes.Normal);
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
+    public void Records_CannotBeReplacedWhileTheyArePinned()
+    {
+        string root = Directory.CreateTempSubdirectory("openblade-gpu-park-").FullName;
+        try
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, "GpuPark")).FullName;
+            using (WindowsGpuParkPlatform.Pin(folder))
+            {
+                Assert.ThrowsAny<IOException>(() => Directory.Move(folder, folder + "2"));
+                Assert.ThrowsAny<IOException>(() => Directory.Delete(folder));
+                // The folder still works as usual.
+                File.WriteAllText(Path.Combine(folder, "journal.json"), "{}");
+                WindowsGpuParkPlatform.ClearRecords(folder);
+            }
+            Directory.Move(folder, folder + "2");
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     [Fact]
