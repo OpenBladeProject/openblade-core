@@ -7,7 +7,8 @@ namespace OpenBlade.Service;
 /// One serial owner for exact-pad control. Saved intent is inert until an explicit Apply.
 /// From then on every start (service start, sign-in, wake, or the pad connecting) applies
 /// the active profile's or saved settings again; an explicit Release ends this.
-/// A possibly submitted operation stops all writes until an explicit successful read.
+/// A possibly submitted operation stops all writes until a successful read. The user's status
+/// read does this, and every start reads the pad itself before it applies anything.
 /// </summary>
 internal sealed class CoolingPadControlRuntime(
     ICoolingPadDeviceProvider provider,
@@ -33,6 +34,19 @@ internal sealed class CoolingPadControlRuntime(
     private DateTimeOffset nextCurveRead;
     private long mirroredSequence = -1;
     private DateTimeOffset nextDiscovery;
+    // A failure can be the first sign of an unplug, so discovery runs more often for a moment.
+    // At its usual interval it would miss a quick replug, and no start would follow.
+    private DateTimeOffset closeDiscoveryUntil;
+    private static readonly TimeSpan DiscoveryInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan CloseDiscoveryInterval = TimeSpan.FromMilliseconds(250);
+    // Automatic starts followed at once by an uncertain write, their own or the first updates
+    // after them. Bounded, so a pad that drops off USB when written is not written again at each
+    // reconnection. Guarded by its own lock: the limit is checked outside the serial gate.
+    internal const int UncertainStartLimit = 3;
+    internal static readonly TimeSpan UncertainStartSettling = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan UncertainStartWindow = TimeSpan.FromMinutes(10);
+    private readonly Queue<DateTimeOffset> uncertainStarts = new();
+    private DateTimeOffset? automaticStart;
     private long? lastTemperatureTimestamp;
     private bool resumeIntent;
     // The settings page's saved settings. A profile's settings run without replacing them.
@@ -191,7 +205,7 @@ internal sealed class CoolingPadControlRuntime(
         finally { gate.Release(); }
     }
 
-    internal async Task<ControlOperationResult> ReadAsync(CancellationToken token)
+    internal async Task<ControlOperationResult> ReadAsync(CancellationToken token, bool automatic = false)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -204,6 +218,9 @@ internal sealed class CoolingPadControlRuntime(
             if (ownership is not null && snapshot.Identity != ownership.Baseline.Identity)
             { return Block(DifferentPadText); }
             Project(snapshot);
+            // The user's read ends the pause, so a waiting start need not sit out the delay that
+            // failed automatic reads built up.
+            if (!automatic && status.WritesPaused && StartPending) { startDue = true; }
             bool explained = status.Active || status.Message == releaseReason;
             UpdateStatus(previous => previous with { WritesPaused = false, Message = explained ? previous.Message : "Cooling pad configuration was read." });
             if (ownership is null) { await CloseDeviceAsync(token).ConfigureAwait(false); }
@@ -251,6 +268,8 @@ internal sealed class CoolingPadControlRuntime(
                 // It replaces a start still waiting to be applied, unless control ended meanwhile.
                 if (status.Active || result.Status == ControlOperationStatus.Stored) { ServeStarts(); }
                 outsideRestorations.Clear();
+                automaticStart = null;
+                lock (uncertainStarts) { uncertainStarts.Clear(); }
                 LightingKept = false;
                 // While the power source is unknown, the last profile stays the one followed.
                 followedProfile = profile;
@@ -936,7 +955,8 @@ internal sealed class CoolingPadControlRuntime(
     private async Task ObserveConnectionCoreAsync(CancellationToken token)
     {
         if (clock.GetUtcNow() < nextDiscovery) { return; }
-        nextDiscovery = clock.GetUtcNow().AddSeconds(2);
+        DateTimeOffset observed = clock.GetUtcNow();
+        nextDiscovery = observed + (observed < closeDiscoveryUntil ? CloseDiscoveryInterval : DiscoveryInterval);
         CoolingPadConnectionState connection;
         try { connection = provider.ObserveConnection(); }
         catch { connection = CoolingPadConnectionState.ObservationFailed; }
@@ -976,8 +996,9 @@ internal sealed class CoolingPadControlRuntime(
     /// <summary>
     /// Applies settings the user already chose: at every start, whatever the pad shows, and while
     /// control runs, when the power source or application changes to a profile with other settings.
-    /// The profile's settings come first, then the saved ones. An uncertain write waits for a read
-    /// and an explicit Release ends this. A blocked or failed attempt retries at a bounded interval.
+    /// The profile's settings come first, then the saved ones. After an uncertain write, a start
+    /// first confirms the pad's state with a read; without a start it waits for the user. An explicit
+    /// Release ends this. A blocked or failed attempt retries at a bounded interval.
     /// </summary>
     /// <param name="profile">Null while the power source is unknown: a start uses the saved settings.</param>
     internal async Task FollowSavedControlAsync(string user, CoolingPadProfileIntent? profile, Func<bool> admission,
@@ -1007,13 +1028,26 @@ internal sealed class CoolingPadControlRuntime(
         }
         nextResumeAttempt = clock.GetUtcNow() + ResumeRetryInterval;
         await SetUserAsync(user, token).ConfigureAwait(false);
+        if (Status.WritesPaused)
+        {
+            // Unplugging the pad can interrupt a write, so its return needs the same read the page
+            // makes while it is open. The read writes nothing and the start below is a fresh apply.
+            if (!FollowNeeded(user, profile)) { return; }
+            if (UncertainStartLimitReached()) { return; }
+            await ReadAsync(token, automatic: true).ConfigureAwait(false);
+            if (Status.WritesPaused)
+            {
+                DelayNextAttempt();
+                return;
+            }
+        }
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             // Checked again under the gate: a Release or Apply may have completed meanwhile.
             SeeStarts();
             profile = confirmedProfile ?? (!status.Active && !StartPending ? unfinishedSwitch : null);
-            if (!FollowNeeded(user, profile)) { return; }
+            if (status.WritesPaused || !FollowNeeded(user, profile)) { return; }
             bool start = !status.Active && StartPending;
             // App cooling requests are the user's permission, not part of a profile.
             CoolingPadSettings target = profile?.Settings is { } settings
@@ -1024,6 +1058,7 @@ internal sealed class CoolingPadControlRuntime(
                 followedProfile = profile;
                 return;
             }
+            if (start) { automaticStart = clock.GetUtcNow(); }
             ControlOperationResult result = await ApplyCoreAsync(target, admission, token, continuedOwnership,
                 start ? ApplyKind.Start : ApplyKind.Switch, !start && LightingKept).ConfigureAwait(false);
             // Control that ended during the final read leaves the start waiting for the next one.
@@ -1058,6 +1093,16 @@ internal sealed class CoolingPadControlRuntime(
         finally { await FinishOperationAsync().ConfigureAwait(false); }
     }
 
+    private bool UncertainStartLimitReached()
+    {
+        lock (uncertainStarts)
+        {
+            while (uncertainStarts.Count != 0 && clock.GetUtcNow() - uncertainStarts.Peek() >= UncertainStartWindow)
+            { uncertainStarts.Dequeue(); }
+            return uncertainStarts.Count >= UncertainStartLimit;
+        }
+    }
+
     private void DelayNextAttempt()
     {
         TimeSpan delay = ResumeRetryInterval * (1 << Math.Min(startFailures++, 6));
@@ -1069,7 +1114,7 @@ internal sealed class CoolingPadControlRuntime(
         CoolingPadStatusSnapshot current = Status;
         if (current.Connection != CoolingPadConnectionState.PresentExact) { return false; }
         if (owner != user) { return true; }
-        if (configurationFailure || current.WritesPaused || !resumeIntent) { return false; }
+        if (configurationFailure || current.WritesPaused && !StartPending || !resumeIntent) { return false; }
         // Read once: this also runs outside the gate, where Release can clear it.
         CoolingPadOwnershipRecord? retained = ownership;
         return current.Active || idle && !StartPending
@@ -1185,6 +1230,14 @@ internal sealed class CoolingPadControlRuntime(
     {
         bool uncertain = exception is CoolingPadOperationException operation
             ? operation.SubmissionUnknown : submitted;
+        nextDiscovery = DateTimeOffset.MinValue;
+        closeDiscoveryUntil = clock.GetUtcNow() + DiscoveryInterval;
+        if (uncertain && automaticStart is { } started)
+        {
+            automaticStart = null;
+            if (clock.GetUtcNow() - started < UncertainStartSettling)
+            { lock (uncertainStarts) { uncertainStarts.Enqueue(clock.GetUtcNow()); } }
+        }
         if (uncertain) { Pause("Cooling pad submission is uncertain. Read its configuration before continuing."); }
         else { Revoke(); UpdateStatus(previous => previous with { RecoveryRequired = ownership is not null || configurationFailure, Message = BoundMessage(exception.Message) }); }
         return Result(ControlOperationStatus.Failed);
@@ -1194,7 +1247,7 @@ internal sealed class CoolingPadControlRuntime(
     {
         Revoke();
         // A live uncertain write waits for the user. A start requested since then, such as the one
-        // after a sleep whose handback failed, still applies once a read confirms the pad's state.
+        // after an unplug or a sleep whose handback failed, reads the pad and then applies.
         ServeStarts();
         idle = false;
         unfinishedSwitch = null;
