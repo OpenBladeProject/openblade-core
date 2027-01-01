@@ -422,7 +422,9 @@ public sealed class GpuParkOperationTests : IDisposable
         PassTrial();
         Create().Park();
         platform.Devices[Audio].Present = false;
-        platform.BeforeScan = () => platform.Devices[Audio].Present = true;
+        // Its driver takes longer to start than the device to show up.
+        platform.BeforeScan = () =>
+            (platform.Devices[Audio].Present, platform.Devices[Audio].BrokenUntil) = (true, platform.UtcNow.AddSeconds(60));
 
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
         Assert.True(platform.Devices[Audio].Present);
@@ -431,14 +433,13 @@ public sealed class GpuParkOperationTests : IDisposable
 
     [Theory]
     [InlineData(true, false)] // given another driver that does not work
-    [InlineData(false, true)] // still parked, by a package whose name changed
+    [InlineData(false, true)] // still parked
     public void Restore_DoesNotAcceptAChangedDeviceThatDoesNotWork(bool broken, bool parked)
     {
         PassTrial();
         Create().Park();
         FakeDevice audio = platform.Devices[Audio];
-        (audio.Inf, audio.Broken, audio.Parked) = ("oem5.inf", broken, parked);
-        platform.PackageStays = parked;
+        (audio.Inf, audio.Service, audio.Broken, audio.Parked) = ("oem5.inf", "OtherAudio", broken, parked);
 
         Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
         Assert.True(store.Read().OwnsGpu);
@@ -452,7 +453,9 @@ public sealed class GpuParkOperationTests : IDisposable
         File.WriteAllText(Path.Combine(directory, "journal.json"), "{");
         platform.Devices[Gpu].Present = false;
 
+        // The second try reads what the first one saved.
         Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: true));
         Assert.True(store.Read().OwnsGpu);
     }
 
@@ -567,6 +570,7 @@ public sealed class GpuParkOperationTests : IDisposable
     {
         public bool Parked { get; set; }
         public bool Broken { get; set; }
+        public DateTimeOffset BrokenUntil { get; set; }
         public bool PackageStored { get; set; } = true;
         public bool Present { get; set; } = true;
         public string Inf { get; set; } = "oem1.inf";
@@ -731,6 +735,7 @@ public sealed class GpuParkOperationTests : IDisposable
 
         public bool HasOriginalDriver(GpuParkDevice device) =>
             Devices[device.InstanceId] is { Present: true, Parked: false, Broken: false } now
+            && now.BrokenUntil <= UtcNow
             && (device.OriginalService.Length == 0 || device.OriginalService == now.Service);
 
         public bool IsPresent(string instanceId) => Devices[instanceId].Present;

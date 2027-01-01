@@ -338,6 +338,8 @@ internal sealed class GpuParkOperation(
                 recordLost = true;
                 devices = FindDevicesWithoutRecord(packages);
             }
+            // An earlier try without a record may have saved what it found, and that was not the GPU.
+            recordLost |= devices.Count > 0 && !devices.Any(device => device.IsGpu);
             if (owned)
             {
                 try
@@ -361,7 +363,10 @@ internal sealed class GpuParkOperation(
             {
                 // With the GPU on again, the firmware may show the device again.
                 _ = Change(platform.ScanForDevices);
-                _ = WaitUntil(() => changed.All(platform.IsPresent) && devices.All(IsBack), TimeSpan.FromSeconds(20));
+                if (WaitUntil(() => changed.All(platform.IsPresent), TimeSpan.FromSeconds(20)))
+                {
+                    _ = WaitUntil(() => devices.All(IsBack), TimeSpan.FromSeconds(120));
+                }
             }
             bool settings = TryRestoreD3ColdKeys(devices);
             // Without a record, a GPU that is missing could not be noticed otherwise.

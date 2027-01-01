@@ -336,13 +336,19 @@ public sealed class GpuParkPartsTests
         string folder = Directory.CreateTempSubdirectory("openblade-park-lock-").FullName;
         try
         {
-            using (FileStream? first = GpuParkLock.TryTake(folder, TimeSpan.Zero, security: null))
+            // As the real one, but for this account, which has no administrator rights here.
+            var security = new System.Security.AccessControl.DirectorySecurity();
+            using var user = System.Security.Principal.WindowsIdentity.GetCurrent();
+            security.AddAccessRule(new(user.User!, System.Security.AccessControl.FileSystemRights.FullControl,
+                System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            using (FileStream? first = GpuParkLock.TryTake(folder, TimeSpan.Zero, security))
             {
                 Assert.NotNull(first);
-                Assert.Null(GpuParkLock.TryTake(folder, TimeSpan.FromMilliseconds(200), security: null));
+                Assert.Null(GpuParkLock.TryTake(folder, TimeSpan.FromMilliseconds(200), security));
             }
-            Assert.Empty(Directory.GetFiles(folder));
-            using FileStream? next = GpuParkLock.TryTake(folder, TimeSpan.Zero, security: null);
+            Assert.Empty(Directory.GetFiles(folder, "*", SearchOption.AllDirectories));
+            using FileStream? next = GpuParkLock.TryTake(folder, TimeSpan.Zero, security);
             Assert.NotNull(next);
         }
         finally { Directory.Delete(folder, recursive: true); }

@@ -112,7 +112,17 @@ public sealed class ParkedDriverTests
             Assert.False(got);
         }
         string lockFolder = Directory.CreateTempSubdirectory("openblade-park-lock-").FullName;
-        using (FileStream? running = GpuParkLock.TryTake(lockFolder, TimeSpan.Zero)) { Assert.NotNull(running); }
+        using (FileStream? running = GpuParkLock.TryTake(lockFolder, TimeSpan.Zero))
+        {
+            Assert.NotNull(running);
+            // Nobody else can even list the folder.
+            var rights = new DirectoryInfo(Directory.GetDirectories(lockFolder).Single()).GetAccessControl();
+            Assert.True(rights.AreAccessRulesProtected);
+            Assert.Equal(["S-1-5-18", "S-1-5-32-544"], rights
+                .GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier))
+                .Cast<System.Security.AccessControl.AuthorizationRule>().Select(rule => rule.IdentityReference.Value).Order());
+        }
+        using (FileStream? next = GpuParkLock.TryTake(lockFolder, TimeSpan.FromSeconds(1))) { Assert.NotNull(next); }
 
         // As on a laptop that does not wake up from the deepest sleep.
         SetD3Cold(0);
