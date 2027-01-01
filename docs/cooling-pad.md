@@ -131,7 +131,10 @@ submitted nothing waits twice as long each time, up to five minutes. An
 uncertain write during control stops automatic applies until the user's next
 Apply or the next start. That start first reads the pad and applies only after
 the read succeeds; a failed read waits like a failed attempt. Unplugging the pad
-usually interrupts a write, so most reconnections take this path. A
+during a curve, lighting or other write can lead here. After three starts in ten
+minutes whose own write was uncertain, the next one waits for the page's read or
+the user's Apply. After any failure, the service looks for an unplug every
+quarter second for two seconds, so it also notices a quick replug. A
 configuration failure waits for the user. Shutdown
 cleanup is never undone. A start applies every managed part, so it also ends the
 kept-lighting state described below; the lighting opt-in covers changes found

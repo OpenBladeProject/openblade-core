@@ -34,6 +34,16 @@ internal sealed class CoolingPadControlRuntime(
     private DateTimeOffset nextCurveRead;
     private long mirroredSequence = -1;
     private DateTimeOffset nextDiscovery;
+    // A failure can be the first sign of an unplug, so discovery runs more often for a moment.
+    // At its usual interval it would miss a quick replug, and no start would follow.
+    private DateTimeOffset closeDiscoveryUntil;
+    private static readonly TimeSpan DiscoveryInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan CloseDiscoveryInterval = TimeSpan.FromMilliseconds(250);
+    // Automatic starts whose own write was uncertain. Bounded, so a pad that drops off USB at
+    // every write is not written again at each reconnection.
+    internal const int UncertainStartLimit = 3;
+    internal static readonly TimeSpan UncertainStartWindow = TimeSpan.FromMinutes(10);
+    private readonly Queue<DateTimeOffset> uncertainStarts = new();
     private long? lastTemperatureTimestamp;
     private bool resumeIntent;
     // The settings page's saved settings. A profile's settings run without replacing them.
@@ -192,7 +202,7 @@ internal sealed class CoolingPadControlRuntime(
         finally { gate.Release(); }
     }
 
-    internal async Task<ControlOperationResult> ReadAsync(CancellationToken token)
+    internal async Task<ControlOperationResult> ReadAsync(CancellationToken token, bool automatic = false)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -205,6 +215,9 @@ internal sealed class CoolingPadControlRuntime(
             if (ownership is not null && snapshot.Identity != ownership.Baseline.Identity)
             { return Block(DifferentPadText); }
             Project(snapshot);
+            // The user's read ends the pause, so a waiting start need not sit out the delay that
+            // failed automatic reads built up.
+            if (!automatic && status.WritesPaused && StartPending) { startDue = true; }
             bool explained = status.Active || status.Message == releaseReason;
             UpdateStatus(previous => previous with { WritesPaused = false, Message = explained ? previous.Message : "Cooling pad configuration was read." });
             if (ownership is null) { await CloseDeviceAsync(token).ConfigureAwait(false); }
@@ -252,6 +265,7 @@ internal sealed class CoolingPadControlRuntime(
                 // It replaces a start still waiting to be applied, unless control ended meanwhile.
                 if (status.Active || result.Status == ControlOperationStatus.Stored) { ServeStarts(); }
                 outsideRestorations.Clear();
+                uncertainStarts.Clear();
                 LightingKept = false;
                 // While the power source is unknown, the last profile stays the one followed.
                 followedProfile = profile;
@@ -937,7 +951,8 @@ internal sealed class CoolingPadControlRuntime(
     private async Task ObserveConnectionCoreAsync(CancellationToken token)
     {
         if (clock.GetUtcNow() < nextDiscovery) { return; }
-        nextDiscovery = clock.GetUtcNow().AddSeconds(2);
+        DateTimeOffset observed = clock.GetUtcNow();
+        nextDiscovery = observed + (observed < closeDiscoveryUntil ? CloseDiscoveryInterval : DiscoveryInterval);
         CoolingPadConnectionState connection;
         try { connection = provider.ObserveConnection(); }
         catch { connection = CoolingPadConnectionState.ObservationFailed; }
@@ -1011,10 +1026,13 @@ internal sealed class CoolingPadControlRuntime(
         await SetUserAsync(user, token).ConfigureAwait(false);
         if (Status.WritesPaused)
         {
-            // Unplugging the pad usually interrupts a write, so its return needs the same read the
-            // page makes while it is open. The read writes nothing and the start below is a fresh apply.
+            // Unplugging the pad can interrupt a write, so its return needs the same read the page
+            // makes while it is open. The read writes nothing and the start below is a fresh apply.
             if (!FollowNeeded(user, profile)) { return; }
-            await ReadAsync(token).ConfigureAwait(false);
+            while (uncertainStarts.Count != 0 && clock.GetUtcNow() - uncertainStarts.Peek() >= UncertainStartWindow)
+            { uncertainStarts.Dequeue(); }
+            if (uncertainStarts.Count >= UncertainStartLimit) { return; }
+            await ReadAsync(token, automatic: true).ConfigureAwait(false);
             if (Status.WritesPaused)
             {
                 DelayNextAttempt();
@@ -1040,6 +1058,7 @@ internal sealed class CoolingPadControlRuntime(
             }
             ControlOperationResult result = await ApplyCoreAsync(target, admission, token, continuedOwnership,
                 start ? ApplyKind.Start : ApplyKind.Switch, !start && LightingKept).ConfigureAwait(false);
+            if (start && status.WritesPaused) { uncertainStarts.Enqueue(clock.GetUtcNow()); }
             // Control that ended during the final read leaves the start waiting for the next one.
             if (result.Status == ControlOperationStatus.Applied && status.Active
                 || result.Status == ControlOperationStatus.Stored)
@@ -1199,6 +1218,8 @@ internal sealed class CoolingPadControlRuntime(
     {
         bool uncertain = exception is CoolingPadOperationException operation
             ? operation.SubmissionUnknown : submitted;
+        nextDiscovery = DateTimeOffset.MinValue;
+        closeDiscoveryUntil = clock.GetUtcNow() + DiscoveryInterval;
         if (uncertain) { Pause("Cooling pad submission is uncertain. Read its configuration before continuing."); }
         else { Revoke(); UpdateStatus(previous => previous with { RecoveryRequired = ownership is not null || configurationFailure, Message = BoundMessage(exception.Message) }); }
         return Result(ControlOperationStatus.Failed);
