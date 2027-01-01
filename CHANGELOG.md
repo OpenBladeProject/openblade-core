@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- You can now keep apps off the NVIDIA GPU on battery so it can sleep and use less power. Turn it on under **Laptop > Battery** and add the games or apps that may still use the GPU. It is experimental and works on supported laptops with one NVIDIA GPU; see [how to use it](docs/gpu-battery-block.md). ([#1115](https://github.com/OpenBladeProject/openblade-core/pull/1115))
+
 ### Fixed
 
 - Your cooling pad settings now apply when you reconnect the pad, sign in or wake the laptop, even if the pad was unplugged in the middle of a change. Before, they could wait until you opened the Cooling pad page. ([#1121](https://github.com/OpenBladeProject/openblade-core/pull/1121))

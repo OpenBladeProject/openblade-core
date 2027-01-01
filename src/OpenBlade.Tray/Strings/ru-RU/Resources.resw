@@ -3152,4 +3152,31 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
     <value>Режим экрана</value>
   </data>
+  <data name="GpuBlock_Title.Text" xml:space="preserve">
+    <value>Не давать приложениям использовать GPU NVIDIA при работе от аккумулятора</value>
+  </data>
+  <data name="GpuBlock_Expander.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Параметры GPU NVIDIA при работе от аккумулятора</value>
+  </data>
+  <data name="GpuBlock_Toggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Не давать приложениям использовать GPU NVIDIA при работе от аккумулятора</value>
+  </data>
+  <data name="GpuBlock_Description.Text" xml:space="preserve">
+    <value>Экспериментальная функция. Экономит заряд: GPU NVIDIA может оставаться в спящем режиме. При работе от аккумулятора, когда GPU спит, новые приложения используют встроенную графику. Чтобы такое приложение снова могло использовать GPU NVIDIA, его может потребоваться перезапустить. Если подключённый монитор не показывает изображение, выключите эту функцию и подключите его снова.</value>
+  </data>
+  <data name="GpuBlock_AllowedApps.Text" xml:space="preserve">
+    <value>Разрешённые приложения</value>
+  </data>
+  <data name="GpuBlock_AllowedAppsDescription.Text" xml:space="preserve">
+    <value>Пока открыто одно из них, все приложения могут использовать GPU NVIDIA.</value>
+  </data>
+  <data name="GpuBlock_AddApp.Content" xml:space="preserve">
+    <value>Добавить приложение</value>
+  </data>
+  <data name="GpuBlock_RemoveApp.Content" xml:space="preserve">
+    <value>Удалить</value>
+  </data>
+  <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
+    <value>дискретная видеокарта сон автономная работа встроенная графика</value>
+  </data>
 </root>

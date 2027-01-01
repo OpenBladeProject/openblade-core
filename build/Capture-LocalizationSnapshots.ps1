@@ -151,6 +151,7 @@ try {
             'thx-audio-headphones',
             'thx-audio-enhancements',
             'thx-audio-applications',
+            'laptop-gpu-block',
             'lighting',
             'labs',
             'labs-import-target',

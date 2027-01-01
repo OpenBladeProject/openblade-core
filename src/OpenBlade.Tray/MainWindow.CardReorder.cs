@@ -202,6 +202,7 @@ public sealed partial class MainWindow
             foreach ((string normal, string last) in new[]
             {
                 ("SettingsRowStyle", "SettingsLastRowStyle"),
+                ("SettingsExpanderRowStyle", "SettingsLastExpanderRowStyle"),
                 ("SettingsNeutralSubcardStyle", "SettingsLastNeutralSubcardStyle"),
                 ("SettingsEditorSubcardStyle", "SettingsLastEditorSubcardStyle"),
                 ("SettingsEmphasizedSubcardStyle", "SettingsLastEmphasizedSubcardStyle"),

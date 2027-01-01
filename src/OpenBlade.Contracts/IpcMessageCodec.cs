@@ -22,7 +22,8 @@ public static class OpenBladeIpc
     // Protocol 93 adds the read-only firmware GPU mode and native panel mode readouts.
     // Protocol 94 admits GPU Boost in Custom levels and combinations, and a confirmed Custom
     // state whose levels are unknown; fields and types are unchanged.
-    public const int ProtocolVersion = 94;
+    // Protocol 95 adds keeping apps off the NVIDIA GPU on battery.
+    public const int ProtocolVersion = 95;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -387,6 +388,8 @@ public static class IpcMessageCodec
                 && report.InstanceStartedQpc > 0
                 && report.Sequence > 0
                 && report.TimestampQpc >= report.InstanceStartedQpc,
+            SetDiscreteGpuBlockRequest set => DiscreteGpuBlockSettings.IsWellFormed(set.Settings),
+            ReadDiscreteGpuBlockRequest => true,
             ShutdownOpenBladeRequest => true,
             _ => false,
         };
@@ -442,6 +445,7 @@ public static class IpcMessageCodec
         return valid
             && (response.Status is null || ValidateStatus(response.Status))
             && (response.Result?.CpuTuning is null || response.Result.CpuTuning.IsWellFormed)
+            && (response.Result?.DiscreteGpuBlock is null || response.Result.DiscreteGpuBlock.IsWellFormed)
             && (response.Archive is null || ValidateArchive(response.Archive));
     }
 

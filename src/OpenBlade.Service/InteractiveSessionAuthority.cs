@@ -124,6 +124,13 @@ public static class ServiceRequestAccessPolicy
                     : "Cooling pad control requires the active local interactive Windows session.");
         }
 
+        if (request is SetDiscreteGpuBlockRequest or ReadDiscreteGpuBlockRequest)
+        {
+            return new ServiceRequestAccessDecision(GetAccess(client, authority),
+                IsActiveLocalInteractiveClient(client, authority) ? null
+                    : "The GPU block requires the active local interactive Windows session.");
+        }
+
         if (request is SetThermalControlPolicyRequest
             or SetFanStopSettingsRequest
             or ResumeAutomaticFanStopRequest

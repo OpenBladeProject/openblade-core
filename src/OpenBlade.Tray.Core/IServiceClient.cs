@@ -52,6 +52,11 @@ public interface IServiceClient : IServiceStatusWatcher
     Task<ControlOperationResult> ReleaseCoolingPadControlAsync(CancellationToken token) =>
         Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked, "Cooling-pad control is unavailable."));
 
+    Task<ControlOperationResult> ReadDiscreteGpuBlockAsync(CancellationToken token) =>
+        Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked, "The GPU block is unavailable."));
+    Task<ControlOperationResult> SetDiscreteGpuBlockAsync(DiscreteGpuBlockSettings settings, CancellationToken token) =>
+        Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked, "The GPU block is unavailable."));
+
     Task<ServiceStatusSnapshot> ObserveStateAsync(
         bool includeLiveReadings,
         CancellationToken cancellationToken);

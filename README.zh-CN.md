@@ -31,6 +31,7 @@ OpenBlade 会为全功率适配器、低功率适配器和电池供电分别保�
   使用全功率适配器供电时，无论是否搭配散热底座，都可以开启 HyperBoost。
 - 查看电池健康状况，自由排列实时读数，通过[图表](docs/telemetry-and-battery-history.md)查看温度、风扇转速和电池功耗。
   还可以将读数保存为 CSV 文件，或查看 Windows 电池使用历史。
+- [使用电池时不让应用使用 NVIDIA GPU](docs/gpu-battery-block.md)，让它保持休眠。此功能为实验性功能。
 - 设置顶盖标志灯效、键盘响应灯效和静音指示灯。加载 Razer `.chroma` 文件或分享 `.oblight` 预设。
 - 调整屏幕亮度、功能键行的行为，以及配合 Fn 使用的 M1 至 M5 快捷键。
 - 设置 [Razer 散热底座](docs/cooling-pad.md)的风扇转速和温度曲线，并与键盘同步灯效。散热底座支持仍处于实验阶段。
