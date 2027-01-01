@@ -233,6 +233,87 @@ public sealed class GpuParkPartsTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(0, 300, true)] // on until just before the waker ends
+    [InlineData(0, 100, false)] // on earlier, and asleep again
+    [InlineData(2000, 2100, false)] // never on in time
+    public void WaitUntilAwake_NeedsAGpuThatIsOnNow(int onFrom, int onUntil, bool expected)
+    {
+        TimeSpan now = TimeSpan.Zero;
+        bool awake = WindowsGpuParkPlatform.WaitUntilAwake(
+            () => now.TotalMilliseconds >= onFrom && now.TotalMilliseconds < onUntil ? 0 : 3,
+            () => now.TotalMilliseconds >= 700, () => now, duration => now += duration);
+
+        Assert.Equal(expected, awake);
+    }
+
+    [Fact]
+    public void WaitUntilAwake_GivesUpOnAWakerThatNeverEnds()
+    {
+        TimeSpan now = TimeSpan.Zero;
+        Assert.False(WindowsGpuParkPlatform.WaitUntilAwake(() => 0, () => false, () => now, duration => now += duration));
+        Assert.Equal(15, now.TotalSeconds, 0.1);
+    }
+
+    [Theory]
+    [InlineData(true, true, false)] // GPU Valet or BladeEco really works: wait for it, also to bring the GPU back
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)] // any program can make such a lock, and must not keep the GPU off
+    public void OtherGpuTools_AreNotInterrupted(bool trusted, bool bringingBack, bool expected)
+    {
+        string name = @"Local\OpenBladeTest-" + Guid.NewGuid().ToString("N");
+        using var release = new ManualResetEventSlim();
+        using var taken = new ManualResetEventSlim();
+        var owner = new Thread(() =>
+        {
+            using var mutex = new Mutex(false, name);
+            mutex.WaitOne();
+            taken.Set();
+            release.Wait();
+            mutex.ReleaseMutex();
+        });
+        owner.Start();
+        taken.Wait();
+        try
+        {
+            using OtherGpuTools? tools = OtherGpuTools.TryTake([name], TimeSpan.FromMilliseconds(300), bringingBack,
+                TimeSpan.FromMilliseconds(600), _ => trusted);
+            Assert.Equal(expected, tools is not null);
+        }
+        finally
+        {
+            release.Set();
+            owner.Join();
+        }
+    }
+
+    [Fact]
+    public void OtherGpuTools_AreKeptOutWhileTheLockIsHeld()
+    {
+        string name = @"Local\OpenBladeTest-" + Guid.NewGuid().ToString("N");
+        bool free = true;
+        void Look()
+        {
+            using var mutex = new Mutex(false, name);
+            free = mutex.WaitOne(0);
+            if (free) { mutex.ReleaseMutex(); }
+        }
+        // A mutex belongs to a thread, so look from another one.
+        void LookFromOutside() { var other = new Thread(Look); other.Start(); other.Join(); }
+
+        using (new Mutex(false, name)) // made by the other app, with rights that let this test look
+        {
+            using (OtherGpuTools.TryTake([name], TimeSpan.Zero, bringingBack: false, TimeSpan.Zero, _ => true))
+            {
+                LookFromOutside();
+                Assert.False(free);
+            }
+            LookFromOutside();
+            Assert.True(free);
+        }
+    }
+
     [Fact]
     public void Measurement_StopsWhenTheLaptopSlept()
     {

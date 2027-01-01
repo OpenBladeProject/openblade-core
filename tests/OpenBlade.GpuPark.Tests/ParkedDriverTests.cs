@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32;
 using OpenBlade.Platform;
 
 namespace OpenBlade.GpuPark.Tests;
@@ -78,14 +79,29 @@ public sealed class ParkedDriverTests
             Assert.NotEmpty(platform.ReadD3ColdKeys(id));
         });
         Assert.True(GpuParkRestoreTask.Exists(GpuParkRestoreTask.Name));
-        Assert.True(platform.HasCertificates());
+        Assert.False(platform.HasCertificates());
+        // The driver starts again although Windows no longer trusts its signature, as after a resume.
+        foreach (string id in (string[])[audio, gpu])
+        {
+            using var restart = Process.Start(Path.Combine(Environment.SystemDirectory, "pnputil.exe"), ["/restart-device", id]);
+            restart.WaitForExit();
+            Assert.Equal(0, restart.ExitCode);
+            Assert.True(SpinWait.SpinUntil(() => DeviceNodes.IsWorking(id) && platform.RunsParkedDriver(id)
+                && platform.AcceptedPowerSettings(id) && DeviceNodes.ReadPowerState(id) == 3, TimeSpan.FromSeconds(30)),
+                platform.Describe(id));
+        }
+        string[] parkedKeys = [.. platform.ReadD3ColdKeys(gpu)];
+        Assert.Empty(platform.ReadD3ColdOffKeys(gpu));
 
         // As after a crash that also lost the record.
         store.DeleteJournal();
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
         AssertRestored();
 
+        // As on a laptop that does not wake up from the deepest sleep.
+        SetD3Cold(0);
         Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+        Assert.Empty(platform.ReadD3ColdOffKeys(gpu));
         // As if a driver change had not returned: nothing touches the devices until Windows restarts.
         platform.BeginDriverCall();
         Assert.Equal(GpuParkOutcome.RestartRequired, Create().Restore(fromTask: false));
@@ -96,6 +112,8 @@ public sealed class ParkedDriverTests
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
         AssertRestored();
         Assert.NotNull(store.Read().Trial);
+        Assert.Equal(parkedKeys, platform.ReadD3ColdOffKeys(gpu));
+        SetD3Cold(null);
 
         Assert.Equal(GpuParkOutcome.Completed, Create().Park());
         // What Explorer does for a person who opens the folder and confirms.
@@ -108,6 +126,29 @@ public sealed class ParkedDriverTests
         Assert.Equal(GpuParkOutcome.TrialRequired, Create().Park());
         Assert.False(platform.HasUnfinishedDriverCall());
         Assert.All([audio, gpu], id => Assert.Empty(platform.ReadD3ColdKeys(id)));
+
+        // The firmware hides the audio device while the GPU is parked. That must not stop the way back.
+        Assert.Equal(GpuParkOutcome.Completed, Create().Trial());
+        Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+        Assert.Equal(GpuParkInstallResult.Done, platform.RemoveDevice(audio));
+        Assert.False(platform.IsPresent(audio));
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        Assert.Equal("umbus.inf", platform.ReadInf(gpu), ignoreCase: true);
+        Assert.True(DeviceNodes.IsWorking(gpu));
+        Assert.Empty(platform.FindParkedPackages());
+        Assert.False(store.Read().OwnsGpu);
+        Assert.False(platform.HasUnfinishedRestore());
+
+        void SetD3Cold(int? value)
+        {
+            foreach (string path in parkedKeys)
+            {
+                using RegistryKey key = Registry.LocalMachine.CreateSubKey(
+                    ($@"SYSTEM\CurrentControlSet\Enum\{gpu}\Device Parameters\" + path).TrimEnd('\\'));
+                if (value is { } number) { key.SetValue("D3ColdSupported", number, RegistryValueKind.DWord); }
+                else { key.DeleteValue("D3ColdSupported"); }
+            }
+        }
 
         static void Grant(FileSystemRights rights)
         {

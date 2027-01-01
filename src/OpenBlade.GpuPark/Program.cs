@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.AccessControl;
 using System.Security.Principal;
 using OpenBlade.Platform;
 
@@ -33,8 +32,9 @@ internal static class Program
         var operation = new GpuParkOperation(platform, new GpuParkStore(GpuParkStore.DefaultDirectory));
         using Mutex? mutex = CreateMutex();
         if (mutex is null) { return (int)GpuParkOutcome.AlreadyRunning; }
+        TimeSpan wait = fromTask ? TimeSpan.FromMinutes(20) : TimeSpan.FromSeconds(2);
         bool owned;
-        try { owned = mutex.WaitOne(fromTask ? TimeSpan.FromMinutes(20) : TimeSpan.FromSeconds(2)); }
+        try { owned = mutex.WaitOne(wait); }
         catch (AbandonedMutexException) { owned = true; }
         if (!owned) { return (int)GpuParkOutcome.AlreadyRunning; }
         try
@@ -44,6 +44,12 @@ internal static class Program
                 GpuParkLog.Start(GpuParkStore.DefaultDirectory);
             }
             Trace.TraceInformation("GPU park helper: {0}.", args[0]);
+            using OtherGpuTools? others = OtherGpuTools.TryTake(wait, bringingBack: args[0] is Restore or RestoreFromTask);
+            if (others is null)
+            {
+                Trace.TraceWarning("GPU Valet or BladeEco is changing the NVIDIA driver.");
+                return (int)GpuParkOutcome.AlreadyRunning;
+            }
             GpuParkOutcome outcome = args[0] switch
             {
                 Trial => operation.Trial(),
@@ -80,14 +86,7 @@ internal static class Program
     /// <summary>Null when another program holds the name.</summary>
     private static Mutex? CreateMutex()
     {
-        var security = new MutexSecurity();
-        foreach (WellKnownSidType sid in (WellKnownSidType[])
-            [WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid])
-        {
-            security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(sid, null),
-                MutexRights.FullControl, AccessControlType.Allow));
-        }
-        try { return MutexAcl.Create(initiallyOwned: false, MutexName, out _, security); }
+        try { return MutexAcl.Create(initiallyOwned: false, MutexName, out _, OtherGpuTools.AdministratorsOnly()); }
         catch (Exception exception) when (exception is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
         {
             return null;

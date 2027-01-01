@@ -108,14 +108,20 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         catch (IOException) { return false; }
     }
 
-    public IReadOnlyList<string> ReadD3ColdKeys(string instanceId)
+    private const string D3Cold = "D3ColdSupported";
+
+    public IReadOnlyList<string> ReadD3ColdKeys(string instanceId) => FindD3ColdKeys(instanceId, _ => true);
+
+    public IReadOnlyList<string> ReadD3ColdOffKeys(string instanceId) => FindD3ColdKeys(instanceId, value => value is 0);
+
+    private static IReadOnlyList<string> FindD3ColdKeys(string instanceId, Func<object, bool> wanted)
     {
         using RegistryKey? root = Registry.LocalMachine.OpenSubKey(EnumKey + instanceId + @"\Device Parameters");
         if (root is null) { return []; }
         var found = new List<string>();
         void Visit(RegistryKey key, string path, int depth)
         {
-            if (key.GetValue("D3ColdSupported") is not null) { found.Add(path); }
+            if (key.GetValue(D3Cold) is { } value && wanted(value)) { found.Add(path); }
             if (depth == 4) { return; }
             foreach (string name in key.GetSubKeyNames())
             {
@@ -127,17 +133,25 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         return found;
     }
 
-    public void RemoveAddedD3ColdKeys(GpuParkDevice device)
+    public void RestoreD3ColdKeys(GpuParkDevice device)
     {
-        // The parked driver's INF adds this value. One that was there before stays.
+        // The parked driver's INF adds this value and turns it on. One that was there before stays.
         foreach (string path in ReadD3ColdKeys(device.InstanceId)
             .Except(device.OriginalD3ColdKeys, StringComparer.OrdinalIgnoreCase))
         {
-            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
-                (EnumKey + device.InstanceId + @"\Device Parameters\" + path).TrimEnd('\\'), writable: true);
-            key?.DeleteValue("D3ColdSupported", throwOnMissingValue: false);
+            using RegistryKey? key = OpenParameters(device.InstanceId, path);
+            key?.DeleteValue(D3Cold, throwOnMissingValue: false);
+        }
+        foreach (string path in device.OriginalD3ColdOffKeys
+            .Except(ReadD3ColdOffKeys(device.InstanceId), StringComparer.OrdinalIgnoreCase))
+        {
+            using RegistryKey? key = OpenParameters(device.InstanceId, path);
+            key?.SetValue(D3Cold, 0, RegistryValueKind.DWord);
         }
     }
+
+    private static RegistryKey? OpenParameters(string instanceId, string path) => Registry.LocalMachine.OpenSubKey(
+        (EnumKey + instanceId + @"\Device Parameters\" + path).TrimEnd('\\'), writable: true);
 
     public virtual void WakeGpu(string gpuId)
     {
@@ -148,22 +162,32 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
             var clock = Stopwatch.StartNew();
             using Process waker = Process.Start(new ProcessStartInfo(tool) { UseShellExecute = false, CreateNoWindow = true })
                 ?? throw new InvalidOperationException("The GPU cannot be woken.");
-            bool seen = false;
-            TimeSpan? exited = null;
-            while (clock.Elapsed < TimeSpan.FromSeconds(15))
-            {
-                seen |= ReadPowerState(gpuId) == 0;
-                if (waker.HasExited)
-                {
-                    if (seen) { return; }
-                    exited ??= clock.Elapsed;
-                    if (clock.Elapsed - exited > TimeSpan.FromSeconds(1)) { break; }
-                }
-                Thread.Sleep(20);
-            }
+            if (WaitUntilAwake(() => ReadPowerState(gpuId), () => waker.HasExited, () => clock.Elapsed, Thread.Sleep)) { return; }
             if (!waker.HasExited) { throw new InvalidOperationException("The NVIDIA driver did not answer."); }
         }
         throw new InvalidOperationException("The GPU did not wake up.");
+    }
+
+    /// <summary>
+    /// True once the program that wakes the GPU is done and the GPU was on just now. Having been on earlier is not
+    /// enough: the driver change must start from a GPU that is on.
+    /// </summary>
+    internal static bool WaitUntilAwake(Func<int?> readPowerState, Func<bool> hasExited, Func<TimeSpan> elapsed,
+        Action<TimeSpan> sleep)
+    {
+        TimeSpan? seen = null, exited = null;
+        while (elapsed() < TimeSpan.FromSeconds(15))
+        {
+            if (readPowerState() == 0) { seen = elapsed(); }
+            if (hasExited())
+            {
+                if (elapsed() - seen < TimeSpan.FromMilliseconds(500)) { return true; }
+                exited ??= elapsed();
+                if (elapsed() - exited > TimeSpan.FromSeconds(1)) { return false; }
+            }
+            sleep(TimeSpan.FromMilliseconds(20));
+        }
+        return false;
     }
 
     public virtual bool ProtectRecords()
@@ -410,7 +434,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
             {
                 IReadOnlyList<string> hardware = DeviceNodes.ReadStrings(id, DeviceNodes.HardwareIds);
                 return new GpuParkDevice(id, hardware.Count > 0 ? hardware[0] : id, IsGpu(hardware),
-                    string.Empty, string.Empty, []);
+                    string.Empty, string.Empty, [], []);
             })];
 
     public virtual GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device)
@@ -446,25 +470,38 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
                 || service.Equals(device.OriginalService, StringComparison.OrdinalIgnoreCase));
     }
 
+    public bool IsPresent(string instanceId) => DeviceNodes.IsPresent(instanceId);
+
+    public string ReadInf(string instanceId) => DeviceNodes.ReadString(instanceId, DeviceNodes.DriverInf);
+
     public string Describe(string instanceId) =>
         $"{DeviceNodes.ReadStatus(instanceId)}, driver {DeviceNodes.ReadString(instanceId, DeviceNodes.DriverInf)}, "
         + $"service {DeviceNodes.ReadString(instanceId, DeviceNodes.Service)}, "
         + $"stack {string.Join(' ', DeviceNodes.ReadStrings(instanceId, DeviceNodes.Stack))}";
 
+    private const string DriverCallMark = @"SOFTWARE\OpenBladeGpuParkDriverCall";
+    private const string RestoreMark = @"SOFTWARE\OpenBladeGpuParkRestore";
+
+    public void BeginDriverCall() => Mark(DriverCallMark);
+    public void EndDriverCall() => Unmark(DriverCallMark);
+    public bool HasUnfinishedDriverCall() => IsMarked(DriverCallMark);
+
+    public void BeginRestore() => Mark(RestoreMark);
+    public void EndRestore() => Unmark(RestoreMark);
+    public bool HasUnfinishedRestore() => IsMarked(RestoreMark);
+
     // Windows keeps a volatile key until its kernel really restarts, so also across a Fast Startup shutdown, and drops
     // it then. No clock is involved. Only administrators can write here.
-    private const string DriverCallKey = @"SOFTWARE\OpenBladeGpuParkDriverCall";
-
-    public void BeginDriverCall()
+    private static void Mark(string name)
     {
-        using RegistryKey key = Registry.LocalMachine.CreateSubKey(DriverCallKey, writable: true, RegistryOptions.Volatile);
+        using RegistryKey key = Registry.LocalMachine.CreateSubKey(name, writable: true, RegistryOptions.Volatile);
     }
 
-    public void EndDriverCall() => Registry.LocalMachine.DeleteSubKey(DriverCallKey, throwOnMissingSubKey: false);
+    private static void Unmark(string name) => Registry.LocalMachine.DeleteSubKey(name, throwOnMissingSubKey: false);
 
-    public bool HasUnfinishedDriverCall()
+    private static bool IsMarked(string name)
     {
-        using RegistryKey? key = Registry.LocalMachine.OpenSubKey(DriverCallKey);
+        using RegistryKey? key = Registry.LocalMachine.OpenSubKey(name);
         return key is not null;
     }
 

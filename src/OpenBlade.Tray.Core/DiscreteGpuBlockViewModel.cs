@@ -175,7 +175,7 @@ public sealed class DiscreteGpuBlockViewModel : INotifyPropertyChanged
             TrayText.Get("Parking saves power on this laptop. You can park the GPU now."),
         GpuParkOutcome.Completed or GpuParkOutcome.Canceled or GpuParkOutcome.AlreadyParked => null,
         GpuParkOutcome.RestartRequired or GpuParkOutcome.RecoveryRequired when NeedsGpuBack => null,
-        GpuParkOutcome.AlreadyRunning => TrayText.Get("OpenBlade is already changing the NVIDIA driver. Wait until it has finished."),
+        GpuParkOutcome.AlreadyRunning => TrayText.Get("The NVIDIA driver is already being changed. Wait until that has finished."),
         GpuParkOutcome.UnsupportedLaptop => TrayText.Get("OpenBlade can't park the GPU on this laptop. Choose Block apps."),
         GpuParkOutcome.GpuNotReady => TrayText.Get("The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again."),
         GpuParkOutcome.SmartAppControlOn => TrayText.Get("Smart App Control is on, so Windows won't load the driver that parks the GPU. Use Block apps instead."),

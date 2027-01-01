@@ -2012,8 +2012,8 @@ Details: {1}</value>
   <data name="Parking saves power on this laptop. You can park the GPU now." xml:space="preserve">
     <value>Parking saves power on this laptop. You can park the GPU now.</value>
   </data>
-  <data name="OpenBlade is already changing the NVIDIA driver. Wait until it has finished." xml:space="preserve">
-    <value>OpenBlade is already changing the NVIDIA driver. Wait until it has finished.</value>
+  <data name="The NVIDIA driver is already being changed. Wait until that has finished." xml:space="preserve">
+    <value>The NVIDIA driver is already being changed. Wait until that has finished.</value>
   </data>
   <data name="The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again." xml:space="preserve">
     <value>The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again.</value>

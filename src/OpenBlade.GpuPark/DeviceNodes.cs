@@ -43,6 +43,8 @@ internal static class DeviceNodes
         && CM_Get_DevNode_Status(out uint status, out _, node, 0) == 0
         && (status & 0x408) == 0x008; // DN_STARTED without DN_HAS_PROBLEM
 
+    internal static bool IsPresent(string instanceId) => CM_Locate_DevNodeW(out _, instanceId, 0) == 0;
+
     internal static string ReadStatus(string instanceId)
     {
         uint status = 0, problem = 0;

@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 BladeEco Contributors (tech-braxton)
+Copyright (c) 2026 GPU Valet and BladeEco Contributors (tech-braxton)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

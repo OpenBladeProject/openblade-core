@@ -176,7 +176,7 @@ public sealed class GpuParkOperationTests : IDisposable
         Assert.Equal(GpuParkPhase.RecoveryRequired, store.Read().Journal?.Phase);
         Assert.NotNull(platform.Task);
         // The package that is still there was signed with it.
-        Assert.True(platform.Certificates);
+        Assert.False(platform.Certificates);
 
         platform.PackageStays = false;
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
@@ -209,7 +209,7 @@ public sealed class GpuParkOperationTests : IDisposable
     {
         // The user turned the GPU off in Device Manager since. That is not ours to undo.
         platform.Devices[Gpu].Broken = true;
-        store.SaveJournal(phase, [new(Gpu, Gpu, true, "oem1.inf", "nvlddmkm", [])], platform.UtcNow);
+        store.SaveJournal(phase, [new(Gpu, Gpu, true, "oem1.inf", "nvlddmkm", [], [])], platform.UtcNow);
 
         Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
 
@@ -357,6 +357,121 @@ public sealed class GpuParkOperationTests : IDisposable
     }
 
     [Fact]
+    public void Park_TrustsTheCertificateOnlyDuringTheDriverChange()
+    {
+        PassTrial();
+        platform.BeforeInstall = () => Assert.True(platform.Certificates);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Park());
+
+        Assert.Equal(2, platform.Installs);
+        Assert.False(platform.Certificates);
+    }
+
+    [Fact]
+    public void Park_GoesBackWhenTheCertificateStays()
+    {
+        PassTrial();
+        platform.CertificatesStay = true;
+
+        // The next start tries to remove it again.
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Park());
+        Assert.All(platform.Devices.Values, device => Assert.False(device.Parked));
+        Assert.Equal(GpuParkRestoreTrigger.Unfinished, platform.Task);
+
+        platform.CertificatesStay = false;
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Park_GoesBackWhenADisplayAppearsBeforeADriverChange(int installs)
+    {
+        PassTrial();
+        platform.DisplayAfterSigning = installs == 0;
+        platform.BeforeInstall = () => platform.Display = true;
+
+        Assert.Equal(GpuParkOutcome.DisplayConnected, Create().Park());
+
+        Assert.Equal(installs, platform.Installs);
+        AssertRestored();
+    }
+
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "NewAudio")]
+    public void Restore_AcceptsAnotherDeviceThatSomethingElseChanged(bool present, string service)
+    {
+        PassTrial();
+        Create().Park();
+        // The firmware hides it, or an NVIDIA update gave it another driver.
+        FakeDevice audio = platform.Devices[Audio];
+        (audio.Present, audio.Parked, audio.Inf, audio.Service) = (present, false, "oem5.inf", service);
+
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: false));
+        AssertRestored();
+        Assert.Equal(0, platform.Removals);
+    }
+
+    [Fact]
+    public void Restore_NeverAcceptsAMissingGpu()
+    {
+        PassTrial();
+        Create().Park();
+        platform.Devices[Gpu].Present = false;
+
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        Assert.True(store.Read().OwnsGpu);
+    }
+
+    [Fact]
+    public void Restore_BlamesNobodyElseForWhatAnEarlierTryDid()
+    {
+        PassTrial();
+        Create().Park();
+        platform.PackageStays = true;
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        platform.PackageStays = false;
+        platform.Devices[Audio].Present = false;
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+
+        // Windows really restarted, and the device is still not there.
+        platform.UnfinishedRestore = false;
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
+    public void Park_RecordsWhereThePowerSettingWasOff()
+    {
+        PassTrial();
+        platform.D3ColdKeys = ["a", "b"];
+        platform.D3ColdOffKeys = ["b"];
+        Create().Park();
+
+        GpuParkDevice gpu = store.Read().Journal!.Devices.Single(device => device.IsGpu);
+        Assert.Equal(["a", "b"], gpu.OriginalD3ColdKeys);
+        Assert.Equal(["b"], gpu.OriginalD3ColdOffKeys);
+    }
+
+    [Fact]
+    public void Restore_BringsTheGpuBackBeforeItGivesUpOnAPowerSetting()
+    {
+        PassTrial();
+        Create().Park();
+        platform.SettingFailure = new UnauthorizedAccessException("synthetic");
+
+        Assert.Equal(GpuParkOutcome.RecoveryRequired, Create().Restore(fromTask: false));
+        Assert.All(platform.Devices.Values, device => Assert.False(device.Parked));
+
+        platform.SettingFailure = null;
+        Assert.Equal(GpuParkOutcome.Completed, Create().Restore(fromTask: true));
+        AssertRestored();
+    }
+
+    [Fact]
     public void CheckReady_RefusesWithoutChangingAnything()
     {
         PassTrial();
@@ -400,6 +515,8 @@ public sealed class GpuParkOperationTests : IDisposable
         public bool Parked { get; set; }
         public bool Broken { get; set; }
         public bool PackageStored { get; set; } = true;
+        public bool Present { get; set; } = true;
+        public string Inf { get; set; } = "oem1.inf";
         public required string Service { get; set; }
     }
 
@@ -416,6 +533,9 @@ public sealed class GpuParkOperationTests : IDisposable
         public bool OnBattery { get; set; } = true;
         public int Percent { get; set; } = 80;
         public bool Display { get; set; }
+        public bool DisplayAfterSigning { get; set; }
+        public bool CertificatesStay { get; set; }
+        public Exception? SettingFailure { get; set; }
         public string BiosVersion { get; set; } = "1.00";
         public double NormalWatts { get; set; } = 20;
         public double ParkedWatts { get; set; } = 7;
@@ -458,7 +578,7 @@ public sealed class GpuParkOperationTests : IDisposable
         public GpuParkBattery? ReadBattery() => new(OnBattery && !(PlugInWhenParked && AllParked), energy, Percent);
 
         public IReadOnlyList<GpuParkFunction> FindCard() => [.. Devices.Select(entry => new GpuParkFunction(
-            entry.Key, entry.Key, entry.Key == Gpu, Port, "oem1.inf", entry.Value.Service,
+            entry.Key, entry.Key, entry.Key == Gpu, Port, entry.Value.Inf, entry.Value.Service,
             !entry.Value.Broken, entry.Value.PackageStored))];
 
         public bool HasConnectedDisplay(string gpuId) => Display;
@@ -471,6 +591,8 @@ public sealed class GpuParkOperationTests : IDisposable
         public bool AreDriverFilesFree() => DriverFilesFree;
         public IReadOnlyList<string> ReadD3ColdKeys(string instanceId) => D3ColdKeys;
         public IReadOnlyList<string> D3ColdKeys { get; set; } = [];
+        public IReadOnlyList<string> ReadD3ColdOffKeys(string instanceId) => D3ColdOffKeys;
+        public IReadOnlyList<string> D3ColdOffKeys { get; set; } = [];
         public void WakeGpu(string gpuId) { }
         public Func<bool> Protect { get; set; } = () => true;
         public bool ProtectRecords() => Protect();
@@ -486,7 +608,16 @@ public sealed class GpuParkOperationTests : IDisposable
 
         public void EndDriverCall() => UnfinishedCall = false;
         public bool HasUnfinishedDriverCall() => UnfinishedCall;
-        public void SignPackage() => Certificates = true;
+        public bool UnfinishedRestore { get; set; }
+        public void BeginRestore() => UnfinishedRestore = true;
+        public void EndRestore() => UnfinishedRestore = false;
+        public bool HasUnfinishedRestore() => UnfinishedRestore;
+
+        public void SignPackage()
+        {
+            Certificates = true;
+            Display |= DisplayAfterSigning;
+        }
 
         public GpuParkInstallResult InstallParkedDriver(GpuParkDevice device)
         {
@@ -506,9 +637,12 @@ public sealed class GpuParkOperationTests : IDisposable
             PackagesFailure is null ? [.. Packages] : throw PackagesFailure;
 
         public IReadOnlyList<GpuParkDevice> FindParkedDevices() => [.. Devices.Where(entry => entry.Value.Parked)
-            .Select(entry => new GpuParkDevice(entry.Key, entry.Key, entry.Key == Gpu, "", "", []))];
+            .Select(entry => new GpuParkDevice(entry.Key, entry.Key, entry.Key == Gpu, "", "", [], []))];
 
-        public void RemoveAddedD3ColdKeys(GpuParkDevice device) { }
+        public void RestoreD3ColdKeys(GpuParkDevice device)
+        {
+            if (SettingFailure is not null) { throw SettingFailure; }
+        }
 
         public GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device)
         {
@@ -541,9 +675,13 @@ public sealed class GpuParkOperationTests : IDisposable
         public string Describe(string instanceId) => instanceId;
 
         public bool HasOriginalDriver(GpuParkDevice device) =>
-            Devices[device.InstanceId] is { Parked: false, Broken: false };
+            Devices[device.InstanceId] is { Present: true, Parked: false, Broken: false } now
+            && (device.OriginalService.Length == 0 || device.OriginalService == now.Service);
 
-        public void RemoveCertificates() => Certificates = false;
+        public bool IsPresent(string instanceId) => Devices[instanceId].Present;
+        public string ReadInf(string instanceId) => Devices[instanceId] is { Parked: true } ? "oem9.inf" : Devices[instanceId].Inf;
+
+        public void RemoveCertificates() => Certificates &= CertificatesStay;
         public bool HasCertificates() => Certificates;
 
         public void RegisterRestoreTask(GpuParkRestoreTrigger trigger)

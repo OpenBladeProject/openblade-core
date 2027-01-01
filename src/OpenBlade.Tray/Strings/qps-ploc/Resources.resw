@@ -3260,6 +3260,6 @@ Sávé ýóúr wórk ánd clósé ápps thát úsé thé NVIDIA GPÚ fírst. ~~~
   <data name="GpuPark_Risk" xml:space="preserve">
     <value>[!! Chángíng thé drívér cán fréézé Windows. Íf thát háppéns, hóld thé pówér búttón úntíl thé láptóp túrns óff. Thé NVIDIA GPÚ cómés báck whén ýóú stárt ít ágáín.
 
-OpenBlade sígns íts drívér ón thís PC, só Windows trústs á cértífícáté mádé héré whílé thé drívér ís ínstálléd. Thé cértífícáté góés áwáý wíth thé drívér. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+OpenBlade sígns íts drívér ón thís PC, só Windows trústs á cértífícáté mádé héré dúríng thé chángé. OpenBlade rémóvés ít ríght áftér. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
 </root>

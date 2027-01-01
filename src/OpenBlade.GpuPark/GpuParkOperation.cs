@@ -48,9 +48,15 @@ internal interface IGpuParkPlatform
     /// <summary>0 for D0 to 3 for D3, or null. Does not wake the device.</summary>
     int? ReadPowerState(string instanceId);
     bool AreDriverFilesFree();
+    /// <summary>Where the device has a setting for the deepest sleep.</summary>
     IReadOnlyList<string> ReadD3ColdKeys(string instanceId);
+    /// <summary>Where that setting is off, for example because the laptop does not wake up from it.</summary>
+    IReadOnlyList<string> ReadD3ColdOffKeys(string instanceId);
 
-    /// <summary>Some firmware needs the driver change to start from a GPU that is on.</summary>
+    /// <summary>
+    /// Returns while the GPU is on. Some firmware needs the driver change to start from there, and the GPU
+    /// sleeps again within seconds.
+    /// </summary>
     void WakeGpu(string gpuId);
     /// <summary>
     /// Limits the records to administrators. False if others could write to them until now, so they were cleared.
@@ -62,6 +68,11 @@ internal interface IGpuParkPlatform
     void BeginDriverCall();
     void EndDriverCall();
     bool HasUnfinishedDriverCall();
+    /// <summary>Marks that a restore began, until Windows really restarts or the restore is complete.</summary>
+    void BeginRestore();
+    void EndRestore();
+    bool HasUnfinishedRestore();
+    /// <summary>Signs the parked driver and makes Windows trust its certificate.</summary>
     void SignPackage();
     GpuParkInstallResult InstallParkedDriver(GpuParkDevice device);
     bool RunsParkedDriver(string instanceId);
@@ -72,12 +83,17 @@ internal interface IGpuParkPlatform
     IReadOnlyList<string> FindParkedPackages();
     /// <summary>The devices that run the parked driver, for when the record of them is lost.</summary>
     IReadOnlyList<GpuParkDevice> FindParkedDevices();
-    void RemoveAddedD3ColdKeys(GpuParkDevice device);
+    /// <summary>Removes the settings for the deepest sleep that parking added, and turns off those that were off.</summary>
+    void RestoreD3ColdKeys(GpuParkDevice device);
     GpuParkInstallResult ReinstallOriginalDriver(GpuParkDevice device);
     GpuParkInstallResult DeleteParkedPackage(string inf);
     GpuParkInstallResult ScanForDevices();
     GpuParkInstallResult RemoveDevice(string instanceId);
+    /// <summary>Whether a driver other than the parked one runs: the original one, if its service is known.</summary>
     bool HasOriginalDriver(GpuParkDevice device);
+    bool IsPresent(string instanceId);
+    /// <summary>The INF of the driver that Windows has configured, or an empty string.</summary>
+    string ReadInf(string instanceId);
     /// <summary>What Windows says about the device, for the log.</summary>
     string Describe(string instanceId);
 
@@ -89,7 +105,8 @@ internal interface IGpuParkPlatform
 
 /// <summary>
 /// Parks the NVIDIA GPU: replaces its driver with one that only lets it power off, so that Windows cuts the
-/// power of its slot. The sequence and its limits come from BladeEco (MIT License, see native/gpu-park-driver/LICENSE.txt).
+/// power of its slot. The sequence and its limits come from BladeEco and GPU Valet (MIT License, see
+/// native/gpu-park-driver/LICENSE.txt).
 /// The original driver comes back when asked, and by itself after any restart.
 /// </summary>
 internal sealed class GpuParkOperation(
@@ -121,7 +138,7 @@ internal sealed class GpuParkOperation(
         if (readiness != GpuParkOutcome.Completed) { return readiness; }
         GpuParkDevice[] devices = [.. card.Select(function => new GpuParkDevice(function.InstanceId,
             function.HardwareId, function.IsGpu, function.Inf, function.Service,
-            platform.ReadD3ColdKeys(function.InstanceId)))];
+            platform.ReadD3ColdKeys(function.InstanceId), platform.ReadD3ColdOffKeys(function.InstanceId)))];
         string gpu = card[^1].InstanceId;
         string port = card[^1].PortId;
 
@@ -166,7 +183,7 @@ internal sealed class GpuParkOperation(
     private GpuParkOutcome ChangeAndFinish(GpuParkDevice[] devices, string gpu, string port, GpuParkReading? normal)
     {
         GpuParkReading? parked = null;
-        bool interrupted = false;
+        GpuParkOutcome stopped = GpuParkOutcome.FailedAndRestored;
         bool isParked = false;
         try
         {
@@ -201,7 +218,12 @@ internal sealed class GpuParkOperation(
         catch (GpuParkMeasurementException exception)
         {
             Trace.TraceWarning("GPU park measurement stopped: {0}", exception.Message);
-            (interrupted, parked) = (true, null);
+            (stopped, parked) = (GpuParkOutcome.MeasurementInterrupted, null);
+        }
+        catch (GpuParkDisplayException exception)
+        {
+            Trace.TraceWarning("GPU park: {0}", exception.Message);
+            stopped = GpuParkOutcome.DisplayConnected;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -230,7 +252,7 @@ internal sealed class GpuParkOperation(
             GpuParkVerdict.Works => GpuParkOutcome.Completed,
             GpuParkVerdict.NoSaving => GpuParkOutcome.TrialNoSaving,
             GpuParkVerdict.Unclear => GpuParkOutcome.TrialUnclear,
-            _ => interrupted ? GpuParkOutcome.MeasurementInterrupted : GpuParkOutcome.FailedAndRestored,
+            _ => stopped,
         };
     }
 
@@ -322,18 +344,26 @@ internal sealed class GpuParkOperation(
                     Trace.TraceError("GPU park could not record the restore: {0}", exception);
                 }
             }
-            bool restart = PutBack(devices, packages);
-            bool back = devices.All(platform.HasOriginalDriver);
+            // Only installing needs the certificate. An earlier run may have been cut off before it removed this.
+            _ = TryRemoveCertificates();
+            HashSet<string> changed = FindChangedByOthers(devices);
+            if (devices.Count > 0) { platform.BeginRestore(); }
+            bool IsBack(GpuParkDevice device) => platform.HasOriginalDriver(device)
+                || changed.Contains(device.InstanceId) && (!platform.IsPresent(device.InstanceId)
+                    || platform.HasOriginalDriver(device with { OriginalService = string.Empty }));
+            bool restart = PutBack(devices, packages, IsBack);
+            bool settings = TryRestoreD3ColdKeys(devices);
+            bool back = devices.All(IsBack);
             bool gone = platform.FindParkedPackages().Count == 0;
-            // The certificate must outlive the last package that it signed.
-            if (gone) { platform.RemoveCertificates(); }
+            _ = TryRemoveCertificates();
             if (restart) { return Leave(GpuParkPhase.RestartRequired, devices, GpuParkOutcome.RestartRequired); }
-            if (!back || !gone || platform.HasCertificates())
+            if (!back || !gone || !settings || platform.HasCertificates())
             {
-                Trace.TraceError("GPU park restore is incomplete: back={0}, packagesGone={1}. {2}", back, gone,
-                    string.Join(" | ", devices.Select(device => platform.Describe(device.InstanceId))));
+                Trace.TraceError("GPU park restore is incomplete: back={0}, packagesGone={1}, settings={2}. {3}", back,
+                    gone, settings, string.Join(" | ", devices.Select(device => platform.Describe(device.InstanceId))));
                 return Leave(GpuParkPhase.RecoveryRequired, devices, GpuParkOutcome.RecoveryRequired);
             }
+            platform.EndRestore();
             return Unchanged(GpuParkOutcome.Completed);
         }
         catch (GpuParkStuckException exception)
@@ -360,21 +390,75 @@ internal sealed class GpuParkOperation(
         }
     }
 
+    /// <summary>
+    /// What somebody else did to the card's other devices while the GPU was parked: an NVIDIA update gave one a new
+    /// driver, or the firmware hides it. Its original driver does not come back then, and that must not stop the
+    /// way back. An earlier try since Windows started may have done the same itself, so then nothing counts.
+    /// </summary>
+    private HashSet<string> FindChangedByOthers(IReadOnlyList<GpuParkDevice> devices)
+    {
+        HashSet<string> changed = [];
+        if (platform.HasUnfinishedRestore()) { return changed; }
+        foreach (GpuParkDevice device in devices.Where(device => !device.IsGpu && device.OriginalInf.Length > 0))
+        {
+            string inf = platform.ReadInf(device.InstanceId);
+            if (platform.IsPresent(device.InstanceId) && (inf.Length == 0
+                || inf.Equals(device.OriginalInf, StringComparison.OrdinalIgnoreCase)
+                || platform.RunsParkedDriver(device.InstanceId))) { continue; }
+            Trace.TraceWarning("Something else changed a device while the GPU was parked: {0}",
+                platform.Describe(device.InstanceId));
+            changed.Add(device.InstanceId);
+        }
+        return changed;
+    }
+
+    private bool TryRemoveCertificates()
+    {
+        try
+        {
+            platform.RemoveCertificates();
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Trace.TraceError("GPU park could not remove its certificate: {0}", exception);
+            return false;
+        }
+    }
+
+    /// <summary>A setting that cannot be put back must not keep the GPU off.</summary>
+    private bool TryRestoreD3ColdKeys(IReadOnlyList<GpuParkDevice> devices)
+    {
+        bool restored = true;
+        foreach (GpuParkDevice device in devices)
+        {
+            try { platform.RestoreD3ColdKeys(device); }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                Trace.TraceError("GPU park could not restore a power setting: {0}", exception);
+                restored = false;
+            }
+        }
+        return restored;
+    }
+
     /// <summary>The kind of GPU still says which service its driver has.</summary>
     private IReadOnlyList<GpuParkDevice> FindDevicesWithoutRecord(IReadOnlyList<string> packages)
     {
         // Without a parked package, a damaged record may still mean that the original driver is missing.
         IEnumerable<GpuParkDevice> found = packages.Count > 0 ? platform.FindParkedDevices()
             : platform.FindCard().Select(function => new GpuParkDevice(function.InstanceId, function.HardwareId,
-                function.IsGpu, string.Empty, string.Empty, platform.ReadD3ColdKeys(function.InstanceId)));
+                function.IsGpu, string.Empty, string.Empty, platform.ReadD3ColdKeys(function.InstanceId),
+                platform.ReadD3ColdOffKeys(function.InstanceId)));
         return [.. found.Select(device => device.IsGpu ? device with { OriginalService = gpuService } : device)];
     }
 
-    private bool PutBack(IReadOnlyList<GpuParkDevice> devices, IReadOnlyList<string> packages)
+    private bool PutBack(IReadOnlyList<GpuParkDevice> devices, IReadOnlyList<string> packages,
+        Func<GpuParkDevice, bool> isBack)
     {
         bool restart = false;
-        // Before the original driver starts, so that it does not see the setting.
-        foreach (GpuParkDevice device in devices) { platform.RemoveAddedD3ColdKeys(device); }
+        // Before the original driver starts, so that it does not see the setting. The caller checks it again.
+        _ = TryRestoreD3ColdKeys(devices);
         // The GPU first, from the package that is still on this PC. Windows does the rest when the parked one goes.
         foreach (GpuParkDevice device in devices.Where(device => device.IsGpu && device.OriginalInf.Length > 0
             && platform.RunsParkedDriver(device.InstanceId)))
@@ -385,29 +469,48 @@ internal sealed class GpuParkOperation(
         {
             restart |= Change(() => platform.DeleteParkedPackage(inf)) == GpuParkInstallResult.RestartNeeded;
         }
-        if (devices.Count == 0 || devices.All(platform.HasOriginalDriver)) { return restart; }
+        if (devices.Count == 0 || devices.All(isBack)) { return restart; }
         _ = Change(platform.ScanForDevices);
         // The NVIDIA driver took about a minute after a restart.
-        if (WaitUntil(() => devices.All(platform.HasOriginalDriver), TimeSpan.FromSeconds(120)) || restart)
+        if (WaitUntil(() => devices.All(isBack), TimeSpan.FromSeconds(120)) || restart)
         {
             return restart;
         }
-        foreach (GpuParkDevice device in devices.Where(device => !platform.HasOriginalDriver(device)))
+        foreach (GpuParkDevice device in devices.Where(device => !isBack(device)))
         {
             restart |= Change(() => platform.RemoveDevice(device.InstanceId)) == GpuParkInstallResult.RestartNeeded;
         }
         _ = Change(platform.ScanForDevices);
-        _ = WaitUntil(() => devices.All(platform.HasOriginalDriver), TimeSpan.FromSeconds(120));
-        foreach (GpuParkDevice device in devices) { platform.RemoveAddedD3ColdKeys(device); }
+        _ = WaitUntil(() => devices.All(isBack), TimeSpan.FromSeconds(120));
         return restart;
     }
 
     /// <summary>False if Windows wants a restart to finish, so the caller goes back.</summary>
     private bool Swap(GpuParkDevice[] devices, string gpu)
     {
-        platform.SignPackage();
+        try
+        {
+            platform.SignPackage();
+            if (!SwapEach(devices, gpu)) { return false; }
+        }
+        finally
+        {
+            // Windows checks the signature only when it installs. The driver also starts without the certificate.
+            _ = TryRemoveCertificates();
+        }
+        return !platform.HasCertificates()
+            ? true : throw new InvalidOperationException("The driver's certificate could not be removed.");
+    }
+
+    private bool SwapEach(GpuParkDevice[] devices, string gpu)
+    {
         foreach (GpuParkDevice device in devices)
         {
+            // A trial measures for minutes after the first check. Look before waking, as the GPU soon sleeps again.
+            if (platform.HasConnectedDisplay(gpu))
+            {
+                throw new GpuParkDisplayException("A display was connected to the NVIDIA GPU.");
+            }
             platform.WakeGpu(gpu);
             switch (Change(() => platform.InstallParkedDriver(device)))
             {
@@ -550,3 +653,5 @@ internal sealed class GpuParkOperation(
 }
 
 internal sealed class GpuParkStuckException(string message) : Exception(message);
+
+internal sealed class GpuParkDisplayException(string message) : Exception(message);

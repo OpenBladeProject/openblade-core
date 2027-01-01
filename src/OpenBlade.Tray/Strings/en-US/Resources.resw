@@ -3260,6 +3260,6 @@ Save your work and close apps that use the NVIDIA GPU first.</value>
   <data name="GpuPark_Risk" xml:space="preserve">
     <value>Changing the driver can freeze Windows. If that happens, hold the power button until the laptop turns off. The NVIDIA GPU comes back when you start it again.
 
-OpenBlade signs its driver on this PC, so Windows trusts a certificate made here while the driver is installed. The certificate goes away with the driver.</value>
+OpenBlade signs its driver on this PC, so Windows trusts a certificate made here during the change. OpenBlade removes it right after.</value>
   </data>
 </root>

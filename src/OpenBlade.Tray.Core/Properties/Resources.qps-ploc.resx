@@ -2122,8 +2122,8 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="Parking saves power on this laptop. You can park the GPU now." xml:space="preserve">
     <value>[!! Párkíng sávés pówér ón thís láptóp. Ýóú cán párk thé GPÚ nów. ~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="OpenBlade is already changing the NVIDIA driver. Wait until it has finished." xml:space="preserve">
-    <value>[!! OpenBlade ís álréádý chángíng thé NVIDIA drívér. Wáít úntíl ít hás fíníshéd. ~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="The NVIDIA driver is already being changed. Wait until that has finished." xml:space="preserve">
+    <value>[!! Thé NVIDIA drívér ís álréádý béíng chángéd. Wáít úntíl thát hás fíníshéd. ~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again." xml:space="preserve">
     <value>[!! Thé NVIDIA GPÚ ísn't réádý. Chéck thát íts drívér wórks ín Dévícé Mánágér, thén trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>

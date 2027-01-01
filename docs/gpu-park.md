@@ -31,11 +31,13 @@ You need a new trial after a BIOS update or a GPU change.
 
 - **A driver change can freeze Windows.** If that happens, hold the power button until the
   laptop turns off. The NVIDIA GPU comes back when you start it again.
-- **Windows trusts a certificate while the GPU is parked.** OpenBlade makes it on your PC to
-  sign the driver and deletes its private key at once. The certificate goes away with the
-  driver. No other PC has the same one.
+- **Windows trusts a certificate during the driver change.** OpenBlade makes it on your PC to
+  sign the driver and deletes its private key at once. It removes the certificate as soon as
+  the driver is installed. No other PC has the same one.
 - Parking does not work while Smart App Control is on. OpenBlade does not change that setting.
 - Disconnect displays that use the NVIDIA GPU first.
+- If you also have GPU Valet or BladeEco, park the GPU with only one of them at a time.
+  OpenBlade does not start while one of them is changing the driver.
 - Removing OpenBlade brings the GPU back first. If Windows needs a restart for that, setup
   asks you to restart and remove OpenBlade again.
 
@@ -76,8 +78,8 @@ treats a parked GPU as asleep.
 GitHub builds the driver from the source in this repository, and `provenance.json` ties the
 package to that source. It is stored unsigned; each PC signs its own copy.
 
-Parking and its driver come from
-BladeEco by tech-braxton and contributors, used under the [MIT License](../native/gpu-park-driver/LICENSE.txt).
+Parking and its driver come from BladeEco and its successor,
+[GPU Valet](https://github.com/tech-braxton/gpu-valet), by tech-braxton and contributors, used under the [MIT License](../native/gpu-park-driver/LICENSE.txt).
 
 ## Validation status
 
@@ -88,6 +90,11 @@ battery on 31 December 2026. The trial passed, and parking and bringing the GPU 
 - With a program asking for the GPU every 45 seconds, parking used about 5.6 W less than
   normal and the block about 4.8 W less. That difference is within the measurement error.
 - With nothing asking for the GPU, neither method saved measurable power.
+
+GPU Valet's author reports that its whole laptop checklist passed on a Blade 16 (2026) with a
+GeForce RTX 5080. That covers sleep, hibernation, restarts, a forced power-off and an NVIDIA
+update while parked. OpenBlade's driver works the same way, but its helper is different: it
+brings the GPU back at every restart.
 
 OpenBlade's own version has not run on a laptop yet. Automated tests cover its sequence and
 recovery. On a throw-away GitHub machine, another test installs the driver on dummy devices

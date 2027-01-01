@@ -2012,8 +2012,8 @@
   <data name="Parking saves power on this laptop. You can park the GPU now." xml:space="preserve">
     <value>停放 GPU 能让这台笔记本更省电。现在可以停放了。</value>
   </data>
-  <data name="OpenBlade is already changing the NVIDIA driver. Wait until it has finished." xml:space="preserve">
-    <value>OpenBlade 正在更换 NVIDIA 驱动程序。请等待完成。</value>
+  <data name="The NVIDIA driver is already being changed. Wait until that has finished." xml:space="preserve">
+    <value>正在更换 NVIDIA 驱动程序。请等待完成。</value>
   </data>
   <data name="The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again." xml:space="preserve">
     <value>NVIDIA GPU 尚未就绪。请在设备管理器中检查其驱动程序是否正常，然后重试。</value>

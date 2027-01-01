@@ -543,9 +543,10 @@ remaining uncertainty.
        verified. Any restart brings the original driver back. After a driver
        call that does not return, make no other one before a restart.
      - Ship the driver package unsigned. The helper signs its catalog on the PC
-       with a key that exists only in memory, and removes the certificate once
-       its last package is gone. Never sign with a stored or shared key, turn on
+       with a key that exists only in memory, and removes the certificate right
+       after the driver change. Never sign with a stored or shared key, turn on
        test signing, or change Smart App Control or Secure Boot.
+     - Hold the locks of GPU Valet and BladeEco during every driver change.
      - The committed package must match its source through its provenance file.
        Only the driver workflow builds it, and only a throw-away hosted runner
        may install it during development. Another model needs its own reviewed

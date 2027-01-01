@@ -82,7 +82,7 @@ public sealed partial class MainWindow
             {
                 TextWrapping = TextWrapping.Wrap,
                 Text = body + "\n\n" + LocalizedResources.Get("GpuPark_Risk",
-                    "Changing the driver can freeze Windows. If that happens, hold the power button until the laptop turns off. The NVIDIA GPU comes back when you start it again.\n\nOpenBlade signs its driver on this PC, so Windows trusts a certificate made here while the driver is installed. The certificate goes away with the driver."),
+                    "Changing the driver can freeze Windows. If that happens, hold the power button until the laptop turns off. The NVIDIA GPU comes back when you start it again.\n\nOpenBlade signs its driver on this PC, so Windows trusts a certificate made here during the change. OpenBlade removes it right after."),
             };
             AppTypography.Apply(message, AppTypography.Body);
             ContentDialogResult? answer = await ShowContentDialogAsync(new ContentDialog

@@ -2012,8 +2012,8 @@
   <data name="Parking saves power on this laptop. You can park the GPU now." xml:space="preserve">
     <value>На этом ноутбуке парковка экономит заряд. Теперь GPU можно припарковать.</value>
   </data>
-  <data name="OpenBlade is already changing the NVIDIA driver. Wait until it has finished." xml:space="preserve">
-    <value>OpenBlade уже меняет драйвер NVIDIA. Дождитесь завершения.</value>
+  <data name="The NVIDIA driver is already being changed. Wait until that has finished." xml:space="preserve">
+    <value>Драйвер NVIDIA уже меняется. Дождитесь завершения.</value>
   </data>
   <data name="The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again." xml:space="preserve">
     <value>GPU NVIDIA не готов. Проверьте его драйвер в диспетчере устройств и повторите попытку.</value>

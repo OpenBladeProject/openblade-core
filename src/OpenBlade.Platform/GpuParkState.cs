@@ -52,13 +52,16 @@ public enum GpuParkOutcome
 }
 
 /// <summary>One function of the NVIDIA card, with what is needed to give it its driver back.</summary>
+/// <param name="OriginalD3ColdKeys">Where the setting for the deepest sleep was before parking, on or off.</param>
+/// <param name="OriginalD3ColdOffKeys">Where it was off.</param>
 public sealed record GpuParkDevice(
     string InstanceId,
     string HardwareId,
     bool IsGpu,
     string OriginalInf,
     string OriginalService,
-    IReadOnlyList<string> OriginalD3ColdKeys);
+    IReadOnlyList<string> OriginalD3ColdKeys,
+    IReadOnlyList<string> OriginalD3ColdOffKeys);
 
 /// <summary>The durable record of a change. It exists from before the first change until everything is back.</summary>
 public sealed record GpuParkJournal(
@@ -145,6 +148,7 @@ public sealed class GpuParkStore(string directory)
         {
             InstanceId.Length: > 0, HardwareId.Length: > 0, OriginalInf: not null,
             OriginalService: not null, OriginalD3ColdKeys: not null,
+            OriginalD3ColdOffKeys: not null,
         });
 
     private static T? ReadFile<T>(string path, out bool unreadable) where T : class

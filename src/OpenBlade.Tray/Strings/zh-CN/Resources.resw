@@ -3211,6 +3211,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="GpuPark_Risk" xml:space="preserve">
     <value>更换驱动程序可能会导致 Windows 卡死。如果发生这种情况，请按住电源按钮直到笔记本关机。再次开机后，NVIDIA GPU 会恢复。
 
-OpenBlade 会在这台电脑上为其驱动程序签名，因此在驱动程序安装期间，Windows 会信任在本机创建的证书。该证书会随驱动程序一起移除。</value>
+OpenBlade 会在这台电脑上为其驱动程序签名，因此在更换期间，Windows 会信任在本机创建的证书。更换完成后，OpenBlade 会立即移除该证书。</value>
   </data>
 </root>

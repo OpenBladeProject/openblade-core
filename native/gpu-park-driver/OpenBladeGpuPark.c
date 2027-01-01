@@ -1,6 +1,6 @@
 /*
- * OpenBladeGpuPark.c - "parked GPU" driver (UMDF 2, x64), adapted from BladeEco.
- * Copyright (c) 2026 BladeEco Contributors (tech-braxton). MIT License: see LICENSE.txt in this folder.
+ * OpenBladeGpuPark.c - "parked GPU" driver (UMDF 2, x64), adapted from BladeEco and GPU Valet.
+ * Copyright (c) 2026 GPU Valet and BladeEco Contributors (tech-braxton). MIT License: see LICENSE.txt in this folder.
  *
  * Bound to the NVIDIA GPU and the other functions of its card (audio, sometimes USB) in place of their
  * normal drivers. It never talks to the hardware: it only owns the power policy and lets them idle into
@@ -32,9 +32,10 @@ DEFINE_DEVPROPKEY(DEVPKEY_OpenBladeGpuPark_CycleCount, 0xd2f4a7c1, 0x5b38, 0x4e9
 typedef struct _PARK_CONTEXT {
     WDFTIMER      Timer;
     WDFWORKITEM   WorkItem;
-    ULONG         IdleMs;           /* idle timeout currently in force */
+    volatile LONG IdleMs;           /* idle timeout currently in force */
     BOOLEAN       CyclesSlot;       /* TRUE on PCI function 0 only: one function is enough */
     volatile LONG InCycle;
+    volatile LONG WorkActive;
     ULONG         Cycles;
 } PARK_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PARK_CONTEXT, ParkGetContext)
@@ -146,7 +147,8 @@ NTSTATUS OpenBladeGpuParkD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
 
     /* Started, or woken by the system rather than by OpenBladeGpuParkWork: do the extra cycle later. */
     if (InterlockedCompareExchange(&context->InCycle, 0, 0) == 0) {
-        (void)WdfTimerStart(context->Timer, WDF_REL_TIMEOUT_IN_MS(context->IdleMs + SETTLE_MS));
+        (void)WdfTimerStart(context->Timer,
+            WDF_REL_TIMEOUT_IN_MS(InterlockedCompareExchange(&context->IdleMs, 0, 0) + SETTLE_MS));
     }
     return STATUS_SUCCESS;
 }
@@ -168,12 +170,22 @@ void OpenBladeGpuParkWork(_In_ WDFWORKITEM WorkItem)
     ULONGLONG start;
     NTSTATUS status;
 
+    /* Windows can start this again while it still runs. Two at once would overlap their StopIdle calls and
+     * the cycle counter, so try again later. D0Entry must not wait for this: StopIdle waits for D0Entry. */
+    if (InterlockedCompareExchange(&context->WorkActive, 1, 0) != 0) {
+        (void)WdfTimerStart(context->Timer, WDF_REL_TIMEOUT_IN_MS(IDLE_MS + SETTLE_MS));
+        return;
+    }
+
     if (context->IdleMs != IDLE_MS) {               /* the boot window is over */
-        context->IdleMs = IDLE_MS;
-        SetProperty(device, &DEVPKEY_OpenBladeGpuPark_IdleStatus, (ULONG)SetIdle(device, IDLE_MS));
+        status = SetIdle(device, IDLE_MS);
+        if (NT_SUCCESS(status)) {
+            InterlockedExchange(&context->IdleMs, IDLE_MS);
+        }
+        SetProperty(device, &DEVPKEY_OpenBladeGpuPark_IdleStatus, (ULONG)status);
     }
     if (!context->CyclesSlot) {
-        return;
+        goto done;
     }
 
     start = GetTickCount64();
@@ -181,7 +193,7 @@ void OpenBladeGpuParkWork(_In_ WDFWORKITEM WorkItem)
     status = WdfDeviceStopIdle(device, TRUE);       /* returns once the device is in D0 */
     InterlockedExchange(&context->InCycle, 0);
     if (!NT_SUCCESS(status)) {
-        return;
+        goto done;
     }
     WdfDeviceResumeIdle(device);
     SetProperty(device, &DEVPKEY_OpenBladeGpuPark_CycleCount, ++context->Cycles);
@@ -190,4 +202,7 @@ void OpenBladeGpuParkWork(_In_ WDFWORKITEM WorkItem)
     if (GetTickCount64() - start > 10000) {
         (void)WdfTimerStart(context->Timer, WDF_REL_TIMEOUT_IN_MS(IDLE_MS + SETTLE_MS));
     }
+
+done:
+    InterlockedExchange(&context->WorkActive, 0);
 }
