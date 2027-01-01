@@ -49,7 +49,7 @@ You need a new trial after a BIOS update or a GPU change.
    desktop, open Terminal as administrator and run:
 
    ```powershell
-   Copy-Item "$env:ProgramData\OpenBlade\GpuPark\park.log" "$HOME\Desktop"
+   Copy-Item "$env:ProgramData\OpenBlade\GpuPark\park.log" ([Environment]::GetFolderPath('Desktop'))
    ```
 
 ## How it works

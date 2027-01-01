@@ -172,7 +172,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         string parent = Path.GetDirectoryName(locations.RecordsDirectory)!;
         if (!Directory.Exists(parent)) { throw new DirectoryNotFoundException("The machine data folder is missing."); }
         new DirectoryInfo(locations.RecordsDirectory).Create(AdministratorsOnly()); // Leaves an existing folder as it is.
-        // While these are open, nobody can put another folder or a link in their place.
+        // While these are open, nobody can rename or delete them. An empty one can still become a link; see below.
         using SafeFileHandle parentPin = Pin(parent);
         using SafeFileHandle recordsPin = Pin(locations.RecordsDirectory);
         RequireNoRedirect(locations.RecordsDirectory);
@@ -189,6 +189,9 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
             ClearRecords(locations.RecordsDirectory);
         }
         GpuParkLog.Start(locations.RecordsDirectory);
+        Trace.TraceInformation("GPU park: the records are ready.");
+        // That line opened the log, and a folder with an open file cannot become a link any more.
+        RequireNoRedirect(locations.RecordsDirectory);
         return open.Length == 0;
     }
 
@@ -227,7 +230,7 @@ internal class WindowsGpuParkPlatform(GpuParkLocations locations) : IGpuParkPlat
         }
     }
 
-    /// <summary>Keeps a folder from being renamed, deleted or replaced. Does not follow a link.</summary>
+    /// <summary>Keeps a folder from being renamed or deleted. Does not follow a link.</summary>
     internal static SafeFileHandle Pin(string directory)
     {
         SafeFileHandle handle = CreateFileW(directory, 0x1 /* FILE_LIST_DIRECTORY */, FileShare.ReadWrite, 0,
