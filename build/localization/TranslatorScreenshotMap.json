@@ -26,6 +26,7 @@
     "tray/main-telemetry-battery-report-narrow.png",
     "tray/main-telemetry-battery-report-details.png",
     "tray/main-laptop-gpu-block.png",
+    "tray/main-laptop-gpu-park.png",
     "tray/main-laptop-snap-tap-info.png",
     "tray/snap-tap-information.png",
     "tray/main-lighting.png",
@@ -63,6 +64,20 @@
     "tray/tray-dashboard.png"
   ],
   "rules": [
+    {
+      "surface": "tray",
+      "match": "key",
+      "pattern": "^GpuPark_",
+      "context": "The same Battery card row with the Park method chosen, and its two confirmation dialogs. Parking turns the NVIDIA GPU off by replacing its driver. Trial means a measured test run.",
+      "screenshots": ["tray/main-laptop-gpu-park.png"]
+    },
+    {
+      "surface": "tray-core",
+      "match": "source",
+      "pattern": "(?:[Pp]ark(?:ed|ing|s)?\\b.*(?:GPU|saves? power|laptop)|^Not parked|^Block apps$|NVIDIA GPU back|NVIDIA GPU is not back|NVIDIA GPU isn't ready|NVIDIA driver|^Trying it|^Try it first|^Windows has just started|^Unplug the charger|^Charge the battery to at least|^A display uses the NVIDIA GPU|^OpenBlade couldn't do this)",
+      "context": "Method names, progress, results and errors of parking the NVIDIA GPU in the Battery card.",
+      "screenshots": ["tray/main-laptop-gpu-park.png"]
+    },
     {
       "surface": "tray",
       "match": "key",

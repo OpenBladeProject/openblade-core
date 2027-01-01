@@ -40,6 +40,7 @@
 
 **想延长续航？** 在同一位置开启**使用电池时不让应用使用 NVIDIA GPU**。
 此功能为实验性功能。[如何允许某个游戏使用](../gpu-battery-block.md)（英文）
+在 Blade 16（2026，RZ09-0581）上，还可以[完全关闭 GPU](../gpu-park.md)（英文）。
 
 <a id="lighting"></a>
 

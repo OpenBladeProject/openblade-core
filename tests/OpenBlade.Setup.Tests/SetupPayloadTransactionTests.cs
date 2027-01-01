@@ -1064,6 +1064,14 @@ public sealed class SetupPayloadTransactionTests
             "OpenBlade.FanStop.Guardian.dll",
             "OpenBlade.FanStop.Guardian.deps.json",
             "OpenBlade.FanStop.Guardian.runtimeconfig.json",
+            "OpenBlade.GpuPark.exe",
+            "OpenBlade.GpuPark.dll",
+            "OpenBlade.GpuPark.deps.json",
+            "OpenBlade.GpuPark.runtimeconfig.json",
+            @"gpu-park-driver\OpenBladeGpuPark.cat",
+            @"gpu-park-driver\OpenBladeGpuPark.dll",
+            @"gpu-park-driver\OpenBladeGpuPark.inf",
+            @"gpu-park-driver\LICENSE.txt",
             "OpenBlade.Platform.dll",
             "OpenBlade.SessionAgent.exe",
             "OpenBlade.SessionAgent.dll",
@@ -1244,6 +1252,8 @@ public sealed class SetupPayloadTransactionTests
         public Task RemoveBundleOwnershipAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RestoreDynamicLightingIdentityAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RemoveDynamicLightingIdentityAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public void EnsureParkedGpuIdle() { }
+        public Task RestoreParkedGpuAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RemoveServiceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task StopTrayAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task StopSessionAgentAsync(CancellationToken cancellationToken) => throw new NotSupportedException();

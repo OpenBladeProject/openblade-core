@@ -886,9 +886,24 @@ public sealed class SetupCommandRunnerTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            ["lifecycle-capture", "tray-startup-remove", "agent-startup-remove", "start-menu-remove", "service-remove", "tray-stop", "session-agent-stop", "dynamic-lighting-remove", "uninstall-shortcut-remove", "uninstall-registration-remove", "binaries-remove"],
+            ["lifecycle-capture", "gpu-restore", "tray-startup-remove", "agent-startup-remove", "start-menu-remove", "service-remove", "tray-stop", "session-agent-stop", "dynamic-lighting-remove", "uninstall-shortcut-remove", "uninstall-registration-remove", "binaries-remove"],
             platform.Operations);
         Assert.DoesNotContain("data-remove", platform.Operations);
+    }
+
+    [Theory]
+    [InlineData("uninstall")]
+    [InlineData("install")]
+    public async Task ADriverChangeInProgressStopsSetupBeforeItChangesAnything(string command)
+    {
+        RecordingSetupPlatform platform = new() { ParkedGpuFailure = new InvalidOperationException("GPU is parked") };
+
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new SetupCommandRunner(platform).RunAsync([command], CancellationToken.None));
+
+        Assert.Equal("GPU is parked", failure.Message);
+        Assert.DoesNotContain(platform.Operations, operation => operation.EndsWith("-remove", StringComparison.Ordinal)
+            || operation is "service-prepare" or "payload-activate");
     }
 
     [Fact]
@@ -900,7 +915,7 @@ public sealed class SetupCommandRunnerTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            ["lifecycle-capture", "tray-startup-remove", "agent-startup-remove", "start-menu-remove", "service-remove", "tray-stop", "session-agent-stop", "dynamic-lighting-remove", "uninstall-shortcut-remove", "uninstall-registration-remove", "binaries-remove", "data-remove"],
+            ["lifecycle-capture", "gpu-restore", "tray-startup-remove", "agent-startup-remove", "start-menu-remove", "service-remove", "tray-stop", "session-agent-stop", "dynamic-lighting-remove", "uninstall-shortcut-remove", "uninstall-registration-remove", "binaries-remove", "data-remove"],
             platform.Operations);
     }
 
@@ -1343,6 +1358,14 @@ public sealed class SetupCommandRunnerTests
             await AddAsync("bundle-ownership-remove", cancellationToken);
             bundleOwnership = null;
         }
+        public Exception? ParkedGpuFailure { get; init; }
+        public void EnsureParkedGpuIdle()
+        {
+            if (ParkedGpuFailure is not null) { throw ParkedGpuFailure; }
+        }
+        public Task RestoreParkedGpuAsync(CancellationToken cancellationToken) => ParkedGpuFailure is null
+            ? AddAsync("gpu-restore", cancellationToken)
+            : Task.FromException(ParkedGpuFailure);
         public Task RestoreDynamicLightingIdentityAsync(CancellationToken cancellationToken) =>
             AddAsync("dynamic-lighting-install", cancellationToken);
         public Task RemoveDynamicLightingIdentityAsync(CancellationToken cancellationToken) =>

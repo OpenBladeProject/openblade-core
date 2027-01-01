@@ -40,6 +40,9 @@ public sealed class DiscreteGpuBlockTests
         Assert.False(new DiscreteGpuBlockStatus(settings, DiscreteGpuBlockState.AllowedAppOpen)
         { OpenAllowedApp = @"C:\Other\app.exe" }.IsWellFormed);
         Assert.False(new DiscreteGpuBlockStatus(settings, (DiscreteGpuBlockState)99).IsWellFormed);
+        Assert.False(new DiscreteGpuBlockStatus(settings, DiscreteGpuBlockState.Off)
+        { Park = (DiscreteGpuParkState)99 }.IsWellFormed);
+        Assert.False(DiscreteGpuBlockSettings.IsWellFormed(new() { Method = (DiscreteGpuMethod)99 }));
     }
 
     [Fact]

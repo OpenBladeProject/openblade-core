@@ -1973,4 +1973,85 @@
   <data name="The GPU setting could not be changed. Try again." xml:space="preserve">
     <value>Не удалось изменить настройку GPU. Повторите попытку.</value>
   </data>
+  <data name="Block apps" xml:space="preserve">
+    <value>Блокировать приложения</value>
+  </data>
+  <data name="Park the GPU" xml:space="preserve">
+    <value>Парковать GPU</value>
+  </data>
+  <data name="Trying it. This takes about 6 minutes. Leave the laptop on battery and don't use it." xml:space="preserve">
+    <value>Идёт проба. Это займёт около 6 минут. Не подключайте зарядное устройство и не пользуйтесь ноутбуком.</value>
+  </data>
+  <data name="Parking the NVIDIA GPU…" xml:space="preserve">
+    <value>Паркуем GPU NVIDIA…</value>
+  </data>
+  <data name="Bringing the NVIDIA GPU back…" xml:space="preserve">
+    <value>Возвращаем GPU NVIDIA…</value>
+  </data>
+  <data name="The NVIDIA driver is being changed…" xml:space="preserve">
+    <value>Идёт замена драйвера NVIDIA…</value>
+  </data>
+  <data name="The NVIDIA GPU is parked. It stays off until you bring it back or restart Windows." xml:space="preserve">
+    <value>GPU NVIDIA припаркован. Он выключен, пока вы не вернёте его или не перезагрузите Windows.</value>
+  </data>
+  <data name="Restart Windows to finish bringing the NVIDIA GPU back." xml:space="preserve">
+    <value>Перезагрузите Windows, чтобы завершить возврат GPU NVIDIA.</value>
+  </data>
+  <data name="The NVIDIA GPU is not back yet. Select Bring the GPU back, or restart Windows." xml:space="preserve">
+    <value>GPU NVIDIA ещё не возвращён. Нажмите «Вернуть GPU» или перезагрузите Windows.</value>
+  </data>
+  <data name="Not parked. Try it first to see whether it saves power on this laptop." xml:space="preserve">
+    <value>Не припаркован. Сначала попробуйте: так вы узнаете, экономит ли парковка заряд на этом ноутбуке.</value>
+  </data>
+  <data name="Not parked. The NVIDIA GPU works as usual." xml:space="preserve">
+    <value>Не припаркован. GPU NVIDIA работает как обычно.</value>
+  </data>
+  <data name="OpenBlade can't park the GPU on this laptop. Choose Block apps." xml:space="preserve">
+    <value>На этом ноутбуке парковка GPU не поддерживается. Выберите «Блокировать приложения».</value>
+  </data>
+  <data name="Parking saves power on this laptop. You can park the GPU now." xml:space="preserve">
+    <value>На этом ноутбуке парковка экономит заряд. Теперь GPU можно припарковать.</value>
+  </data>
+  <data name="The NVIDIA driver is already being changed. Wait until that has finished." xml:space="preserve">
+    <value>Драйвер NVIDIA уже меняется. Дождитесь завершения.</value>
+  </data>
+  <data name="The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again." xml:space="preserve">
+    <value>GPU NVIDIA не готов. Проверьте его драйвер в диспетчере устройств и повторите попытку.</value>
+  </data>
+  <data name="Smart App Control is on, so Windows won't load the driver that parks the GPU. Use Block apps instead." xml:space="preserve">
+    <value>Включено «Интеллектуальное управление приложениями», поэтому Windows не загрузит драйвер для парковки GPU. Используйте способ «Блокировать приложения».</value>
+  </data>
+  <data name="Windows has just started. Try again in a few minutes." xml:space="preserve">
+    <value>Windows только что запустилась. Повторите попытку через несколько минут.</value>
+  </data>
+  <data name="Unplug the charger, then try again." xml:space="preserve">
+    <value>Отключите зарядное устройство и повторите попытку.</value>
+  </data>
+  <data name="Charge the battery to at least 40%, unplug the charger, then try again." xml:space="preserve">
+    <value>Зарядите аккумулятор не менее чем до 40 %, отключите зарядное устройство и повторите попытку.</value>
+  </data>
+  <data name="A display uses the NVIDIA GPU. Disconnect it, then try again." xml:space="preserve">
+    <value>Монитор использует GPU NVIDIA. Отключите монитор и повторите попытку.</value>
+  </data>
+  <data name="Try it first. A new GPU or BIOS version needs a new trial." xml:space="preserve">
+    <value>Сначала попробуйте. После замены GPU или обновления BIOS нужна новая проба.</value>
+  </data>
+  <data name="The NVIDIA driver files are still in use. Try again in a minute." xml:space="preserve">
+    <value>Файлы драйвера NVIDIA ещё используются. Повторите попытку через минуту.</value>
+  </data>
+  <data name="The trial was interrupted, and the NVIDIA GPU works as usual. Leave the laptop on battery and don't use it during the trial." xml:space="preserve">
+    <value>Проба прервана, GPU NVIDIA работает как обычно. Во время пробы не подключайте зарядное устройство и не пользуйтесь ноутбуком.</value>
+  </data>
+  <data name="Parking doesn't save power on this laptop. The NVIDIA GPU works as usual." xml:space="preserve">
+    <value>На этом ноутбуке парковка не экономит заряд. GPU NVIDIA работает как обычно.</value>
+  </data>
+  <data name="The trial couldn't tell whether parking saves power. Close other apps, then try again." xml:space="preserve">
+    <value>Проба не показала, экономит ли парковка заряд. Закройте другие приложения и повторите попытку.</value>
+  </data>
+  <data name="The NVIDIA GPU couldn't be parked. It works as usual again." xml:space="preserve">
+    <value>Не удалось припарковать GPU NVIDIA. Он снова работает как обычно.</value>
+  </data>
+  <data name="OpenBlade couldn't do this. Restart Windows, then try again." xml:space="preserve">
+    <value>Не удалось выполнить это действие. Перезагрузите Windows и повторите попытку.</value>
+  </data>
 </root>

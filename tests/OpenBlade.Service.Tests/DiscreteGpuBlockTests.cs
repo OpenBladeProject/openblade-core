@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenBlade.Contracts;
+using OpenBlade.Platform;
 
 namespace OpenBlade.Service.Tests;
 
@@ -114,6 +115,98 @@ public sealed class DiscreteGpuBlockTests : IDisposable
         Assert.NotEmpty(platform.Held);
     }
 
+    [Theory]
+    [InlineData(DiscreteGpuParkState.Changing)]
+    [InlineData(DiscreteGpuParkState.Parked)]
+    [InlineData(DiscreteGpuParkState.RestartRequired)]
+    [InlineData(DiscreteGpuParkState.RecoveryRequired)]
+    public async Task Parking_ReleasesTheDriverFilesWithinASecondAndKeepsThemFree(DiscreteGpuParkState park)
+    {
+        DiscreteGpuBlockController controller = await CreateBlockingAsync(new() { Enabled = true, AllowedApps = [Game] });
+
+        platform.Park = park;
+        clock.Advance(1);
+        Assert.Equal(DiscreteGpuBlockController.BatteryInterval, controller.Advance());
+        Assert.Empty(platform.Held);
+        clock.Advance(60);
+        controller.Advance();
+        Assert.Empty(platform.Held);
+        Assert.Equal(park, (await controller.ReadAsync(CancellationToken.None)).DiscreteGpuBlock!.Park);
+
+        platform.Park = DiscreteGpuParkState.Ready;
+        controller.Advance();
+        clock.Advance(5);
+        controller.Advance();
+        Assert.NotEmpty(platform.Held);
+    }
+
+    [Fact]
+    public async Task ParkMethod_LiftsTheBlockAndKeepsItsSettings()
+    {
+        DiscreteGpuBlockController controller = await CreateBlockingAsync();
+        await controller.SetAsync(new() { Enabled = true, Method = DiscreteGpuMethod.Park }, CancellationToken.None);
+
+        controller.Advance();
+        clock.Advance(60);
+        controller.Advance();
+
+        Assert.Empty(platform.Held);
+        DiscreteGpuBlockSettings? saved = await new DiscreteGpuBlockStore(StorePath).LoadAsync(CancellationToken.None);
+        Assert.Equal((true, DiscreteGpuMethod.Park), (saved!.Enabled, saved.Method));
+    }
+
+    [Fact]
+    public async Task ParkMethod_IsRefusedOnALaptopThatCannotPark()
+    {
+        DiscreteGpuBlockController controller = await CreateAsync(new());
+        platform.Park = DiscreteGpuParkState.Unsupported;
+
+        ControlOperationResult result = await controller.SetAsync(
+            new() { Method = DiscreteGpuMethod.Park }, CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Blocked, result.Status);
+        Assert.Equal(DiscreteGpuMethod.BlockApps, result.DiscreteGpuBlock!.Settings.Method);
+    }
+
+    [Fact]
+    public async Task Store_ReadsADocumentFromBeforeTheMethodAsTheBlock()
+    {
+        await File.WriteAllTextAsync(StorePath,
+            """{"schemaVersion":1,"settings":{"enabled":true,"allowedApps":[]}}""");
+
+        DiscreteGpuBlockSettings? saved = await new DiscreteGpuBlockStore(StorePath).LoadAsync(CancellationToken.None);
+
+        Assert.Equal((true, DiscreteGpuMethod.BlockApps), (saved!.Enabled, saved.Method));
+    }
+
+    [Fact]
+    public void ParkState_ComesFromTheRecordsAndNeedsATrialWithThisBios()
+    {
+        var trial = new GpuParkTrial(1, "gpu", "1.00", 8, 7, default);
+        DiscreteGpuParkState Classify(GpuParkPhase? phase, bool supported = true, string bios = "1.00") =>
+            WindowsDiscreteGpuBlockPlatform.ClassifyPark(new GpuParkRecords(
+                phase is { } known ? new GpuParkJournal(1, known, default, []) : null, trial), supported, bios);
+
+        Assert.Equal(DiscreteGpuParkState.Ready, Classify(null));
+        Assert.Equal(DiscreteGpuParkState.TrialRequired, Classify(null, bios: "1.01"));
+        Assert.Equal(DiscreteGpuParkState.TrialRequired, Classify(null, bios: ""));
+        Assert.Equal(DiscreteGpuParkState.Unsupported, Classify(null, supported: false));
+        Assert.Equal(DiscreteGpuParkState.Parked, Classify(GpuParkPhase.Parked, supported: false));
+        Assert.Equal(DiscreteGpuParkState.RestartRequired, Classify(GpuParkPhase.RestartRequired));
+        Assert.All((GpuParkPhase[])[GpuParkPhase.Preparing, GpuParkPhase.MeasuringNormal, GpuParkPhase.Parking,
+            GpuParkPhase.MeasuringParked, GpuParkPhase.Restoring],
+            phase => Assert.Equal(DiscreteGpuParkState.Changing, Classify(phase)));
+        Assert.Equal(DiscreteGpuParkState.RecoveryRequired, WindowsDiscreteGpuBlockPlatform.ClassifyPark(
+            new GpuParkRecords(null, trial) { JournalUnreadable = true }, true, "1.00"));
+    }
+
+    [Theory]
+    [InlineData("PCI\\VEN_10DE&DEV_2C18&CC_030000\0PCI\\VEN_10DE&DEV_2C18&CC_0300\0\0", "WUDFRd\0", true)]
+    [InlineData("PCI\\VEN_10DE&DEV_22E9&CC_040300\0\0", "WUDFRd\0", false)]
+    [InlineData("PCI\\VEN_10DE&DEV_2C18&CC_030000\0\0", "nvlddmkm\0", false)]
+    public void ParkedGpu_IsTheDisplayControllerOnTheUserModeDriverHost(string hardwareIds, string service, bool expected) =>
+        Assert.Equal(expected, WindowsNvidiaGpuPowerState.IsParkedGpu(hardwareIds, service));
+
     [Fact]
     public async Task DisplayConnection_ReleasesAtOnceAndHoldsOffForTheGracePeriod()
     {
@@ -221,7 +314,7 @@ public sealed class DiscreteGpuBlockTests : IDisposable
     [Fact]
     public async Task NewerDocument_IsPreserved()
     {
-        const string newer = """{"schemaVersion":2,"settings":{"mode":"new"}}""";
+        const string newer = """{"schemaVersion":3,"settings":{"mode":"new"}}""";
         await File.WriteAllTextAsync(StorePath, newer);
         DiscreteGpuBlockController controller = Create();
 
@@ -387,6 +480,8 @@ public sealed class DiscreteGpuBlockTests : IDisposable
         public bool IsOnBattery() => Failure is null ? OnBattery : throw Failure;
         public string? FindRunningApp(IReadOnlyList<string> executablePaths) => RunningApp;
         public IDisposable? WatchDisplayConnections(Action connected) => null;
+        public DiscreteGpuParkState Park { get; set; } = DiscreteGpuParkState.Ready;
+        public DiscreteGpuParkState ReadPark() => Park;
 
         public IDisposable? TryHold(string path)
         {

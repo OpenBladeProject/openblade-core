@@ -9,7 +9,8 @@ internal sealed record DiscreteGpuBlockDocument(int SchemaVersion, DiscreteGpuBl
 /// <summary>One machine-wide document. Anything unreadable leaves the block off.</summary>
 internal sealed class DiscreteGpuBlockStore(string path)
 {
-    private const int CurrentSchemaVersion = 1;
+    // Schema 2 adds the method. A document without it means the block.
+    private const int CurrentSchemaVersion = 2;
     private const int MaximumBytes = 64 * 1024;
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -45,7 +46,7 @@ internal sealed class DiscreteGpuBlockStore(string path)
             }
             DiscreteGpuBlockDocument? document =
                 JsonSerializer.Deserialize<DiscreteGpuBlockDocument>(bytes, Options);
-            return document is { SchemaVersion: CurrentSchemaVersion }
+            return document is { SchemaVersion: >= 1 and <= CurrentSchemaVersion }
                 && DiscreteGpuBlockSettings.IsWellFormed(document.Settings)
                     ? document.Settings
                     : throw new InvalidDataException("The saved GPU block settings are invalid.");

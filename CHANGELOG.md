@@ -8,6 +8,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Added
 
 - You can now keep apps off the NVIDIA GPU on battery so it can sleep and use less power. Turn it on under **Laptop > Battery** and add the games or apps that may still use the GPU. It is experimental and works on supported laptops with one NVIDIA GPU; see [how to use it](docs/gpu-battery-block.md). ([#1115](https://github.com/OpenBladeProject/openblade-core/pull/1115))
+- On Blade 16 (2026, RZ09-0581), you can now park the NVIDIA GPU, which turns it off until you bring it back or restart Windows. Choose **Park the GPU** under **Laptop > Battery**, then try it on battery first to see whether it saves power on your laptop. It is experimental, and blocking apps stays the default; see [how to park the GPU](docs/gpu-park.md). Thanks to [@tech-braxton](https://github.com/tech-braxton). ([#1120](https://github.com/OpenBladeProject/openblade-core/pull/1120))
 
 ### Fixed
 

@@ -2083,4 +2083,85 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="The GPU setting could not be changed. Try again." xml:space="preserve">
     <value>[!! Thé GPÚ séttíng cóúld nót bé chángéd. Trý ágáín. ~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="Block apps" xml:space="preserve">
+    <value>[!! Blóck ápps ~~~~ !!]</value>
+  </data>
+  <data name="Park the GPU" xml:space="preserve">
+    <value>[!! Párk thé GPÚ ~~~~ !!]</value>
+  </data>
+  <data name="Trying it. This takes about 6 minutes. Leave the laptop on battery and don't use it." xml:space="preserve">
+    <value>[!! Trýíng ít. Thís tákés ábóút 6 mínútés. Léávé thé láptóp ón báttérý ánd dón't úsé ít. ~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Parking the NVIDIA GPU…" xml:space="preserve">
+    <value>[!! Párkíng thé NVIDIA GPÚ… ~~~~~ !!]</value>
+  </data>
+  <data name="Bringing the NVIDIA GPU back…" xml:space="preserve">
+    <value>[!! Bríngíng thé NVIDIA GPÚ báck… ~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA driver is being changed…" xml:space="preserve">
+    <value>[!! Thé NVIDIA drívér ís béíng chángéd… ~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA GPU is parked. It stays off until you bring it back or restart Windows." xml:space="preserve">
+    <value>[!! Thé NVIDIA GPÚ ís párkéd. Ít stáýs óff úntíl ýóú bríng ít báck ór réstárt Windows. ~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Restart Windows to finish bringing the NVIDIA GPU back." xml:space="preserve">
+    <value>[!! Réstárt Windows tó fínísh bríngíng thé NVIDIA GPÚ báck. ~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA GPU is not back yet. Select Bring the GPU back, or restart Windows." xml:space="preserve">
+    <value>[!! Thé NVIDIA GPÚ ís nót báck ýét. Séléct Bríng thé GPÚ báck, ór réstárt Windows. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Not parked. Try it first to see whether it saves power on this laptop." xml:space="preserve">
+    <value>[!! Nót párkéd. Trý ít fírst tó séé whéthér ít sávés pówér ón thís láptóp. ~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Not parked. The NVIDIA GPU works as usual." xml:space="preserve">
+    <value>[!! Nót párkéd. Thé NVIDIA GPÚ wórks ás úsúál. ~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade can't park the GPU on this laptop. Choose Block apps." xml:space="preserve">
+    <value>[!! OpenBlade cán't párk thé GPÚ ón thís láptóp. Chóósé Blóck ápps. ~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Parking saves power on this laptop. You can park the GPU now." xml:space="preserve">
+    <value>[!! Párkíng sávés pówér ón thís láptóp. Ýóú cán párk thé GPÚ nów. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA driver is already being changed. Wait until that has finished." xml:space="preserve">
+    <value>[!! Thé NVIDIA drívér ís álréádý béíng chángéd. Wáít úntíl thát hás fíníshéd. ~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA GPU isn't ready. Check that its driver works in Device Manager, then try again." xml:space="preserve">
+    <value>[!! Thé NVIDIA GPÚ ísn't réádý. Chéck thát íts drívér wórks ín Dévícé Mánágér, thén trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Smart App Control is on, so Windows won't load the driver that parks the GPU. Use Block apps instead." xml:space="preserve">
+    <value>[!! Smárt Ápp Cóntról ís ón, só Windows wón't lóád thé drívér thát párks thé GPÚ. Úsé Blóck ápps ínstéád. ~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Windows has just started. Try again in a few minutes." xml:space="preserve">
+    <value>[!! Windows hás júst stártéd. Trý ágáín ín á féw mínútés. ~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Unplug the charger, then try again." xml:space="preserve">
+    <value>[!! Únplúg thé chárgér, thén trý ágáín. ~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Charge the battery to at least 40%, unplug the charger, then try again." xml:space="preserve">
+    <value>[!! Chárgé thé báttérý tó át léást 40%, únplúg thé chárgér, thén trý ágáín. ~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="A display uses the NVIDIA GPU. Disconnect it, then try again." xml:space="preserve">
+    <value>[!! Á díspláý úsés thé NVIDIA GPÚ. Díscónnéct ít, thén trý ágáín. ~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Try it first. A new GPU or BIOS version needs a new trial." xml:space="preserve">
+    <value>[!! Trý ít fírst. Á néw GPÚ ór BÍÓS vérsíón nééds á néw tríál. ~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA driver files are still in use. Try again in a minute." xml:space="preserve">
+    <value>[!! Thé NVIDIA drívér fílés áré stíll ín úsé. Trý ágáín ín á mínúté. ~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The trial was interrupted, and the NVIDIA GPU works as usual. Leave the laptop on battery and don't use it during the trial." xml:space="preserve">
+    <value>[!! Thé tríál wás íntérrúptéd, ánd thé NVIDIA GPÚ wórks ás úsúál. Léávé thé láptóp ón báttérý ánd dón't úsé ít dúríng thé tríál. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Parking doesn't save power on this laptop. The NVIDIA GPU works as usual." xml:space="preserve">
+    <value>[!! Párkíng dóésn't sávé pówér ón thís láptóp. Thé NVIDIA GPÚ wórks ás úsúál. ~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The trial couldn't tell whether parking saves power. Close other apps, then try again." xml:space="preserve">
+    <value>[!! Thé tríál cóúldn't téll whéthér párkíng sávés pówér. Clósé óthér ápps, thén trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The NVIDIA GPU couldn't be parked. It works as usual again." xml:space="preserve">
+    <value>[!! Thé NVIDIA GPÚ cóúldn't bé párkéd. Ít wórks ás úsúál ágáín. ~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade couldn't do this. Restart Windows, then try again." xml:space="preserve">
+    <value>[!! OpenBlade cóúldn't dó thís. Réstárt Windows, thén trý ágáín. ~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

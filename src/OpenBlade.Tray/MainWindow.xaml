@@ -1550,6 +1550,10 @@
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Spacing="3" VerticalAlignment="Center">
                                                     <TextBlock Text="{CustomResource GpuBlock_Title.Text}"
+                                                               Visibility="{x:Bind DiscreteGpuBlock.UsesBlock, Mode=OneWay}"
+                                                               Style="{StaticResource CardTitleStyle}" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{CustomResource GpuPark_Title.Text}"
+                                                               Visibility="{x:Bind DiscreteGpuBlock.UsesPark, Mode=OneWay}"
                                                                Style="{StaticResource CardTitleStyle}" TextWrapping="Wrap" />
                                                     <TextBlock Text="{Binding StatusText}"
                                                                Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"
@@ -1559,6 +1563,7 @@
                                                               Style="{StaticResource CompactCardToggleSwitchStyle}"
                                                               VerticalAlignment="Center"
                                                               AutomationProperties.Name="{CustomResource GpuBlock_Toggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}"
+                                                              Visibility="{x:Bind DiscreteGpuBlock.UsesBlock, Mode=OneWay}"
                                                               IsEnabled="{Binding CanEdit}"
                                                               IsOn="{x:Bind DiscreteGpuBlock.IsOn, Mode=OneWay}"
                                                               Toggled="OnDiscreteGpuBlockToggled" />
@@ -1567,6 +1572,44 @@
                                     </Expander.Header>
                                     <Border Style="{StaticResource SettingsLastEditorSubcardStyle}">
                                         <StackPanel Spacing="12">
+                                            <Grid ColumnSpacing="20" Visibility="{x:Bind DiscreteGpuBlock.ShowMethods, Mode=OneWay}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{CustomResource GpuPark_Method.Text}" VerticalAlignment="Center"
+                                                           Style="{StaticResource CardTitleStyle}" TextWrapping="Wrap" />
+                                                <local:ResponsiveChoiceSelector x:Name="DiscreteGpuMethodPicker" Grid.Column="1"
+                                                                                CompactMinWidth="150"
+                                                                                ExpandedMinWindowWidth="800"
+                                                                                AccessibleName="{CustomResource GpuPark_MethodPicker.AccessibleName}"
+                                                                                IsEnabled="{Binding CanChooseMethod}"
+                                                                                ItemsSource="{x:Bind DiscreteGpuBlock.MethodOptions}"
+                                                                                DisplayMemberPath="Label"
+                                                                                SelectedItem="{x:Bind DiscreteGpuBlock.SelectedMethod, Mode=OneWay}"
+                                                                                SelectionChanged="OnDiscreteGpuMethodChanged" />
+                                            </Grid>
+                                            <StackPanel x:Name="DiscreteGpuParkPanel" Spacing="12"
+                                                        Visibility="{x:Bind DiscreteGpuBlock.ShowPark, Mode=OneWay}">
+                                                <TextBlock Text="{CustomResource GpuPark_Description.Text}"
+                                                           Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8"
+                                                                Visibility="{x:Bind DiscreteGpuBlock.ShowTryPark, Mode=OneWay}">
+                                                        <Button Content="{CustomResource GpuPark_Try.Content}"
+                                                                IsEnabled="{Binding CanTryPark}" Click="OnTryDiscreteGpuPark" />
+                                                        <Button Content="{CustomResource GpuPark_Park.Content}"
+                                                                IsEnabled="{Binding CanPark}" Click="OnParkDiscreteGpu" />
+                                                    </StackPanel>
+                                                    <Button Content="{CustomResource GpuPark_Restore.Content}"
+                                                            Visibility="{x:Bind DiscreteGpuBlock.NeedsGpuBack, Mode=OneWay}"
+                                                            IsEnabled="{Binding CanBringGpuBack}" Click="OnBringDiscreteGpuBack" />
+                                                    <ProgressRing Style="{StaticResource FirmwareProgressRingStyle}"
+                                                                  IsActive="{x:Bind DiscreteGpuBlock.IsParkWorking, Mode=OneWay}"
+                                                                  AutomationProperties.Name="{CustomResource GpuPark_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <StackPanel Spacing="12" Visibility="{x:Bind DiscreteGpuBlock.UsesBlock, Mode=OneWay}">
                                             <TextBlock Text="{CustomResource GpuBlock_Description.Text}"
                                                        Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
                                             <Grid ColumnSpacing="20">
@@ -1608,6 +1651,7 @@
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
+                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
                                 </Expander>

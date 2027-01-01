@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "sourceSha256": "830407a1ecedf303565e5277057811bff71e5b5facd172e26b5c0dae279ea6b9",
+  "files": {
+    "OpenBladeGpuPark.cat": "23dc541771847d3858c3ede89ef2eed733898eb6bfb8c9a0e34f832c66e8faae",
+    "OpenBladeGpuPark.dll": "be797dc112ec4090856d539068b565e756311c5a723096d3d0f0f9c92163c06f",
+    "OpenBladeGpuPark.inf": "9638222790c6670182433298626541112a75c5f81eb115d109cbd138dea2c2e1"
+  }
+}

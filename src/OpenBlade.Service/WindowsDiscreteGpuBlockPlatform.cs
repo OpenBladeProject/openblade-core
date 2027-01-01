@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using OpenBlade.Contracts;
+using OpenBlade.Platform;
 
 namespace OpenBlade.Service;
 
@@ -12,6 +13,10 @@ internal sealed class WindowsDiscreteGpuBlockPlatform(IPowerStateProvider powerS
     private static readonly string[] DriverValues =
         ["UserModeDriverName", "VulkanDriverName", "OpenGLDriverName", "OpenCLDriverName"];
     private readonly RunningAppFinder apps = new();
+    private readonly GpuParkStore park = new(GpuParkStore.DefaultDirectory);
+    // Neither changes while Windows runs.
+    private readonly Lazy<(bool Supported, string BiosVersion)> laptop = new(() =>
+        (GpuParkModels.IsThisLaptopSupported(), GpuParkModels.ReadBiosVersion()));
 
     public IReadOnlyList<string> FindDriverFiles()
     {
@@ -54,6 +59,24 @@ internal sealed class WindowsDiscreteGpuBlockPlatform(IPowerStateProvider powerS
         path.StartsWith(folder.TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase);
 
     public FanStopGpuPowerState ReadGpuPower() => WindowsNvidiaGpuPowerState.Read();
+
+    public DiscreteGpuParkState ReadPark() =>
+        ClassifyPark(park.Read(), laptop.Value.Supported, laptop.Value.BiosVersion);
+
+    /// <summary>The helper checks everything again, the GPU included, before it changes anything.</summary>
+    internal static DiscreteGpuParkState ClassifyPark(GpuParkRecords records, bool supported, string biosVersion) =>
+        records.JournalUnreadable ? DiscreteGpuParkState.RecoveryRequired
+        : records.Journal?.Phase switch
+        {
+            GpuParkPhase.Parked => DiscreteGpuParkState.Parked,
+            GpuParkPhase.RestartRequired => DiscreteGpuParkState.RestartRequired,
+            GpuParkPhase.RecoveryRequired => DiscreteGpuParkState.RecoveryRequired,
+            not null => DiscreteGpuParkState.Changing,
+            null when !supported => DiscreteGpuParkState.Unsupported,
+            null => biosVersion.Length > 0
+                && string.Equals(records.Trial?.BiosVersion, biosVersion, StringComparison.Ordinal)
+                    ? DiscreteGpuParkState.Ready : DiscreteGpuParkState.TrialRequired,
+        };
 
     public bool IsOnBattery() => powerState.CapturePowerSource() == PowerSource.Battery;
 

@@ -152,6 +152,7 @@ try {
             'thx-audio-enhancements',
             'thx-audio-applications',
             'laptop-gpu-block',
+            'laptop-gpu-park',
             'lighting',
             'labs',
             'labs-import-target',

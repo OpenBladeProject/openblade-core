@@ -3177,6 +3177,57 @@ OpenBlade повторно проверит и остановит работаю
     <value>Удалить</value>
   </data>
   <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
-    <value>дискретная видеокарта сон автономная работа встроенная графика</value>
+    <value>дискретная видеокарта сон парковка автономная работа встроенная графика</value>
+  </data>
+  <data name="GpuPark_Title.Text" xml:space="preserve">
+    <value>Парковка GPU NVIDIA</value>
+  </data>
+  <data name="GpuPark_Method.Text" xml:space="preserve">
+    <value>Способ экономии</value>
+  </data>
+  <data name="GpuPark_MethodPicker.AccessibleName" xml:space="preserve">
+    <value>Способ экономии энергии GPU NVIDIA</value>
+  </data>
+  <data name="GpuPark_Description.Text" xml:space="preserve">
+    <value>Экспериментальная функция. Выключает GPU NVIDIA, заменяя его драйвер. GPU недоступен, пока вы не вернёте его или не перезагрузите Windows. Сначала нажмите «Попробовать»: так вы узнаете, экономит ли парковка заряд на этом ноутбуке.</value>
+  </data>
+  <data name="GpuPark_Try.Content" xml:space="preserve">
+    <value>Попробовать</value>
+  </data>
+  <data name="GpuPark_Park.Content" xml:space="preserve">
+    <value>Припарковать</value>
+  </data>
+  <data name="GpuPark_Restore.Content" xml:space="preserve">
+    <value>Вернуть GPU</value>
+  </data>
+  <data name="GpuPark_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Изменение состояния GPU NVIDIA</value>
+  </data>
+  <data name="GpuPark_TryTitle" xml:space="preserve">
+    <value>Попробовать парковку GPU NVIDIA?</value>
+  </data>
+  <data name="GpuPark_TryBody" xml:space="preserve">
+    <value>OpenBlade сравнит расход заряда с парковкой и без неё. Это займёт около 6 минут, затем GPU NVIDIA снова заработает.
+
+Сначала сохраните работу и закройте другие приложения. Не подключайте зарядное устройство и не пользуйтесь ноутбуком во время пробы.</value>
+  </data>
+  <data name="GpuPark_TryButton" xml:space="preserve">
+    <value>Начать пробу</value>
+  </data>
+  <data name="GpuPark_ParkTitle" xml:space="preserve">
+    <value>Припарковать GPU NVIDIA?</value>
+  </data>
+  <data name="GpuPark_ParkBody" xml:space="preserve">
+    <value>Игры, мониторы и всё остальное, чему нужен GPU NVIDIA, не будут работать, пока вы не вернёте его или не перезагрузите Windows.
+
+Сначала сохраните работу и закройте приложения, использующие GPU NVIDIA.</value>
+  </data>
+  <data name="GpuPark_ParkButton" xml:space="preserve">
+    <value>Припарковать GPU</value>
+  </data>
+  <data name="GpuPark_Risk" xml:space="preserve">
+    <value>При смене драйвера Windows может зависнуть. Тогда удерживайте кнопку питания, пока ноутбук не выключится. После включения GPU NVIDIA снова заработает.
+
+OpenBlade подписывает свой драйвер на этом компьютере, поэтому во время его смены Windows доверяет созданному здесь сертификату. Сразу после этого OpenBlade удаляет сертификат.</value>
   </data>
 </root>

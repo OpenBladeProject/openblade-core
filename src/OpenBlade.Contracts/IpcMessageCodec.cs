@@ -23,7 +23,8 @@ public static class OpenBladeIpc
     // Protocol 94 admits GPU Boost in Custom levels and combinations, and a confirmed Custom
     // state whose levels are unknown; fields and types are unchanged.
     // Protocol 95 adds keeping apps off the NVIDIA GPU on battery.
-    public const int ProtocolVersion = 95;
+    // Protocol 96 adds the choice between blocking apps and parking the NVIDIA GPU.
+    public const int ProtocolVersion = 96;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;

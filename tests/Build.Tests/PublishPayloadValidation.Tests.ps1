@@ -154,6 +154,14 @@ function Write-ValidServicePayload {
             'OpenBlade.FanStop.Guardian.dll',
             'OpenBlade.FanStop.Guardian.deps.json',
             'OpenBlade.FanStop.Guardian.runtimeconfig.json',
+            'OpenBlade.GpuPark.exe',
+            'OpenBlade.GpuPark.dll',
+            'OpenBlade.GpuPark.deps.json',
+            'OpenBlade.GpuPark.runtimeconfig.json',
+            'gpu-park-driver\OpenBladeGpuPark.cat',
+            'gpu-park-driver\OpenBladeGpuPark.dll',
+            'gpu-park-driver\OpenBladeGpuPark.inf',
+            'gpu-park-driver\LICENSE.txt',
             'OpenBlade.SessionAgent.exe',
             'OpenBlade.SessionAgent.dll',
             'OpenBlade.SessionAgent.deps.json',
@@ -498,7 +506,7 @@ try {
         -Value 'runtime resource loader' -NoNewline
     [xml]$buildProperties = Get-Content -LiteralPath (Join-Path $repository 'Directory.Build.props')
     $runtimeVersion = [string]$buildProperties.Project.PropertyGroup.OpenBladeMinimumDotNetRuntimeVersion
-    foreach ($application in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian', 'OpenBlade.CpuTemperature', 'OpenBlade.SessionAgent', 'OpenBlade.Tray')) {
+    foreach ($application in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian', 'OpenBlade.CpuTemperature', 'OpenBlade.GpuPark', 'OpenBlade.SessionAgent', 'OpenBlade.Tray')) {
         $frameworks = @([ordered]@{ name = 'Microsoft.NETCore.App'; version = $runtimeVersion })
         if ($application -eq 'OpenBlade.Tray') {
             $frameworks += [ordered]@{ name = 'Microsoft.WindowsDesktop.App'; version = $runtimeVersion }

@@ -3209,6 +3209,57 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Remove</value>
   </data>
   <data name="GlobalSearch_GpuBlockAliases" xml:space="preserve">
-    <value>dGPU sleep battery life integrated graphics</value>
+    <value>dGPU sleep park battery life integrated graphics</value>
+  </data>
+  <data name="GpuPark_Title.Text" xml:space="preserve">
+    <value>Park the NVIDIA GPU</value>
+  </data>
+  <data name="GpuPark_Method.Text" xml:space="preserve">
+    <value>How to save power</value>
+  </data>
+  <data name="GpuPark_MethodPicker.AccessibleName" xml:space="preserve">
+    <value>How to save power with the NVIDIA GPU</value>
+  </data>
+  <data name="GpuPark_Description.Text" xml:space="preserve">
+    <value>Experimental. Turns the NVIDIA GPU off by replacing its driver. Nothing can use it until you bring it back or restart Windows. Start with Try it: it measures whether parking saves power on this laptop.</value>
+  </data>
+  <data name="GpuPark_Try.Content" xml:space="preserve">
+    <value>Try it</value>
+  </data>
+  <data name="GpuPark_Park.Content" xml:space="preserve">
+    <value>Park now</value>
+  </data>
+  <data name="GpuPark_Restore.Content" xml:space="preserve">
+    <value>Bring the GPU back</value>
+  </data>
+  <data name="GpuPark_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Changing the NVIDIA GPU</value>
+  </data>
+  <data name="GpuPark_TryTitle" xml:space="preserve">
+    <value>Try parking the NVIDIA GPU?</value>
+  </data>
+  <data name="GpuPark_TryBody" xml:space="preserve">
+    <value>OpenBlade compares battery use with and without parking. This takes about 6 minutes, then the NVIDIA GPU comes back.
+
+Save your work and close other apps first. Leave the laptop on battery and don't use it during the trial.</value>
+  </data>
+  <data name="GpuPark_TryButton" xml:space="preserve">
+    <value>Start trial</value>
+  </data>
+  <data name="GpuPark_ParkTitle" xml:space="preserve">
+    <value>Park the NVIDIA GPU?</value>
+  </data>
+  <data name="GpuPark_ParkBody" xml:space="preserve">
+    <value>Games, displays and other things that need the NVIDIA GPU won't work until you bring it back or restart Windows.
+
+Save your work and close apps that use the NVIDIA GPU first.</value>
+  </data>
+  <data name="GpuPark_ParkButton" xml:space="preserve">
+    <value>Park the GPU</value>
+  </data>
+  <data name="GpuPark_Risk" xml:space="preserve">
+    <value>Changing the driver can freeze Windows. If that happens, hold the power button until the laptop turns off. The NVIDIA GPU comes back when you start it again.
+
+OpenBlade signs its driver on this PC, so Windows trusts a certificate made here during the change. OpenBlade removes it right after.</value>
   </data>
 </root>

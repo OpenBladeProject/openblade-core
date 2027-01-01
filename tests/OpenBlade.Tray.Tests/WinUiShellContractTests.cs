@@ -291,6 +291,16 @@ public sealed class WinUiShellContractTests
         Assert.Equal("Keep apps off the NVIDIA GPU on battery", Attribute(toggle, "AutomationProperties.Name"));
         Assert.Contains(row.Descendants(), element => Attribute(element, "Text") == "{Binding StatusText}"
             && Attribute(element, "AutomationProperties.LiveSetting") == "Polite");
+        // The block's own switch means nothing while the user parks the GPU instead.
+        Assert.Equal("{x:Bind DiscreteGpuBlock.UsesBlock, Mode=OneWay}", Attribute(toggle, "Visibility"));
+        XElement park = NamedElement(document, "StackPanel", "DiscreteGpuParkPanel");
+        Assert.Contains(park.Ancestors(), element => element == row);
+        Assert.Equal("{x:Bind DiscreteGpuBlock.ShowPark, Mode=OneWay}", Attribute(park, "Visibility"));
+        Assert.Equal(["{Binding CanTryPark}", "{Binding CanPark}", "{Binding CanBringGpuBack}"],
+            park.Descendants().Where(element => element.Name.LocalName == "Button")
+                .Select(element => Attribute(element, "IsEnabled")));
+        XElement picker = NamedElement(document, "ResponsiveChoiceSelector", "DiscreteGpuMethodPicker");
+        Assert.Equal("{Binding CanChooseMethod}", Attribute(picker, "IsEnabled"));
     }
 
     [Fact]
